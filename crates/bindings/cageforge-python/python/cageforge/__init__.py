@@ -42,8 +42,8 @@ from ._cageforge import (
     SandboxProcess,
     UnsupportedPlatformError,
     WindowsSetup,
-    verify_owner_directory,
     native_target,
+    verify_owner_directory,
 )
 
 __all__ = [
@@ -86,8 +86,8 @@ __all__ = [
     "SandboxProcess",
     "UnsupportedPlatformError",
     "WindowsSetup",
-    "verify_owner_directory",
     "native_target",
+    "verify_owner_directory",
     "wait_for_async",
 ]
 
