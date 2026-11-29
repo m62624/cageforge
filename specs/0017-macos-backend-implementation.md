@@ -408,7 +408,7 @@ Native macOS black-box tests cover at least:
   documentation checks.
 
 The common-component jobs must not replace this native test. The dedicated
-`macOS sandbox` job runs on the explicit current macOS runner and is selected
+`macOS sandbox` job runs once on the standard `macos-latest` runner and is selected
 on `main`, when the macOS crate or its transitive dependencies change in a PR,
 or when the maintainer adds `sandbox-macos`.
 

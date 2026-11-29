@@ -46,14 +46,15 @@ concurrency:
 # Current runners for common-component checks:
 #   ubuntu-24.04
 #   windows-latest
-#   macos-15 — native macOS Seatbelt
+#   macos-latest
 #
 # Current native sandbox runners:
 #   Linux x64       — disposable QEMU/KVM guest on ubuntu-24.04
 #   Linux ARM64     — cross-build on ubuntu-24.04
 #   Windows x64     — windows-2025
+#   macOS ARM64     — native Seatbelt on macos-latest
 #
-# Release CLI artifact matrix:
+# Release candidate CLI build matrix:
 #   ubuntu-24.04       — Linux x64
 #   ubuntu-24.04 + Zig  — Linux ARM64
 #   macos-26-intel     — macOS Intel
@@ -529,7 +530,7 @@ jobs:
             helper_package: cageforge-linux
             helper_arguments: "--bin cageforge-linux-helper"
           - target: macOS
-            runner: macos-15
+            runner: macos-latest
             feature: config
             helper_package: cageforge-macos
             helper_arguments: "--bin cageforge-macos-helper"
@@ -714,7 +715,7 @@ jobs:
             helper_package: cageforge-linux
             helper_arguments: "--bin cageforge-linux-helper"
           - target: macOS
-            runner: macos-15
+            runner: macos-latest
             feature: config
             helper_package: cageforge-macos
             helper_arguments: "--bin cageforge-macos-helper"
@@ -1157,7 +1158,7 @@ jobs:
     name: macOS sandbox
     needs: changes
     if: ${{ needs.changes.outputs.macos_sandbox == 'true' }}
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
         with:
