@@ -7,6 +7,15 @@ cd "$root_dir"
 python_workflow=.github/workflows/python-release.yml
 release_workflow=.github/workflows/release.yml
 
+# Check the matrix cargo-dist will hand to Actions, including its build host.
+dist plan --output-format=json | jq --exit-status '
+    [.ci.github.artifacts_matrix.include[] as $job | $job.targets[] |
+        select(endswith("-apple-darwin")) | [., $job.runner, $job.host]] | sort == [
+        ["aarch64-apple-darwin", "macos-26", "aarch64-apple-darwin"],
+        ["x86_64-apple-darwin", "macos-26-intel", "x86_64-apple-darwin"]
+    ]
+' >/dev/null || { echo "unexpected cargo-dist macOS release matrix" >&2; exit 1; }
+
 # The wheel audit is a heredoc script. The '-' is significant: without it,
 # Python treats the first wheel archive as the script and never runs the audit.
 grep -F -- 'python - "${wheels[@]}" "${{ matrix.resource }}" <<'"'"'PY'"'"'' "$python_workflow" >/dev/null
