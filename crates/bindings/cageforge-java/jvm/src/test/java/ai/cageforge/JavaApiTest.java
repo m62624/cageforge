@@ -19,6 +19,12 @@ import org.junit.jupiter.api.Test;
 
 class JavaApiTest {
     @Test
+    void ownerDirectoryRequiresAnAbsoluteLocalPath() {
+        assertThrows(CageforgeOwnerDirectoryException.class,
+                () -> OwnerDirectoryPolicy.EXCLUSIVE_ACCESS.verify(Path.of("relative")));
+    }
+
+    @Test
     void permissionStoreRequiresAnAbsolutePath() {
         assertThrows(
                 CageforgeStorePathException.class,

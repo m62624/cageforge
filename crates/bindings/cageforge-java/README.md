@@ -239,3 +239,8 @@ to hard-code a Linux, macOS, or Windows path.
 The Gradle project is under [`jvm/`](https://github.com/m62624/cageforge/tree/main/crates/bindings/cageforge-java/jvm). Its Java and Kotlin API uses the
 same native policy contract as the Python binding while keeping each language's
 normal naming and error conventions.
+
+`OwnerDirectoryPolicy.EXCLUSIVE_ACCESS.verify(path)` checks a private control
+directory through the native library. Use `EXCLUSIVE_WRITE` when other users
+may read it. Pass an absolute local `Path`. A failed check throws
+`CageforgeOwnerDirectoryException`.

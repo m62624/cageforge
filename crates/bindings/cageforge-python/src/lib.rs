@@ -57,6 +57,12 @@ create_exception!(
 );
 create_exception!(
     cageforge._cageforge,
+    CageforgeOwnerDirectoryError,
+    CageforgePermissionError,
+    "The native directory could not be verified under the requested owner policy."
+);
+create_exception!(
+    cageforge._cageforge,
     CageforgeEscalationError,
     CageforgePermissionError,
     "The dynamic permission escalation could not be created or authorized."
@@ -2264,6 +2270,35 @@ fn windows_setup_status(py: Python<'_>) -> PyResult<String> {
     })
 }
 
+/// Access required on the directory being inspected.
+#[pyo3_stub_gen::derive::gen_stub_pyclass_enum]
+#[pyclass(eq, frozen, skip_from_py_object, module = "cageforge._cageforge")]
+#[derive(Clone, Copy, PartialEq)]
+pub enum OwnerDirectoryPolicy {
+    /// Other accounts may read and traverse the directory.
+    #[pyo3(name = "EXCLUSIVE_WRITE")]
+    ExclusiveWrite,
+    /// Only trusted principals may access the directory.
+    #[pyo3(name = "EXCLUSIVE_ACCESS")]
+    ExclusiveAccess,
+}
+
+/// Check an absolute native directory path at the time of the call.
+#[gen_stub_pyfunction(module = "cageforge._cageforge")]
+#[pyfunction]
+fn verify_owner_directory(
+    py: Python<'_>,
+    path: PathBuf,
+    policy: PyRef<'_, OwnerDirectoryPolicy>,
+) -> PyResult<()> {
+    let policy = match *policy {
+        OwnerDirectoryPolicy::ExclusiveWrite => cageforge::OwnerDirectoryPolicy::ExclusiveWrite,
+        OwnerDirectoryPolicy::ExclusiveAccess => cageforge::OwnerDirectoryPolicy::ExclusiveAccess,
+    };
+    py.detach(move || cageforge::open_owner_directory(&path, policy).map(drop))
+        .map_err(|err| CageforgeOwnerDirectoryError::new_err(err.to_string()))
+}
+
 #[gen_stub_pyfunction(module = "cageforge._cageforge")]
 #[pyfunction]
 fn native_target() -> String {
@@ -2289,6 +2324,12 @@ fn _cageforge(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PermissionEscalationRequest>()?;
     module.add_class::<PermissionApprover>()?;
     module.add_class::<PermissionStore>()?;
+    module.add_class::<OwnerDirectoryPolicy>()?;
+    module.add_function(wrap_pyfunction!(verify_owner_directory, module)?)?;
+    module.add(
+        "CageforgeOwnerDirectoryError",
+        CageforgeOwnerDirectoryError::type_object(module.py()),
+    )?;
     module.add_function(wrap_pyfunction!(native_target, module)?)?;
     module.add("CageforgeError", CageforgeError::type_object(module.py()))?;
     module.add(

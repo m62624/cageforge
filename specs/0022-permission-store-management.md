@@ -59,3 +59,28 @@ process that has already launched.
 Rust, the CLI, Python, and Java expose the same ID, cursor, page, result, and
 error semantics. Bindings add only language-native immutable DTOs and stable
 exception categories; Rust remains the validation and storage authority.
+
+## Host-owned directories
+
+A native embedding can check the directory containing its own control state.
+`verify_owner_directory(&File, OwnerDirectoryPolicy)` inspects the open object.
+`open_owner_directory(&Path, policy)` accepts an absolute native path with a
+trusted parent, rejects parent traversal, opens the final directory without
+following a link and returns the verified handle. Both return a typed
+`OwnerDirectoryError` on failure. The check describes current permissions.
+The caller retains responsibility for ancestors, child permissions, inherited
+defaults and subsequent security changes.
+
+`ExclusiveWrite` permits others to read and traverse the directory.
+`ExclusiveAccess` requires private access. On Linux the checks use the
+effective UID and group/other mode bits, including the POSIX access ACL mask.
+macOS also checks extended allow entries and rejects volumes mounted with ownership disabled. On Windows the directory owner must
+match the effective token user. The DACL may grant access to the owner,
+OWNER RIGHTS, LocalSystem and built-in Administrators. Grants to other trustees
+must fit the selected policy. A missing DACL grants unrestricted access.
+Reparse-point handles, unrecognized effective ACE types and volumes without
+persistent ACLs cannot pass. Checks may conservatively reject a broad allow
+entry even when a separate deny entry would narrow it.
+
+Python and JVM bindings provide a path-based check at the time of the call.
+Their bindings close the inspected handle before returning.

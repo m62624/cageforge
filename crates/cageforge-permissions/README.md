@@ -206,3 +206,21 @@ uses the same flow when a profile selects preflight approval.
 See the [`cageforge` crate](https://crates.io/crates/cageforge) and the
 [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
 for the complete profile-to-launch flow.
+
+## Verify a host-owned directory
+
+Use the directory handle returned by the native check for subsequent operations.
+Select `ExclusiveWrite` when other accounts may read the directory, or
+`ExclusiveAccess` for private controller state.
+
+```rust
+use cageforge_permissions::{open_owner_directory, OwnerDirectoryError, OwnerDirectoryPolicy};
+use std::{fs::File, path::Path};
+
+fn open_control(path: &Path) -> Result<File, OwnerDirectoryError> {
+    open_owner_directory(path, OwnerDirectoryPolicy::ExclusiveAccess)
+}
+```
+
+The `cageforge` facade exports the same API. If the application already holds
+an open directory, pass it to `verify_owner_directory`.

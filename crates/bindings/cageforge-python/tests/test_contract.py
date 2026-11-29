@@ -32,3 +32,24 @@ def test_windows_setup_matches_native_platform_behavior() -> None:
         return
     with pytest.raises(cageforge.UnsupportedPlatformError):
         cageforge.WindowsSetup.status()
+
+
+def test_owner_directory_policy_uses_native_permissions(tmp_path) -> None:
+    import os
+
+    private = cageforge.OwnerDirectoryPolicy.EXCLUSIVE_ACCESS
+    write = cageforge.OwnerDirectoryPolicy.EXCLUSIVE_WRITE
+    assert issubclass(cageforge.CageforgeOwnerDirectoryError, cageforge.CageforgePermissionError)
+    with pytest.raises(cageforge.CageforgeOwnerDirectoryError):
+        cageforge.verify_owner_directory("relative", private)
+    ordinary = tmp_path / "file"
+    ordinary.touch()
+    with pytest.raises(cageforge.CageforgeOwnerDirectoryError):
+        cageforge.verify_owner_directory(ordinary, write)
+    if os.name == "posix":
+        tmp_path.chmod(0o700)
+        cageforge.verify_owner_directory(tmp_path, private)
+        tmp_path.chmod(0o750)
+        cageforge.verify_owner_directory(tmp_path, write)
+        with pytest.raises(cageforge.CageforgeOwnerDirectoryError):
+            cageforge.verify_owner_directory(tmp_path, private)

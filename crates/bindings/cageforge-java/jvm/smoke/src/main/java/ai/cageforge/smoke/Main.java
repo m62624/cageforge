@@ -7,6 +7,8 @@ import ai.cageforge.CageforgeConfigurationException;
 import ai.cageforge.CageforgeException;
 import ai.cageforge.CageforgeProcess;
 import ai.cageforge.CageforgeProcessException;
+import ai.cageforge.CageforgeOwnerDirectoryException;
+import ai.cageforge.OwnerDirectoryPolicy;
 import ai.cageforge.PermissionApprover;
 import ai.cageforge.PermissionEscalationRequest;
 import ai.cageforge.PermissionGrant;
@@ -42,6 +44,18 @@ public final class Main {
         Path minimalPath = Files.createDirectory(currentDirectory.resolve(MINIMAL_DIRECTORY));
         RuntimeContext context = new RuntimeContext(currentDirectory, minimalPath);
         boolean windows = WindowsSetup.isSupported();
+        Path ordinary = Files.createTempFile(currentDirectory, "owner-check-", ".txt");
+        try {
+            OwnerDirectoryPolicy.EXCLUSIVE_ACCESS.verify(ordinary);
+            throw new AssertionError("directory verification accepted a regular file");
+        } catch (CageforgeOwnerDirectoryException expected) {
+            // Native verification rejects regular files on every platform.
+        } finally {
+            Files.delete(ordinary);
+        }
+        if (!windows) {
+            OwnerDirectoryPolicy.EXCLUSIVE_ACCESS.verify(currentDirectory);
+        }
         Path command = windows
                 ? windowsSystemPath(WINDOWS_CMD)
                 : Path.of("/bin/echo");

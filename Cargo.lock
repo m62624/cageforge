@@ -208,6 +208,7 @@ dependencies = [
  "cageforge-policy-compose",
  "cageforge-windows",
  "sha2",
+ "tempfile",
  "thiserror",
 ]
 
@@ -359,6 +360,7 @@ dependencies = [
 name = "cageforge-permissions"
 version = "0.7.1"
 dependencies = [
+ "cageforge-path",
  "libc",
  "schemars",
  "serde",
