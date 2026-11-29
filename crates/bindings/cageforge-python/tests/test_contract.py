@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import cageforge
 import pytest
 
@@ -34,7 +36,7 @@ def test_windows_setup_matches_native_platform_behavior() -> None:
         cageforge.WindowsSetup.status()
 
 
-def test_owner_directory_policy_uses_native_permissions(tmp_path) -> None:
+def test_owner_directory_policy_uses_native_permissions(tmp_path: Path) -> None:
     import os
 
     private = cageforge.OwnerDirectoryPolicy.EXCLUSIVE_ACCESS
