@@ -99,12 +99,15 @@ jobs:
           mkdir -p "$output_dir"
           cargo run --locked --release -p cageforge-bwrap -- \
             --output "$output_dir/bwrap"
-      - name: Build the JNI library and platform helpers
+      - name: Build the JNI library
         run: |
           set -euo pipefail
           cargo build --locked --release -p cageforge-java \
             --target "${{ matrix.rust_target }}" \
             --no-default-features --features "${{ matrix.feature }}"
+      - name: Build the platform helpers
+        run: |
+          set -euo pipefail
           cargo build --locked --release -p "${{ matrix.helper_package }}" \
             --target "${{ matrix.rust_target }}" ${{ matrix.helper_args }}
       - name: Stage the target resource directory
@@ -128,7 +131,7 @@ jobs:
             cp "crates/cageforge-bwrap/assets/linux-${{ matrix.arch }}/bwrap.sha256" "$output_dir/"
           fi
       - name: Upload target resources
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cageforge-java-native-${{ matrix.resource }}
           path: bundle
@@ -143,16 +146,16 @@ jobs:
         with:
           ref: ${{ inputs.tag }}
           persist-credentials: false
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
       - uses: dtolnay/rust-toolchain@stable
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '8.13'
       - name: Download all native target resources
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: cageforge-java-native-*
           path: crates/bindings/cageforge-java/jvm/build/native
@@ -173,7 +176,7 @@ jobs:
             -PnativeResourcesDir=build/native \
             -PreleaseVersion="${{ steps.version.outputs.version }}"
       - name: Upload the manually publishable JVM package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cageforge-java-${{ steps.version.outputs.version }}
           path: |
@@ -187,7 +190,7 @@ jobs:
           mkdir -p build/maven-publish
           cp -a build/libs build/publications build/native build/maven-publish/
       - name: Upload the Maven publication build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cageforge-java-maven-build-${{ steps.version.outputs.version }}
           path: crates/bindings/cageforge-java/jvm/build/maven-publish

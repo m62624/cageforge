@@ -405,6 +405,9 @@ jobs:
       - name: Check workspace publication metadata
         if: matrix.target == 'Linux'
         run: ci/check-workspace-metadata.sh
+      - name: Install the release planner
+        if: matrix.target == 'Linux'
+        run: bash ci/install-dist.sh
       - name: Check release workflow contracts
         if: matrix.target == 'Linux'
         run: ci/check-release-workflows.sh
@@ -544,11 +547,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.sha }}
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '8.13'
       - uses: dtolnay/rust-toolchain@stable
@@ -691,7 +694,7 @@ jobs:
 
       - name: Upload the Linux Java consumer for the QEMU smoke
         if: matrix.target == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cageforge-java-linux-consumer-smoke
           path: ${{ runner.temp }}/cageforge-java-consumer-smoke.tar.gz
@@ -837,7 +840,7 @@ jobs:
           tar --create --gzip --file="$RUNNER_TEMP/cageforge-python-consumer-smoke.tar.gz" --directory="$RUNNER_TEMP/cageforge-python-consumer" .
       - name: Upload the tested Linux Python consumer
         if: matrix.target == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cageforge-python-linux-consumer-smoke
           path: ${{ runner.temp }}/cageforge-python-consumer-smoke.tar.gz
@@ -861,7 +864,7 @@ jobs:
           test -c /dev/kvm || { echo "::error title=CAGEFORGE_KVM_UNAVAILABLE::GitHub runner did not expose /dev/kvm"; exit 86; }
           sudo chmod 0666 /dev/kvm
       - name: Download the tested Python consumer
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: cageforge-python-linux-consumer-smoke
           path: ${{ runner.temp }}/cageforge-python-consumer
@@ -912,7 +915,7 @@ jobs:
           sudo chmod 0666 /dev/kvm
 
       - name: Download the Linux Java consumer
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: cageforge-java-linux-consumer-smoke
           path: ${{ runner.temp }}/cageforge-java-consumer
@@ -997,7 +1000,17 @@ jobs:
           targets: ${{ matrix.target }}
       - name: Install Zig for ARM64 Linux cross-build
         if: matrix.zig
-        uses: mlugg/setup-zig@v2
+        env:
+          ZIG_VERSION: '0.17.1'
+          ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive="zig-x86_64-linux-$ZIG_VERSION.tar.xz"
+          curl --fail --location --retry 3 --output "$archive" "https://ziglang.org/download/$ZIG_VERSION/$archive"
+          echo "$ZIG_SHA256  $archive" | sha256sum --check
+          tar -xf "$archive"
+          echo "$RUNNER_TEMP/${archive%.tar.xz}" >> "$GITHUB_PATH"
       - name: Install cargo-zigbuild for ARM64 Linux cross-build
         if: matrix.zig
         run: cargo install cargo-zigbuild --locked
@@ -1068,7 +1081,7 @@ jobs:
           components: clippy, rustfmt
       - name: Restore verified Bubblewrap resource
         id: bwrap-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             crates/cageforge-bwrap/assets/linux-${{ matrix.arch }}/bwrap
@@ -1112,7 +1125,7 @@ jobs:
           cargo check -p cageforge --no-default-features --features linux-bundled-bubblewrap
       - name: Cache verified Bubblewrap resource
         if: steps.bwrap-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             crates/cageforge-bwrap/assets/linux-${{ matrix.arch }}/bwrap
@@ -1133,7 +1146,7 @@ jobs:
             ) }}
       - name: Upload verified Bubblewrap resource
         if: success() && steps.bwrap-cache.outputs.cache-hit != 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cageforge-bwrap-linux-${{ matrix.arch }}
           path: |
@@ -1342,7 +1355,7 @@ jobs:
           cargo doc -p cageforge-cli --no-default-features --features config --no-deps
       - name: Upload Windows native test report
         if: ${{ failure() && hashFiles('test-reports/**') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cageforge-windows-test-report
           path: test-reports
@@ -1362,7 +1375,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # Pin the installer action so the coverage toolchain remains reproducible
       # and does not turn a routine CI run into a cargo install build.
-      - uses: taiki-e/install-action@v2.85.13
+      - uses: taiki-e/install-action@v2.90.11
         with:
           tool: cargo-tarpaulin
       - name: Generate portable coverage
@@ -1392,7 +1405,7 @@ jobs:
           cageforge-upstream-review
           -- --test-threads=1
       - name: Upload coverage artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cageforge-portable-coverage
           path: coverage/*.xml

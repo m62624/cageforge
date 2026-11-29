@@ -29,7 +29,7 @@ repository = "https://github.com/m62624/cageforge"
 rust-version = "1.88"
 
 [workspace.metadata.dist]
-cargo-dist-version = "0.31.0"
+cargo-dist-version = "0.34.0"
 ci = "github"
 installers = ["shell", "powershell", "homebrew", "msi"]
 tap = "m62624/homebrew-cageforge"
@@ -48,6 +48,8 @@ install-path = "CARGO_HOME"
 install-updater = false
 
 [workspace.metadata.dist.github-custom-runners]
+aarch64-apple-darwin = { runner = "macos-26", host = "aarch64-apple-darwin" }
+x86_64-apple-darwin = { runner = "macos-26-intel", host = "x86_64-apple-darwin" }
 aarch64-pc-windows-msvc = "windows-2025"
 
 [workspace.lints.rust]
