@@ -26,7 +26,6 @@ edition = "2024"
 authors = ["Mansur Azatbek <mansur62624@gmail.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/m62624/cageforge"
-homepage = "https://github.com/m62624/cageforge"
 rust-version = "1.88"
 
 [workspace.metadata.dist]
@@ -66,7 +65,6 @@ codegen-units = 16
 
 [workspace.dependencies]
 cageforge = { path = "crates/cageforge", version = "0.7.1" }
-cageforge-cli = { path = "crates/cageforge-cli", version = "0.7.1" }
 cageforge-command = { path = "crates/cageforge-command", version = "0.7.1" }
 cageforge-backend-api = { path = "crates/cageforge-backend-api", version = "0.7.1" }
 cageforge-bwrap = { path = "crates/cageforge-bwrap", version = "0.7.1", default-features = false }

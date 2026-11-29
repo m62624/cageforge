@@ -50,5 +50,8 @@ cageforge-windows.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 cageforge-macos.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

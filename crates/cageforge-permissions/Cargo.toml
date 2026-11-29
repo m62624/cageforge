@@ -10,6 +10,7 @@ description = "Typed preflight permission requests and host-owned grants for Cag
 readme = "README.md"
 
 [dependencies]
+cageforge-path.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -23,6 +24,7 @@ windows-sys = { workspace = true, features = [
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
+    "Win32_System_SystemServices",
 ] }
 
 [target.'cfg(unix)'.dependencies]

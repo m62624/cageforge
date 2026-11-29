@@ -1012,6 +1012,27 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeClosePermissionGrant
     }
 }
 
+/// Verifies an absolute local directory using the shared Rust owner policy.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeVerifyOwnerDirectory<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    value: JString<'caller>,
+    private: jni::sys::jboolean,
+) {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::OwnerDirectory, |env| {
+        let path = java_string(env, value, "owner directory")?;
+        let policy = if private {
+            cageforge::OwnerDirectoryPolicy::ExclusiveAccess
+        } else {
+            cageforge::OwnerDirectoryPolicy::ExclusiveWrite
+        };
+        cageforge::open_owner_directory(Path::new(&path), policy)
+            .map(drop)
+            .map_err(|err| BindingError::new(BindingErrorKind::OwnerDirectory, err.to_string()))
+    })
+}
+
 /// Opens a host-owned permission store at an absolute path.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeOpenPermissionStore<'caller>(

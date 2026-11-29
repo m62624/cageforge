@@ -14,6 +14,7 @@ from ._cageforge import (
     CageforgeInvalidPageSizeError,
     CageforgeLaunchError,
     CageforgeListingSnapshotExpiredError,
+    CageforgeOwnerDirectoryError,
     CageforgePermissionError,
     CageforgeProcessError,
     CageforgeStoreError,
@@ -29,6 +30,7 @@ from ._cageforge import (
     GrantPageCursor,
     GrantSummary,
     LocalIpcEndpoint,
+    OwnerDirectoryPolicy,
     PermissionApprover,
     PermissionEscalationRequest,
     PermissionGrant,
@@ -41,6 +43,7 @@ from ._cageforge import (
     UnsupportedPlatformError,
     WindowsSetup,
     native_target,
+    verify_owner_directory,
 )
 
 __all__ = [
@@ -55,6 +58,7 @@ __all__ = [
     "CageforgeInvalidPageSizeError",
     "CageforgeLaunchError",
     "CageforgeListingSnapshotExpiredError",
+    "CageforgeOwnerDirectoryError",
     "CageforgePermissionError",
     "CageforgeProcessError",
     "CageforgeStoreError",
@@ -70,6 +74,7 @@ __all__ = [
     "GrantPageCursor",
     "GrantSummary",
     "LocalIpcEndpoint",
+    "OwnerDirectoryPolicy",
     "PermissionApprover",
     "PermissionEscalationRequest",
     "PermissionGrant",
@@ -82,6 +87,7 @@ __all__ = [
     "UnsupportedPlatformError",
     "WindowsSetup",
     "native_target",
+    "verify_owner_directory",
     "wait_for_async",
 ]
 

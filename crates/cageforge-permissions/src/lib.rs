@@ -11,6 +11,11 @@
 
 #![deny(missing_docs)]
 
+mod owner_directory;
+pub use owner_directory::{
+    OwnerDirectoryError, OwnerDirectoryPolicy, open_owner_directory, verify_owner_directory,
+};
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

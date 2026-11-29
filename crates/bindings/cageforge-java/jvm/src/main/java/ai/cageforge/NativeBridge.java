@@ -80,6 +80,8 @@ final class NativeBridge {
 
     static native void nativeClosePermissionGrant(long grant);
 
+    static native void nativeVerifyOwnerDirectory(String path, boolean exclusiveAccess);
+
     static native long nativeOpenPermissionStore(String path);
 
     static native long nativePermissionStoreGet(long store, long request);

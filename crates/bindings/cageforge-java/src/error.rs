@@ -13,6 +13,7 @@ pub(crate) enum BindingErrorKind {
     Launch,
     Permission,
     Escalation,
+    OwnerDirectory,
     PermissionStore,
     StorePath,
     GrantNotFound,
@@ -46,6 +47,9 @@ impl BindingErrorKind {
             Self::Escalation => {
                 env.find_class(jni::jni_str!("ai/cageforge/CageforgeEscalationException"))
             }
+            Self::OwnerDirectory => env.find_class(jni::jni_str!(
+                "ai/cageforge/CageforgeOwnerDirectoryException"
+            )),
             Self::PermissionStore => env.find_class(jni::jni_str!(
                 "ai/cageforge/CageforgePermissionStoreException"
             )),

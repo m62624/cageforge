@@ -385,8 +385,14 @@ int main(int argc, char **argv) {
         .expect("make runtime payload executable");
 }
 
+fn backend_config() -> MacosBackendConfig {
+    MacosBackendConfig::new()
+        .with_helper_executable(env!("CARGO_BIN_EXE_cageforge-macos-helper"))
+        .expect("Cargo supplies an absolute path to the macOS helper")
+}
+
 fn backend() -> MacosBackend {
-    MacosBackend::new(MacosBackendConfig::new()).expect("macOS Seatbelt is available")
+    MacosBackend::new(backend_config()).expect("macOS Seatbelt is available")
 }
 
 #[test]
@@ -1914,7 +1920,7 @@ fn timeout_terminates_the_complete_seatbelt_process_group() {
     let (command, effective, context) =
         request_for(workspace.path(), &policy, shell_command("sleep 30 & wait"));
     let backend = MacosBackend::new(
-        MacosBackendConfig::new()
+        backend_config()
             .with_default_timeout(Duration::from_millis(100))
             .expect("timeout"),
     )

@@ -2,6 +2,7 @@
 # ruff: noqa: E501, F401, F403, F405
 
 import builtins
+import enum
 import os
 import pathlib
 import typing
@@ -17,6 +18,7 @@ __all__ = [
     "CageforgeInvalidPageSizeError",
     "CageforgeLaunchError",
     "CageforgeListingSnapshotExpiredError",
+    "CageforgeOwnerDirectoryError",
     "CageforgePermissionError",
     "CageforgeProcessError",
     "CageforgeStoreError",
@@ -32,6 +34,7 @@ __all__ = [
     "GrantPageCursor",
     "GrantSummary",
     "LocalIpcEndpoint",
+    "OwnerDirectoryPolicy",
     "PermissionApprover",
     "PermissionEscalationRequest",
     "PermissionGrant",
@@ -44,6 +47,7 @@ __all__ = [
     "UnsupportedPlatformError",
     "WindowsSetup",
     "native_target",
+    "verify_owner_directory",
 ]
 
 @typing.final
@@ -175,6 +179,12 @@ class CageforgeLaunchError(CageforgeError):
 class CageforgeListingSnapshotExpiredError(CageforgeStoreError):
     r"""
     The permission listing changed before the next page was requested.
+    """
+    ...
+
+class CageforgeOwnerDirectoryError(CageforgePermissionError):
+    r"""
+    The native directory could not be verified under the requested owner policy.
     """
     ...
 
@@ -648,4 +658,23 @@ class WindowsSetup:
         Removes the owner-scoped Windows boundary.
         """
 
+@typing.final
+class OwnerDirectoryPolicy(enum.Enum):
+    r"""
+    Access required on the directory being inspected.
+    """
+    EXCLUSIVE_WRITE = ...
+    r"""
+    Other accounts may read and traverse the directory.
+    """
+    EXCLUSIVE_ACCESS = ...
+    r"""
+    Only trusted principals may access the directory.
+    """
+
 def native_target() -> builtins.str: ...
+
+def verify_owner_directory(path: builtins.str | os.PathLike[str] | pathlib.Path, policy: OwnerDirectoryPolicy) -> None:
+    r"""
+    Check an absolute native directory path at the time of the call.
+    """
