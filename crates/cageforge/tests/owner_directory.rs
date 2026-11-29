@@ -3,7 +3,7 @@
 //! Exercise the public facade against real native filesystem objects.
 
 use cageforge::{OwnerDirectoryError, OwnerDirectoryPolicy, verify_owner_directory};
-use std::fs::{self, File};
+use std::fs;
 use tempfile::tempdir;
 
 use OwnerDirectoryPolicy::{ExclusiveAccess, ExclusiveWrite};
@@ -27,7 +27,7 @@ mod unix {
         let root = tempdir().unwrap();
         let path = root.path().join("control");
         fs::create_dir(&path).unwrap();
-        let opened = File::open(&path).unwrap();
+        let opened = fs::File::open(&path).unwrap();
         fs::rename(&path, root.path().join("moved")).unwrap();
         fs::create_dir(&path).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o777)).unwrap();
@@ -95,7 +95,7 @@ fn macos_reads_extended_grants_even_with_private_mode_bits() {
     use std::process::Command;
     let root = tempdir().unwrap();
     fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
-    let file = File::open(root.path()).unwrap();
+    let file = fs::File::open(root.path()).unwrap();
     let chmod = |action: &str, ace: &str| {
         assert!(
             Command::new("/bin/chmod")
