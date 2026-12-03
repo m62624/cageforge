@@ -271,6 +271,35 @@ fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
     let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
     let (stop_sender, stop_receiver) = mpsc::channel();
     let connected = thread::spawn(move || {
+        // Deliberately accessible to ordinary low-integrity clients. A denied
+        // sandbox open must come from its IPC boundary, not the fixture DACL.
+        let descriptor_text = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;WD)S:(ML;;NW;;;LW)"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect::<Vec<_>>();
+        let mut descriptor = std::ptr::null_mut();
+        if unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                descriptor_text.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        } == 0
+        {
+            let error = format!(
+                "create permissive pipe fixture descriptor: Windows error {}",
+                unsafe { GetLastError() }
+            );
+            let _ = ready_sender.send(Err(error.clone()));
+            return Err(error);
+        }
+        let descriptor = LocalSecurityDescriptor(descriptor);
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0,
+            bInheritHandle: 0,
+        };
         let create_instance = |first_instance: bool| -> Result<OwnedHandle, String> {
             let flags = PIPE_ACCESS_DUPLEX
                 | if first_instance {
@@ -287,7 +316,7 @@ fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
                     4096,
                     4096,
                     NAMED_PIPE_FIXTURE_DEFAULT_TIMEOUT_MS,
-                    std::ptr::null(),
+                    &attributes,
                 )
             };
             if raw_handle.is_null() || raw_handle == INVALID_HANDLE_VALUE {
@@ -485,8 +514,51 @@ fn windows_named_pipe_allowlist_is_enforced_by_the_native_boundary() {
         "named-pipe descendant probe did not report its result: {stdout}"
     );
     drop(child);
+
+    // A host client proves the sibling exists and accepts this same access.
+    let baseline = Command::new(&fixture)
+        .env(SANDBOX_FIXTURE_MODE, "named-pipe-accessible")
+        .env(SANDBOX_FIXTURE_NAMED_PIPE_DENIED, &denied_name)
+        .output()
+        .expect("run unsandboxed named-pipe control");
+    assert!(baseline.status.success(), "control failed: {:?}", baseline);
+    let environment = EnvironmentSpec::inherit_core()
+        .with_var(SANDBOX_FIXTURE_MODE, "named-pipe-empty-descendant")
+        .expect("mode")
+        .with_var(SANDBOX_FIXTURE_NAMED_PIPE_DENIED, &denied_name)
+        .expect("pipe");
+    for network in [NetworkPolicy::disabled(), NetworkPolicy::enabled()] {
+        let (command, effective, context) = request_with_full_filesystem_environment(
+            &workspace,
+            network,
+            access_fixture_command(&fixture),
+            environment.clone(),
+        );
+        let prepared = backend
+            .prepare(BackendRequest::new(&command, &effective), &context)
+            .expect("prepare empty IPC allowlist");
+        let mut child = backend
+            .spawn(prepared)
+            .expect("spawn empty IPC allowlist probe");
+        let status = child.wait().expect("wait empty IPC allowlist probe");
+        let mut stderr = String::new();
+        child
+            .stderr()
+            .expect("stderr")
+            .read_to_string(&mut stderr)
+            .expect("read stderr");
+        assert!(
+            status.success(),
+            "empty IPC allowlist failed: {status}; {stderr}"
+        );
+        drop(child);
+    }
     assert!(allowed_server.finish().expect("approved named-pipe server"));
-    assert!(!denied_server.finish().expect("denied named-pipe server"));
+    assert!(
+        denied_server
+            .finish()
+            .expect("host control named-pipe server")
+    );
     assert_no_connection(&loopback_target, "named-pipe descendant loopback bypass");
 
     drop(backend);

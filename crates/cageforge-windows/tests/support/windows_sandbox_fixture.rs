@@ -166,6 +166,12 @@ fn run() -> Result<(), String> {
         "unrelated-handle" => signal_unrelated_handle(),
         "unrelated-named-object" => signal_unrelated_named_object(),
         "named-pipe" => named_pipe_probe(),
+        #[cfg(target_os = "windows")]
+        "named-pipe-accessible" => named_pipe_access_probe(false),
+        #[cfg(target_os = "windows")]
+        "named-pipe-closed" => named_pipe_access_probe(true),
+        #[cfg(target_os = "windows")]
+        "named-pipe-empty-descendant" => named_pipe_empty_descendant_probe(),
         "named-pipe-descendant" => named_pipe_descendant_probe(),
         _ => Err(format!("unsupported fixture mode {mode:?}")),
     }
@@ -507,6 +513,12 @@ fn named_pipe_probe() -> Result<(), String> {
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
 fn open_named_pipe(name: &OsString) -> Result<OwnedHandle, u32> {
+    open_named_pipe_access(name, FILE_GENERIC_READ | FILE_GENERIC_WRITE)
+}
+
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn open_named_pipe_access(name: &OsString, access: u32) -> Result<OwnedHandle, u32> {
     let wide = name
         .as_os_str()
         .encode_wide()
@@ -518,7 +530,7 @@ fn open_named_pipe(name: &OsString) -> Result<OwnedHandle, u32> {
     let handle = unsafe {
         CreateFileW(
             wide.as_ptr(),
-            FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+            access,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             std::ptr::null(),
             OPEN_EXISTING,
@@ -531,6 +543,40 @@ fn open_named_pipe(name: &OsString) -> Result<OwnedHandle, u32> {
     } else {
         Ok(unsafe { OwnedHandle::from_raw_handle(handle as _) })
     }
+}
+
+#[cfg(target_os = "windows")]
+fn named_pipe_access_probe(expect_denied: bool) -> Result<(), String> {
+    let name = environment(NAMED_PIPE_DENIED)?;
+    for (label, access) in [
+        ("read", FILE_GENERIC_READ),
+        ("write", FILE_GENERIC_WRITE),
+        ("read/write", FILE_GENERIC_READ | FILE_GENERIC_WRITE),
+    ] {
+        match open_named_pipe_access(&name, access) {
+            Ok(_) if !expect_denied => {}
+            Err(ERROR_ACCESS_DENIED) if expect_denied => {}
+            other => {
+                return Err(format!(
+                    "named pipe {name:?}, {label}, expected denied={expect_denied}: {other:?}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn named_pipe_empty_descendant_probe() -> Result<(), String> {
+    named_pipe_access_probe(true)?;
+    let status = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+        .env(MODE, "named-pipe-closed")
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(format!("empty IPC descendant failed: {status}"));
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]

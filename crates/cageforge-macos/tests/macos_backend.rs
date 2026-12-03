@@ -2632,6 +2632,36 @@ fn restricted_unix_socket_policy_denies_an_unlisted_path() {
 }
 
 #[test]
+fn empty_unix_socket_allowlist_denies_an_accessible_endpoint() {
+    let sockets = TempDir::new().expect("socket directory");
+    let path = sockets.path().join("unlisted.sock");
+    let listener = UnixListener::bind(&path).expect("live endpoint");
+    let control = std::os::unix::net::UnixStream::connect(&path).expect("host control connect");
+    let (accepted, _) = listener.accept().expect("host control accept");
+    drop((control, accepted));
+    let workspace = TempDir::new().expect("workspace");
+    let backend = backend();
+    for network in [
+        NetworkPolicy::disabled(),
+        NetworkPolicy::enabled().with_unix_socket_mode(UnixSocketMode::Restricted),
+    ] {
+        let policy = SandboxPolicy::new(FilesystemPolicy::unrestricted(), network);
+        let (command, effective, context) =
+            unix_network_request(workspace.path(), &policy, "unix-denied", &path);
+        let prepared = backend
+            .prepare(BackendRequest::new(&command, &effective), &context)
+            .expect("prepare empty IPC allowlist");
+        let mut child = backend.spawn(prepared).expect("spawn empty IPC allowlist");
+        assert_eq!(child.wait().expect("wait").code(), Some(0));
+    }
+    listener.set_nonblocking(true).expect("nonblocking");
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
 fn restricted_unix_socket_policy_allows_an_existing_symlink_alias() {
     use std::os::unix::fs::symlink;
 
