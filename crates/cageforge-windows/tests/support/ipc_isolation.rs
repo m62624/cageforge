@@ -18,8 +18,8 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::Isolation::DeriveAppContainerSidFromAppContainerName;
 use windows_sys::Win32::Security::{
-    DACL_SECURITY_INFORMATION, FreeSid, LABEL_SECURITY_INFORMATION, SECURITY_CAPABILITIES,
-    SetFileSecurityW,
+    DACL_SECURITY_INFORMATION, FreeSid, GetTokenInformation, LABEL_SECURITY_INFORMATION,
+    SECURITY_CAPABILITIES, SetFileSecurityW, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -28,9 +28,9 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
-    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess,
-    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
-    PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
+    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
+    GetExitCodeProcess, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    OpenProcessToken, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, ResumeThread, STARTUPINFOEXW,
     UpdateProcThreadAttribute, WaitForSingleObject,
 };
@@ -99,6 +99,56 @@ impl Drop for LocalAllocation {
 fn wide(value: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     value.as_ref().encode_wide().chain([0]).collect()
+}
+
+#[allow(unsafe_code)]
+fn current_user_sid() -> String {
+    let mut raw = ptr::null_mut();
+    assert_ne!(
+        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) },
+        0
+    );
+    let token = unsafe { OwnedHandle::from_raw_handle(raw as _) };
+    let mut bytes = 0;
+    unsafe {
+        GetTokenInformation(
+            token.as_raw_handle() as _,
+            TokenUser,
+            ptr::null_mut(),
+            0,
+            &mut bytes,
+        );
+    }
+    assert!(bytes as usize >= size_of::<TOKEN_USER>());
+    let mut storage = vec![0usize; (bytes as usize).div_ceil(size_of::<usize>())];
+    assert_ne!(
+        unsafe {
+            GetTokenInformation(
+                token.as_raw_handle() as _,
+                TokenUser,
+                storage.as_mut_ptr().cast(),
+                bytes,
+                &mut bytes,
+            )
+        },
+        0
+    );
+    let sid = unsafe { (*(storage.as_ptr().cast::<TOKEN_USER>())).User.Sid };
+    sid_string(sid)
+}
+
+#[allow(unsafe_code)]
+fn sid_string(sid: *mut c_void) -> String {
+    let mut text = ptr::null_mut();
+    assert_ne!(unsafe { ConvertSidToStringSidW(sid, &mut text) }, 0);
+    let allocated = LocalAllocation(text.cast());
+    let mut length = 0;
+    while unsafe { *text.add(length) } != 0 {
+        length += 1;
+    }
+    let text = String::from_utf16(unsafe { std::slice::from_raw_parts(text, length) }).unwrap();
+    drop(allocated);
+    text
 }
 
 #[allow(unsafe_code)]
@@ -319,15 +369,8 @@ fn lpac_can_qualify_exact_named_pipe_access_without_a_profile() {
     let status = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut package) };
     assert_eq!(status, 0, "derive package SID HRESULT");
     let package = PackageSid(package);
-    let mut text = ptr::null_mut();
-    assert_ne!(unsafe { ConvertSidToStringSidW(package.0, &mut text) }, 0);
-    let allocated = LocalAllocation(text.cast());
-    let mut len = 0;
-    while unsafe { *text.add(len) } != 0 {
-        len += 1;
-    }
-    let sid = String::from_utf16(unsafe { std::slice::from_raw_parts(text, len) }).unwrap();
-    drop(allocated);
+    let sid = sid_string(package.0);
+    let creator = current_user_sid();
     allow_test_package(temp.path(), &sid);
     let fixture = temp.path().join("ipc-fixture.exe");
     std::fs::copy(
@@ -348,7 +391,7 @@ fn lpac_can_qualify_exact_named_pipe_access_without_a_profile() {
     .expect("ambient pipe");
     let approved_server = super::start_test_named_pipe_with_descriptor(
         &allowed,
-        &format!("D:P(A;;GA;;;WD)(A;;GA;;;{sid})S:(ML;;NW;;;LW)"),
+        &format!("D:P(A;;FA;;;{creator})(A;;0x12019f;;;{sid})S:(ML;;NW;;;LW)"),
     )
     .expect("approved pipe");
     for pipe in [&ordinary, &ambient, &allowed] {
@@ -359,7 +402,7 @@ fn lpac_can_qualify_exact_named_pipe_access_without_a_profile() {
             .expect("host access control");
         assert!(
             control.status.success(),
-            "control failed: {control:?}; ordinary={}; ambient={}; allowed={}; package={sid}",
+            "control failed: {control:?}; ordinary={}; ambient={}; allowed={}; package={sid}; creator={creator}",
             ordinary_server.descriptor,
             ambient_server.descriptor,
             approved_server.descriptor
