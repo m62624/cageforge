@@ -18,7 +18,7 @@ use std::os::windows::io::{FromRawHandle, OwnedHandle};
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER,
-    ERROR_PRIVILEGE_NOT_HELD, GetLastError, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    ERROR_PIPE_BUSY, ERROR_PRIVILEGE_NOT_HELD, GetLastError, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
 };
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -84,6 +84,13 @@ const FIXTURE_IO_TIMEOUT: Duration = Duration::from_secs(30);
 const UNRELATED_HANDLE: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_UNRELATED_HANDLE";
 #[cfg(target_os = "windows")]
 const UNRELATED_NAMED_OBJECT: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_UNRELATED_NAMED_OBJECT";
+
+#[cfg(target_os = "windows")]
+#[derive(Debug)]
+struct PipeOpenError {
+    operation: &'static str,
+    code: u32,
+}
 
 fn main() -> ExitCode {
     let result = match std::env::args_os().nth(1).as_deref() {
@@ -516,36 +523,49 @@ fn named_pipe_probe() -> Result<(), String> {
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
 fn open_named_pipe(name: &OsString) -> Result<OwnedHandle, u32> {
-    open_named_pipe_access(name, FILE_GENERIC_READ | FILE_GENERIC_WRITE)
+    open_named_pipe_access(name, FILE_GENERIC_READ | FILE_GENERIC_WRITE).map_err(|error| error.code)
 }
 
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
-fn open_named_pipe_access(name: &OsString, access: u32) -> Result<OwnedHandle, u32> {
+fn open_named_pipe_access(name: &OsString, access: u32) -> Result<OwnedHandle, PipeOpenError> {
     let wide = name
         .as_os_str()
         .encode_wide()
-        .chain(std::iter::once(0))
+        .chain([0])
         .collect::<Vec<_>>();
-    if unsafe { WaitNamedPipeW(wide.as_ptr(), 1_000) } == 0 {
-        return Err(unsafe { GetLastError() });
+    // The access check under test is CreateFileW. Waiting is only a retry for
+    // a busy server, not a substitute for attempting the requested open.
+    for attempt in 0..2 {
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                access,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_OVERLAPPED,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle != INVALID_HANDLE_VALUE {
+            return Ok(unsafe { OwnedHandle::from_raw_handle(handle as _) });
+        }
+        let code = unsafe { GetLastError() };
+        if code != ERROR_PIPE_BUSY || attempt == 1 {
+            return Err(PipeOpenError {
+                operation: "CreateFileW",
+                code,
+            });
+        }
+        if unsafe { WaitNamedPipeW(wide.as_ptr(), 1_000) } == 0 {
+            return Err(PipeOpenError {
+                operation: "WaitNamedPipeW",
+                code: unsafe { GetLastError() },
+            });
+        }
     }
-    let handle = unsafe {
-        CreateFileW(
-            wide.as_ptr(),
-            access,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            std::ptr::null(),
-            OPEN_EXISTING,
-            FILE_FLAG_OVERLAPPED,
-            std::ptr::null_mut(),
-        )
-    };
-    if handle == INVALID_HANDLE_VALUE {
-        Err(unsafe { GetLastError() })
-    } else {
-        Ok(unsafe { OwnedHandle::from_raw_handle(handle as _) })
-    }
+    unreachable!("bounded pipe-open attempts always return")
 }
 
 #[cfg(target_os = "windows")]
@@ -558,7 +578,10 @@ fn named_pipe_access_probe(expect_denied: bool) -> Result<(), String> {
     ] {
         match open_named_pipe_access(&name, access) {
             Ok(_) if !expect_denied => {}
-            Err(ERROR_ACCESS_DENIED) if expect_denied => {}
+            Err(error)
+                if expect_denied
+                    && error.operation == "CreateFileW"
+                    && error.code == ERROR_ACCESS_DENIED => {}
             other => {
                 return Err(format!(
                     "named pipe {name:?}, {label}, expected denied={expect_denied}: {other:?}"

@@ -357,7 +357,13 @@ fn lpac_can_qualify_exact_named_pipe_access_without_a_profile() {
             .env(super::SANDBOX_FIXTURE_NAMED_PIPE_DENIED, pipe)
             .output()
             .expect("host access control");
-        assert!(control.status.success(), "control failed: {control:?}");
+        assert!(
+            control.status.success(),
+            "control failed: {control:?}; ordinary={}; ambient={}; allowed={}; package={sid}",
+            ordinary_server.descriptor,
+            ambient_server.descriptor,
+            approved_server.descriptor
+        );
     }
     run_probe(
         &fixture,

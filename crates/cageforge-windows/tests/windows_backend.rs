@@ -39,10 +39,13 @@ use windows_sys::Win32::Foundation::{
     WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    ConvertSecurityDescriptorToStringSecurityDescriptorW,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+    SE_KERNEL_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_GROUPS, TOKEN_QUERY, TokenRestrictedSids,
+    DACL_SECURITY_INFORMATION, GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_GROUPS, TOKEN_QUERY,
+    TokenRestrictedSids,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
 use windows_sys::Win32::System::Diagnostics::Debug::{
@@ -239,6 +242,7 @@ fn setup_test_lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 struct TestNamedPipeServer {
+    descriptor: String,
     stop_sender: mpsc::Sender<()>,
     connected: Option<thread::JoinHandle<Result<bool, String>>>,
 }
@@ -261,6 +265,51 @@ impl Drop for TestNamedPipeServer {
             let _ = thread.join();
         }
     }
+}
+
+#[allow(unsafe_code)]
+fn test_pipe_descriptor(handle: &OwnedHandle) -> Result<String, String> {
+    let mut descriptor = std::ptr::null_mut();
+    let code = unsafe {
+        GetSecurityInfo(
+            handle.as_raw_handle() as _,
+            SE_KERNEL_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    if code != 0 {
+        return Err(format!("read test pipe descriptor: {code}"));
+    }
+    let descriptor = LocalSecurityDescriptor(descriptor);
+    let mut text = std::ptr::null_mut();
+    if unsafe {
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            descriptor.0,
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &mut text,
+            std::ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(format!("format test pipe descriptor: {}", unsafe {
+            GetLastError()
+        }));
+    }
+    let allocation = LocalSecurityDescriptor(text.cast());
+    let mut length = 0;
+    while unsafe { *text.add(length) } != 0 {
+        length += 1;
+    }
+    let result = String::from_utf16(unsafe { std::slice::from_raw_parts(text, length) })
+        .map_err(|e| format!("test pipe descriptor encoding: {e}"));
+    drop(allocation);
+    result
 }
 
 #[allow(unsafe_code)]
@@ -361,7 +410,15 @@ fn start_test_named_pipe_with_descriptor(
             }
         }
         if let Some(sender) = ready_sender.take() {
-            let _ = sender.send(Ok(()));
+            match test_pipe_descriptor(&handles[0]) {
+                Ok(descriptor) => {
+                    let _ = sender.send(Ok(descriptor));
+                }
+                Err(error) => {
+                    let _ = sender.send(Err(error.clone()));
+                    return Err(error);
+                }
+            }
         }
         loop {
             if stop_receiver.try_recv().is_ok() {
@@ -400,7 +457,8 @@ fn start_test_named_pipe_with_descriptor(
         }
     });
     match ready_receiver.recv_timeout(FIXTURE_START_DEADLINE) {
-        Ok(Ok(())) => Ok(TestNamedPipeServer {
+        Ok(Ok(descriptor)) => Ok(TestNamedPipeServer {
+            descriptor,
             stop_sender,
             connected: Some(connected),
         }),
