@@ -5,6 +5,8 @@
 //! These probes deliberately use Win32 process creation directly: they test an
 //! OS primitive, not the Cageforge backend. Passing them cannot establish the
 //! backend's filesystem, network, descendant or cleanup contract.
+//! The probe owns a unique per-user AppContainer profile and deletes it after
+//! its children exit. Deriving a SID alone does not provision that profile.
 
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -16,7 +18,9 @@ use windows_sys::Win32::Foundation::{GetLastError, LocalFree, WAIT_OBJECT_0};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
-use windows_sys::Win32::Security::Isolation::DeriveAppContainerSidFromAppContainerName;
+use windows_sys::Win32::Security::Isolation::{
+    CreateAppContainerProfile, DeleteAppContainerProfile,
+};
 use windows_sys::Win32::Security::{
     DACL_SECURITY_INFORMATION, FreeSid, GetTokenInformation, LABEL_SECURITY_INFORMATION,
     SECURITY_CAPABILITIES, SetFileSecurityW, TOKEN_QUERY, TOKEN_USER, TokenUser,
@@ -43,6 +47,12 @@ struct ProcessOwner {
 struct Attributes {
     storage: Vec<usize>,
     initialized: bool,
+}
+
+struct TestProfile {
+    name: Vec<u16>,
+    sid: PackageSid,
+    owned: bool,
 }
 
 struct PackageSid(*mut c_void);
@@ -75,6 +85,54 @@ impl Drop for Attributes {
 impl Attributes {
     fn pointer(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
         self.storage.as_mut_ptr().cast()
+    }
+}
+
+impl TestProfile {
+    #[allow(unsafe_code)]
+    fn create(name: Vec<u16>) -> Self {
+        let mut sid = ptr::null_mut();
+        let status = unsafe {
+            CreateAppContainerProfile(
+                name.as_ptr(),
+                name.as_ptr(),
+                name.as_ptr(),
+                ptr::null(),
+                0,
+                &mut sid,
+            )
+        };
+        // A collision is an error, never permission to adopt or delete a
+        // pre-existing profile that this test does not own.
+        assert_eq!(status, 0, "create fresh test profile HRESULT {status:#x}");
+        assert!(!sid.is_null(), "profile creation returned no SID");
+        Self {
+            name,
+            sid: PackageSid(sid),
+            owned: true,
+        }
+    }
+
+    #[allow(unsafe_code)]
+    fn delete(&mut self) -> Result<(), String> {
+        let status = unsafe { DeleteAppContainerProfile(self.name.as_ptr()) };
+        if status != 0 {
+            return Err(format!("delete test profile HRESULT {status:#x}"));
+        }
+        self.owned = false;
+        Ok(())
+    }
+}
+
+impl Drop for TestProfile {
+    fn drop(&mut self) {
+        if self.owned
+            && let Err(error) = self.delete()
+        {
+            // Keep a primary assertion failure intact while still
+            // reporting a cleanup failure on the panic path.
+            eprintln!("LPAC qualification cleanup failed: {error}");
+        }
     }
 }
 
@@ -196,6 +254,15 @@ fn run_probe(
     allowed: Option<&str>,
     log: &Path,
 ) {
+    let image = std::fs::metadata(fixture).expect("LPAC fixture metadata");
+    assert!(
+        fixture.is_absolute() && image.is_file() && image.len() > 0,
+        "LPAC image must be a nonempty file at an absolute path: {fixture:?}"
+    );
+    assert!(
+        directory.is_absolute() && directory.is_dir(),
+        "LPAC working directory must exist at an absolute path: {directory:?}"
+    );
     let mut capabilities = SECURITY_CAPABILITIES {
         AppContainerSid: package.0,
         Capabilities: ptr::null_mut(),
@@ -297,28 +364,32 @@ fn run_probe(
     startup.lpAttributeList = attributes.pointer();
     let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
     let mut command = wide(format!("\"{}\"", fixture.display()));
-    assert_ne!(
-        unsafe {
-            CreateProcessW(
-                wide(fixture).as_ptr(),
-                command.as_mut_ptr(),
-                ptr::null(),
-                ptr::null(),
-                0,
-                EXTENDED_STARTUPINFO_PRESENT
-                    | CREATE_UNICODE_ENVIRONMENT
-                    | CREATE_SUSPENDED
-                    | CREATE_NO_WINDOW,
-                environment.as_ptr().cast(),
-                wide(directory).as_ptr(),
-                &startup.StartupInfo,
-                &mut info,
-            )
-        },
-        0,
-        "LPAC process creation: {}",
-        unsafe { GetLastError() }
-    );
+    let application = wide(fixture);
+    let current_directory = wide(directory);
+    let created = unsafe {
+        CreateProcessW(
+            application.as_ptr(),
+            command.as_mut_ptr(),
+            ptr::null(),
+            ptr::null(),
+            0,
+            EXTENDED_STARTUPINFO_PRESENT
+                | CREATE_UNICODE_ENVIRONMENT
+                | CREATE_SUSPENDED
+                | CREATE_NO_WINDOW,
+            environment.as_ptr().cast(),
+            current_directory.as_ptr(),
+            &startup.StartupInfo,
+            &mut info,
+        )
+    };
+    if created == 0 {
+        let error = unsafe { GetLastError() };
+        panic!(
+            "LPAC process creation: {error}; image={fixture:?}; bytes={}; directory={directory:?}; profile=created; capabilities=0",
+            image.len()
+        );
+    }
     let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess as _) };
     let thread = unsafe { OwnedHandle::from_raw_handle(info.hThread as _) };
     // No untrusted instruction runs before its Job is assigned.
@@ -358,7 +429,7 @@ fn run_probe(
 
 #[test]
 #[allow(unsafe_code)]
-fn lpac_can_qualify_exact_named_pipe_access_without_a_profile() {
+fn lpac_can_qualify_exact_named_pipe_access_with_a_profile() {
     super::pipe_security::require_host_integrity().expect("host control integrity");
     let temp = tempfile::tempdir().expect("test workspace");
     let name = wide(format!(
@@ -366,10 +437,8 @@ fn lpac_can_qualify_exact_named_pipe_access_without_a_profile() {
         std::process::id(),
         temp.path().file_name().unwrap().display()
     ));
-    let mut package = ptr::null_mut();
-    let status = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut package) };
-    assert_eq!(status, 0, "derive package SID HRESULT");
-    let package = PackageSid(package);
+    let mut profile = TestProfile::create(name);
+    let package = &profile.sid;
     let sid = sid_string(package.0);
     let creator = current_user_sid();
     allow_test_package(temp.path(), &sid);
@@ -427,7 +496,7 @@ fn lpac_can_qualify_exact_named_pipe_access_without_a_profile() {
     run_probe(
         &fixture,
         temp.path(),
-        &package,
+        package,
         &ordinary,
         None,
         &temp.path().join("empty.log"),
@@ -435,7 +504,7 @@ fn lpac_can_qualify_exact_named_pipe_access_without_a_profile() {
     run_probe(
         &fixture,
         temp.path(),
-        &package,
+        package,
         &ordinary,
         Some(&allowed),
         &temp.path().join("allowed.log"),
@@ -443,10 +512,11 @@ fn lpac_can_qualify_exact_named_pipe_access_without_a_profile() {
     run_probe(
         &fixture,
         temp.path(),
-        &package,
+        package,
         &ambient,
         None,
         &temp.path().join("ambient.log"),
     );
     drop((ordinary_server, ambient_server, approved_server));
+    profile.delete().expect("delete owned test profile");
 }
