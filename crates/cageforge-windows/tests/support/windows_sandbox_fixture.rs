@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#[cfg(target_os = "windows")]
+mod pipe_security;
+
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
@@ -569,34 +572,10 @@ fn open_named_pipe_access(name: &OsString, access: u32) -> Result<OwnedHandle, P
 }
 
 #[cfg(target_os = "windows")]
-#[allow(unsafe_code)]
 fn pipe_client_token_description() -> String {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Security::{
-        GetTokenInformation, IsTokenRestricted, TokenIsAppContainer,
-    };
-    let mut raw = std::ptr::null_mut();
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) } == 0 {
-        return format!("OpenProcessToken={}", unsafe { GetLastError() });
-    }
-    let token = unsafe { OwnedHandle::from_raw_handle(raw as _) };
-    let mut app = 0u32;
-    let mut bytes = 0;
-    if unsafe {
-        GetTokenInformation(
-            token.as_raw_handle() as _,
-            TokenIsAppContainer,
-            (&mut app as *mut u32).cast(),
-            std::mem::size_of::<u32>() as u32,
-            &mut bytes,
-        )
-    } == 0
-    {
-        return format!("TokenIsAppContainer query={}", unsafe { GetLastError() });
-    }
-    format!("app_container={app}, restricted={}", unsafe {
-        IsTokenRestricted(token.as_raw_handle() as _)
-    })
+    let descriptor = std::env::var(pipe_security::DESCRIPTOR_ENV).ok();
+    pipe_security::observe(descriptor.as_deref())
+        .unwrap_or_else(|error| format!("client diagnostic failed: {error}"))
 }
 
 #[cfg(target_os = "windows")]

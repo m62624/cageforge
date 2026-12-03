@@ -4,6 +4,8 @@
 
 #[path = "support/ipc_isolation.rs"]
 mod ipc_isolation;
+#[path = "support/pipe_security.rs"]
+mod pipe_security;
 
 use std::ffi::c_void;
 use std::fs;
@@ -44,8 +46,9 @@ use windows_sys::Win32::Security::Authorization::{
     SE_KERNEL_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    DACL_SECURITY_INFORMATION, GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_GROUPS, TOKEN_QUERY,
-    TokenRestrictedSids,
+    DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, GetSecurityDescriptorLength,
+    GetTokenInformation, OWNER_SECURITY_INFORMATION, SECURITY_ATTRIBUTES, TOKEN_GROUPS,
+    TOKEN_QUERY, TokenRestrictedSids,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
 use windows_sys::Win32::System::Diagnostics::Debug::{
@@ -243,6 +246,7 @@ fn setup_test_lock() -> std::sync::MutexGuard<'static, ()> {
 
 struct TestNamedPipeServer {
     descriptor: String,
+    descriptor_hex: String,
     stop_sender: mpsc::Sender<()>,
     connected: Option<thread::JoinHandle<Result<bool, String>>>,
 }
@@ -268,13 +272,13 @@ impl Drop for TestNamedPipeServer {
 }
 
 #[allow(unsafe_code)]
-fn test_pipe_descriptor(handle: &OwnedHandle) -> Result<String, String> {
+fn test_pipe_descriptor(handle: &OwnedHandle) -> Result<(String, String), String> {
     let mut descriptor = std::ptr::null_mut();
     let code = unsafe {
         GetSecurityInfo(
             handle.as_raw_handle() as _,
             SE_KERNEL_OBJECT,
-            DACL_SECURITY_INFORMATION,
+            DACL_SECURITY_INFORMATION | OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             std::ptr::null_mut(),
@@ -309,7 +313,13 @@ fn test_pipe_descriptor(handle: &OwnedHandle) -> Result<String, String> {
     let result = String::from_utf16(unsafe { std::slice::from_raw_parts(text, length) })
         .map_err(|e| format!("test pipe descriptor encoding: {e}"));
     drop(allocation);
-    result
+    let length = unsafe { GetSecurityDescriptorLength(descriptor.0) } as usize;
+    let bytes = unsafe { std::slice::from_raw_parts(descriptor.0.cast::<u8>(), length) };
+    let hex = bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    result.map(|sddl| (sddl, hex))
 }
 
 #[allow(unsafe_code)]
@@ -457,8 +467,9 @@ fn start_test_named_pipe_with_descriptor(
         }
     });
     match ready_receiver.recv_timeout(FIXTURE_START_DEADLINE) {
-        Ok(Ok(descriptor)) => Ok(TestNamedPipeServer {
+        Ok(Ok((descriptor, descriptor_hex))) => Ok(TestNamedPipeServer {
             descriptor,
+            descriptor_hex,
             stop_sender,
             connected: Some(connected),
         }),

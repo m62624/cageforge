@@ -397,15 +397,22 @@ fn lpac_can_qualify_exact_named_pipe_access_without_a_profile() {
         &format!("D:P(A;;FA;;;{creator})(A;;0x12019f;;;{sid})S:(ML;;NW;;;LW)"),
     )
     .expect("approved pipe");
-    for pipe in [&ordinary, &ambient, &allowed] {
+    for (pipe, server) in [
+        (&ordinary, &ordinary_server),
+        (&ambient, &ambient_server),
+        (&allowed, &approved_server),
+    ] {
+        let parent_security = super::pipe_security::observe(Some(&server.descriptor_hex))
+            .unwrap_or_else(|error| format!("parent diagnostic failed: {error}"));
         let control = std::process::Command::new(&fixture)
             .env(super::SANDBOX_FIXTURE_MODE, "named-pipe-accessible")
             .env(super::SANDBOX_FIXTURE_NAMED_PIPE_DENIED, pipe)
+            .env(super::pipe_security::DESCRIPTOR_ENV, &server.descriptor_hex)
             .output()
             .expect("host access control");
         assert!(
             control.status.success(),
-            "control failed: {control:?}; ordinary={}; ambient={}; allowed={}; package={sid}; creator={creator}",
+            "control failed: {control:?}; ordinary={}; ambient={}; allowed={}; package={sid}; creator={creator}; parent_security={parent_security}",
             ordinary_server.descriptor,
             ambient_server.descriptor,
             approved_server.descriptor
