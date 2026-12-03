@@ -500,6 +500,7 @@ fn named_pipe_probe() -> Result<(), String> {
     match open_named_pipe(&denied) {
         Ok(_) => Err(format!("unapproved named pipe {denied:?} was accessible")),
         Err(code) if code == ERROR_ACCESS_DENIED || code == ERROR_FILE_NOT_FOUND => {
+            named_pipe_access_probe(true)?;
             std::io::stdout()
                 .write_all(b"named-pipe-ok")
                 .map_err(|error| format!("write named-pipe probe result: {error}"))

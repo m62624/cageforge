@@ -156,7 +156,7 @@ impl RestrictedPrimaryToken {
             });
         }
         // Windows session objects such as CSRSS's ApiPort require the
-        // authenticated logon SID for write-restricted startup. Keep that
+        // authenticated logon SID for restricted startup. Keep that
         // session identity in the restricted set, while leaving the
         // launch-unique capability SID as the additional requirement for
         // approved named pipes.
@@ -191,7 +191,8 @@ impl RestrictedPrimaryToken {
             return Err(TokenHardeningError::DuplicateRestrictingSid);
         }
 
-        let handle = create_restricted_token(base.as_raw_handle() as _, &restricting)?;
+        let handle =
+            create_restricted_token(base.as_raw_handle() as _, &restricting, strict_local_ipc)?;
         let default_dacl_sids = if strict_local_ipc {
             capabilities
                 .iter()
@@ -344,6 +345,7 @@ fn open_base_token() -> Result<OwnedHandle, TokenHardeningError> {
 fn create_restricted_token(
     base: *mut c_void,
     restricting: &[SID_AND_ATTRIBUTES],
+    strict_local_ipc: bool,
 ) -> Result<OwnedHandle, TokenHardeningError> {
     let count = u32::try_from(restricting.len()).map_err(|_| {
         TokenHardeningError::TooManyRestrictingSids {
@@ -354,7 +356,13 @@ fn create_restricted_token(
     if unsafe {
         CreateRestrictedToken(
             base,
-            DISABLE_MAX_PRIVILEGE | LUA_TOKEN | WRITE_RESTRICTED,
+            DISABLE_MAX_PRIVILEGE
+                | LUA_TOKEN
+                | if strict_local_ipc {
+                    0
+                } else {
+                    WRITE_RESTRICTED
+                },
             0,
             std::ptr::null(),
             0,
