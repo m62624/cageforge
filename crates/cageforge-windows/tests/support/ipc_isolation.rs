@@ -8,10 +8,11 @@
 //! The probe owns a unique per-user AppContainer profile and deletes it after
 //! its children exit. Deriving a SID alone does not provision that profile.
 
-use std::ffi::c_void;
+use std::ffi::{OsString, c_void};
 use std::mem::size_of;
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr;
 
 use windows_sys::Win32::Foundation::{GetLastError, LocalFree, WAIT_OBJECT_0};
@@ -19,12 +20,13 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows_sys::Win32::Security::Isolation::{
-    CreateAppContainerProfile, DeleteAppContainerProfile,
+    CreateAppContainerProfile, DeleteAppContainerProfile, GetAppContainerFolderPath,
 };
 use windows_sys::Win32::Security::{
     DACL_SECURITY_INFORMATION, FreeSid, GetTokenInformation, LABEL_SECURITY_INFORMATION,
     SECURITY_CAPABILITIES, SetFileSecurityW, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
+use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
@@ -58,6 +60,8 @@ struct TestProfile {
 struct PackageSid(*mut c_void);
 
 struct LocalAllocation(*mut c_void);
+
+struct TaskAllocation(*mut c_void);
 
 #[allow(unsafe_code)]
 impl Drop for ProcessOwner {
@@ -154,6 +158,13 @@ impl Drop for LocalAllocation {
     }
 }
 
+#[allow(unsafe_code)]
+impl Drop for TaskAllocation {
+    fn drop(&mut self) {
+        unsafe { CoTaskMemFree(self.0) };
+    }
+}
+
 fn wide(value: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     value.as_ref().encode_wide().chain([0]).collect()
@@ -246,6 +257,29 @@ fn allow_test_package(path: &Path, sid: &str) {
 }
 
 #[allow(unsafe_code)]
+fn profile_folder(package: &PackageSid) -> PathBuf {
+    let sid = wide(sid_string(package.0));
+    let mut raw = ptr::null_mut();
+    let status = unsafe { GetAppContainerFolderPath(sid.as_ptr(), &mut raw) };
+    assert_eq!(status, 0, "profile folder HRESULT {status:#x}");
+    assert!(!raw.is_null(), "profile folder returned no path");
+    let owner = TaskAllocation(raw.cast());
+    let mut length = 0;
+    while unsafe { *raw.add(length) } != 0 {
+        length += 1;
+    }
+    let path = PathBuf::from(OsString::from_wide(unsafe {
+        std::slice::from_raw_parts(raw, length)
+    }));
+    drop(owner);
+    assert!(
+        path.is_absolute() && path.is_dir(),
+        "profile folder: {path:?}"
+    );
+    path
+}
+
+#[allow(unsafe_code)]
 fn run_probe(
     fixture: &Path,
     directory: &Path,
@@ -330,33 +364,50 @@ fn run_probe(
         },
         0
     );
-    let mut environment = std::collections::BTreeMap::from([
+    let profile = profile_folder(package);
+    let temp = profile.join("Temp");
+    std::fs::create_dir_all(&temp).expect("owned profile temp directory");
+    // Match the documented profile environment without inheriting the host's
+    // unrelated variables. Preserve Windows path encoding in the UTF-16 block.
+    let mut environment = std::collections::BTreeMap::<OsString, OsString>::from([
         (
-            super::SANDBOX_FIXTURE_MODE.to_owned(),
-            "app-container-ipc".to_owned(),
+            super::SANDBOX_FIXTURE_MODE.into(),
+            "app-container-ipc".into(),
         ),
         (
-            super::SANDBOX_FIXTURE_NAMED_PIPE_DENIED.to_owned(),
-            denied.to_owned(),
+            super::SANDBOX_FIXTURE_NAMED_PIPE_DENIED.into(),
+            denied.into(),
         ),
         (
-            "CAGEFORGE_IPC_QUALIFICATION_LOG".to_owned(),
-            log.display().to_string(),
+            "CAGEFORGE_IPC_QUALIFICATION_LOG".into(),
+            log.as_os_str().to_owned(),
         ),
         (
-            "SystemRoot".to_owned(),
-            std::env::var("SystemRoot").expect("Windows runtime root"),
+            "SystemRoot".into(),
+            std::env::var_os("SystemRoot").expect("Windows runtime root"),
         ),
+        ("LOCALAPPDATA".into(), profile.as_os_str().to_owned()),
+        ("TEMP".into(), temp.as_os_str().to_owned()),
+        ("TMP".into(), temp.as_os_str().to_owned()),
     ]);
     if let Some(allowed) = allowed {
         environment.insert(
-            super::SANDBOX_FIXTURE_NAMED_PIPE_ALLOWED.to_owned(),
-            allowed.to_owned(),
+            super::SANDBOX_FIXTURE_NAMED_PIPE_ALLOWED.into(),
+            allowed.into(),
         );
     }
+    let environment_keys = environment.keys().cloned().collect::<Vec<_>>();
+    println!(
+        "LPAC launch: image={fixture:?}; bytes={}; directory={directory:?}; profile=created; profile_folder={profile:?}; capabilities=0; environment_keys={environment_keys:?}",
+        image.len()
+    );
     let mut environment = environment
         .into_iter()
-        .flat_map(|(k, v)| wide(format!("{k}={v}")))
+        .flat_map(|(mut key, value)| {
+            key.push("=");
+            key.push(value);
+            wide(key)
+        })
         .collect::<Vec<_>>();
     environment.push(0);
     let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
@@ -386,7 +437,7 @@ fn run_probe(
     if created == 0 {
         let error = unsafe { GetLastError() };
         panic!(
-            "LPAC process creation: {error}; image={fixture:?}; bytes={}; directory={directory:?}; profile=created; capabilities=0",
+            "LPAC process creation: {error}; image={fixture:?}; bytes={}; directory={directory:?}; profile=created; capabilities=0; profile_folder={profile:?}; environment_keys={environment_keys:?}",
             image.len()
         );
     }
