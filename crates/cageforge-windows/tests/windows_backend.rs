@@ -600,7 +600,7 @@ fn windows_named_pipe_allowlist_is_enforced_by_the_native_boundary() {
     drop(child);
 
     // A host client proves the sibling exists and accepts this same access.
-    let baseline = Command::new(&fixture)
+    let baseline = Command::new(env!("CARGO_BIN_EXE_cageforge-windows-test-fixture"))
         .env(SANDBOX_FIXTURE_MODE, "named-pipe-accessible")
         .env(SANDBOX_FIXTURE_NAMED_PIPE_DENIED, &denied_name)
         .output()

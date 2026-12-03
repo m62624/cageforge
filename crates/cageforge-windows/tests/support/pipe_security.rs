@@ -20,8 +20,9 @@ use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACCESS_DENIED_ACE, ACE_HEADER, AccessCheck, DuplicateToken,
     GENERIC_MAPPING, GetAce, GetSecurityDescriptorDacl, GetTokenInformation, IsTokenRestricted,
     IsValidSecurityDescriptor, IsValidSid, PRIVILEGE_SET, SecurityImpersonation, TOKEN_DUPLICATE,
-    TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER, TokenGroups,
-    TokenIsAppContainer, TokenUser,
+    TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_MANDATORY_LABEL, TOKEN_MANDATORY_POLICY,
+    TOKEN_QUERY, TOKEN_USER, TokenGroups, TokenIntegrityLevel, TokenIsAppContainer,
+    TokenMandatoryPolicy, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ALL_ACCESS, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
@@ -53,6 +54,9 @@ pub(crate) fn observe(descriptor_hex: Option<&str>) -> Result<String, String> {
     let sid = sid_text(user.User.Sid)?;
     let app = information(token.as_raw_handle() as _, TokenIsAppContainer)?;
     let app = unsafe { *app.as_ptr().cast::<u32>() };
+    let integrity = integrity_sid(token.as_raw_handle() as _)?;
+    let policy = information(token.as_raw_handle() as _, TokenMandatoryPolicy)?;
+    let policy = unsafe { (*policy.as_ptr().cast::<TOKEN_MANDATORY_POLICY>()).Policy };
     let groups = information(token.as_raw_handle() as _, TokenGroups)?;
     let header = unsafe { &*groups.as_ptr().cast::<TOKEN_GROUPS>() };
     let count = header.GroupCount as usize;
@@ -75,7 +79,7 @@ pub(crate) fn observe(descriptor_hex: Option<&str>) -> Result<String, String> {
         }
     }
     let mut result = format!(
-        "token_source={source}, user_sid={sid}, user_attrs={:#x}, app_container={app}, restricted={}, groups={selected_groups:?}",
+        "token_source={source}, user_sid={sid}, user_attrs={:#x}, integrity_sid={integrity}, mandatory_policy={policy:#x}, app_container={app}, restricted={}, groups={selected_groups:?}",
         user.User.Attributes,
         unsafe { IsTokenRestricted(token.as_raw_handle() as _) }
     );
@@ -107,6 +111,34 @@ pub(crate) fn observe(descriptor_hex: Option<&str>) -> Result<String, String> {
         result.push_str(&format!("; raw_aces={aces:?}; AccessCheck={checks:?}"));
     }
     Ok(result)
+}
+
+/// An outside-sandbox positive control must not inherit Low integrity from
+/// an executable copied into the package workspace.
+pub(crate) fn require_host_integrity() -> Result<(), String> {
+    let (token, _) = effective_token()?;
+    let sid = integrity_sid(token.as_raw_handle() as _)?;
+    let rid = sid
+        .strip_prefix("S-1-16-")
+        .and_then(|value| value.parse::<u32>().ok())
+        .ok_or_else(|| format!("unexpected integrity SID: {sid}"))?;
+    // SECURITY_MANDATORY_MEDIUM_RID, the minimum ordinary host level.
+    if rid < 0x2000 {
+        return Err(format!(
+            "host control requires Medium or higher integrity: {sid}"
+        ));
+    }
+    Ok(())
+}
+
+#[allow(unsafe_code)]
+fn integrity_sid(token: HANDLE) -> Result<String, String> {
+    let information = information(token, TokenIntegrityLevel)?;
+    if information.len() * size_of::<usize>() < size_of::<TOKEN_MANDATORY_LABEL>() {
+        return Err("token integrity label exceeds the returned buffer".to_owned());
+    }
+    let label = unsafe { &*information.as_ptr().cast::<TOKEN_MANDATORY_LABEL>() };
+    sid_text(label.Label.Sid)
 }
 
 #[allow(unsafe_code)]

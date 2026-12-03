@@ -580,6 +580,9 @@ fn pipe_client_token_description() -> String {
 
 #[cfg(target_os = "windows")]
 fn named_pipe_access_probe(expect_denied: bool) -> Result<(), String> {
+    if !expect_denied {
+        pipe_security::require_host_integrity()?;
+    }
     let name = environment(NAMED_PIPE_DENIED)?;
     for (label, access) in [
         ("read", FILE_GENERIC_READ),
@@ -599,6 +602,9 @@ fn named_pipe_access_probe(expect_denied: bool) -> Result<(), String> {
                 ));
             }
         }
+    }
+    if !expect_denied {
+        println!("host IPC control: {}", pipe_security::observe(None)?);
     }
     Ok(())
 }

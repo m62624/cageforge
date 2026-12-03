@@ -359,6 +359,7 @@ fn run_probe(
 #[test]
 #[allow(unsafe_code)]
 fn lpac_can_qualify_exact_named_pipe_access_without_a_profile() {
+    super::pipe_security::require_host_integrity().expect("host control integrity");
     let temp = tempfile::tempdir().expect("test workspace");
     let name = wide(format!(
         "cageforge-ipc-{}-{}",
@@ -404,12 +405,16 @@ fn lpac_can_qualify_exact_named_pipe_access_without_a_profile() {
     ] {
         let parent_security = super::pipe_security::observe(Some(&server.descriptor_hex))
             .unwrap_or_else(|error| format!("parent diagnostic failed: {error}"));
-        let control = std::process::Command::new(&fixture)
-            .env(super::SANDBOX_FIXTURE_MODE, "named-pipe-accessible")
-            .env(super::SANDBOX_FIXTURE_NAMED_PIPE_DENIED, pipe)
-            .env(super::pipe_security::DESCRIPTOR_ENV, &server.descriptor_hex)
-            .output()
-            .expect("host access control");
+        // Only the LPAC image belongs in the Low-labelled package workspace.
+        // NEW_PROCESS_MIN would also lower an ordinary child launched from
+        // that image, invalidating the outside-sandbox positive control.
+        let control =
+            std::process::Command::new(env!("CARGO_BIN_EXE_cageforge-windows-test-fixture"))
+                .env(super::SANDBOX_FIXTURE_MODE, "named-pipe-accessible")
+                .env(super::SANDBOX_FIXTURE_NAMED_PIPE_DENIED, pipe)
+                .env(super::pipe_security::DESCRIPTOR_ENV, &server.descriptor_hex)
+                .output()
+                .expect("host access control");
         assert!(
             control.status.success(),
             "control failed: {control:?}; ordinary={}; ambient={}; allowed={}; package={sid}; creator={creator}; parent_security={parent_security}",
@@ -417,6 +422,7 @@ fn lpac_can_qualify_exact_named_pipe_access_without_a_profile() {
             ambient_server.descriptor,
             approved_server.descriptor
         );
+        println!("{}", String::from_utf8_lossy(&control.stdout));
     }
     run_probe(
         &fixture,
