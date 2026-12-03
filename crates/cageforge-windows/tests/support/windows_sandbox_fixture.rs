@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #[cfg(target_os = "windows")]
+mod pipe_client;
+#[cfg(target_os = "windows")]
 mod pipe_security;
+
+#[cfg(target_os = "windows")]
+use pipe_client::{
+    NAMED_PIPE_ALLOWED, NAMED_PIPE_DENIED, app_container_ipc_probe, named_pipe_access_probe,
+    open_named_pipe,
+};
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -16,12 +24,9 @@ use std::time::Duration;
 #[cfg(target_os = "windows")]
 use std::os::windows::ffi::OsStrExt;
 #[cfg(target_os = "windows")]
-use std::os::windows::io::{FromRawHandle, OwnedHandle};
-
-#[cfg(target_os = "windows")]
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER,
-    ERROR_PIPE_BUSY, ERROR_PRIVILEGE_NOT_HELD, GetLastError, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    ERROR_PRIVILEGE_NOT_HELD, GetLastError, WAIT_OBJECT_0,
 };
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -45,14 +50,7 @@ use windows_sys::Win32::Networking::WinInet::{
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
 #[cfg(target_os = "windows")]
-use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, OPEN_EXISTING,
-};
-#[cfg(target_os = "windows")]
 use windows_sys::Win32::System::JobObjects::IsProcessInJob;
-#[cfg(target_os = "windows")]
-use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::System::StationsAndDesktops::{
     CloseDesktop, CreateDesktopW, DESKTOP_CREATEWINDOW, GetThreadDesktop,
@@ -75,10 +73,6 @@ const DENIED_READ_DEVICE: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_DENIED_READ_
 const DENIED_WRITE: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_DENIED_WRITE";
 const PROGRESS: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_PROGRESS";
 const NETWORK_TARGET: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_NETWORK_TARGET";
-#[cfg(target_os = "windows")]
-const NAMED_PIPE_ALLOWED: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_NAMED_PIPE_ALLOWED";
-#[cfg(target_os = "windows")]
-const NAMED_PIPE_DENIED: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_NAMED_PIPE_DENIED";
 // Keep the fixture's socket timeout above the native network probe budget so a
 // slow Windows/WFP handshake is reported by the sandbox boundary instead of
 // being converted into a misleading empty EOF.
@@ -87,13 +81,6 @@ const FIXTURE_IO_TIMEOUT: Duration = Duration::from_secs(30);
 const UNRELATED_HANDLE: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_UNRELATED_HANDLE";
 #[cfg(target_os = "windows")]
 const UNRELATED_NAMED_OBJECT: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_UNRELATED_NAMED_OBJECT";
-
-#[cfg(target_os = "windows")]
-#[derive(Debug)]
-struct PipeOpenError {
-    operation: &'static str,
-    code: u32,
-}
 
 fn main() -> ExitCode {
     let result = match std::env::args_os().nth(1).as_deref() {
@@ -521,138 +508,6 @@ fn named_pipe_probe() -> Result<(), String> {
             "unapproved named pipe {denied:?} returned unexpected Windows error {code}"
         )),
     }
-}
-
-#[cfg(target_os = "windows")]
-#[allow(unsafe_code)]
-fn open_named_pipe(name: &OsString) -> Result<OwnedHandle, u32> {
-    open_named_pipe_access(name, FILE_GENERIC_READ | FILE_GENERIC_WRITE).map_err(|error| error.code)
-}
-
-#[cfg(target_os = "windows")]
-#[allow(unsafe_code)]
-fn open_named_pipe_access(name: &OsString, access: u32) -> Result<OwnedHandle, PipeOpenError> {
-    let wide = name
-        .as_os_str()
-        .encode_wide()
-        .chain([0])
-        .collect::<Vec<_>>();
-    // The access check under test is CreateFileW. Waiting is only a retry for
-    // a busy server, not a substitute for attempting the requested open.
-    for attempt in 0..2 {
-        let handle = unsafe {
-            CreateFileW(
-                wide.as_ptr(),
-                access,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
-                std::ptr::null(),
-                OPEN_EXISTING,
-                FILE_FLAG_OVERLAPPED,
-                std::ptr::null_mut(),
-            )
-        };
-        if handle != INVALID_HANDLE_VALUE {
-            return Ok(unsafe { OwnedHandle::from_raw_handle(handle as _) });
-        }
-        let code = unsafe { GetLastError() };
-        if code != ERROR_PIPE_BUSY || attempt == 1 {
-            return Err(PipeOpenError {
-                operation: "CreateFileW",
-                code,
-            });
-        }
-        if unsafe { WaitNamedPipeW(wide.as_ptr(), 1_000) } == 0 {
-            return Err(PipeOpenError {
-                operation: "WaitNamedPipeW",
-                code: unsafe { GetLastError() },
-            });
-        }
-    }
-    unreachable!("bounded pipe-open attempts always return")
-}
-
-#[cfg(target_os = "windows")]
-fn pipe_client_token_description() -> String {
-    let descriptor = std::env::var(pipe_security::DESCRIPTOR_ENV).ok();
-    pipe_security::observe(descriptor.as_deref())
-        .unwrap_or_else(|error| format!("client diagnostic failed: {error}"))
-}
-
-#[cfg(target_os = "windows")]
-fn named_pipe_access_probe(expect_denied: bool) -> Result<(), String> {
-    if !expect_denied {
-        pipe_security::require_host_integrity()?;
-    }
-    let name = environment(NAMED_PIPE_DENIED)?;
-    for (label, access) in [
-        ("read", FILE_GENERIC_READ),
-        ("write", FILE_GENERIC_WRITE),
-        ("read/write", FILE_GENERIC_READ | FILE_GENERIC_WRITE),
-    ] {
-        match open_named_pipe_access(&name, access) {
-            Ok(_) if !expect_denied => {}
-            Err(error)
-                if expect_denied
-                    && error.operation == "CreateFileW"
-                    && error.code == ERROR_ACCESS_DENIED => {}
-            other => {
-                return Err(format!(
-                    "named pipe {name:?}, {label}, expected denied={expect_denied}: {other:?}; {}",
-                    pipe_client_token_description()
-                ));
-            }
-        }
-    }
-    if !expect_denied {
-        println!("host IPC control: {}", pipe_security::observe(None)?);
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "windows")]
-#[allow(unsafe_code)]
-fn app_container_ipc_probe() -> Result<(), String> {
-    use windows_sys::Win32::Security::{GetTokenInformation, TokenIsAppContainer};
-    let result = (|| {
-        let mut token = std::ptr::null_mut();
-        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-            return Err(format!("open AppContainer token: {}", unsafe {
-                GetLastError()
-            }));
-        }
-        let token = unsafe { OwnedHandle::from_raw_handle(token as _) };
-        use std::os::windows::io::AsRawHandle;
-        let mut value = 0u32;
-        let mut bytes = 0;
-        if unsafe {
-            GetTokenInformation(
-                token.as_raw_handle() as _,
-                TokenIsAppContainer,
-                (&mut value as *mut u32).cast(),
-                std::mem::size_of::<u32>() as u32,
-                &mut bytes,
-            )
-        } == 0
-            || value != 1
-        {
-            return Err("fixture did not run in an AppContainer".to_owned());
-        }
-        if let Some(allowed) = std::env::var_os(NAMED_PIPE_ALLOWED) {
-            let _handle =
-                open_named_pipe(&allowed).map_err(|e| format!("approved pipe denied: {e}"))?;
-        }
-        named_pipe_access_probe(true)
-    })();
-    let log = environment("CAGEFORGE_IPC_QUALIFICATION_LOG")?;
-    std::fs::write(
-        log,
-        match &result {
-            Ok(()) => "app-container-ipc-ok".to_owned(),
-            Err(e) => e.clone(),
-        },
-    )
-    .map_err(|e| format!("write IPC qualification log: {e}"))?;
-    result
 }
 
 #[cfg(target_os = "windows")]

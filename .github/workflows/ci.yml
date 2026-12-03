@@ -1333,6 +1333,25 @@ jobs:
           if ($failed) {
             exit 1
           }
+      - name: Record IPC fixture DLL dependencies
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          # Read-only startup diagnostics; native test assertions remain the gate.
+          $installer = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $dumpbin = & $installer -latest -products '*' -find 'VC/Tools/MSVC/**/bin/Hostx64/x64/dumpbin.exe' | Select-Object -First 1
+          if (-not $dumpbin) {
+            Write-Warning 'dumpbin is unavailable; no DLL dependency report was collected'
+            exit 0
+          }
+          New-Item -ItemType Directory -Force -Path test-reports | Out-Null
+          foreach ($name in @('cageforge-windows-test-fixture', 'cageforge-windows-ipc-fixture')) {
+            $image = Join-Path $PWD "target/debug/$name.exe"
+            if (Test-Path -LiteralPath $image) {
+              & $dumpbin /DEPENDENTS $image 2>&1 | Tee-Object -FilePath "test-reports/$name-dependencies.log"
+            }
+          }
+          exit 0
       - name: Check Windows ARM64 target surfaces
         run: |
           set -euo pipefail

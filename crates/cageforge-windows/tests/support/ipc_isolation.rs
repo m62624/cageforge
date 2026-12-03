@@ -474,13 +474,26 @@ fn run_probe(
         0
     );
     let result = std::fs::read_to_string(log);
-    assert_eq!(code, 0, "LPAC result: {result:?}");
+    println!("LPAC result: {result:?}; exit_status={code:#010x}");
+    assert_eq!(code, 0, "LPAC result: {result:?}; exit_status={code:#010x}");
     assert_eq!(result.expect("fixture result"), "app-container-ipc-ok");
 }
 
 #[test]
-#[allow(unsafe_code)]
 fn lpac_can_qualify_exact_named_pipe_access_with_a_profile() {
+    qualify_fixture(Path::new(env!(
+        "CARGO_BIN_EXE_cageforge-windows-ipc-fixture"
+    )));
+}
+
+#[test]
+fn lpac_general_fixture_satisfies_the_same_ipc_contract() {
+    qualify_fixture(Path::new(env!(
+        "CARGO_BIN_EXE_cageforge-windows-test-fixture"
+    )));
+}
+
+fn qualify_fixture(source: &Path) {
     super::pipe_security::require_host_integrity().expect("host control integrity");
     let temp = tempfile::tempdir().expect("test workspace");
     let name = wide(format!(
@@ -494,11 +507,7 @@ fn lpac_can_qualify_exact_named_pipe_access_with_a_profile() {
     let creator = current_user_sid();
     allow_test_package(temp.path(), &sid);
     let fixture = temp.path().join("ipc-fixture.exe");
-    std::fs::copy(
-        env!("CARGO_BIN_EXE_cageforge-windows-test-fixture"),
-        &fixture,
-    )
-    .expect("copy image");
+    std::fs::copy(source, &fixture).expect("copy image");
     let suffix = temp.path().file_name().unwrap().display().to_string();
     // AppContainer pipe probes use the documented LOCAL namespace. Keep
     // every control and the LPAC client on the same exact native names.
@@ -528,13 +537,12 @@ fn lpac_can_qualify_exact_named_pipe_access_with_a_profile() {
         // Only the LPAC image belongs in the Low-labelled package workspace.
         // NEW_PROCESS_MIN would also lower an ordinary child launched from
         // that image, invalidating the outside-sandbox positive control.
-        let control =
-            std::process::Command::new(env!("CARGO_BIN_EXE_cageforge-windows-test-fixture"))
-                .env(super::SANDBOX_FIXTURE_MODE, "named-pipe-accessible")
-                .env(super::SANDBOX_FIXTURE_NAMED_PIPE_DENIED, pipe)
-                .env(super::pipe_security::DESCRIPTOR_ENV, &server.descriptor_hex)
-                .output()
-                .expect("host access control");
+        let control = std::process::Command::new(source)
+            .env(super::SANDBOX_FIXTURE_MODE, "named-pipe-accessible")
+            .env(super::SANDBOX_FIXTURE_NAMED_PIPE_DENIED, pipe)
+            .env(super::pipe_security::DESCRIPTOR_ENV, &server.descriptor_hex)
+            .output()
+            .expect("host access control");
         assert!(
             control.status.success(),
             "control failed: {control:?}; ordinary={}; ambient={}; allowed={}; package={sid}; creator={creator}; parent_security={parent_security}",
