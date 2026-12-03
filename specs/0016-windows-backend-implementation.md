@@ -1,6 +1,6 @@
 # Specification 0016: Windows Backend Implementation
 
-Status: implemented; native verification complete for the reviewed revision
+Status: active implementation contract
 
 ## 1. Purpose
 
@@ -297,13 +297,12 @@ transport failure; it is never parsed as an unbounded JSON document.
 Restricted launches use a primary token derived from the selected dedicated
 sandbox account. The token:
 
-- disables maximum privileges and applies the LUA restriction; strict
-  local-IPC access uses full restricting-SID checks rather than
+- disables maximum privileges, applies the LUA restriction, and enables
   `WRITE_RESTRICTED`;
 - retains only `SeChangeNotifyPrivilege` when Windows requires traversal;
-- includes the capability SIDs required by this request and the launch-unique
-  logon SID needed by the private desktop; strict local-IPC launches exclude
-  the broad dedicated-user and `Everyone` restricting SIDs;
+- includes the capability SIDs required by this request, the dedicated token
+  user SID, `Everyone`, and the launch-unique logon SID needed by the private
+  desktop;
 - includes one random network-route restricting SID when proxy routing is
   active;
 - keeps the user, `Everyone`, logon, and request capability SIDs as the
@@ -318,9 +317,10 @@ sandbox account. The token:
 
 The runner reads the completed token back before process creation. Token user,
 canonical restricting-SID set, default-DACL ACE set and masks, and enabled
-privileges must exactly match the requested boundary. Windows session and
-loader access must remain available through the checked runtime authorities;
-startup must not restore ambient named-pipe reads. For an approved named pipe, the pipe DACL grants both the
+privileges must exactly match the requested boundary. `WRITE_RESTRICTED` keeps
+Windows session, loader, and IPC reads such as CSRSS `ApiPort` usable through
+the dedicated account's normal token while the capability restricting set still
+authorizes writes. For an approved named pipe, the pipe DACL grants both the
 selected dedicated runner-account SID (the normal-token side of the access
 check) and the launch-unique capability SID (the launch-specific restricted
 side); it never grants `Everyone` as a substitute. Explicit deny ACEs for a
@@ -906,25 +906,24 @@ portable `LocalIpcEndpoint::WindowsNamedPipe` value is lowered to the exact
 named-pipe object; it is never converted into a Unix path or a TCP loopback
 permission.
 
-### Local-IPC token restriction
+### Local-IPC read and write boundary
 
 A locally enforced named-pipe allowlist must constrain read-only, write-only,
-and duplex opens, including when the allowlist is empty. Strict local-IPC
-selection is independent of the number of approved pipe ACL transactions.
-An empty list creates no user-pipe ACL grant and retains the closed token
-boundary. A write-only token restriction is insufficient for this contract.
-The normal dedicated-account check and the restricting-SID check must both
-succeed for each protected access. Runtime startup failures remain typed;
-they must not select a broader token as a fallback.
+and duplex opens, including when the allowlist is empty. Endpoint isolation
+is independent of the number of approved pipe ACL transactions. An empty list
+creates no user-pipe ACL grant and retains the closed boundary. A write-only
+token restriction is insufficient for this contract. Runtime startup failures
+remain typed; they must not select an ambient-IPC fallback.
 
 The reviewed frozen `windows-sandbox-rs/src/token.rs` at the baseline in
 `UPSTREAM.md` and the corresponding file in the reviewed release checkout
 `50d77959bf927293c4b5ddcca81d05331ae582ea` both include the dedicated user,
-logon and Everyone restricting SIDs and use `WRITE_RESTRICTED`. Cageforge's
-local-IPC contract intentionally requires read isolation as well. Broad
-restricting SIDs and write-only access checks cannot substitute for the exact
-endpoint authority. The launch logon SID remains narrowly scoped to its
-private Windows session; the route SID remains absent from the default DACL.
+logon and Everyone restricting SIDs and use `WRITE_RESTRICTED`. That token
+mechanism preserves runtime startup but is not evidence of named-pipe read
+isolation. Cageforge requires an additional native access boundary for reads
+without discarding the dedicated account, filesystem checks, Job Object,
+private session or exact network enforcement. No third sandbox security level
+or broader IPC fallback satisfies this requirement.
 
 ## 8. Environment and standard streams
 

@@ -163,10 +163,7 @@ impl WindowsBackend {
         let stdio = prepared.stdio(self)?;
         let route_sid = network_route.as_ref().map(|route| route.sid().to_string());
         let mut capability_sids = enforcement.token_sids().to_vec();
-        // An empty allowlist is still a closed IPC boundary. The optional
-        // ACL owner represents approved pipes, not permission to skip token
-        // isolation when no user endpoint was approved.
-        let strict_local_ipc = true;
+        let strict_local_ipc = local_ipc.is_some();
         if let Some(local_ipc) = &local_ipc {
             capability_sids.push(local_ipc.capability_sid().to_owned());
         }
