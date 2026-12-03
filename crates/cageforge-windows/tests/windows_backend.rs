@@ -2,6 +2,9 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "support/ipc_isolation.rs"]
+mod ipc_isolation;
+
 use std::ffi::c_void;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -262,6 +265,18 @@ impl Drop for TestNamedPipeServer {
 
 #[allow(unsafe_code)]
 fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
+    start_test_named_pipe_with_descriptor(
+        name,
+        "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;WD)S:(ML;;NW;;;LW)",
+    )
+}
+
+#[allow(unsafe_code)]
+fn start_test_named_pipe_with_descriptor(
+    name: &str,
+    descriptor: &str,
+) -> Result<TestNamedPipeServer, String> {
+    let descriptor = descriptor.to_owned();
     let wide_name = name
         .encode_utf16()
         .chain(std::iter::once(0))
@@ -273,7 +288,7 @@ fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
     let connected = thread::spawn(move || {
         // Deliberately accessible to ordinary low-integrity clients. A denied
         // sandbox open must come from its IPC boundary, not the fixture DACL.
-        let descriptor_text = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;WD)S:(ML;;NW;;;LW)"
+        let descriptor_text = descriptor
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect::<Vec<_>>();

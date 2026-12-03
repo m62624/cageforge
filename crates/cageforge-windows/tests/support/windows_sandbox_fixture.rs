@@ -169,6 +169,8 @@ fn run() -> Result<(), String> {
         #[cfg(target_os = "windows")]
         "named-pipe-accessible" => named_pipe_access_probe(false),
         #[cfg(target_os = "windows")]
+        "app-container-ipc" => app_container_ipc_probe(),
+        #[cfg(target_os = "windows")]
         "named-pipe-closed" => named_pipe_access_probe(true),
         #[cfg(target_os = "windows")]
         "named-pipe-empty-descendant" => named_pipe_empty_descendant_probe(),
@@ -565,6 +567,52 @@ fn named_pipe_access_probe(expect_denied: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn app_container_ipc_probe() -> Result<(), String> {
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenIsAppContainer};
+    let result = (|| {
+        let mut token = std::ptr::null_mut();
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+            return Err(format!("open AppContainer token: {}", unsafe {
+                GetLastError()
+            }));
+        }
+        let token = unsafe { OwnedHandle::from_raw_handle(token as _) };
+        use std::os::windows::io::AsRawHandle;
+        let mut value = 0u32;
+        let mut bytes = 0;
+        if unsafe {
+            GetTokenInformation(
+                token.as_raw_handle() as _,
+                TokenIsAppContainer,
+                (&mut value as *mut u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+                &mut bytes,
+            )
+        } == 0
+            || value != 1
+        {
+            return Err("fixture did not run in an AppContainer".to_owned());
+        }
+        if let Some(allowed) = std::env::var_os(NAMED_PIPE_ALLOWED) {
+            let _handle =
+                open_named_pipe(&allowed).map_err(|e| format!("approved pipe denied: {e}"))?;
+        }
+        named_pipe_access_probe(true)
+    })();
+    let log = environment("CAGEFORGE_IPC_QUALIFICATION_LOG")?;
+    std::fs::write(
+        log,
+        match &result {
+            Ok(()) => "app-container-ipc-ok".to_owned(),
+            Err(e) => e.clone(),
+        },
+    )
+    .map_err(|e| format!("write IPC qualification log: {e}"))?;
+    result
 }
 
 #[cfg(target_os = "windows")]
