@@ -379,9 +379,12 @@ fn lpac_can_qualify_exact_named_pipe_access_without_a_profile() {
     )
     .expect("copy image");
     let suffix = temp.path().file_name().unwrap().display().to_string();
-    let ordinary = format!(r"\\.\pipe\cageforge-lpac-{suffix}-ordinary");
-    let ambient = format!(r"\\.\pipe\cageforge-lpac-{suffix}-ambient");
-    let allowed = format!(r"\\.\pipe\cageforge-lpac-{suffix}-allowed");
+    // AppContainer pipe probes use the documented LOCAL namespace. Keep
+    // every control and the LPAC client on the same exact native names.
+    // This OS-primitive probe does not change Cageforge's endpoint grammar.
+    let ordinary = format!(r"\\.\pipe\LOCAL\cageforge-lpac-{suffix}-ordinary");
+    let ambient = format!(r"\\.\pipe\LOCAL\cageforge-lpac-{suffix}-ambient");
+    let allowed = format!(r"\\.\pipe\LOCAL\cageforge-lpac-{suffix}-allowed");
     let ordinary_server = super::start_test_named_pipe(&ordinary).expect("ordinary pipe");
     // Shared package groups must not silently turn into an endpoint grant.
     let ambient_server = super::start_test_named_pipe_with_descriptor(
