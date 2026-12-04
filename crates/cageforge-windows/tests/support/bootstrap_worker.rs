@@ -26,7 +26,7 @@ use windows_sys::Win32::System::Threading::{
 
 use crate::bootstrap_protocol::{
     AC_ENV, AR_ENV, BootstrapReport, COMBINED_ENV, MAX_REPORT_BYTES, Phase, PipeCheck, REPORT_ENV,
-    SID_ENV, VERSION,
+    SID_ENV, Startup, VERSION,
 };
 use crate::{pipe_client, pipe_security};
 
@@ -40,10 +40,19 @@ impl Drop for SidAllocation {
 }
 
 pub(crate) fn run() -> Result<(), String> {
+    run_with_startup(Startup::TemporaryToken)
+}
+
+pub(crate) fn run_direct() -> Result<(), String> {
+    run_with_startup(Startup::PrimaryOnly)
+}
+
+fn run_with_startup(startup: Startup) -> Result<(), String> {
     let path = std::env::var_os(REPORT_ENV).ok_or("missing bootstrap report path")?;
     let path = Path::new(&path);
     let mut report = BootstrapReport {
         version: VERSION,
+        startup,
         phase: Phase::Entered,
         before: None,
         after: None,
@@ -67,61 +76,65 @@ pub(crate) fn run() -> Result<(), String> {
 fn execute(path: &Path, report: &mut BootstrapReport) -> Result<(), String> {
     // Only this checked-in code executes before sealing. No job, script,
     // extension or channel payload is dispatched in the startup phase.
-    let mut raw = ptr::null_mut();
-    if unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut raw) } == 0 {
-        return Err(native_error("open startup impersonation token"));
-    }
-    let startup = unsafe { OwnedHandle::from_raw_handle(raw as _) };
-    let mut level = 0i32;
-    let mut bytes = 0;
-    if unsafe {
-        GetTokenInformation(
-            startup.as_raw_handle() as _,
-            TokenImpersonationLevel,
-            (&mut level as *mut i32).cast(),
-            size_of::<i32>() as u32,
-            &mut bytes,
-        )
-    } == 0
-    {
-        return Err(native_error("query startup impersonation level"));
-    }
-    if level != SecurityImpersonation
-        || unsafe { IsTokenRestricted(startup.as_raw_handle() as _) } == 0
-    {
-        return Err(format!(
-            "invalid startup token: impersonation_level={level}, expected restricted impersonation"
+    if report.startup == Startup::TemporaryToken {
+        let mut raw = ptr::null_mut();
+        if unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut raw) } == 0 {
+            return Err(native_error("open startup impersonation token"));
+        }
+        let startup = unsafe { OwnedHandle::from_raw_handle(raw as _) };
+        let mut level = 0i32;
+        let mut bytes = 0;
+        if unsafe {
+            GetTokenInformation(
+                startup.as_raw_handle() as _,
+                TokenImpersonationLevel,
+                (&mut level as *mut i32).cast(),
+                size_of::<i32>() as u32,
+                &mut bytes,
+            )
+        } == 0
+        {
+            return Err(native_error("query startup impersonation level"));
+        }
+        if level != SecurityImpersonation
+            || unsafe { IsTokenRestricted(startup.as_raw_handle() as _) } == 0
+        {
+            return Err(format!(
+                "invalid startup token: impersonation_level={level}, expected restricted impersonation"
+            ));
+        }
+        drop(startup);
+        report.before = Some(format!(
+            "{}; impersonation_level={level}",
+            pipe_security::observe(None)?
         ));
-    }
-    drop(startup);
-    report.before = Some(format!(
-        "{}; impersonation_level={level}",
-        pipe_security::observe(None)?
-    ));
-    let ordinary = environment(pipe_client::NAMED_PIPE_DENIED)?;
-    let startup_pipe = pipe_client::open_named_pipe(&ordinary)
-        .map_err(|code| format!("startup control open: {code}"))?;
-    let startup_handle = startup_pipe.as_raw_handle() as _;
-    drop(startup_pipe);
-    let mut flags = 0;
-    if unsafe { GetHandleInformation(startup_handle, &mut flags) } != 0
-        || unsafe { GetLastError() } != ERROR_INVALID_HANDLE
-    {
-        return Err("startup control pipe handle was not closed".to_owned());
-    }
-    report.bootstrap_pipe_closed = true;
-    report.checks.push(PipeCheck::BootstrapAccessible);
-    report.phase = Phase::Initialized;
-    persist(path, report)?;
+        let ordinary = environment(pipe_client::NAMED_PIPE_DENIED)?;
+        let startup_pipe = pipe_client::open_named_pipe(&ordinary)
+            .map_err(|code| format!("startup control open: {code}"))?;
+        let startup_handle = startup_pipe.as_raw_handle() as _;
+        drop(startup_pipe);
+        let mut flags = 0;
+        if unsafe { GetHandleInformation(startup_handle, &mut flags) } != 0
+            || unsafe { GetLastError() } != ERROR_INVALID_HANDLE
+        {
+            return Err("startup control pipe handle was not closed".to_owned());
+        }
+        report.bootstrap_pipe_closed = true;
+        report.checks.push(PipeCheck::BootstrapAccessible);
+        report.phase = Phase::Initialized;
+        persist(path, report)?;
 
-    if unsafe { RevertToSelf() } == 0 {
-        let error = native_error("RevertToSelf");
-        report.phase = Phase::Failed;
-        report.failure = Some(error);
-        let _ = persist(path, report);
-        // Failed sealing must never continue to the workload.
-        unsafe { TerminateProcess(GetCurrentProcess(), 125) };
-        std::process::abort();
+        if unsafe { RevertToSelf() } == 0 {
+            let error = native_error("RevertToSelf");
+            report.phase = Phase::Failed;
+            report.failure = Some(error);
+            let _ = persist(path, report);
+            // Failed sealing must never continue to the workload.
+            unsafe { TerminateProcess(GetCurrentProcess(), 125) };
+            std::process::abort();
+        }
+    } else {
+        report.before = Some(pipe_security::observe(None)?);
     }
     let mut raw = ptr::null_mut();
     if unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut raw) } != 0 {

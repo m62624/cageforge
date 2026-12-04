@@ -16,6 +16,7 @@ pub(crate) const COMBINED_ENV: &str = "CAGEFORGE_BOOTSTRAP_PIPE_COMBINED";
 #[serde(deny_unknown_fields)]
 pub(crate) struct BootstrapReport {
     pub version: u32,
+    pub startup: Startup,
     pub phase: Phase,
     pub before: Option<String>,
     pub after: Option<String>,
@@ -43,4 +44,10 @@ pub(crate) enum PipeCheck {
     AllApplicationsDenied,
     RestrictedApplicationsDenied,
     CombinedDenied,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub(crate) enum Startup {
+    TemporaryToken,
+    PrimaryOnly,
 }

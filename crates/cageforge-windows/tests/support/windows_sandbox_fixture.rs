@@ -146,6 +146,8 @@ fn run() -> Result<(), String> {
     match mode.as_str() {
         #[cfg(target_os = "windows")]
         "trusted-bootstrap" => bootstrap_worker::run(),
+        #[cfg(target_os = "windows")]
+        "direct-restricted-worker" => bootstrap_worker::run_direct(),
         "denied-read" => denied_read(),
         "direct-denied" => direct_denied(),
         "direct-ipv6-denied" => direct_denied(),

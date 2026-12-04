@@ -44,7 +44,7 @@ use windows_sys::Win32::System::Threading::{
 
 use super::bootstrap_protocol::{
     AC_ENV, AR_ENV, BootstrapReport, COMBINED_ENV, MAX_REPORT_BYTES, Phase, PipeCheck, REPORT_ENV,
-    SID_ENV, VERSION,
+    SID_ENV, Startup, VERSION,
 };
 
 struct ChildOwner {
@@ -450,6 +450,7 @@ fn run_child(
     owned_descriptor: &LocalAllocation,
     environment: &[(OsString, OsString)],
     diagnostic: bool,
+    startup_mode: Startup,
 ) -> (u32, Result<BootstrapReport, String>) {
     let basename = if diagnostic {
         format!(
@@ -558,28 +559,31 @@ fn run_child(
     );
     child.assigned = true;
     let thread_handle = thread.as_raw_handle() as _;
-    assert_ne!(
-        unsafe {
-            SetThreadToken(
-                &thread_handle,
-                tokens.unrestricted_control.as_raw_handle() as _,
-            )
-        },
-        0,
-        "attach suspended control token: {}",
-        unsafe { GetLastError() }
-    );
-    observe_attached_token(thread_handle, "previous-unrestricted-control");
-    assert_ne!(
-        unsafe { SetThreadToken(&thread_handle, tokens.initial.as_raw_handle() as _) },
-        0,
-        "attach startup thread token: {}",
-        unsafe { GetLastError() }
-    );
-    assert_eq!(
-        observe_attached_token(thread_handle, "restricted-startup"),
-        (SecurityImpersonation, true)
-    );
+    if startup_mode == Startup::TemporaryToken {
+        assert_ne!(
+            unsafe {
+                SetThreadToken(
+                    &thread_handle,
+                    tokens.unrestricted_control.as_raw_handle() as _,
+                )
+            },
+            0,
+            "attach suspended control token: {}",
+            unsafe { GetLastError() }
+        );
+        observe_attached_token(thread_handle, "previous-unrestricted-control");
+        assert_ne!(
+            unsafe { SetThreadToken(&thread_handle, tokens.initial.as_raw_handle() as _) },
+            0,
+            "attach startup thread token: {}",
+            unsafe { GetLastError() }
+        );
+        assert_eq!(
+            observe_attached_token(thread_handle, "restricted-startup"),
+            (SecurityImpersonation, true)
+        );
+    }
+    println!("trusted bootstrap startup mode: {startup_mode:?}");
     assert_ne!(unsafe { ResumeThread(thread_handle) }, u32::MAX);
     if let Some(trace) = &mut trace {
         let result = trace.drain(child.process.as_raw_handle() as _);
@@ -618,6 +622,7 @@ fn launch(
     tokens: &StartupTokens,
     owned_descriptor: &LocalAllocation,
     environment: &[(OsString, OsString)],
+    startup: Startup,
 ) {
     let (code, report) = run_child(
         source,
@@ -626,6 +631,7 @@ fn launch(
         owned_descriptor,
         environment,
         false,
+        startup,
     );
     if code != 0 {
         // Diagnostics never replace the first, untraced outcome or its report.
@@ -637,6 +643,7 @@ fn launch(
                 owned_descriptor,
                 environment,
                 true,
+                startup,
             )
         }));
         println!(
@@ -647,28 +654,36 @@ fn launch(
     assert_eq!(code, 0, "trusted worker did not complete");
     let report = report.expect("bounded bootstrap report");
     assert_eq!(report.version, VERSION);
+    assert_eq!(report.startup, startup);
     assert_eq!(report.phase, Phase::Complete);
     assert!(report.failure.is_none());
-    assert!(
-        report.bootstrap_pipe_closed
-            && report.thread_token_absent
-            && report.restricting_sid_matches
-    );
-    assert_eq!(
-        report.checks,
-        [
-            PipeCheck::BootstrapAccessible,
-            PipeCheck::ApprovedAccessible,
-            PipeCheck::OrdinaryDenied,
-            PipeCheck::AllApplicationsDenied,
-            PipeCheck::RestrictedApplicationsDenied,
-            PipeCheck::CombinedDenied
-        ]
-    );
+    assert!(report.thread_token_absent && report.restricting_sid_matches);
+    let mut checks = Vec::new();
+    if startup == Startup::TemporaryToken {
+        assert!(report.bootstrap_pipe_closed);
+        checks.push(PipeCheck::BootstrapAccessible);
+    } else {
+        assert!(!report.bootstrap_pipe_closed);
+        assert!(
+            report
+                .before
+                .as_ref()
+                .unwrap()
+                .contains("token_source=process")
+        );
+    }
+    checks.extend([
+        PipeCheck::ApprovedAccessible,
+        PipeCheck::OrdinaryDenied,
+        PipeCheck::AllApplicationsDenied,
+        PipeCheck::RestrictedApplicationsDenied,
+        PipeCheck::CombinedDenied,
+    ]);
+    assert_eq!(report.checks, checks);
 }
 
 #[allow(unsafe_code)]
-fn qualify(source: &Path) {
+fn qualify(source: &Path, startup: Startup) {
     super::pipe_security::require_host_integrity().expect("host control integrity");
     let temp = tempfile::tempdir().expect("owned test workspace");
     let mut random = [0u8; 16];
@@ -771,7 +786,10 @@ fn qualify(source: &Path) {
     let environment = std::collections::BTreeMap::<OsString, OsString>::from([
         (
             super::SANDBOX_FIXTURE_MODE.into(),
-            "trusted-bootstrap".into(),
+            match startup {
+                Startup::TemporaryToken => "trusted-bootstrap".into(),
+                Startup::PrimaryOnly => "direct-restricted-worker".into(),
+            },
         ),
         (
             REPORT_ENV.into(),
@@ -800,20 +818,38 @@ fn qualify(source: &Path) {
     ]);
     // Only explicit test inputs enter the child; no token handle is inherited.
     let entries = environment.into_iter().collect::<Vec<_>>();
-    launch(source, temp.path(), &tokens, &owned, &entries);
+    launch(source, temp.path(), &tokens, &owned, &entries, startup);
     drop(servers);
 }
 
 #[test]
 fn trusted_minimal_worker_seals_before_pipe_workload() {
-    qualify(Path::new(env!(
-        "CARGO_BIN_EXE_cageforge-windows-bootstrap-fixture"
-    )));
+    qualify(
+        Path::new(env!("CARGO_BIN_EXE_cageforge-windows-bootstrap-fixture")),
+        Startup::TemporaryToken,
+    );
 }
 
 #[test]
 fn trusted_general_worker_seals_before_pipe_workload() {
-    qualify(Path::new(env!(
-        "CARGO_BIN_EXE_cageforge-windows-test-fixture"
-    )));
+    qualify(
+        Path::new(env!("CARGO_BIN_EXE_cageforge-windows-test-fixture")),
+        Startup::TemporaryToken,
+    );
+}
+
+#[test]
+fn direct_minimal_worker_enforces_pipe_boundary_without_startup_token() {
+    qualify(
+        Path::new(env!("CARGO_BIN_EXE_cageforge-windows-bootstrap-fixture")),
+        Startup::PrimaryOnly,
+    );
+}
+
+#[test]
+fn direct_general_worker_enforces_pipe_boundary_without_startup_token() {
+    qualify(
+        Path::new(env!("CARGO_BIN_EXE_cageforge-windows-test-fixture")),
+        Startup::PrimaryOnly,
+    );
 }
