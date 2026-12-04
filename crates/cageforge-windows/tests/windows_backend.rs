@@ -4,6 +4,8 @@
 
 #[path = "support/bootstrap_isolation.rs"]
 mod bootstrap_isolation;
+#[path = "support/bootstrap_loader.rs"]
+mod bootstrap_loader;
 #[path = "support/bootstrap_protocol.rs"]
 mod bootstrap_protocol;
 #[path = "support/pipe_security.rs"]

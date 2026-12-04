@@ -37,8 +37,9 @@ use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, CreateDeskto
 use windows_sys::Win32::System::SystemServices::{SE_GROUP_ENABLED, SE_GROUP_INTEGRITY};
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW,
-    GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, OpenThreadToken, PROCESS_INFORMATION,
-    ResumeThread, STARTUPINFOW, SetThreadToken, TerminateProcess, WaitForSingleObject,
+    DEBUG_ONLY_THIS_PROCESS, GetCurrentProcess, GetExitCodeProcess, GetProcessId, OpenProcessToken,
+    OpenThreadToken, PROCESS_INFORMATION, ResumeThread, STARTUPINFOW, SetThreadToken,
+    TerminateProcess, WaitForSingleObject,
 };
 
 use super::bootstrap_protocol::{
@@ -442,18 +443,31 @@ fn read_report(path: &Path) -> Result<BootstrapReport, String> {
 }
 
 #[allow(unsafe_code)]
-fn launch(
+fn run_child(
     source: &Path,
     directory: &Path,
     tokens: &StartupTokens,
     owned_descriptor: &LocalAllocation,
     environment: &[(OsString, OsString)],
-) {
-    let image = directory.join("trusted-worker.exe");
+    diagnostic: bool,
+) -> (u32, Result<BootstrapReport, String>) {
+    let basename = if diagnostic {
+        format!(
+            "cageforge-loader-{}.exe",
+            directory.file_name().unwrap().to_string_lossy()
+        )
+    } else {
+        "trusted-worker.exe".to_owned()
+    };
+    let image = directory.join(&basename);
     std::fs::copy(source, &image).expect("copy trusted image");
+    let mut trace = diagnostic.then(|| {
+        super::bootstrap_loader::LoaderTrace::new(OsStr::new(&basename))
+            .expect("owned loader diagnostic")
+    });
     let desktop = DesktopOwner::create(
         format!(
-            "cageforge-bootstrap-{}",
+            "cageforge-bootstrap-{}-{diagnostic}",
             directory.file_name().unwrap().to_string_lossy()
         ),
         owned_descriptor,
@@ -478,7 +492,11 @@ fn launch(
     for (key, value) in environment {
         let mut entry = key.clone();
         entry.push("=");
-        entry.push(value);
+        if diagnostic && key == REPORT_ENV {
+            entry.push(directory.join("trace-report.json"));
+        } else {
+            entry.push(value);
+        }
         block.extend(wide(entry));
     }
     block.push(0);
@@ -495,7 +513,14 @@ fn launch(
             ptr::null(),
             ptr::null(),
             0,
-            CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+            CREATE_SUSPENDED
+                | CREATE_NO_WINDOW
+                | CREATE_UNICODE_ENVIRONMENT
+                | if diagnostic {
+                    DEBUG_ONLY_THIS_PROCESS
+                } else {
+                    0
+                },
             block.as_ptr().cast(),
             wide(directory).as_ptr(),
             &startup,
@@ -510,6 +535,9 @@ fn launch(
     }
     let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess as _) };
     let thread = unsafe { OwnedHandle::from_raw_handle(info.hThread as _) };
+    if let Some(trace) = &mut trace {
+        trace.bind(unsafe { GetProcessId(process.as_raw_handle() as _) });
+    }
     let mut child = ChildOwner {
         process,
         job,
@@ -550,6 +578,11 @@ fn launch(
         (SecurityImpersonation, true)
     );
     assert_ne!(unsafe { ResumeThread(thread_handle) }, u32::MAX);
+    if let Some(trace) = &mut trace {
+        let result = trace.drain(child.process.as_raw_handle() as _);
+        trace.close().expect("loader diagnostic cleanup");
+        result.expect("loader diagnostic events");
+    }
     assert_eq!(
         unsafe { WaitForSingleObject(child.process.as_raw_handle() as _, 20_000) },
         WAIT_OBJECT_0,
@@ -560,15 +593,54 @@ fn launch(
         unsafe { GetExitCodeProcess(child.process.as_raw_handle() as _, &mut code) },
         0
     );
-    let report = read_report(&directory.join("report.json"));
+    let report = read_report(&directory.join(if diagnostic {
+        "trace-report.json"
+    } else {
+        "report.json"
+    }));
     println!(
-        "trusted bootstrap result: image={source:?}; exit_status={code:#010x}; report={}",
+        "trusted bootstrap result: image={source:?}; diagnostic={diagnostic}; exit_status={code:#010x}; report={}",
         report
             .as_ref()
             .map(|r| serde_json::to_string_pretty(r).unwrap())
             .unwrap_or_else(|e| e.clone())
     );
     child.desktop.close().expect("confirmed desktop cleanup");
+    (code, report)
+}
+
+fn launch(
+    source: &Path,
+    directory: &Path,
+    tokens: &StartupTokens,
+    owned_descriptor: &LocalAllocation,
+    environment: &[(OsString, OsString)],
+) {
+    let (code, report) = run_child(
+        source,
+        directory,
+        tokens,
+        owned_descriptor,
+        environment,
+        false,
+    );
+    if code != 0 {
+        // Diagnostics never replace the first, untraced outcome or its report.
+        let trace = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_child(
+                source,
+                directory,
+                tokens,
+                owned_descriptor,
+                environment,
+                true,
+            )
+        }));
+        println!(
+            "bootstrap loader rerun completed={}; authoritative_exit={code:#010x}",
+            trace.is_ok()
+        );
+    }
     assert_eq!(code, 0, "trusted worker did not complete");
     let report = report.expect("bounded bootstrap report");
     assert_eq!(report.version, VERSION);
