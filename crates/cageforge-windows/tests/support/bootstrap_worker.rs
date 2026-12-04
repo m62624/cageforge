@@ -6,6 +6,7 @@
 #![cfg(target_os = "windows")]
 
 use std::ffi::c_void;
+use std::io::Read;
 use std::mem::{offset_of, size_of};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -14,6 +15,7 @@ use std::ptr;
 
 use windows_sys::Win32::Foundation::{
     ERROR_INVALID_HANDLE, ERROR_NO_TOKEN, GetHandleInformation, GetLastError, LocalFree,
+    WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
 use windows_sys::Win32::Security::{
@@ -21,7 +23,9 @@ use windows_sys::Win32::Security::{
     TOKEN_GROUPS, TOKEN_QUERY, TokenImpersonationLevel, TokenIsAppContainer, TokenRestrictedSids,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken, TerminateProcess,
+    CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, GetCurrentProcess,
+    GetCurrentThread, GetExitCodeProcess, OpenProcessToken, OpenThreadToken, PROCESS_INFORMATION,
+    STARTUPINFOW, TerminateProcess, WaitForSingleObject,
 };
 
 use crate::bootstrap_protocol::{
@@ -30,7 +34,21 @@ use crate::bootstrap_protocol::{
 };
 use crate::{pipe_client, pipe_security};
 
+struct DescendantProcess {
+    process: OwnedHandle,
+}
+
 struct SidAllocation(*mut c_void);
+
+#[allow(unsafe_code)]
+impl Drop for DescendantProcess {
+    fn drop(&mut self) {
+        unsafe {
+            TerminateProcess(self.process.as_raw_handle() as _, 125);
+            WaitForSingleObject(self.process.as_raw_handle() as _, 5_000);
+        }
+    }
+}
 
 #[allow(unsafe_code)]
 impl Drop for SidAllocation {
@@ -47,12 +65,17 @@ pub(crate) fn run_direct() -> Result<(), String> {
     run_with_startup(Startup::PrimaryOnly)
 }
 
+pub(crate) fn run_with_descendant() -> Result<(), String> {
+    run_with_startup(Startup::TemporaryTokenThenChild)
+}
+
 fn run_with_startup(startup: Startup) -> Result<(), String> {
     let path = std::env::var_os(REPORT_ENV).ok_or("missing bootstrap report path")?;
     let path = Path::new(&path);
     let mut report = BootstrapReport {
         version: VERSION,
         startup,
+        process_id: std::process::id(),
         phase: Phase::Entered,
         before: None,
         after: None,
@@ -60,6 +83,8 @@ fn run_with_startup(startup: Startup) -> Result<(), String> {
         thread_token_absent: false,
         restricting_sid_matches: false,
         checks: Vec::new(),
+        descendant: None,
+        descendant_exit: None,
         failure: None,
     };
     persist(path, &report)?;
@@ -76,7 +101,7 @@ fn run_with_startup(startup: Startup) -> Result<(), String> {
 fn execute(path: &Path, report: &mut BootstrapReport) -> Result<(), String> {
     // Only this checked-in code executes before sealing. No job, script,
     // extension or channel payload is dispatched in the startup phase.
-    if report.startup == Startup::TemporaryToken {
+    if report.startup != Startup::PrimaryOnly {
         let mut raw = ptr::null_mut();
         if unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut raw) } == 0 {
             return Err(native_error("open startup impersonation token"));
@@ -171,7 +196,118 @@ fn execute(path: &Path, report: &mut BootstrapReport) -> Result<(), String> {
         report.checks.push(role);
         persist(path, report)?;
     }
+    if report.startup == Startup::TemporaryTokenThenChild {
+        run_descendant(path, report)?;
+        report.checks.push(PipeCheck::DescendantComplete);
+    }
     report.phase = Phase::Complete;
+    Ok(())
+}
+
+/// Test the exact worker -> sealed primary -> ordinary CreateProcessW path.
+/// No token is assigned to the child and no handle is inherited. The child
+/// executes only the direct pipe workload, without calling RevertToSelf.
+#[allow(unsafe_code)]
+fn run_descendant(path: &Path, report: &mut BootstrapReport) -> Result<(), String> {
+    let executable = std::env::current_exe().map_err(|e| format!("child image: {e}"))?;
+    let child_report_path = path.with_extension("descendant.json");
+    let mut environment = std::env::vars_os().collect::<std::collections::BTreeMap<_, _>>();
+    environment.insert(
+        "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_MODE".into(),
+        "direct-restricted-worker".into(),
+    );
+    environment.insert(
+        REPORT_ENV.into(),
+        child_report_path.clone().into_os_string(),
+    );
+    let mut block = Vec::new();
+    for (key, value) in environment {
+        let mut entry = key;
+        entry.push("=");
+        entry.push(value);
+        block.extend(entry.encode_wide().chain([0]));
+    }
+    block.push(0);
+    let image = executable
+        .as_os_str()
+        .encode_wide()
+        .chain([0])
+        .collect::<Vec<_>>();
+    let mut command = format!("\"{}\"", executable.display())
+        .encode_utf16()
+        .chain([0])
+        .collect::<Vec<_>>();
+    let directory = path
+        .parent()
+        .ok_or("missing descendant directory")?
+        .as_os_str()
+        .encode_wide()
+        .chain([0])
+        .collect::<Vec<_>>();
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        ..Default::default()
+    };
+    let mut info = PROCESS_INFORMATION::default();
+    if unsafe {
+        CreateProcessW(
+            image.as_ptr(),
+            command.as_mut_ptr(),
+            ptr::null(),
+            ptr::null(),
+            0,
+            DETACHED_PROCESS | CREATE_UNICODE_ENVIRONMENT,
+            block.as_ptr().cast(),
+            directory.as_ptr(),
+            &startup,
+            &mut info,
+        )
+    } == 0
+    {
+        return Err(native_error("sealed worker CreateProcessW"));
+    }
+    if info.hProcess.is_null() || info.hThread.is_null() || info.dwProcessId == 0 {
+        if !info.hProcess.is_null() {
+            let owner = DescendantProcess {
+                process: unsafe { OwnedHandle::from_raw_handle(info.hProcess as _) },
+            };
+            drop(owner);
+        }
+        if !info.hThread.is_null() {
+            drop(unsafe { OwnedHandle::from_raw_handle(info.hThread as _) });
+        }
+        return Err("invalid descendant process metadata".to_owned());
+    }
+    let child = DescendantProcess {
+        process: unsafe { OwnedHandle::from_raw_handle(info.hProcess as _) },
+    };
+    drop(unsafe { OwnedHandle::from_raw_handle(info.hThread as _) });
+    if unsafe { WaitForSingleObject(child.process.as_raw_handle() as _, 10_000) } != WAIT_OBJECT_0 {
+        return Err("sealed worker descendant timeout".to_owned());
+    }
+    let mut exit = 0;
+    if unsafe { GetExitCodeProcess(child.process.as_raw_handle() as _, &mut exit) } == 0 {
+        return Err(native_error("read descendant exit"));
+    }
+    report.descendant_exit = Some(exit);
+    let file = std::fs::File::open(&child_report_path)
+        .map_err(|e| format!("descendant exit={exit:#010x}; report unavailable: {e}"))?;
+    let mut bytes = Vec::new();
+    file.take((MAX_REPORT_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("read descendant report: {e}"))?;
+    if bytes.len() > MAX_REPORT_BYTES {
+        return Err("oversized descendant report".to_owned());
+    }
+    let descendant: BootstrapReport =
+        serde_json::from_slice(&bytes).map_err(|e| format!("decode descendant report: {e}"))?;
+    if descendant.process_id != info.dwProcessId {
+        return Err("descendant report PID mismatch".to_owned());
+    }
+    report.descendant = Some(Box::new(descendant));
+    if exit != 0 {
+        return Err(format!("descendant exit={exit:#010x}"));
+    }
     Ok(())
 }
 

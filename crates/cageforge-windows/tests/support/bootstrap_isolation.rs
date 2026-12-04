@@ -2,8 +2,8 @@
 
 //! Native qualification of a trusted image with a startup impersonation token
 //! and a fully restricted primary token. This deliberately bypasses the backend
-//! to test the OS primitive; it does not qualify arbitrary executables, child
-//! spawning, or the backend's filesystem/network isolation.
+//! to test the OS primitive and a controlled CreateProcessW descendant. It does
+//! not qualify arbitrary executables or backend filesystem/network isolation.
 //! Token, desktop and Job owners stay beside the launch sequence so failure
 //! cleanup and the startup-to-workload boundary can be reviewed together.
 
@@ -559,7 +559,7 @@ fn run_child(
     );
     child.assigned = true;
     let thread_handle = thread.as_raw_handle() as _;
-    if startup_mode == Startup::TemporaryToken {
+    if startup_mode != Startup::PrimaryOnly {
         assert_ne!(
             unsafe {
                 SetThreadToken(
@@ -653,13 +653,17 @@ fn launch(
     }
     assert_eq!(code, 0, "trusted worker did not complete");
     let report = report.expect("bounded bootstrap report");
+    assert_completed_report(&report, startup);
+}
+
+fn assert_completed_report(report: &BootstrapReport, startup: Startup) {
     assert_eq!(report.version, VERSION);
     assert_eq!(report.startup, startup);
     assert_eq!(report.phase, Phase::Complete);
     assert!(report.failure.is_none());
     assert!(report.thread_token_absent && report.restricting_sid_matches);
     let mut checks = Vec::new();
-    if startup == Startup::TemporaryToken {
+    if startup != Startup::PrimaryOnly {
         assert!(report.bootstrap_pipe_closed);
         checks.push(PipeCheck::BootstrapAccessible);
     } else {
@@ -679,6 +683,18 @@ fn launch(
         PipeCheck::RestrictedApplicationsDenied,
         PipeCheck::CombinedDenied,
     ]);
+    if startup == Startup::TemporaryTokenThenChild {
+        assert_eq!(report.descendant_exit, Some(0));
+        let descendant = report
+            .descendant
+            .as_ref()
+            .expect("descendant native report");
+        assert_ne!(descendant.process_id, report.process_id);
+        assert_completed_report(descendant, Startup::PrimaryOnly);
+        checks.push(PipeCheck::DescendantComplete);
+    } else {
+        assert!(report.descendant.is_none() && report.descendant_exit.is_none());
+    }
     assert_eq!(report.checks, checks);
 }
 
@@ -789,6 +805,7 @@ fn qualify(source: &Path, startup: Startup) {
             match startup {
                 Startup::TemporaryToken => "trusted-bootstrap".into(),
                 Startup::PrimaryOnly => "direct-restricted-worker".into(),
+                Startup::TemporaryTokenThenChild => "trusted-bootstrap-descendant".into(),
             },
         ),
         (
@@ -851,5 +868,21 @@ fn direct_general_worker_enforces_pipe_boundary_without_startup_token() {
     qualify(
         Path::new(env!("CARGO_BIN_EXE_cageforge-windows-test-fixture")),
         Startup::PrimaryOnly,
+    );
+}
+
+#[test]
+fn trusted_minimal_worker_spawns_a_restricted_descendant() {
+    qualify(
+        Path::new(env!("CARGO_BIN_EXE_cageforge-windows-bootstrap-fixture")),
+        Startup::TemporaryTokenThenChild,
+    );
+}
+
+#[test]
+fn trusted_general_worker_spawns_a_restricted_descendant() {
+    qualify(
+        Path::new(env!("CARGO_BIN_EXE_cageforge-windows-test-fixture")),
+        Startup::TemporaryTokenThenChild,
     );
 }

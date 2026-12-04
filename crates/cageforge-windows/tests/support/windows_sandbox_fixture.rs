@@ -148,6 +148,8 @@ fn run() -> Result<(), String> {
         "trusted-bootstrap" => bootstrap_worker::run(),
         #[cfg(target_os = "windows")]
         "direct-restricted-worker" => bootstrap_worker::run_direct(),
+        #[cfg(target_os = "windows")]
+        "trusted-bootstrap-descendant" => bootstrap_worker::run_with_descendant(),
         "denied-read" => denied_read(),
         "direct-denied" => direct_denied(),
         "direct-ipv6-denied" => direct_denied(),

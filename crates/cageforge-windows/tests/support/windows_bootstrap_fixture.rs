@@ -18,6 +18,7 @@ fn main() -> ExitCode {
     let result = match std::env::var("CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_MODE").as_deref() {
         Ok("trusted-bootstrap") => bootstrap_worker::run(),
         Ok("direct-restricted-worker") => bootstrap_worker::run_direct(),
+        Ok("trusted-bootstrap-descendant") => bootstrap_worker::run_with_descendant(),
         Ok("named-pipe-accessible") => pipe_client::named_pipe_access_probe(false),
         other => Err(format!("unsupported bootstrap fixture mode: {other:?}")),
     };

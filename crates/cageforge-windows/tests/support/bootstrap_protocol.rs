@@ -17,6 +17,7 @@ pub(crate) const COMBINED_ENV: &str = "CAGEFORGE_BOOTSTRAP_PIPE_COMBINED";
 pub(crate) struct BootstrapReport {
     pub version: u32,
     pub startup: Startup,
+    pub process_id: u32,
     pub phase: Phase,
     pub before: Option<String>,
     pub after: Option<String>,
@@ -24,6 +25,8 @@ pub(crate) struct BootstrapReport {
     pub thread_token_absent: bool,
     pub restricting_sid_matches: bool,
     pub checks: Vec<PipeCheck>,
+    pub descendant: Option<Box<BootstrapReport>>,
+    pub descendant_exit: Option<u32>,
     pub failure: Option<String>,
 }
 
@@ -44,10 +47,12 @@ pub(crate) enum PipeCheck {
     AllApplicationsDenied,
     RestrictedApplicationsDenied,
     CombinedDenied,
+    DescendantComplete,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub(crate) enum Startup {
     TemporaryToken,
     PrimaryOnly,
+    TemporaryTokenThenChild,
 }
