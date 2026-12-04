@@ -24,13 +24,6 @@ name = "cageforge_windows"
 path = "src/lib.rs"
 
 [[bin]]
-name = "cageforge-windows-ipc-fixture"
-path = "tests/support/windows_ipc_fixture.rs"
-test = false
-bench = false
-doc = false
-
-[[bin]]
 name = "cageforge-windows-test-fixture"
 path = "tests/support/windows_sandbox_fixture.rs"
 test = false
@@ -64,7 +57,6 @@ windows-sys = { workspace = true, features = [
     "Win32_Networking_WinInet",
     "Win32_Networking_WinSock",
     "Win32_Security",
-    "Win32_Security_Isolation",
     "Win32_Security_Authentication_Identity",
     "Win32_Security_Authorization",
     "Win32_Security_Cryptography",

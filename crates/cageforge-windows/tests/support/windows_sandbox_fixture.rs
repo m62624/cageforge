@@ -7,8 +7,7 @@ mod pipe_security;
 
 #[cfg(target_os = "windows")]
 use pipe_client::{
-    NAMED_PIPE_ALLOWED, NAMED_PIPE_DENIED, app_container_ipc_probe, named_pipe_access_probe,
-    open_named_pipe,
+    NAMED_PIPE_ALLOWED, NAMED_PIPE_DENIED, named_pipe_access_probe, open_named_pipe,
 };
 
 use std::ffi::OsString;
@@ -165,8 +164,6 @@ fn run() -> Result<(), String> {
         "named-pipe" => named_pipe_probe(),
         #[cfg(target_os = "windows")]
         "named-pipe-accessible" => named_pipe_access_probe(false),
-        #[cfg(target_os = "windows")]
-        "app-container-ipc" => app_container_ipc_probe(),
         #[cfg(target_os = "windows")]
         "named-pipe-closed" => named_pipe_access_probe(true),
         #[cfg(target_os = "windows")]

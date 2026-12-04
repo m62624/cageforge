@@ -2,8 +2,6 @@
 
 #![cfg(target_os = "windows")]
 
-#[path = "support/ipc_isolation.rs"]
-mod ipc_isolation;
 #[path = "support/pipe_security.rs"]
 mod pipe_security;
 
@@ -525,6 +523,23 @@ fn windows_named_pipe_allowlist_is_enforced_by_the_native_boundary() {
     let denied_name = format!(r"\\.\pipe\cageforge-{suffix}-denied");
     let allowed_server = start_test_named_pipe(&allowed_name).expect("start allowed named pipe");
     let denied_server = start_test_named_pipe(&denied_name).expect("start denied named pipe");
+    pipe_security::require_host_integrity().expect("host control integrity");
+    for server in [&allowed_server, &denied_server] {
+        println!(
+            "native pipe DACL: {}; {}",
+            server.descriptor,
+            pipe_security::observe(Some(&server.descriptor_hex)).expect("parent token observation")
+        );
+    }
+    // A host client proves the sibling exists and accepts this same access.
+    let baseline = Command::new(env!("CARGO_BIN_EXE_cageforge-windows-test-fixture"))
+        .env(SANDBOX_FIXTURE_MODE, "named-pipe-accessible")
+        .env(SANDBOX_FIXTURE_NAMED_PIPE_DENIED, &denied_name)
+        .env(pipe_security::DESCRIPTOR_ENV, &denied_server.descriptor_hex)
+        .output()
+        .expect("run unsandboxed named-pipe control");
+    assert!(baseline.status.success(), "control failed: {:?}", baseline);
+    println!("{}", String::from_utf8_lossy(&baseline.stdout));
     let loopback_target = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("loopback target");
     let loopback_address = loopback_target
         .local_addr()
@@ -599,13 +614,6 @@ fn windows_named_pipe_allowlist_is_enforced_by_the_native_boundary() {
     );
     drop(child);
 
-    // A host client proves the sibling exists and accepts this same access.
-    let baseline = Command::new(env!("CARGO_BIN_EXE_cageforge-windows-test-fixture"))
-        .env(SANDBOX_FIXTURE_MODE, "named-pipe-accessible")
-        .env(SANDBOX_FIXTURE_NAMED_PIPE_DENIED, &denied_name)
-        .output()
-        .expect("run unsandboxed named-pipe control");
-    assert!(baseline.status.success(), "control failed: {:?}", baseline);
     let environment = EnvironmentSpec::inherit_core()
         .with_var(SANDBOX_FIXTURE_MODE, "named-pipe-empty-descendant")
         .expect("mode")

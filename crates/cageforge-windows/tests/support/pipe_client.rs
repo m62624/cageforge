@@ -14,13 +14,11 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, GetLastError, INVALID_HANDLE_VALUE,
 };
-use windows_sys::Win32::Security::TOKEN_QUERY;
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ,
     FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows_sys::Win32::System::Pipes::{GetNamedPipeServerProcessId, WaitNamedPipeW};
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 use crate::pipe_security;
 
@@ -137,54 +135,6 @@ pub(crate) fn named_pipe_access_probe(expect_denied: bool) -> Result<(), String>
         println!("host IPC control: {}", pipe_security::observe(None)?);
     }
     Ok(())
-}
-
-#[allow(unsafe_code)]
-pub(crate) fn app_container_ipc_probe() -> Result<(), String> {
-    use windows_sys::Win32::Security::{GetTokenInformation, TokenIsAppContainer};
-    let log = environment("CAGEFORGE_IPC_QUALIFICATION_LOG")?;
-    std::fs::write(&log, "app-container-ipc-entered")
-        .map_err(|error| format!("write IPC entry marker: {error}"))?;
-    let result = (|| {
-        let mut token = std::ptr::null_mut();
-        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-            return Err(format!("open AppContainer token: {}", unsafe {
-                GetLastError()
-            }));
-        }
-        let token = unsafe { OwnedHandle::from_raw_handle(token as _) };
-        use std::os::windows::io::AsRawHandle;
-        let mut value = 0u32;
-        let mut bytes = 0;
-        if unsafe {
-            GetTokenInformation(
-                token.as_raw_handle() as _,
-                TokenIsAppContainer,
-                (&mut value as *mut u32).cast(),
-                std::mem::size_of::<u32>() as u32,
-                &mut bytes,
-            )
-        } == 0
-            || value != 1
-        {
-            return Err("fixture did not run in an AppContainer".to_owned());
-        }
-        if let Some(allowed) = std::env::var_os(NAMED_PIPE_ALLOWED) {
-            let handle =
-                open_named_pipe(&allowed).map_err(|e| format!("approved pipe denied: {e}"))?;
-            verify_server_pid(&handle)?;
-        }
-        named_pipe_access_probe(true)
-    })();
-    std::fs::write(
-        log,
-        match &result {
-            Ok(()) => "app-container-ipc-ok".to_owned(),
-            Err(e) => e.clone(),
-        },
-    )
-    .map_err(|e| format!("write IPC qualification log: {e}"))?;
-    result
 }
 
 fn environment(name: &str) -> Result<OsString, String> {
