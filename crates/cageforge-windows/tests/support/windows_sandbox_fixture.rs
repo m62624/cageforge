@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #[cfg(target_os = "windows")]
+mod bootstrap_protocol;
+#[cfg(target_os = "windows")]
+mod bootstrap_worker;
+#[cfg(target_os = "windows")]
 mod pipe_client;
 #[cfg(target_os = "windows")]
 mod pipe_security;
@@ -140,6 +144,8 @@ fn file_root_probe() -> Result<(), String> {
 fn run() -> Result<(), String> {
     let mode = environment(MODE)?.to_string_lossy().into_owned();
     match mode.as_str() {
+        #[cfg(target_os = "windows")]
+        "trusted-bootstrap" => bootstrap_worker::run(),
         "denied-read" => denied_read(),
         "direct-denied" => direct_denied(),
         "direct-ipv6-denied" => direct_denied(),

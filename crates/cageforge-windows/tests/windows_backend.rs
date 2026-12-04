@@ -2,6 +2,10 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "support/bootstrap_isolation.rs"]
+mod bootstrap_isolation;
+#[path = "support/bootstrap_protocol.rs"]
+mod bootstrap_protocol;
 #[path = "support/pipe_security.rs"]
 mod pipe_security;
 

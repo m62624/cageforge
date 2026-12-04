@@ -1345,7 +1345,7 @@ jobs:
             exit 0
           }
           New-Item -ItemType Directory -Force -Path test-reports | Out-Null
-          foreach ($name in @('cageforge-windows-test-fixture')) {
+          foreach ($name in @('cageforge-windows-test-fixture', 'cageforge-windows-bootstrap-fixture')) {
             $image = Join-Path $PWD "target/debug/$name.exe"
             if (Test-Path -LiteralPath $image) {
               & $dumpbin /DEPENDENTS $image 2>&1 | Tee-Object -FilePath "test-reports/$name-dependencies.log"

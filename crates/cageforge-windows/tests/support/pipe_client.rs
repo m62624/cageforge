@@ -112,12 +112,20 @@ pub(crate) fn named_pipe_access_probe(expect_denied: bool) -> Result<(), String>
         pipe_security::require_host_integrity()?;
     }
     let name = environment(NAMED_PIPE_DENIED)?;
+    check_pipe_access(&name, expect_denied)?;
+    if !expect_denied {
+        println!("host IPC control: {}", pipe_security::observe(None)?);
+    }
+    Ok(())
+}
+
+pub(crate) fn check_pipe_access(name: &OsString, expect_denied: bool) -> Result<(), String> {
     for (label, access) in [
         ("read", FILE_GENERIC_READ),
         ("write", FILE_GENERIC_WRITE),
         ("read/write", FILE_GENERIC_READ | FILE_GENERIC_WRITE),
     ] {
-        match open_named_pipe_access(&name, access) {
+        match open_named_pipe_access(name, access) {
             Ok(handle) if !expect_denied => verify_server_pid(&handle)?,
             Err(error)
                 if expect_denied
@@ -130,9 +138,6 @@ pub(crate) fn named_pipe_access_probe(expect_denied: bool) -> Result<(), String>
                 ));
             }
         }
-    }
-    if !expect_denied {
-        println!("host IPC control: {}", pipe_security::observe(None)?);
     }
     Ok(())
 }
