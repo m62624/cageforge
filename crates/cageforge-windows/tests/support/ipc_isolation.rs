@@ -24,7 +24,7 @@ use windows_sys::Win32::Security::Isolation::{
 };
 use windows_sys::Win32::Security::{
     DACL_SECURITY_INFORMATION, FreeSid, GetTokenInformation, LABEL_SECURITY_INFORMATION,
-    SECURITY_CAPABILITIES, SetFileSecurityW, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    SECURITY_CAPABILITIES, SetFileSecurityW, TOKEN_QUERY, TOKEN_USER, TokenSessionId, TokenUser,
 };
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::JobObjects::{
@@ -62,6 +62,11 @@ struct PackageSid(*mut c_void);
 struct LocalAllocation(*mut c_void);
 
 struct TaskAllocation(*mut c_void);
+
+struct PipeEndpoint {
+    host: String,
+    child: String,
+}
 
 #[allow(unsafe_code)]
 impl Drop for ProcessOwner {
@@ -165,13 +170,23 @@ impl Drop for TaskAllocation {
     }
 }
 
+impl PipeEndpoint {
+    fn new(session: u32, sid: &str, suffix: &str, role: &str) -> Self {
+        let leaf = format!("cageforge-lpac-{suffix}-{role}");
+        Self {
+            host: format!(r"\\.\pipe\Sessions\{session}\AppContainerNamedObjects\{sid}\{leaf}"),
+            child: format!(r"\\.\pipe\LOCAL\{leaf}"),
+        }
+    }
+}
+
 fn wide(value: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     value.as_ref().encode_wide().chain([0]).collect()
 }
 
 #[allow(unsafe_code)]
-fn current_user_sid() -> String {
+fn current_identity() -> (String, u32) {
     let mut raw = ptr::null_mut();
     assert_ne!(
         unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) },
@@ -203,7 +218,24 @@ fn current_user_sid() -> String {
         0
     );
     let sid = unsafe { (*(storage.as_ptr().cast::<TOKEN_USER>())).User.Sid };
-    sid_string(sid)
+    let sid = sid_string(sid);
+    let mut session = 0u32;
+    let mut returned = 0;
+    assert_ne!(
+        unsafe {
+            GetTokenInformation(
+                token.as_raw_handle() as _,
+                TokenSessionId,
+                (&mut session as *mut u32).cast(),
+                size_of::<u32>() as u32,
+                &mut returned,
+            )
+        },
+        0,
+        "query host token session"
+    );
+    assert_eq!(returned as usize, size_of::<u32>());
+    (sid, session)
 }
 
 #[allow(unsafe_code)]
@@ -389,6 +421,10 @@ fn run_probe(
         ("LOCALAPPDATA".into(), profile.as_os_str().to_owned()),
         ("TEMP".into(), temp.as_os_str().to_owned()),
         ("TMP".into(), temp.as_os_str().to_owned()),
+        (
+            "CAGEFORGE_IPC_EXPECTED_SERVER_PID".into(),
+            std::process::id().to_string().into(),
+        ),
     ]);
     if let Some(allowed) = allowed {
         environment.insert(
@@ -504,26 +540,26 @@ fn qualify_fixture(source: &Path) {
     let mut profile = TestProfile::create(name);
     let package = &profile.sid;
     let sid = sid_string(package.0);
-    let creator = current_user_sid();
+    let (creator, session) = current_identity();
     allow_test_package(temp.path(), &sid);
     let fixture = temp.path().join("ipc-fixture.exe");
     std::fs::copy(source, &fixture).expect("copy image");
     let suffix = temp.path().file_name().unwrap().display().to_string();
-    // AppContainer pipe probes use the documented LOCAL namespace. Keep
-    // every control and the LPAC client on the same exact native names.
-    // This OS-primitive probe does not change Cageforge's endpoint grammar.
-    let ordinary = format!(r"\\.\pipe\LOCAL\cageforge-lpac-{suffix}-ordinary");
-    let ambient = format!(r"\\.\pipe\LOCAL\cageforge-lpac-{suffix}-ambient");
-    let allowed = format!(r"\\.\pipe\LOCAL\cageforge-lpac-{suffix}-allowed");
-    let ordinary_server = super::start_test_named_pipe(&ordinary).expect("ordinary pipe");
+    // LOCAL is expanded for an AppContainer client, but not for the host.
+    // Both views must address the same package/session-scoped pipe object.
+    // This test mapping does not change Cageforge's public endpoint grammar.
+    let ordinary = PipeEndpoint::new(session, &sid, &suffix, "ordinary");
+    let ambient = PipeEndpoint::new(session, &sid, &suffix, "ambient");
+    let allowed = PipeEndpoint::new(session, &sid, &suffix, "allowed");
+    let ordinary_server = super::start_test_named_pipe(&ordinary.host).expect("ordinary pipe");
     // Shared package groups must not silently turn into an endpoint grant.
     let ambient_server = super::start_test_named_pipe_with_descriptor(
-        &ambient,
+        &ambient.host,
         "D:P(A;;GA;;;WD)(A;;GA;;;AC)(A;;GA;;;S-1-15-2-2)S:(ML;;NW;;;LW)",
     )
     .expect("ambient pipe");
     let approved_server = super::start_test_named_pipe_with_descriptor(
-        &allowed,
+        &allowed.host,
         &format!("D:P(A;;FA;;;{creator})(A;;0x12019f;;;{sid})S:(ML;;NW;;;LW)"),
     )
     .expect("approved pipe");
@@ -532,6 +568,10 @@ fn qualify_fixture(source: &Path) {
         (&ambient, &ambient_server),
         (&allowed, &approved_server),
     ] {
+        println!(
+            "LPAC pipe mapping: host={:?}; child={:?}; session={session}; package={sid}",
+            pipe.host, pipe.child
+        );
         let parent_security = super::pipe_security::observe(Some(&server.descriptor_hex))
             .unwrap_or_else(|error| format!("parent diagnostic failed: {error}"));
         // Only the LPAC image belongs in the Low-labelled package workspace.
@@ -539,7 +579,11 @@ fn qualify_fixture(source: &Path) {
         // that image, invalidating the outside-sandbox positive control.
         let control = std::process::Command::new(source)
             .env(super::SANDBOX_FIXTURE_MODE, "named-pipe-accessible")
-            .env(super::SANDBOX_FIXTURE_NAMED_PIPE_DENIED, pipe)
+            .env(super::SANDBOX_FIXTURE_NAMED_PIPE_DENIED, &pipe.host)
+            .env(
+                "CAGEFORGE_IPC_EXPECTED_SERVER_PID",
+                std::process::id().to_string(),
+            )
             .env(super::pipe_security::DESCRIPTOR_ENV, &server.descriptor_hex)
             .output()
             .expect("host access control");
@@ -556,7 +600,15 @@ fn qualify_fixture(source: &Path) {
         &fixture,
         temp.path(),
         package,
-        &ordinary,
+        &ordinary.child,
+        Some(&allowed.child),
+        &temp.path().join("allowed.log"),
+    );
+    run_probe(
+        &fixture,
+        temp.path(),
+        package,
+        &ordinary.child,
         None,
         &temp.path().join("empty.log"),
     );
@@ -564,15 +616,7 @@ fn qualify_fixture(source: &Path) {
         &fixture,
         temp.path(),
         package,
-        &ordinary,
-        Some(&allowed),
-        &temp.path().join("allowed.log"),
-    );
-    run_probe(
-        &fixture,
-        temp.path(),
-        package,
-        &ambient,
+        &ambient.child,
         None,
         &temp.path().join("ambient.log"),
     );

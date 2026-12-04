@@ -9,7 +9,7 @@
 
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::{FromRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, GetLastError, INVALID_HANDLE_VALUE,
@@ -19,7 +19,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ,
     FILE_SHARE_WRITE, OPEN_EXISTING,
 };
-use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
+use windows_sys::Win32::System::Pipes::{GetNamedPipeServerProcessId, WaitNamedPipeW};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 use crate::pipe_security;
@@ -85,6 +85,30 @@ fn pipe_client_token_description() -> String {
         .unwrap_or_else(|error| format!("client diagnostic failed: {error}"))
 }
 
+#[allow(unsafe_code)]
+fn verify_server_pid(handle: &OwnedHandle) -> Result<(), String> {
+    let Some(expected) = std::env::var_os("CAGEFORGE_IPC_EXPECTED_SERVER_PID") else {
+        return Ok(());
+    };
+    let expected = expected
+        .to_str()
+        .and_then(|value| value.parse::<u32>().ok())
+        .ok_or("invalid expected pipe server PID")?;
+    let mut actual = 0;
+    if unsafe { GetNamedPipeServerProcessId(handle.as_raw_handle() as _, &mut actual) } == 0 {
+        return Err(format!("query pipe server PID: {}", unsafe {
+            GetLastError()
+        }));
+    }
+    if actual != expected {
+        return Err(format!(
+            "pipe server PID mismatch: expected {expected}, got {actual}"
+        ));
+    }
+    // This is fixture identity evidence, not a production authentication API.
+    Ok(())
+}
+
 pub(crate) fn named_pipe_access_probe(expect_denied: bool) -> Result<(), String> {
     if !expect_denied {
         pipe_security::require_host_integrity()?;
@@ -96,7 +120,7 @@ pub(crate) fn named_pipe_access_probe(expect_denied: bool) -> Result<(), String>
         ("read/write", FILE_GENERIC_READ | FILE_GENERIC_WRITE),
     ] {
         match open_named_pipe_access(&name, access) {
-            Ok(_) if !expect_denied => {}
+            Ok(handle) if !expect_denied => verify_server_pid(&handle)?,
             Err(error)
                 if expect_denied
                     && error.operation == "CreateFileW"
@@ -146,8 +170,9 @@ pub(crate) fn app_container_ipc_probe() -> Result<(), String> {
             return Err("fixture did not run in an AppContainer".to_owned());
         }
         if let Some(allowed) = std::env::var_os(NAMED_PIPE_ALLOWED) {
-            let _handle =
+            let handle =
                 open_named_pipe(&allowed).map_err(|e| format!("approved pipe denied: {e}"))?;
+            verify_server_pid(&handle)?;
         }
         named_pipe_access_probe(true)
     })();
