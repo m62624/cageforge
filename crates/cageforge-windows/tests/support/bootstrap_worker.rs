@@ -17,8 +17,8 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
 use windows_sys::Win32::Security::{
-    EqualSid, GetTokenInformation, IsTokenRestricted, RevertToSelf, TOKEN_GROUPS, TOKEN_QUERY,
-    TokenIsAppContainer, TokenRestrictedSids,
+    EqualSid, GetTokenInformation, IsTokenRestricted, RevertToSelf, SecurityImpersonation,
+    TOKEN_GROUPS, TOKEN_QUERY, TokenImpersonationLevel, TokenIsAppContainer, TokenRestrictedSids,
 };
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken, TerminateProcess,
@@ -71,8 +71,33 @@ fn execute(path: &Path, report: &mut BootstrapReport) -> Result<(), String> {
     if unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut raw) } == 0 {
         return Err(native_error("open startup impersonation token"));
     }
-    drop(unsafe { OwnedHandle::from_raw_handle(raw as _) });
-    report.before = Some(pipe_security::observe(None)?);
+    let startup = unsafe { OwnedHandle::from_raw_handle(raw as _) };
+    let mut level = 0i32;
+    let mut bytes = 0;
+    if unsafe {
+        GetTokenInformation(
+            startup.as_raw_handle() as _,
+            TokenImpersonationLevel,
+            (&mut level as *mut i32).cast(),
+            size_of::<i32>() as u32,
+            &mut bytes,
+        )
+    } == 0
+    {
+        return Err(native_error("query startup impersonation level"));
+    }
+    if level != SecurityImpersonation
+        || unsafe { IsTokenRestricted(startup.as_raw_handle() as _) } == 0
+    {
+        return Err(format!(
+            "invalid startup token: impersonation_level={level}, expected restricted impersonation"
+        ));
+    }
+    drop(startup);
+    report.before = Some(format!(
+        "{}; impersonation_level={level}",
+        pipe_security::observe(None)?
+    ));
     let ordinary = environment(pipe_client::NAMED_PIPE_DENIED)?;
     let startup_pipe = pipe_client::open_named_pipe(&ordinary)
         .map_err(|code| format!("startup control open: {code}"))?;

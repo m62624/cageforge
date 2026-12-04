@@ -9,7 +9,7 @@
 
 use std::ffi::{OsStr, OsString, c_void};
 use std::io::Read;
-use std::mem::size_of;
+use std::mem::{offset_of, size_of};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
@@ -22,10 +22,11 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::{
     CreateRestrictedToken, DACL_SECURITY_INFORMATION, DISABLE_MAX_PRIVILEGE, DuplicateTokenEx,
-    GetSecurityDescriptorDacl, GetTokenInformation, LUA_TOKEN, SECURITY_ATTRIBUTES,
-    SID_AND_ATTRIBUTES, SecurityImpersonation, SetFileSecurityW, SetKernelObjectSecurity,
-    SetTokenInformation, TOKEN_ALL_ACCESS, TOKEN_DEFAULT_DACL, TOKEN_USER, TokenDefaultDacl,
-    TokenImpersonation, TokenUser,
+    GetSecurityDescriptorDacl, GetTokenInformation, IsTokenRestricted, LUA_TOKEN,
+    SECURITY_ATTRIBUTES, SID_AND_ATTRIBUTES, SecurityImpersonation, SetFileSecurityW,
+    SetKernelObjectSecurity, SetTokenInformation, TOKEN_ALL_ACCESS, TOKEN_DEFAULT_DACL,
+    TOKEN_GROUPS, TOKEN_QUERY, TOKEN_USER, TokenDefaultDacl, TokenGroups, TokenImpersonation,
+    TokenImpersonationLevel, TokenUser,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -33,10 +34,11 @@ use windows_sys::Win32::System::JobObjects::{
     SetInformationJobObject, TerminateJobObject,
 };
 use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, CreateDesktopW, HDESK};
+use windows_sys::Win32::System::SystemServices::{SE_GROUP_ENABLED, SE_GROUP_INTEGRITY};
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW,
-    GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, PROCESS_INFORMATION, ResumeThread,
-    STARTUPINFOW, SetThreadToken, TerminateProcess, WaitForSingleObject,
+    GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, OpenThreadToken, PROCESS_INFORMATION,
+    ResumeThread, STARTUPINFOW, SetThreadToken, TerminateProcess, WaitForSingleObject,
 };
 
 use super::bootstrap_protocol::{
@@ -60,6 +62,7 @@ struct DesktopOwner {
 struct StartupTokens {
     lockdown: OwnedHandle,
     initial: OwnedHandle,
+    unrestricted_control: OwnedHandle,
 }
 
 struct LocalAllocation(*mut c_void);
@@ -281,18 +284,92 @@ fn tokens(base: &OwnedHandle, creator: &str, sid_text: &str) -> StartupTokens {
     );
     let lockdown = unsafe { OwnedHandle::from_raw_handle(primary as _) };
     configure_token(&lockdown, creator, sid_text);
+
+    // Retain the previous configuration for a suspended-thread observation.
+    // The child never executes with this control token attached.
+    let unrestricted_control = startup_token(base, creator, sid_text, &[]);
+    let mut bytes = 0;
+    unsafe {
+        GetTokenInformation(
+            base.as_raw_handle() as _,
+            TokenGroups,
+            ptr::null_mut(),
+            0,
+            &mut bytes,
+        )
+    };
+    assert!(bytes as usize >= size_of::<TOKEN_GROUPS>());
+    let mut storage = vec![0usize; (bytes as usize).div_ceil(size_of::<usize>())];
+    assert_ne!(
+        unsafe {
+            GetTokenInformation(
+                base.as_raw_handle() as _,
+                TokenGroups,
+                storage.as_mut_ptr().cast(),
+                bytes,
+                &mut bytes,
+            )
+        },
+        0
+    );
+    let groups = unsafe { &*storage.as_ptr().cast::<TOKEN_GROUPS>() };
+    let count = groups.GroupCount as usize;
+    assert!(
+        offset_of!(TOKEN_GROUPS, Groups)
+            .checked_add(count.checked_mul(size_of::<SID_AND_ATTRIBUTES>()).unwrap())
+            .unwrap()
+            <= bytes as usize
+    );
+    let mut user = ptr::null_mut();
+    assert_ne!(
+        unsafe { ConvertStringSidToSidW(wide(creator).as_ptr(), &mut user) },
+        0
+    );
+    let user = LocalAllocation(user);
+    let mut startup_sids = vec![SID_AND_ATTRIBUTES {
+        Sid: user.0,
+        Attributes: 0,
+    }];
+    for group in unsafe { std::slice::from_raw_parts(groups.Groups.as_ptr(), count) } {
+        if group.Attributes & SE_GROUP_ENABLED as u32 != 0
+            && group.Attributes & SE_GROUP_INTEGRITY as u32 == 0
+        {
+            startup_sids.push(SID_AND_ATTRIBUTES {
+                Sid: group.Sid,
+                Attributes: 0,
+            });
+        }
+    }
+    // Startup remains restricted while retaining ordinary user/group access.
+    // Only this temporary token contains broad/logon identities. The primary
+    // restricting set above remains exactly the unique launch SID.
+    let initial = startup_token(base, creator, sid_text, &startup_sids);
+    StartupTokens {
+        lockdown,
+        initial,
+        unrestricted_control,
+    }
+}
+
+#[allow(unsafe_code)]
+fn startup_token(
+    base: &OwnedHandle,
+    creator: &str,
+    sid_text: &str,
+    restricting: &[SID_AND_ATTRIBUTES],
+) -> OwnedHandle {
     let mut startup_primary = ptr::null_mut();
     assert_ne!(
         unsafe {
             CreateRestrictedToken(
                 base.as_raw_handle() as _,
-                flags,
+                DISABLE_MAX_PRIVILEGE | LUA_TOKEN,
                 0,
                 ptr::null(),
                 0,
                 ptr::null(),
-                0,
-                ptr::null(),
+                restricting.len().try_into().unwrap(),
+                restricting.as_ptr(),
                 &mut startup_primary,
             )
         },
@@ -315,7 +392,41 @@ fn tokens(base: &OwnedHandle, creator: &str, sid_text: &str) -> StartupTokens {
     );
     let initial = unsafe { OwnedHandle::from_raw_handle(initial as _) };
     configure_token(&initial, creator, sid_text);
-    StartupTokens { lockdown, initial }
+    initial
+}
+
+#[allow(unsafe_code)]
+fn observe_attached_token(
+    thread: windows_sys::Win32::Foundation::HANDLE,
+    label: &str,
+) -> (i32, bool) {
+    let mut raw = ptr::null_mut();
+    assert_ne!(
+        unsafe { OpenThreadToken(thread, TOKEN_QUERY, 1, &mut raw) },
+        0,
+        "open suspended thread token: {}",
+        unsafe { GetLastError() }
+    );
+    let owner = unsafe { OwnedHandle::from_raw_handle(raw as _) };
+    let mut level = 0i32;
+    let mut bytes = 0;
+    assert_ne!(
+        unsafe {
+            GetTokenInformation(
+                owner.as_raw_handle() as _,
+                TokenImpersonationLevel,
+                (&mut level as *mut i32).cast(),
+                size_of::<i32>() as u32,
+                &mut bytes,
+            )
+        },
+        0
+    );
+    let restricted = unsafe { IsTokenRestricted(owner.as_raw_handle() as _) } != 0;
+    println!(
+        "suspended startup token: kind={label}; impersonation_level={level}; restricted={restricted}"
+    );
+    (level, restricted)
 }
 
 fn read_report(path: &Path) -> Result<BootstrapReport, String> {
@@ -417,10 +528,26 @@ fn launch(
     child.assigned = true;
     let thread_handle = thread.as_raw_handle() as _;
     assert_ne!(
+        unsafe {
+            SetThreadToken(
+                &thread_handle,
+                tokens.unrestricted_control.as_raw_handle() as _,
+            )
+        },
+        0,
+        "attach suspended control token: {}",
+        unsafe { GetLastError() }
+    );
+    observe_attached_token(thread_handle, "previous-unrestricted-control");
+    assert_ne!(
         unsafe { SetThreadToken(&thread_handle, tokens.initial.as_raw_handle() as _) },
         0,
         "attach startup thread token: {}",
         unsafe { GetLastError() }
+    );
+    assert_eq!(
+        observe_attached_token(thread_handle, "restricted-startup"),
+        (SecurityImpersonation, true)
     );
     assert_ne!(unsafe { ResumeThread(thread_handle) }, u32::MAX);
     assert_eq!(
