@@ -36,8 +36,8 @@ use windows_sys::Win32::System::JobObjects::{
 use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, CreateDesktopW, HDESK};
 use windows_sys::Win32::System::SystemServices::{SE_GROUP_ENABLED, SE_GROUP_INTEGRITY};
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW,
-    DEBUG_ONLY_THIS_PROCESS, GetCurrentProcess, GetExitCodeProcess, GetProcessId, OpenProcessToken,
+    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, DEBUG_ONLY_THIS_PROCESS,
+    DETACHED_PROCESS, GetCurrentProcess, GetExitCodeProcess, GetProcessId, OpenProcessToken,
     OpenThreadToken, PROCESS_INFORMATION, ResumeThread, STARTUPINFOW, SetThreadToken,
     TerminateProcess, WaitForSingleObject,
 };
@@ -505,6 +505,9 @@ fn run_child(
     startup.lpDesktop = desktop.name.as_ptr() as _;
     let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
     let mut command = wide(format!("\"{}\"", image.display()));
+    // This worker uses a report file and no inherited standard handles.
+    // Match detached startup rather than creating a hidden console.
+    println!("trusted bootstrap launch: console=detached; diagnostic={diagnostic}");
     let created = unsafe {
         CreateProcessAsUserW(
             tokens.lockdown.as_raw_handle() as _,
@@ -514,7 +517,7 @@ fn run_child(
             ptr::null(),
             0,
             CREATE_SUSPENDED
-                | CREATE_NO_WINDOW
+                | DETACHED_PROCESS
                 | CREATE_UNICODE_ENVIRONMENT
                 | if diagnostic {
                     DEBUG_ONLY_THIS_PROCESS
