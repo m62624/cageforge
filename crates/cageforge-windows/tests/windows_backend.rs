@@ -2,6 +2,15 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "support/bootstrap_isolation.rs"]
+mod bootstrap_isolation;
+#[path = "support/bootstrap_loader.rs"]
+mod bootstrap_loader;
+#[path = "support/bootstrap_protocol.rs"]
+mod bootstrap_protocol;
+#[path = "support/pipe_security.rs"]
+mod pipe_security;
+
 use std::ffi::c_void;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -36,10 +45,14 @@ use windows_sys::Win32::Foundation::{
     WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    ConvertSecurityDescriptorToStringSecurityDescriptorW,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+    SE_KERNEL_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_GROUPS, TOKEN_QUERY, TokenRestrictedSids,
+    DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, GetSecurityDescriptorLength,
+    GetTokenInformation, OWNER_SECURITY_INFORMATION, SECURITY_ATTRIBUTES, TOKEN_GROUPS,
+    TOKEN_QUERY, TokenRestrictedSids,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
 use windows_sys::Win32::System::Diagnostics::Debug::{
@@ -236,6 +249,8 @@ fn setup_test_lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 struct TestNamedPipeServer {
+    descriptor: String,
+    descriptor_hex: String,
     stop_sender: mpsc::Sender<()>,
     connected: Option<thread::JoinHandle<Result<bool, String>>>,
 }
@@ -261,7 +276,70 @@ impl Drop for TestNamedPipeServer {
 }
 
 #[allow(unsafe_code)]
+fn test_pipe_descriptor(handle: &OwnedHandle) -> Result<(String, String), String> {
+    let mut descriptor = std::ptr::null_mut();
+    let code = unsafe {
+        GetSecurityInfo(
+            handle.as_raw_handle() as _,
+            SE_KERNEL_OBJECT,
+            DACL_SECURITY_INFORMATION | OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    if code != 0 {
+        return Err(format!("read test pipe descriptor: {code}"));
+    }
+    let descriptor = LocalSecurityDescriptor(descriptor);
+    let mut text = std::ptr::null_mut();
+    if unsafe {
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            descriptor.0,
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &mut text,
+            std::ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(format!("format test pipe descriptor: {}", unsafe {
+            GetLastError()
+        }));
+    }
+    let allocation = LocalSecurityDescriptor(text.cast());
+    let mut length = 0;
+    while unsafe { *text.add(length) } != 0 {
+        length += 1;
+    }
+    let result = String::from_utf16(unsafe { std::slice::from_raw_parts(text, length) })
+        .map_err(|e| format!("test pipe descriptor encoding: {e}"));
+    drop(allocation);
+    let length = unsafe { GetSecurityDescriptorLength(descriptor.0) } as usize;
+    let bytes = unsafe { std::slice::from_raw_parts(descriptor.0.cast::<u8>(), length) };
+    let hex = bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    result.map(|sddl| (sddl, hex))
+}
+
+#[allow(unsafe_code)]
 fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
+    start_test_named_pipe_with_descriptor(
+        name,
+        "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;WD)S:(ML;;NW;;;LW)",
+    )
+}
+
+#[allow(unsafe_code)]
+fn start_test_named_pipe_with_descriptor(
+    name: &str,
+    descriptor: &str,
+) -> Result<TestNamedPipeServer, String> {
+    let descriptor = descriptor.to_owned();
     let wide_name = name
         .encode_utf16()
         .chain(std::iter::once(0))
@@ -271,6 +349,35 @@ fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
     let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
     let (stop_sender, stop_receiver) = mpsc::channel();
     let connected = thread::spawn(move || {
+        // Deliberately accessible to ordinary low-integrity clients. A denied
+        // sandbox open must come from its IPC boundary, not the fixture DACL.
+        let descriptor_text = descriptor
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect::<Vec<_>>();
+        let mut descriptor = std::ptr::null_mut();
+        if unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                descriptor_text.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        } == 0
+        {
+            let error = format!(
+                "create permissive pipe fixture descriptor: Windows error {}",
+                unsafe { GetLastError() }
+            );
+            let _ = ready_sender.send(Err(error.clone()));
+            return Err(error);
+        }
+        let descriptor = LocalSecurityDescriptor(descriptor);
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0,
+            bInheritHandle: 0,
+        };
         let create_instance = |first_instance: bool| -> Result<OwnedHandle, String> {
             let flags = PIPE_ACCESS_DUPLEX
                 | if first_instance {
@@ -287,7 +394,7 @@ fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
                     4096,
                     4096,
                     NAMED_PIPE_FIXTURE_DEFAULT_TIMEOUT_MS,
-                    std::ptr::null(),
+                    &attributes,
                 )
             };
             if raw_handle.is_null() || raw_handle == INVALID_HANDLE_VALUE {
@@ -317,7 +424,15 @@ fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
             }
         }
         if let Some(sender) = ready_sender.take() {
-            let _ = sender.send(Ok(()));
+            match test_pipe_descriptor(&handles[0]) {
+                Ok(descriptor) => {
+                    let _ = sender.send(Ok(descriptor));
+                }
+                Err(error) => {
+                    let _ = sender.send(Err(error.clone()));
+                    return Err(error);
+                }
+            }
         }
         loop {
             if stop_receiver.try_recv().is_ok() {
@@ -356,7 +471,9 @@ fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
         }
     });
     match ready_receiver.recv_timeout(FIXTURE_START_DEADLINE) {
-        Ok(Ok(())) => Ok(TestNamedPipeServer {
+        Ok(Ok((descriptor, descriptor_hex))) => Ok(TestNamedPipeServer {
+            descriptor,
+            descriptor_hex,
             stop_sender,
             connected: Some(connected),
         }),
@@ -412,6 +529,23 @@ fn windows_named_pipe_allowlist_is_enforced_by_the_native_boundary() {
     let denied_name = format!(r"\\.\pipe\cageforge-{suffix}-denied");
     let allowed_server = start_test_named_pipe(&allowed_name).expect("start allowed named pipe");
     let denied_server = start_test_named_pipe(&denied_name).expect("start denied named pipe");
+    pipe_security::require_host_integrity().expect("host control integrity");
+    for server in [&allowed_server, &denied_server] {
+        println!(
+            "native pipe DACL: {}; {}",
+            server.descriptor,
+            pipe_security::observe(Some(&server.descriptor_hex)).expect("parent token observation")
+        );
+    }
+    // A host client proves the sibling exists and accepts this same access.
+    let baseline = Command::new(env!("CARGO_BIN_EXE_cageforge-windows-test-fixture"))
+        .env(SANDBOX_FIXTURE_MODE, "named-pipe-accessible")
+        .env(SANDBOX_FIXTURE_NAMED_PIPE_DENIED, &denied_name)
+        .env(pipe_security::DESCRIPTOR_ENV, &denied_server.descriptor_hex)
+        .output()
+        .expect("run unsandboxed named-pipe control");
+    assert!(baseline.status.success(), "control failed: {:?}", baseline);
+    println!("{}", String::from_utf8_lossy(&baseline.stdout));
     let loopback_target = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("loopback target");
     let loopback_address = loopback_target
         .local_addr()
@@ -485,8 +619,44 @@ fn windows_named_pipe_allowlist_is_enforced_by_the_native_boundary() {
         "named-pipe descendant probe did not report its result: {stdout}"
     );
     drop(child);
+
+    let environment = EnvironmentSpec::inherit_core()
+        .with_var(SANDBOX_FIXTURE_MODE, "named-pipe-empty-descendant")
+        .expect("mode")
+        .with_var(SANDBOX_FIXTURE_NAMED_PIPE_DENIED, &denied_name)
+        .expect("pipe");
+    for network in [NetworkPolicy::disabled(), NetworkPolicy::enabled()] {
+        let (command, effective, context) = request_with_full_filesystem_environment(
+            &workspace,
+            network,
+            access_fixture_command(&fixture),
+            environment.clone(),
+        );
+        let prepared = backend
+            .prepare(BackendRequest::new(&command, &effective), &context)
+            .expect("prepare empty IPC allowlist");
+        let mut child = backend
+            .spawn(prepared)
+            .expect("spawn empty IPC allowlist probe");
+        let status = child.wait().expect("wait empty IPC allowlist probe");
+        let mut stderr = String::new();
+        child
+            .stderr()
+            .expect("stderr")
+            .read_to_string(&mut stderr)
+            .expect("read stderr");
+        assert!(
+            status.success(),
+            "empty IPC allowlist failed: {status}; {stderr}"
+        );
+        drop(child);
+    }
     assert!(allowed_server.finish().expect("approved named-pipe server"));
-    assert!(!denied_server.finish().expect("denied named-pipe server"));
+    assert!(
+        denied_server
+            .finish()
+            .expect("host control named-pipe server")
+    );
     assert_no_connection(&loopback_target, "named-pipe descendant loopback bypass");
 
     drop(backend);

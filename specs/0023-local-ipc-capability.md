@@ -55,6 +55,22 @@ paths, remote named-pipe namespaces, malformed pipe names, duplicate endpoints,
 and names exceeding the backend-supported bound. Invalid values fail before
 composition or process creation.
 
+## Empty allowlists and composition
+
+A locally enforced endpoint allowlist is closed by default. An empty list
+permits no user-created local endpoint; it must not disable IPC isolation.
+An allowlist permits only its exact approved endpoints. Read-only, write-only,
+and duplex connections are all subject to that boundary, including connections
+made by descendants. A successful process start is not evidence of isolation.
+Private OS session initialization and explicitly inherited standard-stream
+handles are runtime resources, not general endpoint permissions.
+
+Every mandatory requested/ceiling layer constrains the native result. Lowering
+must not union independent allowlists into additional authority. An endpoint
+absent from a restrictive mandatory layer remains denied even when another
+layer lists it. Failure to establish the required boundary is a typed error
+before the untrusted command starts, with no ambient-IPC fallback.
+
 ## Native enforcement
 
 Linux and macOS lower Unix-socket endpoints through their existing native
@@ -63,7 +79,7 @@ remain authoritative; the new typed model is an additional common entry point
 to those paths.
 
 Windows named-pipe enforcement combines strict host/sandbox DACLs, local-only
-pipe policy, a launch-unique capability SID, and a write-restricted token that
+pipe policy, a launch-unique capability SID, and a restricted token that
 does not restore broad user or Everyone access. The authenticated logon SID is
 retained where Windows session initialization requires it, including the
 session `ApiPort`; it is not an approval for any named pipe. The capability

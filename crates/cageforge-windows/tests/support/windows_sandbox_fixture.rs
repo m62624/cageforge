@@ -1,5 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#[cfg(target_os = "windows")]
+mod bootstrap_protocol;
+#[cfg(target_os = "windows")]
+mod bootstrap_worker;
+#[cfg(target_os = "windows")]
+mod pipe_client;
+#[cfg(target_os = "windows")]
+mod pipe_security;
+
+#[cfg(target_os = "windows")]
+use pipe_client::{
+    NAMED_PIPE_ALLOWED, NAMED_PIPE_DENIED, named_pipe_access_probe, open_named_pipe,
+};
+
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
@@ -13,12 +27,9 @@ use std::time::Duration;
 #[cfg(target_os = "windows")]
 use std::os::windows::ffi::OsStrExt;
 #[cfg(target_os = "windows")]
-use std::os::windows::io::{FromRawHandle, OwnedHandle};
-
-#[cfg(target_os = "windows")]
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER,
-    ERROR_PRIVILEGE_NOT_HELD, GetLastError, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    ERROR_PRIVILEGE_NOT_HELD, GetLastError, WAIT_OBJECT_0,
 };
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -42,14 +53,7 @@ use windows_sys::Win32::Networking::WinInet::{
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
 #[cfg(target_os = "windows")]
-use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, OPEN_EXISTING,
-};
-#[cfg(target_os = "windows")]
 use windows_sys::Win32::System::JobObjects::IsProcessInJob;
-#[cfg(target_os = "windows")]
-use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::System::StationsAndDesktops::{
     CloseDesktop, CreateDesktopW, DESKTOP_CREATEWINDOW, GetThreadDesktop,
@@ -72,10 +76,6 @@ const DENIED_READ_DEVICE: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_DENIED_READ_
 const DENIED_WRITE: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_DENIED_WRITE";
 const PROGRESS: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_PROGRESS";
 const NETWORK_TARGET: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_NETWORK_TARGET";
-#[cfg(target_os = "windows")]
-const NAMED_PIPE_ALLOWED: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_NAMED_PIPE_ALLOWED";
-#[cfg(target_os = "windows")]
-const NAMED_PIPE_DENIED: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_NAMED_PIPE_DENIED";
 // Keep the fixture's socket timeout above the native network probe budget so a
 // slow Windows/WFP handshake is reported by the sandbox boundary instead of
 // being converted into a misleading empty EOF.
@@ -144,6 +144,12 @@ fn file_root_probe() -> Result<(), String> {
 fn run() -> Result<(), String> {
     let mode = environment(MODE)?.to_string_lossy().into_owned();
     match mode.as_str() {
+        #[cfg(target_os = "windows")]
+        "trusted-bootstrap" => bootstrap_worker::run(),
+        #[cfg(target_os = "windows")]
+        "direct-restricted-worker" => bootstrap_worker::run_direct(),
+        #[cfg(target_os = "windows")]
+        "trusted-bootstrap-descendant" => bootstrap_worker::run_with_descendant(),
         "denied-read" => denied_read(),
         "direct-denied" => direct_denied(),
         "direct-ipv6-denied" => direct_denied(),
@@ -166,6 +172,12 @@ fn run() -> Result<(), String> {
         "unrelated-handle" => signal_unrelated_handle(),
         "unrelated-named-object" => signal_unrelated_named_object(),
         "named-pipe" => named_pipe_probe(),
+        #[cfg(target_os = "windows")]
+        "named-pipe-accessible" => named_pipe_access_probe(false),
+        #[cfg(target_os = "windows")]
+        "named-pipe-closed" => named_pipe_access_probe(true),
+        #[cfg(target_os = "windows")]
+        "named-pipe-empty-descendant" => named_pipe_empty_descendant_probe(),
         "named-pipe-descendant" => named_pipe_descendant_probe(),
         _ => Err(format!("unsupported fixture mode {mode:?}")),
     }
@@ -494,6 +506,7 @@ fn named_pipe_probe() -> Result<(), String> {
     match open_named_pipe(&denied) {
         Ok(_) => Err(format!("unapproved named pipe {denied:?} was accessible")),
         Err(code) if code == ERROR_ACCESS_DENIED || code == ERROR_FILE_NOT_FOUND => {
+            named_pipe_access_probe(true)?;
             std::io::stdout()
                 .write_all(b"named-pipe-ok")
                 .map_err(|error| format!("write named-pipe probe result: {error}"))
@@ -505,32 +518,16 @@ fn named_pipe_probe() -> Result<(), String> {
 }
 
 #[cfg(target_os = "windows")]
-#[allow(unsafe_code)]
-fn open_named_pipe(name: &OsString) -> Result<OwnedHandle, u32> {
-    let wide = name
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    if unsafe { WaitNamedPipeW(wide.as_ptr(), 1_000) } == 0 {
-        return Err(unsafe { GetLastError() });
+fn named_pipe_empty_descendant_probe() -> Result<(), String> {
+    named_pipe_access_probe(true)?;
+    let status = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+        .env(MODE, "named-pipe-closed")
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(format!("empty IPC descendant failed: {status}"));
     }
-    let handle = unsafe {
-        CreateFileW(
-            wide.as_ptr(),
-            FILE_GENERIC_READ | FILE_GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            std::ptr::null(),
-            OPEN_EXISTING,
-            FILE_FLAG_OVERLAPPED,
-            std::ptr::null_mut(),
-        )
-    };
-    if handle == INVALID_HANDLE_VALUE {
-        Err(unsafe { GetLastError() })
-    } else {
-        Ok(unsafe { OwnedHandle::from_raw_handle(handle as _) })
-    }
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]

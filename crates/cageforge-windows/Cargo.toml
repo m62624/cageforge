@@ -24,6 +24,13 @@ name = "cageforge_windows"
 path = "src/lib.rs"
 
 [[bin]]
+name = "cageforge-windows-bootstrap-fixture"
+path = "tests/support/windows_bootstrap_fixture.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
 name = "cageforge-windows-test-fixture"
 path = "tests/support/windows_sandbox_fixture.rs"
 test = false

@@ -2861,6 +2861,39 @@ fn restricted_unix_socket_policy_allows_only_the_exact_path() {
 }
 
 #[test]
+fn empty_unix_socket_allowlist_denies_an_accessible_endpoint() {
+    let temp = TempDir::new().expect("workspace");
+    let path = temp.path().join("unlisted.sock");
+    let listener = UnixListener::bind(&path).expect("live endpoint");
+    let control = std::os::unix::net::UnixStream::connect(&path).expect("host control connect");
+    let (accepted, _) = listener.accept().expect("host control accept");
+    drop((control, accepted));
+    let backend = backend();
+    for network in [
+        NetworkPolicy::disabled(),
+        NetworkPolicy::enabled().with_unix_socket_mode(UnixSocketMode::Restricted),
+    ] {
+        let policy = SandboxPolicy::new(FilesystemPolicy::unrestricted(), network);
+        let (command, effective, runtime) = request_with_environment(
+            temp.path(),
+            policy,
+            network_client_command(),
+            unix_network_environment("unix-path-denied", &path),
+        );
+        let prepared = backend
+            .prepare(BackendRequest::new(&command, &effective), &runtime)
+            .expect("prepare empty IPC allowlist");
+        let mut child = backend.spawn(prepared).expect("spawn empty IPC allowlist");
+        assert_eq!(child.wait().expect("wait").code(), Some(0));
+    }
+    listener.set_nonblocking(true).expect("nonblocking");
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
 fn restricted_unix_socket_policy_survives_direct_network_access() {
     let temp = TempDir::new().expect("temporary workspace");
     let allowed_path = temp.path().join("allowed.sock");

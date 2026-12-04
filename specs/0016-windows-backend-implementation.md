@@ -1,6 +1,6 @@
 # Specification 0016: Windows Backend Implementation
 
-Status: implemented; native verification complete for the reviewed revision
+Status: active implementation contract
 
 ## 1. Purpose
 
@@ -905,6 +905,25 @@ validated the complete setup, ACL, token, runner, and cleanup machinery. The
 portable `LocalIpcEndpoint::WindowsNamedPipe` value is lowered to the exact
 named-pipe object; it is never converted into a Unix path or a TCP loopback
 permission.
+
+### Local-IPC read and write boundary
+
+A locally enforced named-pipe allowlist must constrain read-only, write-only,
+and duplex opens, including when the allowlist is empty. Endpoint isolation
+is independent of the number of approved pipe ACL transactions. An empty list
+creates no user-pipe ACL grant and retains the closed boundary. A write-only
+token restriction is insufficient for this contract. Runtime startup failures
+remain typed; they must not select an ambient-IPC fallback.
+
+The reviewed frozen `windows-sandbox-rs/src/token.rs` at the baseline in
+`UPSTREAM.md` and the corresponding file in the reviewed release checkout
+`50d77959bf927293c4b5ddcca81d05331ae582ea` both include the dedicated user,
+logon and Everyone restricting SIDs and use `WRITE_RESTRICTED`. That token
+mechanism preserves runtime startup but is not evidence of named-pipe read
+isolation. Cageforge requires an additional native access boundary for reads
+without discarding the dedicated account, filesystem checks, Job Object,
+private session or exact network enforcement. No third sandbox security level
+or broader IPC fallback satisfies this requirement.
 
 ## 8. Environment and standard streams
 
