@@ -7,6 +7,8 @@
 //! backend's filesystem, network, descendant or cleanup contract.
 //! The probe owns a unique per-user AppContainer profile and deletes it after
 //! its children exit. Deriving a SID alone does not provision that profile.
+//! Resource owners, launch ordering and endpoint setup stay together so the
+//! Job, profile and pipe cleanup boundary remains visible in one harness.
 
 use std::ffi::{OsString, c_void};
 use std::mem::size_of;
@@ -66,6 +68,18 @@ struct TaskAllocation(*mut c_void);
 struct PipeEndpoint {
     host: String,
     child: String,
+}
+
+enum ProbeKind {
+    Lpac,
+    AppContainerControl,
+}
+
+#[derive(Debug)]
+enum SharedPipeGrant {
+    Combined,
+    Applications,
+    RestrictedApplications,
 }
 
 #[allow(unsafe_code)]
@@ -176,6 +190,16 @@ impl PipeEndpoint {
         Self {
             host: format!(r"\\.\pipe\Sessions\{session}\AppContainerNamedObjects\{sid}\{leaf}"),
             child: format!(r"\\.\pipe\LOCAL\{leaf}"),
+        }
+    }
+}
+
+impl SharedPipeGrant {
+    fn descriptor(&self) -> &'static str {
+        match self {
+            Self::Combined => "D:P(A;;GA;;;WD)(A;;GA;;;AC)(A;;GA;;;S-1-15-2-2)S:(ML;;NW;;;LW)",
+            Self::Applications => "D:P(A;;GA;;;WD)(A;;GA;;;AC)S:(ML;;NW;;;LW)",
+            Self::RestrictedApplications => "D:P(A;;GA;;;WD)(A;;GA;;;S-1-15-2-2)S:(ML;;NW;;;LW)",
         }
     }
 }
@@ -319,6 +343,7 @@ fn run_probe(
     denied: &str,
     allowed: Option<&str>,
     log: &Path,
+    kind: ProbeKind,
 ) {
     let image = std::fs::metadata(fixture).expect("LPAC fixture metadata");
     assert!(
@@ -335,8 +360,12 @@ fn run_probe(
         CapabilityCount: 0,
         Reserved: 0,
     };
-    // Documented PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT (1).
-    let mut package_policy = 1u32;
+    // Policy 0 is only an ordinary AppContainer positive test control. Every
+    // candidate uses documented ALL_APPLICATION_PACKAGES_OPT_OUT (1).
+    let (mut package_policy, probe_kind) = match kind {
+        ProbeKind::Lpac => (1u32, "lpac-candidate"),
+        ProbeKind::AppContainerControl => (0u32, "ordinary-app-container-control"),
+    };
     let mut bytes = 0;
     unsafe {
         InitializeProcThreadAttributeList(ptr::null_mut(), 2, 0, &mut bytes);
@@ -434,7 +463,7 @@ fn run_probe(
     }
     let environment_keys = environment.keys().cloned().collect::<Vec<_>>();
     println!(
-        "LPAC launch: image={fixture:?}; bytes={}; directory={directory:?}; profile=created; profile_folder={profile:?}; capabilities=0; environment_keys={environment_keys:?}",
+        "LPAC launch: image={fixture:?}; bytes={}; directory={directory:?}; profile=created; profile_folder={profile:?}; capabilities=0; environment_keys={environment_keys:?}; all_application_packages_policy={package_policy}; probe_kind={probe_kind}",
         image.len()
     );
     let mut environment = environment
@@ -473,7 +502,7 @@ fn run_probe(
     if created == 0 {
         let error = unsafe { GetLastError() };
         panic!(
-            "LPAC process creation: {error}; image={fixture:?}; bytes={}; directory={directory:?}; profile=created; capabilities=0; profile_folder={profile:?}; environment_keys={environment_keys:?}",
+            "LPAC process creation: {error}; image={fixture:?}; bytes={}; directory={directory:?}; profile=created; capabilities=0; profile_folder={profile:?}; environment_keys={environment_keys:?}; all_application_packages_policy={package_policy}; probe_kind={probe_kind}",
             image.len()
         );
     }
@@ -517,19 +546,37 @@ fn run_probe(
 
 #[test]
 fn lpac_can_qualify_exact_named_pipe_access_with_a_profile() {
-    qualify_fixture(Path::new(env!(
-        "CARGO_BIN_EXE_cageforge-windows-ipc-fixture"
-    )));
+    qualify_fixture(
+        Path::new(env!("CARGO_BIN_EXE_cageforge-windows-ipc-fixture")),
+        SharedPipeGrant::Combined,
+    );
 }
 
 #[test]
 fn lpac_general_fixture_satisfies_the_same_ipc_contract() {
-    qualify_fixture(Path::new(env!(
-        "CARGO_BIN_EXE_cageforge-windows-test-fixture"
-    )));
+    qualify_fixture(
+        Path::new(env!("CARGO_BIN_EXE_cageforge-windows-test-fixture")),
+        SharedPipeGrant::Combined,
+    );
 }
 
-fn qualify_fixture(source: &Path) {
+#[test]
+fn lpac_denies_all_application_packages_pipe_after_control_connects() {
+    qualify_fixture(
+        Path::new(env!("CARGO_BIN_EXE_cageforge-windows-ipc-fixture")),
+        SharedPipeGrant::Applications,
+    );
+}
+
+#[test]
+fn lpac_denies_all_restricted_application_packages_pipe() {
+    qualify_fixture(
+        Path::new(env!("CARGO_BIN_EXE_cageforge-windows-ipc-fixture")),
+        SharedPipeGrant::RestrictedApplications,
+    );
+}
+
+fn qualify_fixture(source: &Path, shared: SharedPipeGrant) {
     super::pipe_security::require_host_integrity().expect("host control integrity");
     let temp = tempfile::tempdir().expect("test workspace");
     let name = wide(format!(
@@ -553,11 +600,13 @@ fn qualify_fixture(source: &Path) {
     let allowed = PipeEndpoint::new(session, &sid, &suffix, "allowed");
     let ordinary_server = super::start_test_named_pipe(&ordinary.host).expect("ordinary pipe");
     // Shared package groups must not silently turn into an endpoint grant.
-    let ambient_server = super::start_test_named_pipe_with_descriptor(
-        &ambient.host,
-        "D:P(A;;GA;;;WD)(A;;GA;;;AC)(A;;GA;;;S-1-15-2-2)S:(ML;;NW;;;LW)",
-    )
-    .expect("ambient pipe");
+    let ambient_server =
+        super::start_test_named_pipe_with_descriptor(&ambient.host, shared.descriptor())
+            .expect("ambient pipe");
+    println!(
+        "LPAC shared-package case: {shared:?}; DACL={}",
+        ambient_server.descriptor
+    );
     let approved_server = super::start_test_named_pipe_with_descriptor(
         &allowed.host,
         &format!("D:P(A;;FA;;;{creator})(A;;0x12019f;;;{sid})S:(ML;;NW;;;LW)"),
@@ -596,6 +645,19 @@ fn qualify_fixture(source: &Path) {
         );
         println!("{}", String::from_utf8_lossy(&control.stdout));
     }
+    if matches!(shared, SharedPipeGrant::Applications) {
+        // Establish that this exact shared-group descriptor allows a normal
+        // AppContainer before requiring the LPAC opt-out to exclude it.
+        run_probe(
+            &fixture,
+            temp.path(),
+            package,
+            &ordinary.child,
+            Some(&ambient.child),
+            &temp.path().join("ordinary-app-container-control.log"),
+            ProbeKind::AppContainerControl,
+        );
+    }
     run_probe(
         &fixture,
         temp.path(),
@@ -603,6 +665,7 @@ fn qualify_fixture(source: &Path) {
         &ordinary.child,
         Some(&allowed.child),
         &temp.path().join("allowed.log"),
+        ProbeKind::Lpac,
     );
     run_probe(
         &fixture,
@@ -611,6 +674,7 @@ fn qualify_fixture(source: &Path) {
         &ordinary.child,
         None,
         &temp.path().join("empty.log"),
+        ProbeKind::Lpac,
     );
     run_probe(
         &fixture,
@@ -619,6 +683,7 @@ fn qualify_fixture(source: &Path) {
         &ambient.child,
         None,
         &temp.path().join("ambient.log"),
+        ProbeKind::Lpac,
     );
     drop((ordinary_server, ambient_server, approved_server));
     profile.delete().expect("delete owned test profile");
