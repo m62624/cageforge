@@ -288,3 +288,34 @@ fn windows_with_io_fact(
     }
     report
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::path::PathBuf;
+
+    use cageforge_backend_api::{BackendDiagnostic, NativeDiagnosticFact};
+    use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
+
+    use crate::capability::store::CapabilityStateStoreError;
+    use crate::error::WindowsBackendError;
+    use crate::filesystem::acl::FilesystemAclError;
+
+    #[test]
+    fn filesystem_enforcement_reports_the_state_replacement_error() {
+        let error = CapabilityStateStoreError::Replace {
+            path: PathBuf::from(r"C:\private-fixture\capabilities.json"),
+            source: io::Error::from_raw_os_error(ERROR_SHARING_VIOLATION as i32),
+        };
+        let report = WindowsBackendError::filesystem_enforcement(FilesystemAclError::from(error))
+            .diagnostic_report();
+        assert!(matches!(
+            report.native.as_slice(),
+            [NativeDiagnosticFact::Win32 {
+                code: ERROR_SHARING_VIOLATION,
+                ..
+            }]
+        ));
+        assert!(!report.to_json().unwrap().contains("private-fixture"));
+    }
+}

@@ -164,6 +164,11 @@ bytes. Directory handles remain pinned while their protected descriptors are
 checked. A reparse point, final-path mismatch, sharing conflict, or replacement
 attempt is a typed fail-closed setup error.
 
+For the mutable capability record, verification holds the capability-state
+mutation lock while checking the owner and DACL and decoding the same open
+file. It closes the file before releasing the lock. Other setup checks can
+then proceed concurrently with a runtime replacing the verified record.
+
 Install reconciliation uses the same lifecycle byte-range as uninstall and
 holds it exclusively before reading, replacing, or rotating any capability
 state, credential, helper, account, firewall, or WFP object. An existing lock

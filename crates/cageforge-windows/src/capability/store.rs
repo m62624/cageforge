@@ -111,10 +111,12 @@ pub(crate) enum CapabilityStateStoreError {
         #[source]
         source: io::Error,
     },
-    #[error(
-        "failed to atomically replace protected capability-SID state {path:?}: Windows error {code}"
-    )]
-    Replace { path: PathBuf, code: u32 },
+    #[error("failed to atomically replace protected capability-SID state {path:?}: {source}")]
+    Replace {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error(
         "failed to recover protected capability-SID state from {backup:?} to {state:?}: Windows error {code}"
     )]
@@ -285,16 +287,24 @@ impl CapabilityStateStore {
             })
     }
 
-    fn read_locked(&self) -> Result<CapabilityState, CapabilityStateStoreError> {
-        self.recover_missing_state_from_backup()?;
-        let mut file = self.open_protected_file(&self.state_path)?;
+    fn read_protected_state(
+        &self,
+        path: &Path,
+    ) -> Result<CapabilityState, CapabilityStateStoreError> {
+        let mut file =
+            crate::setup::verification::paths::verify_protected_dacl(path, &self.owner_sid, false)?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)
             .map_err(|source| CapabilityStateStoreError::Read {
-                path: self.state_path.clone(),
+                path: path.to_path_buf(),
                 source,
             })?;
-        let state = CapabilityState::decode(&bytes)?;
+        Ok(CapabilityState::decode(&bytes)?)
+    }
+
+    fn read_locked(&self) -> Result<CapabilityState, CapabilityStateStoreError> {
+        self.recover_missing_state_from_backup()?;
+        let state = self.read_protected_state(&self.state_path)?;
         remove_stale_replacement(&self.state_path.with_extension("json.next"))?;
         remove_stale_replacement(&self.state_path.with_extension("json.backup"))?;
         Ok(state)
@@ -330,21 +340,14 @@ impl CapabilityStateStore {
             )
         } == 0
         {
-            let code = unsafe { GetLastError() };
+            let source = io::Error::last_os_error();
             self.recover_missing_state_from_backup()?;
             return Err(CapabilityStateStoreError::Replace {
                 path: self.state_path.clone(),
-                code,
+                source,
             });
         }
-        let mut file = self.open_protected_file(&self.state_path)?;
-        let mut actual = Vec::new();
-        file.read_to_end(&mut actual)
-            .map_err(|source| CapabilityStateStoreError::Read {
-                path: self.state_path.clone(),
-                source,
-            })?;
-        if CapabilityState::decode(&actual)? != *state {
+        if self.read_protected_state(&self.state_path)? != *state {
             return Err(CapabilityStateStoreError::ReadBackMismatch);
         }
         remove_stale_replacement(&backup_path)
@@ -364,15 +367,7 @@ impl CapabilityStateStore {
         }
 
         let backup_path = self.state_path.with_extension("json.backup");
-        let mut file = self.open_protected_file(&backup_path)?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)
-            .map_err(|source| CapabilityStateStoreError::Read {
-                path: backup_path.clone(),
-                source,
-            })?;
-        let expected = CapabilityState::decode(&bytes)?;
-        drop(file);
+        let expected = self.read_protected_state(&backup_path)?;
         let backup_path_wide = wide_path(&backup_path);
         let state_path_wide = wide_path(&self.state_path);
         if unsafe {
@@ -389,14 +384,7 @@ impl CapabilityStateStore {
                 code: unsafe { GetLastError() },
             });
         }
-        let mut file = self.open_protected_file(&self.state_path)?;
-        let mut actual = Vec::new();
-        file.read_to_end(&mut actual)
-            .map_err(|source| CapabilityStateStoreError::Read {
-                path: self.state_path.clone(),
-                source,
-            })?;
-        if CapabilityState::decode(&actual)? == expected {
+        if self.read_protected_state(&self.state_path)? == expected {
             Ok(())
         } else {
             Err(CapabilityStateStoreError::ReadBackMismatch)
