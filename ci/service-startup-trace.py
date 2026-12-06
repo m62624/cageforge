@@ -71,13 +71,15 @@ def main():
             toml += "\n[profiles.smoke.platforms.macos.runtime]\nexecutable_roots = [" + json.dumps(str(runtime)) + "]\n"
         profile = workspace / "sandbox.toml"
         profile.write_text(toml, encoding="utf-8")
-        modes = ["success", "fatal", "recover"]
+        modes = ["success", "fatal", "recover", "denied-fatal", "denied-recover"]
         blocked = workspace / "blocked.ini"
-        blocked.write_bytes(b"secret-fixture-value")
-        if OS in {"linux", "macos"}:
-            # Ordinary POSIX permissions on our own temporary input.
+        if OS == "windows":
+            # Opening a directory as a regular file yields access denied on
+            # Windows. The service reports the status without assigning a rule.
+            blocked.mkdir()
+        else:
+            blocked.write_bytes(b"secret-fixture-value")
             blocked.chmod(0)
-            modes.extend(["denied-fatal", "denied-recover"])
         try:
             for mode in modes:
                 exercise(workspace, service, profile, mode, None)
