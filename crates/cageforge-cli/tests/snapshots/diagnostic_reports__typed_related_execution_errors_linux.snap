@@ -1,0 +1,78 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[native_spawn_failed] Sandbox launch failed. The exact authorization cause is not established.
+  stage: create process
+  platform: linux
+  operation: launch
+  decision source: operating system
+  native: errno 2
+  Related failures (2):
+    1. [native_termination_failed] Sandbox termination failed. The exact authorization cause is not established.
+         stage: cleanup
+         platform: linux
+         operation: terminate
+         decision source: operating system
+         native: errno 5
+    2. [native_termination_failed] Sandbox termination failed. The exact authorization cause is not established.
+         stage: cleanup
+         platform: linux
+         operation: terminate
+         decision source: operating system
+         native: errno 5
+
+JSON:
+{
+  "category": "launch",
+  "code": "native_spawn_failed",
+  "decision_source": "os",
+  "message": "Sandbox launch failed. The exact authorization cause is not established.",
+  "native": [
+    {
+      "code": 2,
+      "domain": "errno"
+    }
+  ],
+  "operation": "launch",
+  "platform": "linux",
+  "related": [
+    {
+      "category": "cleanup",
+      "code": "native_termination_failed",
+      "decision_source": "os",
+      "message": "Sandbox termination failed. The exact authorization cause is not established.",
+      "native": [
+        {
+          "code": 5,
+          "domain": "errno"
+        }
+      ],
+      "operation": "terminate",
+      "platform": "linux",
+      "schema_version": 1,
+      "severity": "error",
+      "stage": "cleanup"
+    },
+    {
+      "category": "cleanup",
+      "code": "native_termination_failed",
+      "decision_source": "os",
+      "message": "Sandbox termination failed. The exact authorization cause is not established.",
+      "native": [
+        {
+          "code": 5,
+          "domain": "errno"
+        }
+      ],
+      "operation": "terminate",
+      "platform": "linux",
+      "schema_version": 1,
+      "severity": "error",
+      "stage": "cleanup"
+    }
+  ],
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "spawn"
+}

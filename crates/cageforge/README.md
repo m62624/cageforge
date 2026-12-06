@@ -352,7 +352,8 @@ known execution stages and typed host I/O status values without inventing
 an authorization cause. `NativeResourceError` identifies a required package
 resource by its known basename, without exposing the package's host path.
 Gateway-configuration errors use
-`gateway_config_diagnostic_report`. `DiagnosticTraceRecorder` supports
+`gateway_config_diagnostic_report`. `native_diagnostic_report` preserves separately retained execution errors as
+ordered related reports. `DiagnosticTraceRecorder` supports
 caller-selected bounded lifecycle observations and separate trace sinks,
 without changing the operation result. Native OS event collection is not
 currently available.

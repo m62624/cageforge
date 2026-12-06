@@ -197,7 +197,9 @@ and its independent `related` failures. `with_cause` retains up to eight
 classified causal summaries. `with_related` retains up to eight reports per
 parent, preserving repeated codes and their individual details. Omitted direct
 entries are counted in `causes_dropped` and `related_dropped`; the original
-Rust error remains authoritative. These values are presentation data, not
+Rust error remains authoritative. `SandboxExecutionError::with_related`
+retains independently returned typed errors without executing or retrying
+operations; `related_errors()` exposes them even when a report is bounded. These values are presentation data, not
 proof of authorization.
 
 `DiagnosticTraceRecorder` is an optional caller-owned lifecycle recorder, also

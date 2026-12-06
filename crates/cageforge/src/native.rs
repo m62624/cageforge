@@ -244,6 +244,16 @@ pub fn native_diagnostic_metadata(error: &(dyn Error + 'static)) -> NativeDiagno
 /// profile or flattening the caller's original source chain. An unclassified
 /// native error retains only the stage known at the dynamic facade boundary.
 pub fn native_diagnostic_report(error: &(dyn Error + 'static)) -> DiagnosticReport {
+    if let Some(SandboxExecutionError::WithRelated {
+        primary, related, ..
+    }) = find_error_source::<SandboxExecutionError>(error)
+    {
+        let mut report = native_diagnostic_report(primary.as_ref());
+        for secondary in related {
+            report = report.with_related(native_diagnostic_report(secondary));
+        }
+        return report;
+    }
     let metadata = native_diagnostic_metadata(error);
     let owned = backend_owned_report(error);
     let unclassified = owned.is_none() && !metadata.is_classified();

@@ -89,6 +89,16 @@ pub enum SandboxExecutionError {
         /// The original native termination error.
         source: Box<dyn Error + Send + Sync>,
     },
+    /// An original failure accompanied by independently reported failures.
+    #[error("{primary}")]
+    #[non_exhaustive]
+    WithRelated {
+        /// The failure that determines the operation's result and source chain.
+        #[source]
+        primary: Box<dyn Error + Send + Sync>,
+        /// Separately observed typed failures, in their original order.
+        related: Vec<Self>,
+    },
 }
 
 /// Typed host-side access failures for process and standard-stream adapters.
@@ -210,6 +220,37 @@ pub trait SandboxChild {
 
     /// Terminates and confirms the complete sandbox boundary.
     fn kill(&mut self) -> Result<(), Self::Error>;
+}
+
+impl SandboxExecutionError {
+    /// Associates an independently returned failure with this primary error.
+    /// This method does not execute or retry any operation. The caller must
+    /// already have received both typed failures. Repeated codes remain
+    /// separate, the primary display/source chain is unchanged, and the
+    /// original secondary errors remain available even if a report is bounded.
+    pub fn with_related(self, secondary: Self) -> Self {
+        match self {
+            Self::WithRelated {
+                primary,
+                mut related,
+            } => {
+                related.push(secondary);
+                Self::WithRelated { primary, related }
+            }
+            primary => Self::WithRelated {
+                primary: Box::new(primary),
+                related: vec![secondary],
+            },
+        }
+    }
+
+    /// Returns the independently retained typed failures, excluding the primary.
+    pub fn related_errors(&self) -> &[Self] {
+        match self {
+            Self::WithRelated { related, .. } => related,
+            _ => &[],
+        }
+    }
 }
 
 impl<B> DynSandbox for B

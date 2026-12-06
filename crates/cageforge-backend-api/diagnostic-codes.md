@@ -542,6 +542,7 @@ native event, even when a native test exercises the underlying operation.
 | CLI trace sink | Linux, macOS, Windows | unwritable stderr | original successful or failed command outcome and stdout unchanged | unwritable_trace_stderr_preserves_cli_result |
 | Shared trace recorder | Linux, macOS, Windows | trace budget exhausted | explicit truncation and dropped count | counts_and_bytes_are_independently_bounded |
 | Shared report | Linux, macOS, Windows | multiple independent failures, including repeats | primary preserved and ordered related reports; bounded omitted counts | multiple_failures_preserve_primary_and_independent_repetitions (typed envelope fixture, not native cleanup evidence) |
+| Rust dynamic execution / CLI | Linux, macOS, Windows | independently returned typed failures | primary source chain retained; separate typed secondary errors and bounded report entries | typed_execution_errors_preserve_primary_and_related_sources (typed fixture, not native cleanup evidence) |
 | CLI trace / shared recorder | Linux, macOS, Windows | native operation collector unavailable | explicit unavailable state; no fabricated events, rule, owner or advice | trace_success_preserves_schema_output_and_status; observation_preserves_original_result_and_does_not_repeat_the_action |
 
 The `diagnostic_reports` CLI integration suite has individually named human

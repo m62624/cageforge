@@ -657,6 +657,90 @@ fn windows_typed_error_reports_match_snapshotted_contract() {
 }
 
 #[test]
+fn typed_execution_errors_preserve_primary_and_related_sources() {
+    use cageforge::SandboxExecutionError as E;
+    let primary = || E::Spawn {
+        source: Box::new(std::io::Error::from_raw_os_error(2)),
+    };
+    let secondary = || E::Kill {
+        source: Box::new(std::io::Error::from_raw_os_error(5)),
+    };
+    let error = primary()
+        .with_related(secondary())
+        .with_related(secondary());
+    assert_eq!(error.related_errors().len(), 2);
+    assert!(std::error::Error::source(&error).unwrap().is::<E>());
+    assert!(
+        std::error::Error::source(error.related_errors().first().unwrap())
+            .unwrap()
+            .is::<std::io::Error>()
+    );
+    assert_eq!(error.to_string(), primary().to_string());
+    let actual = cageforge::native_diagnostic_report(&error);
+    assert_eq!(actual.code, "native_spawn_failed");
+    assert_eq!(actual.related.len(), 2);
+    assert_eq!(actual.related[0], actual.related[1]);
+    assert!(actual.causes.is_empty());
+    for platform in ["linux", "macos", "windows"] {
+        let fact = |code| {
+            if platform == "windows" {
+                NativeDiagnosticFact::Win32 {
+                    code: code as u32,
+                    api: None,
+                }
+            } else {
+                NativeDiagnosticFact::Errno { code, api: None }
+            }
+        };
+        let mut first = DiagnosticReport::new(
+            Category::Launch,
+            "native_spawn_failed",
+            Stage::Spawn,
+            "Sandbox launch failed. The exact authorization cause is not established.",
+        );
+        first.platform = Some(platform.to_owned());
+        first.operation = Some("launch".to_owned());
+        first.decision_source = Some(Source::Os);
+        first.native.push(fact(2));
+        let mut cleanup = DiagnosticReport::new(
+            Category::Cleanup,
+            "native_termination_failed",
+            Stage::Cleanup,
+            "Sandbox termination failed. The exact authorization cause is not established.",
+        );
+        cleanup.platform = Some(platform.to_owned());
+        cleanup.operation = Some("terminate".to_owned());
+        cleanup.decision_source = Some(Source::Os);
+        cleanup.native.push(fact(5));
+        let expected = first.with_related(cleanup.clone()).with_related(cleanup);
+        if std::env::consts::OS == platform {
+            assert_eq!(actual, expected);
+            assert_eq!(
+                CliError::Execution(
+                    primary()
+                        .with_related(secondary())
+                        .with_related(secondary())
+                )
+                .diagnostic_report(),
+                expected
+            );
+        }
+        snapshot(
+            &format!("typed_related_execution_errors_{platform}"),
+            &expected,
+        );
+    }
+    let mut bounded = primary();
+    for _ in 0..10 {
+        bounded = bounded.with_related(secondary());
+    }
+    assert_eq!(bounded.related_errors().len(), 10);
+    let report = cageforge::native_diagnostic_report(&bounded);
+    assert_eq!(report.related.len(), 8);
+    assert_eq!(report.related_dropped, Some(2));
+}
+
+#[test]
 fn multiple_failures_preserve_primary_and_independent_repetitions() {
     let primary = DiagnosticReport::new(
         Category::Launch,
