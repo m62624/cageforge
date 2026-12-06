@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 
 import cageforge
@@ -37,8 +39,6 @@ def test_windows_setup_matches_native_platform_behavior() -> None:
 
 
 def test_owner_directory_policy_uses_native_permissions(tmp_path: Path) -> None:
-    import os
-
     private = cageforge.OwnerDirectoryPolicy.EXCLUSIVE_ACCESS
     write = cageforge.OwnerDirectoryPolicy.EXCLUSIVE_WRITE
     assert issubclass(cageforge.CageforgeOwnerDirectoryError, cageforge.CageforgePermissionError)
@@ -55,3 +55,31 @@ def test_owner_directory_policy_uses_native_permissions(tmp_path: Path) -> None:
         cageforge.verify_owner_directory(tmp_path, write)
         with pytest.raises(cageforge.CageforgeOwnerDirectoryError):
             cageforge.verify_owner_directory(tmp_path, private)
+
+
+def test_windows_setup_missing_report_from_read_only_verification() -> None:
+    if not cageforge.WindowsSetup.is_supported():
+        pytest.skip("Windows setup verification requires Windows")
+    state = cageforge.WindowsSetup.status()
+    if os.environ.get("CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP") == "1":
+        assert state == "missing", "the fresh CI runner must start without Cageforge setup"
+    elif state != "missing":
+        pytest.skip("existing setup is not modified for a diagnostic test")
+
+    # Verify is read-only. Do not remove an existing setup to create an error.
+    with pytest.raises(cageforge.CageforgeWindowsSetupError) as caught:
+        cageforge.WindowsSetup.verify()
+    diagnostic_json = caught.value.diagnostic_json
+    assert diagnostic_json is not None
+    assert json.loads(diagnostic_json) == {
+        "schema_version": 1,
+        "category": "setup",
+        "code": "windows_setup_missing",
+        "severity": "error",
+        "message": "The required Windows setup is missing.",
+        "stage": "prepare",
+        "platform": "windows",
+        "operation": "verify_setup",
+        "decision_source": "unknown",
+    }
+    assert "[windows_setup_missing]" in str(caught.value)

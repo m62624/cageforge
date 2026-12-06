@@ -1815,12 +1815,17 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeCloseProcess<'caller
 }
 
 #[cfg(target_os = "windows")]
+fn windows_setup_error(error: impl cageforge::BackendDiagnostic) -> BindingError {
+    BindingError::with_report(BindingErrorKind::WindowsSetup, error.diagnostic_report())
+}
+
+#[cfg(target_os = "windows")]
 fn windows_setup(native_directory: &Path) -> Result<cageforge::WindowsSetup, BindingError> {
     let setup = cageforge::WindowsSetupConfig::new()
         .with_setup_helper_path(native_directory.join("cageforge-windows-setup.exe"))
-        .map_err(|error| BindingError::from(error.to_string()))?
+        .map_err(windows_setup_error)?
         .with_command_runner_path(native_directory.join("cageforge-windows-command-runner.exe"))
-        .map_err(|error| BindingError::from(error.to_string()))?;
+        .map_err(windows_setup_error)?;
     Ok(cageforge::WindowsSetup::new(setup))
 }
 
@@ -1842,7 +1847,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsInstall<'call
             )?;
             windows_setup(&directory)?
                 .install()
-                .map_err(|error| error.to_string())?;
+                .map_err(windows_setup_error)?;
             Ok(())
         }
         #[cfg(not(target_os = "windows"))]
@@ -1873,7 +1878,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsStatus<'calle
             )?;
             let status = windows_setup(&directory)?
                 .status()
-                .map_err(|error| error.to_string())?;
+                .map_err(windows_setup_error)?;
             Ok(match status {
                 cageforge::WindowsSetupStatus::Missing { .. } => 0,
                 cageforge::WindowsSetupStatus::Stale { .. } => 1,
@@ -1908,7 +1913,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsVerify<'calle
             )?;
             windows_setup(&directory)?
                 .verify()
-                .map_err(|error| error.to_string())?;
+                .map_err(windows_setup_error)?;
             Ok(())
         }
         #[cfg(not(target_os = "windows"))]
@@ -1939,7 +1944,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsUninstall<'ca
             )?;
             windows_setup(&directory)?
                 .uninstall()
-                .map_err(|error| error.to_string())?;
+                .map_err(windows_setup_error)?;
             Ok(())
         }
         #[cfg(not(target_os = "windows"))]

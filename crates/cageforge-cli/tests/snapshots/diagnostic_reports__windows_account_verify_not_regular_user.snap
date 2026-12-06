@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_account_verify_not_regular_user] A Windows setup account did not have the required user classification.
+  stage: prepare backend
+  platform: windows
+  operation: verify_account
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_account_verify_not_regular_user",
+  "decision_source": "unknown",
+  "message": "A Windows setup account did not have the required user classification.",
+  "operation": "verify_account",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

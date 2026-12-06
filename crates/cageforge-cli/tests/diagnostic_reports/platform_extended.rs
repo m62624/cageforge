@@ -9,6 +9,10 @@ mod macos;
 mod macos_components;
 #[path = "platform_extended/windows.rs"]
 mod windows;
+#[path = "platform_extended/windows_setup.rs"]
+mod windows_setup;
+#[path = "platform_extended/windows_setup_components.rs"]
+mod windows_setup_components;
 
 use cageforge::{
     DiagnosticCategory as Category, DiagnosticDecisionSource as Source, DiagnosticReport,
@@ -28,20 +32,83 @@ fn contract(
     let mut report = expected(platform, classification.0, code, classification.1, message);
     report.operation = Some(operation.to_owned());
     report.decision_source = Some(Source::Unknown);
-    if evidence == "io" {
-        report.decision_source = Some(Source::Os);
-        report.native = vec![if platform == "macos" {
-            NativeDiagnosticFact::Errno { code: 5, api: None }
-        } else {
-            NativeDiagnosticFact::Win32 { code: 5, api: None }
-        }];
-    } else if evidence == "cause" {
-        report = report.with_cause(&DiagnosticReport::new(
-            Category::Configuration,
-            "command_empty_program",
-            Stage::ConfigLoad,
-            "The command program must not be empty.",
-        ));
+    match evidence {
+        "io" => {
+            report.decision_source = Some(Source::Os);
+            report.native = vec![if platform == "macos" {
+                NativeDiagnosticFact::Errno { code: 5, api: None }
+            } else {
+                NativeDiagnosticFact::Win32 { code: 5, api: None }
+            }];
+        }
+        "cause" => {
+            report = report.with_cause(&DiagnosticReport::new(
+                Category::Configuration,
+                "command_empty_program",
+                Stage::ConfigLoad,
+                "The command program must not be empty.",
+            ));
+        }
+        "hresult" => {
+            report.decision_source = Some(Source::Os);
+            report.native.push(NativeDiagnosticFact::Hresult {
+                code: 0x80004005,
+                api: None,
+            });
+        }
+        "net_api" => {
+            report.decision_source = Some(Source::Os);
+            report.native.push(NativeDiagnosticFact::NetApi { code: 5 });
+        }
+        "win32" | "account_cause" | "elevation_cause" => {
+            report.decision_source = Some(Source::Os);
+            report
+                .native
+                .push(NativeDiagnosticFact::Win32 { code: 5, api: None });
+            let cause = match evidence {
+                "account_cause" => Some(DiagnosticReport::new(
+                    Category::Setup,
+                    "windows_account_lookup_sid_read",
+                    Stage::Prepare,
+                    "A Windows setup account could not be resolved.",
+                )),
+                "elevation_cause" => Some(DiagnosticReport::new(
+                    Category::Setup,
+                    "windows_elevation_wait",
+                    Stage::Wait,
+                    "Waiting for the Windows setup helper failed.",
+                )),
+                _ => None,
+            };
+            if let Some(cause) = cause {
+                report = report.with_cause(&cause);
+            }
+        }
+        "verification_cause" => {
+            report = report.with_cause(&DiagnosticReport::new(
+                Category::Setup,
+                "windows_account_verify_disabled",
+                Stage::Prepare,
+                "A Windows setup account is disabled.",
+            ));
+        }
+        "exit" | "exit_io" => {
+            report
+                .native
+                .push(NativeDiagnosticFact::ProcessExit { code: 0xc0000005 });
+            if evidence == "exit_io" {
+                report
+                    .native
+                    .push(NativeDiagnosticFact::Win32 { code: 5, api: None });
+                report.decision_source = Some(Source::Os);
+            }
+        }
+        "unclassified" => report
+            .native
+            .push(NativeDiagnosticFact::Unclassified { code: 5 }),
+        "owner" => report.decision_source = Some(Source::Owner),
+        "" => {}
+        _ => panic!("unknown test evidence: {evidence}"),
     }
     report
 }
@@ -69,6 +136,10 @@ fn check_registry(report: &DiagnosticReport) {
             "| macos_helper_remote_failure | varies by typed stage | varies by typed stage |"
                 .to_owned(),
         ),
+        "windows_setup_helper_failed" => Some(
+            "| windows_setup_helper_failed | varies by typed stage | varies by typed stage |"
+                .to_owned(),
+        ),
         _ => None,
     };
     assert!(
@@ -80,6 +151,30 @@ fn check_registry(report: &DiagnosticReport) {
 }
 
 macro_rules! report_case {
+    ($platform:literal, $name:literal, $code:literal, $class:expr, $operation:literal, $summary:literal, $evidence:literal; $error:expr, $wrap:path, $cli:path, $direct:path) => {{
+        report_case!($platform, $name, $code, $class, $operation, $summary, $evidence; $error, $wrap, $cli);
+        #[cfg(target_os = $platform)]
+        {
+            let expected = $crate::platform_extended::contract($platform, $code, $class, $operation, $summary, $evidence);
+            assert_eq!($direct($error).diagnostic_report(), expected, "{}", $name);
+        }
+    }};
+    ($platform:literal, $name:literal, $code:literal, $class:expr, $operation:literal, $summary:literal, $evidence:literal; $error:expr) => {{
+        let expected = $crate::platform_extended::contract($platform, $code, $class, $operation, $summary, $evidence);
+        $crate::platform_extended::check_registry(&expected);
+        $crate::snapshot($name, &expected);
+        #[cfg(target_os = $platform)]
+        {
+            use cageforge::BackendDiagnostic;
+            let error = $error;
+            let owner = error.diagnostic_report();
+            assert_eq!(owner, expected, "{}", $name);
+            assert_eq!(cageforge::native_diagnostic_report(&error), owner);
+            assert!(!owner.to_json().unwrap().contains("private-fixture-value"));
+            assert!(!owner.render_human().contains("private-fixture-value"));
+        }
+    }};
+
     ($platform:literal, $name:literal, $code:literal, $class:expr, $operation:literal, $summary:literal, $evidence:literal; $error:expr, $wrap:path, $cli:path) => {{
         let expected = $crate::platform_extended::contract(
             $platform, $code, $class, $operation, $summary, $evidence,

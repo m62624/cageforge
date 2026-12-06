@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_request_write] The setup request could not be written.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_setup_request
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_setup_request_write",
+  "decision_source": "os",
+  "message": "The setup request could not be written.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "prepare_setup_request",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

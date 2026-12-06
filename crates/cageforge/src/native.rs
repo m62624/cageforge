@@ -86,6 +86,26 @@ pub fn native_diagnostic_metadata(error: &(dyn Error + 'static)) -> NativeDiagno
     {
         find_error_source::<cageforge_windows::WindowsBackendError>(error)
             .map(BackendDiagnostic::diagnostic_metadata)
+            .or_else(|| {
+                find_error_source::<cageforge_windows::WindowsSetupError>(error)
+                    .map(BackendDiagnostic::diagnostic_metadata)
+            })
+            .or_else(|| {
+                find_error_source::<cageforge_windows::WindowsElevationError>(error)
+                    .map(BackendDiagnostic::diagnostic_metadata)
+            })
+            .or_else(|| {
+                find_error_source::<cageforge_windows::WindowsBackendConfigError>(error)
+                    .map(BackendDiagnostic::diagnostic_metadata)
+            })
+            .or_else(|| {
+                find_error_source::<cageforge_windows::WindowsAccountLookupError>(error)
+                    .map(BackendDiagnostic::diagnostic_metadata)
+            })
+            .or_else(|| {
+                find_error_source::<cageforge_windows::WindowsAccountVerificationError>(error)
+                    .map(BackendDiagnostic::diagnostic_metadata)
+            })
             .unwrap_or_else(|| BackendDiagnosticMetadata::new("windows_native_error", None))
     }
 
@@ -186,8 +206,31 @@ fn backend_owned_report(error: &(dyn Error + 'static)) -> Option<DiagnosticRepor
         }
     }
     #[cfg(target_os = "windows")]
-    if let Some(error) = find_error_source::<cageforge_windows::WindowsBackendError>(error) {
-        return Some(error.diagnostic_report());
+    {
+        if let Some(error) = find_error_source::<cageforge_windows::WindowsBackendError>(error) {
+            return Some(error.diagnostic_report());
+        }
+        if let Some(error) = find_error_source::<cageforge_windows::WindowsSetupError>(error) {
+            return Some(error.diagnostic_report());
+        }
+        if let Some(error) = find_error_source::<cageforge_windows::WindowsElevationError>(error) {
+            return Some(error.diagnostic_report());
+        }
+        if let Some(error) =
+            find_error_source::<cageforge_windows::WindowsBackendConfigError>(error)
+        {
+            return Some(error.diagnostic_report());
+        }
+        if let Some(error) =
+            find_error_source::<cageforge_windows::WindowsAccountLookupError>(error)
+        {
+            return Some(error.diagnostic_report());
+        }
+        if let Some(error) =
+            find_error_source::<cageforge_windows::WindowsAccountVerificationError>(error)
+        {
+            return Some(error.diagnostic_report());
+        }
     }
     find_error_source::<cageforge_backend_api::BackendContractError>(error)
         .map(BackendDiagnostic::diagnostic_report)

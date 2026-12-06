@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_helper_resource_unsafe] A required Windows setup resource failed validation.
+  stage: prepare backend
+  platform: windows
+  operation: verify_resource
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_setup_helper_resource_unsafe",
+  "decision_source": "unknown",
+  "message": "A required Windows setup resource failed validation.",
+  "operation": "verify_resource",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_current_user_sid] The current Windows user identity could not be read.
+  stage: prepare backend
+  platform: windows
+  operation: verify_setup
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_setup_current_user_sid",
+  "decision_source": "os",
+  "message": "The current Windows user identity could not be read.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "verify_setup",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

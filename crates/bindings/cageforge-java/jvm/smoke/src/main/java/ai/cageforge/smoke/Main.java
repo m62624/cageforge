@@ -8,6 +8,7 @@ import ai.cageforge.CageforgeException;
 import ai.cageforge.CageforgeInvalidPageSizeException;
 import ai.cageforge.CageforgeProcess;
 import ai.cageforge.CageforgeProcessException;
+import ai.cageforge.CageforgeWindowsSetupException;
 import ai.cageforge.CageforgeOwnerDirectoryException;
 import ai.cageforge.OwnerDirectoryPolicy;
 import ai.cageforge.PermissionApprover;
@@ -39,6 +40,25 @@ public final class Main {
     private static final int WAIT_TIMEOUT_SECONDS = 15;
 
     private Main() {}
+
+    private static void verifyMissingWindowsSetupReport() {
+        // Read-only verification of the actual initial Windows setup state.
+        try {
+            WindowsSetup.verify();
+            throw new AssertionError("verification accepted missing Windows setup");
+        } catch (CageforgeWindowsSetupException expected) {
+            String report = "{\"schema_version\":1,\"category\":\"setup\","
+                    + "\"code\":\"windows_setup_missing\",\"severity\":\"error\","
+                    + "\"message\":\"The required Windows setup is missing.\","
+                    + "\"stage\":\"prepare\",\"platform\":\"windows\","
+                    + "\"operation\":\"verify_setup\",\"decision_source\":\"unknown\"}";
+            if (!report.equals(expected.getDiagnosticJson())
+                    || !expected.getMessage().contains("[windows_setup_missing]")) {
+                throw new AssertionError("Windows setup report differs from the Rust report");
+            }
+            System.out.println("windows-missing-setup-report=ok");
+        }
+    }
 
     public static void main(String[] args) throws Exception {
         Path currentDirectory = Files.createTempDirectory("cageforge-java-smoke-")
@@ -134,7 +154,15 @@ public final class Main {
         Path approvedInput = null;
         try {
             if (windows) {
-                cleanupWindowsSetup = WindowsSetup.status() != WindowsSetupState.READY;
+                WindowsSetupState initialSetup = WindowsSetup.status();
+                if ("1".equals(System.getenv("CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP"))
+                        && initialSetup != WindowsSetupState.MISSING) {
+                    throw new AssertionError("the fresh CI runner must start without Cageforge setup");
+                }
+                if (initialSetup == WindowsSetupState.MISSING) {
+                    verifyMissingWindowsSetupReport();
+                }
+                cleanupWindowsSetup = initialSetup != WindowsSetupState.READY;
                 WindowsSetup.install();
                 if (WindowsSetup.status() != WindowsSetupState.READY) {
                     throw new CageforgeException("Windows setup did not become ready");

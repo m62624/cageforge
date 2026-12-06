@@ -29,6 +29,10 @@ expected_markers=(
     'stdio-routing=ok'
 )
 
+if [[ ${CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP:-} == 1 ]]; then
+    expected_markers+=('windows-missing-setup-report=ok')
+fi
+
 for marker in "${expected_markers[@]}"; do
     grep -F "$marker" <<<"$java_output"
 done

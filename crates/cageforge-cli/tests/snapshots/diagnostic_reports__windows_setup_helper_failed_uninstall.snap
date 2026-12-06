@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_helper_failed] The Windows setup helper reported a failure. The native status namespace and exact authorization cause are not established.
+  stage: cleanup
+  platform: windows
+  operation: run_setup_helper
+  decision source: unknown
+  native: status (unknown namespace) 0x00000005
+
+JSON:
+{
+  "category": "cleanup",
+  "code": "windows_setup_helper_failed",
+  "decision_source": "unknown",
+  "message": "The Windows setup helper reported a failure. The native status namespace and exact authorization cause are not established.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "unclassified"
+    }
+  ],
+  "operation": "run_setup_helper",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "cleanup"
+}

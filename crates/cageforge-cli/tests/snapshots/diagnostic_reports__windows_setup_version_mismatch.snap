@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_version_mismatch] The Windows setup state version is incompatible with this build.
+  stage: prepare backend
+  platform: windows
+  operation: verify_setup
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_setup_version_mismatch",
+  "decision_source": "unknown",
+  "message": "The Windows setup state version is incompatible with this build.",
+  "operation": "verify_setup",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

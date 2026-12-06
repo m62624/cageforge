@@ -192,6 +192,67 @@ may have a known file path without a source excerpt or native error number.
 | macos_helper_unexpected_response | runtime | unknown |
 | macos_helper_remote_failure | varies by typed stage | varies by typed stage |
 | macos_helper_recovery_owned | cleanup | cleanup |
+| windows_setup_program_data_unavailable | setup | prepare |
+| windows_setup_current_user_sid | setup | prepare |
+| windows_setup_missing | setup | prepare |
+| windows_setup_state_read | setup | prepare |
+| windows_setup_state_path_unsafe | setup | prepare |
+| windows_setup_state_decode | setup | prepare |
+| windows_setup_version_mismatch | setup | prepare |
+| windows_setup_owner_mismatch | setup | prepare |
+| windows_setup_account_identity_mismatch | setup | prepare |
+| windows_setup_verification | setup | prepare |
+| windows_setup_account_lookup | setup | prepare |
+| windows_setup_account_verification | setup | prepare |
+| windows_setup_current_executable | setup | prepare |
+| windows_setup_bundled_resource_missing | setup | prepare |
+| windows_setup_executable_directory_missing | setup | prepare |
+| windows_setup_helper_resource_read | setup | prepare |
+| windows_setup_helper_resource_unsafe | setup | prepare |
+| windows_setup_request_temporary_directory | setup | prepare |
+| windows_setup_request_serialize | internal | prepare |
+| windows_setup_request_too_large | limit | prepare |
+| windows_setup_request_write | setup | prepare |
+| windows_setup_helper_launch | setup | unknown |
+| windows_setup_helper_response_missing | setup | wait |
+| windows_setup_response_read | setup | wait |
+| windows_setup_response_too_large | limit | wait |
+| windows_setup_response_decode | setup | wait |
+| windows_setup_response_version_mismatch | setup | wait |
+| windows_setup_helper_exit_mismatch | setup | wait |
+| windows_setup_elevation_canceled | permission | authorize |
+| windows_setup_active_sandboxes | cleanup | cleanup |
+| windows_setup_owner_setup_conflict | setup | prepare |
+| windows_setup_setup_lifecycle_active | setup | unknown |
+| windows_setup_uninstall_coordination | cleanup | cleanup |
+| windows_setup_uninstall_filesystem_cleanup | cleanup | cleanup |
+| windows_setup_helper_failed | varies by typed stage | varies by typed stage |
+| windows_elevation_current_process_token | setup | prepare |
+| windows_elevation_token_elevation | setup | prepare |
+| windows_elevation_token_elevation_record_truncated | setup | prepare |
+| windows_elevation_shell_execute | setup | spawn |
+| windows_elevation_direct_launch | setup | unknown |
+| windows_elevation_missing_process_handle | setup | spawn |
+| windows_elevation_wait | setup | wait |
+| windows_elevation_unexpected_wait_result | setup | wait |
+| windows_elevation_exit_code | setup | wait |
+| windows_config_zero_default_timeout | configuration | config_load |
+| windows_config_relative_state_directory | configuration | config_load |
+| windows_config_relative_setup_helper | configuration | config_load |
+| windows_config_relative_command_runner | configuration | config_load |
+| windows_account_lookup_sid_size_query | setup | prepare |
+| windows_account_lookup_sid_read | setup | prepare |
+| windows_account_lookup_sid_format | setup | prepare |
+| windows_account_verify_user_record_read | setup | prepare |
+| windows_account_verify_not_regular_user | setup | prepare |
+| windows_account_verify_disabled | setup | prepare |
+| windows_account_verify_locked | setup | prepare |
+| windows_account_verify_group_enumeration | setup | prepare |
+| windows_account_verify_invalid_group_entry | setup | prepare |
+| windows_account_verify_group_sid_lookup | setup | prepare |
+| windows_account_verify_missing_managed_group | setup | prepare |
+| windows_account_verify_privileged_group_membership | setup | prepare |
+| windows_account_verify_unexpected_group_membership | setup | prepare |
 | native_unsupported_platform | unsupported | prepare |
 
 Native platform and logical field are present when the owner identifies
@@ -227,9 +288,9 @@ native status domain or advice is inferred from the fallback code.
 | cli_windows_system_root_unavailable | setup | prepare |
 | cli_windows_system_root_not_absolute | setup | prepare |
 
-The Windows setup wrapper currently uses `windows_setup_failed`, a generic
-report code which does not establish a specific cause. The macOS configuration
-owner provides detailed validation codes.
+The Windows setup and backend-configuration owners provide detailed codes.
+The previous generic `windows_setup_failed` fallback is superseded by the
+owner report; the original Rust error and legacy native metadata remain intact.
 
 ## Portable backend contract
 
@@ -369,6 +430,8 @@ These fixture assertions verify report semantics, not native enforcement.
 | Rust native owner / facade / CLI | Linux | each top-level typed native error | corresponding Linux registry row, operation and observed typed numeric status when available | linux_classified_errors_have_named_reports; linux_extended_report_codes_have_individual_snapshots |
 | Rust native owner / facade / CLI | macOS | top-level and filesystem, network, helper, profile and configuration typed errors | corresponding macOS registry row, known operation/stage and observed typed status when available | macos_typed_error_reports_match_snapshotted_contract; macos_reports_have_named_snapshots_and_typed_parity; macos_components_reports_have_named_snapshots_and_typed_parity |
 | Rust native owner / facade / CLI | Windows | top-level typed native errors | corresponding Windows registry row and observed typed status when available | windows_typed_error_reports_match_snapshotted_contract; windows_reports_have_named_snapshots_and_typed_parity |
+| Rust / CLI / installed Python / JVM consumer | Windows | read-only verification of missing setup | setup, windows_setup_missing, prepare, verify_setup; no unverified authorization inference | windows_setup_reports_have_named_snapshots_and_typed_parity; test_windows_setup_missing_report_from_read_only_verification; Windows Java consumer missing-setup check |
+| Rust native owner / facade / CLI | Windows | setup, elevation, account and configuration typed error | corresponding registry row, observed HRESULT/Win32/NetAPI/process-exit or explicitly unclassified status when supplied | windows_setup_reports_have_named_snapshots_and_typed_parity; windows_setup_components_reports_have_named_snapshots_and_typed_parity |
 | Rust shared envelope | Linux, macOS, Windows | native status serialization | distinct domains and unsigned Windows bit patterns | native_fact_namespaces_and_unsigned_statuses_are_distinct |
 | Rust / CLI permissions list | Linux, macOS, Windows | invalid page size without profile | permission, permission_store_invalid_page_size | permission_store_validation_json_matches_rust_without_toml |
 | Python and JVM public store API | Linux, macOS, Windows | invalid page size without profile | existing exception type and report | test_permission_store_report_without_toml; JVM consumer store check |
@@ -384,7 +447,7 @@ corresponding host. They are typed fixtures, not launched workloads.
 The Linux, macOS and Windows top-level errors have explicit exhaustive
 classification, with portable contract wrappers delegating to their owner.
 The native matches use no wildcard, so additions require a classification
-decision. Windows setup and other nested native causes still require their
-own detailed classification and fixtures where appropriate. These tests do not
+decision. Further nested native causes still require their own detailed classification
+and fixtures where appropriate. These tests do not
 stand in for the native operation/capability acceptance matrix required by
 Specification 0026.

@@ -1,0 +1,34 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_helper_response_missing] The Windows setup helper did not report a result.
+  stage: wait for workload
+  platform: windows
+  operation: read_setup_result
+  decision source: operating system
+  native: process exit code 0xC0000005
+  native: Win32 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_setup_helper_response_missing",
+  "decision_source": "os",
+  "message": "The Windows setup helper did not report a result.",
+  "native": [
+    {
+      "code": 3221225477,
+      "domain": "process_exit"
+    },
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "read_setup_result",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "wait"
+}

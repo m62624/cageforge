@@ -1,0 +1,38 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_helper_launch] The Windows setup helper could not complete its operation.
+  stage: unknown
+  platform: windows
+  operation: run_setup_helper
+  decision source: operating system
+  native: Win32 5
+  Causes (1):
+    1. [windows_elevation_wait] Waiting for the Windows setup helper failed.
+
+JSON:
+{
+  "category": "setup",
+  "causes": [
+    {
+      "category": "setup",
+      "code": "windows_elevation_wait",
+      "message": "Waiting for the Windows setup helper failed."
+    }
+  ],
+  "code": "windows_setup_helper_launch",
+  "decision_source": "os",
+  "message": "The Windows setup helper could not complete its operation.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "run_setup_helper",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "unknown"
+}

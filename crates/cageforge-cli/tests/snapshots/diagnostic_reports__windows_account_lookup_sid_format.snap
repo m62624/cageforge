@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_account_lookup_sid_format] A Windows setup account identity could not be represented.
+  stage: prepare backend
+  platform: windows
+  operation: resolve_account
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_account_lookup_sid_format",
+  "decision_source": "os",
+  "message": "A Windows setup account identity could not be represented.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "resolve_account",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

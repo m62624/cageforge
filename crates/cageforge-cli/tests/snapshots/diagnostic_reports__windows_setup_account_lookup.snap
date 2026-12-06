@@ -1,0 +1,38 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_account_lookup] A required Windows setup account could not be resolved.
+  stage: prepare backend
+  platform: windows
+  operation: verify_setup
+  decision source: operating system
+  native: Win32 5
+  Causes (1):
+    1. [windows_account_lookup_sid_read] A Windows setup account could not be resolved.
+
+JSON:
+{
+  "category": "setup",
+  "causes": [
+    {
+      "category": "setup",
+      "code": "windows_account_lookup_sid_read",
+      "message": "A Windows setup account could not be resolved."
+    }
+  ],
+  "code": "windows_setup_account_lookup",
+  "decision_source": "os",
+  "message": "A required Windows setup account could not be resolved.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "verify_setup",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

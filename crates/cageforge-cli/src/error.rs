@@ -234,12 +234,7 @@ impl CliError {
             #[cfg(target_os = "windows")]
             Self::Windows(error) => return cageforge::native_diagnostic_report(error),
             #[cfg(target_os = "windows")]
-            Self::WindowsSetup(_) => (
-                Category::Setup,
-                "windows_setup_failed",
-                Stage::Prepare,
-                "The Windows setup operation failed.",
-            ),
+            Self::WindowsSetup(error) => return error.diagnostic_report(),
             #[cfg(target_os = "windows")]
             Self::WindowsSystemRootUnavailable => (
                 Category::Setup,

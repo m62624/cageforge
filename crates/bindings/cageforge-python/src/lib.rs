@@ -588,8 +588,12 @@ fn permission_set_from_parts(
 }
 
 #[cfg(target_os = "windows")]
-fn setup_error(error: impl ToString) -> PyErr {
-    CageforgeWindowsSetupError::new_err(error.to_string())
+fn setup_error(error: impl cageforge::BackendDiagnostic) -> PyErr {
+    let report = error.diagnostic_report();
+    attach_diagnostic_report(
+        CageforgeWindowsSetupError::new_err(report.render_human()),
+        &report,
+    )
 }
 
 fn permission_scope(value: &str) -> Result<cageforge::PermissionScope, cageforge::PermissionError> {

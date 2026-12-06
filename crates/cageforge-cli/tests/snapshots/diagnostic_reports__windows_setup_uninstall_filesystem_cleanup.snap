@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_uninstall_filesystem_cleanup] The Windows setup filesystem cleanup could not be completed.
+  stage: cleanup
+  platform: windows
+  operation: uninstall_setup
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "cleanup",
+  "code": "windows_setup_uninstall_filesystem_cleanup",
+  "decision_source": "os",
+  "message": "The Windows setup filesystem cleanup could not be completed.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "uninstall_setup",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "cleanup"
+}

@@ -2,6 +2,8 @@
 
 //! Windows-specific classification of typed native errors.
 
+mod setup;
+
 use cageforge_backend_api::{
     BackendDiagnostic, BackendDiagnosticMetadata, DiagnosticCategory as Category,
     DiagnosticDecisionSource, DiagnosticReport, DiagnosticStage as Stage, NativeDiagnosticFact,
@@ -57,7 +59,7 @@ impl BackendDiagnostic for WindowsBackendError {
                 }
             },
             Self::BackendContract { .. } => BackendDiagnosticMetadata::new("windows_native_error", None),
-            Self::Setup { .. } => windows_report("windows_setup_failed", Category::Setup, Stage::Prepare, "prepare_boundary", "The Windows setup operation failed."),
+            Self::Setup(error) => error.diagnostic_metadata(),
             Self::FilesystemShape { .. } => windows_report("windows_filesystem_shape", Category::Unsupported, Stage::Prepare, "prepare_filesystem", "The requested filesystem shape is not supported by this backend."),
             Self::NetworkCombination { .. } => windows_report("windows_network_combination", Category::Unsupported, Stage::Prepare, "prepare_network", "The requested network settings are not supported together."),
             Self::NetworkGateway { .. } => windows_report("windows_network_gateway", Category::Setup, Stage::Prepare, "initialize_gateway", "The network gateway could not be initialized."),
@@ -82,28 +84,11 @@ impl BackendDiagnostic for WindowsBackendError {
             let mut report = error.diagnostic_report();
             report.platform = Some("windows".to_owned());
             report
+        } else if let Self::Setup(error) = self {
+            error.diagnostic_report()
         } else {
             let mut report = self.diagnostic_metadata().diagnostic_report();
-            // A concrete typed Win32 I/O status is not a policy decision.
-            // The opaque source error remains intact for Rust callers.
-            if report.native.is_empty() {
-                let mut source = std::error::Error::source(self);
-                for _ in 0..8 {
-                    let Some(error) = source else { break };
-                    if let Some(code) = error
-                        .downcast_ref::<std::io::Error>()
-                        .and_then(std::io::Error::raw_os_error)
-                    {
-                        report.native.push(NativeDiagnosticFact::Win32 {
-                            code: code as u32,
-                            api: None,
-                        });
-                        report.decision_source = Some(DiagnosticDecisionSource::Os);
-                        break;
-                    }
-                    source = error.source();
-                }
-            }
+            report = windows_with_io_fact(report, self);
             if let Self::EnvironmentPreparation { source } = self {
                 report.with_cause(&source.diagnostic_report())
             } else {
@@ -124,4 +109,34 @@ fn windows_report(
         .with_classification(code, category, stage, summary, Some("windows"))
         .with_operation(operation)
         .with_decision_source(DiagnosticDecisionSource::Unknown)
+}
+
+fn windows_with_io_fact(
+    mut report: DiagnosticReport,
+    error: &(dyn std::error::Error + 'static),
+) -> DiagnosticReport {
+    // Preserve actual I/O results but never infer an authorization decision.
+    if !report
+        .native
+        .iter()
+        .any(|fact| matches!(fact, NativeDiagnosticFact::Win32 { .. }))
+    {
+        let mut source = error.source();
+        for _ in 0..8 {
+            let Some(error) = source else { break };
+            if let Some(code) = error
+                .downcast_ref::<std::io::Error>()
+                .and_then(std::io::Error::raw_os_error)
+            {
+                report.native.push(NativeDiagnosticFact::Win32 {
+                    code: code as u32,
+                    api: None,
+                });
+                report.decision_source = Some(DiagnosticDecisionSource::Os);
+                break;
+            }
+            source = error.source();
+        }
+    }
+    report
 }

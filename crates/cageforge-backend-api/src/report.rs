@@ -217,6 +217,21 @@ pub enum NativeDiagnosticFact {
         #[serde(skip_serializing_if = "Option::is_none")]
         api: Option<&'static str>,
     },
+    /// Windows NetAPI status, distinct from a Win32 last-error value.
+    NetApi {
+        /// Native status as an unsigned value.
+        code: u32,
+    },
+    /// Numeric status whose original namespace was not established.
+    Unclassified {
+        /// Observed bit pattern, not an inferred OS error namespace.
+        code: u32,
+    },
+    /// Observed process exit code, not an inferred NTSTATUS.
+    ProcessExit {
+        /// Original unsigned Windows process exit code.
+        code: u32,
+    },
     /// POSIX signal, never interpreted as an errno.
     Signal {
         /// Observed signal number.
@@ -516,6 +531,11 @@ impl NativeDiagnosticFact {
             Self::Win32 { code, api } => ("Win32", code.to_string(), api),
             Self::NtStatus { code, api } => ("NTSTATUS", format!("0x{code:08X}"), api),
             Self::Hresult { code, api } => ("HRESULT", format!("0x{code:08X}"), api),
+            Self::NetApi { code } => ("NetAPI", code.to_string(), None),
+            Self::Unclassified { code } => {
+                ("status (unknown namespace)", format!("0x{code:08X}"), None)
+            }
+            Self::ProcessExit { code } => ("process exit code", format!("0x{code:08X}"), None),
             Self::Signal { code } => ("signal", code.to_string(), None),
         };
         match api {

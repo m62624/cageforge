@@ -2,19 +2,19 @@
 source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
-[windows_setup_failed] The Windows setup operation failed.
+[windows_account_verify_invalid_group_entry] A Windows setup account group record was invalid.
   stage: prepare backend
   platform: windows
-  operation: prepare_boundary
+  operation: verify_account
   decision source: unknown
 
 JSON:
 {
   "category": "setup",
-  "code": "windows_setup_failed",
+  "code": "windows_account_verify_invalid_group_entry",
   "decision_source": "unknown",
-  "message": "The Windows setup operation failed.",
-  "operation": "prepare_boundary",
+  "message": "A Windows setup account group record was invalid.",
+  "operation": "verify_account",
   "platform": "windows",
   "schema_version": 1,
   "severity": "error",

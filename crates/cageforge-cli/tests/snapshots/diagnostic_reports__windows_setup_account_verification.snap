@@ -1,0 +1,31 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_account_verification] A required Windows setup account failed verification.
+  stage: prepare backend
+  platform: windows
+  operation: verify_setup
+  decision source: unknown
+  Causes (1):
+    1. [windows_account_verify_disabled] A Windows setup account is disabled.
+
+JSON:
+{
+  "category": "setup",
+  "causes": [
+    {
+      "category": "setup",
+      "code": "windows_account_verify_disabled",
+      "message": "A Windows setup account is disabled."
+    }
+  ],
+  "code": "windows_setup_account_verification",
+  "decision_source": "unknown",
+  "message": "A required Windows setup account failed verification.",
+  "operation": "verify_setup",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

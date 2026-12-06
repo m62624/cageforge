@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_account_verify_missing_managed_group] A mandatory Windows setup account membership is missing.
+  stage: prepare backend
+  platform: windows
+  operation: verify_account
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_account_verify_missing_managed_group",
+  "decision_source": "unknown",
+  "message": "A mandatory Windows setup account membership is missing.",
+  "operation": "verify_account",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

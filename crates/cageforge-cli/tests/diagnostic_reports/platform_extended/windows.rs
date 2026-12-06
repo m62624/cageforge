@@ -12,13 +12,7 @@ fn windows_reports_have_named_snapshots_and_typed_parity() {
     #[cfg(target_os = "windows")]
     use cageforge_cli::CliError;
     #[cfg(target_os = "windows")]
-    let secret = "private-fixture-value";
-    #[cfg(target_os = "windows")]
-    let path = || std::path::PathBuf::from(secret);
-    #[cfg(target_os = "windows")]
     let io = || std::io::Error::from_raw_os_error(5);
-    report_case!("windows", "windows_setup_failed", "windows_setup_failed", (Category::Setup, Stage::Prepare), "prepare_boundary", "The Windows setup operation failed.", "";
-        E::Setup(cageforge::WindowsSetupError::Missing { path: path() }), CliError::Windows);
     report_case!("windows", "windows_filesystem_shape", "windows_filesystem_shape", (Category::Unsupported, Stage::Prepare), "prepare_filesystem", "The requested filesystem shape is not supported by this backend.", "";
         E::FilesystemShape(cageforge::WindowsFilesystemShapeError::ExternalOwnership), CliError::Windows);
     report_case!("windows", "windows_network_combination", "windows_network_combination", (Category::Unsupported, Stage::Prepare), "prepare_network", "The requested network settings are not supported together.", "";

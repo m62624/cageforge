@@ -1376,6 +1376,9 @@ fn native_fact_namespaces_and_unsigned_statuses_are_distinct() {
             api: None,
         },
         NativeDiagnosticFact::Signal { code: 5 },
+        NativeDiagnosticFact::NetApi { code: 5 },
+        NativeDiagnosticFact::Unclassified { code: 5 },
+        NativeDiagnosticFact::ProcessExit { code: 0xC000_0005 },
     ];
     let json = serde_json::to_value(&report).unwrap();
     assert_eq!(json["native"][0]["domain"], "errno");
@@ -1385,6 +1388,10 @@ fn native_fact_namespaces_and_unsigned_statuses_are_distinct() {
     assert_eq!(json["native"][3]["domain"], "hresult");
     assert_eq!(json["native"][3]["code"], 0x8000_4005u32);
     assert_eq!(json["native"][4]["domain"], "signal");
+    assert_eq!(json["native"][5]["domain"], "net_api");
+    assert_eq!(json["native"][6]["domain"], "unclassified");
+    assert_eq!(json["native"][7]["domain"], "process_exit");
+    assert_eq!(json["native"][7]["code"], 0xC000_0005u32);
     assert!(json["native"][0].get("api").is_none());
     let human = report.render_human();
     assert!(human.contains("native: errno 5"));
@@ -1392,4 +1399,7 @@ fn native_fact_namespaces_and_unsigned_statuses_are_distinct() {
     assert!(human.contains("native: NTSTATUS 0xC0000001"));
     assert!(human.contains("native: HRESULT 0x80004005"));
     assert!(human.contains("native: signal 5"));
+    assert!(human.contains("native: NetAPI 5"));
+    assert!(human.contains("native: status (unknown namespace) 0x00000005"));
+    assert!(human.contains("native: process exit code 0xC0000005"));
 }

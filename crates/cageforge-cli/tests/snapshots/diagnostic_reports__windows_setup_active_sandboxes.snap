@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_active_sandboxes] The Windows setup cannot be removed while workloads are active.
+  stage: cleanup
+  platform: windows
+  operation: uninstall_setup
+  decision source: unknown
+
+JSON:
+{
+  "category": "cleanup",
+  "code": "windows_setup_active_sandboxes",
+  "decision_source": "unknown",
+  "message": "The Windows setup cannot be removed while workloads are active.",
+  "operation": "uninstall_setup",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "cleanup"
+}
