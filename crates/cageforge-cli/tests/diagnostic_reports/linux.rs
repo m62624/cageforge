@@ -429,6 +429,40 @@ fn linux_missing_program_report_retains_typed_start_cause() {
 }
 
 #[test]
+fn helper_reports_the_failed_operation_after_setup() {
+    for (kind, operation, name) in [
+        (
+            LinuxHelperRuntimeFailureKind::CommandStart,
+            "create_process",
+            "linux_post_setup_command_start",
+        ),
+        (
+            LinuxHelperRuntimeFailureKind::TraceSupervision,
+            "supervise_process",
+            "linux_post_setup_supervision",
+        ),
+    ] {
+        let error = Error::HardeningHelperRuntimeFailed {
+            failure: LinuxHelperRuntimeFailure::new(kind, Some(2)),
+        };
+        let report = error.diagnostic_report();
+        assert_eq!(report.operation.as_deref(), Some(operation));
+        assert_eq!(
+            report.native,
+            [cageforge::NativeDiagnosticFact::Errno { code: 2, api: None }]
+        );
+        if kind == LinuxHelperRuntimeFailureKind::CommandStart {
+            assert_eq!(report.causes.len(), 1);
+            assert_eq!(report.causes[0].code, "linux_helper_command_start_failed");
+        } else {
+            assert!(report.causes.is_empty());
+        }
+        assert_eq!(CliError::Linux(error).diagnostic_report(), report);
+        snapshot(name, &report);
+    }
+}
+
+#[test]
 fn linux_backend_configuration_error_has_named_report() {
     use cageforge::{DiagnosticCategory, DiagnosticStage, LinuxBackendConfig, NativeSandboxError};
     let error = LinuxBackendConfig::new()

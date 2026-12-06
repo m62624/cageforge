@@ -17,7 +17,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cageforge_backend_api::{BackendCapability, BackendRequest, SandboxBackend};
+use cageforge_backend_api::{BackendCapability, BackendDiagnostic, BackendRequest, SandboxBackend};
 use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec, StdioSpec};
 use cageforge_config::Config;
 use cageforge_linux::{
@@ -2453,6 +2453,10 @@ fn post_handshake_command_start_failure_is_not_an_exit_status() {
     let error = child
         .wait()
         .expect_err("helper command-start failure must be typed");
+    let report = error.diagnostic_report();
+    assert_eq!(report.operation.as_deref(), Some("create_process"));
+    assert_eq!(report.causes.len(), 1);
+    assert_eq!(report.causes[0].code, "linux_helper_command_start_failed");
     let LinuxBackendError::HardeningHelperRuntimeFailed { failure } = error else {
         panic!("unexpected error: {error}");
     };

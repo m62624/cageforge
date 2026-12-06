@@ -157,6 +157,36 @@ fn nonzero_workload_exit_is_an_observation_not_a_policy_failure() {
     assert_eq!(trace.events[0].attribution, TraceAttribution::Observation);
 }
 
+#[test]
+fn exit_status_origin_requires_a_reported_status() {
+    use cageforge_backend_api::TraceBackend;
+
+    for (backend, source) in [
+        (TraceBackend::Linux, "linux_helper_command_status"),
+        (TraceBackend::Macos, "macos_seatbelt_process_status"),
+        (TraceBackend::Windows, "windows_runner_status"),
+    ] {
+        let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+        recorder.set_backend(backend);
+        assert!(recorder.finish().exit_status_source.is_none());
+
+        let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+        recorder.set_backend(backend);
+        recorder.record_workload_exit(std::process::ExitStatus::default());
+        let trace = recorder.finish();
+        assert_eq!(
+            serde_json::to_value(&trace).unwrap()["exit_status_source"],
+            source
+        );
+        let human = trace.render_human();
+        assert!(human.contains("exit status source:"));
+        assert_eq!(
+            human.contains("launcher can exit before the service starts"),
+            backend == TraceBackend::Macos
+        );
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn windows_workload_exit_keeps_the_unsigned_status_in_both_formats() {

@@ -41,6 +41,9 @@ pub struct DiagnosticTrace {
     /// Origin and routing of the workload output when the launcher inherits both streams.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workload_output: Option<&'static str>,
+    /// Source of the exit status delivered by the selected backend, when observed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_status_source: Option<TraceExitStatusSource>,
     /// Scope of file-open evidence for the selected backend. This describes
     /// the active adapter, independent of host-wide auditing configuration.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -105,6 +108,19 @@ pub enum TraceBackend {
     Macos,
     /// Windows.
     Windows,
+}
+
+/// Native component that supplied the completion status for a launch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum TraceExitStatusSource {
+    /// Command wait status delivered through the authenticated Linux helper.
+    LinuxHelperCommandStatus,
+    /// The process started by the helper as the Seatbelt launcher.
+    MacosSeatbeltProcessStatus,
+    /// Status returned by the Windows runner session.
+    WindowsRunnerStatus,
 }
 
 /// One observed public operation. It is not a raw syscall or audit event.
@@ -209,7 +225,7 @@ impl DiagnosticTraceSupport {
     fn for_backend(backend: Option<TraceBackend>) -> Self {
         let file_open_limitation = backend.map(|backend| match backend {
             TraceBackend::Linux => {
-                "The Linux launcher receives process status. Inotify file notifications omit the initiating process identity."
+                "The Linux helper reports command-start errors and exit status. Its status channel carries no file-open results from the service."
             }
             TraceBackend::Macos => {
                 "The macOS launcher receives process status. Endpoint Security file events require an entitled client."
@@ -245,6 +261,7 @@ impl DiagnosticTraceRecorder {
                 backend: None,
                 collectors: DiagnosticTraceSupport::for_backend(None).collectors,
                 workload_output: None,
+                exit_status_source: None,
                 file_open_limitation: None,
                 events: Vec::new(),
                 dropped_events: 0,
@@ -305,6 +322,11 @@ impl DiagnosticTraceRecorder {
     /// Records a reported child outcome without classifying nonzero exits
     /// as policy failures.
     pub fn record_workload_exit(&mut self, status: ExitStatus) {
+        self.trace.exit_status_source = self.trace.backend.map(|backend| match backend {
+            TraceBackend::Linux => TraceExitStatusSource::LinuxHelperCommandStatus,
+            TraceBackend::Macos => TraceExitStatusSource::MacosSeatbeltProcessStatus,
+            TraceBackend::Windows => TraceExitStatusSource::WindowsRunnerStatus,
+        });
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let signal = {
             use std::os::unix::process::ExitStatusExt;
@@ -429,6 +451,20 @@ impl DiagnosticTrace {
             output.push_str(
                 "\n  workload messages: emitted by the child on inherited stdout and stderr",
             );
+        }
+        if let Some(source) = self.exit_status_source {
+            let label = match source {
+                TraceExitStatusSource::LinuxHelperCommandStatus => {
+                    "command status reported by the Linux helper"
+                }
+                TraceExitStatusSource::MacosSeatbeltProcessStatus => {
+                    "Seatbelt process (the launcher can exit before the service starts)"
+                }
+                TraceExitStatusSource::WindowsRunnerStatus => {
+                    "status reported by the Windows command runner"
+                }
+            };
+            output.push_str(&format!("\n  exit status source: {label}"));
         }
         if let Some(scope) = self.file_open_limitation {
             output.push_str(&format!("\n  file-open evidence: {scope}"));

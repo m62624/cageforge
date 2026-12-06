@@ -44,6 +44,11 @@ def exercise(workspace, service, profile, mode, output_format):
     else:
         record = json.loads(trace)
         assert record["backend"] == OS
+        assert record["exit_status_source"] == {
+            "linux": "linux_helper_command_status",
+            "macos": "macos_seatbelt_process_status",
+            "windows": "windows_runner_status",
+        }[OS]
         assert record["collectors"]["native_operations"] == "unavailable"
         assert record["workload_output"] == "child_on_inherited_streams"
         assert record["file_open_limitation"]
@@ -54,6 +59,37 @@ def exercise(workspace, service, profile, mode, output_format):
     for private in ("secret-fixture-value", name, authored.decode().strip()):
         if private:
             assert private not in trace
+
+
+def check_missing_executable(workspace, profile, runtime):
+    missing = runtime / ("missing-command.exe" if OS == "windows" else "missing-command")
+    assert not missing.exists()
+    result = subprocess.run(
+        [CLI, "--diagnostic-trace", "--diagnostic-format", "json", "run", "--config",
+         profile, "--permission-store", workspace / "missing-program-store.json",
+         "--approve", "--", missing],
+        cwd=workspace, capture_output=True, timeout=60,
+    )
+    assert result.returncode != 0 and not result.stdout, (result.returncode, result.stdout)
+    # The launcher can write its own explanation before the CLI's JSON record.
+    report = json.loads(result.stderr.splitlines()[-1])
+    if OS == "macos":
+        assert report["kind"] == "diagnostic_trace", report
+        assert report["exit_status_source"] == "macos_seatbelt_process_status"
+        exits = [e for e in report["events"] if e["operation"] == "workload_exit"]
+        assert len(exits) == 1 and exits[0]["exit_code"] == result.returncode
+        assert exits[0]["attribution"] == "observation"
+    else:
+        if OS == "linux":
+            assert report["code"] == "linux_setup_handshake_failed", report
+            assert any(c["code"] == "linux_helper_command_start_failed" for c in report["causes"])
+            assert {"domain": "errno", "code": 2} in report["native"]
+        else:
+            assert report["code"] == "windows_process_creation_failed", report
+            assert report["operation"] == "create_process"
+            assert any(f["domain"] == "win32" and f["code"] in (2, 3) for f in report["native"])
+        assert all(e["operation"] != "workload_exit" for e in report["trace"]["events"])
+        assert "exit_status_source" not in report["trace"]
 
 
 def main():
@@ -71,6 +107,7 @@ def main():
             toml += "\n[profiles.smoke.platforms.macos.runtime]\nexecutable_roots = [" + json.dumps(str(runtime)) + "]\n"
         profile = workspace / "sandbox.toml"
         profile.write_text(toml, encoding="utf-8")
+        check_missing_executable(workspace, profile, runtime)
         modes = ["success", "fatal", "recover", "denied-fatal", "denied-recover"]
         blocked = workspace / "blocked.ini"
         if OS == "windows":

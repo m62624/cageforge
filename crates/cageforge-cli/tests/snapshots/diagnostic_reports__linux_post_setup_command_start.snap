@@ -1,0 +1,38 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_hardening_helper_runtime_failed] After completing launch preparation, the Linux execution helper could not start the requested program.
+  stage: run workload
+  platform: linux
+  operation: create_process
+  decision source: operating system
+  native: errno 2
+  Causes (1):
+    1. [linux_helper_command_start_failed] The requested program could not be started. The exact authorization cause is not established.
+
+JSON:
+{
+  "category": "runtime",
+  "causes": [
+    {
+      "category": "launch",
+      "code": "linux_helper_command_start_failed",
+      "message": "The requested program could not be started. The exact authorization cause is not established."
+    }
+  ],
+  "code": "linux_hardening_helper_runtime_failed",
+  "decision_source": "os",
+  "message": "After completing launch preparation, the Linux execution helper could not start the requested program.",
+  "native": [
+    {
+      "code": 2,
+      "domain": "errno"
+    }
+  ],
+  "operation": "create_process",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "run"
+}

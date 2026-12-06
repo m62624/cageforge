@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_hardening_helper_runtime_failed] The Linux execution helper reported a process supervision failure.
+  stage: run workload
+  platform: linux
+  operation: supervise_process
+  decision source: operating system
+  native: errno 2
+
+JSON:
+{
+  "category": "runtime",
+  "code": "linux_hardening_helper_runtime_failed",
+  "decision_source": "os",
+  "message": "The Linux execution helper reported a process supervision failure.",
+  "native": [
+    {
+      "code": 2,
+      "domain": "errno"
+    }
+  ],
+  "operation": "supervise_process",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "run"
+}

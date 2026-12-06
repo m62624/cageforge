@@ -8,7 +8,10 @@ use cageforge_backend_api::{
 };
 
 use crate::error::LinuxBackendError;
-use crate::{LinuxBackendConfigError, LinuxHelperSetupFailureKind, SetupHandshakeError};
+use crate::{
+    LinuxBackendConfigError, LinuxHelperRuntimeFailureKind, LinuxHelperSetupFailureKind,
+    SetupHandshakeError,
+};
 
 impl BackendDiagnostic for LinuxBackendError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
@@ -105,7 +108,14 @@ impl BackendDiagnostic for LinuxBackendError {
             Self::SetupHandshakeFailed { source: SetupHandshakeError::HelperRejected { failure }, .. } => linux_errno_report("linux_setup_handshake_failed", Category::Setup, Stage::Spawn, "start_boundary", "The Linux boundary did not complete launch preparation.", failure.raw_os_error()),
             Self::SetupHandshakeFailed { .. } => linux_report("linux_setup_handshake_failed", Category::Setup, Stage::Spawn, "start_boundary", "The Linux boundary did not complete launch preparation."),
             Self::CommandStatusFailed { .. } => linux_report("linux_command_status_failed", Category::Runtime, Stage::Wait, "wait_process", "The workload outcome could not be received."),
-            Self::HardeningHelperRuntimeFailed { failure } => linux_errno_report("linux_hardening_helper_runtime_failed", Category::Runtime, Stage::Run, "run_workload", "The Linux execution helper returned a failure.", failure.raw_os_error()),
+            Self::HardeningHelperRuntimeFailed { failure } => {
+                let (operation, summary) = match failure.kind() {
+                    LinuxHelperRuntimeFailureKind::CommandStart => ("create_process", "After completing launch preparation, the Linux execution helper could not start the requested program."),
+                    LinuxHelperRuntimeFailureKind::CommandWait => ("wait_process", "The Linux execution helper could not obtain the requested program's exit status."),
+                    LinuxHelperRuntimeFailureKind::TraceSupervision => ("supervise_process", "The Linux execution helper reported a process supervision failure."),
+                };
+                linux_errno_report("linux_hardening_helper_runtime_failed", Category::Runtime, Stage::Run, operation, summary, failure.raw_os_error())
+            }
             Self::ProcessDescriptorMappingCollision { .. } => linux_report("linux_process_descriptor_mapping_collision", Category::Internal, Stage::Prepare, "prepare_process", "The process could not be prepared safely."),
             Self::ProcessDescriptorRangeExhausted { .. } => linux_report("linux_process_descriptor_range_exhausted", Category::Limit, Stage::Prepare, "prepare_process", "The process preparation exceeded an operating-system resource limit."),
             Self::EnvironmentPreparationFailed { .. } => linux_report("linux_environment_preparation_failed", Category::Composition, Stage::Prepare, "prepare_environment", "The workload environment could not be prepared."),
@@ -152,8 +162,12 @@ impl BackendDiagnostic for LinuxBackendError {
                     source: SetupHandshakeError::HelperRejected { failure },
                     ..
                 } if failure.kind() == LinuxHelperSetupFailureKind::CommandStart => {
-                    let cause = linux_errno_report("linux_helper_command_start_failed", Category::Launch, Stage::Spawn, "create_process", "The requested program could not be started. The exact authorization cause is not established.", failure.raw_os_error()).diagnostic_report();
-                    report.with_cause(&cause)
+                    report.with_cause(&command_start_cause(failure.raw_os_error()))
+                }
+                Self::HardeningHelperRuntimeFailed { failure }
+                    if failure.kind() == LinuxHelperRuntimeFailureKind::CommandStart =>
+                {
+                    report.with_cause(&command_start_cause(failure.raw_os_error()))
                 }
                 _ => report,
             }
@@ -173,6 +187,17 @@ impl BackendDiagnostic for LinuxBackendConfigError {
             ),
         }
     }
+}
+
+fn command_start_cause(errno: Option<i32>) -> DiagnosticReport {
+    linux_errno_report(
+        "linux_helper_command_start_failed",
+        Category::Launch,
+        Stage::Spawn,
+        "create_process",
+        "The requested program could not be started. The exact authorization cause is not established.",
+        errno,
+    ).diagnostic_report()
 }
 
 fn linux_report(

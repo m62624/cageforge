@@ -188,8 +188,16 @@ trace describes the selected backend's file-open visibility under
 `file_open_limitation`. This describes the adapter's coverage. It does not
 probe the host's audit settings. After spawn, `workload_output` identifies
 the child's inherited standard streams. The child's own explanation stays
-in its original language on those streams.
+in its original language on those streams. When a backend returns an exit
+status, `exit_status_source` identifies the reporting helper, Seatbelt process
+or Windows runner. On macOS the Seatbelt launcher can exit before entering
+the requested program. Its status alone cannot confirm service startup.
 
+On Linux the helper reports a failure to start the requested program even if
+launch preparation has already completed. For example, the report can identify
+`create_process` with `errno 2` before any service exit status exists. The
+helper status channel carries no results of file opens performed by a running
+service. Installing `strace` does not activate a collector in Cageforge.
 Linux file notifications lack the process identity needed to attribute a
 read to this workload ([inotify](https://man7.org/linux/man-pages/man7/inotify.7.html),
 [unprivileged fanotify](https://man7.org/linux/man-pages/man2/fanotify_init.2.html)).

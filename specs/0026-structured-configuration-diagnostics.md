@@ -226,7 +226,9 @@ separate, including across process identifier reuse.
 Lifecycle events and native-operation observations are distinct. A platform
 without a native-operation collector reports it as unavailable; lifecycle
 events do not imply native observation or identify a particular denied
-operation.
+operation. When the backend returns an exit status, `exit_status_source`
+identifies its source. A launcher exit status alone cannot establish that the
+requested program entered user code.
 
 Default reports exclude environment values, credentials, pipe payloads,
 file contents, raw command arguments and raw traces. Human output escapes
