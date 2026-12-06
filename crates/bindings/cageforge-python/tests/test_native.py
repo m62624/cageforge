@@ -54,12 +54,8 @@ def local_ipc_toml() -> str:
     if sys.platform == "win32":
         value = "named_pipes = ['\\\\.\\pipe\\cageforge-test']"
         return source.replace('windows_named_pipe_mode = "os_policy"', value)
-    elif sys.platform == "darwin":
-        overlay = "macos"
-        value = 'unix_sockets = ["/tmp/cageforge-test.sock"]'
-    else:
-        overlay = "linux"
-        value = 'unix_sockets = ["/tmp/cageforge-test.sock"]'
+    overlay = "macos" if sys.platform == "darwin" else "linux"
+    value = 'unix_sockets = ["/tmp/cageforge-test.sock"]'
     return f"{source}\n[profiles.smoke.platforms.{overlay}.local_ipc]\n{value}\n"
 
 
