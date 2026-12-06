@@ -222,6 +222,8 @@ dependencies = [
  "cageforge-policy-compose",
  "pretty_assertions",
  "proptest",
+ "serde",
+ "serde_json",
  "thiserror",
 ]
 
@@ -261,6 +263,7 @@ dependencies = [
 name = "cageforge-config"
 version = "0.8.0"
 dependencies = [
+ "cageforge-backend-api",
  "cageforge-command",
  "cageforge-network-proxy",
  "cageforge-path",

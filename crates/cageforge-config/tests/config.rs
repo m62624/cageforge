@@ -1858,3 +1858,35 @@ var_0 = "child"
         Some(&EnvironmentOverride::Set(OsString::from("child")))
     );
 }
+
+#[test]
+fn portable_report_preserves_classification_and_redacts_parser_text() {
+    let error = ConfigError::InvalidToml {
+        message: "invalid value: secret-token".to_owned(),
+        location: Some(cageforge_config::SourceLocation {
+            line: 2,
+            column: 4,
+            offset: 9,
+            length: 3,
+        }),
+        context: None,
+    };
+    let legacy = error.diagnostic();
+    let report = error.diagnostic_report();
+    let json = report.to_json().expect("report serializes");
+    let value: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["category"], "configuration");
+    assert_eq!(value["stage"], "config_load");
+    assert_eq!(value["severity"], "error");
+    assert_eq!(value["code"], legacy.code());
+    assert_eq!(value["location"]["line"], 2);
+    assert_eq!(value["location"]["column"], 4);
+    assert_eq!(value["location"]["offset"], 9);
+    assert_eq!(value["location"]["length"], 3);
+    assert!(value.get("command").is_none());
+    assert!(value.get("platform").is_none());
+    assert!(!json.contains("secret-token"));
+    assert!(!report.render_human().contains("secret-token"));
+    assert!(legacy.message().contains("secret-token"));
+}

@@ -20,6 +20,8 @@
 mod capability;
 mod diagnostic;
 mod execution;
+mod model;
+mod report;
 mod requirements;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,10 +42,10 @@ use cageforge_policy_compose::{
     EffectiveFilesystemLowering, EffectiveNetworkLowering, EffectivePathContext, EffectiveSandbox,
     EnvironmentInput,
 };
-mod model;
 
 pub use diagnostic::{BackendDiagnostic, BackendDiagnosticMetadata};
 pub use execution::{DynSandbox, Sandbox, SandboxChild, SandboxExecutionError};
+pub use report::{DiagnosticCategory, DiagnosticLocation, DiagnosticReport, DiagnosticStage};
 
 pub use model::{
     BackendCapabilities, BackendCapability, BackendContractError, BackendIdentity, BackendRequest,

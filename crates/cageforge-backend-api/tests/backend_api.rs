@@ -1320,3 +1320,21 @@ fn capability_sets_are_deterministic_and_composable() {
         ]
     );
 }
+
+#[test]
+fn portable_diagnostic_escapes_terminal_controls_and_omits_unknown_context() {
+    use cageforge_backend_api::{DiagnosticCategory, DiagnosticReport, DiagnosticStage};
+    let mut report = DiagnosticReport::new(
+        DiagnosticCategory::Configuration,
+        "invalid_input",
+        DiagnosticStage::ConfigLoad,
+        "The supplied input is invalid.",
+    );
+    report.config_path = Some("path\nwith\u{1b}control".to_owned());
+    let rendered = report.render_human();
+    assert!(rendered.contains(r"path\nwith\u{1b}control"));
+    assert!(!rendered.contains('\u{1b}'));
+    let json: serde_json::Value = serde_json::from_str(&report.to_json().unwrap()).unwrap();
+    assert_eq!(json["config_path"], "path\nwith\u{1b}control");
+    assert!(json.get("location").is_none());
+}

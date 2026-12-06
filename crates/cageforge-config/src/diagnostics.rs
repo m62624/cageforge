@@ -5,6 +5,10 @@
 //! The diagnostic shape is intended for editors, CLIs, and JSON-producing
 //! integrations; typed [`crate::ConfigError`] remains the primary Rust error.
 
+use cageforge_backend_api::{
+    DiagnosticCategory, DiagnosticLocation, DiagnosticReport, DiagnosticStage,
+};
+
 use crate::{ConfigError, ProfileSourceContext, SourceLocation};
 use serde::Serialize;
 use std::fmt;
@@ -147,6 +151,88 @@ impl fmt::Display for ConfigDiagnostic {
 }
 
 impl ConfigError {
+    /// Produces a portable version-one report without copying untrusted TOML,
+    /// argument values or OS-provided messages into its English summary.
+    /// The legacy diagnostic and original typed error remain available.
+    pub fn diagnostic_report(&self) -> DiagnosticReport {
+        let (stage, summary) = match self {
+            Self::InvalidToml { .. } => (
+                DiagnosticStage::ConfigLoad,
+                "The configuration TOML could not be parsed or contains an unknown field.",
+            ),
+            Self::ReadFile { .. } => (
+                DiagnosticStage::ConfigLoad,
+                "The configuration file could not be read. The native error code is unavailable.",
+            ),
+            Self::InvalidProfileName { .. } => (
+                DiagnosticStage::ConfigResolve,
+                "The configuration contains an invalid profile name.",
+            ),
+            Self::UnknownProfile { .. } => (
+                DiagnosticStage::ConfigResolve,
+                "The selected profile does not exist.",
+            ),
+            Self::NoDefaultProfile { .. } => (
+                DiagnosticStage::ConfigResolve,
+                "No default profile is configured.",
+            ),
+            Self::ResolutionInvariant { .. } => (
+                DiagnosticStage::ConfigResolve,
+                "Profile resolution encountered an internal invariant failure.",
+            ),
+            Self::ProfileCycle { .. } => (
+                DiagnosticStage::ConfigResolve,
+                "Profile inheritance contains a cycle.",
+            ),
+            Self::InvalidValue { .. } => (
+                DiagnosticStage::ConfigResolve,
+                "A profile field contains an invalid or incomplete value.",
+            ),
+            Self::MissingCommandProgram { .. } => (
+                DiagnosticStage::ConfigResolve,
+                "The resolved command has no executable.",
+            ),
+            Self::Policy { .. } => (
+                DiagnosticStage::ConfigResolve,
+                "The resolved profile contains an invalid policy.",
+            ),
+            Self::Command { .. } => (
+                DiagnosticStage::ConfigResolve,
+                "The resolved profile contains an invalid command.",
+            ),
+            Self::NetworkGateway { .. } => (
+                DiagnosticStage::ConfigResolve,
+                "The resolved profile contains an invalid network gateway setting.",
+            ),
+        };
+        let diagnostic = self.diagnostic();
+        let category = if matches!(self, Self::ResolutionInvariant { .. }) {
+            DiagnosticCategory::Internal
+        } else {
+            DiagnosticCategory::Configuration
+        };
+        let mut report = DiagnosticReport::new(category, diagnostic.code(), stage, summary);
+        report.profile = diagnostic.profile().map(str::to_owned);
+        report.field = diagnostic.field().map(str::to_owned);
+        report.platform = diagnostic
+            .platform()
+            .map(|platform| platform.as_str().to_owned());
+        report.config_path = diagnostic
+            .config_path()
+            .map(|path| path.display().to_string())
+            .or_else(|| match self {
+                Self::ReadFile { path, .. } => Some(path.display().to_string()),
+                _ => None,
+            });
+        report.location = diagnostic.location().map(|location| DiagnosticLocation {
+            line: location.line,
+            column: location.column,
+            offset: location.offset,
+            length: location.length,
+        });
+        report
+    }
+
     /// Converts this typed error into a stable diagnostic for UIs, CLIs, or
     /// structured application logs.
     pub fn diagnostic(&self) -> ConfigDiagnostic {
