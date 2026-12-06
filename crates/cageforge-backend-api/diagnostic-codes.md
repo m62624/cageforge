@@ -523,6 +523,7 @@ native event, even when a native test exercises the underlying operation.
 | CLI binary / shared trace recorder | Windows | full-width process status | unchanged OS status bit pattern; unsigned trace exit code | binary_exit_preserves_windows_status_beyond_eight_bits; windows_workload_exit_keeps_the_unsigned_status_in_both_formats |
 | JVM launch | Linux, macOS, Windows | concurrent ordinary commands | each process returns its own result | installed JVM concurrent-instances check |
 | Shared trace recorder | Linux, macOS, Windows | concurrent recorders | distinct execution IDs and sequences | parallel_recorders_have_separate_sequences |
+| Dynamic public launch / CLI | Linux, macOS, Windows | prepare, spawn and combined launch lifecycle | each observed step runs once; a failing prepare does not start spawn; original typed failure retained | dynamic_launch_trace_observes_each_public_step_once |
 | CLI trace sink | Linux, macOS, Windows | unwritable stderr | original successful or failed command outcome and stdout unchanged | unwritable_trace_stderr_preserves_cli_result |
 | Shared trace recorder | Linux, macOS, Windows | trace budget exhausted | explicit truncation and dropped count | counts_and_bytes_are_independently_bounded |
 | Shared report | Linux, macOS, Windows | multiple independent failures, including repeats | primary preserved and ordered related reports; bounded omitted counts | multiple_failures_preserve_primary_and_independent_repetitions (typed envelope fixture, not native cleanup evidence) |

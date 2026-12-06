@@ -675,12 +675,11 @@ fn execute_native_inner(
     let backend = observe(&mut trace, TraceOperation::InitializeBackend, || {
         cageforge::native_sandbox_with(config)
     })?;
-    let mut child = observe(&mut trace, TraceOperation::Launch, || {
-        backend.launch(
-            cageforge::BackendRequest::new(&invocation.command, &invocation.effective),
-            &invocation.context,
-        )
-    })?;
+    let request = cageforge::BackendRequest::new(&invocation.command, &invocation.effective);
+    let mut child = match trace.as_deref_mut() {
+        Some(recorder) => backend.launch_with_trace(request, &invocation.context, recorder),
+        None => backend.launch(request, &invocation.context),
+    }?;
     let status = observe(&mut trace, TraceOperation::Wait, || child.wait())?;
     if let Some(recorder) = trace {
         recorder.record_workload_exit(status);

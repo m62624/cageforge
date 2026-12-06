@@ -451,6 +451,11 @@ fn linux_cli_starts_a_sandbox_with_its_self_hosted_helper_entrypoint() {
         if format == "json" {
             let json: serde_json::Value = serde_json::from_slice(trace).unwrap();
             assert_eq!(json["kind"], "diagnostic_trace");
+            for operation in ["prepare_backend", "spawn_workload"] {
+                assert!(json["events"].as_array().unwrap().iter().any(|event| {
+                    event["operation"] == operation && event["outcome"] == "completed"
+                }));
+            }
             let event = json["events"]
                 .as_array()
                 .unwrap()

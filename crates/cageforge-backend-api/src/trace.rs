@@ -138,6 +138,10 @@ pub enum TraceOperation {
     InitializeBackend,
     /// Prepare and launch a workload through the public backend API.
     Launch,
+    /// Prepare through the public backend API.
+    PrepareBackend,
+    /// Spawn through the public backend API.
+    SpawnWorkload,
     /// Wait for the workload outcome.
     Wait,
     /// Recorded child exit status.
@@ -461,6 +465,8 @@ impl TraceOperation {
             Self::ComposePolicy => "compose policy",
             Self::InitializeBackend => "initialize backend",
             Self::Launch => "launch",
+            Self::PrepareBackend => "prepare backend",
+            Self::SpawnWorkload => "spawn workload",
             Self::Wait => "wait",
             Self::WorkloadExit => "workload exit",
             Self::PermissionStore => "permission store",

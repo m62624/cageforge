@@ -10,7 +10,10 @@ use std::{
 
 use cageforge_policy::PathResolutionContext;
 
-use crate::{BackendRequest, PreparedBackendRequest, SandboxBackend};
+use crate::{
+    BackendRequest, DiagnosticTraceRecorder, PreparedBackendRequest, SandboxBackend,
+    TraceOperation, TraceOutcome,
+};
 
 /// Execution through a reusable backend without naming its native child or error type.
 ///
@@ -32,6 +35,20 @@ pub trait DynSandbox: SandboxBackend + Send + Sync {
         request: BackendRequest<'_>,
         context: &PathResolutionContext,
     ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>;
+
+    /// Observes the public launch lifecycle without changing the result.
+    /// The default for custom dynamic backends records only the combined
+    /// launch. The blanket implementation also observes prepare and spawn.
+    /// No native syscall or enforcement events are collected.
+    fn launch_with_trace(
+        &self,
+        request: BackendRequest<'_>,
+        context: &PathResolutionContext,
+        recorder: &mut DiagnosticTraceRecorder,
+    ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
+    {
+        recorder.observe(TraceOperation::Launch, || self.launch(request, context))
+    }
 }
 
 /// A failed dynamic execution operation, retaining its concrete native cause.
@@ -207,17 +224,27 @@ where
         context: &PathResolutionContext,
     ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
     {
-        let prepared =
-            self.prepare(request, context)
-                .map_err(|source| SandboxExecutionError::Prepare {
-                    source: Box::new(source),
-                })?;
-        let child = self
-            .spawn(prepared)
-            .map_err(|source| SandboxExecutionError::Spawn {
-                source: Box::new(source),
-            })?;
-        Ok(Box::new(ErasedChild { child }))
+        launch_backend(self, request, context, None)
+    }
+
+    fn launch_with_trace(
+        &self,
+        request: BackendRequest<'_>,
+        context: &PathResolutionContext,
+        recorder: &mut DiagnosticTraceRecorder,
+    ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
+    {
+        recorder.record(TraceOperation::Launch, TraceOutcome::Started);
+        let result = launch_backend(self, request, context, Some(recorder));
+        recorder.record(
+            TraceOperation::Launch,
+            if result.is_ok() {
+                TraceOutcome::Completed
+            } else {
+                TraceOutcome::Failed
+            },
+        );
+        result
     }
 }
 
@@ -279,4 +306,36 @@ where
                 source: Box::new(source),
             })
     }
+}
+
+fn launch_backend<B>(
+    backend: &B,
+    request: BackendRequest<'_>,
+    context: &PathResolutionContext,
+    mut trace: Option<&mut DiagnosticTraceRecorder>,
+) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
+where
+    B: Sandbox + Send + Sync,
+    B::Child: Send + 'static,
+    B::Error: Send + Sync,
+{
+    let prepared = match trace.as_deref_mut() {
+        Some(recorder) => recorder.observe(TraceOperation::PrepareBackend, || {
+            backend.prepare(request, context)
+        }),
+        None => backend.prepare(request, context),
+    }
+    .map_err(|source| SandboxExecutionError::Prepare {
+        source: Box::new(source),
+    })?;
+    let child = match trace {
+        Some(recorder) => {
+            recorder.observe(TraceOperation::SpawnWorkload, || backend.spawn(prepared))
+        }
+        None => backend.spawn(prepared),
+    }
+    .map_err(|source| SandboxExecutionError::Spawn {
+        source: Box::new(source),
+    })?;
+    Ok(Box::new(ErasedChild { child }))
 }

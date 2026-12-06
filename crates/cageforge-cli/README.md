@@ -179,7 +179,8 @@ Invalid CLI arguments are reported in both formats without echoing raw
 argument values; the message distinguishes the parser's error kind.
 
 The opt-in `--diagnostic-trace` adds bounded lifecycle observations to a failure
-report, or a separate trace record on standard error on success. It preserves
+report, or a separate trace record on standard error on success. The public
+prepare, spawn and wait steps are observed separately. It preserves
 standard output and the original exit status, including the full 32-bit
 Windows status. Native operation collection is
 unavailable in the current implementation on Linux, macOS and Windows; the
