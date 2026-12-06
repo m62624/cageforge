@@ -684,6 +684,20 @@ fn escalation_ref(
     Ok(unsafe { &*(handle as *const cageforge::PermissionEscalationPlan) })
 }
 
+/// Returns the shared collector availability for this native target.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeTraceSupportJson<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) -> jstring {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Initialization, |env| {
+        let json = cageforge::DiagnosticTraceSupport::current()
+            .to_json()
+            .map_err(|error| BindingError::from(error.to_string()))?;
+        Ok(env.new_string(json)?.into_raw())
+    })
+}
+
 /// Returns a read-only JSON representation of an opaque request.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionRequestJson<'caller>(

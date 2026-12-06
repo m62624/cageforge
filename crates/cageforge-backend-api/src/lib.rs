@@ -53,8 +53,8 @@ pub use report::{
 };
 pub use trace::{
     DiagnosticTrace, DiagnosticTraceEvent, DiagnosticTraceOptions, DiagnosticTraceRecorder,
-    TraceAttribution, TraceBackend, TraceCollectorAvailability, TraceCollectors, TraceFailure,
-    TraceOperation, TraceOutcome,
+    DiagnosticTraceSupport, TraceAttribution, TraceBackend, TraceCollectorAvailability,
+    TraceCollectors, TraceFailure, TraceOperation, TraceOutcome,
 };
 
 pub use model::{

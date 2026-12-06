@@ -32,6 +32,8 @@ final class NativeBridge {
             String manifestDigest,
             String configDigest);
 
+    static native String nativeTraceSupportJson();
+
     static native String nativePermissionRequestJson(long request);
 
     static native String nativePermissionRequestToolId(long request);

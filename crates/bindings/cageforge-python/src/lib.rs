@@ -1341,6 +1341,14 @@ impl Cageforge {
         result
     }
 
+    /// Returns JSON describing collector availability and file-open evidence on this target.
+    #[staticmethod]
+    fn trace_support_json() -> PyResult<String> {
+        cageforge::DiagnosticTraceSupport::current()
+            .to_json()
+            .map_err(|error| CageforgeInitializationError::new_err(error.to_string()))
+    }
+
     /// Returns the native resource target selected by this interpreter.
     #[staticmethod]
     fn native_target() -> String {

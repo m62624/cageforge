@@ -216,6 +216,12 @@ public final class Main {
         }
         System.out.println("toml-validation=ok");
         System.out.println("native-target=" + Cageforge.nativeTarget());
+        String support = Cageforge.traceSupportJson();
+        if (!support.contains("\"lifecycle\":\"available\"")
+                || !support.contains("\"native_operations\":\"unavailable\"")
+                || !support.contains("\"file_open_limitation\"")) {
+            throw new AssertionError("missing trace coverage");
+        }
         boolean cleanupWindowsSetup = false;
         Path approvedInput = null;
         try {

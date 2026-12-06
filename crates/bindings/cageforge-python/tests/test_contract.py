@@ -28,6 +28,14 @@ def test_structured_errors_are_a_single_exported_hierarchy() -> None:
     assert all(error.__module__ == "cageforge._cageforge" for error in concrete)
 
 
+def test_trace_support_is_available_before_launch() -> None:
+    support = json.loads(cageforge.Cageforge.trace_support_json())
+    assert support["backend"] == cageforge.native_target().split("-")[0]
+    assert support["collectors"]["lifecycle"] == "available"
+    assert support["collectors"]["native_operations"] == "unavailable"
+    assert support["file_open_limitation"]
+
+
 def test_native_target_is_a_platform_architecture_pair() -> None:
     target = cageforge.native_target()
     assert target == cageforge.Cageforge.native_target()

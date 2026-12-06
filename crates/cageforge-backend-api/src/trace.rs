@@ -53,6 +53,19 @@ pub struct DiagnosticTrace {
     pub truncated: bool,
 }
 
+/// Coverage of the built-in collectors for this target, available before launch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct DiagnosticTraceSupport {
+    /// Selected target, when supported.
+    pub backend: Option<TraceBackend>,
+    /// Collector availability for this build.
+    pub collectors: TraceCollectors,
+    /// Reason that per-process file-open events are unavailable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_open_limitation: Option<&'static str>,
+}
+
 /// Limits for a trace. Event JSON bytes and count are bounded separately
 /// from the fixed-size trace envelope. Values above the hard maxima clamp
 /// down; zero retains no events and reports the dropped count.
@@ -187,6 +200,40 @@ pub enum TraceAttribution {
     Unknown,
 }
 
+impl DiagnosticTraceSupport {
+    /// Queries the built-in trace coverage without starting a workload.
+    pub fn current() -> Self {
+        Self::for_backend(TraceBackend::current())
+    }
+
+    fn for_backend(backend: Option<TraceBackend>) -> Self {
+        let file_open_limitation = backend.map(|backend| match backend {
+            TraceBackend::Linux => {
+                "The Linux launcher receives process status. Inotify file notifications omit the initiating process identity."
+            }
+            TraceBackend::Macos => {
+                "The macOS launcher receives process status. Endpoint Security file events require an entitled client."
+            }
+            TraceBackend::Windows => {
+                "The Windows launcher receives process status. File access failure auditing depends on host audit policy and the file audit settings."
+            }
+        });
+        Self {
+            backend,
+            collectors: TraceCollectors {
+                lifecycle: TraceCollectorAvailability::Available,
+                native_operations: TraceCollectorAvailability::Unavailable,
+            },
+            file_open_limitation,
+        }
+    }
+
+    /// Serializes the same coverage for foreign-language callers.
+    pub fn to_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(self)
+    }
+}
+
 impl DiagnosticTraceRecorder {
     /// Creates an independent recorder. No native audit collection is started.
     pub fn new(options: DiagnosticTraceOptions) -> Self {
@@ -196,10 +243,7 @@ impl DiagnosticTraceRecorder {
                 kind: "diagnostic_trace",
                 execution_id: NEXT_EXECUTION.fetch_add(1, Ordering::Relaxed),
                 backend: None,
-                collectors: TraceCollectors {
-                    lifecycle: TraceCollectorAvailability::Available,
-                    native_operations: TraceCollectorAvailability::Unavailable,
-                },
+                collectors: DiagnosticTraceSupport::for_backend(None).collectors,
                 workload_output: None,
                 file_open_limitation: None,
                 events: Vec::new(),
@@ -215,17 +259,9 @@ impl DiagnosticTraceRecorder {
     /// Records a backend selection, not a claim that a process was created.
     pub fn set_backend(&mut self, backend: TraceBackend) {
         self.trace.backend = Some(backend);
-        self.trace.file_open_limitation = Some(match backend {
-            TraceBackend::Linux => {
-                "The Linux launcher receives process status. Inotify file notifications omit the initiating process identity."
-            }
-            TraceBackend::Macos => {
-                "The macOS launcher receives process status. Endpoint Security file events require an entitled client."
-            }
-            TraceBackend::Windows => {
-                "The Windows launcher receives process status. File access failure auditing depends on host audit policy and the file audit settings."
-            }
-        });
+        let support = DiagnosticTraceSupport::for_backend(Some(backend));
+        self.trace.collectors = support.collectors;
+        self.trace.file_open_limitation = support.file_open_limitation;
     }
 
     /// Marks a successfully launched workload whose output goes directly to

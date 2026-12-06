@@ -81,6 +81,11 @@ class Cageforge:
         Reads a TOML file and creates a runtime using its parent directory.
         """
     @staticmethod
+    def trace_support_json() -> builtins.str:
+        r"""
+        Returns JSON describing collector availability and file-open evidence on this target.
+        """
+    @staticmethod
     def native_target() -> builtins.str:
         r"""
         Returns the native resource target selected by this interpreter.

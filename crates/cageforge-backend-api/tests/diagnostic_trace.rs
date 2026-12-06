@@ -171,3 +171,26 @@ fn windows_workload_exit_keeps_the_unsigned_status_in_both_formats() {
     assert_eq!(json["events"][0]["exit_code"], 0x8000_0201u32);
     assert!(trace.render_human().contains("2147484161"));
 }
+
+#[test]
+fn target_coverage_matches_the_trace_report() {
+    let support = cageforge_backend_api::DiagnosticTraceSupport::current();
+    let Some(backend) = support.backend else {
+        return;
+    };
+    let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+    recorder.set_backend(backend);
+    let trace = recorder.finish();
+    assert_eq!(support.collectors, trace.collectors);
+    assert_eq!(support.file_open_limitation, trace.file_open_limitation);
+    assert!(
+        trace
+            .render_human()
+            .contains(support.file_open_limitation.unwrap())
+    );
+    let support: serde_json::Value = serde_json::from_str(&support.to_json().unwrap()).unwrap();
+    let trace: serde_json::Value = serde_json::from_str(&trace.to_json().unwrap()).unwrap();
+    for field in ["backend", "collectors", "file_open_limitation"] {
+        assert_eq!(support[field], trace[field]);
+    }
+}
