@@ -32,7 +32,7 @@ def test_trace_support_is_available_before_launch() -> None:
     support = json.loads(cageforge.Cageforge.trace_support_json())
     assert support["backend"] == cageforge.native_target().split("-")[0]
     assert support["collectors"]["lifecycle"] == "available"
-    assert support["collectors"]["native_operations"] == "unavailable"
+    assert support["collectors"]["native_operations"] == ("conditional" if os.name == "nt" else "unavailable")
     assert support["file_open_limitation"]
 
 

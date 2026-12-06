@@ -55,7 +55,7 @@ pub use trace::{
     DiagnosticTrace, DiagnosticTraceEvent, DiagnosticTraceOptions, DiagnosticTraceRecorder,
     DiagnosticTraceSupport, TraceAttribution, TraceBackend, TraceCollectorAvailability,
     TraceCollectors, TraceExitStatusSource, TraceFailure, TraceOperation, TraceOutcome,
-    WindowsFileAuditPolicy,
+    WindowsFileAuditPolicy, WindowsFileAuditResult,
 };
 
 pub use model::{

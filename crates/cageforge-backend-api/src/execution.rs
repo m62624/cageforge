@@ -218,6 +218,10 @@ pub trait SandboxChild {
     /// Waits for completion while enforcing the prepared timeout policy.
     fn wait(&mut self) -> Result<ExitStatus, Self::Error>;
 
+    /// Collects available native evidence after a successful wait. Call once per
+    /// traced run, before recording its exit. Collection is independent of the exit status.
+    fn collect_completed_trace(&self, _recorder: &mut DiagnosticTraceRecorder) {}
+
     /// Terminates and confirms the complete sandbox boundary.
     fn kill(&mut self) -> Result<(), Self::Error>;
 }
@@ -338,6 +342,10 @@ where
             .map_err(|source| SandboxExecutionError::Wait {
                 source: Box::new(source),
             })
+    }
+
+    fn collect_completed_trace(&self, recorder: &mut DiagnosticTraceRecorder) {
+        self.child.collect_completed_trace(recorder);
     }
 
     fn kill(&mut self) -> Result<(), Self::Error> {

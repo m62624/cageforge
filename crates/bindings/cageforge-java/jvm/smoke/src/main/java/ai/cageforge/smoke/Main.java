@@ -217,8 +217,9 @@ public final class Main {
         System.out.println("toml-validation=ok");
         System.out.println("native-target=" + Cageforge.nativeTarget());
         String support = Cageforge.traceSupportJson();
+        String operations = support.contains("\"backend\":\"windows\"") ? "conditional" : "unavailable";
         if (!support.contains("\"lifecycle\":\"available\"")
-                || !support.contains("\"native_operations\":\"unavailable\"")
+                || !support.contains("\"native_operations\":\"" + operations + "\"")
                 || !support.contains("\"file_open_limitation\"")) {
             throw new AssertionError("missing trace coverage");
         }

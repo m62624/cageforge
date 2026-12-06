@@ -49,7 +49,15 @@ def exercise(workspace, service, profile, mode, output_format):
             "macos": "macos_seatbelt_process_status",
             "windows": "windows_runner_status",
         }[OS]
-        assert record["collectors"]["native_operations"] == "unavailable"
+        if OS == "windows":
+            audit = record["windows_file_audit"]
+            expected = "available" if "win32_error" not in audit or audit["denied_requests"] else "unavailable"
+            assert record["collectors"]["native_operations"] == expected
+            requests = [e for e in record["events"] if e["operation"] == "windows_file_handle_request"]
+            assert len(requests) == audit["denied_requests"]
+            assert all(e["outcome"] == "failed" and e["attribution"] == "observation" for e in requests)
+        else:
+            assert record["collectors"]["native_operations"] == "unavailable"
         assert record["workload_output"] == "child_on_inherited_streams"
         if OS == "windows":
             policy = record["windows_file_audit_policy"]
@@ -63,7 +71,8 @@ def exercise(workspace, service, profile, mode, output_format):
         exits = [e for e in record["events"] if e["operation"] == "workload_exit"]
         assert len(exits) == 1 and exits[0]["exit_code"] == status, exits
         assert exits[0]["attribution"] == "observation"
-        assert all(event["outcome"] != "failed" for event in record["events"])
+        assert all(e["outcome"] != "failed" for e in record["events"]
+                   if e["operation"] != "windows_file_handle_request")
     for private in ("secret-fixture-value", name, authored.decode().strip()):
         if private:
             assert private not in trace

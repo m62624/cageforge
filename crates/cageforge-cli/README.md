@@ -182,8 +182,8 @@ The opt-in `--diagnostic-trace` adds bounded lifecycle observations to a failure
 report, or a separate trace record on standard error on success. The public
 prepare, spawn and wait steps are observed separately. It preserves
 standard output and the original exit status, including the full 32-bit
-Windows status. Native operation collection is
-unavailable in the current implementation on Linux, macOS and Windows; the
+Windows status. On Windows a completed run can query existing Security 4656 failure records for its process.
+Linux and macOS report lifecycle evidence; the
 trace describes the selected backend's file-open visibility under
 `file_open_limitation`. On Windows, `windows_file_audit_policy` also shows the system File System
 subcategory's success and failure flags or the Win32 error from reading them.

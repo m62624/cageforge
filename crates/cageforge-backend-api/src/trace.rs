@@ -55,6 +55,9 @@ pub struct DiagnosticTrace {
     /// object audit entries also affect which accesses Windows records.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub windows_file_audit_policy: Option<WindowsFileAuditPolicy>,
+    /// Outcome of looking for existing Windows Security 4656 failure records.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub windows_file_audit: Option<WindowsFileAuditResult>,
     /// Recorded public operation events, in observation order.
     pub events: Vec<DiagnosticTraceEvent>,
     /// Number of observations not retained because of the configured budget.
@@ -99,6 +102,18 @@ pub enum WindowsFileAuditPolicy {
     },
 }
 
+/// Evidence from the completed workload's window in the Windows Security log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct WindowsFileAuditResult {
+    /// Number of matching denied file-object handle requests examined.
+    pub denied_requests: u8,
+    /// At least one more record existed beyond the collector's scan limit.
+    pub additional_records: bool,
+    /// Error querying the process identity, lifetime or log. Earlier observations survive.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub win32_error: Option<u32>,
+}
+
 /// Limits for a trace. Event JSON bytes and count are bounded separately
 /// from the fixed-size trace envelope. Values above the hard maxima clamp
 /// down; zero retains no events and reports the dropped count.
@@ -123,6 +138,8 @@ pub struct TraceCollectors {
 pub enum TraceCollectorAvailability {
     /// Available within the current execution.
     Available,
+    /// The selected backend can query the source after a verified process completes.
+    Conditional,
     /// No such collector is active for this trace.
     Unavailable,
 }
@@ -210,6 +227,8 @@ pub enum TraceOperation {
     SpawnWorkload,
     /// Wait for the workload outcome.
     Wait,
+    /// Windows Security event 4656 with failure auditing for a file object.
+    WindowsFileHandleRequest,
     /// Recorded child exit status.
     WorkloadExit,
     /// Persistent permission-store operation.
@@ -261,14 +280,18 @@ impl DiagnosticTraceSupport {
                 "The macOS launcher receives process status. Endpoint Security file events require an entitled client."
             }
             TraceBackend::Windows => {
-                "The Windows launcher receives process status. File access failure auditing depends on host audit policy and the file audit settings."
+                "Windows Security 4656 covers audited requests for file or directory handles. Records depend on audit settings and log access. The trace omits object names."
             }
         });
         Self {
             backend,
             collectors: TraceCollectors {
                 lifecycle: TraceCollectorAvailability::Available,
-                native_operations: TraceCollectorAvailability::Unavailable,
+                native_operations: if backend == Some(TraceBackend::Windows) {
+                    TraceCollectorAvailability::Conditional
+                } else {
+                    TraceCollectorAvailability::Unavailable
+                },
             },
             file_open_limitation,
             #[cfg(target_os = "windows")]
@@ -300,6 +323,7 @@ impl DiagnosticTraceRecorder {
                 exit_status_source: None,
                 file_open_limitation: None,
                 windows_file_audit_policy: None,
+                windows_file_audit: None,
                 events: Vec::new(),
                 dropped_events: 0,
                 truncated: false,
@@ -323,6 +347,26 @@ impl DiagnosticTraceRecorder {
     /// inherited stdout and stderr. Stream contents stay outside the trace.
     pub fn record_inherited_workload_output(&mut self) {
         self.trace.workload_output = Some("child_on_inherited_streams");
+    }
+
+    /// Adds only classified Windows Security records from the trusted backend.
+    pub fn record_windows_file_audit(&mut self, result: WindowsFileAuditResult) {
+        if self.trace.windows_file_audit.is_some() {
+            return;
+        }
+        self.trace.windows_file_audit = Some(result);
+        self.trace.collectors.native_operations =
+            if result.win32_error.is_none() || result.denied_requests > 0 {
+                TraceCollectorAvailability::Available
+            } else {
+                TraceCollectorAvailability::Unavailable
+            };
+        for _ in 0..result.denied_requests {
+            self.record(
+                TraceOperation::WindowsFileHandleRequest,
+                TraceOutcome::Failed,
+            );
+        }
     }
 
     /// Records a fixed-label observation.
@@ -525,6 +569,20 @@ impl DiagnosticTrace {
                 }
             }
         }
+        if let Some(audit) = self.windows_file_audit {
+            use std::fmt::Write as _;
+            let _ = write!(
+                output,
+                "\n  Windows Security 4656: {} denied file handle requests observed",
+                audit.denied_requests
+            );
+            if audit.additional_records {
+                output.push_str(" (additional records omitted; exact count unknown)");
+            }
+            if let Some(code) = audit.win32_error {
+                let _ = write!(output, ", lookup incomplete (Win32 error {code})");
+            }
+        }
         for event in &self.events {
             output.push_str(&format!(
                 "\n  {}. {}: {} ({})",
@@ -582,6 +640,7 @@ impl TraceCollectorAvailability {
     const fn label(self) -> &'static str {
         match self {
             Self::Available => "available",
+            Self::Conditional => "conditional",
             Self::Unavailable => "unavailable",
         }
     }
@@ -630,6 +689,9 @@ impl TraceOperation {
             Self::PrepareBackend => "prepare backend",
             Self::SpawnWorkload => "spawn workload",
             Self::Wait => "wait",
+            Self::WindowsFileHandleRequest => {
+                "request a file or directory handle (Windows Security 4656)"
+            }
             Self::WorkloadExit => "workload exit",
             Self::PermissionStore => "permission store",
             Self::Schema => "configuration schema",

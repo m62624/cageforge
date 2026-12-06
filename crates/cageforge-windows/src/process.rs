@@ -2,6 +2,8 @@
 
 //! Public Windows child lifecycle over the authenticated command runner.
 
+mod file_audit;
+
 use std::io::{Read, Write};
 use std::process::ExitStatus;
 use std::sync::Arc;
@@ -70,6 +72,15 @@ impl cageforge_backend_api::SandboxChild for WindowsChild {
     fn take_stderr(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
         WindowsChild::take_stderr(self)
             .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
+    }
+
+    fn collect_completed_trace(
+        &self,
+        recorder: &mut cageforge_backend_api::DiagnosticTraceRecorder,
+    ) {
+        if let Some(session) = self.session.as_ref().filter(|session| session.finished()) {
+            recorder.record_windows_file_audit(file_audit::lookup(session.verified_process()));
+        }
     }
 
     fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {

@@ -683,6 +683,7 @@ fn execute_native_inner(
     }
     let status = observe(&mut trace, TraceOperation::Wait, || child.wait())?;
     if let Some(recorder) = trace {
+        child.collect_completed_trace(recorder);
         recorder.record_workload_exit(status);
     }
     Ok(status.code().unwrap_or(1))
