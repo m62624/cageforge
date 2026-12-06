@@ -114,9 +114,10 @@ Extend the existing diagnostic metadata API compatibly. Keep the portable
 runtime report available without the optional config feature. Preserve the
 existing `ConfigDiagnostic::to_json()` shape for its current callers.
 
-The public report uses the following version-one envelope. A code registry in
-the implementation must document existing and new codes, category, producing
-stage, and supported optional fields. Existing code strings retain their
+The public report uses the following version-one envelope. The
+[diagnostic code registry](../crates/cageforge-backend-api/diagnostic-codes.md)
+documents codes, category, producing stage, and supported optional fields. The
+registry must account for existing and new codes as diagnostic coverage grows. Existing code strings retain their
 meaning. Bindings accept unknown detailed codes and future optional fields.
 
 | Field | Contract |
@@ -124,6 +125,7 @@ meaning. Bindings accept unknown detailed codes and future optional fields.
 | `schema_version`, `category`, `code`, `severity`, `message`, `stage` | Required. Version is integer 1. Cageforge-authored messages and hints are English. Use a stable category from configuration, composition, permission, policy_denied, unsupported, setup, launch, runtime, limit, timeout, stream, cleanup or internal. Stage identifies where the failure surfaced, e.g. config_load, compose, authorize, prepare, spawn, run, wait, cleanup. Preserve finer distinctions with detailed codes. |
 | `platform`, `operation`, `resource` | Native platform when relevant; concrete operation when known; typed resource kind and safe display value when known. Support paths, IPC endpoints, network destinations, environment names and limit names. An error may identify the operation without identifying its resource. |
 | `profile`, `config_path`, `field`, `location`, `command` | Carry Specification 0026 metadata using existing location conventions. Command identifies the executable by default. Programmatic profiles can lack a source file. |
+| `source_excerpt` | Optional bounded display of the original TOML line with a marker relative to the excerpt. Retain the full source location separately. Report the excerpt start column, marker column and length, and whether the text was redacted or truncated. Build the excerpt from the same source document, not a later file read. Default excerpts must not reveal arbitrary values, unknown keys, or credentials; preserve fixed public schema tokens and safe syntax, and mask other characters without shifting the marker. |
 | `decision_source`, `authority`, `rule`, `hint` | Distinguish Cageforge policy, explicit owner decision, OS, child and unknown. Attribute a rule only to an actual decision. If known, identify the contributing layer, profile, rule and source location of the effective constraint. Identify who controls it. Provide an actionable hint only when supported by that evidence and authority. |
 | `native` | Optional list of typed native facts with a namespace, numeric or symbolic code and optional API name. Keep errno, Win32, NTSTATUS, HRESULT and signals distinct. Use unsigned 32-bit numbers for Windows status bit patterns. Preserve both codes only when the mapping was observed. Keep any OS-provided text marked as native detail; classification and English summary must work under a non-English OS locale. |
 | `workload_state` | For execution failures distinguish not_created, created, user_code_started and unknown. A process handle demonstrates creation; a loader failure or absent report alone cannot establish entry into user code. |

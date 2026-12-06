@@ -337,7 +337,7 @@ fn preflight_identity(
 }
 
 fn config_from_toml(toml: &str) -> Result<cageforge::Config, BindingError> {
-    cageforge::Config::from_toml(toml).map_err(BindingError::configuration)
+    cageforge::Config::from_toml_reported(toml).map_err(BindingError::configuration)
 }
 
 fn permission_request_from_toml(
@@ -382,7 +382,7 @@ fn resolve_profile(
         Some(name) if !name.is_empty() => config.resolve_for_platform(name, platform),
         _ => config.resolve_default_for_platform(platform),
     }
-    .map_err(BindingError::configuration)
+    .map_err(|error| BindingError::configuration(config.report_error(error)))
 }
 
 fn runtime_inputs(

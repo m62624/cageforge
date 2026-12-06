@@ -1,0 +1,27 @@
+---
+source: crates/cageforge-cli/tests/cli.rs
+expression: "serde_json::to_string_pretty(&normalized).unwrap()"
+---
+{
+  "category": "configuration",
+  "code": "invalid_toml",
+  "config_path": "<config.toml>",
+  "location": {
+    "column": 20,
+    "length": 0,
+    "line": 1,
+    "offset": 19
+  },
+  "message": "The configuration TOML could not be parsed or contains an unknown field.",
+  "schema_version": 1,
+  "severity": "error",
+  "source_excerpt": {
+    "marker_column": 20,
+    "marker_length": 1,
+    "redacted": false,
+    "start_column": 1,
+    "text": "default_profile = [",
+    "truncated": false
+  },
+  "stage": "config_load"
+}

@@ -1890,3 +1890,26 @@ fn portable_report_preserves_classification_and_redacts_parser_text() {
     assert!(!report.render_human().contains("secret-token"));
     assert!(legacy.message().contains("secret-token"));
 }
+
+#[test]
+fn safe_source_excerpt_marks_location_without_exposing_values() {
+    let error = Config::from_toml_reported("default_profile = [").expect_err("malformed TOML");
+    let report = error.report();
+    let location = report.location.unwrap();
+    let excerpt = report.source_excerpt.as_ref().unwrap();
+    assert_eq!(excerpt.text, "default_profile = [");
+    assert_eq!(excerpt.marker_column, location.column);
+    assert_eq!(excerpt.marker_length, 1);
+    assert!(!excerpt.redacted);
+    assert!(report.render_human().contains("1 | default_profile = ["));
+    assert!(report.render_human().contains("^"));
+
+    let input = "default_profile = \"private-token";
+    let error = Config::from_toml_reported(input).expect_err("malformed string");
+    let report = error.report();
+    let excerpt = report.source_excerpt.as_ref().unwrap();
+    assert!(excerpt.redacted);
+    assert!(excerpt.text.starts_with("default_profile = "));
+    assert!(!report.to_json().unwrap().contains("private-token"));
+    assert!(!report.render_human().contains("private-token"));
+}

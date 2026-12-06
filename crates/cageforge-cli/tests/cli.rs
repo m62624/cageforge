@@ -113,6 +113,11 @@ fn help_output_is_snapshotted() {
             "On Windows, run `cageforge-cli setup install` once before the first `run`. It may request UAC and keeps the setup for later launches.\n\n",
             "",
         );
+    let help = help
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n");
     insta::assert_snapshot!(help);
 }
 
@@ -419,4 +424,50 @@ fn schema_is_valid_json() {
     assert!(output.status.success());
     let _: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("schema output should be JSON");
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn malformed_toml_json_matches_rust_report() {
+    let directory = tempfile::tempdir().expect("configuration fixture");
+    let file = directory.path().join("invalid.toml");
+    std::fs::write(&file, "default_profile = [").expect("malformed fixture");
+    let error = Config::from_file_reported(&file).expect_err("configuration must fail");
+    let expected: serde_json::Value =
+        serde_json::from_str(&error.report().to_json().unwrap()).unwrap();
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .args(["--diagnostic-format", "json", "run", "--config"])
+        .arg(&file)
+        .output()
+        .expect("run CLI");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let actual: serde_json::Value = serde_json::from_slice(&output.stderr).expect("single report");
+    assert_eq!(actual, expected);
+    let mut normalized = actual;
+    normalized["config_path"] = serde_json::Value::String("<config.toml>".to_owned());
+    insta::assert_snapshot!(
+        "malformed_toml_json_stderr",
+        serde_json::to_string_pretty(&normalized).unwrap()
+    );
+    insta::assert_snapshot!("malformed_toml_json_stdout", format!("{:?}", output.stdout));
+    insta::assert_snapshot!(
+        "malformed_toml_json_status",
+        output.status.code().unwrap().to_string()
+    );
+}
+
+#[test]
+fn usage_json_does_not_echo_raw_arguments() {
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .args(["--diagnostic-format=json", "not-a-command-secret"])
+        .output()
+        .expect("run CLI");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(!text.contains("not-a-command-secret"));
+    let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(report["code"], "cli_usage_error");
+    insta::assert_snapshot!("usage_json_stderr", text);
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -27,7 +28,18 @@ def test_profile_resolution_and_composition() -> None:
 
 
 def test_configuration_failures_are_structured() -> None:
-    with pytest.raises(CageforgeConfigurationError):
+    with pytest.raises(CageforgeConfigurationError) as caught:
         Cageforge.profile_names("not valid = [")
+    diagnostic_json = caught.value.diagnostic_json
+    assert diagnostic_json is not None
+    report = json.loads(diagnostic_json)
+    assert report["schema_version"] == 1
+    assert report["category"] == "configuration"
+    assert report["stage"] == "config_load"
+    assert report["code"] == caught.value.code == "invalid_toml"
+    assert report["location"]["line"] == caught.value.line
+    assert report["location"]["column"] == caught.value.column
+    assert report["source_excerpt"]["marker_column"] == caught.value.column
+    assert report["source_excerpt"]["redacted"]
     with pytest.raises(CageforgeConfigurationError):
         RuntimeContext(Path("relative"))

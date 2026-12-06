@@ -4,7 +4,10 @@
 
 use std::error::Error;
 
-use cageforge_backend_api::{BackendDiagnostic, BackendDiagnosticMetadata};
+use cageforge_backend_api::{
+    BackendDiagnostic, BackendDiagnosticMetadata, DiagnosticCategory, DiagnosticReport,
+    DiagnosticStage, SandboxExecutionError,
+};
 
 use crate::DynSandbox;
 
@@ -75,6 +78,95 @@ pub fn native_diagnostic_metadata(error: &(dyn Error + 'static)) -> NativeDiagno
         let _ = error;
         BackendDiagnosticMetadata::new("native_error", None)
     }
+}
+
+/// Produces a portable report for a native error without requiring a TOML
+/// profile or flattening the caller's original source chain. An unclassified
+/// native error retains only the stage known at the dynamic facade boundary.
+pub fn native_diagnostic_report(error: &(dyn Error + 'static)) -> DiagnosticReport {
+    let metadata = native_diagnostic_metadata(error);
+    let mut report = metadata.diagnostic_report();
+    if !metadata.is_classified() {
+        if let Some(error) = find_error_source::<SandboxExecutionError>(error) {
+            use DiagnosticCategory as Category;
+            use DiagnosticStage as Stage;
+            let (category, stage, summary) = match error {
+                SandboxExecutionError::Prepare { .. } => (
+                    Category::Setup,
+                    Stage::Prepare,
+                    "Sandbox preparation failed.",
+                ),
+                SandboxExecutionError::Spawn { .. } => {
+                    (Category::Launch, Stage::Spawn, "Sandbox launch failed.")
+                }
+                SandboxExecutionError::Wait { .. } | SandboxExecutionError::TryWait { .. } => (
+                    Category::Runtime,
+                    Stage::Wait,
+                    "Waiting for the sandbox failed.",
+                ),
+                SandboxExecutionError::Kill { .. } => (
+                    Category::Cleanup,
+                    Stage::Cleanup,
+                    "Sandbox termination failed.",
+                ),
+                _ => (
+                    Category::Internal,
+                    Stage::Unknown,
+                    "A sandbox operation failed.",
+                ),
+            };
+            report.category = category;
+            report.stage = stage;
+            report.message = format!("{summary} The exact authorization cause is not established.");
+        } else if let Some(error) = find_error_source::<NativeSandboxError>(error) {
+            match error {
+                NativeSandboxError::UnsupportedPlatform { target_os } => {
+                    report.platform = Some((*target_os).to_owned());
+                    report.category = DiagnosticCategory::Unsupported;
+                    report.code = "native_unsupported_platform".to_owned();
+                    report.message =
+                        "This target does not have a native Cageforge backend.".to_owned();
+                }
+                NativeSandboxError::Initialization { .. } => {
+                    report.category = DiagnosticCategory::Setup;
+                    report.message =
+                        "Native sandbox initialization failed. The exact cause is not established."
+                            .to_owned();
+                }
+            }
+            report.stage = DiagnosticStage::Prepare;
+        }
+    }
+    report
+        .platform
+        .get_or_insert_with(|| std::env::consts::OS.to_owned());
+    report
+}
+
+/// Adds configuration context to the native report. The command argument is
+/// the executable alone; raw argv must not be copied into this report.
+#[cfg(feature = "config")]
+pub fn native_diagnostic_report_with_source(
+    source: &cageforge_config::ProfileSourceContext,
+    executable: Option<&std::ffi::OsStr>,
+    error: &(dyn Error + 'static),
+) -> DiagnosticReport {
+    let mut report = native_diagnostic_report(error);
+    report.profile = Some(source.profile().to_owned());
+    report.config_path = source.config_path().map(|path| path.display().to_string());
+    report.command = executable.map(|value| value.to_string_lossy().into_owned());
+    report.location = report
+        .field
+        .as_deref()
+        .and_then(|field| source.field_location(field))
+        .or_else(|| source.profile_location())
+        .map(|location| cageforge_backend_api::DiagnosticLocation {
+            line: location.line,
+            column: location.column,
+            offset: location.offset,
+            length: location.length,
+        });
+    report
 }
 
 /// Builds the common source-aware diagnostic for a native launch failure.

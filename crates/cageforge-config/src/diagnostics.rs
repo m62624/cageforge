@@ -6,21 +6,14 @@
 //! integrations; typed [`crate::ConfigError`] remains the primary Rust error.
 
 use cageforge_backend_api::{
-    DiagnosticCategory, DiagnosticLocation, DiagnosticReport, DiagnosticStage,
+    DiagnosticCategory, DiagnosticLocation, DiagnosticReport, DiagnosticSourceExcerpt,
+    DiagnosticStage,
 };
 
 use crate::{ConfigError, ProfileSourceContext, SourceLocation};
 use serde::Serialize;
 use std::fmt;
 use std::path::Path;
-
-/// Severity of a configuration diagnostic.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DiagnosticSeverity {
-    /// The configuration cannot be safely used.
-    Error,
-}
 
 /// A stable, machine-readable description of a configuration problem.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -40,6 +33,21 @@ pub struct ConfigDiagnostic {
     platform: Option<cageforge_permissions::PlatformId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     command: Option<String>,
+}
+
+/// An original typed configuration error accompanied by its safe source report.
+/// The original error remains available through the error source chain.
+pub struct ReportedConfigError {
+    error: ConfigError,
+    report: Box<DiagnosticReport>,
+}
+
+/// Severity of a configuration diagnostic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiagnosticSeverity {
+    /// The configuration cannot be safely used.
+    Error,
 }
 
 impl ConfigDiagnostic {
@@ -150,6 +158,62 @@ impl fmt::Display for ConfigDiagnostic {
     }
 }
 
+impl ReportedConfigError {
+    pub(crate) fn with_source(error: ConfigError, source: &str) -> Self {
+        let report = error.diagnostic_report_with_source(source);
+        Self {
+            error,
+            report: Box::new(report),
+        }
+    }
+
+    /// Returns the original configuration error.
+    pub fn error(&self) -> &ConfigError {
+        &self.error
+    }
+
+    /// Returns the portable report including source context when available.
+    pub fn report(&self) -> &DiagnosticReport {
+        &self.report
+    }
+
+    /// Recovers the original typed error for legacy callers.
+    pub fn into_error(self) -> ConfigError {
+        self.error
+    }
+}
+
+impl From<ConfigError> for ReportedConfigError {
+    fn from(error: ConfigError) -> Self {
+        let report = error.diagnostic_report();
+        Self {
+            error,
+            report: Box::new(report),
+        }
+    }
+}
+
+impl fmt::Debug for ReportedConfigError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ReportedConfigError")
+            .field("report", &self.report)
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Display for ReportedConfigError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.report.render_human())
+    }
+}
+
+impl std::error::Error for ReportedConfigError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
+    }
+}
+
 impl ConfigError {
     /// Produces a portable version-one report without copying untrusted TOML,
     /// argument values or OS-provided messages into its English summary.
@@ -233,6 +297,17 @@ impl ConfigError {
         report
     }
 
+    /// Adds a bounded source excerpt to the portable report. Supply the
+    /// original TOML document from which this error was produced, not a
+    /// subsequently re-read or modified file.
+    pub fn diagnostic_report_with_source(&self, source: &str) -> DiagnosticReport {
+        let mut report = self.diagnostic_report();
+        report.source_excerpt = report
+            .location
+            .and_then(|location| source_excerpt(source, location));
+        report
+    }
+
     /// Converts this typed error into a stable diagnostic for UIs, CLIs, or
     /// structured application logs.
     pub fn diagnostic(&self) -> ConfigDiagnostic {
@@ -277,4 +352,90 @@ impl ConfigError {
             command: None,
         }
     }
+}
+
+const MAX_EXCERPT_COLUMNS: usize = 160;
+
+fn source_excerpt(source: &str, location: DiagnosticLocation) -> Option<DiagnosticSourceExcerpt> {
+    let source_line = source
+        .split('\n')
+        .nth(location.line.checked_sub(1)?)?
+        .trim_end_matches('\r');
+    let column = location.column.checked_sub(1)?;
+    let line_len = source_line.chars().count();
+    if column > line_len {
+        return None;
+    }
+
+    let mut redacted = false;
+    let mut safe = String::new();
+    let prefix_end = public_assignment_prefix(source_line);
+    let syntax_only = prefix_end
+        .is_some_and(|end| matches!(source_line[end..].trim(), "" | "[" | "]" | "{" | "}"));
+    let mut start = column.saturating_sub(MAX_EXCERPT_COLUMNS / 2);
+    start = start.min(line_len.saturating_sub(MAX_EXCERPT_COLUMNS));
+    let end = start.saturating_add(MAX_EXCERPT_COLUMNS).min(line_len);
+    for (index, (byte, character)) in source_line.char_indices().enumerate() {
+        let visible = character == ' '
+            || (character.is_ascii() && prefix_end.is_some_and(|prefix| byte < prefix))
+            || (syntax_only && matches!(character, '[' | ']' | '{' | '}'));
+        if !visible && character != '\t' {
+            redacted = true;
+        }
+        if index >= start && index < end {
+            safe.push(if character == '\t' {
+                ' '
+            } else if visible {
+                character
+            } else {
+                '*'
+            });
+        }
+    }
+    let span_length = source
+        .get(location.offset..location.offset.saturating_add(location.length))
+        .map_or(1, |span| {
+            span.chars()
+                .take_while(|character| *character != '\n')
+                .count()
+                .max(1)
+        });
+    Some(DiagnosticSourceExcerpt {
+        text: safe,
+        start_column: start + 1,
+        marker_column: column - start + 1,
+        marker_length: span_length.min(end.saturating_sub(column).max(1)),
+        redacted,
+        truncated: start != 0 || end < line_len,
+    })
+}
+
+// Return only a prefix made up of a fixed public schema key and ASCII
+// assignment syntax. A key from user data (e.g. an environment variable
+// name) cannot become public merely by looking like TOML.
+fn public_assignment_prefix(line: &str) -> Option<usize> {
+    const PUBLIC_KEYS: &[&str] = &[
+        "default_profile",
+        "description",
+        "inherits",
+        "workspace_roots",
+        "executable_roots",
+        "program",
+        "args",
+        "working_directory",
+        "mode",
+        "rules",
+        "domains",
+        "domain_mode",
+        "timeout",
+    ];
+    let (key, _) = line.split_once('=')?;
+    if !PUBLIC_KEYS.contains(&key.trim())
+        || !key.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '_' | ' ' | '\t')
+        })
+    {
+        return None;
+    }
+    Some(key.len() + 1)
 }

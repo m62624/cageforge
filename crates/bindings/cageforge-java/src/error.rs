@@ -96,6 +96,7 @@ impl BindingErrorKind {
 
 #[derive(Debug)]
 pub(crate) struct BindingDiagnostic {
+    json: Option<String>,
     pub(crate) code: String,
     pub(crate) config_path: Option<String>,
     pub(crate) profile: Option<String>,
@@ -107,10 +108,11 @@ pub(crate) struct BindingDiagnostic {
 }
 
 impl BindingDiagnostic {
-    pub(crate) fn from_config(error: &cageforge::ConfigError) -> Self {
-        let diagnostic = error.diagnostic();
+    pub(crate) fn from_config(error: &cageforge::ReportedConfigError) -> Self {
+        let diagnostic = error.error().diagnostic();
         let location = diagnostic.location();
         Self {
+            json: error.report().to_json().ok(),
             code: diagnostic.code().to_owned(),
             config_path: diagnostic
                 .config_path()
@@ -131,12 +133,18 @@ impl BindingDiagnostic {
         command: &cageforge::CommandRequest,
         error: &(dyn std::error::Error + 'static),
     ) -> (Self, String) {
+        let report = cageforge::native_diagnostic_report_with_source(
+            source,
+            Some(command.command().program()),
+            error,
+        );
         let command = display_command(command);
         let diagnostic =
             cageforge::config_diagnostic_for_runtime_failure(source, Some(&command), error);
         let location = diagnostic.location();
         (
             Self {
+                json: report.to_json().ok(),
                 code: diagnostic.code().to_owned(),
                 config_path: diagnostic
                     .config_path()
@@ -150,7 +158,7 @@ impl BindingDiagnostic {
                 line: location.and_then(|value| i32::try_from(value.line).ok()),
                 column: location.and_then(|value| i32::try_from(value.column).ok()),
             },
-            diagnostic.render_human(),
+            report.render_human(),
         )
     }
 }
@@ -185,11 +193,11 @@ impl BindingError {
         }
     }
 
-    pub(crate) fn configuration(error: cageforge::ConfigError) -> Self {
-        let diagnostic = error.diagnostic();
+    pub(crate) fn configuration(error: cageforge::ReportedConfigError) -> Self {
+        let report = error.report();
         Self {
             kind: BindingErrorKind::Configuration,
-            message: diagnostic.render_human(),
+            message: report.render_human(),
             diagnostic: Some(Box::new(BindingDiagnostic::from_config(&error))),
         }
     }
@@ -310,6 +318,15 @@ fn throw_diagnostic_exception(
             JValue::Object(command.as_ref().map_or(JObject::null().as_ref(), |value| value.as_ref())),
         ],
     )?;
+    if let Some(json) = &diagnostic.json {
+        let json = env.new_string(json)?;
+        env.set_field(
+            &object,
+            jni::jni_str!("diagnosticJson"),
+            jni::jni_sig!("Ljava/lang/String;"),
+            JValue::Object(json.as_ref()),
+        )?;
+    }
     let throwable = unsafe { JThrowable::from_raw(env, object.into_raw()) };
     env.throw(throwable)
 }
@@ -327,7 +344,12 @@ impl<T: Default> ErrorPolicy<T, BindingError> for ThrowCageforgeException {
         if !env.exception_check() {
             let class = error.kind.class(env)?;
             if let Some(diagnostic) = error.diagnostic.as_ref() {
-                if throw_diagnostic_exception(env, &class, &error.message, diagnostic).is_err() {
+                // jni::Env::throw returns JavaException even when it has
+                // successfully installed the requested exception. Never
+                // replace that pending exception with a category-only one.
+                if throw_diagnostic_exception(env, &class, &error.message, diagnostic).is_err()
+                    && !env.exception_check()
+                {
                     let message = jni::strings::JNIString::new(error.to_string());
                     let _ = env.throw_new(class, message);
                 }

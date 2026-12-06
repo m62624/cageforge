@@ -34,9 +34,29 @@ pub struct DiagnosticReport {
     /// Known location in the configuration source.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub location: Option<DiagnosticLocation>,
+    /// Bounded, safely redacted excerpt associated with the source location.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_excerpt: Option<DiagnosticSourceExcerpt>,
     /// Executable, when known; never the full raw argument vector.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+}
+
+/// A bounded source excerpt with a marker relative to the displayed text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiagnosticSourceExcerpt {
+    /// Safe display text; arbitrary source values may have been masked.
+    pub text: String,
+    /// One-based source column at the beginning of the excerpt.
+    pub start_column: usize,
+    /// One-based marker column within the displayed excerpt.
+    pub marker_column: usize,
+    /// Number of display columns covered by the marker (at least one).
+    pub marker_length: usize,
+    /// Whether non-public source characters were replaced.
+    pub redacted: bool,
+    /// Whether some of the source line was omitted to keep output bounded.
+    pub truncated: bool,
 }
 
 /// Source span in a configuration document.
@@ -133,6 +153,7 @@ impl DiagnosticReport {
             config_path: None,
             field: None,
             location: None,
+            source_excerpt: None,
             command: None,
         }
     }
@@ -170,6 +191,27 @@ impl DiagnosticReport {
                 "\n  source: line {}, column {}",
                 location.line, location.column
             ));
+        }
+        if let (Some(location), Some(excerpt)) = (self.location, &self.source_excerpt) {
+            let number = location.line.to_string();
+            let width = number.len();
+            let padding = " ".repeat(excerpt.marker_column.saturating_sub(1).min(160));
+            let marker = "^".repeat(excerpt.marker_length.clamp(1, 160));
+            text.push_str(&format!(
+                "\n  {:width$} |\n  {number} | {}\n  {:width$} | {padding}{marker}",
+                "",
+                escape_control(&excerpt.text),
+                ""
+            ));
+            let description = match (excerpt.redacted, excerpt.truncated) {
+                (true, true) => Some("Source excerpt redacted and truncated."),
+                (true, false) => Some("Source values redacted."),
+                (false, true) => Some("Source excerpt truncated."),
+                (false, false) => None,
+            };
+            if let Some(description) = description {
+                text.push_str(&format!("\n  {description}"));
+            }
         }
         for (label, value) in [
             ("platform", &self.platform),

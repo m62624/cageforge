@@ -123,7 +123,7 @@ class CageforgeError(builtins.Exception):
     r"""
     Base class for errors raised by Cageforge.
     """
-    ...
+    diagnostic_json: typing.Optional[builtins.str]
 
 class CageforgeEscalationError(CageforgePermissionError):
     r"""

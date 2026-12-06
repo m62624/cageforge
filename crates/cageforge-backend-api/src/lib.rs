@@ -45,7 +45,10 @@ use cageforge_policy_compose::{
 
 pub use diagnostic::{BackendDiagnostic, BackendDiagnosticMetadata};
 pub use execution::{DynSandbox, Sandbox, SandboxChild, SandboxExecutionError};
-pub use report::{DiagnosticCategory, DiagnosticLocation, DiagnosticReport, DiagnosticStage};
+pub use report::{
+    DiagnosticCategory, DiagnosticLocation, DiagnosticReport, DiagnosticSourceExcerpt,
+    DiagnosticStage,
+};
 
 pub use model::{
     BackendCapabilities, BackendCapability, BackendContractError, BackendIdentity, BackendRequest,

@@ -2,6 +2,8 @@
 
 //! Shared metadata for native backend diagnostics.
 
+use crate::{DiagnosticCategory, DiagnosticReport, DiagnosticStage};
+
 /// Stable presentation metadata for one native backend failure.
 ///
 /// The metadata is deliberately smaller than the backend's error enum. The
@@ -12,12 +14,76 @@
 pub struct BackendDiagnosticMetadata {
     code: &'static str,
     field: Option<&'static str>,
+    classification: Option<DiagnosticClassification>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DiagnosticClassification {
+    code: &'static str,
+    category: DiagnosticCategory,
+    stage: DiagnosticStage,
+    summary: &'static str,
+    platform: Option<&'static str>,
 }
 
 impl BackendDiagnosticMetadata {
     /// Creates metadata for a backend failure.
     pub const fn new(code: &'static str, field: Option<&'static str>) -> Self {
-        Self { code, field }
+        Self {
+            code,
+            field,
+            classification: None,
+        }
+    }
+
+    /// Adds a domain-owned classification without changing the legacy code
+    /// or logical configuration field.
+    pub const fn with_classification(
+        mut self,
+        code: &'static str,
+        category: DiagnosticCategory,
+        stage: DiagnosticStage,
+        summary: &'static str,
+        platform: Option<&'static str>,
+    ) -> Self {
+        self.classification = Some(DiagnosticClassification {
+            code,
+            category,
+            stage,
+            summary,
+            platform,
+        });
+        self
+    }
+
+    /// Returns an owned report. Unclassified metadata remains explicitly
+    /// unknown rather than inferring a policy decision from a generic code.
+    pub fn diagnostic_report(self) -> DiagnosticReport {
+        let mut report = match self.classification {
+            Some(classification) => {
+                let mut report = DiagnosticReport::new(
+                    classification.category,
+                    classification.code,
+                    classification.stage,
+                    classification.summary,
+                );
+                report.platform = classification.platform.map(str::to_owned);
+                report
+            }
+            None => DiagnosticReport::new(
+                DiagnosticCategory::Internal,
+                self.code,
+                DiagnosticStage::Unknown,
+                "A native operation failed. Its stage and authorization cause are unknown.",
+            ),
+        };
+        report.field = self.field.map(str::to_owned);
+        report
+    }
+
+    /// Whether this metadata has an explicit report classification.
+    pub const fn is_classified(self) -> bool {
+        self.classification.is_some()
     }
 
     /// Returns the stable diagnostic code.
@@ -40,4 +106,9 @@ impl BackendDiagnosticMetadata {
 pub trait BackendDiagnostic {
     /// Classifies this error without replacing or flattening the typed error.
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata;
+
+    /// Produces a portable report without replacing the original typed error.
+    fn diagnostic_report(&self) -> DiagnosticReport {
+        self.diagnostic_metadata().diagnostic_report()
+    }
 }

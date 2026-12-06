@@ -133,7 +133,7 @@ fn execute_permissions_revoke_all(args: PermissionsRevokeAllArgs) -> Result<u8, 
 
 #[cfg(feature = "config")]
 fn execute_run(args: RunArgs) -> Result<u8, CliError> {
-    let config = cageforge::Config::from_file(&args.config)?;
+    let config = cageforge::Config::from_file_reported(&args.config)?;
     let platform = cageforge::PlatformId::current().map_err(|error| {
         CliError::Config(cageforge::ConfigError::InvalidValue {
             profile: args.profile.clone().unwrap_or_else(|| "default".to_owned()),
@@ -143,14 +143,15 @@ fn execute_run(args: RunArgs) -> Result<u8, CliError> {
         })
     })?;
     let profile = match args.profile.as_deref() {
-        Some(name) => config.resolve_for_platform(name, platform)?,
-        None => config.resolve_default_for_platform(platform)?,
-    };
+        Some(name) => config.resolve_for_platform(name, platform),
+        None => config.resolve_default_for_platform(platform),
+    }
+    .map_err(|error| config.report_error(error))?;
     let command = command_from_args(&profile, args.command)?;
     let source = profile
         .source_context()
         .clone()
-        .with_command(display_command(&command));
+        .with_command(command.command().program().to_string_lossy().into_owned());
     let current_directory = std::env::current_dir()?;
     let workspace_roots = resolve_workspace_roots(&current_directory, profile.workspace_roots())?;
     let context = runtime_context(
@@ -476,21 +477,6 @@ fn command_from_args(
         }
     }
     Ok(request)
-}
-
-#[cfg(feature = "config")]
-fn display_command(command: &cageforge::CommandRequest) -> String {
-    std::iter::once(command.command().program())
-        .chain(
-            command
-                .command()
-                .args()
-                .iter()
-                .map(std::ffi::OsString::as_os_str),
-        )
-        .map(|part| part.to_string_lossy().into_owned())
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 #[cfg(feature = "config")]

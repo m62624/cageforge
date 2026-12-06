@@ -2,17 +2,102 @@
 
 //! Linux-specific classification of typed native errors.
 
-use cageforge_backend_api::{BackendDiagnostic, BackendDiagnosticMetadata};
+use cageforge_backend_api::{
+    BackendDiagnostic, BackendDiagnosticMetadata, DiagnosticCategory as Category,
+    DiagnosticStage as Stage,
+};
 
 use crate::error::LinuxBackendError;
 
 impl BackendDiagnostic for LinuxBackendError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
         match self {
+            Self::BubblewrapUnavailable { .. } => {
+                BackendDiagnosticMetadata::new("linux_native_error", None)
+                    .with_classification("linux_bubblewrap_unavailable", Category::Setup, Stage::Prepare, "The native Linux launcher could not be prepared. No authorization cause is established by this error.", Some("linux"))
+            },
+            Self::HardeningHelperUnavailable { .. } => {
+                BackendDiagnosticMetadata::new("linux_native_error", None)
+                    .with_classification("linux_hardening_helper_unavailable", Category::Setup, Stage::Prepare, "The native Linux launcher could not be prepared. No authorization cause is established by this error.", Some("linux"))
+            },
             Self::UnsupportedCapability { .. } => {
                 BackendDiagnosticMetadata::new("linux_unsupported_capability", Some("capability"))
-            }
-            _ => BackendDiagnosticMetadata::new("linux_native_error", None),
+                    .with_classification("linux_unsupported_capability", Category::Unsupported, Stage::Prepare, "The Linux backend cannot enforce a required capability.", Some("linux"))
+            },
+            Self::ProcessSpawnFailed { .. } => {
+                BackendDiagnosticMetadata::new("linux_native_error", None)
+                    .with_classification("linux_process_spawn_failed", Category::Launch, Stage::Spawn, "The Linux backend could not start a process. The exact authorization cause is not established.", Some("linux"))
+            },
+            Self::ProcessTimedOut { .. } => {
+                BackendDiagnosticMetadata::new("linux_native_error", None)
+                    .with_classification("linux_process_timed_out", Category::Timeout, Stage::Wait, "The workload exceeded its deadline.", Some("linux"))
+            },
+            Self::BoundaryTerminationUnconfirmed { .. } => {
+                BackendDiagnosticMetadata::new("linux_native_error", None)
+                    .with_classification("linux_boundary_termination_unconfirmed", Category::Cleanup, Stage::Cleanup, "The Linux boundary could not confirm termination or complete cleanup.", Some("linux"))
+            },
+            // Explicit generic fallback pending detailed source classification.
+            Self::Contract { .. } |
+            Self::BubblewrapOpenFailed { .. } |
+            Self::BubblewrapMetadataFailed { .. } |
+            Self::BubblewrapIdentityFailed { .. } |
+            Self::BubblewrapCanonicalizeFailed { .. } |
+            Self::BubblewrapDigestUnavailable { .. } |
+            Self::BubblewrapDigestReadFailed { .. } |
+            Self::BubblewrapDigestMismatch { .. } |
+            Self::BubblewrapChanged { .. } |
+            Self::ExecutableSnapshotFailed { .. } |
+            Self::ResourceDirectoryUnavailable { .. } |
+            Self::ResourceDirectoryCanonicalizeFailed { .. } |
+            Self::BundledBubblewrapMaterialization { .. } |
+            Self::BubblewrapHashFailed { .. } |
+            Self::HardeningHelperPathCollision { .. } |
+            Self::BubblewrapIncompatible { .. } |
+            Self::BubblewrapProbeFailed { .. } |
+            Self::BubblewrapProbeTimedOut { .. } |
+            Self::BubblewrapProbeOutputLimitExceeded { .. } |
+            Self::BubblewrapProbePipeMissing { .. } |
+            Self::NamespaceUnavailable { .. } |
+            Self::CapabilityDropUnavailable { .. } |
+            Self::NestedUserNamespaceIsolationUnavailable { .. } |
+            Self::ProcMountUnavailable { .. } |
+            Self::UnsupportedSeccompArchitecture { .. } |
+            Self::FilesystemLoweringFailed { .. } |
+            Self::NetworkLoweringFailed { .. } |
+            Self::UnsupportedNetworkCombination { .. } |
+            Self::NetworkGatewayInitialization { .. } |
+            Self::LocalIpcFrame { .. } |
+            Self::NetworkBridgeTokenGeneration { .. } |
+            Self::NetworkGatewaySetup { .. } |
+            Self::NetworkGatewayRuntimeFailed { .. } |
+            Self::UnsafeGlobScan { .. } |
+            Self::GlobScanFailed { .. } |
+            Self::GlobMatchLimitExceeded { .. } |
+            Self::GlobScanEntryLimitExceeded { .. } |
+            Self::PolicyLoweringMismatch { .. } |
+            Self::SetupLockFailed { .. } |
+            Self::SetupLockTimeout { .. } |
+            Self::UnsafeSetupLock { .. } |
+            Self::SyntheticMountTargetFailed { .. } |
+            Self::SyntheticMountTargetChanged { .. } |
+            Self::ProtectedPathAppearedBeforeLaunch { .. } |
+            Self::ProtectedPathCreated { .. } |
+            Self::ProtectedPathChanged { .. } |
+            Self::ProtectedPathMonitorSetupFailed { .. } |
+            Self::ProtectedPathMonitorFailed { .. } |
+            Self::ProtectedPathMonitorPanicked { .. } |
+            Self::SetupHandshakeFailed { .. } |
+            Self::CommandStatusFailed { .. } |
+            Self::HardeningHelperRuntimeFailed { .. } |
+            Self::ProcessDescriptorMappingCollision { .. } |
+            Self::ProcessDescriptorRangeExhausted { .. } |
+            Self::EnvironmentPreparationFailed { .. } |
+            Self::TimeoutWatchdogSetupFailed { .. } |
+            Self::TimeoutPidOutOfRange { .. } |
+            Self::TimeoutWatchdogFailed { .. } |
+            Self::TimeoutWatchdogPanicked { .. } |
+            Self::ProcessWaitFailed { .. } |
+            Self::BoundaryOwnedByRecovery { .. } => BackendDiagnosticMetadata::new("linux_native_error", None),
         }
     }
 }

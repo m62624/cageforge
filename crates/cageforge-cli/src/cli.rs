@@ -19,9 +19,21 @@ use clap::{Parser, Subcommand};
     arg_required_else_help = true
 )]
 pub struct Cli {
+    /// Format of Cageforge diagnostics written to standard error (human or json).
+    #[arg(long, global = true, value_enum, hide_possible_values = true, default_value_t = DiagnosticFormat::Human)]
+    pub diagnostic_format: DiagnosticFormat,
     #[command(subcommand)]
     /// The operation to perform.
     pub command: Command,
+}
+
+/// Output format for Cageforge-owned diagnostic records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum DiagnosticFormat {
+    /// Concise human-readable output.
+    Human,
+    /// One structured JSON record.
+    Json,
 }
 
 /// Supported CLI operations.

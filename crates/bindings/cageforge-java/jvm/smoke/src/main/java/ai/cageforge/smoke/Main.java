@@ -94,6 +94,13 @@ public final class Main {
             Cageforge.profileNames("default_profile = [");
             throw new CageforgeException("invalid TOML was accepted");
         } catch (CageforgeConfigurationException expected) {
+            String report = expected.getDiagnosticJson();
+            if (report == null || !report.contains("\"schema_version\":1")
+                    || !report.contains("\"category\":\"configuration\"")
+                    || !report.contains("\"code\":\"invalid_toml\"")
+                    || !"invalid_toml".equals(expected.getCode())) {
+                throw new CageforgeException("configuration diagnostic missing or invalid");
+            }
             System.out.println("typed-errors=ok");
         }
         Cageforge.checkToml(toml, "smoke", context);

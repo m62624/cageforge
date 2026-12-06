@@ -355,12 +355,15 @@ fn configuration_error(error: impl ToString) -> PyErr {
     CageforgeConfigurationError::new_err(error.to_string())
 }
 
-fn configuration_diagnostic_error(error: cageforge::ConfigError) -> PyErr {
-    let diagnostic = error.diagnostic();
-    let exception = CageforgeConfigurationError::new_err(diagnostic.render_human());
+fn configuration_diagnostic_error(error: impl Into<cageforge::ReportedConfigError>) -> PyErr {
+    let error = error.into();
+    let diagnostic = error.error().diagnostic();
+    let report = error.report();
+    let exception = CageforgeConfigurationError::new_err(report.render_human());
     Python::attach(|py| {
         let value = exception.value(py);
         let set_result = (|| -> PyResult<()> {
+            value.setattr("diagnostic_json", report.to_json().ok())?;
             value.setattr("code", diagnostic.code())?;
             value.setattr(
                 "config_path",
@@ -402,13 +405,19 @@ fn launch_diagnostic_error(
     command: &cageforge::CommandRequest,
     error: &(dyn std::error::Error + 'static),
 ) -> PyErr {
+    let report = cageforge::native_diagnostic_report_with_source(
+        source,
+        Some(command.command().program()),
+        error,
+    );
     let command = display_command(command);
     let diagnostic =
         cageforge::config_diagnostic_for_runtime_failure(source, Some(&command), error);
-    let exception = CageforgeLaunchError::new_err(diagnostic.render_human());
+    let exception = CageforgeLaunchError::new_err(report.render_human());
     Python::attach(|py| {
         let value = exception.value(py);
         let set_result = (|| -> PyResult<()> {
+            value.setattr("diagnostic_json", report.to_json().ok())?;
             value.setattr("code", diagnostic.code())?;
             value.setattr(
                 "config_path",
@@ -858,8 +867,8 @@ fn module_native_directory(py: Python<'_>) -> PyResult<PathBuf> {
     native_directory(&module)
 }
 
-fn config_from_toml(toml: &str) -> Result<cageforge::Config, cageforge::ConfigError> {
-    cageforge::Config::from_toml(toml)
+fn config_from_toml(toml: &str) -> Result<cageforge::Config, cageforge::ReportedConfigError> {
+    cageforge::Config::from_toml_reported(toml)
 }
 
 fn normalize_toml_source(toml: String) -> String {
@@ -933,7 +942,7 @@ fn preflight_identity(
 fn resolve_profile(
     config: &cageforge::Config,
     profile_name: Option<&str>,
-) -> Result<cageforge::ResolvedProfile, cageforge::ConfigError> {
+) -> Result<cageforge::ResolvedProfile, cageforge::ReportedConfigError> {
     let platform =
         cageforge::PlatformId::current().map_err(|error| cageforge::ConfigError::InvalidValue {
             profile: profile_name.unwrap_or("default").to_owned(),
@@ -945,6 +954,7 @@ fn resolve_profile(
         Some(name) if !name.is_empty() => config.resolve_for_platform(name, platform),
         _ => config.resolve_default_for_platform(platform),
     }
+    .map_err(|error| config.report_error(error))
 }
 
 fn command_request(
@@ -2331,7 +2341,9 @@ fn _cageforge(module: &Bound<'_, PyModule>) -> PyResult<()> {
         CageforgeOwnerDirectoryError::type_object(module.py()),
     )?;
     module.add_function(wrap_pyfunction!(native_target, module)?)?;
-    module.add("CageforgeError", CageforgeError::type_object(module.py()))?;
+    let exception_type = CageforgeError::type_object(module.py());
+    exception_type.setattr("diagnostic_json", module.py().None())?;
+    module.add("CageforgeError", exception_type)?;
     module.add(
         "CageforgeConfigurationError",
         CageforgeConfigurationError::type_object(module.py()),

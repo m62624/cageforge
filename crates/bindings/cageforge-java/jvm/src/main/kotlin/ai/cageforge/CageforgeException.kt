@@ -8,7 +8,11 @@ open class CageforgeException
     constructor(
         message: String,
         cause: Throwable? = null,
-    ) : RuntimeException(message, cause)
+    ) : RuntimeException(message, cause) {
+    /** Complete versioned JSON report when the native operation supplies one. */
+    var diagnosticJson: String? = null
+        private set
+}
 
 /** Raised when an explicitly OS-specific Cageforge operation targets another host OS. */
 class UnsupportedPlatformException(message: String) : CageforgeException(message)

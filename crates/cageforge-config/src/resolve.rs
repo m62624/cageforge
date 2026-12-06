@@ -7,6 +7,7 @@
 //! layers. Runtime path discovery remains outside this module.
 
 use crate::build;
+use crate::diagnostics::ReportedConfigError;
 use crate::error::{ConfigError, ConfigErrorContext, SourceLocation, invalid_value};
 
 use crate::merge::{
@@ -92,11 +93,21 @@ struct ResolveFrame {
 impl Config {
     /// Parses a strict Cageforge TOML document.
     pub fn from_toml(source: &str) -> Result<Self, ConfigError> {
+        Self::from_toml_reported(source).map_err(ReportedConfigError::into_error)
+    }
+
+    /// Parses TOML and retains a safe excerpt if a source error occurs.
+    pub fn from_toml_reported(source: &str) -> Result<Self, ReportedConfigError> {
         Self::from_source(source.to_owned(), None)
     }
 
     /// Reads and parses a Cageforge TOML document from a file.
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
+        Self::from_file_reported(path).map_err(ReportedConfigError::into_error)
+    }
+
+    /// Reads and parses a file once, retaining a safe excerpt on source errors.
+    pub fn from_file_reported(path: impl AsRef<Path>) -> Result<Self, ReportedConfigError> {
         let path = path.as_ref().to_path_buf();
         let source = std::fs::read_to_string(&path).map_err(|error| ConfigError::ReadFile {
             path: path.clone(),
@@ -110,22 +121,35 @@ impl Config {
         Self::from_source(source, Some(path))
     }
 
-    fn from_source(source: String, path: Option<PathBuf>) -> Result<Self, ConfigError> {
-        let raw = toml::from_str(&source).map_err(|error| ConfigError::InvalidToml {
-            message: error.to_string(),
-            location: error.span().map(|span| source_location(&source, span)),
-            context: Some(Box::new(ConfigErrorContext {
-                config_path: path.clone(),
-                platform: None,
-                location: error.span().map(|span| source_location(&source, span)),
-            })),
+    fn from_source(source: String, path: Option<PathBuf>) -> Result<Self, ReportedConfigError> {
+        let raw = toml::from_str(&source).map_err(|error| {
+            let location = error.span().map(|span| source_location(&source, span));
+            ReportedConfigError::with_source(
+                ConfigError::InvalidToml {
+                    message: error.to_string(),
+                    location,
+                    context: Some(Box::new(ConfigErrorContext {
+                        config_path: path.clone(),
+                        platform: None,
+                        location,
+                    })),
+                },
+                &source,
+            )
         })?;
         let config = Self {
             raw,
             source: SourceDocument { text: source, path },
         };
-        validate_raw_config(&config.raw).map_err(|error| config.decorate(error, None))?;
+        validate_raw_config(&config.raw)
+            .map_err(|error| config.report_error(config.decorate(error, None)))?;
         Ok(config)
+    }
+
+    /// Supplements an error from this document's resolution with a safe
+    /// excerpt of the original source, without reading the file again.
+    pub fn report_error(&self, error: ConfigError) -> ReportedConfigError {
+        ReportedConfigError::with_source(error, &self.source.text)
     }
 
     fn decorate(&self, error: ConfigError, platform: Option<PlatformId>) -> ConfigError {

@@ -195,3 +195,24 @@ fn native_selection_preserves_the_typed_initialization_error() {
             .is::<cageforge::LinuxBackendError>()
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_report_preserves_typed_classification_without_config() {
+    use cageforge::{BackendDiagnostic, DiagnosticCategory, DiagnosticStage, LinuxBackendError};
+    let error = LinuxBackendError::ProcessTimedOut;
+    let direct = error.diagnostic_report();
+    let wrapped = cageforge::SandboxExecutionError::Wait {
+        source: Box::new(error),
+    };
+    assert_eq!(direct, cageforge::native_diagnostic_report(&wrapped));
+    assert_eq!(direct.category, DiagnosticCategory::Timeout);
+    assert_eq!(direct.stage, DiagnosticStage::Wait);
+    assert_eq!(direct.code, "linux_process_timed_out");
+    assert_eq!(
+        cageforge::native_diagnostic_metadata(&wrapped).code(),
+        "linux_native_error"
+    );
+    use std::error::Error;
+    assert!(wrapped.source().unwrap().is::<LinuxBackendError>());
+}

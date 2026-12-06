@@ -19,11 +19,13 @@ use std::process::ExitCode;
 
 use clap::Parser;
 
+use cageforge::{DiagnosticCategory, DiagnosticReport, DiagnosticStage};
+
 #[cfg(target_os = "windows")]
 pub use cli::SetupCommand;
 pub use cli::{
-    Cli, Command, PermissionsCommand, PermissionsListArgs, PermissionsRevokeAllArgs,
-    PermissionsRevokeArgs, RunArgs,
+    Cli, Command, DiagnosticFormat, PermissionsCommand, PermissionsListArgs,
+    PermissionsRevokeAllArgs, PermissionsRevokeArgs, RunArgs,
 };
 pub use error::CliError;
 pub use execution::execute;
@@ -49,13 +51,63 @@ pub fn run() -> ExitCode {
             return cageforge::run_hardening_helper(std::env::args_os().skip(1));
         }
     }
-    let cli = Cli::parse();
-    let mut stderr = io::stderr().lock();
+    let arguments: Vec<_> = std::env::args_os().collect();
+    let cli = match Cli::try_parse_from(&arguments) {
+        Ok(cli) => cli,
+        Err(error) => {
+            if error.use_stderr() && requested_json(&arguments) {
+                write_json(&DiagnosticReport::new(
+                    DiagnosticCategory::Configuration,
+                    "cli_usage_error",
+                    DiagnosticStage::ConfigLoad,
+                    "Invalid command-line arguments. Consult the command help for accepted arguments.",
+                ));
+                return ExitCode::from(2);
+            }
+            let _ = error.print();
+            return ExitCode::from(error.exit_code() as u8);
+        }
+    };
+    let format = cli.diagnostic_format;
     match execute(cli) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
-            let _ = writeln!(stderr, "cageforge-cli: {}", error.render());
+            match format {
+                DiagnosticFormat::Human => {
+                    let _ = writeln!(io::stderr().lock(), "cageforge-cli: {}", error.render());
+                }
+                DiagnosticFormat::Json => write_json(&error.diagnostic_report()),
+            }
             ExitCode::from(error.exit_code())
         }
+    }
+}
+
+// Only the CLI side of the explicit argv separator may select the format.
+fn requested_json(arguments: &[std::ffi::OsString]) -> bool {
+    let mut json = false;
+    let mut arguments = arguments.iter().skip(1);
+    while let Some(argument) = arguments.next() {
+        if argument == "--" {
+            break;
+        }
+        if argument == "--diagnostic-format=json" {
+            json = true;
+        } else if argument == "--diagnostic-format=human" {
+            json = false;
+        } else if argument == "--diagnostic-format" {
+            match arguments.next().and_then(|value| value.to_str()) {
+                Some("human") => json = false,
+                Some("json") => json = true,
+                _ => break,
+            }
+        }
+    }
+    json
+}
+
+fn write_json(report: &DiagnosticReport) {
+    if let Ok(json) = report.to_json() {
+        let _ = writeln!(io::stderr().lock(), "{json}");
     }
 }
