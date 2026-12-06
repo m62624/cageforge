@@ -1,14 +1,18 @@
-# Specification 0026: Structured Configuration Diagnostics
+# Specification 0026: Structured Diagnostics
 
 Status: active implementation contract
 
 ## Purpose
 
-Cageforge configuration failures must be useful to both a human invoking the
-CLI and a host language binding. A display string is not the API contract.
-Rust exposes the typed error; the CLI renders one concise diagnostic; Python
-and Java preserve the same category and source metadata in their exception
-types.
+Cageforge exposes structured diagnostics for failures in configuration,
+composition, setup, authorization, process execution, and other public
+operations. The diagnostic contract applies whether the caller uses a TOML
+profile or the programmatic API.
+
+Rust retains the typed error and its causes. The CLI renders a human-readable
+or JSON report. Python and Java/Kotlin expose the same structured report
+through their public exception types. Portable categories have the same meaning on every host. Detailed codes
+retain platform-specific distinctions independently of the native message locale.
 
 ## Configuration boundary
 
@@ -61,72 +65,41 @@ the complete OS-specific error and optionally call the trait method; the
 facade adds only source-chain dispatch for callers whose errors are already
 wrapped behind `dyn Error`.
 
-## Foreign bindings
+## Portable report and typed causes
 
-Python raises `CageforgeConfigurationError` for config failures and
-`CageforgeLaunchError` for source-aware native launch failures. Java raises
-`CageforgeConfigurationException` and `CageforgeLaunchException` respectively.
-Both pairs expose the stable attributes `code`, `config_path`, `profile`,
-`platform`, `field`, `line`, `column`, and `command` where available.
-Bindings must preserve the error category and nested native cause, use the same
-platform-specific native diagnostic codes and logical fields as the CLI, never
-let a Rust panic cross FFI, and never use raw stderr or a sentinel success value
-as the public error protocol.
+The facade exposes an owned, inspectable diagnostic report. The portable
+category identifies the class of failure, the stable detailed code identifies
+the condition, and the original cause remains available separately. For
+example, a native program-read preflight failure on macOS has category
+`policy_denied` and code `macos_program_requires_read`. A native spawn failure
+with only an OS status has category `launch`; the status alone does not
+identify a policy rule.
 
-The [Windows command policy](0023-local-ipc-capability.md#windows-command-policy) specifies the diagnostic code and owner guidance for an unsupported strict launch.
+Each domain or backend owns its error classification. Adapters share that
+mapping rather than interpreting error messages. Portable decisions use
+extensible Rust enums and stable wire strings; platform-specific facts use
+typed optional fields. OS-specific dependencies remain behind the existing
+platform boundaries.
 
-## Verification
-
-Rust tests cover typed variants, shared native-code classification, source
-context, platform overlays, and native preflight failures. CLI snapshots cover
-generic Linux/Windows failures and every macOS runtime/read variant, including
-the platform, command, profile, field, and source location. Python and Java
-tests verify the stable exception category and metadata; their launch adapters
-reuse the same native-code classifier. Native jobs remain responsible for
-executing the backend-specific checks on their actual operating system.
-
-## Execution and enforcement diagnostics
-
-This contract extends the configuration diagnostic to every public operation
-which can report a Cageforge failure, including operations without a TOML
-profile. The same failure must carry the same stable classification through
-the native crate, facade, CLI, Python extension and Java/Kotlin binding.
-An application consuming these APIs must be able to choose a recovery action
-without matching an English sentence or branching on the host OS.
-
-### Portable report and typed causes
-
-Expose an owned, inspectable diagnostic value at the facade. Separate the
-portable category, the stable detailed code and the original cause. For
-example, a native program-read preflight failure on macOS has the portable
-category `policy_denied` and retains `macos_program_requires_read`. A call
-which returns only Win32 error 5 during spawn has category `launch`; error 5
-alone does not identify a rule. Maintain one mapping per domain or backend
-and share it across adapters. Use extensible Rust enums for closed decisions
-with planned extension (e.g. category and stage), stable wire strings and
-typed optional context for OS-specific facts. Keep OS-specific dependencies
-behind the existing platform boundaries.
-
-Preserve existing Rust result types, concrete native enums and
-`Error::source()` chains. Boxing a source at an existing dynamic boundary is
-valid. A bare `Box<dyn Error>` or string alone cannot carry the portable
-contract. Configuration remains owned by `cageforge-config`, composition by
-the policy composer, and errno/status classification by the native adapter.
-Extend the existing diagnostic metadata API compatibly. Keep the portable
-runtime report available without the optional config feature. Preserve the
-existing `ConfigDiagnostic::to_json()` shape for its current callers.
+Rust result types, concrete native enums and `Error::source()` chains remain
+available. An existing dynamic boundary may box a typed source, but a
+string or bare dynamic error is not the portable diagnostic contract.
+Configuration classification belongs to `cageforge-config`, composition
+classification to the policy composer, and native status classification to
+the backend. The portable runtime report is available without the optional
+config feature. The existing `ConfigDiagnostic::to_json()` shape is unchanged.
 
 The public report uses the following version-one envelope. The
 [diagnostic code registry](../crates/cageforge-backend-api/diagnostic-codes.md)
 documents codes, category, producing stage, and supported optional fields. The
-registry must account for existing and new codes as diagnostic coverage grows. Existing code strings retain their
-meaning. Bindings accept unknown detailed codes and future optional fields.
+registry defines the meaning of existing and new codes. Existing code strings
+retain their meaning. Bindings accept unknown detailed codes and future optional fields.
 
 | Field | Contract |
 |---|---|
 | `schema_version`, `category`, `code`, `severity`, `message`, `stage` | Required. Version is integer 1. Cageforge-authored messages and hints are English. Use a stable category from configuration, composition, permission, policy_denied, unsupported, setup, launch, runtime, limit, timeout, stream, cleanup or internal. Stage identifies where the failure surfaced, e.g. config_load, compose, authorize, prepare, spawn, run, wait, cleanup. Preserve finer distinctions with detailed codes. |
 | `platform`, `operation`, `resource` | Native platform when relevant; concrete operation when known; typed resource kind and safe display value when known. Support paths, IPC endpoints, network destinations, environment names and limit names. An error may identify the operation without identifying its resource. |
-| `profile`, `config_path`, `field`, `location`, `command` | Carry Specification 0026 metadata using existing location conventions. Command identifies the executable by default. Programmatic profiles can lack a source file. |
+| `profile`, `config_path`, `field`, `location`, `command` | Configuration and command context using the location conventions above. Command identifies the executable by default. Programmatic profiles can lack a source file. |
 | `source_excerpt` | Optional bounded display of the original TOML line with a marker relative to the excerpt. Retain the full source location separately. Report the excerpt start column, marker column and length, and whether the text was redacted or truncated. Build the excerpt from the same source document, not a later file read. Default excerpts must not reveal arbitrary values, unknown keys, or credentials; preserve fixed public schema tokens and safe syntax, and mask other characters without shifting the marker. |
 | `decision_source`, `authority`, `rule`, `hint` | Distinguish Cageforge policy, explicit owner decision, OS, child and unknown. Attribute a rule only to an actual decision. If known, identify the contributing layer, profile, rule and source location of the effective constraint. Identify who controls it. Provide an actionable hint only when supported by that evidence and authority. |
 | `native` | Optional list of typed native facts with a namespace, numeric or symbolic code and optional API name. Keep errno, Win32, NTSTATUS, HRESULT and signals distinct. Keep NetAPI status and process exit codes distinct as well. If a typed result supplies a numeric status without its namespace, preserve it as `unclassified` rather than guessing a namespace. Use unsigned 32-bit numbers for Windows status bit patterns. Preserve both codes only when the mapping was observed. Keep any OS-provided text marked as native detail; classification and English summary must work under a non-English OS locale. |
@@ -135,126 +108,151 @@ meaning. Bindings accept unknown detailed codes and future optional fields.
 | `related`, `trace` | Optional ordered secondary diagnostics and bounded observations. Each related entry is a complete report, not another cause of the primary failure; retain repeated codes separately. A cleanup or trace failure must preserve the primary error. Omit unavailable optional fields. Never populate a fabricated path, location, process, owner or rule. |
 | `causes_dropped`, `related_dropped` | Optional positive counts of omitted entries when the corresponding list is bounded. |
 
-### Evidence and advice
+## Evidence and advice
 
-1. For a policy decision, report the effective rule and deciding layer where
-   available. Distinguish a package request, inherited ceiling, explicit deny,
-   owner rejection, expired request, missing grant, and unsupported backend.
-   If an outer owner must approve access, a child-profile edit cannot be the fix.
-2. For an OS denial associated with one observed call, preserve the operation,
-   resource and status actually observed. Mark the event as causal only when
-   the decision or propagation to the failed operation is established.
-   Multiple failures in the same process or time interval are observations;
-   their timestamps alone do not identify the terminating event.
-3. When only a final status exists, explain the failed stage and the specific
-   missing information. A permission hint requires both a known authorization
-   cause and a change within the identified owner's authority. Allowing a whole
-   volume, disabling enforcement, changing a system ACL or escalating to
-   administrator does not follow from a generic access denial.
-4. A child exit code, signal and stderr retain their existing process-result
-   semantics. A diagnostic collector may observe an optional denied operation
-   followed by successful completion. Preserve success and emit no grant hint.
-   Capture child-authored text as untrusted output with its original language.
-5. Keep launch, workload and teardown outcomes distinct. If teardown is the
-   sole Cageforge failure, report it as primary while retaining the known child
-   outcome. Attach concurrent or subsequent cleanup failures to an existing
-   primary failure. A collector failure alone cannot convert child success into
-   a policy denial.
+- A confirmed policy decision identifies the effective rule and deciding
+  layer where available. Package requests, inherited ceilings, explicit
+  denials, owner rejection, expired requests, missing grants and unsupported
+  capabilities are distinct. An outer owner's decision cannot be replaced
+  by a child-profile edit.
+- An OS denial associated with an observed call retains only the operation,
+  resource and status actually established. An event is causal only when
+  the decision or its propagation to the failed operation is established.
+  Temporal proximity alone does not establish causality.
+- A report with only a final status identifies the failed stage and the
+  missing evidence. Permission guidance requires a confirmed authorization
+  cause and known owner authority. A generic access denial does not justify
+  widening policy or administrative privileges.
+- Child exit codes, signals and stderr retain their process-result semantics.
+  An optional denied operation followed by successful completion is not a
+  Cageforge failure and does not produce a grant hint. Child-authored text
+  retains its original language and remains untrusted.
+- Launch, workload and teardown outcomes are distinct. A sole teardown
+  failure is primary and retains the known child outcome. Concurrent or
+  subsequent cleanup failures are related to the existing primary failure.
+  Collector failure alone does not convert child success into policy denial.
 
-### Rendering, bindings and trace
+## CLI rendering
 
-All user-facing cageforge-cli commands, including permission/store actions and
+All user-facing `cageforge-cli` commands, including permission/store actions and
 Windows setup commands, support the global `--diagnostic-format human|json`.
-Human is the default. Apply the choice to usage/argument errors too when a valid
-global selection precedes the error. Respect the child argv boundary after
-`--`. Preserve help/version, existing success formats, child streams and exit
-codes. Cageforge emits a concise English error to stderr in human mode. Include
-available resource, policy origin or OS code and one supported action. In JSON
-mode emit one complete report per failed command on stderr as a single JSON
-line, with related errors inside that record. Preserve inherited child stderr;
-a merged transcript can contain child bytes. Consumers needing reliable
+Human is the default. Usage and argument errors use the selected format when
+a valid global selection precedes the error. Arguments after `--` belong to
+the child. Help, version, existing success formats, child streams and exit
+codes retain their existing semantics. Cageforge emits a concise English
+error to stderr in human mode. The report includes
+known resource, policy origin or OS code and an action when supported by
+evidence. JSON mode emits one complete report per failed command on stderr
+as a single JSON line, with related errors inside that record. Child stderr
+is preserved; a merged transcript can contain child bytes. Consumers needing reliable
 structured-only delivery must use a binding or a dedicated diagnostic sink.
 Existing helper and elevated-setup wire protocols retain their structured
-channels and framing. Apply the human/JSON contract at the user-facing
-boundary; never recover structured facts by scraping a helper's console.
+channels and framing. Human/JSON rendering belongs to the user-facing
+boundary; structured facts are not recovered from a helper's console.
 
-Example for a launcher with only a final Windows error:
+For example, a launch failure with a native status but no established
+authorization cause has the following human and JSON representations:
 
 ```text
-[launch_failed] Windows denied process creation (CreateProcessW, Win32 5).
-The requested object is unknown.
+[native_spawn_failed] Sandbox launch failed. The exact authorization cause is not established.
+  stage: create process
+  platform: windows
+  operation: launch
+  decision source: operating system
+  native: Win32 5
 ```
 
 ```json
-{"schema_version":1,"category":"launch","code":"launch_failed","severity":"error","message":"Windows denied process creation.","stage":"spawn","platform":"windows","operation":"create_process","decision_source":"os","workload_state":"unknown","native":[{"domain":"win32","code":5,"api":"CreateProcessW"}]}
+{
+  "category": "launch",
+  "code": "native_spawn_failed",
+  "decision_source": "os",
+  "message": "Sandbox launch failed. The exact authorization cause is not established.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "launch",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "spawn"
+}
 ```
 
-Rust callers can inspect the report, render English text or serialize it. Python
-and Java/Kotlin retain their existing exception hierarchies, legacy attributes,
-constructors and cause semantics. Expose the report on the common exception
-base with typed accessors or a documented read-only data object and a lossless
-JSON view. Update generated Python stubs and the JVM public API. Cover launch,
-configuration, permission, escalation/store, setup, process and stream errors
-including paths without source metadata. Preserve missing fields, nested causes
-and unsigned native codes through PyO3 and JNI. Human display must remain
-usable for an uncaught exception. No panic, opaque string-only conversion or
-locale-dependent parsing across FFI.
+## Binding contract
 
-Expose a short causal chain on ordinary failures. Detailed operation tracing
-is explicit opt-in via a library option and CLI `--diagnostic-trace`. Attach a
-bounded summary to the report; provide a caller-selected sink for events when
-successful commands need a trace. Report backend, available collectors,
-correlation to execution and process/descendant when known, operation, safe
-resource, outcome and evidence origin. Distinguish confirmed cause, observation
-and unknown attribution. Record dropped/truncated events and unavailable or
-unauthorized collectors explicitly. Bound memory, event counts and bytes.
-Keep concurrent runs separate, including across PID reuse. Default reports
-exclude environment values, credentials, pipe payloads, file contents, raw
-command arguments and raw traces. Escape control characters in human output.
-Diagnostic enablement never changes grants, execution identity, host audit
-policy, sandbox settings or retry behavior. Preserve the initial result if the
-sink fails. Document native observability on each supported OS; full syscall
-coverage is not a prerequisite for truthful reporting.
+Rust callers can inspect the report, render English text or serialize it.
+Python raises `CageforgeConfigurationError` for configuration failures and
+`CageforgeLaunchError` for source-aware native launch failures. Java raises
+`CageforgeConfigurationException` and `CageforgeLaunchException` respectively.
+These exceptions retain their existing hierarchies, constructors, cause
+semantics and legacy metadata: `code`, `config_path`, `profile`, `platform`,
+`field`, `line`, `column` and `command` where available.
 
-### Coverage matrix and acceptance
+The common exception base exposes the report through typed accessors or a
+documented read-only data object and a lossless JSON view. This contract
+covers launch, configuration, permission, escalation/store, setup, process
+and stream failures, including paths without source metadata. Python stubs
+and the JVM public API describe this interface. Missing fields, nested causes
+and unsigned native codes retain their meaning across FFI. Native codes and
+logical fields match the Rust and CLI report.
 
-Maintain a checked-in mapping from each public failing operation and each
-`BackendCapability` variant to its diagnostic scenarios, applicable native
-platforms, evidence available there, test identifiers and expected portable
-category/code. The portable capability negotiation contract is documented in the
-[capability diagnostic matrix](../crates/cageforge-backend-api/capability-diagnostic-matrix.md). Account for unsupported combinations and capabilities delegated
-to an external owner. The implementation PR must cover at least these families:
+Human display remains usable for an uncaught exception. Panics, opaque
+string-only conversion, raw stderr, sentinel success values and
+locale-dependent parsing are not part of the FFI error protocol.
 
-| Family | Scenarios and platform-specific evidence |
+The [Windows command policy](0023-local-ipc-capability.md#windows-command-policy)
+specifies the diagnostic code and owner guidance for that platform's
+unsupported strict launch.
+
+## Trace contract
+
+Ordinary reports may include a short causal chain. Detailed tracing is
+explicit opt-in through the library API or CLI `--diagnostic-trace`.
+A failed operation includes its bounded trace summary in the report;
+a successful operation may deliver a trace through a caller-selected sink.
+
+A trace identifies the backend, available collectors, execution correlation,
+and, when known, the associated process or descendant, operation, safe resource,
+outcome and evidence origin. Events distinguish a confirmed cause, an
+observation and unknown causal attribution. Missing, unavailable or
+unauthorized collectors and dropped or truncated events are explicit. Event
+counts, memory and serialized bytes are bounded. Concurrent executions remain
+separate, including across process identifier reuse.
+
+Lifecycle events and native-operation observations are distinct. A platform
+without a native-operation collector reports it as unavailable; lifecycle
+events do not imply native observation or identify a particular denied
+operation.
+
+Default reports exclude environment values, credentials, pipe payloads,
+file contents, raw command arguments and raw traces. Human output escapes
+control characters. Enabling diagnostics does not change grants, execution
+identity, host audit policy, sandbox settings or retry behavior. The original
+result is preserved if the diagnostic sink fails.
+
+## Diagnostic scope
+
+The [capability diagnostic matrix](../crates/cageforge-backend-api/capability-diagnostic-matrix.md)
+defines the portable negotiation contract for each `BackendCapability`,
+including unsupported combinations and capabilities delegated to an external
+owner. An unsupported operation has an explicit classification; absence
+of native evidence does not imply a policy denial.
+
+The diagnostic contract covers failures throughout the public API:
+
+| Domain | Report semantics |
 |---|---|
-| Inputs and composition | Missing/unreadable config, malformed TOML and source span, invalid overlay, unknown field/profile, invalid command/cwd, conflicting rules, inherited ceilings, explicit caller context without TOML. |
-| Permissions and setup | Store access, locking and malformed state; owner refusal, timeout and stale grant; unsupported operation and backend initialization. Exercise missing/stale Windows setup and unsupported features on other hosts. |
-| Filesystem and execution | Read, write, create, delete, execute, directory traversal, restricted subpaths, runtime roots, globs, missing paths; executable/interpreter or dependency lookup, stdio setup and descendant spawn. Distinguish observed missing files from guessed missing libraries. |
-| Network and local IPC | Denied/approved socket and proxy routes, address/port, capability and direction when known; Unix-domain endpoints on Linux/macOS, named pipes on Windows, empty and explicit endpoint lists, descendant requests. |
-| Environment and lifecycle | Missing/filtered environment name when Cageforge made the decision, working directory, stream and wait failures, backend-supported limits, timeout, caller cancellation, child exit/signal, secondary cleanup and unavailable trace. |
-| Native evidence | Linux helper/namespace setup and errno; macOS Seatbelt and runtime-root preflight; Windows setup, ACL/token/job or loader failure with Win32/NTSTATUS where observed. Exercise an opaque native error on each OS. No invented limit, event, or collector for a platform that lacks one. |
+| Configuration and composition | Input and source context, portable validation, composition conflicts and effective policy provenance where known. |
+| Permissions and setup | Permission-store, authorization, unsupported-capability and initialization failures, with the known authority or setup context. |
+| Filesystem and execution | Preparation, process creation and resource failures, distinguishing observed facts from inferred causes. |
+| Network and local IPC | Operation, resource and decision provenance when established, without attributing an unconfirmed rule. |
+| Environment and lifecycle | Working directory, streams, limits, timeout, cancellation, process results and independent cleanup failures. |
+| Native evidence | Typed native statuses and confirmed facts; when unavailable, the corresponding optional fields are absent. |
 
-Verify using the normal public entry points:
-
-- Rust tests cover each classifier, preservation of the typed cause, builds
-  with and without config, provenance through composition and fallback for
-  missing context. A coverage guard must flag newly added capabilities or error
-  variants without a mapping or an explicitly reviewed generic classification.
-- On Linux, macOS and Windows run real native suites for allowed and denied
-  operations, startup, descendants and cleanup. Include an ordinary nonzero
-  child exit, an optional denial followed by success, an unknown object, and
-  several observed denials with only one or no established cause. Distinguish a
-  backend enforcement regression from a diagnostic assertion failure.
-- Snapshot the public CLI in both formats. Compare stdout, stderr and status
-  separately. Use named per-scenario fixtures; normalize only unstable test
-  roots, run IDs, PIDs and timestamps. Preserve path syntax, native codes,
-  escaping, role, order of causes and rule source. Parse each JSON record and
-  compare semantic fields with Rust; raw snapshot equality alone is insufficient.
-- Run equivalent scenarios through an installed Python binding and the JVM
-  public API. Assert existing exception types and attributes, report fields,
-  cause chains, English messages, and JSON parity with the same Rust fixtures.
-  Include each OS's native failure through both bindings. A classifier mock
-  or cross-compile alone cannot satisfy the native gate.
-- Exercise disabled/unavailable tracing, trace truncation and sink failure,
-  parallel runs, confidential input redaction and non-English native messages.
-  A successful program must keep its stdout, stderr and status in every mode.
+Each error variant has a stable classification or a documented generic
+fallback. A newly supported operation or capability retains the same
+diagnostic semantics across the Rust API, CLI and bindings.
