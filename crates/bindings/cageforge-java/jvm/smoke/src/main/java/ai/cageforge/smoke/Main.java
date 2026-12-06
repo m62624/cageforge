@@ -339,7 +339,13 @@ public final class Main {
             try {
                 closedProcess.tryWait();
             } catch (CageforgeException expected) {
-                // A closed process must reject new native operations.
+                // A closed process must reject new native operations and retain
+                // the existing exception class with the shared report.
+                if (expected.getClass() != CageforgeException.class
+                        || expected.getDiagnosticJson() == null
+                        || !expected.getDiagnosticJson().contains("\"code\":\"process_handle_closed\"")) {
+                    throw new AssertionError("closed process diagnostic is missing or incorrect");
+                }
                 processRejected = true;
             }
             if (!processRejected) {

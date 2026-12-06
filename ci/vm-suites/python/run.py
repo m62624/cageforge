@@ -9,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 
-from cageforge import Cageforge, CageforgeLaunchError, RuntimeContext
+from cageforge import Cageforge, CageforgeLaunchError, CageforgeProcessError, RuntimeContext
 
 
 smoke_directory = Path(tempfile.mkdtemp(prefix="cageforge-python-smoke-")).resolve()
@@ -80,6 +80,15 @@ try:
         assert b"cageforge-python-smoke" in process.read_stdout(4096)
     finally:
         process.close()
+    try:
+        process.id()
+    except CageforgeProcessError as error:
+        assert error.diagnostic_json is not None
+        closed_report = json.loads(error.diagnostic_json)
+        assert closed_report["code"] == "process_handle_closed"
+        assert closed_report["category"] == "runtime"
+    else:
+        raise AssertionError("closed process was accepted")
 finally:
     runtime.close()
 

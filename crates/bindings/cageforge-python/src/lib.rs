@@ -18,6 +18,7 @@ use std::sync::{Arc, Condvar, Mutex};
 #[cfg(target_os = "linux")]
 use std::time::Duration;
 
+use cageforge::{BackendDiagnostic, ProcessAccessError};
 use pyo3::PyTypeInfo;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
@@ -187,6 +188,14 @@ struct ChildState {
 
 struct OperationGuard {
     state: Arc<ChildState>,
+}
+
+// Keep native errors typed until the detached operation has released its
+// locks. Construct Python exceptions and attach reports only afterwards.
+enum ProcessCallError {
+    Process(ProcessAccessError),
+    Stream(ProcessAccessError),
+    Native(cageforge::SandboxExecutionError),
 }
 
 impl Drop for OperationGuard {
@@ -540,8 +549,20 @@ fn native_process_error(error: cageforge::SandboxExecutionError) -> PyErr {
     )
 }
 
-fn process_error(error: impl ToString) -> PyErr {
-    CageforgeProcessError::new_err(error.to_string())
+fn process_call_error(error: ProcessCallError) -> PyErr {
+    match error {
+        ProcessCallError::Process(error) => process_error(error),
+        ProcessCallError::Stream(error) => stream_error(error),
+        ProcessCallError::Native(error) => native_process_error(error),
+    }
+}
+
+fn process_error(error: ProcessAccessError) -> PyErr {
+    let report = error.diagnostic_report();
+    attach_diagnostic_report(
+        CageforgeProcessError::new_err(report.render_human()),
+        &report,
+    )
 }
 
 fn display_command(command: &cageforge::CommandRequest) -> String {
@@ -558,8 +579,12 @@ fn display_command(command: &cageforge::CommandRequest) -> String {
         .join(" ")
 }
 
-fn stream_error(error: impl ToString) -> PyErr {
-    CageforgeStreamError::new_err(error.to_string())
+fn stream_error(error: ProcessAccessError) -> PyErr {
+    let report = error.diagnostic_report();
+    attach_diagnostic_report(
+        CageforgeStreamError::new_err(report.render_human()),
+        &report,
+    )
 }
 
 fn permission_set_from_parts(
@@ -1479,7 +1504,10 @@ impl Cageforge {
         let runtime = self
             .state
             .lock()
-            .map_err(|_| process_error("runtime is poisoned"))?
+            .map_err(|error| {
+                drop(error);
+                process_error(ProcessAccessError::RuntimeStateUnavailable)
+            })?
             .take();
         drop(runtime);
         Ok(())
@@ -1952,12 +1980,12 @@ impl SandboxProcess {
         let state = Arc::clone(&self.state);
         py.detach(move || {
             let _operation = begin_operation(&state)?;
-            let child = state
-                .child
-                .lock()
-                .map_err(|_| process_error("process is poisoned"))?;
+            let child = state.child.lock().map_err(|_| {
+                ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
+            })?;
             Ok(child.id())
         })
+        .map_err(process_call_error)
     }
 
     /// Returns whether stdin is connected to a pipe.
@@ -1993,17 +2021,20 @@ impl SandboxProcess {
             let mut stream = state
                 .stdin
                 .lock()
-                .map_err(|_| stream_error("stdin is poisoned"))?
+                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
                 .take()
-                .ok_or_else(|| stream_error("stdin is not piped or is closed"))?;
-            let result = stream.write(&data).map_err(stream_error);
+                .ok_or_else(|| ProcessCallError::Stream(ProcessAccessError::StreamUnavailable))?;
+            let result = stream.write(&data).map_err(|source| {
+                ProcessCallError::Stream(ProcessAccessError::WriteFailed { source })
+            });
             state
                 .stdin
                 .lock()
-                .map_err(|_| stream_error("stdin is poisoned"))?
+                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
                 .replace(stream);
             result
         })
+        .map_err(process_call_error)
     }
 
     /// Closes the stdin pipe.
@@ -2014,10 +2045,11 @@ impl SandboxProcess {
             state
                 .stdin
                 .lock()
-                .map_err(|_| stream_error("stdin is poisoned"))?
+                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
                 .take();
             Ok(())
         })
+        .map_err(process_call_error)
     }
 
     /// Returns the result without waiting, or `None` while running.
@@ -2025,27 +2057,24 @@ impl SandboxProcess {
         let state = Arc::clone(&self.state);
         py.detach(move || {
             let _operation = begin_operation(&state)?;
-            let mut child = state
-                .child
-                .lock()
-                .map_err(|_| process_error("process is poisoned"))?;
-            if let Some(status) = *state
-                .completed_status
-                .lock()
-                .map_err(|_| process_error("process status is poisoned"))?
-            {
+            let mut child = state.child.lock().map_err(|_| {
+                ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
+            })?;
+            if let Some(status) = *state.completed_status.lock().map_err(|_| {
+                ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
+            })? {
                 return Ok(Some(ProcessResult { exit_code: status }));
             }
-            let status = child.try_wait().map_err(native_process_error)?;
+            let status = child.try_wait().map_err(ProcessCallError::Native)?;
             if let Some(value) = status_value(status) {
-                *state
-                    .completed_status
-                    .lock()
-                    .map_err(|_| process_error("process status is poisoned"))? = Some(value);
+                *state.completed_status.lock().map_err(|_| {
+                    ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
+                })? = Some(value);
                 return Ok(Some(ProcessResult { exit_code: value }));
             }
             Ok(None)
         })
+        .map_err(process_call_error)
     }
 
     /// Waits until the process exits or its configured timeout fires.
@@ -2055,31 +2084,27 @@ impl SandboxProcess {
             let _operation = begin_operation(&state)?;
             loop {
                 {
-                    let mut child = state
-                        .child
-                        .lock()
-                        .map_err(|_| process_error("process is poisoned"))?;
-                    if let Some(status) = *state
-                        .completed_status
-                        .lock()
-                        .map_err(|_| process_error("process status is poisoned"))?
-                    {
+                    let mut child = state.child.lock().map_err(|_| {
+                        ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
+                    })?;
+                    if let Some(status) = *state.completed_status.lock().map_err(|_| {
+                        ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
+                    })? {
                         return Ok(ProcessResult { exit_code: status });
                     }
                     if let Some(value) =
-                        status_value(child.try_wait().map_err(native_process_error)?)
+                        status_value(child.try_wait().map_err(ProcessCallError::Native)?)
                     {
-                        *state
-                            .completed_status
-                            .lock()
-                            .map_err(|_| process_error("process status is poisoned"))? =
-                            Some(value);
+                        *state.completed_status.lock().map_err(|_| {
+                            ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
+                        })? = Some(value);
                         return Ok(ProcessResult { exit_code: value });
                     }
                 }
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         })
+        .map_err(process_call_error)
     }
 
     /// Terminates and confirms the complete sandbox boundary.
@@ -2089,6 +2114,7 @@ impl SandboxProcess {
             let _operation = begin_operation(&state)?;
             terminate_child(&state)
         })
+        .map_err(process_call_error)
     }
 
     /// Terminates the process if needed and releases its native streams.
@@ -2096,15 +2122,13 @@ impl SandboxProcess {
         let state = Arc::clone(&self.state);
         py.detach(move || {
             {
-                let mut lifecycle = state
-                    .lifecycle
-                    .lock()
-                    .map_err(|_| process_error("process lifecycle is poisoned"))?;
+                let mut lifecycle = state.lifecycle.lock().map_err(|_| {
+                    ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
+                })?;
                 while lifecycle.closing && !lifecycle.closed {
-                    lifecycle = state
-                        .no_active_operations
-                        .wait(lifecycle)
-                        .map_err(|_| process_error("process lifecycle is poisoned"))?;
+                    lifecycle = state.no_active_operations.wait(lifecycle).map_err(|_| {
+                        ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
+                    })?;
                 }
                 if lifecycle.closed {
                     return Ok(());
@@ -2112,21 +2136,20 @@ impl SandboxProcess {
                 lifecycle.closing = true;
             }
             let termination = terminate_child(&state);
-            let mut lifecycle = state
-                .lifecycle
-                .lock()
-                .map_err(|_| process_error("process lifecycle is poisoned"))?;
+            let mut lifecycle = state.lifecycle.lock().map_err(|_| {
+                ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
+            })?;
             while lifecycle.active_operations != 0 {
-                lifecycle = state
-                    .no_active_operations
-                    .wait(lifecycle)
-                    .map_err(|_| process_error("process lifecycle is poisoned"))?;
+                lifecycle = state.no_active_operations.wait(lifecycle).map_err(|_| {
+                    ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
+                })?;
             }
             lifecycle.closed = true;
             lifecycle.closing = false;
             state.no_active_operations.notify_all();
             termination
         })
+        .map_err(process_call_error)
     }
 
     /// Compatibility alias for `wait()`.
@@ -2164,30 +2187,31 @@ fn stream_present(py: Python<'_>, state: &Arc<ChildState>, stream: StreamKind) -
             StreamKind::Stdin => state
                 .stdin
                 .lock()
-                .map_err(|_| stream_error("stream is poisoned"))?
+                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
                 .is_some(),
             StreamKind::Stdout => state
                 .stdout
                 .lock()
-                .map_err(|_| stream_error("stream is poisoned"))?
+                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
                 .is_some(),
             StreamKind::Stderr => state
                 .stderr
                 .lock()
-                .map_err(|_| stream_error("stream is poisoned"))?
+                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
                 .is_some(),
         };
         Ok(present)
     })
+    .map_err(process_call_error)
 }
 
-fn begin_operation(state: &Arc<ChildState>) -> PyResult<OperationGuard> {
+fn begin_operation(state: &Arc<ChildState>) -> Result<OperationGuard, ProcessCallError> {
     let mut lifecycle = state
         .lifecycle
         .lock()
-        .map_err(|_| process_error("process lifecycle is poisoned"))?;
+        .map_err(|_| ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable))?;
     if lifecycle.closing || lifecycle.closed {
-        return Err(process_error("sandbox process is closed"));
+        return Err(ProcessCallError::Process(ProcessAccessError::ProcessClosed));
     }
     lifecycle.active_operations += 1;
     Ok(OperationGuard {
@@ -2195,19 +2219,19 @@ fn begin_operation(state: &Arc<ChildState>) -> PyResult<OperationGuard> {
     })
 }
 
-fn terminate_child(state: &Arc<ChildState>) -> PyResult<()> {
+fn terminate_child(state: &Arc<ChildState>) -> Result<(), ProcessCallError> {
     let mut child = state
         .child
         .lock()
-        .map_err(|_| process_error("process is poisoned"))?;
+        .map_err(|_| ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable))?;
     let mut completed_status = state
         .completed_status
         .lock()
-        .map_err(|_| process_error("process status is poisoned"))?;
+        .map_err(|_| ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable))?;
     if completed_status.is_some() {
         return Ok(());
     }
-    child.kill().map_err(native_process_error)?;
+    child.kill().map_err(ProcessCallError::Native)?;
     *completed_status = Some(None);
     Ok(())
 }
@@ -2222,30 +2246,38 @@ fn read_stream(
         return Ok(PyBytes::new(py, &[]).unbind());
     }
     let state = Arc::clone(state);
-    let bytes = py.detach(move || {
-        let _operation = begin_operation(&state)?;
-        let target = match stream {
-            StreamKind::Stdout => &state.stdout,
-            StreamKind::Stderr => &state.stderr,
-            StreamKind::Stdin => return Err(stream_error("stdin is not readable")),
-        };
-        let mut stream = target
-            .lock()
-            .map_err(|_| stream_error("stream is poisoned"))?
-            .take()
-            .ok_or_else(|| stream_error("stream is not piped or is closed"))?;
-        let result = (|| {
-            let mut bytes = vec![0_u8; size];
-            let count = stream.read(&mut bytes).map_err(stream_error)?;
-            bytes.truncate(count);
-            Ok::<_, PyErr>(bytes)
-        })();
-        target
-            .lock()
-            .map_err(|_| stream_error("stream is poisoned"))?
-            .replace(stream);
-        result
-    })?;
+    let bytes = py
+        .detach(move || {
+            let _operation = begin_operation(&state)?;
+            let target = match stream {
+                StreamKind::Stdout => &state.stdout,
+                StreamKind::Stderr => &state.stderr,
+                StreamKind::Stdin => {
+                    return Err(ProcessCallError::Stream(
+                        ProcessAccessError::StreamDirectionUnsupported,
+                    ));
+                }
+            };
+            let mut stream = target
+                .lock()
+                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
+                .take()
+                .ok_or_else(|| ProcessCallError::Stream(ProcessAccessError::StreamUnavailable))?;
+            let result = (|| {
+                let mut bytes = vec![0_u8; size];
+                let count = stream.read(&mut bytes).map_err(|source| {
+                    ProcessCallError::Stream(ProcessAccessError::ReadFailed { source })
+                })?;
+                bytes.truncate(count);
+                Ok::<_, ProcessCallError>(bytes)
+            })();
+            target
+                .lock()
+                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
+                .replace(stream);
+            result
+        })
+        .map_err(process_call_error)?;
     Ok(PyBytes::new(py, &bytes).unbind())
 }
 

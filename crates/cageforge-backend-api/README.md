@@ -225,3 +225,9 @@ println!("{}", report.render_human());
 The [diagnostic code registry](diagnostic-codes.md) documents stable report
 codes. The [capability matrix](capability-diagnostic-matrix.md) documents the
 portable negotiation report contract.
+
+
+Host-side process and standard-stream adapters can use `ProcessAccessError`
+with `BackendDiagnostic::diagnostic_report()` for closed handles, unavailable
+streams and typed I/O failures. This report does not infer native policy
+failure from a host API misuse or an OS status; stream payloads are excluded.

@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[process_handle_closed] The sandbox process handle is closed.
+  stage: unknown
+  operation: access_process
+
+JSON:
+{
+  "category": "runtime",
+  "code": "process_handle_closed",
+  "message": "The sandbox process handle is closed.",
+  "operation": "access_process",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "unknown"
+}

@@ -337,8 +337,19 @@ def test_native_profile_launch_and_streams(tmp_path: Path) -> None:
         finally:
             process.close()
             process.close()
-        with pytest.raises(CageforgeProcessError):
+        with pytest.raises(CageforgeProcessError) as caught:
             process.id()
+        diagnostic_json = caught.value.diagnostic_json
+        assert diagnostic_json is not None
+        assert json.loads(diagnostic_json) == {
+            "schema_version": 1,
+            "category": "runtime",
+            "code": "process_handle_closed",
+            "severity": "error",
+            "message": "The sandbox process handle is closed.",
+            "stage": "unknown",
+            "operation": "access_process",
+        }
     finally:
         runtime.close()
 

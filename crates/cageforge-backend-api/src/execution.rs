@@ -74,6 +74,49 @@ pub enum SandboxExecutionError {
     },
 }
 
+/// Typed host-side access failures for process and standard-stream adapters.
+/// These report failures of the requested API operation, not a native policy
+/// decision or a change to the workload lifecycle.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum ProcessAccessError {
+    /// The process handle has been closed.
+    #[error("The sandbox process handle is closed.")]
+    ProcessClosed,
+    /// The adapter cannot access its runtime state.
+    #[error("The sandbox runtime state is unavailable.")]
+    RuntimeStateUnavailable,
+    /// The adapter cannot access its process state.
+    #[error("The sandbox process state is unavailable.")]
+    ProcessStateUnavailable,
+    /// The adapter cannot access its standard-stream state.
+    #[error("The standard stream state is unavailable.")]
+    StreamStateUnavailable,
+    /// The requested standard stream is not currently available to this call.
+    #[error("The requested standard stream is unavailable.")]
+    StreamUnavailable,
+    /// The requested direction is not a supported standard-stream operation.
+    #[error("The requested standard stream does not support this operation.")]
+    StreamDirectionUnsupported,
+    /// The requested read size is outside the adapter's supported bounds.
+    #[error("The requested read size is outside the supported bounds.")]
+    InvalidReadSize,
+    /// A standard-stream read returned an I/O failure.
+    #[error("The standard stream read failed: {source}")]
+    ReadFailed {
+        /// Original typed I/O failure.
+        #[source]
+        source: std::io::Error,
+    },
+    /// A standard-stream write returned an I/O failure.
+    #[error("The standard stream write failed: {source}")]
+    WriteFailed {
+        /// Original typed I/O failure.
+        #[source]
+        source: std::io::Error,
+    },
+}
+
 struct ErasedChild<C> {
     child: C,
 }

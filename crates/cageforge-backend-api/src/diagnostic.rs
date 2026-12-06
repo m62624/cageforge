@@ -9,7 +9,7 @@ use cageforge_policy_compose::CompositionError;
 use crate::{
     BackendCapability, BackendContractError, DiagnosticCategory, DiagnosticDecisionSource,
     DiagnosticReport, DiagnosticResource, DiagnosticResourceKind, DiagnosticStage,
-    DiagnosticWorkloadState, NativeDiagnosticFact,
+    DiagnosticWorkloadState, NativeDiagnosticFact, ProcessAccessError,
 };
 
 /// Stable presentation metadata for one native backend failure.
@@ -353,6 +353,101 @@ impl BackendDiagnostic for CompositionError {
                 report.with_cause(&source.diagnostic_report())
             }
             _ => report,
+        }
+    }
+}
+
+impl BackendDiagnostic for ProcessAccessError {
+    fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
+        use DiagnosticCategory as Category;
+        use DiagnosticStage as Stage;
+        let (code, category, stage, operation, summary) = match self {
+            Self::ProcessClosed => (
+                "process_handle_closed",
+                Category::Runtime,
+                Stage::Unknown,
+                "access_process",
+                "The sandbox process handle is closed.",
+            ),
+            Self::RuntimeStateUnavailable => (
+                "process_runtime_state_unavailable",
+                Category::Internal,
+                Stage::Unknown,
+                "access_runtime",
+                "The sandbox runtime state is unavailable.",
+            ),
+            Self::ProcessStateUnavailable => (
+                "process_state_unavailable",
+                Category::Internal,
+                Stage::Unknown,
+                "access_process",
+                "The sandbox process state is unavailable.",
+            ),
+            Self::StreamStateUnavailable => (
+                "stream_state_unavailable",
+                Category::Internal,
+                Stage::Run,
+                "access_stream",
+                "The standard stream state is unavailable.",
+            ),
+            Self::StreamUnavailable => (
+                "stream_unavailable",
+                Category::Stream,
+                Stage::Run,
+                "access_stream",
+                "The requested standard stream is unavailable. It may not be piped, may be closed, or may be in use.",
+            ),
+            Self::StreamDirectionUnsupported => (
+                "stream_direction_unsupported",
+                Category::Stream,
+                Stage::Run,
+                "access_stream",
+                "The requested standard stream does not support this operation.",
+            ),
+            Self::InvalidReadSize => (
+                "stream_invalid_read_size",
+                Category::Stream,
+                Stage::Run,
+                "read_stream",
+                "The requested read size is outside the supported bounds.",
+            ),
+            Self::ReadFailed { .. } => (
+                "stream_read_failed",
+                Category::Stream,
+                Stage::Run,
+                "read_stream",
+                "Reading the standard stream failed. The exact cause is not established.",
+            ),
+            Self::WriteFailed { .. } => (
+                "stream_write_failed",
+                Category::Stream,
+                Stage::Run,
+                "write_stream",
+                "Writing the standard stream failed. The exact cause is not established.",
+            ),
+        };
+        let metadata = BackendDiagnosticMetadata::new(code, None)
+            .with_classification(code, category, stage, summary, None)
+            .with_operation(operation);
+        let raw = match self {
+            Self::ReadFailed { source } | Self::WriteFailed { source } => source.raw_os_error(),
+            _ => None,
+        };
+        if let Some(code) = raw {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let fact = NativeDiagnosticFact::Errno { code, api: None };
+            #[cfg(target_os = "windows")]
+            let fact = NativeDiagnosticFact::Win32 {
+                code: code as u32,
+                api: None,
+            };
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+            let fact = NativeDiagnosticFact::Unclassified { code: code as u32 };
+            metadata
+                .with_decision_source(DiagnosticDecisionSource::Os)
+                .with_native_fact(Some(fact))
+        } else {
+            metadata
         }
     }
 }

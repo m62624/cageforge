@@ -199,6 +199,8 @@ except CageforgeConfigurationError as error:
 complete versioned Rust report with the same stable code and known facts as
 the CLI. Existing exception classes and configuration/source attributes are
 unchanged. Inspect structured fields rather than parsing exception text.
+Closed process handles, unavailable streams and typed stream I/O failures
+also carry the shared process-access report. Stream payloads are not included.
 CLI trace flags are CLI options, not Python API arguments.
 
 ## Windows setup and native resources

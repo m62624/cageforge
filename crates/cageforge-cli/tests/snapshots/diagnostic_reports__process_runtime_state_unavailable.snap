@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[process_runtime_state_unavailable] The sandbox runtime state is unavailable.
+  stage: unknown
+  operation: access_runtime
+
+JSON:
+{
+  "category": "internal",
+  "code": "process_runtime_state_unavailable",
+  "message": "The sandbox runtime state is unavailable.",
+  "operation": "access_runtime",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "unknown"
+}

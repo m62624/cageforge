@@ -16,6 +16,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
+use cageforge::{BackendDiagnostic, ProcessAccessError};
 use jni::objects::{JByteArray, JClass, JObjectArray, JString};
 use jni::sys::{jbyteArray, jint, jlong, jobjectArray, jstring};
 use jni::{Env, EnvUnowned};
@@ -1294,9 +1295,9 @@ fn runtime_ref(handle: jlong) -> Result<&'static RuntimeState, String> {
     Ok(unsafe { &*(handle as *const RuntimeState) })
 }
 
-fn child_ref(handle: jlong) -> Result<&'static ChildState, String> {
+fn child_ref(handle: jlong) -> Result<&'static ChildState, ProcessAccessError> {
     if handle == 0 {
-        return Err("process handle is closed".to_string());
+        return Err(ProcessAccessError::ProcessClosed);
     }
     // SAFETY: handles are created from Box::into_raw and reclaimed exactly
     // once by `native_close_process`; Java treats the value as opaque.
@@ -1446,6 +1447,28 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunchEscalated<'cal
     })
 }
 
+fn process_adapter_error(error: ProcessAccessError) -> BindingError {
+    BindingError::with_report(BindingErrorKind::Process, error.diagnostic_report())
+}
+
+fn stream_adapter_error(error: ProcessAccessError) -> BindingError {
+    BindingError::with_report(BindingErrorKind::Stream, error.diagnostic_report())
+}
+
+/// Reports a closed JVM process without accessing a native handle.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeClosedProcessError<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Internal, |_env| {
+        Err::<(), _>(BindingError::with_report(
+            BindingErrorKind::Internal,
+            ProcessAccessError::ProcessClosed.diagnostic_report(),
+        ))
+    });
+}
+
 /// Returns the native child identifier.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeId<'caller>(
@@ -1454,32 +1477,32 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeId<'caller>(
     process: jlong,
 ) -> jint {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |_env| {
-        let child = child_ref(process)?;
+        let child = child_ref(process).map_err(process_adapter_error)?;
         let child = child
             .child
             .lock()
-            .map_err(|_| "process handle is poisoned".to_string())?;
+            .map_err(|_| process_adapter_error(ProcessAccessError::ProcessStateUnavailable))?;
         Ok(child.id() as jint)
     })
 }
 
-fn stream_is_piped(process: jlong, stream: StreamKind) -> Result<bool, String> {
+fn stream_is_piped(process: jlong, stream: StreamKind) -> Result<bool, ProcessAccessError> {
     let child = child_ref(process)?;
     match stream {
         StreamKind::Stdin => Ok(child
             .stdin
             .lock()
-            .map_err(|_| "process stream handle is poisoned".to_string())?
+            .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
             .is_some()),
         StreamKind::Stdout => Ok(child
             .stdout
             .lock()
-            .map_err(|_| "process stream handle is poisoned".to_string())?
+            .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
             .is_some()),
         StreamKind::Stderr => Ok(child
             .stderr
             .lock()
-            .map_err(|_| "process stream handle is poisoned".to_string())?
+            .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
             .is_some()),
     }
 }
@@ -1499,7 +1522,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeHasStdin<'caller>(
     process: jlong,
 ) -> jni::sys::jboolean {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |_env| {
-        Ok(stream_is_piped(process, StreamKind::Stdin)?)
+        stream_is_piped(process, StreamKind::Stdin).map_err(stream_adapter_error)
     })
 }
 
@@ -1511,7 +1534,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeHasStdout<'caller>(
     process: jlong,
 ) -> jni::sys::jboolean {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |_env| {
-        Ok(stream_is_piped(process, StreamKind::Stdout)?)
+        stream_is_piped(process, StreamKind::Stdout).map_err(stream_adapter_error)
     })
 }
 
@@ -1523,7 +1546,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeHasStderr<'caller>(
     process: jlong,
 ) -> jni::sys::jboolean {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |_env| {
-        Ok(stream_is_piped(process, StreamKind::Stderr)?)
+        stream_is_piped(process, StreamKind::Stderr).map_err(stream_adapter_error)
     })
 }
 
@@ -1542,15 +1565,15 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeTryWait<'caller>(
     process: jlong,
 ) -> jint {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |_env| {
-        let child = child_ref(process)?;
+        let child = child_ref(process).map_err(process_adapter_error)?;
         let mut child_guard = child
             .child
             .lock()
-            .map_err(|_| "process handle is poisoned".to_string())?;
+            .map_err(|_| process_adapter_error(ProcessAccessError::ProcessStateUnavailable))?;
         if let Some(status) = *child
             .completed_status
             .lock()
-            .map_err(|_| "process status is poisoned".to_string())?
+            .map_err(|_| process_adapter_error(ProcessAccessError::ProcessStateUnavailable))?
         {
             return Ok(status);
         }
@@ -1561,10 +1584,9 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeTryWait<'caller>(
             )
         })?;
         if status != -1 {
-            *child
-                .completed_status
-                .lock()
-                .map_err(|_| "process status is poisoned".to_string())? = Some(status);
+            *child.completed_status.lock().map_err(|_| {
+                process_adapter_error(ProcessAccessError::ProcessStateUnavailable)
+            })? = Some(status);
         }
         Ok(status)
     })
@@ -1578,18 +1600,15 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWait<'caller>(
     process: jlong,
 ) -> jint {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |_env| {
-        let child = child_ref(process)?;
+        let child = child_ref(process).map_err(process_adapter_error)?;
         loop {
             let status = {
-                let mut child_guard = child
-                    .child
-                    .lock()
-                    .map_err(|_| "process handle is poisoned".to_string())?;
-                if let Some(status) = *child
-                    .completed_status
-                    .lock()
-                    .map_err(|_| "process status is poisoned".to_string())?
-                {
+                let mut child_guard = child.child.lock().map_err(|_| {
+                    process_adapter_error(ProcessAccessError::ProcessStateUnavailable)
+                })?;
+                if let Some(status) = *child.completed_status.lock().map_err(|_| {
+                    process_adapter_error(ProcessAccessError::ProcessStateUnavailable)
+                })? {
                     return Ok(status);
                 }
                 let status = child_guard.try_wait().map(status_code).map_err(|error| {
@@ -1599,10 +1618,9 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWait<'caller>(
                     )
                 })?;
                 if status != -1 {
-                    *child
-                        .completed_status
-                        .lock()
-                        .map_err(|_| "process status is poisoned".to_string())? = Some(status);
+                    *child.completed_status.lock().map_err(|_| {
+                        process_adapter_error(ProcessAccessError::ProcessStateUnavailable)
+                    })? = Some(status);
                 }
                 status
             };
@@ -1624,15 +1642,15 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeKill<'caller>(
     process: jlong,
 ) {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |_env| {
-        let child = child_ref(process)?;
+        let child = child_ref(process).map_err(process_adapter_error)?;
         let mut child_guard = child
             .child
             .lock()
-            .map_err(|_| "process handle is poisoned".to_string())?;
+            .map_err(|_| process_adapter_error(ProcessAccessError::ProcessStateUnavailable))?;
         if child
             .completed_status
             .lock()
-            .map_err(|_| "process status is poisoned".to_string())?
+            .map_err(|_| process_adapter_error(ProcessAccessError::ProcessStateUnavailable))?
             .is_some()
         {
             return Ok(());
@@ -1646,7 +1664,8 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeKill<'caller>(
         *child
             .completed_status
             .lock()
-            .map_err(|_| "process status is poisoned".to_string())? = Some(-2);
+            .map_err(|_| process_adapter_error(ProcessAccessError::ProcessStateUnavailable))? =
+            Some(-2);
         Ok(())
     });
 }
@@ -1657,25 +1676,31 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeKill<'caller>(
  * the lifecycle lock; terminating the boundary closes the peer pipe and
  * releases the blocked I/O operation.
  */
-fn read_stream(child: &ChildState, stdout: bool, size: jint) -> Result<Vec<u8>, String> {
+fn read_stream(
+    child: &ChildState,
+    stdout: bool,
+    size: jint,
+) -> Result<Vec<u8>, ProcessAccessError> {
     if size <= 0 || size > 16 * 1024 * 1024 {
-        return Err("read size must be between 1 and 16777216 bytes".to_string());
+        return Err(ProcessAccessError::InvalidReadSize);
     }
     let stream_slot = if stdout { &child.stdout } else { &child.stderr };
     let mut stream = stream_slot
         .lock()
-        .map_err(|_| "process stream handle is poisoned".to_string())?
+        .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
         .take()
-        .ok_or_else(|| "requested stream is not piped".to_string())?;
+        .ok_or(ProcessAccessError::StreamUnavailable)?;
     let result = (|| {
         let mut bytes = vec![0; size as usize];
-        let read = stream.read(&mut bytes).map_err(|error| error.to_string())?;
+        let read = stream
+            .read(&mut bytes)
+            .map_err(|source| ProcessAccessError::ReadFailed { source })?;
         bytes.truncate(read);
         Ok(bytes)
     })();
     stream_slot
         .lock()
-        .map_err(|_| "process stream handle is poisoned".to_string())?
+        .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
         .replace(stream);
     result
 }
@@ -1684,30 +1709,30 @@ fn read_stream(child: &ChildState, stdout: bool, size: jint) -> Result<Vec<u8>, 
  * Writes use the independently owned stdin pipe for the same reason as
  * reads: a full pipe may block, but it must not block lifecycle control.
  */
-fn write_stdin(child: &ChildState, bytes: &[u8]) -> Result<jint, String> {
+fn write_stdin(child: &ChildState, bytes: &[u8]) -> Result<jint, ProcessAccessError> {
     let mut stdin = child
         .stdin
         .lock()
-        .map_err(|_| "process stream handle is poisoned".to_string())?
+        .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
         .take()
-        .ok_or_else(|| "stdin is not piped".to_string())?;
+        .ok_or(ProcessAccessError::StreamUnavailable)?;
     let result = stdin
         .write_all(bytes)
         .map(|()| bytes.len() as jint)
-        .map_err(|error| error.to_string());
+        .map_err(|source| ProcessAccessError::WriteFailed { source });
     child
         .stdin
         .lock()
-        .map_err(|_| "process stream handle is poisoned".to_string())?
+        .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
         .replace(stdin);
     result
 }
 
-fn close_stdin(child: &ChildState) -> Result<(), String> {
+fn close_stdin(child: &ChildState) -> Result<(), ProcessAccessError> {
     *child
         .stdin
         .lock()
-        .map_err(|_| "process stream handle is poisoned".to_string())? = None;
+        .map_err(|_| ProcessAccessError::StreamStateUnavailable)? = None;
     Ok(())
 }
 
@@ -1720,9 +1745,9 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeReadStdout<'caller>(
     size: jint,
 ) -> jbyteArray {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |env| {
-        let child = child_ref(process)?;
+        let child = child_ref(process).map_err(stream_adapter_error)?;
         read_stream(child, true, size)
-            .map_err(BindingError::from)
+            .map_err(stream_adapter_error)
             .and_then(|bytes| {
                 env.byte_array_from_slice(&bytes)
                     .map(|array| array.into_raw())
@@ -1740,9 +1765,9 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeReadStderr<'caller>(
     size: jint,
 ) -> jbyteArray {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |env| {
-        let child = child_ref(process)?;
+        let child = child_ref(process).map_err(stream_adapter_error)?;
         read_stream(child, false, size)
-            .map_err(BindingError::from)
+            .map_err(stream_adapter_error)
             .and_then(|bytes| {
                 env.byte_array_from_slice(&bytes)
                     .map(|array| array.into_raw())
@@ -1761,8 +1786,8 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWriteStdin<'caller>(
 ) -> jint {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |env| {
         let bytes = env.convert_byte_array(data)?;
-        let child = child_ref(process)?;
-        write_stdin(child, &bytes).map_err(BindingError::from)
+        let child = child_ref(process).map_err(stream_adapter_error)?;
+        write_stdin(child, &bytes).map_err(stream_adapter_error)
     })
 }
 
@@ -1774,7 +1799,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeCloseStdin<'caller>(
     process: jlong,
 ) {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |_env| {
-        close_stdin(child_ref(process)?).map_err(BindingError::from)
+        close_stdin(child_ref(process).map_err(stream_adapter_error)?).map_err(stream_adapter_error)
     });
 }
 

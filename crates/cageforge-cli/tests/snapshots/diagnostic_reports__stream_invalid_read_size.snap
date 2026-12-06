@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[stream_invalid_read_size] The requested read size is outside the supported bounds.
+  stage: run workload
+  operation: read_stream
+
+JSON:
+{
+  "category": "stream",
+  "code": "stream_invalid_read_size",
+  "message": "The requested read size is outside the supported bounds.",
+  "operation": "read_stream",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "run"
+}

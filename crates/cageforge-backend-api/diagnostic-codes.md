@@ -414,6 +414,24 @@ profile and location. Compound composition/backend-contract failures may
 include up to eight classified causal summaries. The original typed Rust
 sources are preserved.
 
+## Host process access
+
+| Report code | Category | Stage |
+|---|---|---|
+| process_handle_closed | runtime | unknown |
+| process_runtime_state_unavailable | internal | unknown |
+| process_state_unavailable | internal | unknown |
+| stream_state_unavailable | internal | run |
+| stream_unavailable | stream | run |
+| stream_direction_unsupported | stream | run |
+| stream_invalid_read_size | stream | run |
+| stream_read_failed | stream | run |
+| stream_write_failed | stream | run |
+
+A host-side stream or handle failure does not identify a native policy denial.
+The typed I/O source remains available; an observed OS status keeps its own
+namespace. No stream contents are included in the report.
+
 ## Capability matrix
 
 The [capability diagnostic matrix](capability-diagnostic-matrix.md) lists every
@@ -445,6 +463,7 @@ These fixture assertions verify report semantics, not native enforcement.
 | Rust / installed Python / JVM consumer | macOS | nonexistent configured executable runtime root | configuration, macos_executable_root_missing, known field and operation; no fabricated OS status | macos_typed_error_reports_match_snapshotted_contract; test_macos_missing_executable_root_has_typed_report; macOS Java consumer missing-root check |
 | Rust native owner / facade / CLI | Windows | setup, elevation, account and configuration typed error | corresponding registry row, observed HRESULT/Win32/NetAPI/process-exit or explicitly unclassified status when supplied | windows_setup_reports_have_named_snapshots_and_typed_parity; windows_setup_components_reports_have_named_snapshots_and_typed_parity |
 | Rust shared envelope | Linux, macOS, Windows | native status serialization | distinct domains and unsigned Windows bit patterns | native_fact_namespaces_and_unsigned_statuses_are_distinct |
+| Process/stream adapter / Python / JVM | Linux, macOS, Windows | closed handle, unavailable stream, typed I/O failure | runtime/stream/internal code from shared ProcessAccessError; no unverified policy inference | process_access_errors_have_named_reports; standard_stream_io_preserves_status_namespace_not_policy_denial; installed consumer closed-handle checks |
 | Rust / CLI permissions list | Linux, macOS, Windows | invalid page size without profile | permission, permission_store_invalid_page_size | permission_store_validation_json_matches_rust_without_toml |
 | Python and JVM public store API | Linux, macOS, Windows | invalid page size without profile | existing exception type and report | test_permission_store_report_without_toml; JVM consumer store check |
 

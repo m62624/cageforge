@@ -101,6 +101,8 @@ final class NativeBridge {
     static native long nativeLaunchEscalated(
             long runtime, long escalation, long grant, String[] argv);
 
+    static native void nativeClosedProcessError();
+
     static native int nativeId(long process);
 
     static native boolean nativeHasStdin(long process);

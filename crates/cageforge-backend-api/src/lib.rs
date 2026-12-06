@@ -45,7 +45,7 @@ use cageforge_policy_compose::{
 };
 
 pub use diagnostic::{BackendDiagnostic, BackendDiagnosticMetadata};
-pub use execution::{DynSandbox, Sandbox, SandboxChild, SandboxExecutionError};
+pub use execution::{DynSandbox, ProcessAccessError, Sandbox, SandboxChild, SandboxExecutionError};
 pub use report::{
     DiagnosticCategory, DiagnosticCause, DiagnosticDecisionSource, DiagnosticLocation,
     DiagnosticReport, DiagnosticResource, DiagnosticResourceKind, DiagnosticSourceExcerpt,

@@ -204,10 +204,17 @@ class SandboxProcess private constructor(private var handle: Long) : Closeable {
     private inline fun <T> withHandle(block: (Long) -> T): T {
         val value =
             lifecycleLock.withLock {
-                checkOpen()
-                activeOperations += 1
-                handle
+                if (handle == 0L || closing) {
+                    null
+                } else {
+                    activeOperations += 1
+                    handle
+                }
             }
+        if (value == null) {
+            NativeBridge.nativeClosedProcessError()
+            throw CageforgeException("sandbox process is closed")
+        }
         return try {
             block(value)
         } finally {
@@ -225,10 +232,6 @@ class SandboxProcess private constructor(private var handle: Long) : Closeable {
             status >= 0 -> ProcessResult(status)
             else -> throw CageforgeException("invalid native process status: $status")
         }
-
-    private fun checkOpen() {
-        if (handle == 0L || closing) throw CageforgeException("sandbox process is closed")
-    }
 
     internal companion object {
         fun fromHandle(handle: Long): SandboxProcess =

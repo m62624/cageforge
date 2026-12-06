@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[stream_unavailable] The requested standard stream is unavailable. It may not be piped, may be closed, or may be in use.
+  stage: run workload
+  operation: access_stream
+
+JSON:
+{
+  "category": "stream",
+  "code": "stream_unavailable",
+  "message": "The requested standard stream is unavailable. It may not be piped, may be closed, or may be in use.",
+  "operation": "access_stream",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "run"
+}

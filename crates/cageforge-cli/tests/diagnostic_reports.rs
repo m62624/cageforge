@@ -578,3 +578,65 @@ fn multiple_failures_preserve_primary_and_independent_repetitions() {
     assert_eq!(limited.related_dropped, Some(4));
     snapshot("multiple_related_failures_truncated", &limited);
 }
+
+#[test]
+fn process_access_errors_have_named_reports() {
+    use cageforge::ProcessAccessError as Error;
+    for (name, error) in [
+        ("process_handle_closed", Error::ProcessClosed),
+        (
+            "process_runtime_state_unavailable",
+            Error::RuntimeStateUnavailable,
+        ),
+        ("process_state_unavailable", Error::ProcessStateUnavailable),
+        ("stream_state_unavailable", Error::StreamStateUnavailable),
+        ("stream_unavailable", Error::StreamUnavailable),
+        (
+            "stream_direction_unsupported",
+            Error::StreamDirectionUnsupported,
+        ),
+        ("stream_invalid_read_size", Error::InvalidReadSize),
+        (
+            "stream_read_failed",
+            Error::ReadFailed {
+                source: std::io::Error::other("private-fixture-value"),
+            },
+        ),
+        (
+            "stream_write_failed",
+            Error::WriteFailed {
+                source: std::io::Error::other("private-fixture-value"),
+            },
+        ),
+    ] {
+        let report = error.diagnostic_report();
+        assert_eq!(report.code, name);
+        assert!(report.native.is_empty());
+        assert!(report.decision_source.is_none());
+        assert!(!report.to_json().unwrap().contains("private-fixture-value"));
+        assert!(!report.render_human().contains("private-fixture-value"));
+        snapshot(name, &report);
+    }
+}
+
+#[test]
+fn standard_stream_io_preserves_status_namespace_not_policy_denial() {
+    use cageforge::ProcessAccessError;
+    let error = ProcessAccessError::ReadFailed {
+        source: std::io::Error::from_raw_os_error(5),
+    };
+    let report = error.diagnostic_report();
+    assert_eq!(report.category, Category::Stream);
+    assert_eq!(report.decision_source, Some(Source::Os));
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    assert_eq!(
+        report.native,
+        [NativeDiagnosticFact::Errno { code: 5, api: None }]
+    );
+    #[cfg(target_os = "windows")]
+    assert_eq!(
+        report.native,
+        [NativeDiagnosticFact::Win32 { code: 5, api: None }]
+    );
+    assert!(std::error::Error::source(&error).is_some());
+}
