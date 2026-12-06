@@ -147,7 +147,7 @@ fn unknown_platform_names_are_rejected() {
 }
 
 #[test]
-fn local_ipc_platform_overrides_select_native_endpoint_types() {
+fn windows_pipe_list_is_rejected_only_when_resolving_for_windows() {
     let config = Config::from_toml(
         r#"
 default_profile = "tool"
@@ -175,16 +175,28 @@ named_pipes = ["\\\\.\\pipe\\windows-service"]
             .is_some()
     );
 
-    let windows = config
-        .resolve_default_for_platform(PlatformId::Windows)
-        .expect("Windows profile");
-    assert_eq!(windows.policy().network().local_ipc().len(), 1);
+    let macos = config
+        .resolve_default_for_platform(PlatformId::Macos)
+        .unwrap();
     assert!(
-        windows.policy().network().local_ipc()[0]
+        macos.policy().network().local_ipc()[0]
             .endpoint()
-            .named_pipe()
+            .unix_path()
             .is_some()
     );
+    let error = config
+        .resolve_default_for_platform(PlatformId::Windows)
+        .unwrap_err();
+    assert!(
+        matches!(&error, ConfigError::InvalidValue { field, .. } if field == "local_ipc.named_pipes")
+    );
+    let report = error.diagnostic_report();
+    assert!(
+        report
+            .render_human()
+            .contains("Windows profiles do not support named_pipes lists")
+    );
+    assert!(report.message.contains("os_policy"));
 }
 
 #[test]
@@ -309,6 +321,19 @@ fn windows_pipe_mode_is_explicit_and_scoped_to_the_target() {
                 .resolve_for_platform("tool", PlatformId::Windows)
                 .is_err()
         );
+    }
+    for list in ["[]", r#"['\\.\pipe\example']"#] {
+        let config = Config::from_toml(&format!(
+            "[profiles.base.platforms.windows.local_ipc]\nnamed_pipes = {list}\n[profiles.tool]\ninherits = [\"base\"]"
+        )).unwrap();
+        assert!(
+            config
+                .resolve_for_platform("tool", PlatformId::Windows)
+                .is_err()
+        );
+        for platform in [PlatformId::Linux, PlatformId::Macos] {
+            assert!(config.resolve_for_platform("tool", platform).is_ok());
+        }
     }
     assert!(Config::from_toml(&source.replace("os_policy", "automatic")).is_err());
 }

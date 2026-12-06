@@ -26,8 +26,9 @@ cageforge-cli run --config cageforge.toml --profile isolated -- untrusted-progra
 The profile enumerates the filesystem scopes, network rules, local IPC
 endpoints, environment, workspace roots, gateway bounds, and timeout. Local
 IPC follows the platform-overlay contract in Specification 0023: Linux and
-macOS profiles name absolute Unix sockets, while Windows profiles name
-`\\.\pipe\...` named pipes. These names describe a strict request that the Windows backend rejects before launch. The command after `--` is argv, not shell
+macOS profiles name absolute Unix sockets. Windows profiles select a pipe mode.
+An explicit pipe list is a configuration error when resolving for Windows.
+The command after `--` is argv, not shell
 text; shell syntax is not interpreted. If a profile contains a command, it can
 be used when the command after `--` is omitted. A run without an explicit
 profile command is rejected rather than inferred from the host.

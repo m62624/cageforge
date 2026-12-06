@@ -373,9 +373,10 @@ for them.
 ## Windows named pipes
 
 The default `strict` mode requests isolation for the program and its descendants.
-The current Windows backend returns `windows_unsupported_capability` before
-launch for both an empty list and an explicit `named_pipes` list. Use strict
-mode when the command must have access to only specific pipes or to none.
+Without an explicit pipe list, the Windows backend returns
+`windows_unsupported_capability` before launch when strict isolation is
+required. TOML profiles for Windows reject the `named_pipes` field earlier,
+during profile resolution, including an empty list.
 
 If the owner accepts access to any local pipe permitted by Windows, use:
 

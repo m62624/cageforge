@@ -333,9 +333,9 @@ The [configuration guide](crates/cageforge-config/examples/CONFIGURATION_GUIDE.m
 shows which profile to run on Linux, macOS, or Windows and how `minimal` maps
 to each native runtime.
 The [local IPC example](crates/cageforge-config/examples/local-ipc-platforms.toml)
-requests specific endpoints. On Windows it demonstrates a strict policy that
-the native backend refuses before launch. The runnable Windows profile instead
-delegates local pipe access to Windows. See [Windows named pipes](crates/cageforge-windows/README.md#windows-named-pipes).
+selects Unix-socket paths on Linux and macOS and `os_policy` on Windows.
+See [Windows named pipes](crates/cageforge-windows/README.md#windows-named-pipes)
+for the strict default and the effect of delegating access.
 
 The legal and provenance records are maintained in
 [`specs/0001-project-charter-and-licensing.md`](specs/0001-project-charter-and-licensing.md),

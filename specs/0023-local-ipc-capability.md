@@ -28,10 +28,8 @@ converted into TCP loopback.
 
 ## Configuration
 
-The following profile requests exact endpoints. The Windows overlay is valid
-configuration and specifies a strict requirement. The current native Windows
-backend rejects it before launch. See [Windows command policy](#windows-command-policy)
-for the supported owner-selected mode.
+The following profile selects Unix-socket paths on Linux and macOS. On
+Windows the owner explicitly delegates local pipe access to Windows permissions.
 
 ```toml
 [profiles.tool.platforms.linux.local_ipc]
@@ -41,7 +39,7 @@ unix_sockets = ["/run/tool/service.sock"]
 unix_sockets = ["/var/run/tool/service.sock"]
 
 [profiles.tool.platforms.windows.local_ipc]
-named_pipes = ['\\.\pipe\tool-service']
+windows_named_pipe_mode = "os_policy"
 ```
 
 Endpoint declarations are explicit, validated, deduplicated during profile
@@ -61,6 +59,12 @@ The canonical values are `strict` and `os_policy`. Omitting the setting selects
 | --- | --- |
 | `strict` | An empty list denies all user-created local named pipes. A nonempty list permits only the reviewed endpoints. Enforce this for read, write and duplex access from the first instruction of untrusted code. The Windows backend returns a typed unsupported error before spawn whenever it cannot enforce this contract for an arbitrary executable. |
 | `os_policy` | Windows evaluates local named-pipe access using the sandbox process token and the pipe's existing security descriptor. A program may open an unlisted local pipe when Windows permits it. Opening a particular pipe is never guaranteed. Cageforge grants no extra Windows rights and does not edit pipe ACLs for this mode. |
+
+When resolving a TOML profile for Windows, reject an explicit
+`local_ipc.named_pipes` field after inheritance and overlay selection,
+including an empty list. Report the unsupported field and the two mode
+choices. Other targets can load the same document and resolve their own
+overlays. The typed Rust policy model can still express strict endpoints.
 
 Use the Windows platform overlay in an owner-controlled profile:
 

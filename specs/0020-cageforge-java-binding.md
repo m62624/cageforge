@@ -130,8 +130,9 @@ For an unsupported [Windows pipe policy](0023-local-ipc-capability.md#windows-co
 Local IPC follows Specification 0023 without a Java-specific transport string:
 the TOML profile carries platform overlays, and the binding exposes the same
 validated endpoint values and structured unsupported-capability failures as the
-Rust API. Linux and macOS use absolute Unix-socket endpoints; Windows uses
-named-pipe names. These names describe a strict request that the Windows backend rejects before launch. A POSIX socket request on Windows fails before launch rather
+Rust API. Linux and macOS use absolute Unix-socket paths. Resolving a Windows
+TOML profile with `named_pipes` raises a configuration exception before launch.
+A POSIX socket request on Windows fails before launch rather
 than being converted to loopback networking.
 
 The binding exports all security controls present in the Cageforge TOML and

@@ -69,18 +69,17 @@ fn every_configuration_example_is_checked_by_the_windows_crate() {
 }
 
 #[test]
-fn local_ipc_example_selects_a_windows_named_pipe() {
+fn local_ipc_example_selects_windows_os_policy() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../cageforge-config/examples/local-ipc-platforms.toml");
     let resolved = Config::from_file(&path)
         .expect("local IPC example")
         .resolve_default_for_platform(PlatformId::Windows)
         .expect("Windows local IPC profile");
-    let endpoint = resolved
-        .policy()
-        .network()
-        .local_ipc()
-        .first()
-        .expect("Windows local IPC endpoint");
-    assert!(endpoint.endpoint().named_pipe().is_some());
+    let network = resolved.policy().network();
+    assert_eq!(
+        network.windows_named_pipe_mode(),
+        cageforge_policy::WindowsNamedPipeMode::OsPolicy
+    );
+    assert!(network.local_ipc().is_empty());
 }

@@ -90,9 +90,8 @@ receive that permission. See the [configuration guide](https://github.com/m62624
 and the [`runtime-executable.toml`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/macos/runtime-executable.toml)
 example.
 
-Local IPC uses the same platform-overlay model. Linux and macOS accept
-absolute Unix-socket paths; Windows uses the local named-pipe namespace and
-never treats a Windows pipe as a Unix path:
+Use platform overlays to select Unix-socket paths on Linux and macOS and
+the pipe access mode on Windows.
 
 ```toml
 [profiles.tool.platforms.linux.local_ipc]
@@ -102,13 +101,12 @@ unix_sockets = ["/run/tool/service.sock"]
 unix_sockets = ["/var/run/tool/service.sock"]
 
 [profiles.tool.platforms.windows.local_ipc]
-named_pipes = ['\\.\pipe\tool-service']
+windows_named_pipe_mode = "os_policy"
 ```
 
-The Windows entry above is a valid request for strict isolation. The native
-Windows backend refuses that request before launch, including when the strict
-list is empty. To run with ordinary Windows pipe permissions, see
-[Windows named pipes](#windows-named-pipes).
+Here the Windows owner allows the sandbox token to use existing Windows pipe
+permissions. Resolving a Windows profile with any explicit `named_pipes` list
+returns a configuration error. See [Windows named pipes](#windows-named-pipes).
 
 The endpoint declaration is separate from the resources needed to start the
 command. A runnable restricted profile normally also declares `minimal` read

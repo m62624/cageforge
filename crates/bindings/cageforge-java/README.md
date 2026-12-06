@@ -94,9 +94,9 @@ then authorizes the grant against the exact identity that was approved.
 
 `PermissionRequest.localIpc` returns typed `LocalIpcEndpoint` values:
 `LocalIpcEndpoint.UnixSocket` for Linux/macOS and
-`LocalIpcEndpoint.WindowsNamedPipe` for Windows. These values describe the
-request. The current Windows backend refuses strict pipe requests before
-launch. See [Windows named pipes](#windows-named-pipes) for the owner opt-in.
+`LocalIpcEndpoint.WindowsNamedPipe` for Windows. A Windows TOML profile containing
+`named_pipes` raises `CageforgeConfigurationException` during resolution.
+See [Windows named pipes](#windows-named-pipes) for the supported mode choices.
 
 ### Persistent grants and store paths
 

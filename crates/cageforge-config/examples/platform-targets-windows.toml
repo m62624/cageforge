@@ -28,7 +28,7 @@ rules = [
 mode = "enabled"
 domain_mode = "restricted"
 # Pathname Unix sockets are unsupported on Windows. For Windows named pipes,
-# local-ipc-platforms.toml illustrates a strict request refused before launch.
+# see local-ipc-platforms.toml for the explicit Windows pipe mode.
 unix_socket_mode = "disabled"
 local_network_access = "deny"
 domains = [

@@ -270,6 +270,15 @@ impl ConfigError {
                 DiagnosticStage::ConfigResolve,
                 "Profile inheritance contains a cycle.",
             ),
+            Self::InvalidValue { field, value, .. }
+                if field == "local_ipc.named_pipes"
+                    && value == crate::error::WINDOWS_PIPE_LIST_UNSUPPORTED =>
+            {
+                (
+                    DiagnosticStage::ConfigResolve,
+                    crate::error::WINDOWS_PIPE_LIST_UNSUPPORTED,
+                )
+            }
             Self::InvalidValue { .. } => (
                 DiagnosticStage::ConfigResolve,
                 "A profile field contains an invalid or incomplete value.",

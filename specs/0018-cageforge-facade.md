@@ -92,9 +92,10 @@ termination. All operations return the native backend's typed error.
 Rust callers select the [Windows command policy](0023-local-ipc-capability.md#windows-command-policy) with `WindowsNamedPipeMode`. The default is `Strict`.
 
 Local IPC uses the portable `LocalIpcEndpoint` model from Specification 0023.
-The model accepts Unix-socket paths and Windows named-pipe names in their
-respective platform overlays. The Windows backend refuses strict endpoint
-requests before spawn. An explicit `OsPolicy` request delegates pipe access
+The Rust model can represent strict Windows pipe endpoints. Windows TOML
+resolution rejects explicit endpoint lists. When strict isolation is requested
+through the Rust API, the current native backend refuses launch.
+An explicit `OsPolicy` request delegates pipe access
 to Windows when permitted by the effective ceiling.
 
 Preparation remains a separate, synchronous, side-effect-free step. It takes

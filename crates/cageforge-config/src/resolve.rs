@@ -204,6 +204,18 @@ impl Config {
         platform: Option<PlatformId>,
     ) -> Result<ResolvedProfile, ConfigError> {
         let merged = self.resolve_raw(name, platform)?;
+        if platform == Some(PlatformId::Windows)
+            && merged
+                .local_ipc
+                .as_ref()
+                .is_some_and(|ipc| ipc.named_pipes.is_some())
+        {
+            return Err(invalid_value(
+                name,
+                "local_ipc.named_pipes",
+                crate::error::WINDOWS_PIPE_LIST_UNSUPPORTED,
+            ));
+        }
         let policy = build::build_policy(
             merged.filesystem.as_ref(),
             merged.network.as_ref(),

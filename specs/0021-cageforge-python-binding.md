@@ -92,8 +92,9 @@ For an unsupported [Windows pipe policy](0023-local-ipc-capability.md#windows-co
 
 Local IPC follows the shared contract in Specification 0023. Python receives
 validated endpoint objects and the same platform-overlay behavior as Rust:
-absolute Unix-socket paths on Linux/macOS and named-pipe names on Windows.
-These names describe a strict request that the Windows backend rejects before launch. Unsupported endpoint kinds and native setup failures use stable exception
+absolute Unix-socket paths on Linux/macOS and the pipe mode on Windows.
+An explicit `named_pipes` list raises a configuration error when resolving for Windows.
+Unsupported endpoint kinds and native setup failures use stable exception
 categories before child creation; Python does not encode transports as an
 unvalidated string or widen a denied network policy.
 

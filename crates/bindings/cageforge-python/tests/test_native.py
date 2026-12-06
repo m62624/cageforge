@@ -181,13 +181,19 @@ def test_persistent_grant_store_uses_the_explicit_path(tmp_path: Path) -> None:
 
 
 def test_permission_request_exposes_typed_local_ipc_endpoints(tmp_path: Path) -> None:
+    if sys.platform == "win32":
+        with pytest.raises(CageforgeConfigurationError) as caught:
+            Cageforge.permission_request(local_ipc_toml(), context=runtime_context(tmp_path))
+        assert caught.value.field == "local_ipc.named_pipes"
+        assert "os_policy" in str(caught.value)
+        return
     request = Cageforge.permission_request(
         local_ipc_toml(), context=runtime_context(tmp_path)
     )
     try:
         endpoints = request.local_ipc()
         assert len(endpoints) == 1
-        assert endpoints[0].kind in {"unix_socket", "windows_named_pipe"}
+        assert endpoints[0].kind == "unix_socket"
         assert endpoints[0].value
     finally:
         request.close()
