@@ -1039,3 +1039,27 @@ fn composes_resolved_domain_safety_from_both_policies() {
         cageforge_policy::NetworkDecision::Allow
     );
 }
+
+#[test]
+fn windows_os_pipe_policy_requires_both_sides_to_opt_in() {
+    use cageforge_policy::WindowsNamedPipeMode::{OsPolicy, Strict};
+    let env = EnvironmentSpec::inherit_core();
+    for (request, ceiling, expected) in [
+        (Strict, Strict, Strict),
+        (Strict, OsPolicy, Strict),
+        (OsPolicy, Strict, Strict),
+        (OsPolicy, OsPolicy, OsPolicy),
+    ] {
+        let policy = SandboxPolicy::workspace()
+            .with_windows_named_pipe_mode(request)
+            .unwrap();
+        let ceiling = PolicyCeiling::new(
+            SandboxPolicy::full_access()
+                .with_windows_named_pipe_mode(ceiling)
+                .unwrap(),
+            env.clone(),
+        );
+        let sandbox = compose(CompositionRequest::new(&policy, &env, &ceiling)).unwrap();
+        assert_eq!(sandbox.network().windows_named_pipe_mode(), expected);
+    }
+}

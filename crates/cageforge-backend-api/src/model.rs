@@ -189,6 +189,8 @@ pub enum BackendCapability {
     NetworkLocalIpcDenyRules,
     /// Enforce typed Windows named-pipe local-IPC endpoints.
     NetworkWindowsNamedPipeRules,
+    /// Run Windows commands using the sandbox token's ambient named-pipe access.
+    NetworkWindowsNamedPipeOsPolicy,
     /// Start from all inherited environment variables.
     EnvironmentAll,
     /// Start from a backend-selected core environment.

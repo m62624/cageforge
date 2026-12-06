@@ -22,6 +22,17 @@ use crate::runner::stdio::WindowsStandardStreamError;
 use crate::setup::pinned::file::SetupPinnedFileError;
 use crate::setup::protocol::{SetupFailureCode, SetupStage};
 
+pub(crate) const PIPE_HINT: &str = r#"If owner policy permits, explicitly set windows_named_pipe_mode = "os_policy" in the owner-controlled Windows profile."#;
+
+fn unsupported_capability_message(capability: BackendCapability) -> String {
+    if capability == BackendCapability::NetworkWindowsNamedPipeRules {
+        return format!(
+            "Strict Windows named-pipe isolation is unavailable for this command. {PIPE_HINT}"
+        );
+    }
+    format!("Windows backend cannot safely enforce required capability: {capability}")
+}
+
 /// Failure while resolving one Windows account or group SID.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum WindowsAccountLookupError {
@@ -814,7 +825,7 @@ pub enum WindowsBackendError {
         source: Box<dyn std::error::Error + Send + Sync>,
     },
     /// A native capability was deliberately not advertised.
-    #[error("Windows backend cannot safely enforce required capability: {capability}")]
+    #[error("{}", unsupported_capability_message(*.capability))]
     UnsupportedCapability {
         /// Unsupported portable capability.
         capability: BackendCapability,

@@ -111,6 +111,8 @@ class CageforgeConfigurationError(CageforgeError):
     The TOML configuration or runtime context is invalid.
     """
     code: builtins.str
+    category: typing.Optional[builtins.str]
+    hint: typing.Optional[builtins.str]
     config_path: typing.Optional[builtins.str]
     profile: typing.Optional[builtins.str]
     platform: typing.Optional[builtins.str]
@@ -166,6 +168,8 @@ class CageforgeLaunchError(CageforgeError):
     The native sandbox process could not be launched.
     """
     code: builtins.str
+    category: typing.Optional[builtins.str]
+    hint: typing.Optional[builtins.str]
     config_path: typing.Optional[builtins.str]
     profile: typing.Optional[builtins.str]
     platform: typing.Optional[builtins.str]

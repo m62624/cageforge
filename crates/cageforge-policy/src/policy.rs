@@ -65,6 +65,15 @@ impl SandboxPolicy {
         )
     }
 
+    /// Selects the Windows named-pipe contract independently of TCP networking.
+    pub fn with_windows_named_pipe_mode(
+        mut self,
+        mode: crate::WindowsNamedPipeMode,
+    ) -> Result<Self, PolicyError> {
+        self.network = self.network.with_windows_named_pipe_mode(mode)?;
+        Ok(self)
+    }
+
     /// Returns the filesystem boundary.
     pub const fn filesystem(&self) -> &FilesystemPolicy {
         &self.filesystem

@@ -283,7 +283,7 @@ shows which profile to run on Linux, macOS, or Windows and how `minimal` maps
 to each native runtime.
 The [`local-ipc-platforms.toml`](crates/cageforge-config/examples/local-ipc-platforms.toml)
 example shows one profile with Linux/macOS Unix-socket overrides and a
-Windows named-pipe override. Windows does not silently fall back to TCP or an
+Windows named-pipe override. The [Windows command contract](specs/0023-local-ipc-capability.md#windows-command-policy) specifies strict refusal by default and an explicit owner-selected `os_policy` alternative. Windows does not silently fall back to TCP or an
 unsandboxed launch when named-pipe isolation is unsupported.
 The main package is published on [crates.io](https://crates.io/crates/cageforge).
 and in the package README files linked above.

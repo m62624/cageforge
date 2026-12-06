@@ -121,6 +121,8 @@ The binding must keep these invariants from the Rust facade:
 9. Native errors become Java exceptions with the original diagnostic text;
    Rust model types and native backend internals do not cross the ABI.
 
+For an unsupported [Windows pipe policy](0023-local-ipc-capability.md#windows-command-policy), `CageforgeLaunchException` carries the diagnostic code, category and hint.
+
 Local IPC follows Specification 0023 without a Java-specific transport string:
 the TOML profile carries platform overlays, and the binding exposes the same
 validated endpoint values and structured unsupported-capability failures as the

@@ -488,16 +488,14 @@ fn signal_unrelated_named_object() -> Result<(), String> {
 fn named_pipe_probe() -> Result<(), String> {
     let allowed = environment(NAMED_PIPE_ALLOWED)?;
     let denied = environment(NAMED_PIPE_DENIED)?;
-    let _allowed_handle = open_named_pipe(&allowed).map_err(|code| {
+    let _allowed_handle = open_named_pipe(&allowed, FILE_GENERIC_READ).map_err(|code| {
         format!("approved named pipe {allowed:?} was denied: Windows error {code}")
     })?;
-    match open_named_pipe(&denied) {
+    match open_named_pipe(&denied, FILE_GENERIC_WRITE) {
         Ok(_) => Err(format!("unapproved named pipe {denied:?} was accessible")),
-        Err(code) if code == ERROR_ACCESS_DENIED || code == ERROR_FILE_NOT_FOUND => {
-            std::io::stdout()
-                .write_all(b"named-pipe-ok")
-                .map_err(|error| format!("write named-pipe probe result: {error}"))
-        }
+        Err(ERROR_ACCESS_DENIED) => std::io::stdout()
+            .write_all(b"named-pipe-ok")
+            .map_err(|error| format!("write named-pipe probe result: {error}")),
         Err(code) => Err(format!(
             "unapproved named pipe {denied:?} returned unexpected Windows error {code}"
         )),
@@ -506,7 +504,7 @@ fn named_pipe_probe() -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
-fn open_named_pipe(name: &OsString) -> Result<OwnedHandle, u32> {
+fn open_named_pipe(name: &OsString, access: u32) -> Result<OwnedHandle, u32> {
     let wide = name
         .as_os_str()
         .encode_wide()
@@ -518,7 +516,7 @@ fn open_named_pipe(name: &OsString) -> Result<OwnedHandle, u32> {
     let handle = unsafe {
         CreateFileW(
             wide.as_ptr(),
-            FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+            access,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             std::ptr::null(),
             OPEN_EXISTING,
@@ -535,6 +533,7 @@ fn open_named_pipe(name: &OsString) -> Result<OwnedHandle, u32> {
 
 #[cfg(target_os = "windows")]
 fn named_pipe_descendant_probe() -> Result<(), String> {
+    named_pipe_probe()?;
     let executable = std::env::current_exe()
         .map_err(|error| format!("resolve named-pipe descendant fixture: {error}"))?;
     let status = Command::new(executable)

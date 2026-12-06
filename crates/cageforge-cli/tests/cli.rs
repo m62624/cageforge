@@ -113,6 +113,11 @@ fn help_output_is_snapshotted() {
             "On Windows, run `cageforge-cli setup install` once before the first `run`. It may request UAC and keeps the setup for later launches.\n\n",
             "",
         );
+    let help = help
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n");
     insta::assert_snapshot!(help);
 }
 
@@ -213,6 +218,15 @@ fn configuration_error_is_rendered_with_source_context() {
     let stderr = String::from_utf8_lossy(&output.stderr)
         .replace(&config.display().to_string(), "<config.toml>");
     insta::assert_snapshot!(stderr);
+    let json = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .args(["--diagnostic-format", "json", "run", "--config"])
+        .arg(&config)
+        .args(["--", "/bin/true"])
+        .output()
+        .unwrap();
+    assert_eq!(json.status.code(), Some(2));
+    let diagnostic: serde_json::Value = serde_json::from_slice(&json.stderr).unwrap();
+    assert!(stderr.contains(diagnostic["code"].as_str().unwrap()));
 }
 
 #[cfg(feature = "config")]

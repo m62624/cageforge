@@ -56,6 +56,8 @@ build does not compile Linux or macOS enforcement, and a Linux build does not
 compile Windows or macOS enforcement. Linux's bundled
 Bubblewrap option is explicit and keeps the same fixed verified resource
 contract as `cageforge-linux`.
+If Windows cannot enforce strict named-pipe isolation, `run` exits before starting the program. Its diagnostic identifies the [owner-controlled profile setting](0023-local-ipc-capability.md#windows-command-policy).
+
 The CLI reports a typed unsupported-capability error when a profile requests an
 endpoint kind that the target backend cannot enforce; it never widens the
 network policy or launches without the requested boundary.

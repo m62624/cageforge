@@ -124,6 +124,16 @@ impl CliError {
         2
     }
 
+    pub(crate) fn render_json(&self) -> serde_json::Value {
+        match self {
+            #[cfg(feature = "config")]
+            Self::Config(error) => serde_json::json!(error.diagnostic()),
+            #[cfg(feature = "config")]
+            Self::NativeDiagnostic { diagnostic, .. } => serde_json::json!(diagnostic),
+            _ => serde_json::json!({"code": "cli_error", "message": self.to_string()}),
+        }
+    }
+
     pub(crate) fn render(&self) -> String {
         match self {
             #[cfg(feature = "config")]

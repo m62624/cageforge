@@ -5,6 +5,7 @@ package ai.cageforge.smoke;
 import ai.cageforge.Cageforge;
 import ai.cageforge.CageforgeConfigurationException;
 import ai.cageforge.CageforgeException;
+import ai.cageforge.CageforgeLaunchException;
 import ai.cageforge.CageforgeProcess;
 import ai.cageforge.CageforgeProcessException;
 import ai.cageforge.CageforgeOwnerDirectoryException;
@@ -84,6 +85,9 @@ public final class Main {
 
                 [profiles.smoke.network]
                 mode = "disabled"
+
+                [profiles.smoke.platforms.windows.local_ipc]
+                windows_named_pipe_mode = "os_policy"
                 """.formatted(tomlString(currentDirectory), filesystemRule, WORKSPACE_ROOT);
 
         List<String> profileNames = Cageforge.profileNames(toml);
@@ -114,6 +118,19 @@ public final class Main {
             List<String> argv = windows
                     ? List.of(command.toString(), "/d", "/c", "echo", SMOKE_OUTPUT)
                     : List.of(command.toString(), SMOKE_OUTPUT);
+            if (windows) {
+                String strictToml = toml.replace("windows_named_pipe_mode = \"os_policy\"", "");
+                try (Cageforge runtime = openRuntime(strictToml, context, argv.get(0));
+                     SandboxProcess unexpected = runtime.launch(argv)) {
+                    throw new AssertionError("strict Windows pipe policy started a command");
+                } catch (CageforgeLaunchException failure) {
+                    if (!"windows_unsupported_capability".equals(failure.getCode())
+                            || !"unsupported".equals(failure.getCategory())
+                            || failure.getHint() == null || !failure.getHint().contains("os_policy")) {
+                        throw new AssertionError("unexpected Windows pipe diagnostic", failure);
+                    }
+                }
+            }
             try (Cageforge warmupRuntime = openRuntime(toml, context, argv.get(0))) {
                 runCommand(warmupRuntime, argv);
             }

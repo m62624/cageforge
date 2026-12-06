@@ -73,6 +73,8 @@ platform-specific native diagnostic codes and logical fields as the CLI, never
 let a Rust panic cross FFI, and never use raw stderr or a sentinel success value
 as the public error protocol.
 
+The [Windows command policy](0023-local-ipc-capability.md#windows-command-policy) specifies the diagnostic code and owner guidance for an unsupported strict launch.
+
 ## Verification
 
 Rust tests cover typed variants, shared native-code classification, source

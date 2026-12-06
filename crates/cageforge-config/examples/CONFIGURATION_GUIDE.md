@@ -63,11 +63,14 @@ The platform overlay changes only the native endpoint spelling: Linux and
 macOS use absolute Unix-socket paths, while Windows uses the local named-pipe
 namespace. An IPC rule never enables TCP loopback or unrelated local IPC.
 
-The Windows named-pipe backend applies a launch-scoped ACL grant to the exact
-pipe and restores the host ACL after the child exits. The child still needs
-the regular filesystem and environment declarations above. Python, Java, and
-Rust callers use the same endpoint kinds and receive the same fail-closed
-unsupported-capability behavior for a wrong platform endpoint.
+The Windows backend returns `windows_unsupported_capability` before starting a command with this strict profile. For an owner-approved command that can use the existing Windows pipe permissions, replace the entire Windows `local_ipc` table above with:
+
+```toml
+[profiles.tool.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+```
+
+The program and its descendants can then use any local named pipe accessible to their sandbox token. File and network restrictions still apply. A mandatory strict ceiling blocks this launch. The CLI, Rust, Python and JVM APIs share the same profile.
 
 Linux also needs a compatible Bubblewrap and unprivileged namespaces. The
 bundled feature supplies the pinned Bubblewrap resource:
