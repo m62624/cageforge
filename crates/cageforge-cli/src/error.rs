@@ -17,10 +17,10 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum CliError {
     /// The selected native backend could not be initialized.
-    #[error(transparent)]
+    #[error("{0}")]
     NativeSandbox(#[from] cageforge::NativeSandboxError),
     /// Preparation, launch, or lifecycle failed through the shared execution API.
-    #[error(transparent)]
+    #[error("{0}")]
     Execution(#[from] cageforge::SandboxExecutionError),
     /// The config feature is required for `run`.
     #[error("the CLI was built without the `config` feature; rebuild with `--features config`")]
@@ -45,7 +45,7 @@ pub enum CliError {
     Config(#[from] cageforge::ConfigError),
     /// A typed configuration failure with a safe excerpt from its source.
     #[cfg(feature = "config")]
-    #[error(transparent)]
+    #[error("{0}")]
     ReportedConfig(#[from] cageforge::ReportedConfigError),
     /// A native failure enriched with the selected profile's source context.
     #[cfg(feature = "config")]
@@ -128,7 +128,7 @@ pub enum CliError {
     Macos(#[from] cageforge::MacosBackendError),
     /// macOS helper configuration could not be validated.
     #[cfg(target_os = "macos")]
-    #[error(transparent)]
+    #[error("{0}")]
     MacosConfig(#[from] cageforge::MacosBackendConfigError),
 }
 

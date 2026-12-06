@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[native_termination_failed] Sandbox termination failed. The exact authorization cause is not established.
+  stage: cleanup
+  platform: windows
+  operation: terminate
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "cleanup",
+  "code": "native_termination_failed",
+  "decision_source": "os",
+  "message": "Sandbox termination failed. The exact authorization cause is not established.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "terminate",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "cleanup"
+}

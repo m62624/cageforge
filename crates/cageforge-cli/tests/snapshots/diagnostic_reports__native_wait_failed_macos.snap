@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[native_wait_failed] Waiting for the sandbox failed. The exact authorization cause is not established.
+  stage: wait for workload
+  platform: macos
+  operation: wait
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "runtime",
+  "code": "native_wait_failed",
+  "decision_source": "os",
+  "message": "Waiting for the sandbox failed. The exact authorization cause is not established.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "wait",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "wait"
+}

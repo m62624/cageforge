@@ -5,8 +5,8 @@
 use std::error::Error;
 
 use cageforge_backend_api::{
-    BackendDiagnostic, BackendDiagnosticMetadata, DiagnosticCategory, DiagnosticReport,
-    DiagnosticStage, SandboxExecutionError,
+    BackendDiagnostic, BackendDiagnosticMetadata, DiagnosticCategory, DiagnosticDecisionSource,
+    DiagnosticReport, DiagnosticStage, SandboxExecutionError,
 };
 
 use crate::DynSandbox;
@@ -127,38 +127,61 @@ pub fn native_diagnostic_metadata(error: &(dyn Error + 'static)) -> NativeDiagno
 /// native error retains only the stage known at the dynamic facade boundary.
 pub fn native_diagnostic_report(error: &(dyn Error + 'static)) -> DiagnosticReport {
     let metadata = native_diagnostic_metadata(error);
-    let mut report = backend_owned_report(error).unwrap_or_else(|| metadata.diagnostic_report());
-    if !metadata.is_classified() && report.stage == DiagnosticStage::Unknown {
+    let owned = backend_owned_report(error);
+    let unclassified = owned.is_none() && !metadata.is_classified();
+    let mut report = owned.unwrap_or_else(|| metadata.diagnostic_report());
+    if unclassified {
         if let Some(error) = find_error_source::<SandboxExecutionError>(error) {
             use DiagnosticCategory as Category;
             use DiagnosticStage as Stage;
-            let (category, stage, summary) = match error {
+            let (code, category, stage, operation, summary) = match error {
                 SandboxExecutionError::Prepare { .. } => (
+                    "native_prepare_failed",
                     Category::Setup,
                     Stage::Prepare,
+                    "prepare",
                     "Sandbox preparation failed.",
                 ),
-                SandboxExecutionError::Spawn { .. } => {
-                    (Category::Launch, Stage::Spawn, "Sandbox launch failed.")
-                }
-                SandboxExecutionError::Wait { .. } | SandboxExecutionError::TryWait { .. } => (
+                SandboxExecutionError::Spawn { .. } => (
+                    "native_spawn_failed",
+                    Category::Launch,
+                    Stage::Spawn,
+                    "launch",
+                    "Sandbox launch failed.",
+                ),
+                SandboxExecutionError::TryWait { .. } => (
+                    "native_try_wait_failed",
                     Category::Runtime,
                     Stage::Wait,
+                    "try_wait",
+                    "Checking sandbox completion failed.",
+                ),
+                SandboxExecutionError::Wait { .. } => (
+                    "native_wait_failed",
+                    Category::Runtime,
+                    Stage::Wait,
+                    "wait",
                     "Waiting for the sandbox failed.",
                 ),
                 SandboxExecutionError::Kill { .. } => (
+                    "native_termination_failed",
                     Category::Cleanup,
                     Stage::Cleanup,
+                    "terminate",
                     "Sandbox termination failed.",
                 ),
                 _ => (
+                    "native_operation_failed",
                     Category::Internal,
                     Stage::Unknown,
+                    "manage_sandbox",
                     "A sandbox operation failed.",
                 ),
             };
+            report.code = code.to_owned();
             report.category = category;
             report.stage = stage;
+            report.operation = Some(operation.to_owned());
             report.message = format!("{summary} The exact authorization cause is not established.");
         } else if let Some(error) = find_error_source::<NativeSandboxError>(error) {
             match error {
@@ -171,12 +194,25 @@ pub fn native_diagnostic_report(error: &(dyn Error + 'static)) -> DiagnosticRepo
                 }
                 NativeSandboxError::Initialization { .. } => {
                     report.category = DiagnosticCategory::Setup;
+                    report.code = "native_initialization_failed".to_owned();
                     report.message =
                         "Native sandbox initialization failed. The exact cause is not established."
                             .to_owned();
                 }
             }
             report.stage = DiagnosticStage::Prepare;
+            report.operation = Some("initialize_backend".to_owned());
+        }
+        // An opaque error may still retain a real, typed I/O status. Report
+        // it in the host namespace without inferring an authorization rule
+        // or copying a localized error message or unknown object name.
+        if let Some(fact) =
+            find_error_source::<std::io::Error>(error).and_then(crate::diagnostic::host_io_fact)
+        {
+            report.native.push(fact);
+            report.decision_source = Some(DiagnosticDecisionSource::Os);
+        } else {
+            report.decision_source = Some(DiagnosticDecisionSource::Unknown);
         }
     }
     report

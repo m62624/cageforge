@@ -345,7 +345,9 @@ fn describe(error: &(dyn std::error::Error + 'static)) -> DiagnosticReport {
 Permission and store errors use `permission_diagnostic_report` and
 `store_diagnostic_report`; owner-directory errors use
 `owner_directory_diagnostic_report`; host-side preflight access failures use
-`PreflightAccessError::diagnostic_report`. Gateway-configuration errors use
+`PreflightAccessError::diagnostic_report`. Unclassified native errors retain
+known execution stages and typed host I/O status values without inventing
+an authorization cause. Gateway-configuration errors use
 `gateway_config_diagnostic_report`. `DiagnosticTraceRecorder` supports
 caller-selected bounded lifecycle observations and separate trace sinks,
 without changing the operation result. Native OS event collection is not

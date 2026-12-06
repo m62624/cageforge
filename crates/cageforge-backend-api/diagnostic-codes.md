@@ -264,6 +264,17 @@ may have a known file path without a source excerpt or native error number.
 | windows_account_verify_privileged_group_membership | setup | prepare |
 | windows_account_verify_unexpected_group_membership | setup | prepare |
 | native_unsupported_platform | unsupported | prepare |
+| native_initialization_failed | setup | prepare |
+| native_prepare_failed | setup | prepare |
+| native_spawn_failed | launch | spawn |
+| native_try_wait_failed | runtime | wait |
+| native_wait_failed | runtime | wait |
+| native_termination_failed | cleanup | cleanup |
+| native_operation_failed | internal | unknown |
+| linux_native_error | internal | unknown |
+| macos_native_error | internal | unknown |
+| windows_native_error | internal | unknown |
+| native_error | internal | unknown |
 
 Native platform and logical field are present when the owner identifies
 them. The facade can attach profile, path, location and executable context.
@@ -277,8 +288,10 @@ guess an owning rule or suggest changing permissions.
 The generic legacy codes `linux_native_error`, `macos_native_error`,
 `windows_native_error` and `native_error` are fallback classifications;
 they do not identify a detailed cause. The typed dynamic execution wrapper
-can identify the stage at which an unclassified error surfaced. No rule,
-native status domain or advice is inferred from the fallback code.
+selects a distinct fallback report code and the stage/operation at which an
+unclassified error surfaced. A retained typed I/O source can supply a numeric
+host status even when the failing resource is unknown. No rule, status domain
+or advice is inferred from the fallback code itself.
 
 ## CLI-owned failures
 
@@ -474,6 +487,7 @@ platform. Neither kind of test is a substitute for native enforcement coverage.
 | Python profile_names | Linux, macOS, Windows | malformed source | existing exception class, code, report and source marker | test_configuration_failures_are_structured |
 | JVM profileNames | Linux, macOS, Windows | malformed source | existing exception class, code and report | JVM consumer typed-errors check |
 | Rust native report | Linux | typed timeout value | timeout, linux_process_timed_out, original typed source | native_report_preserves_typed_classification_without_config |
+| Rust dynamic execution / CLI | Linux, macOS, Windows | opaque native failure with or without typed I/O source | operation-specific native_* fallback code, known stage, actual host status when retained, unknown authorization cause/object | opaque_native_operation_reports_retain_only_observed_facts |
 | Rust portable backend contract | Linux, macOS, Windows | required capability not advertised | unsupported, backend_unsupported_capability, stable capability name | every_capability_has_a_human_readable_description |
 | Rust facade | Linux | typed process-start error | launch, typed errno and unknown authorization cause | typed_launch_errno_report_is_shared_without_toml |
 | Rust facade | Linux | typed portable backend contract error | unsupported, backend_unsupported_capability, same owner report | portable_contract_report_survives_native_wrapper_without_toml |

@@ -384,6 +384,143 @@ fn preflight_variants_have_named_reports() {
 }
 
 #[test]
+fn opaque_native_operation_reports_retain_only_observed_facts() {
+    use cageforge::{
+        DiagnosticCategory as Category, DiagnosticDecisionSource, DiagnosticReport,
+        DiagnosticStage as Stage, NativeDiagnosticFact, NativeSandboxError, SandboxExecutionError,
+    };
+    for (code, category, stage, operation, summary) in [
+        (
+            "native_prepare_failed",
+            Category::Setup,
+            Stage::Prepare,
+            "prepare",
+            "Sandbox preparation failed. The exact authorization cause is not established.",
+        ),
+        (
+            "native_spawn_failed",
+            Category::Launch,
+            Stage::Spawn,
+            "launch",
+            "Sandbox launch failed. The exact authorization cause is not established.",
+        ),
+        (
+            "native_try_wait_failed",
+            Category::Runtime,
+            Stage::Wait,
+            "try_wait",
+            "Checking sandbox completion failed. The exact authorization cause is not established.",
+        ),
+        (
+            "native_wait_failed",
+            Category::Runtime,
+            Stage::Wait,
+            "wait",
+            "Waiting for the sandbox failed. The exact authorization cause is not established.",
+        ),
+        (
+            "native_termination_failed",
+            Category::Cleanup,
+            Stage::Cleanup,
+            "terminate",
+            "Sandbox termination failed. The exact authorization cause is not established.",
+        ),
+        (
+            "native_initialization_failed",
+            Category::Setup,
+            Stage::Prepare,
+            "initialize_backend",
+            "Native sandbox initialization failed. The exact cause is not established.",
+        ),
+    ] {
+        for (platform, fact) in [
+            ("linux", NativeDiagnosticFact::Errno { code: 5, api: None }),
+            ("macos", NativeDiagnosticFact::Errno { code: 5, api: None }),
+            (
+                "windows",
+                NativeDiagnosticFact::Win32 { code: 5, api: None },
+            ),
+        ] {
+            let mut report = DiagnosticReport::new(category, code, stage, summary);
+            report.platform = Some(platform.to_owned());
+            report.operation = Some(operation.to_owned());
+            report.decision_source = Some(DiagnosticDecisionSource::Os);
+            report.native.push(fact);
+            if std::env::consts::OS == platform {
+                let source = Box::new(std::io::Error::from_raw_os_error(5));
+                let error = match code {
+                    "native_prepare_failed" => {
+                        CliError::Execution(SandboxExecutionError::Prepare { source })
+                    }
+                    "native_spawn_failed" => {
+                        CliError::Execution(SandboxExecutionError::Spawn { source })
+                    }
+                    "native_try_wait_failed" => {
+                        CliError::Execution(SandboxExecutionError::TryWait { source })
+                    }
+                    "native_wait_failed" => {
+                        CliError::Execution(SandboxExecutionError::Wait { source })
+                    }
+                    "native_termination_failed" => {
+                        CliError::Execution(SandboxExecutionError::Kill { source })
+                    }
+                    "native_initialization_failed" => {
+                        CliError::NativeSandbox(NativeSandboxError::Initialization { source })
+                    }
+                    _ => unreachable!(),
+                };
+                assert_eq!(cageforge::native_diagnostic_report(&error), report);
+                assert_eq!(error.diagnostic_report(), report);
+                assert_eq!(
+                    cageforge::native_diagnostic_metadata(&error).code(),
+                    format!("{platform}_native_error")
+                );
+            }
+            snapshot(&format!("{code}_{platform}"), &report);
+        }
+    }
+    let opaque = SandboxExecutionError::Spawn {
+        source: Box::new(std::io::Error::other("private-fixture-value")),
+    };
+    let actual = cageforge::native_diagnostic_report(&opaque);
+    assert_eq!(
+        actual.decision_source,
+        Some(DiagnosticDecisionSource::Unknown)
+    );
+    assert!(actual.native.is_empty());
+    assert!(actual.resource.is_none());
+    assert!(!actual.render_human().contains("private-fixture-value"));
+    assert!(!actual.to_json().unwrap().contains("private-fixture-value"));
+    for platform in ["linux", "macos", "windows"] {
+        let mut report = DiagnosticReport::new(
+            Category::Launch,
+            "native_spawn_failed",
+            Stage::Spawn,
+            "Sandbox launch failed. The exact authorization cause is not established.",
+        );
+        report.platform = Some(platform.to_owned());
+        report.operation = Some("launch".to_owned());
+        report.decision_source = Some(DiagnosticDecisionSource::Unknown);
+        if std::env::consts::OS == platform {
+            assert_eq!(actual, report);
+        }
+        snapshot(&format!("native_spawn_unknown_cause_{platform}"), &report);
+    }
+    let unsupported = NativeSandboxError::UnsupportedPlatform {
+        target_os: "fixture-target",
+    };
+    let report = cageforge::native_diagnostic_report(&unsupported);
+    assert_eq!(report.code, "native_unsupported_platform");
+    assert_eq!(report.category, Category::Unsupported);
+    assert_eq!(report.platform.as_deref(), Some("fixture-target"));
+    assert_eq!(
+        CliError::NativeSandbox(unsupported).diagnostic_report(),
+        report
+    );
+    snapshot("native_unsupported_platform", &report);
+}
+
+#[test]
 fn preflight_access_errors_have_named_reports() {
     use cageforge::{
         DiagnosticCategory, DiagnosticDecisionSource, DiagnosticWorkloadState,

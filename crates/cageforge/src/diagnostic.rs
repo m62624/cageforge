@@ -25,22 +25,27 @@ pub fn store_diagnostic_report(error: &StoreError) -> DiagnosticReport {
 pub fn owner_directory_diagnostic_report(error: &OwnerDirectoryError) -> DiagnosticReport {
     let mut report = permission_report(error.diagnostic_metadata());
     if let OwnerDirectoryError::Io(source) = error
-        && let Some(code) = source.raw_os_error()
+        && let Some(fact) = host_io_fact(source)
     {
         report.platform = Some(std::env::consts::OS.to_owned());
         report.decision_source = Some(DiagnosticDecisionSource::Os);
-        #[cfg(unix)]
-        let fact = NativeDiagnosticFact::Errno { code, api: None };
-        #[cfg(windows)]
-        let fact = NativeDiagnosticFact::Win32 {
-            code: code as u32,
-            api: None,
-        };
-        #[cfg(not(any(unix, windows)))]
-        let fact = NativeDiagnosticFact::Unclassified { code: code as u32 };
         report.native.push(fact);
     }
     report
+}
+
+pub(crate) fn host_io_fact(error: &std::io::Error) -> Option<NativeDiagnosticFact> {
+    let code = error.raw_os_error()?;
+    #[cfg(unix)]
+    let fact = NativeDiagnosticFact::Errno { code, api: None };
+    #[cfg(windows)]
+    let fact = NativeDiagnosticFact::Win32 {
+        code: code as u32,
+        api: None,
+    };
+    #[cfg(not(any(unix, windows)))]
+    let fact = NativeDiagnosticFact::Unclassified { code: code as u32 };
+    Some(fact)
 }
 
 fn permission_report(metadata: PermissionDiagnosticMetadata) -> DiagnosticReport {
