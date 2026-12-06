@@ -678,6 +678,9 @@ fn execute_native_inner(
         Some(recorder) => backend.launch_with_trace(request, &invocation.context, recorder),
         None => backend.launch(request, &invocation.context),
     }?;
+    if let Some(recorder) = trace.as_deref_mut() {
+        recorder.record_inherited_workload_output();
+    }
     let status = observe(&mut trace, TraceOperation::Wait, || child.wait())?;
     if let Some(recorder) = trace {
         recorder.record_workload_exit(status);

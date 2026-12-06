@@ -38,6 +38,9 @@ pub struct DiagnosticTrace {
     pub backend: Option<TraceBackend>,
     /// Availability of the observation sources.
     pub collectors: TraceCollectors,
+    /// Origin and routing of the workload output when the launcher inherits both streams.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workload_output: Option<&'static str>,
     /// Scope of file-open evidence for the selected backend. This describes
     /// the active adapter, independent of host-wide auditing configuration.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -197,6 +200,7 @@ impl DiagnosticTraceRecorder {
                     lifecycle: TraceCollectorAvailability::Available,
                     native_operations: TraceCollectorAvailability::Unavailable,
                 },
+                workload_output: None,
                 file_open_limitation: None,
                 events: Vec::new(),
                 dropped_events: 0,
@@ -222,6 +226,12 @@ impl DiagnosticTraceRecorder {
                 "The Windows launcher receives process status. File access failure auditing depends on host audit policy and the file audit settings."
             }
         });
+    }
+
+    /// Marks a successfully launched workload whose output goes directly to
+    /// inherited stdout and stderr. Stream contents stay outside the trace.
+    pub fn record_inherited_workload_output(&mut self) {
+        self.trace.workload_output = Some("child_on_inherited_streams");
     }
 
     /// Records a fixed-label observation.
@@ -378,6 +388,11 @@ impl DiagnosticTrace {
         );
         if let Some(backend) = self.backend {
             output.push_str(&format!("\n  backend: {}", backend.label()));
+        }
+        if self.workload_output.is_some() {
+            output.push_str(
+                "\n  workload messages: emitted by the child on inherited stdout and stderr",
+            );
         }
         if let Some(scope) = self.file_open_limitation {
             output.push_str(&format!("\n  file-open evidence: {scope}"));

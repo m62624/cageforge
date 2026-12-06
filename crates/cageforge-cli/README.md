@@ -184,7 +184,17 @@ prepare, spawn and wait steps are observed separately. It preserves
 standard output and the original exit status, including the full 32-bit
 Windows status. Native operation collection is
 unavailable in the current implementation on Linux, macOS and Windows; the
-trace explicitly reports that limitation. An observed error or nonzero child
+trace describes the selected backend's file-open visibility under
+`file_open_limitation`. This describes the adapter's coverage. It does not
+probe the host's audit settings. After spawn, `workload_output` identifies
+the child's inherited standard streams. The child's own explanation stays
+in its original language on those streams.
+
+Linux file notifications lack the process identity needed to attribute a
+read to this workload ([inotify](https://man7.org/linux/man-pages/man7/inotify.7.html),
+[unprivileged fanotify](https://man7.org/linux/man-pages/man2/fanotify_init.2.html)).
+On macOS an Endpoint Security client needs an [Apple entitlement](https://developer.apple.com/documentation/BundleResources/Entitlements/com.apple.developer.endpoint-security.client).
+On Windows file access failure records depend on both [audit policy and a matching SACL](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/audit-file-system). An observed error or nonzero child
 exit is not by itself evidence of a policy denial. Collection includes no raw
 arguments, environment values or stream payloads and does not change policy.
 

@@ -33,6 +33,7 @@ def exercise(workspace, service, profile, mode, trace):
     record = json.loads(result.stderr[len(authored):])
     assert record["backend"] == OS
     assert record["collectors"]["native_operations"] == "unavailable"
+    assert record["workload_output"] == "child_on_inherited_streams"
     assert record["file_open_limitation"]
     exits = [event for event in record["events"] if event["operation"] == "workload_exit"]
     assert len(exits) == 1 and exits[0]["exit_code"] == status, exits
