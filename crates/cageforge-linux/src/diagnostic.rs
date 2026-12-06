@@ -8,6 +8,7 @@ use cageforge_backend_api::{
 };
 
 use crate::error::LinuxBackendError;
+use crate::{LinuxHelperSetupFailureKind, SetupHandshakeError};
 
 impl BackendDiagnostic for LinuxBackendError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
@@ -101,6 +102,7 @@ impl BackendDiagnostic for LinuxBackendError {
             Self::ProtectedPathMonitorSetupFailed { source, .. } => linux_io_report("linux_protected_path_monitor_setup_failed", Category::Setup, Stage::Prepare, "prepare_boundary", "A required monitoring operation could not be started.", source),
             Self::ProtectedPathMonitorFailed { source, .. } => linux_io_report("linux_protected_path_monitor_failed", Category::Runtime, Stage::Run, "run_workload", "A required monitoring operation failed.", source),
             Self::ProtectedPathMonitorPanicked { .. } => linux_report("linux_protected_path_monitor_panicked", Category::Internal, Stage::Run, "run_workload", "A required monitoring operation failed."),
+            Self::SetupHandshakeFailed { source: SetupHandshakeError::HelperRejected { failure }, .. } => linux_errno_report("linux_setup_handshake_failed", Category::Setup, Stage::Spawn, "start_boundary", "The Linux boundary did not complete launch preparation.", failure.raw_os_error()),
             Self::SetupHandshakeFailed { .. } => linux_report("linux_setup_handshake_failed", Category::Setup, Stage::Spawn, "start_boundary", "The Linux boundary did not complete launch preparation."),
             Self::CommandStatusFailed { .. } => linux_report("linux_command_status_failed", Category::Runtime, Stage::Wait, "wait_process", "The workload outcome could not be received."),
             Self::HardeningHelperRuntimeFailed { failure } => linux_errno_report("linux_hardening_helper_runtime_failed", Category::Runtime, Stage::Run, "run_workload", "The Linux execution helper returned a failure.", failure.raw_os_error()),
@@ -142,10 +144,18 @@ impl BackendDiagnostic for LinuxBackendError {
                     source = error.source();
                 }
             }
-            if let Self::EnvironmentPreparationFailed { source } = self {
-                report.with_cause(&source.diagnostic_report())
-            } else {
-                report
+            match self {
+                Self::EnvironmentPreparationFailed { source } => {
+                    report.with_cause(&source.diagnostic_report())
+                }
+                Self::SetupHandshakeFailed {
+                    source: SetupHandshakeError::HelperRejected { failure },
+                    ..
+                } if failure.kind() == LinuxHelperSetupFailureKind::CommandStart => {
+                    let cause = linux_errno_report("linux_helper_command_start_failed", Category::Launch, Stage::Spawn, "create_process", "The requested program could not be started. The exact authorization cause is not established.", failure.raw_os_error()).diagnostic_report();
+                    report.with_cause(&cause)
+                }
+                _ => report,
             }
         }
     }

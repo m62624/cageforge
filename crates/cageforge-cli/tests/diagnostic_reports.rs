@@ -289,8 +289,20 @@ fn macos_contracts() -> Vec<(&'static str, DiagnosticReport)> {
         value: Some("stdio_pipe".to_owned()),
     });
     vec![
-        ("macos_executable_root_missing", root()),
-        ("macos_executable_root_not_directory", root()),
+        ("macos_executable_root_missing", {
+            let mut report = root();
+            report.code = "macos_executable_root_missing".to_owned();
+            report.message = "The configured executable root does not exist.".to_owned();
+            report.operation = Some("validate_executable_root".to_owned());
+            report
+        }),
+        ("macos_executable_root_not_directory", {
+            let mut report = root();
+            report.code = "macos_executable_root_not_directory".to_owned();
+            report.message = "The configured executable root is not a directory.".to_owned();
+            report.operation = Some("validate_executable_root".to_owned());
+            report
+        }),
         ("macos_executable_root_invalid", root()),
         (
             "macos_executable_root_not_readable",

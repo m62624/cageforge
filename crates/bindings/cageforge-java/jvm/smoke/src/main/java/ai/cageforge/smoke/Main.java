@@ -6,6 +6,7 @@ import ai.cageforge.Cageforge;
 import ai.cageforge.CageforgeConfigurationException;
 import ai.cageforge.CageforgeException;
 import ai.cageforge.CageforgeInvalidPageSizeException;
+import ai.cageforge.CageforgeLaunchException;
 import ai.cageforge.CageforgeProcess;
 import ai.cageforge.CageforgeProcessException;
 import ai.cageforge.CageforgeWindowsSetupException;
@@ -57,6 +58,46 @@ public final class Main {
                 throw new AssertionError("Windows setup report differs from the Rust report");
             }
             System.out.println("windows-missing-setup-report=ok");
+        }
+    }
+
+    private static void verifyMissingCommandReport(String toml, RuntimeContext context, Path program) {
+        try (Cageforge runtime = openRuntime(toml, context, program.toString())) {
+            try (SandboxProcess ignored = runtime.launch(List.of(program.toString()))) {
+                throw new AssertionError("missing command was accepted as a launch");
+            } catch (CageforgeLaunchException expected) {
+                String report = expected.getDiagnosticJson();
+                if (report == null || !report.contains("\"code\":\"linux_setup_handshake_failed\"")
+                        || !report.contains("\"category\":\"setup\"")
+                        || !report.contains("\"stage\":\"spawn\"")
+                        || !report.contains("\"platform\":\"linux\"")
+                        || !report.contains("\"native\":[{\"domain\":\"errno\",\"code\":2}]")
+                        || !report.contains("\"code\":\"linux_helper_command_start_failed\"")) {
+                    throw new AssertionError("missing command report differs from the Rust report");
+                }
+                System.out.println("linux-missing-command-report=ok");
+            }
+        }
+    }
+
+    private static void verifyMissingRuntimeRootReport(String toml, RuntimeContext context, Path root) {
+        String invalid = toml + "\n[profiles.smoke.platforms.macos.runtime]\nexecutable_roots = [\""
+                + tomlString(root) + "\"]\n";
+        try (Cageforge runtime = openRuntime(invalid, context, "/bin/echo")) {
+            try (SandboxProcess ignored = runtime.launch(List.of("/bin/echo"))) {
+                throw new AssertionError("missing executable root was accepted");
+            } catch (CageforgeLaunchException expected) {
+                String report = expected.getDiagnosticJson();
+                if (report == null || !report.contains("\"code\":\"macos_executable_root_missing\"")
+                        || !report.contains("\"category\":\"configuration\"")
+                        || !report.contains("\"stage\":\"prepare\"")
+                        || !report.contains("\"platform\":\"macos\"")
+                        || !report.contains("\"field\":\"runtime.executable_roots\"")
+                        || !"macos_invalid_executable_root".equals(expected.getCode())) {
+                    throw new AssertionError("missing runtime root report differs from the Rust report");
+                }
+                System.out.println("macos-missing-runtime-root-report=ok");
+            }
         }
     }
 
@@ -168,6 +209,12 @@ public final class Main {
                     throw new CageforgeException("Windows setup did not become ready");
                 }
                 WindowsSetup.verify();
+            }
+            String nativeTarget = Cageforge.nativeTarget();
+            if (nativeTarget.startsWith("linux-")) {
+                verifyMissingCommandReport(toml, context, currentDirectory.resolve("missing-command"));
+            } else if (nativeTarget.startsWith("macos-")) {
+                verifyMissingRuntimeRootReport(toml, context, currentDirectory.resolve("missing-runtime"));
             }
             System.out.println("stage=concurrent-instances");
             List<String> argv = windows

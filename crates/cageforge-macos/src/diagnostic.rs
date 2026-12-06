@@ -25,23 +25,25 @@ impl BackendDiagnostic for MacosFilesystemError {
                 Some("runtime.executable_roots"),
             )
             .with_classification(
-                "macos_invalid_executable_root",
+                "macos_executable_root_missing",
                 Category::Configuration,
                 Stage::Prepare,
-                "The configured executable root is invalid or unavailable.",
+                "The configured executable root does not exist.",
                 Some("macos"),
-            ),
+            )
+            .with_operation("validate_executable_root"),
             Self::ExecutableRootNotDirectory { .. } => BackendDiagnosticMetadata::new(
                 "macos_invalid_executable_root",
                 Some("runtime.executable_roots"),
             )
             .with_classification(
-                "macos_invalid_executable_root",
+                "macos_executable_root_not_directory",
                 Category::Configuration,
                 Stage::Prepare,
-                "The configured executable root is invalid or unavailable.",
+                "The configured executable root is not a directory.",
                 Some("macos"),
-            ),
+            )
+            .with_operation("validate_executable_root"),
             Self::ExecutableRootNotReadable { .. } => BackendDiagnosticMetadata::new(
                 "macos_invalid_executable_root",
                 Some("runtime.executable_roots"),

@@ -2,17 +2,19 @@
 source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
-[macos_invalid_executable_root] The configured executable root is invalid or unavailable.
+[macos_executable_root_missing] The configured executable root does not exist.
   stage: prepare backend
   platform: macos
   field: runtime.executable_roots
+  operation: validate_executable_root
 
 JSON:
 {
   "category": "configuration",
-  "code": "macos_invalid_executable_root",
+  "code": "macos_executable_root_missing",
   "field": "runtime.executable_roots",
-  "message": "The configured executable root is invalid or unavailable.",
+  "message": "The configured executable root does not exist.",
+  "operation": "validate_executable_root",
   "platform": "macos",
   "schema_version": 1,
   "severity": "error",

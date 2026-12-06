@@ -402,3 +402,28 @@ fn linux_extended_report_codes_have_individual_snapshots() {
         snapshot(name, &report);
     }
 }
+
+#[test]
+fn linux_missing_program_report_retains_typed_start_cause() {
+    let error = Error::SetupHandshakeFailed {
+        source: SetupHandshakeError::HelperRejected {
+            failure: cageforge::LinuxHelperSetupFailure::new(
+                cageforge::LinuxHelperSetupFailureKind::CommandStart,
+                Some(2),
+            ),
+        },
+        diagnostic: "private-fixture-value".to_owned(),
+    };
+    let report = error.diagnostic_report();
+    assert_eq!(report.code, "linux_setup_handshake_failed");
+    assert_eq!(
+        report.native,
+        [cageforge::NativeDiagnosticFact::Errno { code: 2, api: None }]
+    );
+    assert_eq!(report.causes.len(), 1);
+    assert_eq!(report.causes[0].code, "linux_helper_command_start_failed");
+    assert_eq!(cageforge::native_diagnostic_report(&error), report);
+    assert_eq!(CliError::Linux(error).diagnostic_report(), report);
+    assert!(!report.to_json().unwrap().contains("private-fixture-value"));
+    snapshot("linux_setup_handshake_command_start", &report);
+}

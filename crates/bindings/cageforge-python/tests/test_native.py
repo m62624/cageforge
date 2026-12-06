@@ -19,6 +19,7 @@ from cageforge import (
     CageforgeEscalationError,
     CageforgeInvalidCursorError,
     CageforgeInvalidGrantIdError,
+    CageforgeLaunchError,
     CageforgePermissionError,
     CageforgeProcessError,
     CageforgeStorePathError,
@@ -470,3 +471,38 @@ def test_async_wait_cancellation_terminates_the_process(tmp_path: Path) -> None:
     finally:
         process.close()
         runtime.close()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS executable-root validation")
+def test_macos_missing_executable_root_has_typed_report(tmp_path: Path) -> None:
+    context = runtime_context(tmp_path)
+    missing = tmp_path / "missing-runtime"
+    assert not missing.exists()
+    toml = (
+        smoke_toml()
+        + "\n[profiles.smoke.platforms.macos.runtime]\nexecutable_roots = ["
+        + json.dumps(str(missing))
+        + "]\n"
+    )
+    grant = smoke_grant(toml, context)
+    try:
+        runtime = Cageforge.from_toml(toml, context=context, grant=grant)
+        try:
+            with pytest.raises(CageforgeLaunchError) as caught:
+                runtime.launch(["/bin/echo"])
+            diagnostic_json = caught.value.diagnostic_json
+            assert diagnostic_json is not None
+            report = json.loads(diagnostic_json)
+            assert report["schema_version"] == 1
+            assert report["code"] == "macos_executable_root_missing"
+            assert report["category"] == "configuration"
+            assert report["stage"] == "prepare" and report["platform"] == "macos"
+            assert report["field"] == "runtime.executable_roots"
+            assert report["operation"] == "validate_executable_root"
+            assert report["profile"] == "smoke"
+            assert "native" not in report and "causes" not in report
+            assert caught.value.code == "macos_invalid_executable_root"
+        finally:
+            runtime.close()
+    finally:
+        grant.close()

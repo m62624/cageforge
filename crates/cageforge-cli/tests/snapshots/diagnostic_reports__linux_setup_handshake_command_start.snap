@@ -1,0 +1,38 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_setup_handshake_failed] The Linux boundary did not complete launch preparation.
+  stage: create process
+  platform: linux
+  operation: start_boundary
+  decision source: operating system
+  native: errno 2
+  Causes (1):
+    1. [linux_helper_command_start_failed] The requested program could not be started. The exact authorization cause is not established.
+
+JSON:
+{
+  "category": "setup",
+  "causes": [
+    {
+      "category": "launch",
+      "code": "linux_helper_command_start_failed",
+      "message": "The requested program could not be started. The exact authorization cause is not established."
+    }
+  ],
+  "code": "linux_setup_handshake_failed",
+  "decision_source": "os",
+  "message": "The Linux boundary did not complete launch preparation.",
+  "native": [
+    {
+      "code": 2,
+      "domain": "errno"
+    }
+  ],
+  "operation": "start_boundary",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "spawn"
+}

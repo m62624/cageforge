@@ -29,6 +29,11 @@ expected_markers=(
     'stdio-routing=ok'
 )
 
+case "$expected_target" in
+    linux-*) expected_markers+=('linux-missing-command-report=ok') ;;
+    macos-*) expected_markers+=('macos-missing-runtime-root-report=ok') ;;
+esac
+
 if [[ ${CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP:-} == 1 ]]; then
     expected_markers+=('windows-missing-setup-report=ok')
 fi
