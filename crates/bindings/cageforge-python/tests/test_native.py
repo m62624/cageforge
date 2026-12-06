@@ -215,8 +215,16 @@ def test_persistent_store_handles_concurrent_binding_calls(tmp_path: Path) -> No
 
 
 def test_persistent_grant_store_rejects_relative_paths() -> None:
-    with pytest.raises(CageforgeStorePathError):
-        PermissionStore.open(Path("permissions.json"))
+    with pytest.raises(CageforgeStorePathError) as caught:
+        PermissionStore.open(Path("private-fixture-value.json"))
+    diagnostic = caught.value.diagnostic_json
+    assert diagnostic is not None
+    report = json.loads(diagnostic)
+    assert report["code"] == "permission_store_path_not_absolute"
+    assert report["category"] == "permission"
+    assert report["stage"] == "authorize"
+    assert "private-fixture-value" not in str(caught.value)
+    assert "private-fixture-value" not in diagnostic
 
 
 def test_permission_store_pages_and_revokes_by_stable_id(tmp_path: Path) -> None:
@@ -306,12 +314,23 @@ def test_on_demand_escalation_rejects_unsupported_capability(tmp_path: Path) -> 
     toml = smoke_toml().replace('mode = "preflight"', 'mode = "on-demand"')
     runtime = Cageforge.from_toml(toml, context=context)
     try:
-        with pytest.raises(CageforgeEscalationError):
+        with pytest.raises(CageforgeEscalationError) as caught:
             runtime.request_escalation(
                 filesystem=[("deny", str(tmp_path))],
                 network=[],
                 reason="invalid deny-only request",
             )
+        diagnostic = caught.value.diagnostic_json
+        assert diagnostic is not None
+        assert json.loads(diagnostic) == {
+            "schema_version": 1,
+            "category": "permission",
+            "code": "permission_invalid_capability",
+            "severity": "error",
+            "message": "The requested capability contains an invalid value.",
+            "stage": "authorize",
+            "operation": "validate_permission_request",
+        }
     finally:
         runtime.close()
 

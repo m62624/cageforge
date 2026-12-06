@@ -590,24 +590,24 @@ fn stream_error(error: ProcessAccessError) -> PyErr {
 fn permission_set_from_parts(
     filesystem: Vec<(String, String)>,
     network: Vec<String>,
-) -> Result<cageforge::PermissionSet, String> {
+) -> Result<cageforge::PermissionSet, cageforge::PermissionError> {
     let mut permissions = cageforge::PermissionSet::new();
     for (operation, path) in filesystem {
         let operation = match operation.as_str() {
             "read" => cageforge::FilesystemOperation::Read,
             "write" => cageforge::FilesystemOperation::Write,
             "map-executable" => cageforge::FilesystemOperation::MapExecutable,
-            _ => return Err(format!("unsupported filesystem operation {operation:?}")),
+            _ => {
+                return Err(cageforge::PermissionError::InvalidCapability {
+                    value: "unknown filesystem operation".to_owned(),
+                });
+            }
         };
-        permissions = permissions.with_filesystem(
-            cageforge::FilesystemCapability::new(operation, path)
-                .map_err(|error| error.to_string())?,
-        );
+        permissions =
+            permissions.with_filesystem(cageforge::FilesystemCapability::new(operation, path)?);
     }
     for endpoint in network {
-        permissions = permissions.with_network(
-            cageforge::NetworkCapability::new(endpoint).map_err(|error| error.to_string())?,
-        );
+        permissions = permissions.with_network(cageforge::NetworkCapability::new(endpoint)?);
     }
     Ok(permissions)
 }
@@ -663,15 +663,6 @@ fn absolute_path(path: PathBuf, name: &str) -> PyResult<PathBuf> {
     if !path.is_absolute() {
         return Err(configuration_error(format!(
             "{name} must be absolute: {path:?}"
-        )));
-    }
-    Ok(path)
-}
-
-fn permission_store_path(path: PathBuf) -> PyResult<PathBuf> {
-    if !path.is_absolute() {
-        return Err(CageforgeStorePathError::new_err(format!(
-            "permission store path must be absolute: {path:?}"
         )));
     }
     Ok(path)
@@ -1422,7 +1413,7 @@ impl Cageforge {
             .ok_or_else(|| escalation_error("dynamic escalation is disabled for this runtime"))?;
         py.detach(move || {
             let additional =
-                permission_set_from_parts(filesystem, network).map_err(escalation_error)?;
+                permission_set_from_parts(filesystem, network).map_err(escalation_model_error)?;
             let escalation = plan
                 .request_escalation(additional, reason)
                 .map_err(preflight_escalation_error)?;
@@ -1731,7 +1722,7 @@ impl PermissionApprover {
                 filesystem.unwrap_or_default(),
                 network.unwrap_or_default(),
             )
-            .map_err(escalation_error)?,
+            .map_err(escalation_model_error)?,
         };
         let scope = permission_scope(scope).map_err(escalation_model_error)?;
         let inner = cageforge::GrantAuthority::new()
@@ -1753,7 +1744,6 @@ impl PermissionStore {
     /// Opens a host-owned permission store at an absolute path.
     #[new]
     fn new(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
-        let path = permission_store_path(path)?;
         let open_path = path.clone();
         let inner =
             py.detach(move || cageforge::PermissionStore::open(open_path).map_err(store_error))?;

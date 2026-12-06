@@ -501,9 +501,10 @@ fn permission_set_from_arrays<'local>(
         .len(env)
         .map_err(|error| BindingError::new(BindingErrorKind::Permission, error.to_string()))?;
     if filesystem_length % 2 != 0 {
-        return Err(BindingError::new(
-            BindingErrorKind::Permission,
-            "filesystem capabilities must contain operation/path pairs",
+        return Err(permission_model_binding_error(
+            cageforge::PermissionError::InvalidCapability {
+                value: "filesystem operation/path pairs are incomplete".to_owned(),
+            },
         ));
     }
     let mut permissions = cageforge::PermissionSet::new();
@@ -521,16 +522,16 @@ fn permission_set_from_arrays<'local>(
             "write" => cageforge::FilesystemOperation::Write,
             "map-executable" => cageforge::FilesystemOperation::MapExecutable,
             _ => {
-                return Err(BindingError::new(
-                    BindingErrorKind::Permission,
-                    format!("unsupported filesystem operation {operation:?}"),
+                return Err(permission_model_binding_error(
+                    cageforge::PermissionError::InvalidCapability {
+                        value: "unknown filesystem operation".to_owned(),
+                    },
                 ));
             }
         };
         permissions = permissions.with_filesystem(
-            cageforge::FilesystemCapability::new(operation, path).map_err(|error| {
-                BindingError::new(BindingErrorKind::Permission, error.to_string())
-            })?,
+            cageforge::FilesystemCapability::new(operation, path)
+                .map_err(permission_model_binding_error)?,
         );
     }
     let network_length = network
@@ -541,12 +542,18 @@ fn permission_set_from_arrays<'local>(
             .get_element(env, index)
             .map_err(|error| BindingError::new(BindingErrorKind::Permission, error.to_string()))?;
         let endpoint = java_string(env, endpoint_value, "network endpoint")?;
-        permissions =
-            permissions.with_network(cageforge::NetworkCapability::new(endpoint).map_err(
-                |error| BindingError::new(BindingErrorKind::Permission, error.to_string()),
-            )?);
+        permissions = permissions.with_network(
+            cageforge::NetworkCapability::new(endpoint).map_err(permission_model_binding_error)?,
+        );
     }
     Ok(permissions)
+}
+
+fn permission_model_binding_error(error: cageforge::PermissionError) -> BindingError {
+    BindingError::with_report(
+        BindingErrorKind::Permission,
+        cageforge::permission_diagnostic_report(&error),
+    )
 }
 
 fn store_binding_error(error: cageforge::StoreError) -> BindingError {
@@ -847,7 +854,9 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeRequestPermissionEsc
         let reason = java_string(env, reason, "escalation reason")?;
         let escalation = plan
             .request_escalation(additional, reason)
-            .map_err(|error| BindingError::new(BindingErrorKind::Escalation, error.to_string()))?;
+            .map_err(|error| {
+                BindingError::with_report(BindingErrorKind::Escalation, error.diagnostic_report())
+            })?;
         Ok(Box::into_raw(Box::new(escalation)) as jlong)
     })
 }
@@ -1096,8 +1105,8 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeOpenPermissionStore<
 ) -> jlong {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Permission, |env| {
         let value = java_string(env, path_value, "permission store path")?;
-        let path = path(value, "permission store path")?;
-        let store = cageforge::PermissionStore::open(path).map_err(store_binding_error)?;
+        let store =
+            cageforge::PermissionStore::open(PathBuf::from(value)).map_err(store_binding_error)?;
         Ok(Box::into_raw(Box::new(store)) as jlong)
     })
 }
@@ -1415,7 +1424,9 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunchEscalated<'cal
         let escalation = escalation_ref(escalation)?;
         let authorized = escalation
             .authorize(grant_ref(grant)?.clone())
-            .map_err(|error| BindingError::new(BindingErrorKind::Escalation, error.to_string()))?;
+            .map_err(|error| {
+                BindingError::with_report(BindingErrorKind::Escalation, error.diagnostic_report())
+            })?;
         let request = command_request(runtime, command_from_array(env, argv)?)?;
         if runtime.preflight_required {
             let program = request.command().program().to_string_lossy();
