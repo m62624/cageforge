@@ -514,3 +514,45 @@ fn windows_typed_error_reports_match_snapshotted_contract() {
         );
     }
 }
+
+#[test]
+fn multiple_failures_preserve_primary_and_independent_repetitions() {
+    let primary = DiagnosticReport::new(
+        Category::Launch,
+        "fixture_launch",
+        Stage::Spawn,
+        "The operation failed.",
+    );
+    let cause = DiagnosticReport::new(
+        Category::Setup,
+        "fixture_setup",
+        Stage::Prepare,
+        "The required component was unavailable.",
+    );
+    let mut cleanup = DiagnosticReport::new(
+        Category::Cleanup,
+        "fixture_cleanup",
+        Stage::Cleanup,
+        "Cleanup could not finish.",
+    );
+    cleanup.operation = Some("close resource".to_owned());
+    let report = primary
+        .clone()
+        .with_cause(&cause)
+        .with_related(cleanup.clone())
+        .with_related(cleanup.clone());
+    assert_eq!(report.code, primary.code);
+    assert_eq!(report.category, primary.category);
+    assert_eq!(report.causes.len(), 1);
+    assert_eq!(report.related, [cleanup.clone(), cleanup]);
+    snapshot("multiple_related_failures", &report);
+    let mut limited = report;
+    for _ in 0..10 {
+        limited = limited.with_cause(&cause).with_related(primary.clone());
+    }
+    assert_eq!(limited.causes.len(), 8);
+    assert_eq!(limited.causes_dropped, Some(3));
+    assert_eq!(limited.related.len(), 8);
+    assert_eq!(limited.related_dropped, Some(4));
+    snapshot("multiple_related_failures_truncated", &limited);
+}

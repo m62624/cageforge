@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [policy_resolved_address_mismatch] The supplied resolved address does not match the target literal.
+  stage: resolve profile
   operation: validate_resolved_target
 
 JSON:

@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [profile_inheritance_cycle] Profile inheritance contains a cycle.
+  stage: resolve profile
 
 JSON:
 {

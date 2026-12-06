@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [windows_unsupported_capability] The Windows backend cannot enforce a required capability.
+  stage: prepare backend
   platform: windows
   field: capability
   resource: capability stdio_pipe

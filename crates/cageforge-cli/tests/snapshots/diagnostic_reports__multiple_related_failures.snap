@@ -1,0 +1,52 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[fixture_launch] The operation failed.
+  stage: create process
+  Causes (1):
+    1. [fixture_setup] The required component was unavailable.
+  Related failures (2):
+    1. [fixture_cleanup] Cleanup could not finish.
+         stage: cleanup
+         operation: close resource
+    2. [fixture_cleanup] Cleanup could not finish.
+         stage: cleanup
+         operation: close resource
+
+JSON:
+{
+  "category": "launch",
+  "causes": [
+    {
+      "category": "setup",
+      "code": "fixture_setup",
+      "message": "The required component was unavailable."
+    }
+  ],
+  "code": "fixture_launch",
+  "message": "The operation failed.",
+  "related": [
+    {
+      "category": "cleanup",
+      "code": "fixture_cleanup",
+      "message": "Cleanup could not finish.",
+      "operation": "close resource",
+      "schema_version": 1,
+      "severity": "error",
+      "stage": "cleanup"
+    },
+    {
+      "category": "cleanup",
+      "code": "fixture_cleanup",
+      "message": "Cleanup could not finish.",
+      "operation": "close resource",
+      "schema_version": 1,
+      "severity": "error",
+      "stage": "cleanup"
+    }
+  ],
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "spawn"
+}

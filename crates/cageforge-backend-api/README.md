@@ -186,3 +186,24 @@ selection that connect this contract to a concrete execution flow.
 
 The complete API is documented on
 [docs.rs](https://docs.rs/cageforge-backend-api/latest/cageforge_backend_api/).
+
+## Structured diagnostics and lifecycle observations
+
+`DiagnosticReport` distinguishes the primary error from its ordered `causes`
+and its independent `related` failures. `with_cause` retains up to eight
+classified causal summaries. `with_related` retains up to eight reports per
+parent, preserving repeated codes and their individual details. Omitted direct
+entries are counted in `causes_dropped` and `related_dropped`; the original
+Rust error remains authoritative. These values are presentation data, not
+proof of authorization.
+
+`DiagnosticTraceRecorder` is an optional caller-owned lifecycle recorder, also
+available through the facade. `observe` invokes an operation once and returns
+its original result. On failure a caller can attach the completed trace to a
+report with `with_trace`; on success the caller can deliver it separately via
+`write_json_line`. Handle sink failures separately from the operation result.
+The recorder retains at most 128 events and 32 KiB of serialized event data
+(excluding the fixed envelope), with lower caller-selected limits and explicit
+dropped counts. Execution IDs are process-local, not child PIDs. Each recorder
+has its own sequence. No native syscall or audit collector is active on any
+of the three supported operating systems; the trace does not claim otherwise.

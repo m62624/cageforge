@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [preflight_escalation_capability_unsupported] The requested escalation capability cannot be represented by this execution model.
+  stage: prepare backend
   operation: prepare
 
 JSON:

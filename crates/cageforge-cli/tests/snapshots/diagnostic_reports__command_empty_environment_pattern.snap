@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [command_empty_environment_pattern] An environment filter pattern is empty.
+  stage: resolve profile
   field: command.environment
   operation: validate_environment
 

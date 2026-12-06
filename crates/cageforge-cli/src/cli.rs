@@ -22,6 +22,9 @@ pub struct Cli {
     /// Format of Cageforge diagnostics written to standard error (human or json).
     #[arg(long, global = true, value_enum, hide_possible_values = true, default_value_t = DiagnosticFormat::Human)]
     pub diagnostic_format: DiagnosticFormat,
+    /// Collect bounded lifecycle observations (not native audit events).
+    #[arg(long, global = true)]
+    pub diagnostic_trace: bool,
     #[command(subcommand)]
     /// The operation to perform.
     pub command: Command,

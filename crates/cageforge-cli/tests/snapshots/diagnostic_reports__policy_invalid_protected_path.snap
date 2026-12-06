@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [policy_invalid_protected_path] The supplied protected relative path is invalid.
+  stage: resolve profile
   operation: validate_policy
 
 JSON:

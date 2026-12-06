@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [preflight_grant_mismatch] The grant does not match the preflight request.
+  stage: authorize operation
   operation: authorize
 
 JSON:

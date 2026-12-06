@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [profile_resolution_invariant] Profile resolution encountered an internal invariant failure.
+  stage: resolve profile
 
 JSON:
 {

@@ -3,8 +3,10 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [composition_invalid_ceiling] The supplied policy ceiling is invalid.
+  stage: compose policy
   operation: compose
-  caused by [policy_invalid_context]: The supplied path resolution context is invalid.
+  Causes (1):
+    1. [policy_invalid_context] The supplied path resolution context is invalid.
 
 JSON:
 {

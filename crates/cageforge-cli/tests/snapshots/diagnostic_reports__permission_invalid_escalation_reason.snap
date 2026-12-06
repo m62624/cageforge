@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [permission_invalid_escalation_reason] A permission escalation reason must be non-empty and NUL-free.
+  stage: authorize operation
   operation: validate_permission_request
 
 JSON:

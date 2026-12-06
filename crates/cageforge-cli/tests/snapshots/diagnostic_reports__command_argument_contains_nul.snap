@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [command_argument_contains_nul] A command argument contains an invalid NUL character.
+  stage: resolve profile
   field: command.args
   operation: validate_command
 

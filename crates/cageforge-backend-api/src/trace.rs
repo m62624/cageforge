@@ -1,0 +1,460 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Bounded application-level observations from the existing public execution
+//! lifecycle. No native audit policy, sandbox setting or collector is modified.
+
+use std::io::{self, Write};
+use std::process::ExitStatus;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde::Serialize;
+
+use crate::{DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport};
+
+const MAX_EVENTS: usize = 128;
+const MAX_EVENT_BYTES: usize = 32 * 1024;
+static NEXT_EXECUTION: AtomicU64 = AtomicU64::new(1);
+
+/// A per-execution recorder. It retains only typed, fixed-size operation
+/// labels and outcomes, never arguments, environment values or stream data.
+#[derive(Debug)]
+pub struct DiagnosticTraceRecorder {
+    trace: DiagnosticTrace,
+    options: DiagnosticTraceOptions,
+    event_bytes: usize,
+    next_sequence: u64,
+}
+
+/// A bounded trace of one execution or CLI command. The execution identifier
+/// is local to this process, not derived from a child PID.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiagnosticTrace {
+    schema_version: u32,
+    kind: &'static str,
+    /// Process-local execution sequence.
+    pub execution_id: u64,
+    /// Native backend selected for this operation, when established.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backend: Option<TraceBackend>,
+    /// Availability of the observation sources.
+    pub collectors: TraceCollectors,
+    /// Recorded public operation events, in observation order.
+    pub events: Vec<DiagnosticTraceEvent>,
+    /// Number of observations not retained because of the configured budget.
+    pub dropped_events: u64,
+    /// Whether at least one observation was not retained.
+    pub truncated: bool,
+}
+
+/// Limits for a trace. Event JSON bytes and count are bounded separately
+/// from the fixed-size trace envelope. Values above the hard maxima clamp
+/// down; zero retains no events and reports the dropped count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiagnosticTraceOptions {
+    max_events: usize,
+    max_event_bytes: usize,
+}
+
+/// Explicit observability contract for the selected trace scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct TraceCollectors {
+    /// Public API lifecycle observations.
+    pub lifecycle: TraceCollectorAvailability,
+    /// Native operation collector, which may be unavailable.
+    pub native_operations: TraceCollectorAvailability,
+}
+
+/// Availability of a collector; this is not a failure of the workload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TraceCollectorAvailability {
+    /// Available within the current execution.
+    Available,
+    /// No such collector is active for this trace.
+    Unavailable,
+}
+
+/// Selected native backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum TraceBackend {
+    /// Linux.
+    Linux,
+    /// macOS.
+    Macos,
+    /// Windows.
+    Windows,
+}
+
+/// One observed public operation. It is not a raw syscall or audit event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct DiagnosticTraceEvent {
+    /// Sequence within this execution, including dropped observations.
+    pub sequence: u64,
+    /// Operation observed by the caller or facade.
+    pub operation: TraceOperation,
+    /// Outcome of that operation.
+    pub outcome: TraceOutcome,
+    /// Whether the causal relationship has been established.
+    pub attribution: TraceAttribution,
+    /// Child exit code, only for a reported child outcome.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// Child signal, only when the platform reported one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signal: Option<i32>,
+}
+
+/// Public application-level operations available to the lifecycle collector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum TraceOperation {
+    /// CLI argument parsing.
+    ParseArguments,
+    /// Dispatch the requested run command.
+    RunCommand,
+    /// Load configuration.
+    LoadConfiguration,
+    /// Resolve a profile.
+    ResolveProfile,
+    /// Compose portable effective policy.
+    ComposePolicy,
+    /// Construct the selected backend.
+    InitializeBackend,
+    /// Prepare and launch a workload through the public backend API.
+    Launch,
+    /// Wait for the workload outcome.
+    Wait,
+    /// Recorded child exit status.
+    WorkloadExit,
+    /// Persistent permission-store operation.
+    PermissionStore,
+    /// Configuration schema operation.
+    Schema,
+    /// Explicit backend setup operation.
+    Setup,
+    /// Failure summarized by a classified diagnostic report.
+    ReportFailure,
+}
+
+/// Public operation outcome, independent of child exit-code semantics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TraceOutcome {
+    /// Operation began.
+    Started,
+    /// Operation returned normally, including a nonzero child exit.
+    Completed,
+    /// Operation returned a Cageforge error.
+    Failed,
+}
+
+/// Evidence attribution. Observation order alone establishes no causal link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TraceAttribution {
+    /// An event was observed without assigning causation.
+    Observation,
+    /// The causal relationship was established by the owning typed result.
+    ConfirmedCause,
+    /// The causal relationship is unknown.
+    Unknown,
+}
+
+impl DiagnosticTraceRecorder {
+    /// Creates an independent recorder. No native audit collection is started.
+    pub fn new(options: DiagnosticTraceOptions) -> Self {
+        Self {
+            trace: DiagnosticTrace {
+                schema_version: 1,
+                kind: "diagnostic_trace",
+                execution_id: NEXT_EXECUTION.fetch_add(1, Ordering::Relaxed),
+                backend: None,
+                collectors: TraceCollectors {
+                    lifecycle: TraceCollectorAvailability::Available,
+                    native_operations: TraceCollectorAvailability::Unavailable,
+                },
+                events: Vec::new(),
+                dropped_events: 0,
+                truncated: false,
+            },
+            options,
+            event_bytes: 0,
+            next_sequence: 1,
+        }
+    }
+
+    /// Records a backend selection, not a claim that a process was created.
+    pub fn set_backend(&mut self, backend: TraceBackend) {
+        self.trace.backend = Some(backend);
+    }
+
+    /// Records a fixed-label observation.
+    pub fn record(&mut self, operation: TraceOperation, outcome: TraceOutcome) {
+        self.record_event(
+            operation,
+            outcome,
+            TraceAttribution::Observation,
+            None,
+            None,
+        );
+    }
+
+    /// Invokes the operation exactly once and returns its unchanged result.
+    /// Collection never becomes part of that operation's error type.
+    pub fn observe<T, E>(
+        &mut self,
+        operation: TraceOperation,
+        action: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.record(operation, TraceOutcome::Started);
+        let result = action();
+        self.record(
+            operation,
+            if result.is_ok() {
+                TraceOutcome::Completed
+            } else {
+                TraceOutcome::Failed
+            },
+        );
+        result
+    }
+
+    /// Records a reported child outcome without classifying nonzero exits
+    /// as policy failures.
+    pub fn record_workload_exit(&mut self, status: ExitStatus) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let signal = {
+            use std::os::unix::process::ExitStatusExt;
+            status.signal()
+        };
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let signal = None;
+        self.record_event(
+            TraceOperation::WorkloadExit,
+            TraceOutcome::Completed,
+            TraceAttribution::Observation,
+            status.code(),
+            signal,
+        );
+    }
+
+    /// Records evidence from the already-classified failure. An OS status
+    /// alone cannot establish the authorization cause.
+    pub fn record_failure(&mut self, report: &DiagnosticReport) {
+        let attribution = if report.category == DiagnosticCategory::PolicyDenied
+            && matches!(
+                report.decision_source,
+                Some(DiagnosticDecisionSource::CageforgePolicy | DiagnosticDecisionSource::Owner)
+            ) {
+            TraceAttribution::ConfirmedCause
+        } else if matches!(
+            report.decision_source,
+            Some(DiagnosticDecisionSource::Os | DiagnosticDecisionSource::Unknown)
+        ) || !report.native.is_empty()
+        {
+            TraceAttribution::Unknown
+        } else {
+            TraceAttribution::Observation
+        };
+        self.record_event(
+            TraceOperation::ReportFailure,
+            TraceOutcome::Failed,
+            attribution,
+            None,
+            None,
+        );
+    }
+
+    /// Consumes the recorder and returns its bounded observations.
+    pub fn finish(self) -> DiagnosticTrace {
+        self.trace
+    }
+
+    fn record_event(
+        &mut self,
+        operation: TraceOperation,
+        outcome: TraceOutcome,
+        attribution: TraceAttribution,
+        exit_code: Option<i32>,
+        signal: Option<i32>,
+    ) {
+        let event = DiagnosticTraceEvent {
+            sequence: self.next_sequence,
+            operation,
+            outcome,
+            attribution,
+            exit_code,
+            signal,
+        };
+        self.next_sequence = self.next_sequence.saturating_add(1);
+        // Event fields are fixed-size typed values; their serialization is
+        // bounded and contains no caller-supplied strings.
+        let serialized_size = serde_json::to_vec(&event)
+            .map(|bytes| bytes.len().saturating_add(1))
+            .unwrap_or(usize::MAX);
+        if self.trace.events.len() >= self.options.max_events
+            || self.event_bytes.saturating_add(serialized_size) > self.options.max_event_bytes
+        {
+            self.trace.dropped_events = self.trace.dropped_events.saturating_add(1);
+            self.trace.truncated = true;
+        } else {
+            self.event_bytes += serialized_size;
+            self.trace.events.push(event);
+        }
+    }
+}
+
+impl DiagnosticTrace {
+    /// Serializes one trace independently of an operation's result.
+    pub fn to_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(self)
+    }
+
+    /// Writes a trace to a caller-selected sink. A delivery error is separate
+    /// from the original operation outcome; it must not become a workload or
+    /// authorization failure.
+    pub fn write_json_line(&self, sink: &mut impl Write) -> io::Result<()> {
+        serde_json::to_writer(&mut *sink, self).map_err(io::Error::from)?;
+        sink.write_all(b"\n")
+    }
+
+    /// Renders the trace without exposing untrusted operation inputs.
+    pub fn render_human(&self) -> String {
+        let mut output = format!(
+            "Trace (execution {}, {} events, {} dropped):\n  lifecycle collector: {}\n  native operation collector: {}",
+            self.execution_id,
+            self.events.len(),
+            self.dropped_events,
+            self.collectors.lifecycle.label(),
+            self.collectors.native_operations.label()
+        );
+        if let Some(backend) = self.backend {
+            output.push_str(&format!("\n  backend: {}", backend.label()));
+        }
+        for event in &self.events {
+            output.push_str(&format!(
+                "\n  {}. {}: {} ({})",
+                event.sequence,
+                event.operation.label(),
+                event.outcome.label(),
+                event.attribution.label(),
+            ));
+            if let Some(code) = event.exit_code {
+                output.push_str(&format!(", exit code {code}"));
+            }
+            if let Some(signal) = event.signal {
+                output.push_str(&format!(", signal {signal}"));
+            }
+        }
+        if self.truncated {
+            output.push_str("\n  Trace truncated by the configured event budget.");
+        }
+        output
+    }
+}
+
+impl DiagnosticTraceOptions {
+    /// Creates options with explicit event-count and serialized-event budgets.
+    pub const fn new(max_events: usize, max_event_bytes: usize) -> Self {
+        Self {
+            max_events: if max_events > MAX_EVENTS {
+                MAX_EVENTS
+            } else {
+                max_events
+            },
+            max_event_bytes: if max_event_bytes > MAX_EVENT_BYTES {
+                MAX_EVENT_BYTES
+            } else {
+                max_event_bytes
+            },
+        }
+    }
+}
+
+impl Default for DiagnosticTraceOptions {
+    fn default() -> Self {
+        Self::new(MAX_EVENTS, MAX_EVENT_BYTES)
+    }
+}
+
+impl TraceCollectorAvailability {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Available => "available",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+impl TraceBackend {
+    /// Returns the backend selected by this build, if one is available.
+    pub const fn current() -> Option<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            Some(Self::Linux)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            Some(Self::Macos)
+        }
+        #[cfg(target_os = "windows")]
+        {
+            Some(Self::Windows)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        {
+            None
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Linux => "Linux",
+            Self::Macos => "macOS",
+            Self::Windows => "Windows",
+        }
+    }
+}
+
+impl TraceOperation {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::ParseArguments => "parse arguments",
+            Self::RunCommand => "run command",
+            Self::LoadConfiguration => "load configuration",
+            Self::ResolveProfile => "resolve profile",
+            Self::ComposePolicy => "compose policy",
+            Self::InitializeBackend => "initialize backend",
+            Self::Launch => "launch",
+            Self::Wait => "wait",
+            Self::WorkloadExit => "workload exit",
+            Self::PermissionStore => "permission store",
+            Self::Schema => "configuration schema",
+            Self::Setup => "backend setup",
+            Self::ReportFailure => "reported failure",
+        }
+    }
+}
+
+impl TraceOutcome {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Started => "started",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+impl TraceAttribution {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Observation => "observation",
+            Self::ConfirmedCause => "confirmed cause",
+            Self::Unknown => "unknown cause",
+        }
+    }
+}

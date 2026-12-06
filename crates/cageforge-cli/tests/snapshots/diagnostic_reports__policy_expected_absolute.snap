@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [policy_expected_absolute_path] The supplied policy path must be absolute.
+  stage: resolve profile
   operation: validate_path
 
 JSON:

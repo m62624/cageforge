@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [preflight_narrowing_failed] The approved permission subset could not be composed within the policy ceiling.
+  stage: authorize operation
   operation: authorize
 
 JSON:

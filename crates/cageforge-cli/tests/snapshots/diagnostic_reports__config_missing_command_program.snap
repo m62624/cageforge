@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [missing_command_program] The resolved command has no executable.
+  stage: resolve profile
   profile: fixture-profile
 
 JSON:

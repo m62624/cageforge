@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [preflight_grant_expired] The permission grant has expired.
+  stage: authorize operation
   operation: authorize
 
 JSON:

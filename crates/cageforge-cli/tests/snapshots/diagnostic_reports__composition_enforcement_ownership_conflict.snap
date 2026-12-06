@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [composition_enforcement_ownership_conflict] The supplied policy boundaries declare incompatible enforcement ownership.
+  stage: compose policy
   operation: compose
 
 JSON:

@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [macos_boundary_termination_unconfirmed] The macOS boundary could not confirm termination or complete cleanup.
+  stage: cleanup
   platform: macos
 
 JSON:

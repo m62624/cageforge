@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [permission_store_non_persistent_grant] Only persistent grants can be stored by this operation.
+  stage: authorize operation
   operation: write_permission_store
 
 JSON:

@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [unknown_profile] The selected profile does not exist.
+  stage: resolve profile
 
 JSON:
 {

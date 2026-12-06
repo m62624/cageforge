@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [permission_store_grant_not_found] The requested permission grant was not found.
+  stage: authorize operation
   operation: revoke_permission_grant
 
 JSON:

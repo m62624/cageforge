@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [command_empty_program] The command program must not be empty.
+  stage: resolve profile
   profile: fixture-profile
   field: command.program
   operation: validate_command

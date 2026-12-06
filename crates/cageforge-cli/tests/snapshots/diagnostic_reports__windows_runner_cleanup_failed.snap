@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [windows_runner_cleanup_failed] Windows could not complete workload termination. The exact cause is not established.
+  stage: cleanup
   platform: windows
   operation: terminate_process
   decision source: operating system

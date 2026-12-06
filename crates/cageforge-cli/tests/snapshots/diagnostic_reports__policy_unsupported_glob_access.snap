@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [policy_unsupported_glob_access] The requested access mode is unsupported for filesystem glob rules.
+  stage: resolve profile
   operation: validate_policy
 
 JSON:

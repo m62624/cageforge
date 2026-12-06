@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [composition_path_context_mismatch] The effective path context belongs to a different composition.
+  stage: compose policy
   operation: validate_context
 
 JSON:

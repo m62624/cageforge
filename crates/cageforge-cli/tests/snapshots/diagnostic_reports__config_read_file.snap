@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [config_file_unreadable] The configuration file could not be read. The native error code is unavailable.
+  stage: load configuration
   --> fixture.toml
 
 JSON:

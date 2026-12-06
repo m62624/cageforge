@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [preflight_platform_unsupported] The requested host platform is unsupported.
+  stage: prepare backend
   operation: prepare
 
 JSON:

@@ -26,6 +26,9 @@ Options:
 
           [default: human]
 
+      --diagnostic-trace
+          Collect bounded lifecycle observations (not native audit events)
+
   -h, --help
           Print help (see a summary with '-h')
 

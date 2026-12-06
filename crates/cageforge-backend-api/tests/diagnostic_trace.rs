@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Portable recorder contracts; these are not native enforcement tests.
+
+use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use cageforge_backend_api::{
+    DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport, DiagnosticStage,
+    DiagnosticTraceOptions, DiagnosticTraceRecorder, TraceAttribution, TraceCollectorAvailability,
+    TraceOperation, TraceOutcome,
+};
+
+#[test]
+fn observation_preserves_original_result_and_does_not_repeat_the_action() {
+    let calls = AtomicUsize::new(0);
+    let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+    let result = recorder.observe(TraceOperation::RunCommand, || {
+        calls.fetch_add(1, Ordering::Relaxed);
+        Err::<(), _>("private error payload")
+    });
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(result, Err("private error payload"));
+    let trace = recorder.finish();
+    assert_eq!(trace.events.len(), 2);
+    assert_eq!(trace.events[1].outcome, TraceOutcome::Failed);
+    assert_eq!(trace.events[1].attribution, TraceAttribution::Observation);
+    assert_eq!(
+        trace.collectors.native_operations,
+        TraceCollectorAvailability::Unavailable
+    );
+    assert!(!trace.to_json().unwrap().contains("private error payload"));
+}
+
+#[test]
+fn counts_and_bytes_are_independently_bounded() {
+    for (options, retained) in [
+        (DiagnosticTraceOptions::new(1, usize::MAX), 1),
+        (DiagnosticTraceOptions::new(usize::MAX, 0), 0),
+    ] {
+        let mut recorder = DiagnosticTraceRecorder::new(options);
+        assert_eq!(
+            recorder.observe(TraceOperation::Schema, || Ok::<_, ()>(42)),
+            Ok(42)
+        );
+        let trace = recorder.finish();
+        assert_eq!(trace.events.len(), retained);
+        assert_eq!(trace.dropped_events, 2 - retained as u64);
+        assert!(trace.truncated);
+        assert!(trace.render_human().contains("Trace truncated"));
+    }
+}
+
+#[test]
+fn classified_cause_and_unknown_os_result_stay_distinct() {
+    let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+    let mut report = DiagnosticReport::new(
+        DiagnosticCategory::PolicyDenied,
+        "fixture_denial",
+        DiagnosticStage::Authorize,
+        "The owner declined the request.",
+    );
+    report.decision_source = Some(DiagnosticDecisionSource::Owner);
+    recorder.record_failure(&report);
+    report.decision_source = Some(DiagnosticDecisionSource::Os);
+    recorder.record_failure(&report);
+    let trace = recorder.finish();
+    assert_eq!(
+        trace.events[0].attribution,
+        TraceAttribution::ConfirmedCause
+    );
+    assert_eq!(trace.events[1].attribution, TraceAttribution::Unknown);
+}
+
+#[test]
+fn parallel_recorders_have_separate_sequences() {
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            std::thread::spawn(|| {
+                let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+                recorder.record(TraceOperation::Schema, TraceOutcome::Completed);
+                recorder.finish()
+            })
+        })
+        .collect();
+    let mut ids = std::collections::BTreeSet::new();
+    for handle in handles {
+        let trace = handle.join().unwrap();
+        assert!(ids.insert(trace.execution_id));
+        assert_eq!(trace.events.len(), 1);
+        assert_eq!(trace.events[0].sequence, 1);
+    }
+}
+
+#[test]
+fn sink_error_is_independent_of_command_result() {
+    let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+    let result = recorder.observe(TraceOperation::Schema, || Ok::<_, ()>(42));
+    let trace = recorder.finish();
+    let mut buffer = Vec::new();
+    trace.write_json_line(&mut buffer).unwrap();
+    assert_eq!(buffer.last(), Some(&b'\n'));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&buffer).unwrap(),
+        serde_json::to_value(&trace).unwrap()
+    );
+    let error = trace.write_json_line(&mut BrokenSink).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    assert_eq!(result, Ok(42));
+}
+
+struct BrokenSink;
+
+impl io::Write for BrokenSink {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "sink unavailable",
+        ))
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn nonzero_workload_exit_is_an_observation_not_a_policy_failure() {
+    #[cfg(unix)]
+    let status = {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(7 << 8)
+    };
+    #[cfg(windows)]
+    let status = {
+        use std::os::windows::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(7)
+    };
+    let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+    recorder.record_workload_exit(status);
+    let trace = recorder.finish();
+    assert_eq!(trace.events[0].exit_code, Some(7));
+    assert_eq!(trace.events[0].outcome, TraceOutcome::Completed);
+    assert_eq!(trace.events[0].attribution, TraceAttribution::Observation);
+}

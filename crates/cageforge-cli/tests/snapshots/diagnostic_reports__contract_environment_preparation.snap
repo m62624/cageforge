@@ -3,10 +3,12 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [backend_environment_preparation_failed] The environment could not be prepared from the effective policy.
+  stage: prepare backend
   field: command.environment
   operation: prepare_environment
-  caused by [composition_invalid_path_context]: The effective path resolution context could not be constructed.
-  caused by [policy_empty_path]: The supplied policy path is empty.
+  Causes (2):
+    1. [composition_invalid_path_context] The effective path resolution context could not be constructed.
+    2. [policy_empty_path] The supplied policy path is empty.
 
 JSON:
 {

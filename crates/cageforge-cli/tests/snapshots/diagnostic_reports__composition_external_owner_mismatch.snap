@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [composition_external_owner_mismatch] The requested external enforcement has no matching shared owner declaration.
+  stage: compose policy
   operation: compose
 
 JSON:

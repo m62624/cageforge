@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [permission_store_write_failed] The persistent permission store could not be written. A native status number is not available.
+  stage: authorize operation
   operation: write_permission_store
 
 JSON:

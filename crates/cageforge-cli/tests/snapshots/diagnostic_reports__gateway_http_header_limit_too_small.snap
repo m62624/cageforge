@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [gateway_http_header_limit_too_small] The configured HTTP header limit is below the supported minimum.
+  stage: resolve profile
   field: network.gateway
   operation: validate_gateway_configuration
 

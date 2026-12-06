@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [permission_invalid_scope] The requested permission scope is invalid.
+  stage: authorize operation
   operation: validate_grant
 
 JSON:

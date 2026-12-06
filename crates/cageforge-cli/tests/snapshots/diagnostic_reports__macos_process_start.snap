@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [macos_process_start] The macOS execution process could not be started. The requested object and exact authorization cause are not established.
+  stage: create process
   platform: macos
   operation: create_process
   decision source: operating system

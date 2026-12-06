@@ -3,8 +3,10 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [composition_policy_evaluation_failed] A component policy could not be evaluated; a policy denial is not established by this error.
+  stage: compose policy
   operation: evaluate_policy
-  caused by [policy_invalid_context]: The supplied path resolution context is invalid.
+  Causes (1):
+    1. [policy_invalid_context] The supplied path resolution context is invalid.
 
 JSON:
 {

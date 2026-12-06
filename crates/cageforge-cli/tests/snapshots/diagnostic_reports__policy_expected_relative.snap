@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [policy_expected_relative_path] The supplied policy path must be workspace-relative.
+  stage: resolve profile
   operation: validate_path
 
 JSON:

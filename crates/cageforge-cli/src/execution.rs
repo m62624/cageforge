@@ -15,6 +15,9 @@ use crate::cli::{Cli, Command, PermissionsCommand, RunArgs};
 #[cfg(feature = "config")]
 use crate::cli::{PermissionsListArgs, PermissionsRevokeAllArgs, PermissionsRevokeArgs};
 use crate::error::CliError;
+#[cfg(feature = "config")]
+use cageforge::TraceBackend;
+use cageforge::{DiagnosticTraceRecorder, TraceOperation, TraceOutcome};
 
 #[cfg(all(feature = "config", any(target_os = "linux", target_os = "macos")))]
 const ENV_HOME: &str = "HOME";
@@ -46,12 +49,60 @@ struct Invocation {
 
 /// Executes a parsed CLI request and returns the process exit code.
 pub fn execute(cli: Cli) -> Result<u8, CliError> {
-    match cli.command {
-        Command::Run(args) => execute_run(args),
+    execute_inner(cli, None)
+}
+
+/// Executes a parsed request with a caller-owned lifecycle recorder.
+pub fn execute_with_trace(
+    cli: Cli,
+    recorder: &mut DiagnosticTraceRecorder,
+) -> Result<u8, CliError> {
+    execute_inner(cli, Some(recorder))
+}
+
+fn execute_inner(
+    cli: Cli,
+    mut trace: Option<&mut DiagnosticTraceRecorder>,
+) -> Result<u8, CliError> {
+    let operation = match &cli.command {
+        Command::Run(_) => TraceOperation::RunCommand,
+        Command::Schema => TraceOperation::Schema,
+        Command::Permissions(_) => TraceOperation::PermissionStore,
+        #[cfg(target_os = "windows")]
+        Command::Setup(_) => TraceOperation::Setup,
+    };
+    if let Some(recorder) = trace.as_deref_mut() {
+        recorder.record(operation, TraceOutcome::Started);
+    }
+    let result = match cli.command {
+        Command::Run(args) => execute_run(args, trace.as_deref_mut()),
         Command::Schema => execute_schema(),
         Command::Permissions(command) => execute_permissions(command),
         #[cfg(target_os = "windows")]
         Command::Setup(operation) => execute_setup(operation),
+    };
+    if let Some(recorder) = trace {
+        recorder.record(
+            operation,
+            if result.is_ok() {
+                TraceOutcome::Completed
+            } else {
+                TraceOutcome::Failed
+            },
+        );
+    }
+    result
+}
+
+#[cfg(feature = "config")]
+fn observe<T, E>(
+    trace: &mut Option<&mut DiagnosticTraceRecorder>,
+    operation: TraceOperation,
+    action: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
+    match trace.as_deref_mut() {
+        Some(recorder) => recorder.observe(operation, action),
+        None => action(),
     }
 }
 
@@ -132,8 +183,13 @@ fn execute_permissions_revoke_all(args: PermissionsRevokeAllArgs) -> Result<u8, 
 }
 
 #[cfg(feature = "config")]
-fn execute_run(args: RunArgs) -> Result<u8, CliError> {
-    let config = cageforge::Config::from_file_reported(&args.config)?;
+fn execute_run(
+    args: RunArgs,
+    mut trace: Option<&mut DiagnosticTraceRecorder>,
+) -> Result<u8, CliError> {
+    let config = observe(&mut trace, TraceOperation::LoadConfiguration, || {
+        cageforge::Config::from_file_reported(&args.config)
+    })?;
     let platform = cageforge::PlatformId::current().map_err(|error| {
         CliError::Config(cageforge::ConfigError::InvalidValue {
             profile: args.profile.clone().unwrap_or_else(|| "default".to_owned()),
@@ -142,10 +198,12 @@ fn execute_run(args: RunArgs) -> Result<u8, CliError> {
             context: None,
         })
     })?;
-    let profile = match args.profile.as_deref() {
-        Some(name) => config.resolve_for_platform(name, platform),
-        None => config.resolve_default_for_platform(platform),
-    }
+    let profile = observe(&mut trace, TraceOperation::ResolveProfile, || {
+        match args.profile.as_deref() {
+            Some(name) => config.resolve_for_platform(name, platform),
+            None => config.resolve_default_for_platform(platform),
+        }
+    })
     .map_err(|error| config.report_error(error))?;
     let command = command_from_args(&profile, args.command)?;
     let source = profile
@@ -169,7 +227,9 @@ fn execute_run(args: RunArgs) -> Result<u8, CliError> {
     if !workspace_roots.is_empty() {
         composition = composition.with_workspace_roots(workspace_roots)?;
     }
-    let effective = cageforge::compose(composition)?;
+    let effective = observe(&mut trace, TraceOperation::ComposePolicy, || {
+        cageforge::compose(composition)
+    })?;
     let effective = match profile.approval().mode() {
         cageforge::PermissionMode::Disabled => effective,
         cageforge::PermissionMode::Preflight => {
@@ -246,7 +306,7 @@ fn execute_run(args: RunArgs) -> Result<u8, CliError> {
     };
     #[cfg(target_os = "windows")]
     warn_if_windows_setup_is_unavailable();
-    execute_native(invocation)
+    execute_native(invocation, trace)
 }
 
 #[cfg(feature = "config")]
@@ -447,7 +507,10 @@ fn warn_if_windows_setup_is_unavailable() {
 }
 
 #[cfg(not(feature = "config"))]
-fn execute_run(_args: RunArgs) -> Result<u8, CliError> {
+fn execute_run(
+    _args: RunArgs,
+    _trace: Option<&mut DiagnosticTraceRecorder>,
+) -> Result<u8, CliError> {
     Err(CliError::ConfigFeatureRequired)
 }
 
@@ -580,27 +643,44 @@ fn platform_minimal_root(current_directory: &Path) -> Result<PathBuf, CliError> 
     feature = "config",
     any(target_os = "linux", target_os = "windows", target_os = "macos",)
 ))]
-fn execute_native(invocation: Invocation) -> Result<u8, CliError> {
+fn execute_native(
+    invocation: Invocation,
+    trace: Option<&mut DiagnosticTraceRecorder>,
+) -> Result<u8, CliError> {
     let source = invocation.source.clone();
-    execute_native_inner(invocation).map_err(|error| enrich_native_error(source, error))
+    execute_native_inner(invocation, trace).map_err(|error| enrich_native_error(source, error))
 }
 
 #[cfg(all(
     feature = "config",
     any(target_os = "linux", target_os = "windows", target_os = "macos",)
 ))]
-fn execute_native_inner(invocation: Invocation) -> Result<u8, CliError> {
+fn execute_native_inner(
+    invocation: Invocation,
+    mut trace: Option<&mut DiagnosticTraceRecorder>,
+) -> Result<u8, CliError> {
+    if let (Some(recorder), Some(backend)) = (trace.as_deref_mut(), TraceBackend::current()) {
+        recorder.set_backend(backend);
+    }
     let config = cageforge::NativeSandboxConfig::new().with_network_gateway(invocation.gateway);
     #[cfg(target_os = "linux")]
     let config = config.with_hardening_helper_path(std::env::current_exe()?);
     #[cfg(target_os = "macos")]
     let config = config.with_helper_executable(std::env::current_exe()?)?;
-    let backend = cageforge::native_sandbox_with(config)?;
-    let mut child = backend.launch(
-        cageforge::BackendRequest::new(&invocation.command, &invocation.effective),
-        &invocation.context,
-    )?;
-    Ok(child.wait()?.code().unwrap_or(1) as u8)
+    let backend = observe(&mut trace, TraceOperation::InitializeBackend, || {
+        cageforge::native_sandbox_with(config)
+    })?;
+    let mut child = observe(&mut trace, TraceOperation::Launch, || {
+        backend.launch(
+            cageforge::BackendRequest::new(&invocation.command, &invocation.effective),
+            &invocation.context,
+        )
+    })?;
+    let status = observe(&mut trace, TraceOperation::Wait, || child.wait())?;
+    if let Some(recorder) = trace {
+        recorder.record_workload_exit(status);
+    }
+    Ok(status.code().unwrap_or(1) as u8)
 }
 
 #[cfg(all(
@@ -619,7 +699,10 @@ fn enrich_native_error(source: cageforge::ProfileSourceContext, error: CliError)
     feature = "config",
     not(any(target_os = "linux", target_os = "windows", target_os = "macos",))
 ))]
-fn execute_native(_invocation: Invocation) -> Result<u8, CliError> {
+fn execute_native(
+    _invocation: Invocation,
+    _trace: Option<&mut DiagnosticTraceRecorder>,
+) -> Result<u8, CliError> {
     let Invocation {
         command,
         effective,

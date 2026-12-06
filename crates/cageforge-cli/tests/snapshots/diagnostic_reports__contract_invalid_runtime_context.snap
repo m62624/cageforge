@@ -3,9 +3,11 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [backend_invalid_runtime_context] The effective runtime context could not be constructed.
+  stage: prepare backend
   operation: prepare
-  caused by [composition_invalid_path_context]: The effective path resolution context could not be constructed.
-  caused by [policy_empty_path]: The supplied policy path is empty.
+  Causes (2):
+    1. [composition_invalid_path_context] The effective path resolution context could not be constructed.
+    2. [policy_empty_path] The supplied policy path is empty.
 
 JSON:
 {

@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [policy_invalid_domain_pattern] The supplied domain pattern is invalid.
+  stage: resolve profile
   operation: validate_policy
 
 JSON:

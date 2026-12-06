@@ -504,3 +504,108 @@ fn permission_store_validation_json_matches_rust_without_toml() {
         output.status.code().unwrap().to_string()
     );
 }
+
+#[cfg(feature = "config")]
+#[test]
+fn trace_success_preserves_schema_output_and_status() {
+    let plain = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .arg("schema")
+        .output()
+        .unwrap();
+    let traced = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .args(["--diagnostic-trace", "--diagnostic-format=json", "schema"])
+        .output()
+        .unwrap();
+    assert_eq!(plain.status, traced.status);
+    assert!(traced.status.success());
+    assert_eq!(plain.stdout, traced.stdout);
+    assert!(plain.stderr.is_empty());
+    let trace: serde_json::Value = serde_json::from_slice(&traced.stderr).unwrap();
+    assert_eq!(trace["kind"], "diagnostic_trace");
+    assert_eq!(trace["collectors"]["native_operations"], "unavailable");
+    assert_eq!(trace["dropped_events"], 0);
+    insta::assert_snapshot!(
+        "schema_trace_stderr",
+        serde_json::to_string_pretty(&trace).unwrap()
+    );
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn trace_failure_attaches_without_changing_primary_report() {
+    let args = [
+        "--diagnostic-format=json",
+        "permissions",
+        "list",
+        "--page-size",
+        "0",
+    ];
+    let plain = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .args(args)
+        .output()
+        .unwrap();
+    let traced = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .arg("--diagnostic-trace")
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(plain.status, traced.status);
+    assert_eq!(plain.stdout, traced.stdout);
+    let mut actual: serde_json::Value = serde_json::from_slice(&traced.stderr).unwrap();
+    let trace = actual.as_object_mut().unwrap().remove("trace").unwrap();
+    assert_eq!(
+        actual,
+        serde_json::from_slice::<serde_json::Value>(&plain.stderr).unwrap()
+    );
+    assert_eq!(trace["events"][3]["outcome"], "failed");
+    actual["trace"] = trace;
+    insta::assert_snapshot!(
+        "permission_store_failure_trace_stderr",
+        serde_json::to_string_pretty(&actual).unwrap()
+    );
+}
+
+#[test]
+fn trace_usage_error_hides_raw_arguments() {
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .args([
+            "--diagnostic-trace",
+            "--diagnostic-format=json",
+            "private-argument",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(!text.contains("private-argument"));
+    let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(report["code"], "cli_usage_error");
+    assert_eq!(report["trace"]["events"][1]["outcome"], "failed");
+    insta::assert_snapshot!(
+        "usage_failure_trace_stderr",
+        serde_json::to_string_pretty(&report).unwrap()
+    );
+}
+
+#[test]
+fn trace_flag_after_child_separator_is_not_a_cli_option() {
+    let cli = Cli::try_parse_from([
+        "cageforge-cli",
+        "run",
+        "--config",
+        "sandbox.toml",
+        "--",
+        "tool",
+        "--diagnostic-trace",
+    ])
+    .unwrap();
+    assert!(!cli.diagnostic_trace);
+    let Command::Run(args) = cli.command else {
+        panic!("expected run")
+    };
+    assert_eq!(
+        args.command,
+        [OsString::from("tool"), OsString::from("--diagnostic-trace")]
+    );
+}

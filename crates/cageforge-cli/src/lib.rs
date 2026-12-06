@@ -19,7 +19,10 @@ use std::process::ExitCode;
 
 use clap::Parser;
 
-use cageforge::{DiagnosticCategory, DiagnosticReport, DiagnosticStage};
+use cageforge::{
+    DiagnosticCategory, DiagnosticReport, DiagnosticStage, DiagnosticTrace,
+    DiagnosticTraceRecorder, TraceOperation, TraceOutcome,
+};
 
 #[cfg(target_os = "windows")]
 pub use cli::SetupCommand;
@@ -28,7 +31,7 @@ pub use cli::{
     PermissionsRevokeAllArgs, PermissionsRevokeArgs, RunArgs,
 };
 pub use error::CliError;
-pub use execution::execute;
+pub use execution::{execute, execute_with_trace};
 
 /// Parses the process arguments, executes the selected command, and renders
 /// a concise diagnostic on failure.
@@ -55,20 +58,65 @@ pub fn run() -> ExitCode {
     let cli = match Cli::try_parse_from(&arguments) {
         Ok(cli) => cli,
         Err(error) => {
-            if error.use_stderr() && requested_json(&arguments) {
-                write_json(&DiagnosticReport::new(
+            let json = requested_json(&arguments);
+            let traced = requested_trace(&arguments);
+            if error.use_stderr() && (json || traced) {
+                let mut report = DiagnosticReport::new(
                     DiagnosticCategory::Configuration,
                     "cli_usage_error",
                     DiagnosticStage::ConfigLoad,
                     "Invalid command-line arguments. Consult the command help for accepted arguments.",
-                ));
-                return ExitCode::from(2);
+                );
+                if traced {
+                    let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+                    recorder.record(TraceOperation::ParseArguments, TraceOutcome::Started);
+                    recorder.record(TraceOperation::ParseArguments, TraceOutcome::Failed);
+                    recorder.record_failure(&report);
+                    report = report.with_trace(recorder.finish());
+                }
+                if json {
+                    write_json(&report);
+                } else {
+                    let _ = writeln!(
+                        io::stderr().lock(),
+                        "cageforge-cli: {}",
+                        report.render_human()
+                    );
+                }
+                return ExitCode::from(error.exit_code() as u8);
             }
             let _ = error.print();
             return ExitCode::from(error.exit_code() as u8);
         }
     };
     let format = cli.diagnostic_format;
+    if cli.diagnostic_trace {
+        let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+        recorder.record(TraceOperation::ParseArguments, TraceOutcome::Started);
+        recorder.record(TraceOperation::ParseArguments, TraceOutcome::Completed);
+        return match execute_with_trace(cli, &mut recorder) {
+            Ok(code) => {
+                write_trace(format, &recorder.finish());
+                ExitCode::from(code)
+            }
+            Err(error) => {
+                let report = error.diagnostic_report();
+                recorder.record_failure(&report);
+                let report = report.with_trace(recorder.finish());
+                match format {
+                    DiagnosticFormat::Human => {
+                        let _ = writeln!(
+                            io::stderr().lock(),
+                            "cageforge-cli: {}",
+                            report.render_human()
+                        );
+                    }
+                    DiagnosticFormat::Json => write_json(&report),
+                }
+                ExitCode::from(error.exit_code())
+            }
+        };
+    }
     match execute(cli) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
@@ -104,6 +152,26 @@ fn requested_json(arguments: &[std::ffi::OsString]) -> bool {
         }
     }
     json
+}
+
+fn requested_trace(arguments: &[std::ffi::OsString]) -> bool {
+    arguments
+        .iter()
+        .skip(1)
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--diagnostic-trace")
+}
+
+fn write_trace(format: DiagnosticFormat, trace: &DiagnosticTrace) {
+    let mut stderr = io::stderr().lock();
+    match format {
+        DiagnosticFormat::Json => {
+            let _ = trace.write_json_line(&mut stderr);
+        }
+        DiagnosticFormat::Human => {
+            let _ = writeln!(stderr, "{}", trace.render_human());
+        }
+    }
 }
 
 fn write_json(report: &DiagnosticReport) {

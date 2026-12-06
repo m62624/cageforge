@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [permission_store_read_failed] The persistent permission store could not be read. A native status number is not available.
+  stage: authorize operation
   operation: read_permission_store
 
 JSON:

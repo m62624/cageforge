@@ -5,6 +5,8 @@
 
 use serde::Serialize;
 
+use crate::DiagnosticTrace;
+
 /// Owned, version-one diagnostic report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
@@ -58,6 +60,18 @@ pub struct DiagnosticReport {
     /// Classified causes of this failure, ordered from immediate to deeper.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub causes: Vec<DiagnosticCause>,
+    /// Number of classified causes omitted by the bounded cause list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub causes_dropped: Option<u64>,
+    /// Separate failures associated with this operation (never its primary cause).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<DiagnosticReport>,
+    /// Number of direct related failures omitted by the bounded list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub related_dropped: Option<u64>,
+    /// Optional bounded observations, when explicitly requested.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trace: Option<Box<DiagnosticTrace>>,
 }
 
 /// A short, safely classified cause. The original Rust error remains the
@@ -299,6 +313,10 @@ impl DiagnosticReport {
             workload_state: None,
             native: Vec::new(),
             causes: Vec::new(),
+            causes_dropped: None,
+            related: Vec::new(),
+            related_dropped: None,
+            trace: None,
         }
     }
 
@@ -306,7 +324,8 @@ impl DiagnosticReport {
     /// raw source-error display strings or replacing the primary report.
     pub fn with_cause(mut self, cause: &Self) -> Self {
         const MAX_CAUSES: usize = 8;
-        if self.causes.len() < MAX_CAUSES {
+        let before = self.causes.len();
+        if before < MAX_CAUSES {
             self.causes.push(DiagnosticCause {
                 code: cause.code.clone(),
                 category: cause.category,
@@ -316,6 +335,32 @@ impl DiagnosticReport {
             self.causes
                 .extend(cause.causes.iter().take(remaining).cloned());
         }
+        let retained = self.causes.len().saturating_sub(before) as u64;
+        let available = (cause.causes.len() as u64)
+            .saturating_add(1)
+            .saturating_add(cause.causes_dropped.unwrap_or(0));
+        let omitted = available.saturating_sub(retained);
+        if omitted != 0 {
+            self.causes_dropped = Some(self.causes_dropped.unwrap_or(0).saturating_add(omitted));
+        }
+        self
+    }
+
+    /// Attaches a distinct secondary failure while preserving the primary
+    /// category, code and outcome. Repeated errors remain separate entries.
+    pub fn with_related(mut self, secondary: DiagnosticReport) -> Self {
+        const MAX_RELATED: usize = 8;
+        if self.related.len() < MAX_RELATED {
+            self.related.push(secondary);
+        } else {
+            self.related_dropped = Some(self.related_dropped.unwrap_or(0).saturating_add(1));
+        }
+        self
+    }
+
+    /// Attaches observations collected for this operation.
+    pub fn with_trace(mut self, trace: DiagnosticTrace) -> Self {
+        self.trace = Some(Box::new(trace));
         self
     }
 
@@ -342,6 +387,7 @@ impl DiagnosticReport {
             escape_control(&self.code),
             escape_control(&self.message)
         );
+        text.push_str(&format!("\n  stage: {}", self.stage.label()));
         if let Some(path) = &self.config_path {
             text.push_str(&format!("\n  --> {}", escape_control(path)));
             if let Some(location) = self.location {
@@ -421,12 +467,43 @@ impl DiagnosticReport {
         for fact in &self.native {
             text.push_str(&format!("\n  native: {}", fact.render_human()));
         }
-        for cause in &self.causes {
-            text.push_str(&format!(
-                "\n  caused by [{}]: {}",
-                escape_control(&cause.code),
-                escape_control(&cause.message)
-            ));
+        if !self.causes.is_empty() || self.causes_dropped.is_some() {
+            text.push_str(&format!("\n  Causes ({}):", self.causes.len()));
+            for (index, cause) in self.causes.iter().enumerate() {
+                text.push_str(&format!(
+                    "\n    {}. [{}] {}",
+                    index + 1,
+                    escape_control(&cause.code),
+                    escape_control(&cause.message)
+                ));
+            }
+            if let Some(dropped) = self.causes_dropped {
+                text.push_str(&format!("\n    {dropped} additional causes omitted."));
+            }
+        }
+        if !self.related.is_empty() || self.related_dropped.is_some() {
+            text.push_str(&format!("\n  Related failures ({}):", self.related.len()));
+            for (index, related) in self.related.iter().enumerate() {
+                let rendered = related.render_human();
+                let mut lines = rendered.lines();
+                text.push_str(&format!(
+                    "\n    {}. {}",
+                    index + 1,
+                    lines.next().unwrap_or("")
+                ));
+                for line in lines {
+                    text.push_str(&format!("\n       {line}"));
+                }
+            }
+            if let Some(dropped) = self.related_dropped {
+                text.push_str(&format!(
+                    "\n    {dropped} additional related failures omitted."
+                ));
+            }
+        }
+        if let Some(trace) = &self.trace {
+            text.push_str("\n\n");
+            text.push_str(&trace.render_human());
         }
         text
     }
@@ -444,6 +521,23 @@ impl NativeDiagnosticFact {
         match api {
             Some(api) => format!("{label} {code} ({})", escape_control(api)),
             None => format!("{label} {code}"),
+        }
+    }
+}
+
+impl DiagnosticStage {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::ConfigLoad => "load configuration",
+            Self::ConfigResolve => "resolve profile",
+            Self::Compose => "compose policy",
+            Self::Authorize => "authorize operation",
+            Self::Prepare => "prepare backend",
+            Self::Spawn => "create process",
+            Self::Run => "run workload",
+            Self::Wait => "wait for workload",
+            Self::Cleanup => "cleanup",
+            Self::Unknown => "unknown",
         }
     }
 }

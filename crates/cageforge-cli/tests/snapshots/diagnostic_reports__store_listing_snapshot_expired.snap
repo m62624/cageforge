@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [permission_store_listing_expired] The permission-store listing snapshot has expired.
+  stage: authorize operation
   operation: list_permission_grants
 
 JSON:

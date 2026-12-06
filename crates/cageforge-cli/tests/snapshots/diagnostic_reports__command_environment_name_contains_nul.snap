@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [command_environment_name_contains_nul] An environment variable name contains an invalid NUL character.
+  stage: resolve profile
   field: command.environment
   operation: validate_environment
 

@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [permission_store_grant_mismatch] The grant does not match the supplied permission request.
+  stage: authorize operation
   operation: validate_grant
 
 JSON:

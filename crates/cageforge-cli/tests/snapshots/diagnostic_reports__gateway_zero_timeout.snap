@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [gateway_zero_timeout] A gateway timeout must be greater than zero.
+  stage: resolve profile
   field: network.gateway
   operation: validate_gateway_configuration
 

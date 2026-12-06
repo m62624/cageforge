@@ -23,6 +23,7 @@ mod execution;
 mod model;
 mod report;
 mod requirements;
+mod trace;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -49,6 +50,11 @@ pub use report::{
     DiagnosticCategory, DiagnosticCause, DiagnosticDecisionSource, DiagnosticLocation,
     DiagnosticReport, DiagnosticResource, DiagnosticResourceKind, DiagnosticSourceExcerpt,
     DiagnosticStage, DiagnosticWorkloadState, NativeDiagnosticFact,
+};
+pub use trace::{
+    DiagnosticTrace, DiagnosticTraceEvent, DiagnosticTraceOptions, DiagnosticTraceRecorder,
+    TraceAttribution, TraceBackend, TraceCollectorAvailability, TraceCollectors, TraceOperation,
+    TraceOutcome,
 };
 
 pub use model::{

@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [backend_working_directory_denied] The effective filesystem policy does not permit the working directory.
+  stage: prepare backend
   field: command.working_directory
   operation: validate_working_directory
   resource: path configured-directory

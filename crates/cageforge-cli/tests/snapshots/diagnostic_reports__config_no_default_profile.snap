@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [missing_default_profile] No default profile is configured.
+  stage: resolve profile
 
 JSON:
 {

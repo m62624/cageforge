@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [linux_unsupported_capability] The Linux backend cannot enforce a required capability.
+  stage: prepare backend
   platform: linux
   field: capability
   resource: capability stdio_pipe

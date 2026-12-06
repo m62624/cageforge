@@ -4,6 +4,7 @@ expression: stderr
 ---
 cageforge-cli: configuration error:
 [invalid_value] A profile field contains an invalid or incomplete value.
+  stage: resolve profile
   --> <config.toml>:4:1
     |
   4 | workspace_roots = * ************ * **** *

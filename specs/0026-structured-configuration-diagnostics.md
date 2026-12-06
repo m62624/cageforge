@@ -130,7 +130,8 @@ meaning. Bindings accept unknown detailed codes and future optional fields.
 | `native` | Optional list of typed native facts with a namespace, numeric or symbolic code and optional API name. Keep errno, Win32, NTSTATUS, HRESULT and signals distinct. Use unsigned 32-bit numbers for Windows status bit patterns. Preserve both codes only when the mapping was observed. Keep any OS-provided text marked as native detail; classification and English summary must work under a non-English OS locale. |
 | `workload_state` | For execution failures distinguish not_created, created, user_code_started and unknown. A process handle demonstrates creation; a loader failure or absent report alone cannot establish entry into user code. |
 | `causes` | Optional bounded ordered list of classified causal summaries (category, detailed code and safe English message), separate from secondary errors. Rust retains the original typed source chain. |
-| `related`, `trace` | Optional secondary diagnostics and bounded evidence. A cleanup or trace failure must preserve the primary error. Omit unavailable optional fields. Never populate a fabricated path, location, process, owner or rule. |
+| `related`, `trace` | Optional ordered secondary diagnostics and bounded observations. Each related entry is a complete report, not another cause of the primary failure; retain repeated codes separately. A cleanup or trace failure must preserve the primary error. Omit unavailable optional fields. Never populate a fabricated path, location, process, owner or rule. |
+| `causes_dropped`, `related_dropped` | Optional positive counts of omitted entries when the corresponding list is bounded. |
 
 ### Evidence and advice
 

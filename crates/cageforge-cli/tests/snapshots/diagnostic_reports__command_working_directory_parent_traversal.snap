@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [command_working_directory_parent_traversal] The working directory contains a parent traversal component.
+  stage: resolve profile
   field: command.working_directory
   operation: validate_working_directory
 

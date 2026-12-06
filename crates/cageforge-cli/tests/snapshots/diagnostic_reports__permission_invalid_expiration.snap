@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [permission_invalid_expiration] The grant expiration is invalid.
+  stage: authorize operation
   operation: validate_grant
 
 JSON:

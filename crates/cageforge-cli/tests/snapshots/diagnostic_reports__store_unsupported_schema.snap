@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [permission_store_unsupported_schema] The permission-store schema is not supported by this version.
+  stage: authorize operation
   operation: read_permission_store
 
 JSON:

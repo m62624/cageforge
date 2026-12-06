@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [macos_program_requires_read] The effective filesystem policy does not permit reading the executable.
+  stage: prepare backend
   platform: macos
   field: command.program
   operation: validate_executable

@@ -3,6 +3,7 @@ source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
 [composition_environment_base_too_permissive] The supplied environment base exceeds the effective environment constraint.
+  stage: compose policy
   operation: prepare_environment
 
 JSON:

@@ -1,0 +1,158 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[fixture_launch] The operation failed.
+  stage: create process
+  Causes (8):
+    1. [fixture_setup] The required component was unavailable.
+    2. [fixture_setup] The required component was unavailable.
+    3. [fixture_setup] The required component was unavailable.
+    4. [fixture_setup] The required component was unavailable.
+    5. [fixture_setup] The required component was unavailable.
+    6. [fixture_setup] The required component was unavailable.
+    7. [fixture_setup] The required component was unavailable.
+    8. [fixture_setup] The required component was unavailable.
+    3 additional causes omitted.
+  Related failures (8):
+    1. [fixture_cleanup] Cleanup could not finish.
+         stage: cleanup
+         operation: close resource
+    2. [fixture_cleanup] Cleanup could not finish.
+         stage: cleanup
+         operation: close resource
+    3. [fixture_launch] The operation failed.
+         stage: create process
+    4. [fixture_launch] The operation failed.
+         stage: create process
+    5. [fixture_launch] The operation failed.
+         stage: create process
+    6. [fixture_launch] The operation failed.
+         stage: create process
+    7. [fixture_launch] The operation failed.
+         stage: create process
+    8. [fixture_launch] The operation failed.
+         stage: create process
+    4 additional related failures omitted.
+
+JSON:
+{
+  "category": "launch",
+  "causes": [
+    {
+      "category": "setup",
+      "code": "fixture_setup",
+      "message": "The required component was unavailable."
+    },
+    {
+      "category": "setup",
+      "code": "fixture_setup",
+      "message": "The required component was unavailable."
+    },
+    {
+      "category": "setup",
+      "code": "fixture_setup",
+      "message": "The required component was unavailable."
+    },
+    {
+      "category": "setup",
+      "code": "fixture_setup",
+      "message": "The required component was unavailable."
+    },
+    {
+      "category": "setup",
+      "code": "fixture_setup",
+      "message": "The required component was unavailable."
+    },
+    {
+      "category": "setup",
+      "code": "fixture_setup",
+      "message": "The required component was unavailable."
+    },
+    {
+      "category": "setup",
+      "code": "fixture_setup",
+      "message": "The required component was unavailable."
+    },
+    {
+      "category": "setup",
+      "code": "fixture_setup",
+      "message": "The required component was unavailable."
+    }
+  ],
+  "causes_dropped": 3,
+  "code": "fixture_launch",
+  "message": "The operation failed.",
+  "related": [
+    {
+      "category": "cleanup",
+      "code": "fixture_cleanup",
+      "message": "Cleanup could not finish.",
+      "operation": "close resource",
+      "schema_version": 1,
+      "severity": "error",
+      "stage": "cleanup"
+    },
+    {
+      "category": "cleanup",
+      "code": "fixture_cleanup",
+      "message": "Cleanup could not finish.",
+      "operation": "close resource",
+      "schema_version": 1,
+      "severity": "error",
+      "stage": "cleanup"
+    },
+    {
+      "category": "launch",
+      "code": "fixture_launch",
+      "message": "The operation failed.",
+      "schema_version": 1,
+      "severity": "error",
+      "stage": "spawn"
+    },
+    {
+      "category": "launch",
+      "code": "fixture_launch",
+      "message": "The operation failed.",
+      "schema_version": 1,
+      "severity": "error",
+      "stage": "spawn"
+    },
+    {
+      "category": "launch",
+      "code": "fixture_launch",
+      "message": "The operation failed.",
+      "schema_version": 1,
+      "severity": "error",
+      "stage": "spawn"
+    },
+    {
+      "category": "launch",
+      "code": "fixture_launch",
+      "message": "The operation failed.",
+      "schema_version": 1,
+      "severity": "error",
+      "stage": "spawn"
+    },
+    {
+      "category": "launch",
+      "code": "fixture_launch",
+      "message": "The operation failed.",
+      "schema_version": 1,
+      "severity": "error",
+      "stage": "spawn"
+    },
+    {
+      "category": "launch",
+      "code": "fixture_launch",
+      "message": "The operation failed.",
+      "schema_version": 1,
+      "severity": "error",
+      "stage": "spawn"
+    }
+  ],
+  "related_dropped": 4,
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "spawn"
+}

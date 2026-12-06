@@ -155,6 +155,26 @@ The only optional native packaging feature is
 for normal installs. It never falls back to an unsandboxed process on an
 unsupported target.
 
+## Diagnostic reports
+
+The default human-readable error includes a stable code, stage, known details,
+and numbered causal and secondary failure lists when present. A secondary
+failure does not overwrite the primary error. Repeated errors remain separate.
+Use `--diagnostic-format json` for the same structured report:
+
+```console
+$ cageforge-cli --diagnostic-format json permissions list --page-size 0
+$ cageforge-cli --diagnostic-trace --diagnostic-format json schema
+```
+
+The opt-in `--diagnostic-trace` adds bounded lifecycle observations to a failure
+report, or a separate trace record on standard error on success. It preserves
+standard output and the original exit status. Native operation collection is
+unavailable in the current implementation on Linux, macOS and Windows; the
+trace explicitly reports that limitation. An observed error or nonzero child
+exit is not by itself evidence of a policy denial. Collection includes no raw
+arguments, environment values or stream payloads and does not change policy.
+
 ## Preflight approval and persistent grants
 
 Approval is disabled by default. To make the CLI ask the trusted host before
