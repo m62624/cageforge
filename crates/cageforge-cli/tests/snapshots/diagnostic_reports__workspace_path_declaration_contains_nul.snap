@@ -1,0 +1,20 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[path_declaration_contains_nul] The path declaration contains a NUL character.
+  stage: resolve profile
+  field: workspace_roots
+  operation: resolve_path
+
+JSON:
+{
+  "category": "configuration",
+  "code": "path_declaration_contains_nul",
+  "field": "workspace_roots",
+  "message": "The path declaration contains a NUL character.",
+  "operation": "resolve_path",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

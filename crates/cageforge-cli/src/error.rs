@@ -39,6 +39,9 @@ pub enum CliError {
         /// Rejected workspace-root declaration.
         path: PathBuf,
     },
+    /// A typed workspace or runtime-input validation error.
+    #[error("{0}")]
+    RuntimeInput(#[from] cageforge::RuntimeInputError),
     /// The public config resolver rejected the document or profile.
     #[cfg(feature = "config")]
     #[error("configuration: {0}")]
@@ -194,6 +197,7 @@ impl CliError {
                 Stage::ConfigResolve,
                 "A workspace-root declaration is invalid.",
             ),
+            Self::RuntimeInput(error) => return error.diagnostic_report(),
             Self::Command(error) => return error.diagnostic_report(),
             Self::Policy(error) => return error.diagnostic_report(),
             Self::Composition(error) => return error.diagnostic_report(),

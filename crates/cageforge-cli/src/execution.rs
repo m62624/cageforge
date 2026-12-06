@@ -555,11 +555,9 @@ fn resolve_workspace_roots(
     declarations
         .iter()
         .map(|declaration| {
-            cageforge::resolve_lexical_path(current_directory, declaration).map_err(|_| {
-                CliError::InvalidWorkspaceRoot {
-                    path: declaration.clone(),
-                }
-            })
+            cageforge::resolve_lexical_path(current_directory, declaration)
+                .map_err(cageforge::RuntimeInputError::from)
+                .map_err(CliError::from)
         })
         .collect()
 }

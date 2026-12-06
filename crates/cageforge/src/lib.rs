@@ -23,7 +23,7 @@ mod native;
 mod preflight;
 
 pub use diagnostic::{
-    gateway_config_diagnostic_report, owner_directory_diagnostic_report,
+    RuntimeInputError, gateway_config_diagnostic_report, owner_directory_diagnostic_report,
     permission_diagnostic_report, store_diagnostic_report,
 };
 

@@ -1,15 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Adapts owner-classified permission-domain errors to the portable report.
+//! Adapts owner-classified runtime input and permission-domain errors.
 
 use cageforge_backend_api::{
-    DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport, DiagnosticStage,
-    NativeDiagnosticFact,
+    BackendDiagnostic, DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport,
+    DiagnosticStage, NativeDiagnosticFact,
 };
 use cageforge_permissions::{
     OwnerDirectoryError, PermissionDiagnosticCategory, PermissionDiagnosticMetadata,
     PermissionError, StoreError,
 };
+
+/// Typed failures while constructing portable runtime inputs from a profile
+/// and caller-supplied context. The original domain error remains the source.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum RuntimeInputError {
+    /// Lexical validation of a workspace root failed.
+    #[error("workspace root: {0}")]
+    WorkspaceRoot(#[from] cageforge_path::PathResolutionError),
+    /// The caller's runtime context failed a policy input invariant.
+    #[error("runtime context: {0}")]
+    Policy(#[from] cageforge_policy::PolicyError),
+    /// Portable policy composition failed.
+    #[error("policy composition: {0}")]
+    Composition(#[from] cageforge_policy_compose::CompositionError),
+}
+
+impl RuntimeInputError {
+    /// Returns the owning domain's portable report, with the workspace field
+    /// attached only when that operation actually identified it.
+    pub fn diagnostic_report(&self) -> DiagnosticReport {
+        match self {
+            Self::WorkspaceRoot(source) => {
+                let mut report = source.diagnostic_report();
+                report.field = Some("workspace_roots".to_owned());
+                report
+            }
+            Self::Policy(source) => source.diagnostic_report(),
+            Self::Composition(source) => source.diagnostic_report(),
+        }
+    }
+}
 
 /// Produces a portable report for a typed permission-model error.
 pub fn permission_diagnostic_report(error: &PermissionError) -> DiagnosticReport {

@@ -364,6 +364,14 @@ fn configuration_error(error: impl ToString) -> PyErr {
     CageforgeConfigurationError::new_err(error.to_string())
 }
 
+fn runtime_input_error(error: cageforge::RuntimeInputError) -> PyErr {
+    let report = error.diagnostic_report();
+    attach_diagnostic_report(
+        CageforgeConfigurationError::new_err(report.render_human()),
+        &report,
+    )
+}
+
 fn configuration_diagnostic_error(error: impl Into<cageforge::ReportedConfigError>) -> PyErr {
     let error = error.into();
     let diagnostic = error.error().diagnostic();
@@ -687,13 +695,10 @@ fn absolute_path(path: PathBuf, name: &str) -> PyResult<PathBuf> {
 fn resolve_workspace_roots(
     current_directory: &Path,
     declarations: &[PathBuf],
-) -> Result<Vec<PathBuf>, String> {
+) -> Result<Vec<PathBuf>, cageforge::PathResolutionError> {
     declarations
         .iter()
-        .map(|declaration| {
-            cageforge::resolve_lexical_path(current_directory, declaration)
-                .map_err(|error| format!("invalid workspace root {declaration:?}: {error}"))
-        })
+        .map(|declaration| cageforge::resolve_lexical_path(current_directory, declaration))
         .collect()
 }
 
@@ -739,50 +744,37 @@ fn runtime_context(
     workspace_roots: &[PathBuf],
     minimal_path: Option<&Path>,
     executable_roots: &[PathBuf],
-) -> Result<cageforge::PathResolutionContext, String> {
+) -> Result<cageforge::PathResolutionContext, cageforge::PolicyError> {
     let mut context = cageforge::PathResolutionContext::new()
-        .with_root(platform_root(current_directory))
-        .map_err(|error| error.to_string())?
+        .with_root(platform_root(current_directory))?
         .with_minimal_path(
             minimal_path
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| platform_minimal_root(current_directory)),
-        )
-        .map_err(|error| error.to_string())?
-        .with_current_directory(current_directory.to_path_buf())
-        .map_err(|error| error.to_string())?;
+        )?
+        .with_current_directory(current_directory.to_path_buf())?;
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         context = context
-            .with_tmpdir(std::env::temp_dir())
-            .map_err(|error| error.to_string())?
-            .with_slash_tmp(PathBuf::from("/tmp"))
-            .map_err(|error| error.to_string())?;
+            .with_tmpdir(std::env::temp_dir())?
+            .with_slash_tmp(PathBuf::from("/tmp"))?;
     }
     #[cfg(target_os = "linux")]
     {
         for path in ["/bin", "/lib", "/lib64"] {
-            context = context
-                .with_minimal_path(PathBuf::from(path))
-                .map_err(|error| error.to_string())?;
+            context = context.with_minimal_path(PathBuf::from(path))?;
         }
     }
     #[cfg(target_os = "windows")]
     {
-        context = context
-            .with_tmpdir(std::env::temp_dir())
-            .map_err(|error| error.to_string())?;
+        context = context.with_tmpdir(std::env::temp_dir())?;
     }
     for root in workspace_roots {
-        context = context
-            .with_workspace_root(root.clone())
-            .map_err(|error| error.to_string())?;
+        context = context.with_workspace_root(root.clone())?;
     }
     for root in executable_roots {
-        context = context
-            .with_executable_root(root.clone())
-            .map_err(|error| error.to_string())?;
+        context = context.with_executable_root(root.clone())?;
     }
     Ok(context)
 }
@@ -796,7 +788,7 @@ fn runtime_inputs(
         cageforge::PathResolutionContext,
         cageforge::EffectiveSandbox,
     ),
-    String,
+    cageforge::RuntimeInputError,
 > {
     let (context, effective, _, _) =
         runtime_inputs_with_ceiling(profile, current_directory, minimal_path)?;
@@ -814,7 +806,7 @@ fn runtime_inputs_with_ceiling(
         cageforge::EnvironmentSpec,
         cageforge::PolicyCeiling,
     ),
-    String,
+    cageforge::RuntimeInputError,
 > {
     let workspace_roots = resolve_workspace_roots(current_directory, profile.workspace_roots())?;
     let context = runtime_context(
@@ -837,18 +829,14 @@ fn runtime_inputs_with_ceiling(
     };
     let mut ceiling = cageforge::PolicyCeiling::new(ceiling_policy, environment.clone());
     if !workspace_roots.is_empty() {
-        ceiling = ceiling
-            .with_workspace_roots(workspace_roots.clone())
-            .map_err(|error| error.to_string())?;
+        ceiling = ceiling.with_workspace_roots(workspace_roots.clone())?;
     }
     let mut composition =
         cageforge::CompositionRequest::new(profile.policy(), &environment, &ceiling);
     if !workspace_roots.is_empty() {
-        composition = composition
-            .with_workspace_roots(workspace_roots)
-            .map_err(|error| error.to_string())?;
+        composition = composition.with_workspace_roots(workspace_roots)?;
     }
-    let effective = cageforge::compose(composition).map_err(|error| error.to_string())?;
+    let effective = cageforge::compose(composition)?;
     Ok((context, effective, environment, ceiling))
 }
 
@@ -991,7 +979,7 @@ fn build_preflight_request(
     let profile = resolve_profile(&config, profile_name).map_err(configuration_diagnostic_error)?;
     let (resolution, effective, environment, ceiling) =
         runtime_inputs_with_ceiling(&profile, &context.0, context.1.as_deref())
-            .map_err(configuration_error)?;
+            .map_err(runtime_input_error)?;
     let identity = cageforge::PreflightIdentity::new(
         tool_id,
         tool_version,
@@ -1186,7 +1174,7 @@ impl Cageforge {
                     .map_err(configuration_diagnostic_error)?;
                 runtime_inputs(&profile, &context.0, context.1.as_deref())
                     .map(|_| ())
-                    .map_err(configuration_error)
+                    .map_err(runtime_input_error)
             })
         })
     }
@@ -1237,7 +1225,7 @@ impl Cageforge {
                 .map_err(configuration_diagnostic_error)?;
             let (resolution, effective, environment, ceiling) =
                 runtime_inputs_with_ceiling(&profile, &context.0, context.1.as_deref())
-                    .map_err(configuration_error)?;
+                    .map_err(runtime_input_error)?;
             if profile.approval().mode() == cageforge::PermissionMode::Disabled {
                 let backend = native_backend(&module_directory, profile.network_gateway().clone())
                     .map_err(initialization_diagnostic_error)?;

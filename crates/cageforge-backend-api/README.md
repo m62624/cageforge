@@ -189,6 +189,9 @@ The complete API is documented on
 
 ## Structured diagnostics and lifecycle observations
 
+`PathResolutionError`, command, policy and composition errors implement
+`BackendDiagnostic` for portable input-validation reports.
+
 `DiagnosticReport` distinguishes the primary error from its ordered `causes`
 and its independent `related` failures. `with_cause` retains up to eight
 classified causal summaries. `with_related` retains up to eight reports per

@@ -22,6 +22,9 @@ coexist with a legacy generic code.
 | invalid_policy | configuration | config_resolve |
 | invalid_command | configuration | config_resolve |
 | invalid_network_gateway | configuration | config_resolve |
+| path_declaration_empty | configuration | config_resolve |
+| path_declaration_contains_nul | configuration | config_resolve |
+| path_declaration_parent_traversal | configuration | config_resolve |
 
 The legacy `ConfigDiagnostic` code strings `invalid_command`, `invalid_policy`
 and `invalid_network_gateway` remain stable; the version-one report uses the
@@ -483,6 +486,7 @@ platform. Neither kind of test is a substitute for native enforcement coverage.
 | Config::from_toml_reported | Linux, macOS, Windows | malformed source | parser span, invalid_toml | safe_source_excerpt_marks_location_without_exposing_values |
 | Config::from_file_reported, CLI run | Linux, macOS, Windows | malformed source file | same parsed report and file path, invalid_toml | malformed_toml_json_matches_rust_report |
 | CLI run | Linux, macOS, Windows | invalid profile field | source location and field, invalid_value | configuration_error_is_rendered_with_source_context |
+| Rust / CLI / binding runtime input construction | Linux, macOS, Windows | lexical path, runtime context or composition failure | owning domain code, typed source; workspace field when known | lexical_path_and_runtime_input_reports_preserve_the_owner |
 | CLI argument parser | Linux, macOS, Windows | invalid arguments | usage failure, cli_usage_error; no raw arguments | usage_json_does_not_echo_raw_arguments |
 | Python profile_names | Linux, macOS, Windows | malformed source | existing exception class, code, report and source marker | test_configuration_failures_are_structured |
 | JVM profileNames | Linux, macOS, Windows | malformed source | existing exception class, code and report | JVM consumer typed-errors check |

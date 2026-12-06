@@ -226,7 +226,8 @@ report schema without exposing stream data. Native owner-directory
 verification failures expose a report through `CageforgeOwnerDirectoryException`
 without requiring TOML or a sandbox launch. Missing grants and other host-side
 preflight access failures also carry the shared report without inferring
-an explicit owner denial.
+an explicit owner denial. Runtime-input validation and composition failures
+retain their owning domain report instead of a raw error string.
 CLI trace flags are CLI options, not JVM API arguments.
 
 ## Windows setup and native resources

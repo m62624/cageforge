@@ -140,3 +140,24 @@ def test_missing_preflight_grant_report_does_not_infer_owner_denial(tmp_path: Pa
         "decision_source": "unknown",
         "workload_state": "not_created",
     }
+
+
+def test_runtime_input_validation_preserves_the_typed_policy_report(tmp_path: Path) -> None:
+    # An ordinary unrepresentable path in the caller-supplied context is
+    # rejected during portable validation, before native initialization.
+    context = cageforge.RuntimeContext(tmp_path, tmp_path / "private-fixture-value\0")
+    toml = """
+    default_profile = "smoke"
+    [profiles.smoke]
+    workspace_roots = { "." = true }
+    """
+    with pytest.raises(cageforge.CageforgeConfigurationError) as caught:
+        cageforge.Cageforge.check_toml(toml, context=context)
+    diagnostic = caught.value.diagnostic_json
+    assert diagnostic is not None
+    report = json.loads(diagnostic)
+    assert report["code"] == "policy_path_contains_nul"
+    assert report["category"] == "configuration"
+    assert report["stage"] == "config_resolve"
+    assert "private-fixture-value" not in diagnostic
+    assert "private-fixture-value" not in str(caught.value)

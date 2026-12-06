@@ -3,6 +3,7 @@
 //! Shared metadata for native backend diagnostics.
 
 use cageforge_command::CommandError;
+use cageforge_path::PathResolutionError;
 use cageforge_policy::PolicyError;
 use cageforge_policy_compose::CompositionError;
 
@@ -278,6 +279,20 @@ impl BackendDiagnostic for BackendContractError {
             | Self::NetworkEvaluation { source } => report.with_cause(&source.diagnostic_report()),
             _ => report,
         }
+    }
+}
+
+impl BackendDiagnostic for PathResolutionError {
+    fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
+        BackendDiagnosticMetadata::new(self.diagnostic_code(), None)
+            .with_classification(
+                self.diagnostic_code(),
+                DiagnosticCategory::Configuration,
+                DiagnosticStage::ConfigResolve,
+                self.diagnostic_summary(),
+                None,
+            )
+            .with_operation("resolve_path")
     }
 }
 

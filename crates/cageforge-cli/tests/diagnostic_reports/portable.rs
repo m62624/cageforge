@@ -266,6 +266,67 @@ fn permission_model_variants_have_named_reports() {
 }
 
 #[test]
+fn lexical_path_and_runtime_input_reports_preserve_the_owner() {
+    use cageforge::{DiagnosticCategory, PathResolutionError, RuntimeInputError};
+    for error in [
+        PathResolutionError::Empty,
+        PathResolutionError::ContainsNul,
+        PathResolutionError::ParentTraversal,
+    ] {
+        let direct = error.diagnostic_report();
+        assert_eq!(direct.code, error.diagnostic_code());
+        assert_eq!(direct.category, DiagnosticCategory::Configuration);
+        assert!(direct.field.is_none());
+        snapshot(&direct.code, &direct);
+        let wrapped = RuntimeInputError::from(error);
+        let report = wrapped.diagnostic_report();
+        let mut expected = direct;
+        expected.field = Some("workspace_roots".to_owned());
+        assert_eq!(report, expected);
+        assert!(
+            std::error::Error::source(&wrapped)
+                .unwrap()
+                .is::<PathResolutionError>()
+        );
+        assert_eq!(
+            CliError::RuntimeInput(wrapped).diagnostic_report(),
+            expected
+        );
+        snapshot(&format!("workspace_{}", report.code), &report);
+    }
+    let policy = PolicyError::EmptyPath;
+    let expected = policy.diagnostic_report();
+    let wrapped = RuntimeInputError::from(policy);
+    assert_eq!(wrapped.diagnostic_report(), expected);
+    assert!(
+        std::error::Error::source(&wrapped)
+            .unwrap()
+            .is::<PolicyError>()
+    );
+    assert_eq!(
+        CliError::RuntimeInput(wrapped).diagnostic_report(),
+        expected
+    );
+    snapshot("runtime_input_policy", &expected);
+    let composition = CompositionError::InvalidRequestedPolicy {
+        source: PolicyError::EmptyPath,
+    };
+    let expected = composition.diagnostic_report();
+    let wrapped = RuntimeInputError::from(composition);
+    assert_eq!(wrapped.diagnostic_report(), expected);
+    assert!(
+        std::error::Error::source(&wrapped)
+            .unwrap()
+            .is::<CompositionError>()
+    );
+    assert_eq!(
+        CliError::RuntimeInput(wrapped).diagnostic_report(),
+        expected
+    );
+    snapshot("runtime_input_composition", &expected);
+}
+
+#[test]
 fn owner_directory_variants_have_named_reports() {
     use cageforge::OwnerDirectoryError as E;
     for (code, error) in [
