@@ -92,10 +92,10 @@ termination. All operations return the native backend's typed error.
 Rust callers select the [Windows command policy](0023-local-ipc-capability.md#windows-command-policy) with `WindowsNamedPipeMode`. The default is `Strict`.
 
 Local IPC uses the portable `LocalIpcEndpoint` model from Specification 0023.
-The facade accepts Unix-socket endpoints on Linux and macOS and Windows named
-pipe endpoints on Windows through the target-native backend. An endpoint that
-the active backend cannot enforce is rejected with a typed capability error
-before spawn; the facade never converts it to a broader network permission.
+The model accepts Unix-socket paths and Windows named-pipe names in their
+respective platform overlays. The Windows backend refuses strict endpoint
+requests before spawn. An explicit `OsPolicy` request delegates pipe access
+to Windows when permitted by the effective ceiling.
 
 Preparation remains a separate, synchronous, side-effect-free step. It takes
 `BackendRequest` and the runtime `PathResolutionContext`, returns a

@@ -59,9 +59,8 @@ named_pipes = ['\\.\pipe\tool-service']
 
 Use `workspace-root` only when the command actually starts in or writes to the
 workspace. Add other filesystem rules explicitly for other inputs or outputs.
-The platform overlay changes only the native endpoint spelling: Linux and
-macOS use absolute Unix-socket paths, while Windows uses the local named-pipe
-namespace. An IPC rule never enables TCP loopback or unrelated local IPC.
+Linux and macOS select absolute Unix-socket paths. The Windows overlay
+requests an exact pipe allowlist. File and TCP permissions are separate.
 
 The Windows backend returns `windows_unsupported_capability` before starting a command with this strict profile. For an owner-approved command that can use the existing Windows pipe permissions, replace the entire Windows `local_ipc` table above with:
 
@@ -208,7 +207,7 @@ working directory is the workspace.
   restrict domains and Unix sockets;
 - `local_ipc` declares typed platform endpoints: absolute Unix sockets under
   the Linux/macOS overlays and local `\\.\pipe\name` named pipes under the
-  Windows overlay;
+  Windows overlay (the current Windows backend refuses a strict list before launch);
 - `command` contains the executable, argv, working directory, environment,
   stdio, and timeout;
 - `command.environment` applies the documented base/filter/set/remove stages;
@@ -259,12 +258,10 @@ field-by-field, and a platform overlay is applied after inheritance. In that
 example the Windows overlay disables approval while retaining the inherited
 timeout and persistence values for inspection.
 
-For Local IPC, use [`local-ipc-platforms.toml`](local-ipc-platforms.toml).
-Linux and macOS retain the existing Unix-socket enforcement. Windows validates
-named-pipe names and enforces the exact local endpoint through the Windows
-native boundary. A Unix socket requested on Windows remains a typed
-unsupported-capability error; the request is never converted to TCP or
-launched without the requested boundary.
+The [local IPC example](local-ipc-platforms.toml) demonstrates Unix-socket
+rules on Linux and macOS. Its Windows pipe list resolves as a strict request
+and fails native preparation. To run a command with Windows-managed pipe
+access, see the [Windows smoke profile](runnable/windows/smoke.toml).
 
 Approval is disabled when the `[profiles.<name>.approval]` section is omitted.
 `mode = "preflight"` is fail-closed: an absent or late approval denies the

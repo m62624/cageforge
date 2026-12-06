@@ -353,7 +353,7 @@ launch.
 | Linear HANDLE ownership | Every launch | Closes runner duplicates after process creation and Job assignment while `WindowsChild` retains its parent pipe endpoints until their documented lifecycle boundary. |
 | Authenticated runner transport | Every launch | Uses bounded, versioned typed frames for readiness, spawn, failure, and exit; expected failures become typed library errors. |
 | Private named-pipe authentication | Runner bootstrap and lifecycle | Uses launch-unique protected pipes, verifies server PID and owner identity, and rejects forged or direct helper protocols. |
-| Local named-pipe policy | Native Windows commands | Strict requires pre-spawn refusal on an unsupported backend. Explicit OS policy delegates access to the sandbox token and existing Windows pipe permissions. |
+| Local named-pipe policy | Native Windows commands | Strict mode refuses launch. An explicit `os_policy` choice uses the sandbox token and the permissions on each pipe. |
 | Offline firewall and WFP deny boundary | Disabled and proxy-routed networking | Blocks direct outbound and loopback access for the offline account; failure to verify WFP is fatal. |
 | Direct networking account separation | Unrestricted direct networking | Uses the separately verified online account for direct sockets without weakening restricted filesystem enforcement. |
 | Four-tuple PID attribution | Proxy-routed networking | Maps an accepted IPv4 connection to its owning PID, pins process identity against PID reuse, and reads the exact token restriction set. |
@@ -368,16 +368,28 @@ launch.
 not advertised as Windows-native capabilities. Unrestricted filesystem
 execution and the platform-specific conventional Unix temporary scope are also
 rejected before lowering because this backend has no verified native boundary
-for them. Windows named pipes are distinct policy endpoints:
+for them.
+
+## Windows named pipes
+
+The default `strict` mode requests isolation for the program and its descendants.
+The current Windows backend returns `windows_unsupported_capability` before
+launch for both an empty list and an explicit `named_pipes` list. Use strict
+mode when the command must have access to only specific pipes or to none.
+
+If the owner accepts access to any local pipe permitted by Windows, use:
 
 ```toml
 [profiles.tool.platforms.windows.local_ipc]
-named_pipes = ['\\.\pipe\tool-service']
+windows_named_pipe_mode = "os_policy"
 ```
 
-The specified default is `strict`. The owner can explicitly select
-`windows_named_pipe_mode = "os_policy"` when ambient local pipe access is
-acceptable. See the [mode and diagnostics contract](../../specs/0023-local-ipc-capability.md#windows-command-policy).
+Windows checks the sandbox token, the pipe's security descriptor and the
+access requested. A child may open an unlisted pipe if those checks pass.
+Combining this mode with an explicit pipe list is invalid. A mandatory strict
+ceiling also prevents delegation. Disabling TCP leaves local pipe permissions
+in effect. Standard streams and Cageforge's authenticated runner pipes have
+separate contracts. See the [Windows command policy](../../specs/0023-local-ipc-capability.md#windows-command-policy).
 
 ## Network behavior
 

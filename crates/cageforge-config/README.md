@@ -105,19 +105,10 @@ unix_sockets = ["/var/run/tool/service.sock"]
 named_pipes = ['\\.\pipe\tool-service']
 ```
 
-The endpoint is explicit and validated before backend launch. A backend must
-advertise native enforcement for the endpoint type; otherwise preflight
-returns a typed unsupported-capability error and does not start the child.
-Windows named-pipe support is advertised only for the native
-`NetworkWindowsNamedPipeRules` capability, which authorizes the exact local
-pipe through a launch-scoped ACL transaction and a restricted token. A Unix
-socket requested on Windows remains a typed unsupported-capability error.
-There is no TCP or unsandboxed fallback.
-
-The transaction retains one host-side handle per approved pipe for
-original-state capture, DACL activation, read-back, restoration, and final
-verification. It does not reopen a fresh named-pipe instance between those
-steps.
+The Windows entry above is a valid request for strict isolation. The native
+Windows backend refuses that request before launch, including when the strict
+list is empty. To run with ordinary Windows pipe permissions, see
+[Windows named pipes](#windows-named-pipes).
 
 The endpoint declaration is separate from the resources needed to start the
 command. A runnable restricted profile normally also declares `minimal` read

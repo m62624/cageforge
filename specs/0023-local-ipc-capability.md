@@ -28,7 +28,10 @@ converted into TCP loopback.
 
 ## Configuration
 
-Platform overlays use the following shape:
+The following profile requests exact endpoints. The Windows overlay is valid
+configuration and specifies a strict requirement. The current native Windows
+backend rejects it before launch. See [Windows command policy](#windows-command-policy)
+for the supported owner-selected mode.
 
 ```toml
 [profiles.tool.platforms.linux.local_ipc]

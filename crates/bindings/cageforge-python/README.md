@@ -87,9 +87,9 @@ runtime then authorizes the grant against the exact identity that was approved.
 
 `PermissionRequest.local_ipc()` returns frozen typed `LocalIpcEndpoint` values.
 Their `kind` is `unix_socket` or `windows_named_pipe`, and `value` is the
-validated native endpoint. The platform overlay selects which endpoint kind
-is present; a Windows named-pipe request remains fail-closed if the native
-backend cannot prove the required isolation.
+validated native endpoint. These values describe the request. The current Windows
+backend refuses strict pipe requests before launch. See
+[Windows named pipes](#windows-named-pipes) for the owner opt-in.
 
 ### Persistent grants and store paths
 

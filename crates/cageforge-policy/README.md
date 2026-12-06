@@ -103,8 +103,9 @@ let policy = NetworkPolicy::disabled()
 ```
 
 `LocalIpcEndpoint::windows_named_pipe("\\\\.\\pipe\\tool-service")` is the
-corresponding Windows form. Native support is decided by backend capability
-preflight; an unsupported endpoint fails closed before process creation.
+typed form of a strict Windows endpoint request. The current Windows backend
+refuses to launch a command requiring exact pipe isolation. The owner can
+separately select `WindowsNamedPipeMode::OsPolicy` with no endpoint list.
 
 The built-in `SandboxPolicy::read_only`, `SandboxPolicy::workspace`, and
 `SandboxPolicy::full_access` constructors are Cageforge presets. They are not

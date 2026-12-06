@@ -94,9 +94,9 @@ then authorizes the grant against the exact identity that was approved.
 
 `PermissionRequest.localIpc` returns typed `LocalIpcEndpoint` values:
 `LocalIpcEndpoint.UnixSocket` for Linux/macOS and
-`LocalIpcEndpoint.WindowsNamedPipe` for Windows. The endpoint value is already
-validated by Rust; Windows never converts a named pipe into a Unix path or TCP
-fallback and fails closed if native isolation is not proven.
+`LocalIpcEndpoint.WindowsNamedPipe` for Windows. These values describe the
+request. The current Windows backend refuses strict pipe requests before
+launch. See [Windows named pipes](#windows-named-pipes) for the owner opt-in.
 
 ### Persistent grants and store paths
 

@@ -906,7 +906,7 @@ attributes.
 The backend advertises command execution, checked working directories, all
 three standard-stream modes, all timeout modes, the supported elevated
 filesystem scope/glob/protection families, disabled and enabled networking,
-domain/local-address/exact-target enforcement, Windows named-pipe local IPC,
+domain/local-address/exact-target enforcement, explicit OS-managed local pipe access,
 and all portable environment modes and transformations.
 
 It does not advertise:

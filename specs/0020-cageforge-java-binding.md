@@ -131,7 +131,7 @@ Local IPC follows Specification 0023 without a Java-specific transport string:
 the TOML profile carries platform overlays, and the binding exposes the same
 validated endpoint values and structured unsupported-capability failures as the
 Rust API. Linux and macOS use absolute Unix-socket endpoints; Windows uses
-named-pipe names. A POSIX socket request on Windows fails before launch rather
+named-pipe names. These names describe a strict request that the Windows backend rejects before launch. A POSIX socket request on Windows fails before launch rather
 than being converted to loopback networking.
 
 The binding exports all security controls present in the Cageforge TOML and

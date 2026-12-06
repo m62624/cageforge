@@ -1,4 +1,8 @@
-# One portable profile with native local-IPC endpoints selected by platform.
+# Strict endpoint declaration example. Linux and macOS select Unix sockets.
+# On Windows this profile resolves, but native launch is refused: the backend
+# cannot confine a command and its descendants to the listed pipes.
+# For a runnable Windows profile using OS pipe permissions, see
+# runnable/windows/smoke.toml.
 # The filesystem entries are still required: an IPC endpoint does not grant a
 # working directory, executable runtime files, or unrelated filesystem access.
 default_profile = "tool"

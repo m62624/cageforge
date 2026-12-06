@@ -27,7 +27,7 @@ The profile enumerates the filesystem scopes, network rules, local IPC
 endpoints, environment, workspace roots, gateway bounds, and timeout. Local
 IPC follows the platform-overlay contract in Specification 0023: Linux and
 macOS profiles name absolute Unix sockets, while Windows profiles name
-`\\.\pipe\...` named pipes. The command after `--` is argv, not shell
+`\\.\pipe\...` named pipes. These names describe a strict request that the Windows backend rejects before launch. The command after `--` is argv, not shell
 text; shell syntax is not interpreted. If a profile contains a command, it can
 be used when the command after `--` is omitted. A run without an explicit
 profile command is rejected rather than inferred from the host.
@@ -67,7 +67,7 @@ build does not compile Linux or macOS enforcement, and a Linux build does not
 compile Windows or macOS enforcement. Linux's bundled
 Bubblewrap option is explicit and keeps the same fixed verified resource
 contract as `cageforge-linux`.
-If Windows cannot enforce strict named-pipe isolation, `run` exits before starting the program. Its diagnostic identifies the [owner-controlled profile setting](0023-local-ipc-capability.md#windows-command-policy).
+A strict Windows pipe request causes `run` to exit before starting the program. Its diagnostic identifies the [owner-controlled profile setting](0023-local-ipc-capability.md#windows-command-policy).
 
 The CLI reports a typed unsupported-capability error when a profile requests an
 endpoint kind that the target backend cannot enforce; it never widens the

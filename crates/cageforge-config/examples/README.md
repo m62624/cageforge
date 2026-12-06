@@ -74,16 +74,11 @@ needs the resources it uses to start and run:
 - `network.mode = "disabled"` unless the application explicitly needs a different
   network mode.
 
-The local-IPC rule is then added separately for the exact endpoint. On Linux
-and macOS that endpoint is an absolute Unix-socket path. On Windows it is a
-local `\\.\pipe\...` named pipe. Allowing an IPC endpoint does not grant the
-working directory, arbitrary files, TCP loopback, or other sockets. A missing
-resource must be added to the appropriate policy section and profile; it is
-not inferred from the IPC rule.
-
-The [`local-ipc-platforms.toml`](local-ipc-platforms.toml) file is the
-strict policy example. The Windows backend refuses this profile before launch. The [runnable Windows example](runnable/windows/smoke.toml) explicitly delegates local named-pipe decisions to Windows. Each platform overlay selects the native endpoint syntax for the current OS. Use the overlay for the host that will run the
-command; the other endpoint kinds are not translated or silently widened.
+The [strict IPC example](local-ipc-platforms.toml) requests particular Unix
+sockets on Linux and macOS. Its Windows pipe list is valid TOML, but native
+preparation rejects the request before starting the command. Use the
+[Windows smoke profile](runnable/windows/smoke.toml) when the owner accepts
+access to any local pipe that Windows permits the sandbox token to open.
 
 The [`runnable/macos/runtime-executable.toml`](runnable/macos/runtime-executable.toml)
 profile shows the macOS case where reading a custom runtime directory is not

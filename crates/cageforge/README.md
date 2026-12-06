@@ -33,12 +33,12 @@ available through the optional `network-runtime` feature.
 For the complete TOML flow and separate runnable profiles for each operating
 system, see the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md).
 
-Local IPC uses one typed Rust model across platforms. Use absolute Unix-socket
-paths for Linux/macOS and `\\\\.\\pipe\\name` named-pipe names for Windows in
-the matching TOML platform overlay. Linux/macOS enforce Unix-socket endpoints;
-Windows strict mode requires exact isolation or a pre-spawn unsupported error. The specified owner opt-in, `windows_named_pipe_mode = "os_policy"`, permits local pipes according to Windows access checks. A
-wrong-platform endpoint remains a typed unsupported-capability error and never
-falls back to TCP or an unsandboxed process.
+Linux and macOS profiles can request Unix sockets by absolute path. The Rust
+model also represents Windows named pipes, but the current Windows backend
+rejects strict isolation before starting the command, even for an empty list.
+The owner can select `windows_named_pipe_mode = "os_policy"` to use the
+sandbox token and each pipe's existing Windows permissions. See the
+[Windows pipe modes](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/README.md#windows-named-pipes).
 
 On Linux, `linux-bundled-bubblewrap` is an optional alternative when you do
 not want to build or provide Bubblewrap separately. It includes Cageforge's

@@ -169,13 +169,11 @@ must render a human-readable description of the missing enforcement category;
 diagnostics must not require callers to decode an opaque boolean or numeric
 code.
 
-A Windows backend may advertise `NetworkWindowsNamedPipeRules` only when it enforces strict isolation for a command and its descendants. See the [Windows command policy](0023-local-ipc-capability.md#windows-command-policy).
-
-`NetworkWindowsNamedPipeRules` is the Windows capability for the portable
-`WindowsNamedPipe` endpoint. A backend may advertise it only when it can
-enforce the exact named-pipe object through its native boundary. A POSIX
-Unix-socket endpoint on Windows is a typed unsupported capability, not a
-request to widen networking or to launch without a sandbox.
+`NetworkWindowsNamedPipeRules` requires strict endpoint isolation for a command
+and its descendants. The native Windows backend advertises
+`NetworkWindowsNamedPipeOsPolicy` for explicit delegation to Windows access
+checks. Strict requests, including an empty list, must fail preparation on
+this backend. A POSIX socket request on Windows also fails preparation. See the [Windows command policy](0023-local-ipc-capability.md#windows-command-policy).
 
 Preparation must not perform filesystem, DNS, or socket I/O. Native backends
 perform those operations only after successful preparation and must follow
