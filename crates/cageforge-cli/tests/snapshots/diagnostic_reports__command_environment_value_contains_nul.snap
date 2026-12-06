@@ -1,0 +1,19 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[command_environment_value_contains_nul] An environment variable value contains an invalid NUL character.
+  field: command.environment
+  operation: validate_environment
+
+JSON:
+{
+  "category": "configuration",
+  "code": "command_environment_value_contains_nul",
+  "field": "command.environment",
+  "message": "An environment variable value contains an invalid NUL character.",
+  "operation": "validate_environment",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

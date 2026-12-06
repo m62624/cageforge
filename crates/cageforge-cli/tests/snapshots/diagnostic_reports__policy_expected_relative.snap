@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[policy_expected_relative_path] The supplied policy path must be workspace-relative.
+  operation: validate_path
+
+JSON:
+{
+  "category": "configuration",
+  "code": "policy_expected_relative_path",
+  "message": "The supplied policy path must be workspace-relative.",
+  "operation": "validate_path",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

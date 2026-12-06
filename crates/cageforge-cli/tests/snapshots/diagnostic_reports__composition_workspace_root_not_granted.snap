@@ -1,0 +1,19 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[composition_workspace_root_not_granted] The requested workspace root is not permitted by the policy ceiling.
+  operation: compose
+  decision source: Cageforge policy
+
+JSON:
+{
+  "category": "policy_denied",
+  "code": "composition_workspace_root_not_granted",
+  "decision_source": "cageforge_policy",
+  "message": "The requested workspace root is not permitted by the policy ceiling.",
+  "operation": "compose",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "compose"
+}

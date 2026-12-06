@@ -1,0 +1,455 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Report snapshots for portable model errors. These are typed values, not
+//! attempts to exercise or bypass a native security boundary.
+
+use std::path::PathBuf;
+
+use cageforge::{
+    AccessMode, BackendDiagnostic, CommandError, CompositionBoundary, CompositionError,
+    EnvironmentBase, PermissionError, PermissionMode, PlatformError, PolicyError, PreflightError,
+};
+use cageforge_cli::CliError;
+
+use super::snapshot;
+
+#[test]
+fn command_variants_have_named_reports() {
+    use CommandError as E;
+    for (name, error) in [
+        ("command_empty_program", E::EmptyProgram),
+        ("command_program_contains_nul", E::ProgramContainsNul),
+        ("command_argument_contains_nul", E::ArgumentContainsNul),
+        ("command_empty_working_directory", E::EmptyWorkingDirectory),
+        (
+            "command_working_directory_contains_nul",
+            E::WorkingDirectoryContainsNul,
+        ),
+        (
+            "command_working_directory_parent_traversal",
+            E::WorkingDirectoryParentTraversal {
+                path: PathBuf::from("untrusted fixture text"),
+            },
+        ),
+        ("command_empty_environment_name", E::EmptyEnvironmentName),
+        (
+            "command_environment_name_contains_equals",
+            E::EnvironmentNameContainsEquals,
+        ),
+        (
+            "command_environment_name_contains_nul",
+            E::EnvironmentNameContainsNul,
+        ),
+        (
+            "command_environment_value_contains_nul",
+            E::EnvironmentValueContainsNul,
+        ),
+        (
+            "command_empty_environment_pattern",
+            E::EmptyEnvironmentPattern,
+        ),
+        (
+            "command_environment_pattern_contains_nul",
+            E::EnvironmentPatternContainsNul,
+        ),
+        (
+            "command_environment_pattern_contains_equals",
+            E::EnvironmentPatternContainsEquals,
+        ),
+        (
+            "command_environment_base_too_permissive",
+            E::EnvironmentBaseTooPermissive {
+                required: EnvironmentBase::None,
+                supplied: EnvironmentBase::All,
+            },
+        ),
+    ] {
+        let report = error.diagnostic_report();
+        assert!(!report.to_json().unwrap().contains("untrusted fixture text"));
+        assert_eq!(CliError::Command(error).diagnostic_report(), report);
+        snapshot(name, &report);
+    }
+}
+
+#[test]
+fn policy_variants_have_named_reports() {
+    use PolicyError as E;
+    let path = || PathBuf::from("untrusted fixture text");
+    let input = || "untrusted fixture text".to_owned();
+    for (name, error) in [
+        ("policy_empty_path", E::EmptyPath),
+        (
+            "policy_expected_absolute",
+            E::ExpectedAbsolute { path: path() },
+        ),
+        (
+            "policy_expected_relative",
+            E::ExpectedRelative { path: path() },
+        ),
+        (
+            "policy_path_contains_nul",
+            E::PathContainsNul { path: path() },
+        ),
+        (
+            "policy_parent_traversal",
+            E::ParentTraversal { path: path() },
+        ),
+        (
+            "policy_invalid_domain_pattern",
+            E::InvalidDomainPattern { pattern: input() },
+        ),
+        (
+            "policy_resolved_address_mismatch",
+            E::ResolvedAddressMismatch {
+                literal: input(),
+                address: ([192, 0, 2, 1], 1).into(),
+            },
+        ),
+        (
+            "policy_invalid_glob_pattern",
+            E::InvalidGlobPattern {
+                pattern: input(),
+                reason: input(),
+            },
+        ),
+        (
+            "policy_unsupported_glob_access",
+            E::UnsupportedGlobAccess {
+                access: AccessMode::Read,
+            },
+        ),
+        (
+            "policy_invalid_protected_path",
+            E::InvalidProtectedPath {
+                path: path(),
+                reason: input(),
+            },
+        ),
+        (
+            "policy_invalid_context",
+            E::InvalidContext { message: input() },
+        ),
+        ("policy_invalid_rule", E::InvalidRule { message: input() }),
+        (
+            "policy_invalid_local_ipc_endpoint",
+            E::InvalidLocalIpcEndpoint {
+                endpoint: input(),
+                reason: "untrusted fixture text",
+            },
+        ),
+    ] {
+        let report = error.diagnostic_report();
+        assert!(!report.to_json().unwrap().contains("untrusted fixture text"));
+        assert_eq!(CliError::Policy(error).diagnostic_report(), report);
+        snapshot(name, &report);
+    }
+}
+
+#[test]
+fn composition_variants_have_named_reports() {
+    use CompositionError as E;
+    let policy = || PolicyError::InvalidContext {
+        message: "untrusted fixture text".to_owned(),
+    };
+    let path = || PathBuf::from("untrusted fixture text");
+    for (name, error) in [
+        (
+            "composition_invalid_requested_policy",
+            E::InvalidRequestedPolicy { source: policy() },
+        ),
+        (
+            "composition_invalid_ceiling",
+            E::InvalidCeiling { source: policy() },
+        ),
+        (
+            "composition_invalid_workspace_root",
+            E::InvalidWorkspaceRoot {
+                path: path(),
+                reason: "untrusted fixture text",
+            },
+        ),
+        (
+            "composition_workspace_root_not_granted",
+            E::WorkspaceRootNotGranted { path: path() },
+        ),
+        (
+            "composition_invalid_path_context",
+            E::InvalidPathContext { source: policy() },
+        ),
+        ("composition_path_context_mismatch", E::PathContextMismatch),
+        (
+            "composition_environment_base_too_permissive",
+            E::EnvironmentBaseTooPermissive {
+                required: EnvironmentBase::None,
+                supplied: EnvironmentBase::All,
+            },
+        ),
+        (
+            "composition_environment_application",
+            E::EnvironmentApplication {
+                source: CommandError::EmptyEnvironmentName,
+            },
+        ),
+        (
+            "composition_enforcement_ownership_conflict",
+            E::EnforcementOwnershipConflict {
+                boundary: CompositionBoundary::Filesystem,
+            },
+        ),
+        (
+            "composition_external_owner_mismatch",
+            E::ExternalOwnerMismatch {
+                boundary: CompositionBoundary::Filesystem,
+            },
+        ),
+        (
+            "composition_unexpected_external_owner",
+            E::UnexpectedExternalOwner {
+                boundary: CompositionBoundary::Network,
+            },
+        ),
+        (
+            "composition_policy_evaluation",
+            E::PolicyEvaluation {
+                boundary: CompositionBoundary::Network,
+                source: policy(),
+            },
+        ),
+    ] {
+        let report = error.diagnostic_report();
+        assert!(!report.to_json().unwrap().contains("untrusted fixture text"));
+        assert_eq!(CliError::Composition(error).diagnostic_report(), report);
+        snapshot(name, &report);
+    }
+}
+
+#[test]
+fn permission_model_variants_have_named_reports() {
+    use PermissionError as E;
+    for (name, error) in [
+        (
+            "permission_invalid_capability",
+            E::InvalidCapability {
+                value: "untrusted fixture text".to_owned(),
+            },
+        ),
+        (
+            "permission_invalid_identity",
+            E::InvalidIdentity { field: "tool_id" },
+        ),
+        (
+            "permission_invalid_digest",
+            E::InvalidDigest {
+                field: "manifest_digest",
+            },
+        ),
+        ("permission_invalid_grant_id", E::InvalidGrantId),
+        (
+            "permission_invalid_scope",
+            E::InvalidScope {
+                value: "untrusted fixture text".to_owned(),
+            },
+        ),
+        ("permission_grant_exceeds_request", E::GrantExceedsRequest),
+        ("permission_invalid_expiration", E::InvalidExpiration),
+        ("permission_invalid_timeout", E::InvalidTimeout),
+        (
+            "permission_invalid_escalation_reason",
+            E::InvalidEscalationReason,
+        ),
+        ("permission_empty_escalation", E::EmptyEscalation),
+    ] {
+        let report = cageforge::permission_diagnostic_report(&error);
+        assert!(!report.to_json().unwrap().contains("untrusted fixture text"));
+        snapshot(name, &report);
+    }
+}
+
+#[test]
+fn preflight_variants_have_named_reports() {
+    use PreflightError as E;
+    for (name, error) in [
+        (
+            "preflight_permission",
+            E::Permission(PermissionError::InvalidGrantId),
+        ),
+        ("preflight_grant_mismatch", E::GrantMismatch),
+        ("preflight_grant_expired", E::GrantExpired),
+        ("preflight_approval_timeout", E::ApprovalTimeout),
+        (
+            "preflight_unsupported_mode",
+            E::UnsupportedMode(PermissionMode::OnDemand),
+        ),
+        (
+            "preflight_partial_grant_unsupported",
+            E::PartialGrantUnsupported,
+        ),
+        (
+            "preflight_narrowing",
+            E::Narrowing("untrusted fixture text".to_owned()),
+        ),
+        ("preflight_escalation_unsupported", E::EscalationUnsupported),
+        (
+            "preflight_unsupported_escalation_capability",
+            E::UnsupportedEscalationCapability("untrusted fixture text"),
+        ),
+        (
+            "preflight_unsupported_platform",
+            E::Platform(PlatformError::UnsupportedTarget),
+        ),
+    ] {
+        let report = error.diagnostic_report();
+        assert!(!report.to_json().unwrap().contains("untrusted fixture text"));
+        assert_eq!(CliError::Preflight(error).diagnostic_report(), report);
+        snapshot(name, &report);
+    }
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn configuration_variants_have_named_reports() {
+    use cageforge::{ConfigError as E, GatewayConfigError};
+    let profile = || "fixture-profile".to_owned();
+    let input = || "untrusted fixture text".to_owned();
+    for (name, error) in [
+        (
+            "config_invalid_toml",
+            E::InvalidToml {
+                message: input(),
+                location: None,
+                context: None,
+            },
+        ),
+        (
+            "config_read_file",
+            E::ReadFile {
+                path: PathBuf::from("fixture.toml"),
+                message: input(),
+                context: None,
+            },
+        ),
+        (
+            "config_invalid_profile_name",
+            E::InvalidProfileName {
+                name: input(),
+                context: None,
+            },
+        ),
+        (
+            "config_unknown_profile",
+            E::UnknownProfile {
+                name: profile(),
+                context: None,
+            },
+        ),
+        (
+            "config_no_default_profile",
+            E::NoDefaultProfile { context: None },
+        ),
+        (
+            "config_resolution_invariant",
+            E::ResolutionInvariant {
+                message: "untrusted fixture text",
+                context: None,
+            },
+        ),
+        (
+            "config_profile_cycle",
+            E::ProfileCycle {
+                chain: vec![profile(), profile()],
+                context: None,
+            },
+        ),
+        (
+            "config_invalid_value",
+            E::InvalidValue {
+                profile: profile(),
+                field: "command.program".to_owned(),
+                value: input(),
+                context: None,
+            },
+        ),
+        (
+            "config_missing_command_program",
+            E::MissingCommandProgram {
+                profile: profile(),
+                context: None,
+            },
+        ),
+        (
+            "config_policy",
+            E::Policy {
+                profile: profile(),
+                source: PolicyError::EmptyPath,
+                context: None,
+            },
+        ),
+        (
+            "config_command",
+            E::Command {
+                profile: profile(),
+                source: CommandError::EmptyProgram,
+                context: None,
+            },
+        ),
+        (
+            "config_network_gateway",
+            E::NetworkGateway {
+                profile: profile(),
+                source: GatewayConfigError::ZeroTimeout { field: "connect" },
+                context: None,
+            },
+        ),
+    ] {
+        let report = error.diagnostic_report();
+        if let E::Command { source, .. } = &error {
+            assert_eq!(report.code, source.diagnostic_report().code);
+            assert_eq!(error.diagnostic().code(), "invalid_command");
+        }
+        if let E::Policy { source, .. } = &error {
+            assert_eq!(report.code, source.diagnostic_report().code);
+            assert_eq!(error.diagnostic().code(), "invalid_policy");
+        }
+        assert!(!report.to_json().unwrap().contains("untrusted fixture text"));
+        assert_eq!(CliError::Config(error).diagnostic_report(), report);
+        snapshot(name, &report);
+    }
+}
+
+#[test]
+fn gateway_config_variants_have_named_reports() {
+    use cageforge::GatewayConfigError as E;
+    for (name, error) in [
+        ("gateway_zero_timeout", E::ZeroTimeout { field: "fixture" }),
+        (
+            "gateway_http_header_limit_too_small",
+            E::HttpHeaderLimitTooSmall {
+                actual: 1,
+                minimum: 2,
+            },
+        ),
+        (
+            "gateway_limit_too_large",
+            E::LimitTooLarge {
+                field: "fixture",
+                maximum: 1,
+                actual: 2,
+            },
+        ),
+    ] {
+        let report = cageforge::gateway_config_diagnostic_report(&error);
+        #[cfg(feature = "config")]
+        {
+            let wrapped = cageforge::ConfigError::NetworkGateway {
+                profile: "fixture-profile".to_owned(),
+                source: error,
+                context: None,
+            };
+            assert_eq!(wrapped.diagnostic().code(), "invalid_network_gateway");
+            let mut expected = report.clone();
+            expected.profile = Some("fixture-profile".to_owned());
+            assert_eq!(wrapped.diagnostic_report(), expected);
+        }
+        snapshot(name, &report);
+    }
+}

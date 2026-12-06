@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[policy_invalid_context] The supplied path resolution context is invalid.
+  operation: validate_context
+
+JSON:
+{
+  "category": "configuration",
+  "code": "policy_invalid_context",
+  "message": "The supplied path resolution context is invalid.",
+  "operation": "validate_context",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

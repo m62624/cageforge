@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[policy_invalid_local_ipc_endpoint] The supplied local IPC endpoint is invalid.
+  operation: validate_policy
+
+JSON:
+{
+  "category": "configuration",
+  "code": "policy_invalid_local_ipc_endpoint",
+  "message": "The supplied local IPC endpoint is invalid.",
+  "operation": "validate_policy",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[composition_invalid_workspace_root] A requested workspace-root declaration is invalid.
+  operation: compose
+
+JSON:
+{
+  "category": "composition",
+  "code": "composition_invalid_workspace_root",
+  "message": "A requested workspace-root declaration is invalid.",
+  "operation": "compose",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "compose"
+}

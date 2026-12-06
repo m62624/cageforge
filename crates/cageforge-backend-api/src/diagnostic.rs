@@ -2,6 +2,10 @@
 
 //! Shared metadata for native backend diagnostics.
 
+use cageforge_command::CommandError;
+use cageforge_policy::PolicyError;
+use cageforge_policy_compose::CompositionError;
+
 use crate::{
     BackendCapability, BackendContractError, DiagnosticCategory, DiagnosticDecisionSource,
     DiagnosticReport, DiagnosticResource, DiagnosticResourceKind, DiagnosticStage,
@@ -267,6 +271,88 @@ impl BackendDiagnostic for BackendContractError {
         if matches!(self, Self::WorkingDirectoryDenied { .. }) {
             report.workload_state = Some(DiagnosticWorkloadState::NotCreated);
         }
-        report
+        match self {
+            Self::InvalidRuntimeContext { source }
+            | Self::EnvironmentPreparation { source }
+            | Self::FilesystemEvaluation { source }
+            | Self::NetworkEvaluation { source } => report.with_cause(&source.diagnostic_report()),
+            _ => report,
+        }
+    }
+}
+
+impl BackendDiagnostic for CommandError {
+    fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
+        let value = self.diagnostic_metadata();
+        BackendDiagnosticMetadata::new(value.code, value.field)
+            .with_classification(
+                value.code,
+                DiagnosticCategory::Configuration,
+                DiagnosticStage::ConfigResolve,
+                value.summary,
+                None,
+            )
+            .with_operation(value.operation)
+    }
+}
+
+impl BackendDiagnostic for PolicyError {
+    fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
+        let value = self.diagnostic_metadata();
+        let category = if value.unsupported {
+            DiagnosticCategory::Unsupported
+        } else {
+            DiagnosticCategory::Configuration
+        };
+        BackendDiagnosticMetadata::new(value.code, None)
+            .with_classification(
+                value.code,
+                category,
+                DiagnosticStage::ConfigResolve,
+                value.summary,
+                None,
+            )
+            .with_operation(value.operation)
+    }
+}
+
+impl BackendDiagnostic for CompositionError {
+    fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
+        let value = self.diagnostic_metadata();
+        let category = if value.policy_denied {
+            DiagnosticCategory::PolicyDenied
+        } else {
+            DiagnosticCategory::Composition
+        };
+        let report = BackendDiagnosticMetadata::new(value.code, None)
+            .with_classification(
+                value.code,
+                category,
+                DiagnosticStage::Compose,
+                value.summary,
+                None,
+            )
+            .with_operation(value.operation);
+        if value.policy_denied {
+            report.with_decision_source(DiagnosticDecisionSource::CageforgePolicy)
+        } else {
+            report
+        }
+    }
+
+    fn diagnostic_report(&self) -> DiagnosticReport {
+        let report = BackendDiagnostic::diagnostic_metadata(self).diagnostic_report();
+        match self {
+            Self::InvalidRequestedPolicy { source }
+            | Self::InvalidCeiling { source }
+            | Self::InvalidPathContext { source }
+            | Self::PolicyEvaluation { source, .. } => {
+                report.with_cause(&source.diagnostic_report())
+            }
+            Self::EnvironmentApplication { source } => {
+                report.with_cause(&source.diagnostic_report())
+            }
+            _ => report,
+        }
     }
 }

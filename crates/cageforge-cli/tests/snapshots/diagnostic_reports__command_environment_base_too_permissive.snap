@@ -1,0 +1,19 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[command_environment_base_too_permissive] The supplied environment base is broader than the requested environment permits.
+  field: command.environment
+  operation: prepare_environment
+
+JSON:
+{
+  "category": "configuration",
+  "code": "command_environment_base_too_permissive",
+  "field": "command.environment",
+  "message": "The supplied environment base is broader than the requested environment permits.",
+  "operation": "prepare_environment",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

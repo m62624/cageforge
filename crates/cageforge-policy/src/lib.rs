@@ -34,7 +34,7 @@ mod policy;
 pub use access::AccessMode;
 pub use access::FilesystemDecision;
 pub use context::PathResolutionContext;
-pub use error::PolicyError;
+pub use error::{PolicyDiagnosticMetadata, PolicyError};
 pub use filesystem::FilesystemMode;
 pub use filesystem::FilesystemPolicy;
 pub use filesystem::FilesystemRule;

@@ -118,6 +118,16 @@ public final class Main {
             }
         }
         Cageforge.checkToml(toml, "smoke", context);
+        try {
+            Cageforge.permissionRequest(toml, "smoke", context, "", null, null, null);
+            throw new AssertionError("empty permission identity was accepted");
+        } catch (CageforgeConfigurationException expected) {
+            String report = expected.getDiagnosticJson();
+            if (report == null || !report.contains("\"code\":\"permission_invalid_identity\"")
+                    || !report.contains("\"category\":\"permission\"")) {
+                throw new CageforgeException("preflight diagnostic missing or invalid");
+            }
+        }
         System.out.println("toml-validation=ok");
         System.out.println("native-target=" + Cageforge.nativeTarget());
         boolean cleanupWindowsSetup = false;

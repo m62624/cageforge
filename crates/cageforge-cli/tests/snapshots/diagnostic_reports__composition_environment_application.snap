@@ -1,0 +1,25 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[composition_environment_application_failed] The effective environment transformation failed.
+  operation: prepare_environment
+  caused by [command_empty_environment_name]: An environment variable name is empty.
+
+JSON:
+{
+  "category": "composition",
+  "causes": [
+    {
+      "category": "configuration",
+      "code": "command_empty_environment_name",
+      "message": "An environment variable name is empty."
+    }
+  ],
+  "code": "composition_environment_application_failed",
+  "message": "The effective environment transformation failed.",
+  "operation": "prepare_environment",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "compose"
+}

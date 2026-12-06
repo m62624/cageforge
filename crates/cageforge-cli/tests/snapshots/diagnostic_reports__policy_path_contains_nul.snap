@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[policy_path_contains_nul] The supplied policy path contains an invalid NUL character.
+  operation: validate_path
+
+JSON:
+{
+  "category": "configuration",
+  "code": "policy_path_contains_nul",
+  "message": "The supplied policy path contains an invalid NUL character.",
+  "operation": "validate_path",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

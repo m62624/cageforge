@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[policy_resolved_address_mismatch] The supplied resolved address does not match the target literal.
+  operation: validate_resolved_target
+
+JSON:
+{
+  "category": "configuration",
+  "code": "policy_resolved_address_mismatch",
+  "message": "The supplied resolved address does not match the target literal.",
+  "operation": "validate_resolved_target",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

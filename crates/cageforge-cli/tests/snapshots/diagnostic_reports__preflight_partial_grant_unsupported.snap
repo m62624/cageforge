@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[preflight_partial_grant_unsupported] Partial permission grants are not supported for this launch.
+  operation: authorize
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "preflight_partial_grant_unsupported",
+  "message": "Partial permission grants are not supported for this launch.",
+  "operation": "authorize",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

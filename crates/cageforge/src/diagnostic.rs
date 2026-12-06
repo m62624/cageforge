@@ -32,3 +32,19 @@ fn permission_report(metadata: PermissionDiagnosticMetadata) -> DiagnosticReport
     report.operation = Some(metadata.operation.to_owned());
     report
 }
+
+/// Produces a portable report for a typed gateway configuration error.
+pub fn gateway_config_diagnostic_report(
+    error: &cageforge_network_proxy::GatewayConfigError,
+) -> DiagnosticReport {
+    let metadata = error.diagnostic_metadata();
+    let mut report = DiagnosticReport::new(
+        DiagnosticCategory::Configuration,
+        metadata.code,
+        DiagnosticStage::ConfigResolve,
+        metadata.summary,
+    );
+    report.operation = Some("validate_gateway_configuration".to_owned());
+    report.field = Some(metadata.field.to_owned());
+    report
+}

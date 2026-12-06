@@ -1,0 +1,21 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[gateway_zero_timeout] A gateway timeout must be greater than zero.
+  profile: fixture-profile
+  field: network.gateway
+  operation: validate_gateway_configuration
+
+JSON:
+{
+  "category": "configuration",
+  "code": "gateway_zero_timeout",
+  "field": "network.gateway",
+  "message": "A gateway timeout must be greater than zero.",
+  "operation": "validate_gateway_configuration",
+  "profile": "fixture-profile",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

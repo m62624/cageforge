@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[preflight_grant_expired] The permission grant has expired.
+  operation: authorize
+
+JSON:
+{
+  "category": "permission",
+  "code": "preflight_grant_expired",
+  "message": "The permission grant has expired.",
+  "operation": "authorize",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

@@ -6,8 +6,8 @@
 //! integrations; typed [`crate::ConfigError`] remains the primary Rust error.
 
 use cageforge_backend_api::{
-    DiagnosticCategory, DiagnosticLocation, DiagnosticReport, DiagnosticSourceExcerpt,
-    DiagnosticStage,
+    BackendDiagnostic, DiagnosticCategory, DiagnosticLocation, DiagnosticReport,
+    DiagnosticSourceExcerpt, DiagnosticStage,
 };
 
 use crate::{ConfigError, ProfileSourceContext, SourceLocation};
@@ -275,9 +275,24 @@ impl ConfigError {
         } else {
             DiagnosticCategory::Configuration
         };
-        let mut report = DiagnosticReport::new(category, diagnostic.code(), stage, summary);
+        let mut report = match self {
+            Self::Command { source, .. } => source.diagnostic_report(),
+            Self::Policy { source, .. } => source.diagnostic_report(),
+            Self::NetworkGateway { source, .. } => {
+                let metadata = source.diagnostic_metadata();
+                let mut report =
+                    DiagnosticReport::new(category, metadata.code, stage, metadata.summary);
+                report.operation = Some("validate_gateway_configuration".to_owned());
+                report.field = Some(metadata.field.to_owned());
+                report
+            }
+            _ => DiagnosticReport::new(category, diagnostic.code(), stage, summary),
+        };
+        report.stage = stage;
         report.profile = diagnostic.profile().map(str::to_owned);
-        report.field = diagnostic.field().map(str::to_owned);
+        report.field = report
+            .field
+            .or_else(|| diagnostic.field().map(str::to_owned));
         report.platform = diagnostic
             .platform()
             .map(|platform| platform.as_str().to_owned());

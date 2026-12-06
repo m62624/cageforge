@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[preflight_escalation_capability_unsupported] The requested escalation capability cannot be represented by this execution model.
+  operation: prepare
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "preflight_escalation_capability_unsupported",
+  "message": "The requested escalation capability cannot be represented by this execution model.",
+  "operation": "prepare",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

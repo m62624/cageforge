@@ -369,6 +369,84 @@ impl AuthorizedPlan {
     }
 }
 
+impl PreflightError {
+    /// Produces a portable report while retaining the original typed source.
+    pub fn diagnostic_report(&self) -> cageforge_backend_api::DiagnosticReport {
+        use cageforge_backend_api::{
+            DiagnosticCategory as Category, DiagnosticReport, DiagnosticStage as Stage,
+        };
+        let (code, category, operation, summary) = match self {
+            Self::Permission(error) => return crate::permission_diagnostic_report(error),
+            Self::GrantMismatch => (
+                "preflight_grant_mismatch",
+                Category::Permission,
+                "authorize",
+                "The grant does not match the preflight request.",
+            ),
+            Self::GrantExpired => (
+                "preflight_grant_expired",
+                Category::Permission,
+                "authorize",
+                "The permission grant has expired.",
+            ),
+            Self::ApprovalTimeout => (
+                "preflight_approval_timeout",
+                Category::Timeout,
+                "authorize",
+                "The approval host did not respond before the deadline.",
+            ),
+            Self::UnsupportedMode(_) => (
+                "preflight_unsupported_mode",
+                Category::Unsupported,
+                "prepare",
+                "The requested permission mode is not supported by this launch adapter.",
+            ),
+            Self::PartialGrantUnsupported => (
+                "preflight_partial_grant_unsupported",
+                Category::Unsupported,
+                "authorize",
+                "Partial permission grants are not supported for this launch.",
+            ),
+            Self::Narrowing(_) => (
+                "preflight_narrowing_failed",
+                Category::Composition,
+                "authorize",
+                "The approved permission subset could not be composed within the policy ceiling.",
+            ),
+            Self::EscalationUnsupported => (
+                "preflight_escalation_unsupported",
+                Category::Unsupported,
+                "prepare",
+                "This preflight plan does not support dynamic permission escalation.",
+            ),
+            Self::UnsupportedEscalationCapability(_) => (
+                "preflight_escalation_capability_unsupported",
+                Category::Unsupported,
+                "prepare",
+                "The requested escalation capability cannot be represented by this execution model.",
+            ),
+            Self::Platform(_) => (
+                "preflight_platform_unsupported",
+                Category::Unsupported,
+                "prepare",
+                "The requested host platform is unsupported.",
+            ),
+        };
+        let mut report = DiagnosticReport::new(
+            category,
+            code,
+            if operation == "prepare" {
+                Stage::Prepare
+            } else {
+                Stage::Authorize
+            },
+            summary,
+        );
+        report.operation = Some(operation.to_owned());
+        report
+    }
+}
+
 /// Computes the canonical SHA-256 digest used for configuration identity.
 pub fn sha256_digest(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);

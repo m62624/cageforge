@@ -396,6 +396,14 @@ fn initialization_error(error: impl ToString) -> PyErr {
     CageforgeInitializationError::new_err(error.to_string())
 }
 
+fn initialization_diagnostic_error(error: cageforge::NativeSandboxError) -> PyErr {
+    let report = cageforge::native_diagnostic_report(&error);
+    attach_diagnostic_report(
+        CageforgeInitializationError::new_err(report.render_human()),
+        &report,
+    )
+}
+
 fn launch_error(error: impl ToString) -> PyErr {
     CageforgeLaunchError::new_err(error.to_string())
 }
@@ -450,6 +458,38 @@ fn permission_error(error: impl ToString) -> PyErr {
     CageforgePermissionError::new_err(error.to_string())
 }
 
+fn permission_model_error(error: cageforge::PermissionError) -> PyErr {
+    let report = cageforge::permission_diagnostic_report(&error);
+    attach_diagnostic_report(
+        CageforgePermissionError::new_err(report.render_human()),
+        &report,
+    )
+}
+
+fn preflight_permission_error(error: cageforge::PreflightError) -> PyErr {
+    let report = error.diagnostic_report();
+    attach_diagnostic_report(
+        CageforgePermissionError::new_err(report.render_human()),
+        &report,
+    )
+}
+
+fn escalation_model_error(error: cageforge::PermissionError) -> PyErr {
+    let report = cageforge::permission_diagnostic_report(&error);
+    attach_diagnostic_report(
+        CageforgeEscalationError::new_err(report.render_human()),
+        &report,
+    )
+}
+
+fn preflight_escalation_error(error: cageforge::PreflightError) -> PyErr {
+    let report = error.diagnostic_report();
+    attach_diagnostic_report(
+        CageforgeEscalationError::new_err(report.render_human()),
+        &report,
+    )
+}
+
 fn escalation_error(error: impl ToString) -> PyErr {
     CageforgeEscalationError::new_err(error.to_string())
 }
@@ -490,6 +530,14 @@ fn attach_diagnostic_report(exception: PyErr, report: &cageforge::DiagnosticRepo
             Err(error) => error,
         }
     })
+}
+
+fn native_process_error(error: cageforge::SandboxExecutionError) -> PyErr {
+    let report = cageforge::native_diagnostic_report(&error);
+    attach_diagnostic_report(
+        CageforgeProcessError::new_err(report.render_human()),
+        &report,
+    )
 }
 
 fn process_error(error: impl ToString) -> PyErr {
@@ -771,7 +819,7 @@ fn runtime_inputs_with_ceiling(
 fn native_backend(
     native_directory: &Path,
     network_gateway: cageforge::GatewayConfig,
-) -> Result<Box<dyn cageforge::DynSandbox>, String> {
+) -> Result<Box<dyn cageforge::DynSandbox>, cageforge::NativeSandboxError> {
     #[cfg(target_os = "linux")]
     {
         let config = cageforge::NativeSandboxConfig::new()
@@ -780,39 +828,45 @@ fn native_backend(
             .with_hardening_helper_path(native_directory.join("cageforge-linux-helper"))
             .with_network_gateway(network_gateway)
             .with_default_timeout(Duration::from_secs(300))
-            .map_err(|error| error.to_string())?;
-        return cageforge::native_sandbox_with(config).map_err(|error| error.to_string());
+            .map_err(|source| cageforge::NativeSandboxError::Initialization {
+                source: Box::new(source),
+            })?;
+        return cageforge::native_sandbox_with(config);
     }
     #[cfg(target_os = "macos")]
     {
         let config = cageforge::NativeSandboxConfig::new()
             .with_helper_executable(native_directory.join("cageforge-macos-helper"))
-            .map_err(|error| error.to_string())?
+            .map_err(|source| cageforge::NativeSandboxError::Initialization {
+                source: Box::new(source),
+            })?
             .with_network_gateway(network_gateway);
-        return cageforge::native_sandbox_with(config).map_err(|error| error.to_string());
+        return cageforge::native_sandbox_with(config);
     }
     #[cfg(target_os = "windows")]
     {
         let setup = cageforge::WindowsSetupConfig::new()
             .with_setup_helper_path(native_directory.join("cageforge-windows-setup.exe"))
-            .map_err(|error| error.to_string())?
+            .map_err(|source| cageforge::NativeSandboxError::Initialization {
+                source: Box::new(source),
+            })?
             .with_command_runner_path(native_directory.join("cageforge-windows-command-runner.exe"))
-            .map_err(|error| error.to_string())?;
+            .map_err(|source| cageforge::NativeSandboxError::Initialization {
+                source: Box::new(source),
+            })?;
         return cageforge::native_sandbox_with(
             cageforge::NativeSandboxConfig::new()
                 .with_setup(setup)
                 .with_network_gateway(network_gateway),
-        )
-        .map_err(|error| error.to_string());
+        );
     }
     #[allow(unreachable_code)]
     {
         let _ = native_directory;
         let _ = network_gateway;
-        Err(format!(
-            "no Cageforge native backend is available for {}",
-            std::env::consts::OS
-        ))
+        Err(cageforge::NativeSandboxError::UnsupportedPlatform {
+            target_os: std::env::consts::OS,
+        })
     }
 }
 
@@ -918,12 +972,12 @@ fn build_preflight_request(
         &ceiling,
         identity,
     )
-    .map_err(permission_error)?;
+    .map_err(preflight_permission_error)?;
     if let Some(command) = profile.command() {
         return plan
             .with_process_program(command.command().program().to_string_lossy().into_owned())
             .map(|plan| plan.request().clone())
-            .map_err(permission_error);
+            .map_err(preflight_permission_error);
     }
     Ok(plan.request().clone())
 }
@@ -1150,7 +1204,7 @@ impl Cageforge {
                     .map_err(configuration_error)?;
             if profile.approval().mode() == cageforge::PermissionMode::Disabled {
                 let backend = native_backend(&module_directory, profile.network_gateway().clone())
-                    .map_err(initialization_error)?;
+                    .map_err(initialization_diagnostic_error)?;
                 return Ok::<_, PyErr>(RuntimeState {
                     backend,
                     context: resolution,
@@ -1172,12 +1226,12 @@ impl Cageforge {
                 &ceiling,
                 identity,
             )
-            .map_err(permission_error)?;
+            .map_err(preflight_permission_error)?;
             let plan = if let Some(command) = profile.command() {
                 plan.with_process_program(
                     command.command().program().to_string_lossy().into_owned(),
                 )
-                .map_err(permission_error)?
+                .map_err(preflight_permission_error)?
             } else {
                 plan
             };
@@ -1190,7 +1244,7 @@ impl Cageforge {
             let effective = match grant {
                 Some(grant) => plan
                     .authorize(grant)
-                    .map_err(permission_error)?
+                    .map_err(preflight_permission_error)?
                     .effective()
                     .clone(),
                 None if !requires_grant => effective,
@@ -1204,7 +1258,7 @@ impl Cageforge {
                 command.command().program().to_string_lossy().into_owned()
             });
             let backend = native_backend(&module_directory, profile.network_gateway().clone())
-                .map_err(initialization_error)?;
+                .map_err(initialization_diagnostic_error)?;
             Ok::<_, PyErr>(RuntimeState {
                 backend,
                 context: resolution,
@@ -1342,7 +1396,7 @@ impl Cageforge {
                 permission_set_from_parts(filesystem, network).map_err(escalation_error)?;
             let escalation = plan
                 .request_escalation(additional, reason)
-                .map_err(escalation_error)?;
+                .map_err(preflight_escalation_error)?;
             Ok(PermissionEscalationRequest {
                 inner: Some(escalation),
             })
@@ -1374,7 +1428,9 @@ impl Cageforge {
         let grant = grant_inner(grant)?.clone();
         let argv = argv.unwrap_or_default();
         let child = py.detach(move || {
-            let authorized = escalation.authorize(grant).map_err(escalation_error)?;
+            let authorized = escalation
+                .authorize(grant)
+                .map_err(preflight_escalation_error)?;
             let request = command_request(&runtime, argv).map_err(escalation_error)?;
             if runtime.preflight_required {
                 let program = request.command().program().to_string_lossy();
@@ -1617,11 +1673,11 @@ impl PermissionApprover {
         scope: &str,
         expires_at: Option<u64>,
     ) -> PyResult<PermissionGrant> {
-        let scope = permission_scope(scope).map_err(permission_error)?;
+        let scope = permission_scope(scope).map_err(permission_model_error)?;
         let request = request_inner(request)?;
         let inner = cageforge::GrantAuthority::new()
             .approve_with(request, request.capabilities().clone(), scope, expires_at)
-            .map_err(permission_error)?;
+            .map_err(permission_model_error)?;
         Ok(PermissionGrant { inner: Some(inner) })
     }
 
@@ -1645,10 +1701,10 @@ impl PermissionApprover {
             )
             .map_err(escalation_error)?,
         };
-        let scope = permission_scope(scope).map_err(escalation_error)?;
+        let scope = permission_scope(scope).map_err(escalation_model_error)?;
         let inner = cageforge::GrantAuthority::new()
             .approve_escalation(request.request(), approved, scope, expires_at)
-            .map_err(escalation_error)?;
+            .map_err(escalation_model_error)?;
         Ok(PermissionGrant { inner: Some(inner) })
     }
 }
@@ -1976,7 +2032,7 @@ impl SandboxProcess {
             {
                 return Ok(Some(ProcessResult { exit_code: status }));
             }
-            let status = child.try_wait().map_err(process_error)?;
+            let status = child.try_wait().map_err(native_process_error)?;
             if let Some(value) = status_value(status) {
                 *state
                     .completed_status
@@ -2006,7 +2062,9 @@ impl SandboxProcess {
                     {
                         return Ok(ProcessResult { exit_code: status });
                     }
-                    if let Some(value) = status_value(child.try_wait().map_err(process_error)?) {
+                    if let Some(value) =
+                        status_value(child.try_wait().map_err(native_process_error)?)
+                    {
                         *state
                             .completed_status
                             .lock()
@@ -2145,7 +2203,7 @@ fn terminate_child(state: &Arc<ChildState>) -> PyResult<()> {
     if completed_status.is_some() {
         return Ok(());
     }
-    child.kill().map_err(process_error)?;
+    child.kill().map_err(native_process_error)?;
     *completed_status = Some(None);
     Ok(())
 }

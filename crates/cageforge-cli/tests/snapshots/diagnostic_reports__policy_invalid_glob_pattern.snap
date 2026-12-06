@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[policy_invalid_glob_pattern] The supplied filesystem glob is invalid.
+  operation: validate_policy
+
+JSON:
+{
+  "category": "configuration",
+  "code": "policy_invalid_glob_pattern",
+  "message": "The supplied filesystem glob is invalid.",
+  "operation": "validate_policy",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

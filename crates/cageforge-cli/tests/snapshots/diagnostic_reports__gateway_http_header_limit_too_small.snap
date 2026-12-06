@@ -1,0 +1,19 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[gateway_http_header_limit_too_small] The configured HTTP header limit is below the supported minimum.
+  field: network.gateway
+  operation: validate_gateway_configuration
+
+JSON:
+{
+  "category": "configuration",
+  "code": "gateway_http_header_limit_too_small",
+  "field": "network.gateway",
+  "message": "The configured HTTP header limit is below the supported minimum.",
+  "operation": "validate_gateway_configuration",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

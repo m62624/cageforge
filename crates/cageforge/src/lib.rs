@@ -22,7 +22,9 @@ mod diagnostic;
 mod native;
 mod preflight;
 
-pub use diagnostic::{permission_diagnostic_report, store_diagnostic_report};
+pub use diagnostic::{
+    gateway_config_diagnostic_report, permission_diagnostic_report, store_diagnostic_report,
+};
 
 pub use native::{
     NativeDiagnosticMetadata, NativeSandboxError, native_diagnostic_metadata,

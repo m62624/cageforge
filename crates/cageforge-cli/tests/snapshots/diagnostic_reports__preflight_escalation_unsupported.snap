@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[preflight_escalation_unsupported] This preflight plan does not support dynamic permission escalation.
+  operation: prepare
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "preflight_escalation_unsupported",
+  "message": "This preflight plan does not support dynamic permission escalation.",
+  "operation": "prepare",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

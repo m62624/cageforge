@@ -4,10 +4,24 @@ expression: rendered
 ---
 [backend_network_evaluation_failed] The network policy could not be evaluated. A denial is not established by this error.
   operation: evaluate_network
+  caused by [composition_invalid_path_context]: The effective path resolution context could not be constructed.
+  caused by [policy_empty_path]: The supplied policy path is empty.
 
 JSON:
 {
   "category": "composition",
+  "causes": [
+    {
+      "category": "composition",
+      "code": "composition_invalid_path_context",
+      "message": "The effective path resolution context could not be constructed."
+    },
+    {
+      "category": "configuration",
+      "code": "policy_empty_path",
+      "message": "The supplied policy path is empty."
+    }
+  ],
   "code": "backend_network_evaluation_failed",
   "message": "The network policy could not be evaluated. A denial is not established by this error.",
   "operation": "evaluate_network",

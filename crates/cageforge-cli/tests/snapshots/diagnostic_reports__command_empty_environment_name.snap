@@ -1,0 +1,19 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[command_empty_environment_name] An environment variable name is empty.
+  field: command.environment
+  operation: validate_environment
+
+JSON:
+{
+  "category": "configuration",
+  "code": "command_empty_environment_name",
+  "field": "command.environment",
+  "message": "An environment variable name is empty.",
+  "operation": "validate_environment",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

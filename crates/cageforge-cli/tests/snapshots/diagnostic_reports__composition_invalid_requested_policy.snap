@@ -1,0 +1,25 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[composition_invalid_requested_policy] The requested policy is invalid.
+  operation: compose
+  caused by [policy_invalid_context]: The supplied path resolution context is invalid.
+
+JSON:
+{
+  "category": "composition",
+  "causes": [
+    {
+      "category": "configuration",
+      "code": "policy_invalid_context",
+      "message": "The supplied path resolution context is invalid."
+    }
+  ],
+  "code": "composition_invalid_requested_policy",
+  "message": "The requested policy is invalid.",
+  "operation": "compose",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "compose"
+}

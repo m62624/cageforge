@@ -55,6 +55,21 @@ pub struct DiagnosticReport {
     /// Known native facts, never inferred from localized error text.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub native: Vec<NativeDiagnosticFact>,
+    /// Classified causes of this failure, ordered from immediate to deeper.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub causes: Vec<DiagnosticCause>,
+}
+
+/// A short, safely classified cause. The original Rust error remains the
+/// authoritative typed source rather than this presentation summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiagnosticCause {
+    /// Stable detailed cause code.
+    pub code: String,
+    /// Portable cause category.
+    pub category: DiagnosticCategory,
+    /// Safe English summary.
+    pub message: String,
 }
 
 /// A bounded source excerpt with a marker relative to the displayed text.
@@ -283,7 +298,25 @@ impl DiagnosticReport {
             decision_source: None,
             workload_state: None,
             native: Vec::new(),
+            causes: Vec::new(),
         }
+    }
+
+    /// Appends the classified cause and its bounded chain, without copying
+    /// raw source-error display strings or replacing the primary report.
+    pub fn with_cause(mut self, cause: &Self) -> Self {
+        const MAX_CAUSES: usize = 8;
+        if self.causes.len() < MAX_CAUSES {
+            self.causes.push(DiagnosticCause {
+                code: cause.code.clone(),
+                category: cause.category,
+                message: cause.message.clone(),
+            });
+            let remaining = MAX_CAUSES.saturating_sub(self.causes.len());
+            self.causes
+                .extend(cause.causes.iter().take(remaining).cloned());
+        }
+        self
     }
 
     /// Returns the report's schema version.
@@ -387,6 +420,13 @@ impl DiagnosticReport {
         }
         for fact in &self.native {
             text.push_str(&format!("\n  native: {}", fact.render_human()));
+        }
+        for cause in &self.causes {
+            text.push_str(&format!(
+                "\n  caused by [{}]: {}",
+                escape_control(&cause.code),
+                escape_control(&cause.message)
+            ));
         }
         text
     }

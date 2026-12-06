@@ -179,7 +179,7 @@ fn runtime_context(
 fn native_backend(
     native_directory: &Path,
     _network_gateway: cageforge::GatewayConfig,
-) -> Result<Box<dyn cageforge::DynSandbox>, String> {
+) -> Result<Box<dyn cageforge::DynSandbox>, cageforge::NativeSandboxError> {
     #[cfg(target_os = "linux")]
     {
         let config = cageforge::NativeSandboxConfig::new()
@@ -188,38 +188,44 @@ fn native_backend(
             .with_hardening_helper_path(native_directory.join("cageforge-linux-helper"))
             .with_network_gateway(_network_gateway)
             .with_default_timeout(Duration::from_secs(300))
-            .map_err(|error| error.to_string())?;
-        return cageforge::native_sandbox_with(config).map_err(|error| error.to_string());
+            .map_err(|source| cageforge::NativeSandboxError::Initialization {
+                source: Box::new(source),
+            })?;
+        return cageforge::native_sandbox_with(config);
     }
     #[cfg(target_os = "macos")]
     {
         let config = cageforge::NativeSandboxConfig::new()
             .with_helper_executable(native_directory.join("cageforge-macos-helper"))
-            .map_err(|error| error.to_string())?
+            .map_err(|source| cageforge::NativeSandboxError::Initialization {
+                source: Box::new(source),
+            })?
             .with_network_gateway(_network_gateway);
-        return cageforge::native_sandbox_with(config).map_err(|error| error.to_string());
+        return cageforge::native_sandbox_with(config);
     }
     #[cfg(target_os = "windows")]
     {
         let setup = cageforge::WindowsSetupConfig::new()
             .with_setup_helper_path(native_directory.join("cageforge-windows-setup.exe"))
-            .map_err(|error| error.to_string())?
+            .map_err(|source| cageforge::NativeSandboxError::Initialization {
+                source: Box::new(source),
+            })?
             .with_command_runner_path(native_directory.join("cageforge-windows-command-runner.exe"))
-            .map_err(|error| error.to_string())?;
+            .map_err(|source| cageforge::NativeSandboxError::Initialization {
+                source: Box::new(source),
+            })?;
         return cageforge::native_sandbox_with(
             cageforge::NativeSandboxConfig::new()
                 .with_setup(setup)
                 .with_network_gateway(_network_gateway),
-        )
-        .map_err(|error| error.to_string());
+        );
     }
     #[allow(unreachable_code)]
     {
         let _ = native_directory;
-        Err(format!(
-            "no Cageforge native backend is available for {}",
-            std::env::consts::OS
-        ))
+        Err(cageforge::NativeSandboxError::UnsupportedPlatform {
+            target_os: std::env::consts::OS,
+        })
     }
 }
 
@@ -244,7 +250,12 @@ fn runtime_from_toml(
             .map_err(|error| BindingError::new(BindingErrorKind::Configuration, error))?;
     if profile.approval().mode() == cageforge::PermissionMode::Disabled {
         let backend = native_backend(&native_directory, profile.network_gateway().clone())
-            .map_err(|error| BindingError::new(BindingErrorKind::Initialization, error))?;
+            .map_err(|error| {
+                BindingError::with_report(
+                    BindingErrorKind::Initialization,
+                    cageforge::native_diagnostic_report(&error),
+                )
+            })?;
         let state = RuntimeState {
             backend,
             context,
@@ -266,10 +277,14 @@ fn runtime_from_toml(
         &ceiling,
         identity,
     )
-    .map_err(|error| BindingError::new(BindingErrorKind::Permission, error.to_string()))?;
+    .map_err(|error| {
+        BindingError::with_report(BindingErrorKind::Permission, error.diagnostic_report())
+    })?;
     let plan = if let Some(command) = profile.command() {
         plan.with_process_program(command.command().program().to_string_lossy().into_owned())
-            .map_err(|error| BindingError::new(BindingErrorKind::Permission, error.to_string()))?
+            .map_err(|error| {
+                BindingError::with_report(BindingErrorKind::Permission, error.diagnostic_report())
+            })?
     } else {
         plan
     };
@@ -280,7 +295,9 @@ fn runtime_from_toml(
     );
     let effective = if grant_handle != 0 {
         plan.authorize(grant_ref(grant_handle)?.clone())
-            .map_err(|error| BindingError::new(BindingErrorKind::Permission, error.to_string()))?
+            .map_err(|error| {
+                BindingError::with_report(BindingErrorKind::Permission, error.diagnostic_report())
+            })?
             .effective()
             .clone()
     } else if requires_grant {
@@ -294,8 +311,13 @@ fn runtime_from_toml(
     let approved_program = profile
         .command()
         .map(|command| command.command().program().to_string_lossy().into_owned());
-    let backend = native_backend(&native_directory, profile.network_gateway().clone())
-        .map_err(|error| BindingError::new(BindingErrorKind::Initialization, error))?;
+    let backend =
+        native_backend(&native_directory, profile.network_gateway().clone()).map_err(|error| {
+            BindingError::with_report(
+                BindingErrorKind::Initialization,
+                cageforge::native_diagnostic_report(&error),
+            )
+        })?;
     let state = RuntimeState {
         backend,
         context,
@@ -360,11 +382,16 @@ fn permission_request_from_toml(
         &ceiling,
         identity,
     )
-    .map_err(|error| BindingError::new(BindingErrorKind::Configuration, error.to_string()))?;
+    .map_err(|error| {
+        BindingError::with_report(BindingErrorKind::Configuration, error.diagnostic_report())
+    })?;
     let plan = if let Some(command) = profile.command() {
         plan.with_process_program(command.command().program().to_string_lossy().into_owned())
             .map_err(|error| {
-                BindingError::new(BindingErrorKind::Configuration, error.to_string())
+                BindingError::with_report(
+                    BindingErrorKind::Configuration,
+                    error.diagnostic_report(),
+                )
             })?
     } else {
         plan
@@ -923,12 +950,21 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeApprovePermissionReq
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Permission, |env| {
         let request = request_ref(request)?.clone();
         let scope_value = java_string(env, scope, "permission scope")?;
-        let scope = cageforge::PermissionScope::parse(&scope_value)
-            .map_err(|error| BindingError::new(BindingErrorKind::Permission, error.to_string()))?;
+        let scope = cageforge::PermissionScope::parse(&scope_value).map_err(|error| {
+            BindingError::with_report(
+                BindingErrorKind::Permission,
+                cageforge::permission_diagnostic_report(&error),
+            )
+        })?;
         let expires_at = (expires_at >= 0).then_some(expires_at as u64);
         let grant = cageforge::GrantAuthority::new()
             .approve_with(&request, request.capabilities().clone(), scope, expires_at)
-            .map_err(|error| BindingError::new(BindingErrorKind::Permission, error.to_string()))?;
+            .map_err(|error| {
+                BindingError::with_report(
+                    BindingErrorKind::Permission,
+                    cageforge::permission_diagnostic_report(&error),
+                )
+            })?;
         Ok(Box::into_raw(Box::new(grant)) as jlong)
     })
 }
@@ -948,12 +984,21 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeApprovePermissionEsc
         let escalation = escalation_ref(escalation)?;
         let approved = permission_set_from_arrays(env, filesystem, network)?;
         let scope_value = java_string(env, scope, "permission scope")?;
-        let scope = cageforge::PermissionScope::parse(&scope_value)
-            .map_err(|error| BindingError::new(BindingErrorKind::Escalation, error.to_string()))?;
+        let scope = cageforge::PermissionScope::parse(&scope_value).map_err(|error| {
+            BindingError::with_report(
+                BindingErrorKind::Escalation,
+                cageforge::permission_diagnostic_report(&error),
+            )
+        })?;
         let expires_at = (expires_at >= 0).then_some(expires_at as u64);
         let grant = cageforge::GrantAuthority::new()
             .approve_escalation(escalation.request(), approved, scope, expires_at)
-            .map_err(|error| BindingError::new(BindingErrorKind::Escalation, error.to_string()))?;
+            .map_err(|error| {
+                BindingError::with_report(
+                    BindingErrorKind::Escalation,
+                    cageforge::permission_diagnostic_report(&error),
+                )
+            })?;
         Ok(Box::into_raw(Box::new(grant)) as jlong)
     })
 }
@@ -1509,10 +1554,12 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeTryWait<'caller>(
         {
             return Ok(status);
         }
-        let status = child_guard
-            .try_wait()
-            .map(status_code)
-            .map_err(|error| error.to_string())?;
+        let status = child_guard.try_wait().map(status_code).map_err(|error| {
+            BindingError::with_report(
+                BindingErrorKind::Process,
+                cageforge::native_diagnostic_report(&error),
+            )
+        })?;
         if status != -1 {
             *child
                 .completed_status
@@ -1545,10 +1592,12 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWait<'caller>(
                 {
                     return Ok(status);
                 }
-                let status = child_guard
-                    .try_wait()
-                    .map(status_code)
-                    .map_err(|error| error.to_string())?;
+                let status = child_guard.try_wait().map(status_code).map_err(|error| {
+                    BindingError::with_report(
+                        BindingErrorKind::Process,
+                        cageforge::native_diagnostic_report(&error),
+                    )
+                })?;
                 if status != -1 {
                     *child
                         .completed_status
@@ -1588,7 +1637,12 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeKill<'caller>(
         {
             return Ok(());
         }
-        child_guard.kill().map_err(|error| error.to_string())?;
+        child_guard.kill().map_err(|error| {
+            BindingError::with_report(
+                BindingErrorKind::Process,
+                cageforge::native_diagnostic_report(&error),
+            )
+        })?;
         *child
             .completed_status
             .lock()

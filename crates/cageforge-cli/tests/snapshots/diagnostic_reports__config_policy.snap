@@ -1,0 +1,19 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[policy_empty_path] The supplied policy path is empty.
+  profile: fixture-profile
+  operation: validate_path
+
+JSON:
+{
+  "category": "configuration",
+  "code": "policy_empty_path",
+  "message": "The supplied policy path is empty.",
+  "operation": "validate_path",
+  "profile": "fixture-profile",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

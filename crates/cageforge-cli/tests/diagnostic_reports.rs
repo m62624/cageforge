@@ -4,6 +4,9 @@
 //! execute a workload, prove native policy enforcement, or discover denials.
 //! Native jobs separately exercise real backend behavior.
 
+#[path = "diagnostic_reports/portable.rs"]
+mod portable;
+
 use std::path::PathBuf;
 
 use cageforge::{

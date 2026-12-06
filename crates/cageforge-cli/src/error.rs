@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 #[cfg(feature = "config")]
 use cageforge::DiagnosticLocation;
-use cageforge::{DiagnosticCategory, DiagnosticReport, DiagnosticStage};
+use cageforge::{BackendDiagnostic, DiagnosticCategory, DiagnosticReport, DiagnosticStage};
 use thiserror::Error;
 
 /// Failure while parsing, preparing, or running a CLI request.
@@ -188,30 +188,10 @@ impl CliError {
                 Stage::ConfigResolve,
                 "A workspace-root declaration is invalid.",
             ),
-            Self::Command(_) => (
-                Category::Configuration,
-                "invalid_command",
-                Stage::ConfigResolve,
-                "The command model rejected an input.",
-            ),
-            Self::Policy(_) => (
-                Category::Configuration,
-                "invalid_policy",
-                Stage::ConfigResolve,
-                "The policy model rejected an input.",
-            ),
-            Self::Composition(_) => (
-                Category::Composition,
-                "composition_failed",
-                Stage::Compose,
-                "Policy composition failed.",
-            ),
-            Self::Preflight(_) => (
-                Category::Permission,
-                "preflight_failed",
-                Stage::Authorize,
-                "Permission preflight failed.",
-            ),
+            Self::Command(error) => return error.diagnostic_report(),
+            Self::Policy(error) => return error.diagnostic_report(),
+            Self::Composition(error) => return error.diagnostic_report(),
+            Self::Preflight(error) => return error.diagnostic_report(),
             Self::PermissionStore(error) => return cageforge::store_diagnostic_report(error),
             Self::PermissionStorePathUnavailable { .. } => (
                 Category::Configuration,
@@ -298,12 +278,7 @@ impl CliError {
             Self::ReportedConfig(error) => {
                 format!("configuration error:\n{}", error.report().render_human())
             }
-            #[cfg(feature = "config")]
-            Self::NativeDiagnostic { .. } => self.diagnostic_report().render_human(),
-            Self::NativeSandbox(_) | Self::Execution(_) | Self::PermissionStore(_) => {
-                self.diagnostic_report().render_human()
-            }
-            _ => self.to_string(),
+            _ => self.diagnostic_report().render_human(),
         }
     }
 }

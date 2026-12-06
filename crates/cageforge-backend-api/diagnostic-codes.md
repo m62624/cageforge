@@ -23,6 +23,10 @@ coexist with a legacy generic code.
 | invalid_command | configuration | config_resolve |
 | invalid_network_gateway | configuration | config_resolve |
 
+The legacy `ConfigDiagnostic` code strings `invalid_command`, `invalid_policy`
+and `invalid_network_gateway` remain stable; the version-one report uses the
+detailed owner codes below for wrapped command, policy and gateway errors.
+
 The configuration owner may supply path, profile, platform, logical field,
 location and a bounded source excerpt. An excerpt is derived from the original
 document, not from a parser message. Values and non-public identifiers are
@@ -91,10 +95,8 @@ native status domain or advice is inferred from the fallback code.
 | cli_windows_system_root_not_absolute | setup | prepare |
 
 For domain errors without detailed report classification, the CLI uses
-`invalid_command`, `invalid_policy`, `composition_failed`,
-`preflight_failed`, `windows_setup_failed` or
-`macos_config_failed` as generic failure labels. They do not determine the
-underlying resource or authority.
+`windows_setup_failed` or `macos_config_failed` as generic failure labels.
+They do not establish a specific cause.
 
 ## Portable backend contract
 
@@ -152,6 +154,69 @@ translates it into the shared report. Store failures that retain only an
 underlying text message do not fabricate a native status or expose the
 untrusted store contents in the report.
 
+## Command, policy, composition, gateway and preflight
+
+| Report code | Category | Stage |
+|---|---|---|
+| command_empty_program | configuration | config_resolve |
+| command_program_contains_nul | configuration | config_resolve |
+| command_argument_contains_nul | configuration | config_resolve |
+| command_empty_working_directory | configuration | config_resolve |
+| command_working_directory_contains_nul | configuration | config_resolve |
+| command_working_directory_parent_traversal | configuration | config_resolve |
+| command_empty_environment_name | configuration | config_resolve |
+| command_environment_name_contains_equals | configuration | config_resolve |
+| command_environment_name_contains_nul | configuration | config_resolve |
+| command_environment_value_contains_nul | configuration | config_resolve |
+| command_empty_environment_pattern | configuration | config_resolve |
+| command_environment_pattern_contains_nul | configuration | config_resolve |
+| command_environment_pattern_contains_equals | configuration | config_resolve |
+| command_environment_base_too_permissive | configuration | config_resolve |
+| policy_empty_path | configuration | config_resolve |
+| policy_expected_absolute_path | configuration | config_resolve |
+| policy_expected_relative_path | configuration | config_resolve |
+| policy_path_contains_nul | configuration | config_resolve |
+| policy_parent_traversal | configuration | config_resolve |
+| policy_invalid_domain_pattern | configuration | config_resolve |
+| policy_resolved_address_mismatch | configuration | config_resolve |
+| policy_invalid_glob_pattern | configuration | config_resolve |
+| policy_invalid_protected_path | configuration | config_resolve |
+| policy_invalid_context | configuration | config_resolve |
+| policy_invalid_rule | configuration | config_resolve |
+| policy_invalid_local_ipc_endpoint | configuration | config_resolve |
+| policy_unsupported_glob_access | unsupported | config_resolve |
+| composition_invalid_requested_policy | composition | compose |
+| composition_invalid_ceiling | composition | compose |
+| composition_invalid_workspace_root | composition | compose |
+| composition_invalid_path_context | composition | compose |
+| composition_path_context_mismatch | composition | compose |
+| composition_environment_base_too_permissive | composition | compose |
+| composition_environment_application_failed | composition | compose |
+| composition_enforcement_ownership_conflict | composition | compose |
+| composition_external_owner_mismatch | composition | compose |
+| composition_unexpected_external_owner | composition | compose |
+| composition_policy_evaluation_failed | composition | compose |
+| composition_workspace_root_not_granted | policy_denied | compose |
+| gateway_zero_timeout | configuration | config_resolve |
+| gateway_http_header_limit_too_small | configuration | config_resolve |
+| gateway_limit_too_large | configuration | config_resolve |
+| preflight_grant_mismatch | permission | authorize |
+| preflight_grant_expired | permission | authorize |
+| preflight_approval_timeout | timeout | authorize |
+| preflight_narrowing_failed | composition | authorize |
+| preflight_partial_grant_unsupported | unsupported | authorize |
+| preflight_unsupported_mode | unsupported | prepare |
+| preflight_escalation_unsupported | unsupported | prepare |
+| preflight_escalation_capability_unsupported | unsupported | prepare |
+| preflight_platform_unsupported | unsupported | prepare |
+
+The owners supply safe labels, operations and summaries without depending on
+the report model. A configured command or policy error carries the same
+detailed code as its direct portable error; the source-aware adapter adds
+profile and location. Compound composition/backend-contract failures may
+include up to eight classified causal summaries. The original typed Rust
+sources are preserved.
+
 ## Portable diagnostic fixtures
 
 These fixture assertions verify report semantics, not native enforcement.
@@ -173,8 +238,9 @@ These fixture assertions verify report semantics, not native enforcement.
 | Python and JVM public store API | Linux, macOS, Windows | invalid page size without profile | existing exception type and report | test_permission_store_report_without_toml; JVM consumer store check |
 
 The `diagnostic_reports` CLI integration suite has individually named human
-and JSON report snapshots for every portable backend-contract and store error
-variant and the expressly classified Linux, macOS and Windows cases. The
+and JSON report snapshots for every portable backend-contract and store error variant, every command, policy, composition, permission,
+preflight, config and gateway-configuration variant, and the expressly
+classified Linux, macOS and Windows cases. The
 macOS/Windows expected wire contracts are checked on every host; the
 OS-guarded typed-error comparison checks the actual owner and CLI on its
 corresponding host. They are typed fixtures, not launched workloads.

@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[permission_grant_exceeds_request] The requested grant contains a capability that was not in the permission request.
+  operation: validate_grant
+
+JSON:
+{
+  "category": "permission",
+  "code": "permission_grant_exceeds_request",
+  "message": "The requested grant contains a capability that was not in the permission request.",
+  "operation": "validate_grant",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

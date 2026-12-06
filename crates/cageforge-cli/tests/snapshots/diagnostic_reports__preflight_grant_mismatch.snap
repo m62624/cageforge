@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[preflight_grant_mismatch] The grant does not match the preflight request.
+  operation: authorize
+
+JSON:
+{
+  "category": "permission",
+  "code": "preflight_grant_mismatch",
+  "message": "The grant does not match the preflight request.",
+  "operation": "authorize",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

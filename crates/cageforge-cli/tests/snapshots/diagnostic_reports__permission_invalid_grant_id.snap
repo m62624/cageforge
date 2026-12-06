@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[permission_invalid_grant_id] The grant identifier must be a hexadecimal SHA-256 value.
+  operation: validate_grant_id
+
+JSON:
+{
+  "category": "permission",
+  "code": "permission_invalid_grant_id",
+  "message": "The grant identifier must be a hexadecimal SHA-256 value.",
+  "operation": "validate_grant_id",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

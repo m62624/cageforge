@@ -1,0 +1,15 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[invalid_toml] The configuration TOML could not be parsed or contains an unknown field.
+
+JSON:
+{
+  "category": "configuration",
+  "code": "invalid_toml",
+  "message": "The configuration TOML could not be parsed or contains an unknown field.",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_load"
+}

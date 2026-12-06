@@ -1,0 +1,25 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[composition_invalid_path_context] The effective path resolution context could not be constructed.
+  operation: compose
+  caused by [policy_invalid_context]: The supplied path resolution context is invalid.
+
+JSON:
+{
+  "category": "composition",
+  "causes": [
+    {
+      "category": "configuration",
+      "code": "policy_invalid_context",
+      "message": "The supplied path resolution context is invalid."
+    }
+  ],
+  "code": "composition_invalid_path_context",
+  "message": "The effective path resolution context could not be constructed.",
+  "operation": "compose",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "compose"
+}

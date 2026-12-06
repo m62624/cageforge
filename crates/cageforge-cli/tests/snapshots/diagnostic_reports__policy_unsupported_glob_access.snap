@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[policy_unsupported_glob_access] The requested access mode is unsupported for filesystem glob rules.
+  operation: validate_policy
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "policy_unsupported_glob_access",
+  "message": "The requested access mode is unsupported for filesystem glob rules.",
+  "operation": "validate_policy",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

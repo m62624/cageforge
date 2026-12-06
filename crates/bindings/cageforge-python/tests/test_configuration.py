@@ -10,6 +10,7 @@ from cageforge import (
     Cageforge,
     CageforgeConfigurationError,
     CageforgeInvalidPageSizeError,
+    CageforgePermissionError,
     PermissionStore,
     RuntimeContext,
 )
@@ -52,9 +53,11 @@ def test_configuration_failures_are_structured() -> None:
 
 
 def test_permission_store_report_without_toml(tmp_path: Path) -> None:
-    with PermissionStore.open(tmp_path / "permissions.json") as store:
-        with pytest.raises(CageforgeInvalidPageSizeError) as caught:
-            store.list_page(page_size=0)
+    with (
+        PermissionStore.open(tmp_path / "permissions.json") as store,
+        pytest.raises(CageforgeInvalidPageSizeError) as caught,
+    ):
+        store.list_page(page_size=0)
     diagnostic_json = caught.value.diagnostic_json
     assert diagnostic_json is not None
     report = json.loads(diagnostic_json)
@@ -66,4 +69,20 @@ def test_permission_store_report_without_toml(tmp_path: Path) -> None:
         "message": "The requested page size is outside the supported range.",
         "stage": "authorize",
         "operation": "list_permission_grants",
+    }
+
+
+def test_preflight_identity_report_is_preserved() -> None:
+    with pytest.raises(CageforgePermissionError) as caught:
+        Cageforge.permission_request(CONFIG, context=RuntimeContext(Path.cwd()), tool_id="")
+    diagnostic_json = caught.value.diagnostic_json
+    assert diagnostic_json is not None
+    assert json.loads(diagnostic_json) == {
+        "schema_version": 1,
+        "category": "permission",
+        "code": "permission_invalid_identity",
+        "severity": "error",
+        "message": "A permission request identity field is invalid.",
+        "stage": "authorize",
+        "operation": "validate_permission_request",
     }

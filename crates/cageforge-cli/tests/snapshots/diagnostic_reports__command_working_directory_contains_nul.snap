@@ -1,0 +1,19 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[command_working_directory_contains_nul] The working directory contains an invalid NUL character.
+  field: command.working_directory
+  operation: validate_working_directory
+
+JSON:
+{
+  "category": "configuration",
+  "code": "command_working_directory_contains_nul",
+  "field": "command.working_directory",
+  "message": "The working directory contains an invalid NUL character.",
+  "operation": "validate_working_directory",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}
