@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_network_unix_socket_policy] The requested Unix socket policy is not supported on Windows.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_network
+  decision source: unknown
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "windows_network_unix_socket_policy",
+  "decision_source": "unknown",
+  "message": "The requested Unix socket policy is not supported on Windows.",
+  "operation": "prepare_network",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

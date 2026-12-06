@@ -491,7 +491,8 @@ application.
 ### Structured reports
 
 Import `cageforge_backend_api::BackendDiagnostic` to produce a shared
-`DiagnosticReport` from the typed `LinuxBackendError`. Use `render_human()` or
+`DiagnosticReport` from the typed `LinuxBackendError` or
+`LinuxBackendConfigError`. Use `render_human()` or
 `to_json()` without parsing or replacing the original error. Observed POSIX errno values are kept separate from signals, and no OS status is classified as a policy denial without evidence.
 
 ```rust

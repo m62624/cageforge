@@ -13,9 +13,9 @@ fn windows_reports_have_named_snapshots_and_typed_parity() {
     use cageforge_cli::CliError;
     #[cfg(target_os = "windows")]
     let io = || std::io::Error::from_raw_os_error(5);
-    report_case!("windows", "windows_filesystem_shape", "windows_filesystem_shape", (Category::Unsupported, Stage::Prepare), "prepare_filesystem", "The requested filesystem shape is not supported by this backend.", "";
+    report_case!("windows", "windows_filesystem_shape", "windows_filesystem_shape", (Category::Unsupported, Stage::Prepare), "prepare_filesystem", "The requested filesystem shape is not supported by this backend.", "filesystem_shape_cause";
         E::FilesystemShape(cageforge::WindowsFilesystemShapeError::ExternalOwnership), CliError::Windows);
-    report_case!("windows", "windows_network_combination", "windows_network_combination", (Category::Unsupported, Stage::Prepare), "prepare_network", "The requested network settings are not supported together.", "";
+    report_case!("windows", "windows_network_combination", "windows_network_combination", (Category::Unsupported, Stage::Prepare), "prepare_network", "The requested network settings are not supported together.", "network_combination_cause";
         E::NetworkCombination(cageforge::WindowsNetworkCombinationError::ExternalOwnership), CliError::Windows);
     report_case!("windows", "windows_network_gateway", "windows_network_gateway", (Category::Setup, Stage::Prepare), "initialize_gateway", "The network gateway could not be initialized.", "";
         E::NetworkGateway(cageforge::WindowsNetworkGatewayError::SharedRegistryPoisoned), CliError::Windows);
@@ -65,4 +65,26 @@ fn windows_standard_stream_reports_have_named_snapshots_and_typed_parity() {
         S::HandleDuplicate { stream: "stdout", code: 5 }, E::StandardStream, CliError::Windows);
     report_case!("windows", "windows_stream_invalid_handle_duplicate", "windows_stream_invalid_handle_duplicate", (Category::Stream, Stage::Prepare), "prepare_stream", "The operating system returned an invalid standard-stream handle.", "";
         S::InvalidHandleDuplicate { stream: "private-fixture-value" }, E::StandardStream, CliError::Windows);
+}
+
+#[test]
+fn windows_unsupported_input_combinations_have_named_reports() {
+    #[cfg(target_os = "windows")]
+    use cageforge::{WindowsFilesystemShapeError as F, WindowsNetworkCombinationError as N};
+    report_case!("windows", "windows_filesystem_external_ownership", "windows_filesystem_external_ownership", (Category::Unsupported, Stage::Prepare), "prepare_filesystem", "This backend does not support external filesystem ownership.", "";
+        F::ExternalOwnership);
+    report_case!("windows", "windows_filesystem_base_unavailable", "windows_filesystem_base_unavailable", (Category::Unsupported, Stage::Prepare), "prepare_filesystem", "The requested filesystem policy does not provide the required runtime base.", "";
+        F::MissingReadablePlatformBase);
+    report_case!("windows", "windows_filesystem_scope_unsupported", "windows_filesystem_scope_unsupported", (Category::Unsupported, Stage::Prepare), "prepare_filesystem", "The requested conventional temporary scope is not supported on Windows.", "";
+        F::SlashTmpScope);
+    report_case!("windows", "windows_filesystem_glob_unbounded", "windows_filesystem_glob_unbounded", (Category::Unsupported, Stage::Prepare), "prepare_filesystem", "The requested filesystem glob exceeds the supported search bounds.", "";
+        F::UnboundedRootGlob);
+    report_case!("windows", "windows_network_external_ownership", "windows_network_external_ownership", (Category::Unsupported, Stage::Prepare), "prepare_network", "This backend does not support external network ownership.", "";
+        N::ExternalOwnership);
+    report_case!("windows", "windows_network_unix_socket_policy", "windows_network_unix_socket_policy", (Category::Unsupported, Stage::Prepare), "prepare_network", "The requested Unix socket policy is not supported on Windows.", "";
+        N::UnixSocketPolicy);
+    report_case!("windows", "windows_network_filesystem_combination_unsupported", "windows_network_filesystem_combination_unsupported", (Category::Unsupported, Stage::Prepare), "prepare_network", "The requested filesystem and network modes are not supported together.", "";
+        N::UnrestrictedFilesystemWithRestrictedNetwork);
+    report_case!("windows", "windows_network_identity_combination_unsupported", "windows_network_identity_combination_unsupported", (Category::Unsupported, Stage::Prepare), "prepare_network", "The requested filesystem policy and process identity mode are not supported together.", "";
+        N::RestrictedFilesystemWithCurrentIdentity);
 }

@@ -427,3 +427,22 @@ fn linux_missing_program_report_retains_typed_start_cause() {
     assert!(!report.to_json().unwrap().contains("private-fixture-value"));
     snapshot("linux_setup_handshake_command_start", &report);
 }
+
+#[test]
+fn linux_backend_configuration_error_has_named_report() {
+    use cageforge::{DiagnosticCategory, DiagnosticStage, LinuxBackendConfig, NativeSandboxError};
+    let error = LinuxBackendConfig::new()
+        .with_default_timeout(std::time::Duration::ZERO)
+        .unwrap_err();
+    let report = error.diagnostic_report();
+    assert_eq!(report.category, DiagnosticCategory::Configuration);
+    assert_eq!(report.stage, DiagnosticStage::ConfigLoad);
+    assert_eq!(report.code, "linux_config_zero_default_timeout");
+    assert_eq!(cageforge::native_diagnostic_report(&error), report);
+    let wrapped = NativeSandboxError::Initialization {
+        source: Box::new(error),
+    };
+    assert_eq!(cageforge::native_diagnostic_report(&wrapped), report);
+    assert_eq!(CliError::NativeSandbox(wrapped).diagnostic_report(), report);
+    snapshot("linux_config_zero_default_timeout", &report);
+}

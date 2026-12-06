@@ -45,6 +45,7 @@ may have a known file path without a source excerpt or native error number.
 | linux_unsupported_capability | unsupported | prepare |
 | linux_process_spawn_failed | launch | spawn |
 | linux_process_timed_out | timeout | wait |
+| linux_config_zero_default_timeout | configuration | config_load |
 | linux_boundary_termination_unconfirmed | cleanup | cleanup |
 | linux_bubblewrap_open_failed | setup | prepare |
 | linux_bubblewrap_metadata_failed | setup | prepare |
@@ -173,6 +174,14 @@ may have a known file path without a source excerpt or native error number.
 | windows_setup_failed | setup | prepare |
 | windows_filesystem_shape | unsupported | prepare |
 | windows_network_combination | unsupported | prepare |
+| windows_filesystem_external_ownership | unsupported | prepare |
+| windows_filesystem_base_unavailable | unsupported | prepare |
+| windows_filesystem_scope_unsupported | unsupported | prepare |
+| windows_filesystem_glob_unbounded | unsupported | prepare |
+| windows_network_external_ownership | unsupported | prepare |
+| windows_network_unix_socket_policy | unsupported | prepare |
+| windows_network_filesystem_combination_unsupported | unsupported | prepare |
+| windows_network_identity_combination_unsupported | unsupported | prepare |
 | windows_network_gateway | setup | prepare |
 | windows_network_runtime | runtime | run |
 | windows_local_ipc_enforcement | runtime | unknown |

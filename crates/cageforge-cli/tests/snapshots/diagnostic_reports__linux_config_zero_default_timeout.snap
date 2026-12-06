@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_config_zero_default_timeout] The default workload timeout must be positive.
+  stage: load configuration
+  platform: linux
+  operation: validate_backend_config
+  decision source: unknown
+
+JSON:
+{
+  "category": "configuration",
+  "code": "linux_config_zero_default_timeout",
+  "decision_source": "unknown",
+  "message": "The default workload timeout must be positive.",
+  "operation": "validate_backend_config",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_load"
+}

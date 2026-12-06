@@ -10,7 +10,10 @@ use cageforge_backend_api::{
 };
 
 use crate::error::WindowsBackendError;
-use crate::{WindowsRunnerFailureStage, WindowsStandardStreamError};
+use crate::{
+    WindowsFilesystemShapeError, WindowsNetworkCombinationError, WindowsRunnerFailureStage,
+    WindowsStandardStreamError,
+};
 
 impl BackendDiagnostic for WindowsBackendError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
@@ -99,12 +102,75 @@ impl BackendDiagnostic for WindowsBackendError {
         } else {
             let mut report = self.diagnostic_metadata().diagnostic_report();
             report = windows_with_io_fact(report, self);
-            if let Self::EnvironmentPreparation { source } = self {
-                report.with_cause(&source.diagnostic_report())
-            } else {
-                report
+            match self {
+                Self::EnvironmentPreparation { source } => {
+                    report.with_cause(&source.diagnostic_report())
+                }
+                Self::FilesystemShape(source) => report.with_cause(&source.diagnostic_report()),
+                Self::NetworkCombination(source) => report.with_cause(&source.diagnostic_report()),
+                _ => report,
             }
         }
+    }
+}
+
+impl BackendDiagnostic for WindowsFilesystemShapeError {
+    fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
+        let (code, summary) = match self {
+            Self::ExternalOwnership => (
+                "windows_filesystem_external_ownership",
+                "This backend does not support external filesystem ownership.",
+            ),
+            Self::MissingReadablePlatformBase => (
+                "windows_filesystem_base_unavailable",
+                "The requested filesystem policy does not provide the required runtime base.",
+            ),
+            Self::SlashTmpScope => (
+                "windows_filesystem_scope_unsupported",
+                "The requested conventional temporary scope is not supported on Windows.",
+            ),
+            Self::UnboundedRootGlob => (
+                "windows_filesystem_glob_unbounded",
+                "The requested filesystem glob exceeds the supported search bounds.",
+            ),
+        };
+        windows_report(
+            code,
+            Category::Unsupported,
+            Stage::Prepare,
+            "prepare_filesystem",
+            summary,
+        )
+    }
+}
+
+impl BackendDiagnostic for WindowsNetworkCombinationError {
+    fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
+        let (code, summary) = match self {
+            Self::ExternalOwnership => (
+                "windows_network_external_ownership",
+                "This backend does not support external network ownership.",
+            ),
+            Self::UnixSocketPolicy => (
+                "windows_network_unix_socket_policy",
+                "The requested Unix socket policy is not supported on Windows.",
+            ),
+            Self::UnrestrictedFilesystemWithRestrictedNetwork => (
+                "windows_network_filesystem_combination_unsupported",
+                "The requested filesystem and network modes are not supported together.",
+            ),
+            Self::RestrictedFilesystemWithCurrentIdentity => (
+                "windows_network_identity_combination_unsupported",
+                "The requested filesystem policy and process identity mode are not supported together.",
+            ),
+        };
+        windows_report(
+            code,
+            Category::Unsupported,
+            Stage::Prepare,
+            "prepare_network",
+            summary,
+        )
     }
 }
 

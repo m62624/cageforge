@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_network_external_ownership] This backend does not support external network ownership.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_network
+  decision source: unknown
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "windows_network_external_ownership",
+  "decision_source": "unknown",
+  "message": "This backend does not support external network ownership.",
+  "operation": "prepare_network",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

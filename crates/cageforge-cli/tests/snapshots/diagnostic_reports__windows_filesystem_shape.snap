@@ -7,10 +7,19 @@ expression: rendered
   platform: windows
   operation: prepare_filesystem
   decision source: unknown
+  Causes (1):
+    1. [windows_filesystem_external_ownership] This backend does not support external filesystem ownership.
 
 JSON:
 {
   "category": "unsupported",
+  "causes": [
+    {
+      "category": "unsupported",
+      "code": "windows_filesystem_external_ownership",
+      "message": "This backend does not support external filesystem ownership."
+    }
+  ],
   "code": "windows_filesystem_shape",
   "decision_source": "unknown",
   "message": "The requested filesystem shape is not supported by this backend.",

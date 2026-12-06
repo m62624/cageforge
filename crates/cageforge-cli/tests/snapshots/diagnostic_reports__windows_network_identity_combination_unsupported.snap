@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_network_identity_combination_unsupported] The requested filesystem policy and process identity mode are not supported together.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_network
+  decision source: unknown
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "windows_network_identity_combination_unsupported",
+  "decision_source": "unknown",
+  "message": "The requested filesystem policy and process identity mode are not supported together.",
+  "operation": "prepare_network",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

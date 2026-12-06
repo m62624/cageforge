@@ -41,6 +41,25 @@ fn contract(
                 NativeDiagnosticFact::Win32 { code: 5, api: None }
             }];
         }
+        "filesystem_shape_cause" | "network_combination_cause" => {
+            let (code, message) = if evidence == "filesystem_shape_cause" {
+                (
+                    "windows_filesystem_external_ownership",
+                    "This backend does not support external filesystem ownership.",
+                )
+            } else {
+                (
+                    "windows_network_external_ownership",
+                    "This backend does not support external network ownership.",
+                )
+            };
+            report = report.with_cause(&DiagnosticReport::new(
+                Category::Unsupported,
+                code,
+                Stage::Prepare,
+                message,
+            ));
+        }
         "cause" => {
             report = report.with_cause(&DiagnosticReport::new(
                 Category::Configuration,

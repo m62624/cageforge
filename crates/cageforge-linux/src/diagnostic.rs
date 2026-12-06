@@ -8,7 +8,7 @@ use cageforge_backend_api::{
 };
 
 use crate::error::LinuxBackendError;
-use crate::{LinuxHelperSetupFailureKind, SetupHandshakeError};
+use crate::{LinuxBackendConfigError, LinuxHelperSetupFailureKind, SetupHandshakeError};
 
 impl BackendDiagnostic for LinuxBackendError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
@@ -157,6 +157,20 @@ impl BackendDiagnostic for LinuxBackendError {
                 }
                 _ => report,
             }
+        }
+    }
+}
+
+impl BackendDiagnostic for LinuxBackendConfigError {
+    fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
+        match self {
+            Self::ZeroDefaultTimeout => linux_report(
+                "linux_config_zero_default_timeout",
+                Category::Configuration,
+                Stage::ConfigLoad,
+                "validate_backend_config",
+                "The default workload timeout must be positive.",
+            ),
         }
     }
 }

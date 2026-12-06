@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_filesystem_scope_unsupported] The requested conventional temporary scope is not supported on Windows.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_filesystem
+  decision source: unknown
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "windows_filesystem_scope_unsupported",
+  "decision_source": "unknown",
+  "message": "The requested conventional temporary scope is not supported on Windows.",
+  "operation": "prepare_filesystem",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}
