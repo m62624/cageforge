@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Barrier
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = Path(sys.argv[1]).resolve(strict=True)
@@ -230,7 +231,31 @@ def check_missing_executable(workspace, profile, runtime):
         assert "exit_status_source" not in report["trace"]
 
 
+def check_concurrent_windows_first_launches():
+    with TemporaryDirectory() as tmp:
+        workspace = Path(tmp).resolve()
+        profile = workspace / "sandbox.toml"
+        profile.write_bytes((ROOT / "crates/cageforge-config/examples/runnable/windows/smoke.toml").read_bytes())
+        workers = 20
+        start = Barrier(workers, timeout=30)
+
+        def run(worker):
+            start.wait()
+            result = subprocess.run(
+                [CLI, "--diagnostic-format", "json", "run", "--config", profile,
+                 "--permission-store", workspace / f"store-{worker}.json", "--approve"],
+                cwd=workspace, capture_output=True, timeout=60,
+            )
+            assert result.returncode == 0, (worker, result.stderr)
+            assert result.stdout.splitlines() == [b"cageforge-windows-smoke"], (worker, result.stdout)
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(run, range(workers)))
+
+
 def main():
+    if OS == "windows":
+        check_concurrent_windows_first_launches()
     with TemporaryDirectory() as tmp:
         workspace = Path(tmp).resolve()
         runtime = workspace / "bin"

@@ -373,10 +373,9 @@ impl std::fmt::Display for AclRestoreBlocker {
 impl FilesystemAclEnforcement {
     pub(crate) fn apply(
         filesystem: &FilesystemPlan,
-        state_store: &CapabilityStateStore,
+        mut state: CapabilityStateSession<'_>,
         group_sid: &str,
     ) -> Result<Self, FilesystemAclError> {
-        let mut state = state_store.begin()?;
         recover_pending_acl_mutation(&mut state)?;
         recover_pending_inherited_acl_release(&mut state)?;
         let materialized = MaterializedMissingPaths::apply(filesystem, &mut state)?;

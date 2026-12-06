@@ -716,6 +716,11 @@ component by component below their nearest handle-validated existing ancestor.
 Each directory is created atomically with a protected owner/Admin/SYSTEM DACL;
 Cageforge never creates a permissive directory and tightens it afterwards.
 
+A launch holds the capability-state mutation lock from native filesystem
+planning through materialization and ACL enforcement. A concurrent launch
+classifies paths after its predecessor commits their final DACLs. The lock
+is released before runner startup.
+
 Materialization uses the capability-state record as a second write-ahead
 journal, mutually exclusive with an ACL mutation journal. Before creating one
 component, Cageforge durably stores its canonical path, exact creation DACL, a
