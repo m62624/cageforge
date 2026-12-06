@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_setup_lock_timeout] The Linux backend setup operation exceeded its deadline.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_boundary
+  decision source: unknown
+
+JSON:
+{
+  "category": "timeout",
+  "code": "linux_setup_lock_timeout",
+  "decision_source": "unknown",
+  "message": "The Linux backend setup operation exceeded its deadline.",
+  "operation": "prepare_boundary",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

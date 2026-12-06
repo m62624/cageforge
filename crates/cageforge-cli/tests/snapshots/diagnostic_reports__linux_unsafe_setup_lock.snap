@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_unsafe_setup_lock] The Linux backend could not validate a required setup resource.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_boundary
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_unsafe_setup_lock",
+  "decision_source": "unknown",
+  "message": "The Linux backend could not validate a required setup resource.",
+  "operation": "prepare_boundary",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

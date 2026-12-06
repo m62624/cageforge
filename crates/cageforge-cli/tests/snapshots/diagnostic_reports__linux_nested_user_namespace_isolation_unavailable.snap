@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_nested_user_namespace_isolation_unavailable] A required Linux isolation feature is unavailable.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_boundary
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_nested_user_namespace_isolation_unavailable",
+  "decision_source": "unknown",
+  "message": "A required Linux isolation feature is unavailable.",
+  "operation": "prepare_boundary",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

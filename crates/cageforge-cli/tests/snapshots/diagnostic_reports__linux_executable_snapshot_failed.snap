@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_executable_snapshot_failed] A required executable could not be prepared.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_launcher
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_executable_snapshot_failed",
+  "decision_source": "os",
+  "message": "A required executable could not be prepared.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "prepare_launcher",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

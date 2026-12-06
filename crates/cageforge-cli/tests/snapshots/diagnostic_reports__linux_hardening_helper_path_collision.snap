@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_hardening_helper_path_collision] The requested executable conflicts with a reserved backend resource.
+  stage: prepare backend
+  platform: linux
+  operation: validate_executable
+  decision source: unknown
+
+JSON:
+{
+  "category": "configuration",
+  "code": "linux_hardening_helper_path_collision",
+  "decision_source": "unknown",
+  "message": "The requested executable conflicts with a reserved backend resource.",
+  "operation": "validate_executable",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

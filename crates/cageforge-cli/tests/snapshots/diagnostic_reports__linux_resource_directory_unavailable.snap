@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_resource_directory_unavailable] The required Linux resource directory is unavailable.
+  stage: prepare backend
+  platform: linux
+  operation: locate_resources
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_resource_directory_unavailable",
+  "decision_source": "unknown",
+  "message": "The required Linux resource directory is unavailable.",
+  "operation": "locate_resources",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

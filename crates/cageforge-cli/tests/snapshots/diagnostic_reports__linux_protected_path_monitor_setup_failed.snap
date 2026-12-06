@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_protected_path_monitor_setup_failed] A required monitoring operation could not be started.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_boundary
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_protected_path_monitor_setup_failed",
+  "decision_source": "os",
+  "message": "A required monitoring operation could not be started.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "prepare_boundary",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

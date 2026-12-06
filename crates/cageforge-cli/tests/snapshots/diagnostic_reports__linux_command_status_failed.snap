@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_command_status_failed] The workload outcome could not be received.
+  stage: wait for workload
+  platform: linux
+  operation: wait_process
+  decision source: unknown
+
+JSON:
+{
+  "category": "runtime",
+  "code": "linux_command_status_failed",
+  "decision_source": "unknown",
+  "message": "The workload outcome could not be received.",
+  "operation": "wait_process",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "wait"
+}

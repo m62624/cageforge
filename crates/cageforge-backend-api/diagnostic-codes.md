@@ -43,6 +43,66 @@ may have a known file path without a source excerpt or native error number.
 | linux_process_spawn_failed | launch | spawn |
 | linux_process_timed_out | timeout | wait |
 | linux_boundary_termination_unconfirmed | cleanup | cleanup |
+| linux_bubblewrap_open_failed | setup | prepare |
+| linux_bubblewrap_metadata_failed | setup | prepare |
+| linux_bubblewrap_identity_failed | setup | prepare |
+| linux_bubblewrap_canonicalize_failed | setup | prepare |
+| linux_bubblewrap_digest_unavailable | setup | prepare |
+| linux_bubblewrap_digest_read_failed | setup | prepare |
+| linux_bubblewrap_digest_mismatch | setup | prepare |
+| linux_bubblewrap_changed | setup | prepare |
+| linux_executable_snapshot_failed | setup | prepare |
+| linux_resource_directory_unavailable | setup | prepare |
+| linux_resource_directory_canonicalize_failed | setup | prepare |
+| linux_bundled_bubblewrap_materialization | setup | prepare |
+| linux_bubblewrap_hash_failed | setup | prepare |
+| linux_hardening_helper_path_collision | configuration | prepare |
+| linux_bubblewrap_incompatible | unsupported | prepare |
+| linux_bubblewrap_probe_failed | setup | prepare |
+| linux_bubblewrap_probe_timed_out | timeout | prepare |
+| linux_bubblewrap_probe_output_limit_exceeded | limit | prepare |
+| linux_bubblewrap_probe_pipe_missing | setup | prepare |
+| linux_namespace_unavailable | setup | prepare |
+| linux_capability_drop_unavailable | setup | prepare |
+| linux_nested_user_namespace_isolation_unavailable | setup | prepare |
+| linux_proc_mount_unavailable | setup | prepare |
+| linux_unsupported_seccomp_architecture | unsupported | prepare |
+| linux_filesystem_lowering_failed | composition | prepare |
+| linux_network_lowering_failed | composition | prepare |
+| linux_unsupported_network_combination | unsupported | prepare |
+| linux_network_gateway_initialization | setup | prepare |
+| linux_local_ipc_frame | setup | prepare |
+| linux_network_bridge_token_generation | setup | prepare |
+| linux_network_gateway_setup | setup | prepare |
+| linux_network_gateway_runtime_failed | runtime | run |
+| linux_unsafe_glob_scan | composition | prepare |
+| linux_glob_scan_failed | setup | prepare |
+| linux_glob_match_limit_exceeded | limit | prepare |
+| linux_glob_scan_entry_limit_exceeded | limit | prepare |
+| linux_policy_lowering_mismatch | internal | prepare |
+| linux_setup_lock_failed | setup | prepare |
+| linux_setup_lock_timeout | timeout | prepare |
+| linux_unsafe_setup_lock | setup | prepare |
+| linux_synthetic_mount_target_failed | runtime | unknown |
+| linux_synthetic_mount_target_changed | cleanup | cleanup |
+| linux_protected_path_appeared_before_launch | setup | prepare |
+| linux_protected_path_created | runtime | run |
+| linux_protected_path_changed | cleanup | cleanup |
+| linux_protected_path_monitor_setup_failed | setup | prepare |
+| linux_protected_path_monitor_failed | runtime | run |
+| linux_protected_path_monitor_panicked | internal | run |
+| linux_setup_handshake_failed | setup | spawn |
+| linux_command_status_failed | runtime | wait |
+| linux_hardening_helper_runtime_failed | runtime | run |
+| linux_process_descriptor_mapping_collision | internal | prepare |
+| linux_process_descriptor_range_exhausted | limit | prepare |
+| linux_environment_preparation_failed | composition | prepare |
+| linux_timeout_watchdog_setup_failed | setup | prepare |
+| linux_timeout_pid_out_of_range | unsupported | prepare |
+| linux_timeout_watchdog_failed | runtime | run |
+| linux_timeout_watchdog_panicked | internal | run |
+| linux_process_wait_failed | runtime | wait |
+| linux_boundary_owned_by_recovery | cleanup | cleanup |
 | macos_program_requires_read | policy_denied | prepare |
 | macos_program_requires_executable_root | policy_denied | prepare |
 | macos_invalid_executable_root | configuration | prepare |
@@ -233,6 +293,7 @@ These fixture assertions verify report semantics, not native enforcement.
 | Rust portable backend contract | Linux, macOS, Windows | required capability not advertised | unsupported, backend_unsupported_capability, stable capability name | every_capability_has_a_human_readable_description |
 | Rust facade | Linux | typed process-start error | launch, typed errno and unknown authorization cause | typed_launch_errno_report_is_shared_without_toml |
 | Rust facade | Linux | typed portable backend contract error | unsupported, backend_unsupported_capability, same owner report | portable_contract_report_survives_native_wrapper_without_toml |
+| Rust native owner / facade / CLI | Linux | each top-level typed native error | corresponding Linux registry row, operation and observed typed numeric status when available | linux_classified_errors_have_named_reports; linux_extended_report_codes_have_individual_snapshots |
 | Rust shared envelope | Linux, macOS, Windows | native status serialization | distinct domains and unsigned Windows bit patterns | native_fact_namespaces_and_unsigned_statuses_are_distinct |
 | Rust / CLI permissions list | Linux, macOS, Windows | invalid page size without profile | permission, permission_store_invalid_page_size | permission_store_validation_json_matches_rust_without_toml |
 | Python and JVM public store API | Linux, macOS, Windows | invalid page size without profile | existing exception type and report | test_permission_store_report_without_toml; JVM consumer store check |
@@ -245,9 +306,10 @@ macOS/Windows expected wire contracts are checked on every host; the
 OS-guarded typed-error comparison checks the actual owner and CLI on its
 corresponding host. They are typed fixtures, not launched workloads.
 
-Native error matches deliberately list the generic cases rather than using
-a wildcard, so additions to the existing top-level error enums require a
-classification decision. The generic fallback variants still require their
-own detailed classification/fixtures where appropriate. These tests do not
+Linux top-level errors have an explicit exhaustive classification, with the
+portable contract wrapper delegating to its owner. The native matches use no
+wildcard, so additions require a classification decision. The macOS and
+Windows generic fallback variants and nested native causes still require
+their own classification and fixtures where appropriate. These tests do not
 stand in for the native operation/capability acceptance matrix required by
 Specification 0026.

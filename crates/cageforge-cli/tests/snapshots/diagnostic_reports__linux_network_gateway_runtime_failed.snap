@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_network_gateway_runtime_failed] The network gateway failed during execution.
+  stage: run workload
+  platform: linux
+  operation: run_gateway
+  decision source: unknown
+
+JSON:
+{
+  "category": "runtime",
+  "code": "linux_network_gateway_runtime_failed",
+  "decision_source": "unknown",
+  "message": "The network gateway failed during execution.",
+  "operation": "run_gateway",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "run"
+}

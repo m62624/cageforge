@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_unsafe_glob_scan] A filesystem pattern could not be safely evaluated.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_filesystem
+  decision source: unknown
+
+JSON:
+{
+  "category": "composition",
+  "code": "linux_unsafe_glob_scan",
+  "decision_source": "unknown",
+  "message": "A filesystem pattern could not be safely evaluated.",
+  "operation": "prepare_filesystem",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

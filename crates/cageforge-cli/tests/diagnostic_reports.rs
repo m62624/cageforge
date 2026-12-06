@@ -4,6 +4,10 @@
 //! execute a workload, prove native policy enforcement, or discover denials.
 //! Native jobs separately exercise real backend behavior.
 
+#[cfg(target_os = "linux")]
+#[path = "diagnostic_reports/linux.rs"]
+mod linux;
+
 #[path = "diagnostic_reports/portable.rs"]
 mod portable;
 

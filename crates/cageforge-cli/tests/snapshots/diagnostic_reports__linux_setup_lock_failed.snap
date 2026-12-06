@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_setup_lock_failed] The Linux backend could not acquire its setup resource.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_boundary
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_setup_lock_failed",
+  "decision_source": "os",
+  "message": "The Linux backend could not acquire its setup resource.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "prepare_boundary",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

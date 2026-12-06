@@ -36,5 +36,9 @@ thiserror.workspace = true
 tempfile.workspace = true
 insta.workspace = true
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+cageforge-network-proxy = { workspace = true, features = ["runtime"] }
+getrandom.workspace = true
+
 [lints]
 workspace = true

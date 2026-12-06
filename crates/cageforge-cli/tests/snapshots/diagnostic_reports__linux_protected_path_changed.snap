@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_protected_path_changed] A filesystem resource could not be safely cleaned up.
+  stage: cleanup
+  platform: linux
+  operation: cleanup_boundary
+  decision source: unknown
+
+JSON:
+{
+  "category": "cleanup",
+  "code": "linux_protected_path_changed",
+  "decision_source": "unknown",
+  "message": "A filesystem resource could not be safely cleaned up.",
+  "operation": "cleanup_boundary",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "cleanup"
+}

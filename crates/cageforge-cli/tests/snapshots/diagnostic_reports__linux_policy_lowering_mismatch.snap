@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_policy_lowering_mismatch] The backend could not validate the prepared filesystem policy.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_filesystem
+  decision source: unknown
+
+JSON:
+{
+  "category": "internal",
+  "code": "linux_policy_lowering_mismatch",
+  "decision_source": "unknown",
+  "message": "The backend could not validate the prepared filesystem policy.",
+  "operation": "prepare_filesystem",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

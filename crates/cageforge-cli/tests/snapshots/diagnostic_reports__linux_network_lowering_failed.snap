@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_network_lowering_failed] The requested network policy could not be prepared safely.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_network
+  decision source: unknown
+
+JSON:
+{
+  "category": "composition",
+  "code": "linux_network_lowering_failed",
+  "decision_source": "unknown",
+  "message": "The requested network policy could not be prepared safely.",
+  "operation": "prepare_network",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

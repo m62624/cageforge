@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_bubblewrap_probe_timed_out] A launcher compatibility check exceeded its deadline.
+  stage: prepare backend
+  platform: linux
+  operation: verify_launcher
+  decision source: unknown
+
+JSON:
+{
+  "category": "timeout",
+  "code": "linux_bubblewrap_probe_timed_out",
+  "decision_source": "unknown",
+  "message": "A launcher compatibility check exceeded its deadline.",
+  "operation": "verify_launcher",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

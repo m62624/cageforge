@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_protected_path_appeared_before_launch] A filesystem safety check failed before launch.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_filesystem
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_protected_path_appeared_before_launch",
+  "decision_source": "unknown",
+  "message": "A filesystem safety check failed before launch.",
+  "operation": "prepare_filesystem",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

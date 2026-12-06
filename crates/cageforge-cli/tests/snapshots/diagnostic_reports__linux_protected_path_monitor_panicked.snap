@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_protected_path_monitor_panicked] A required monitoring operation failed.
+  stage: run workload
+  platform: linux
+  operation: run_workload
+  decision source: unknown
+
+JSON:
+{
+  "category": "internal",
+  "code": "linux_protected_path_monitor_panicked",
+  "decision_source": "unknown",
+  "message": "A required monitoring operation failed.",
+  "operation": "run_workload",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "run"
+}
