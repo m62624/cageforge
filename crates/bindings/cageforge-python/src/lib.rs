@@ -483,6 +483,22 @@ fn preflight_permission_error(error: cageforge::PreflightError) -> PyErr {
     )
 }
 
+fn preflight_permission_access_error(error: cageforge::PreflightAccessError) -> PyErr {
+    let report = error.diagnostic_report();
+    attach_diagnostic_report(
+        CageforgePermissionError::new_err(report.render_human()),
+        &report,
+    )
+}
+
+fn preflight_escalation_access_error(error: cageforge::PreflightAccessError) -> PyErr {
+    let report = error.diagnostic_report();
+    attach_diagnostic_report(
+        CageforgeEscalationError::new_err(report.render_human()),
+        &report,
+    )
+}
+
 fn escalation_model_error(error: cageforge::PermissionError) -> PyErr {
     let report = cageforge::permission_diagnostic_report(&error);
     attach_diagnostic_report(
@@ -1236,8 +1252,8 @@ impl Cageforge {
                     source: profile.source_context().clone(),
                 });
             }
-            let identity = preflight_identity(request.as_ref(), &toml)
-                .map_err(configuration_error)?;
+            let identity =
+                preflight_identity(request.as_ref(), &toml).map_err(configuration_error)?;
             let plan = cageforge::PreflightPlan::from_policy_with_ceiling(
                 profile.policy(),
                 &resolution,
@@ -1269,14 +1285,14 @@ impl Cageforge {
                     .clone(),
                 None if !requires_grant => effective,
                 None => {
-                    return Err(permission_error(
-                        "preflight approval is required; call permission_request and pass its trusted grant",
+                    return Err(preflight_permission_access_error(
+                        cageforge::PreflightAccessError::GrantRequired,
                     ));
                 }
             };
-            let approved_program = profile.command().map(|command| {
-                command.command().program().to_string_lossy().into_owned()
-            });
+            let approved_program = profile
+                .command()
+                .map(|command| command.command().program().to_string_lossy().into_owned());
             let backend = native_backend(&module_directory, profile.network_gateway().clone())
                 .map_err(initialization_diagnostic_error)?;
             Ok::<_, PyErr>(RuntimeState {
@@ -1357,8 +1373,8 @@ impl Cageforge {
             if runtime.preflight_required {
                 let program = request.command().program().to_string_lossy();
                 if runtime.approved_program.as_deref() != Some(program.as_ref()) {
-                    return Err(permission_error(
-                        "preflight grant is bound to the profile command; prepare and authorize the requested argv first",
+                    return Err(preflight_permission_access_error(
+                        cageforge::PreflightAccessError::CommandMismatch,
                     ));
                 }
             }
@@ -1407,10 +1423,9 @@ impl Cageforge {
                     .ok_or_else(|| escalation_error("runtime is closed"))?,
             )
         };
-        let plan = runtime
-            .preflight_plan
-            .clone()
-            .ok_or_else(|| escalation_error("dynamic escalation is disabled for this runtime"))?;
+        let plan = runtime.preflight_plan.clone().ok_or_else(|| {
+            preflight_escalation_access_error(cageforge::PreflightAccessError::EscalationDisabled)
+        })?;
         py.detach(move || {
             let additional =
                 permission_set_from_parts(filesystem, network).map_err(escalation_model_error)?;
@@ -1455,8 +1470,8 @@ impl Cageforge {
             if runtime.preflight_required {
                 let program = request.command().program().to_string_lossy();
                 if runtime.approved_program.as_deref() != Some(program.as_ref()) {
-                    return Err(escalation_error(
-                        "escalation grants are bound to the profile command",
+                    return Err(preflight_escalation_access_error(
+                        cageforge::PreflightAccessError::CommandMismatch,
                     ));
                 }
             }

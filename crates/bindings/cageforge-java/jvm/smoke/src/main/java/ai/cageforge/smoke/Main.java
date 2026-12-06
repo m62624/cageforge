@@ -7,6 +7,7 @@ import ai.cageforge.CageforgeConfigurationException;
 import ai.cageforge.CageforgeException;
 import ai.cageforge.CageforgeInvalidPageSizeException;
 import ai.cageforge.CageforgeLaunchException;
+import ai.cageforge.CageforgePermissionException;
 import ai.cageforge.CageforgeProcess;
 import ai.cageforge.CageforgeProcessException;
 import ai.cageforge.CageforgeWindowsSetupException;
@@ -195,6 +196,20 @@ public final class Main {
                     || !report.contains("\"category\":\"permission\"")) {
                 throw new CageforgeException("preflight diagnostic missing or invalid");
             }
+        }
+        String preflightToml = toml + "\n[profiles.smoke.approval]\nmode = \"preflight\"\n";
+        try (Cageforge unexpected = Cageforge.fromToml(preflightToml, "smoke", context)) {
+            throw new AssertionError("missing preflight grant was accepted");
+        } catch (CageforgePermissionException expected) {
+            String report = expected.getDiagnosticJson();
+            if (report == null || !report.contains("\"code\":\"preflight_grant_required\"")
+                    || !report.contains("\"category\":\"permission\"")
+                    || !report.contains("\"stage\":\"authorize\"")
+                    || !report.contains("\"decision_source\":\"unknown\"")
+                    || !report.contains("\"workload_state\":\"not_created\"")) {
+                throw new AssertionError("missing-grant report differs from the Rust report");
+            }
+            System.out.println("missing-preflight-grant-report=ok");
         }
         System.out.println("toml-validation=ok");
         System.out.println("native-target=" + Cageforge.nativeTarget());

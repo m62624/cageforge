@@ -17,6 +17,7 @@ expected_markers=(
     "native-target=$expected_target"
     'toml-validation=ok'
     'typed-errors=ok'
+    'missing-preflight-grant-report=ok'
     'owner-directory-report=ok'
     'concurrent-instances=ok'
     'consumer-smoke=ok'

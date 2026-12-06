@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[preflight_grant_required] A required preflight grant was not supplied.
+  stage: authorize operation
+  operation: authorize
+  decision source: unknown
+  workload: not created
+
+JSON:
+{
+  "category": "permission",
+  "code": "preflight_grant_required",
+  "decision_source": "unknown",
+  "message": "A required preflight grant was not supplied.",
+  "operation": "authorize",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize",
+  "workload_state": "not_created"
+}

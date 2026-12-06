@@ -105,3 +105,38 @@ def test_windows_setup_missing_report_from_read_only_verification() -> None:
         "decision_source": "unknown",
     }
     assert "[windows_setup_missing]" in str(caught.value)
+
+
+def test_missing_preflight_grant_report_does_not_infer_owner_denial(tmp_path: Path) -> None:
+    minimal = tmp_path / "minimal"
+    minimal.mkdir()
+    context = cageforge.RuntimeContext(tmp_path, minimal)
+    toml = """
+    default_profile = "smoke"
+    [profiles.smoke]
+    workspace_roots = { "." = true }
+    [profiles.smoke.command]
+    program = "ordinary-missing-program"
+    [profiles.smoke.approval]
+    mode = "preflight"
+    [profiles.smoke.filesystem]
+    mode = "restricted"
+    rules = [{ target = "minimal", access = "read" }]
+    [profiles.smoke.network]
+    mode = "disabled"
+    """
+    with pytest.raises(cageforge.CageforgePermissionError) as caught:
+        cageforge.Cageforge.from_toml(toml, context=context)
+    diagnostic = caught.value.diagnostic_json
+    assert diagnostic is not None
+    assert json.loads(diagnostic) == {
+        "schema_version": 1,
+        "category": "permission",
+        "code": "preflight_grant_required",
+        "severity": "error",
+        "message": "A required preflight grant was not supplied.",
+        "stage": "authorize",
+        "operation": "authorize",
+        "decision_source": "unknown",
+        "workload_state": "not_created",
+    }

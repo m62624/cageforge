@@ -121,6 +121,22 @@ pub enum PreflightError {
     Platform(#[from] cageforge_permissions::PlatformError),
 }
 
+/// Host-side preflight access errors shared by launch adapters. These
+/// describe an unmet API contract, not a native authorization decision.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum PreflightAccessError {
+    /// The requested operation requires an approval grant which is absent.
+    #[error("A required preflight grant was not supplied.")]
+    GrantRequired,
+    /// The command is not the one bound to the current approval.
+    #[error("The requested command does not match the current preflight grant.")]
+    CommandMismatch,
+    /// The runtime has no enabled escalation plan.
+    #[error("This runtime does not have an enabled escalation plan.")]
+    EscalationDisabled,
+}
+
 impl PreflightPlan {
     /// Creates a plan from a fully composed immutable sandbox and typed request.
     pub fn new(request: PermissionRequest, effective: EffectiveSandbox) -> Self {
@@ -443,6 +459,36 @@ impl PreflightError {
             summary,
         );
         report.operation = Some(operation.to_owned());
+        report
+    }
+}
+
+impl PreflightAccessError {
+    /// Produces a report for an unmet preflight API requirement without
+    /// attributing it to an owner decision or exposing command arguments.
+    pub fn diagnostic_report(&self) -> cageforge_backend_api::DiagnosticReport {
+        use cageforge_backend_api::{
+            DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport, DiagnosticStage,
+            DiagnosticWorkloadState,
+        };
+        let (code, operation, not_created) = match self {
+            Self::GrantRequired => ("preflight_grant_required", "authorize", true),
+            Self::CommandMismatch => ("preflight_command_mismatch", "authorize", true),
+            Self::EscalationDisabled => {
+                ("preflight_escalation_disabled", "request_escalation", false)
+            }
+        };
+        let mut report = DiagnosticReport::new(
+            DiagnosticCategory::Permission,
+            code,
+            DiagnosticStage::Authorize,
+            self.to_string(),
+        );
+        report.operation = Some(operation.to_owned());
+        report.decision_source = Some(DiagnosticDecisionSource::Unknown);
+        if not_created {
+            report.workload_state = Some(DiagnosticWorkloadState::NotCreated);
+        }
         report
     }
 }

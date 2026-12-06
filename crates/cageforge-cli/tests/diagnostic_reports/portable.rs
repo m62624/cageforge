@@ -383,6 +383,37 @@ fn preflight_variants_have_named_reports() {
     }
 }
 
+#[test]
+fn preflight_access_errors_have_named_reports() {
+    use cageforge::{
+        DiagnosticCategory, DiagnosticDecisionSource, DiagnosticWorkloadState,
+        PreflightAccessError as E,
+    };
+    for (code, error, not_created) in [
+        ("preflight_grant_required", E::GrantRequired, true),
+        ("preflight_command_mismatch", E::CommandMismatch, true),
+        (
+            "preflight_escalation_disabled",
+            E::EscalationDisabled,
+            false,
+        ),
+    ] {
+        let report = error.diagnostic_report();
+        assert_eq!(report.code, code);
+        assert_eq!(report.category, DiagnosticCategory::Permission);
+        assert_eq!(
+            report.decision_source,
+            Some(DiagnosticDecisionSource::Unknown)
+        );
+        assert_eq!(
+            report.workload_state,
+            not_created.then_some(DiagnosticWorkloadState::NotCreated)
+        );
+        assert!(report.native.is_empty());
+        snapshot(code, &report);
+    }
+}
+
 #[cfg(feature = "config")]
 #[test]
 fn configuration_variants_have_named_reports() {

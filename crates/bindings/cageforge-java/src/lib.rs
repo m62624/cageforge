@@ -302,9 +302,9 @@ fn runtime_from_toml(
             .effective()
             .clone()
     } else if requires_grant {
-        return Err(BindingError::new(
+        return Err(BindingError::with_report(
             BindingErrorKind::Permission,
-            "preflight approval is required; pass a trusted grant",
+            cageforge::PreflightAccessError::GrantRequired.diagnostic_report(),
         ));
     } else {
         effective
@@ -845,9 +845,9 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeRequestPermissionEsc
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Escalation, |env| {
         let runtime = runtime_ref(runtime)?;
         let plan = runtime.preflight_plan.clone().ok_or_else(|| {
-            BindingError::new(
+            BindingError::with_report(
                 BindingErrorKind::Escalation,
-                "dynamic escalation is disabled",
+                cageforge::PreflightAccessError::EscalationDisabled.diagnostic_report(),
             )
         })?;
         let additional = permission_set_from_arrays(env, filesystem, network)?;
@@ -1386,7 +1386,10 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunch<'caller>(
         if runtime.preflight_required {
             let program = request.command().program().to_string_lossy();
             if runtime.approved_program.as_deref() != Some(program.as_ref()) {
-                return Err("preflight grant is bound to the profile command; prepare and authorize the requested argv first".to_owned().into());
+                return Err(BindingError::with_report(
+                    BindingErrorKind::Launch,
+                    cageforge::PreflightAccessError::CommandMismatch.diagnostic_report(),
+                ));
             }
         }
         let backend_request = cageforge::BackendRequest::new(&request, &runtime.effective);
@@ -1431,9 +1434,9 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunchEscalated<'cal
         if runtime.preflight_required {
             let program = request.command().program().to_string_lossy();
             if runtime.approved_program.as_deref() != Some(program.as_ref()) {
-                return Err(BindingError::new(
+                return Err(BindingError::with_report(
                     BindingErrorKind::Escalation,
-                    "escalation grant is bound to the profile command",
+                    cageforge::PreflightAccessError::CommandMismatch.diagnostic_report(),
                 ));
             }
         }

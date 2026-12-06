@@ -414,6 +414,9 @@ untrusted store contents in the report.
 | gateway_http_header_limit_too_small | configuration | config_resolve |
 | gateway_limit_too_large | configuration | config_resolve |
 | preflight_grant_mismatch | permission | authorize |
+| preflight_grant_required | permission | authorize |
+| preflight_command_mismatch | permission | authorize |
+| preflight_escalation_disabled | permission | authorize |
 | preflight_grant_expired | permission | authorize |
 | preflight_approval_timeout | timeout | authorize |
 | preflight_narrowing_failed | composition | authorize |
@@ -489,6 +492,7 @@ platform. Neither kind of test is a substitute for native enforcement coverage.
 | Rust owner-directory verification | Linux, macOS, Windows | typed I/O failure | permission, owner_directory_inspection_failed; errno or Win32 in its original namespace | owner_directory_native_io_namespaces_have_named_reports |
 | Rust / CLI Windows standard stream preparation | Windows | typed stream preparation error | stream, corresponding windows_stream_* registry row; known standard stream, optional Win32 status | windows_standard_stream_reports_have_named_snapshots_and_typed_parity |
 | CLI run | Linux, macOS, Windows | no interactive approval and no grant | permission, cli_permission_approval_unavailable; no owner decision, workload not created | noninteractive_preflight_reports_missing_approval_not_owner_denial |
+| Rust / installed Python / JVM preflight runtime creation | Linux, macOS, Windows | required grant absent | permission, preflight_grant_required; no owner decision, workload not created | preflight_access_errors_have_named_reports; test_missing_preflight_grant_report_does_not_infer_owner_denial; JVM missing-preflight-grant-report |
 | CLI report | Linux, macOS, Windows | typed explicit owner denial | policy_denied, cli_permission_denied; owner decision, workload not created | approval_unavailable_is_not_an_owner_denial |
 
 ## Outcome and trace contracts
