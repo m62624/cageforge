@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_helper_timeout] A macOS helper operation exceeded its deadline.
+  stage: prepare backend
+  platform: macos
+  operation: validate_helper
+  decision source: unknown
+
+JSON:
+{
+  "category": "timeout",
+  "code": "macos_helper_timeout",
+  "decision_source": "unknown",
+  "message": "A macOS helper operation exceeded its deadline.",
+  "operation": "validate_helper",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_invalid_lowering_modes] The backend could not validate the prepared policy.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_policy
+  decision source: unknown
+
+JSON:
+{
+  "category": "internal",
+  "code": "windows_invalid_lowering_modes",
+  "decision_source": "unknown",
+  "message": "The backend could not validate the prepared policy.",
+  "operation": "prepare_policy",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

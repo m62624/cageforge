@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_standard_stream] A required standard stream could not be prepared.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_stream
+  decision source: unknown
+
+JSON:
+{
+  "category": "stream",
+  "code": "windows_standard_stream",
+  "decision_source": "unknown",
+  "message": "A required standard stream could not be prepared.",
+  "operation": "prepare_stream",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

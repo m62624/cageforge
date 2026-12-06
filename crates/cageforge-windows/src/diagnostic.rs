@@ -56,25 +56,24 @@ impl BackendDiagnostic for WindowsBackendError {
                     metadata
                 }
             },
-            // Explicit generic fallback pending detailed source classification.
-            Self::BackendContract { .. } |
-            Self::Setup { .. } |
-            Self::FilesystemShape { .. } |
-            Self::NetworkCombination { .. } |
-            Self::NetworkGateway { .. } |
-            Self::NetworkRuntime { .. } |
-            Self::LocalIpcEnforcement { .. } |
-            Self::InvalidLoweringModes { .. } |
-            Self::EnvironmentPreparation { .. } |
-            Self::RequestEncoding { .. } |
-            Self::FilesystemPlanning { .. } |
-            Self::FilesystemEnforcement { .. } |
-            Self::RunnerProtocol { .. } |
-            Self::StandardStream { .. } |
-            Self::RunnerBoundary { .. } |
-            Self::RunnerDispatcherStart { .. } |
-            Self::TimeoutWatchdogStart { .. } |
-            Self::RunnerLifecycle { .. } => BackendDiagnosticMetadata::new("windows_native_error", None),
+            Self::BackendContract { .. } => BackendDiagnosticMetadata::new("windows_native_error", None),
+            Self::Setup { .. } => windows_report("windows_setup_failed", Category::Setup, Stage::Prepare, "prepare_boundary", "The Windows setup operation failed."),
+            Self::FilesystemShape { .. } => windows_report("windows_filesystem_shape", Category::Unsupported, Stage::Prepare, "prepare_filesystem", "The requested filesystem shape is not supported by this backend."),
+            Self::NetworkCombination { .. } => windows_report("windows_network_combination", Category::Unsupported, Stage::Prepare, "prepare_network", "The requested network settings are not supported together."),
+            Self::NetworkGateway { .. } => windows_report("windows_network_gateway", Category::Setup, Stage::Prepare, "initialize_gateway", "The network gateway could not be initialized."),
+            Self::NetworkRuntime { .. } => windows_report("windows_network_runtime", Category::Runtime, Stage::Run, "run_gateway", "The network gateway failed during execution."),
+            Self::LocalIpcEnforcement { .. } => windows_report("windows_local_ipc_enforcement", Category::Runtime, Stage::Unknown, "manage_local_ipc", "A local IPC resource could not be prepared or released."),
+            Self::InvalidLoweringModes { .. } => windows_report("windows_invalid_lowering_modes", Category::Internal, Stage::Prepare, "prepare_policy", "The backend could not validate the prepared policy."),
+            Self::EnvironmentPreparation { .. } => windows_report("windows_environment_preparation", Category::Composition, Stage::Prepare, "prepare_environment", "The workload environment could not be prepared."),
+            Self::RequestEncoding { .. } => windows_report("windows_request_encoding", Category::Configuration, Stage::Prepare, "prepare_request", "A command request value cannot be represented."),
+            Self::FilesystemPlanning { .. } => windows_report("windows_filesystem_planning", Category::Composition, Stage::Prepare, "prepare_filesystem", "The requested filesystem policy could not be prepared safely."),
+            Self::FilesystemEnforcement { .. } => windows_report("windows_filesystem_enforcement", Category::Runtime, Stage::Unknown, "manage_filesystem", "A required filesystem operation failed."),
+            Self::RunnerProtocol { .. } => windows_report("windows_runner_protocol", Category::Runtime, Stage::Unknown, "manage_process", "The workload control operation did not complete."),
+            Self::StandardStream { .. } => windows_report("windows_standard_stream", Category::Stream, Stage::Prepare, "prepare_stream", "A required standard stream could not be prepared."),
+            Self::RunnerBoundary { .. } => windows_report("windows_runner_boundary", Category::Runtime, Stage::Unknown, "manage_process", "A required workload process operation failed."),
+            Self::RunnerDispatcherStart { .. } => windows_report("windows_runner_dispatcher_start", Category::Setup, Stage::Prepare, "prepare_process", "The workload lifecycle worker could not be started."),
+            Self::TimeoutWatchdogStart { .. } => windows_report("windows_timeout_watchdog_start", Category::Setup, Stage::Prepare, "prepare_timeout", "The workload timeout could not be prepared."),
+            Self::RunnerLifecycle { .. } => windows_report("windows_runner_lifecycle", Category::Runtime, Stage::Unknown, "manage_process", "The workload lifecycle operation failed."),
         }
     }
 
@@ -84,7 +83,45 @@ impl BackendDiagnostic for WindowsBackendError {
             report.platform = Some("windows".to_owned());
             report
         } else {
-            self.diagnostic_metadata().diagnostic_report()
+            let mut report = self.diagnostic_metadata().diagnostic_report();
+            // A concrete typed Win32 I/O status is not a policy decision.
+            // The opaque source error remains intact for Rust callers.
+            if report.native.is_empty() {
+                let mut source = std::error::Error::source(self);
+                for _ in 0..8 {
+                    let Some(error) = source else { break };
+                    if let Some(code) = error
+                        .downcast_ref::<std::io::Error>()
+                        .and_then(std::io::Error::raw_os_error)
+                    {
+                        report.native.push(NativeDiagnosticFact::Win32 {
+                            code: code as u32,
+                            api: None,
+                        });
+                        report.decision_source = Some(DiagnosticDecisionSource::Os);
+                        break;
+                    }
+                    source = error.source();
+                }
+            }
+            if let Self::EnvironmentPreparation { source } = self {
+                report.with_cause(&source.diagnostic_report())
+            } else {
+                report
+            }
         }
     }
+}
+
+fn windows_report(
+    code: &'static str,
+    category: Category,
+    stage: Stage,
+    operation: &'static str,
+    summary: &'static str,
+) -> BackendDiagnosticMetadata {
+    BackendDiagnosticMetadata::new("windows_native_error", None)
+        .with_classification(code, category, stage, summary, Some("windows"))
+        .with_operation(operation)
+        .with_decision_source(DiagnosticDecisionSource::Unknown)
 }

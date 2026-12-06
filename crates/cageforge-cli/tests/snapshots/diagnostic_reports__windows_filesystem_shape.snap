@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_filesystem_shape] The requested filesystem shape is not supported by this backend.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_filesystem
+  decision source: unknown
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "windows_filesystem_shape",
+  "decision_source": "unknown",
+  "message": "The requested filesystem shape is not supported by this backend.",
+  "operation": "prepare_filesystem",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

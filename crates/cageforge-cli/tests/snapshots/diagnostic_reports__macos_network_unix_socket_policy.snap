@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_network_unix_socket_policy] The requested local socket policy cannot be represented.
+  stage: prepare backend
+  platform: macos
+  operation: prepare_network
+  decision source: unknown
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "macos_network_unix_socket_policy",
+  "decision_source": "unknown",
+  "message": "The requested local socket policy cannot be represented.",
+  "operation": "prepare_network",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

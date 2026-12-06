@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_runner_dispatcher_start] The workload lifecycle worker could not be started.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_process
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_runner_dispatcher_start",
+  "decision_source": "os",
+  "message": "The workload lifecycle worker could not be started.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "prepare_process",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

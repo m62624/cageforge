@@ -119,6 +119,79 @@ may have a known file path without a source excerpt or native error number.
 | windows_runner_wait_failed | runtime | wait |
 | windows_runner_cleanup_failed | cleanup | cleanup |
 | windows_process_timed_out | timeout | wait |
+| macos_filesystem_external_ownership | unsupported | prepare |
+| macos_filesystem_required_path_missing | configuration | prepare |
+| macos_filesystem_metadata | setup | prepare |
+| macos_filesystem_symlink | configuration | prepare |
+| macos_filesystem_read_only_outside_root | configuration | prepare |
+| macos_filesystem_invalid_scope | configuration | prepare |
+| macos_filesystem_glob_root_not_utf8 | unsupported | prepare |
+| macos_filesystem_glob_canonical_path_not_utf8 | unsupported | prepare |
+| macos_filesystem_non_deny_glob | unsupported | prepare |
+| macos_parent_death_channel | setup | prepare |
+| macos_boundary_owned_by_recovery | cleanup | cleanup |
+| macos_timeout_watchdog_setup | setup | prepare |
+| macos_timeout_watchdog_panicked | internal | run |
+| macos_timeout_watchdog_lock_poisoned | internal | unknown |
+| macos_timeout_out_of_range | unsupported | prepare |
+| macos_process_group | runtime | unknown |
+| macos_versioned_process_signalling_unavailable | unsupported | cleanup |
+| macos_process_group_pid_out_of_range | unsupported | unknown |
+| macos_process_group_id_invalid | internal | unknown |
+| macos_environment_preparation | composition | prepare |
+| macos_seatbelt_executable | setup | prepare |
+| macos_seatbelt_executable_symlink | configuration | prepare |
+| macos_seatbelt_executable_not_regular | configuration | prepare |
+| macos_network_external_ownership | unsupported | prepare |
+| macos_network_unix_socket_policy | unsupported | prepare |
+| macos_network_gateway | setup | prepare |
+| macos_network_listener | setup | prepare |
+| macos_network_runtime_construction | setup | prepare |
+| macos_network_listener_registration | setup | prepare |
+| macos_network_thread_spawn | setup | prepare |
+| macos_network_runtime_listener | runtime | run |
+| macos_network_startup_channel_closed | setup | prepare |
+| macos_network_startup_timeout | timeout | prepare |
+| macos_network_runtime_stopped | runtime | run |
+| macos_network_runtime_shutdown_timeout | timeout | cleanup |
+| macos_network_runtime_panicked | internal | run |
+| macos_seatbelt_path_metadata | setup | prepare |
+| macos_seatbelt_symlinked_root | configuration | prepare |
+| macos_seatbelt_path_contains_nul | configuration | prepare |
+| macos_seatbelt_glob_contains_nul | configuration | prepare |
+| macos_seatbelt_invalid_definition_name | internal | prepare |
+| macos_seatbelt_invalid_fragment | internal | prepare |
+| macos_config_helper_not_absolute | configuration | config_load |
+| macos_config_zero_default_timeout | configuration | config_load |
+| macos_config_seatbelt_executable_not_absolute | configuration | config_load |
+| windows_setup_failed | setup | prepare |
+| windows_filesystem_shape | unsupported | prepare |
+| windows_network_combination | unsupported | prepare |
+| windows_network_gateway | setup | prepare |
+| windows_network_runtime | runtime | run |
+| windows_local_ipc_enforcement | runtime | unknown |
+| windows_invalid_lowering_modes | internal | prepare |
+| windows_environment_preparation | composition | prepare |
+| windows_request_encoding | configuration | prepare |
+| windows_filesystem_planning | composition | prepare |
+| windows_filesystem_enforcement | runtime | unknown |
+| windows_runner_protocol | runtime | unknown |
+| windows_standard_stream | stream | prepare |
+| windows_runner_boundary | runtime | unknown |
+| windows_runner_dispatcher_start | setup | prepare |
+| windows_timeout_watchdog_start | setup | prepare |
+| windows_runner_lifecycle | runtime | unknown |
+| macos_helper_storage | runtime | unknown |
+| macos_helper_io | varies by typed operation | varies by typed operation |
+| macos_helper_protocol | runtime | unknown |
+| macos_helper_field | runtime | unknown |
+| macos_helper_boundary | runtime | unknown |
+| macos_helper_path | configuration | prepare |
+| macos_helper_control | varies by typed operation | varies by typed operation |
+| macos_helper_timeout | timeout | varies by typed operation |
+| macos_helper_unexpected_response | runtime | unknown |
+| macos_helper_remote_failure | varies by typed stage | varies by typed stage |
+| macos_helper_recovery_owned | cleanup | cleanup |
 | native_unsupported_platform | unsupported | prepare |
 
 Native platform and logical field are present when the owner identifies
@@ -154,9 +227,9 @@ native status domain or advice is inferred from the fallback code.
 | cli_windows_system_root_unavailable | setup | prepare |
 | cli_windows_system_root_not_absolute | setup | prepare |
 
-For domain errors without detailed report classification, the CLI uses
-`windows_setup_failed` or `macos_config_failed` as generic failure labels.
-They do not establish a specific cause.
+The Windows setup wrapper currently uses `windows_setup_failed`, a generic
+report code which does not establish a specific cause. The macOS configuration
+owner provides detailed validation codes.
 
 ## Portable backend contract
 
@@ -294,6 +367,8 @@ These fixture assertions verify report semantics, not native enforcement.
 | Rust facade | Linux | typed process-start error | launch, typed errno and unknown authorization cause | typed_launch_errno_report_is_shared_without_toml |
 | Rust facade | Linux | typed portable backend contract error | unsupported, backend_unsupported_capability, same owner report | portable_contract_report_survives_native_wrapper_without_toml |
 | Rust native owner / facade / CLI | Linux | each top-level typed native error | corresponding Linux registry row, operation and observed typed numeric status when available | linux_classified_errors_have_named_reports; linux_extended_report_codes_have_individual_snapshots |
+| Rust native owner / facade / CLI | macOS | top-level and filesystem, network, helper, profile and configuration typed errors | corresponding macOS registry row, known operation/stage and observed typed status when available | macos_typed_error_reports_match_snapshotted_contract; macos_reports_have_named_snapshots_and_typed_parity; macos_components_reports_have_named_snapshots_and_typed_parity |
+| Rust native owner / facade / CLI | Windows | top-level typed native errors | corresponding Windows registry row and observed typed status when available | windows_typed_error_reports_match_snapshotted_contract; windows_reports_have_named_snapshots_and_typed_parity |
 | Rust shared envelope | Linux, macOS, Windows | native status serialization | distinct domains and unsigned Windows bit patterns | native_fact_namespaces_and_unsigned_statuses_are_distinct |
 | Rust / CLI permissions list | Linux, macOS, Windows | invalid page size without profile | permission, permission_store_invalid_page_size | permission_store_validation_json_matches_rust_without_toml |
 | Python and JVM public store API | Linux, macOS, Windows | invalid page size without profile | existing exception type and report | test_permission_store_report_without_toml; JVM consumer store check |
@@ -306,10 +381,10 @@ macOS/Windows expected wire contracts are checked on every host; the
 OS-guarded typed-error comparison checks the actual owner and CLI on its
 corresponding host. They are typed fixtures, not launched workloads.
 
-Linux top-level errors have an explicit exhaustive classification, with the
-portable contract wrapper delegating to its owner. The native matches use no
-wildcard, so additions require a classification decision. The macOS and
-Windows generic fallback variants and nested native causes still require
-their own classification and fixtures where appropriate. These tests do not
+The Linux, macOS and Windows top-level errors have explicit exhaustive
+classification, with portable contract wrappers delegating to their owner.
+The native matches use no wildcard, so additions require a classification
+decision. Windows setup and other nested native causes still require their
+own detailed classification and fixtures where appropriate. These tests do not
 stand in for the native operation/capability acceptance matrix required by
 Specification 0026.

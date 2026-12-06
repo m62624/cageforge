@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_config_seatbelt_executable_not_absolute] The configured macOS launcher path must be absolute.
+  stage: load configuration
+  platform: macos
+  operation: validate_backend_config
+  decision source: unknown
+
+JSON:
+{
+  "category": "configuration",
+  "code": "macos_config_seatbelt_executable_not_absolute",
+  "decision_source": "unknown",
+  "message": "The configured macOS launcher path must be absolute.",
+  "operation": "validate_backend_config",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_load"
+}

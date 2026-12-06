@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_config_zero_default_timeout] The default workload timeout must be nonzero.
+  stage: load configuration
+  platform: macos
+  operation: validate_backend_config
+  decision source: unknown
+
+JSON:
+{
+  "category": "configuration",
+  "code": "macos_config_zero_default_timeout",
+  "decision_source": "unknown",
+  "message": "The default workload timeout must be nonzero.",
+  "operation": "validate_backend_config",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_load"
+}

@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_runner_lifecycle] The workload lifecycle operation failed.
+  stage: unknown
+  platform: windows
+  operation: manage_process
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "runtime",
+  "code": "windows_runner_lifecycle",
+  "decision_source": "os",
+  "message": "The workload lifecycle operation failed.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "manage_process",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "unknown"
+}

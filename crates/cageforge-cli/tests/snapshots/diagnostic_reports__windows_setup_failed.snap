@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_failed] The Windows setup operation failed.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_boundary
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_setup_failed",
+  "decision_source": "unknown",
+  "message": "The Windows setup operation failed.",
+  "operation": "prepare_boundary",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

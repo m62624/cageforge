@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_network_listener] A network gateway resource could not be initialized.
+  stage: prepare backend
+  platform: macos
+  operation: initialize_gateway
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "macos_network_listener",
+  "decision_source": "os",
+  "message": "A network gateway resource could not be initialized.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "initialize_gateway",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

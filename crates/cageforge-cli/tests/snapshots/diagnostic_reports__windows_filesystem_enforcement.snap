@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_filesystem_enforcement] A required filesystem operation failed.
+  stage: unknown
+  platform: windows
+  operation: manage_filesystem
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "runtime",
+  "code": "windows_filesystem_enforcement",
+  "decision_source": "os",
+  "message": "A required filesystem operation failed.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "manage_filesystem",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "unknown"
+}

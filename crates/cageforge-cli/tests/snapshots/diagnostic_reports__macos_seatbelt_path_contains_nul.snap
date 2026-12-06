@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_seatbelt_path_contains_nul] A configured path cannot be represented.
+  stage: prepare backend
+  platform: macos
+  operation: validate_filesystem
+  decision source: unknown
+
+JSON:
+{
+  "category": "configuration",
+  "code": "macos_seatbelt_path_contains_nul",
+  "decision_source": "unknown",
+  "message": "A configured path cannot be represented.",
+  "operation": "validate_filesystem",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

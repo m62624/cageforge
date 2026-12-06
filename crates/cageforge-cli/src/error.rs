@@ -257,12 +257,7 @@ impl CliError {
             #[cfg(target_os = "macos")]
             Self::Macos(error) => return cageforge::native_diagnostic_report(error),
             #[cfg(target_os = "macos")]
-            Self::MacosConfig(_) => (
-                Category::Configuration,
-                "macos_config_failed",
-                Stage::Prepare,
-                "The macOS backend configuration is invalid.",
-            ),
+            Self::MacosConfig(error) => return error.diagnostic_report(),
         };
         DiagnosticReport::new(category, code, stage, message)
     }

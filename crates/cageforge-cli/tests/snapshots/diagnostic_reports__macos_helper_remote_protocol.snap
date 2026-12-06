@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_helper_remote_failure] The macOS helper reported an operational failure. The exact authorization cause is not established.
+  stage: unknown
+  platform: macos
+  operation: manage_helper
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "runtime",
+  "code": "macos_helper_remote_failure",
+  "decision_source": "os",
+  "message": "The macOS helper reported an operational failure. The exact authorization cause is not established.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "manage_helper",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "unknown"
+}

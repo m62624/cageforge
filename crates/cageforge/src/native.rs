@@ -56,6 +56,22 @@ pub fn native_diagnostic_metadata(error: &(dyn Error + 'static)) -> NativeDiagno
                 find_error_source::<cageforge_macos::MacosFilesystemError>(error)
                     .map(BackendDiagnostic::diagnostic_metadata)
             })
+            .or_else(|| {
+                find_error_source::<cageforge_macos::MacosNetworkError>(error)
+                    .map(BackendDiagnostic::diagnostic_metadata)
+            })
+            .or_else(|| {
+                find_error_source::<cageforge_macos::SeatbeltProfileError>(error)
+                    .map(BackendDiagnostic::diagnostic_metadata)
+            })
+            .or_else(|| {
+                find_error_source::<cageforge_macos::MacosHelperError>(error)
+                    .map(BackendDiagnostic::diagnostic_metadata)
+            })
+            .or_else(|| {
+                find_error_source::<cageforge_macos::MacosBackendConfigError>(error)
+                    .map(BackendDiagnostic::diagnostic_metadata)
+            })
             .unwrap_or_else(|| BackendDiagnosticMetadata::new("macos_native_error", None))
     }
 
@@ -154,6 +170,18 @@ fn backend_owned_report(error: &(dyn Error + 'static)) -> Option<DiagnosticRepor
             return Some(error.diagnostic_report());
         }
         if let Some(error) = find_error_source::<cageforge_macos::MacosFilesystemError>(error) {
+            return Some(error.diagnostic_report());
+        }
+        if let Some(error) = find_error_source::<cageforge_macos::MacosNetworkError>(error) {
+            return Some(error.diagnostic_report());
+        }
+        if let Some(error) = find_error_source::<cageforge_macos::SeatbeltProfileError>(error) {
+            return Some(error.diagnostic_report());
+        }
+        if let Some(error) = find_error_source::<cageforge_macos::MacosHelperError>(error) {
+            return Some(error.diagnostic_report());
+        }
+        if let Some(error) = find_error_source::<cageforge_macos::MacosBackendConfigError>(error) {
             return Some(error.diagnostic_report());
         }
     }

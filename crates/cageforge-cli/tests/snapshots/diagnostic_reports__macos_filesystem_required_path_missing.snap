@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_filesystem_required_path_missing] A required filesystem resource is unavailable.
+  stage: prepare backend
+  platform: macos
+  operation: prepare_filesystem
+  decision source: unknown
+
+JSON:
+{
+  "category": "configuration",
+  "code": "macos_filesystem_required_path_missing",
+  "decision_source": "unknown",
+  "message": "A required filesystem resource is unavailable.",
+  "operation": "prepare_filesystem",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

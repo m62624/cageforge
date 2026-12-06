@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_versioned_process_signalling_unavailable] A required process cleanup operation is unavailable on this host.
+  stage: cleanup
+  platform: macos
+  operation: cleanup_boundary
+  decision source: unknown
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "macos_versioned_process_signalling_unavailable",
+  "decision_source": "unknown",
+  "message": "A required process cleanup operation is unavailable on this host.",
+  "operation": "cleanup_boundary",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "cleanup"
+}

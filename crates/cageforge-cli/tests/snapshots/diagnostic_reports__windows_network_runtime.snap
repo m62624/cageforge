@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_network_runtime] The network gateway failed during execution.
+  stage: run workload
+  platform: windows
+  operation: run_gateway
+  decision source: unknown
+
+JSON:
+{
+  "category": "runtime",
+  "code": "windows_network_runtime",
+  "decision_source": "unknown",
+  "message": "The network gateway failed during execution.",
+  "operation": "run_gateway",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "run"
+}

@@ -8,6 +8,9 @@
 #[path = "diagnostic_reports/linux.rs"]
 mod linux;
 
+#[path = "diagnostic_reports/platform_extended.rs"]
+mod platform_extended;
+
 #[path = "diagnostic_reports/portable.rs"]
 mod portable;
 

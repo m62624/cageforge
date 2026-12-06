@@ -1,0 +1,31 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_environment_preparation] The workload environment could not be prepared.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_environment
+  decision source: unknown
+  Causes (1):
+    1. [command_empty_program] The command program must not be empty.
+
+JSON:
+{
+  "category": "composition",
+  "causes": [
+    {
+      "category": "configuration",
+      "code": "command_empty_program",
+      "message": "The command program must not be empty."
+    }
+  ],
+  "code": "windows_environment_preparation",
+  "decision_source": "unknown",
+  "message": "The workload environment could not be prepared.",
+  "operation": "prepare_environment",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

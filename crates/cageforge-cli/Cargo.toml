@@ -40,5 +40,8 @@ insta.workspace = true
 cageforge-network-proxy = { workspace = true, features = ["runtime"] }
 getrandom.workspace = true
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+cageforge-network-proxy = { workspace = true, features = ["runtime"] }
+
 [lints]
 workspace = true

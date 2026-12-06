@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_seatbelt_executable] The installed macOS launcher could not be inspected.
+  stage: prepare backend
+  platform: macos
+  operation: inspect_launcher
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "macos_seatbelt_executable",
+  "decision_source": "os",
+  "message": "The installed macOS launcher could not be inspected.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "inspect_launcher",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}
