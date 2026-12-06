@@ -537,6 +537,40 @@ fn malformed_toml_json_matches_rust_report() {
     );
 }
 
+#[cfg(feature = "config")]
+#[test]
+fn unknown_toml_field_suggestion_matches_in_human_and_json() {
+    let directory = tempfile::tempdir().expect("configuration fixture");
+    let file = directory.path().join("invalid.toml");
+    std::fs::write(
+        &file,
+        "[profiles.demo]\nworkspce_roots = { \"private-path\" = true }",
+    )
+    .expect("fixture with a typo");
+    let error = Config::from_file_reported(&file).expect_err("configuration must fail");
+    for format in ["human", "json"] {
+        let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .args(["--diagnostic-format", format, "run", "--config"])
+            .arg(&file)
+            .output()
+            .expect("run CLI");
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(!stderr.contains("private-path"));
+        assert!(!stderr.contains("workspce_roots"));
+        if format == "json" {
+            let actual: serde_json::Value = serde_json::from_str(&stderr).unwrap();
+            let expected: serde_json::Value =
+                serde_json::from_str(&error.report().to_json().unwrap()).unwrap();
+            assert_eq!(actual, expected);
+            assert_eq!(actual["suggestion"], "workspace_roots");
+        } else {
+            assert!(stderr.contains("Did you mean `workspace_roots`?"));
+        }
+    }
+}
+
 #[test]
 fn usage_json_does_not_echo_raw_arguments() {
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))

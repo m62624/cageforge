@@ -57,6 +57,9 @@ pub struct DiagnosticReport {
     /// Explicit owner-facing guidance supplied by the error's domain, when available.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    /// A suggested public configuration field, never the original unknown key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<String>,
     /// Established creation state of the workload, not an inference from its output.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workload_state: Option<DiagnosticWorkloadState>,
@@ -342,6 +345,7 @@ impl DiagnosticReport {
             decision_source: None,
             authority: None,
             hint: None,
+            suggestion: None,
             workload_state: None,
             native: Vec::new(),
             causes: Vec::new(),
@@ -495,6 +499,12 @@ impl DiagnosticReport {
         }
         if let Some(hint) = &self.hint {
             text.push_str(&format!("\n  hint: {}", escape_control(hint)));
+        }
+        if let Some(suggestion) = &self.suggestion {
+            text.push_str(&format!(
+                "\n  help: Did you mean `{}`?",
+                escape_control(suggestion)
+            ));
         }
         if let Some(state) = self.workload_state {
             let state = match state {

@@ -498,6 +498,7 @@ platform. Neither kind of test is a substitute for native enforcement coverage.
 | Public operation | Applicable platforms | Scenario | Evidence and expected code | Test |
 |---|---|---|---|---|
 | Config::from_toml_reported | Linux, macOS, Windows | malformed source | parser span, invalid_toml | safe_source_excerpt_marks_location_without_exposing_values |
+| Config::from_toml_reported, CLI run | Linux, macOS, Windows | unknown field close to an expected public field | redacted excerpt, optional suggestion | unknown_assignment_field_suggests_only_public_schema_names, unknown_toml_field_suggestion_matches_in_human_and_json |
 | Config::from_file_reported, CLI run | Linux, macOS, Windows | malformed source file | same parsed report and file path, invalid_toml | malformed_toml_json_matches_rust_report |
 | CLI run | Linux, macOS, Windows | invalid profile field | source location and field, invalid_value | configuration_error_is_rendered_with_source_context |
 | Rust / CLI / binding runtime input construction | Linux, macOS, Windows | lexical path, runtime context or composition failure | owning domain code, typed source; workspace field when known | lexical_path_and_runtime_input_reports_preserve_the_owner |

@@ -348,9 +348,12 @@ impl ConfigError {
     /// subsequently re-read or modified file.
     pub fn diagnostic_report_with_source(&self, source: &str) -> DiagnosticReport {
         let mut report = self.diagnostic_report();
+        if let (Self::InvalidToml { message, .. }, Some(location)) = (self, report.location) {
+            report.suggestion = suggested_field(source, location, message).map(str::to_owned);
+        }
         report.source_excerpt = report
             .location
-            .and_then(|location| source_excerpt(source, location));
+            .and_then(|location| source_excerpt(source, location, report.suggestion.is_some()));
         report
     }
 
@@ -404,7 +407,11 @@ impl ConfigError {
 
 const MAX_EXCERPT_COLUMNS: usize = 160;
 
-fn source_excerpt(source: &str, location: DiagnosticLocation) -> Option<DiagnosticSourceExcerpt> {
+fn source_excerpt(
+    source: &str,
+    location: DiagnosticLocation,
+    suggested: bool,
+) -> Option<DiagnosticSourceExcerpt> {
     let source_line = source
         .split('\n')
         .nth(location.line.checked_sub(1)?)?
@@ -418,6 +425,9 @@ fn source_excerpt(source: &str, location: DiagnosticLocation) -> Option<Diagnost
     let mut redacted = false;
     let mut safe = String::new();
     let prefix_end = public_assignment_prefix(source_line);
+    let assignment_separator = suggested
+        .then(|| bare_assignment_separator(source_line))
+        .flatten();
     let syntax_only = prefix_end
         .is_some_and(|end| matches!(source_line[end..].trim(), "" | "[" | "]" | "{" | "}"));
     let mut start = column.saturating_sub(MAX_EXCERPT_COLUMNS / 2);
@@ -426,6 +436,7 @@ fn source_excerpt(source: &str, location: DiagnosticLocation) -> Option<Diagnost
     for (index, (byte, character)) in source_line.char_indices().enumerate() {
         let visible = character == ' '
             || (character.is_ascii() && prefix_end.is_some_and(|prefix| byte < prefix))
+            || assignment_separator == Some(byte)
             || (syntax_only && matches!(character, '[' | ']' | '{' | '}'));
         if !visible && character != '\t' {
             redacted = true;
@@ -487,4 +498,82 @@ fn public_assignment_prefix(line: &str) -> Option<usize> {
         return None;
     }
     Some(key.len() + 1)
+}
+
+// Only an ASCII bare assignment key establishes the position of the equals
+// sign. Quoted and dotted keys, comments and arbitrary values remain masked.
+fn bare_assignment_separator(line: &str) -> Option<usize> {
+    let (left, _) = line.split_once('=')?;
+    let key = left.trim();
+    (!key.is_empty()
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
+    .then_some(left.len())
+}
+
+// The parser supplies an unknown-field span and a list of expected names.
+// Never publish either raw parser text or the source key. A suggestion must
+// be a unique one-edit match in that list AND a fixed public schema property.
+fn suggested_field(
+    source: &str,
+    location: DiagnosticLocation,
+    parser_message: &str,
+) -> Option<&'static str> {
+    let key = source.get(location.offset..location.offset.checked_add(location.length)?)?;
+    if key.is_empty()
+        || key.len() > 64
+        || !key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return None;
+    }
+    let prefix = format!("unknown field `{key}`, expected ");
+    let expected = parser_message.lines().last()?.strip_prefix(&prefix)?;
+    let mut candidates = crate::schema::public_field_names()
+        .iter()
+        .filter(|candidate| {
+            expected.contains(&format!("`{candidate}`"))
+                && one_edit_apart(key.as_bytes(), candidate.as_bytes())
+        });
+    let candidate = candidates.next()?;
+    candidates.next().is_none().then_some(candidate.as_str())
+}
+
+// A single insertion, deletion, substitution or adjacent transposition.
+fn one_edit_apart(left: &[u8], right: &[u8]) -> bool {
+    if left.len() == right.len() {
+        let mut differences = left
+            .iter()
+            .zip(right)
+            .enumerate()
+            .filter_map(|(index, (a, b))| (a != b).then_some(index));
+        let Some(first) = differences.next() else {
+            return false;
+        };
+        return match differences.next() {
+            None => true,
+            Some(second) => {
+                second == first + 1
+                    && left[first] == right[second]
+                    && left[second] == right[first]
+                    && differences.next().is_none()
+            }
+        };
+    }
+    let (shorter, longer) = if left.len() < right.len() {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    if longer.len() - shorter.len() != 1 {
+        return false;
+    }
+    let first = shorter
+        .iter()
+        .zip(longer)
+        .position(|(a, b)| a != b)
+        .unwrap_or(shorter.len());
+    shorter[first..] == longer[first + 1..]
 }
