@@ -69,6 +69,13 @@ pub(crate) enum RawUnixSocketMode {
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RawWindowsNamedPipeMode {
+    Strict,
+    OsPolicy,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum RawLocalNetworkAccess {
     Allow,
@@ -246,10 +253,11 @@ pub(crate) struct RawNetwork {
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawLocalIpc {
+    pub(crate) windows_named_pipe_mode: Option<RawWindowsNamedPipeMode>,
     #[serde(default)]
     pub(crate) unix_sockets: Vec<String>,
     #[serde(default)]
-    pub(crate) named_pipes: Vec<String>,
+    pub(crate) named_pipes: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]

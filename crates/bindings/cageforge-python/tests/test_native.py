@@ -52,14 +52,10 @@ def smoke_toml() -> str:
 def local_ipc_toml() -> str:
     source = smoke_toml()
     if sys.platform == "win32":
-        overlay = "windows"
         value = "named_pipes = ['\\\\.\\pipe\\cageforge-test']"
-    elif sys.platform == "darwin":
-        overlay = "macos"
-        value = 'unix_sockets = ["/tmp/cageforge-test.sock"]'
-    else:
-        overlay = "linux"
-        value = 'unix_sockets = ["/tmp/cageforge-test.sock"]'
+        return source.replace('windows_named_pipe_mode = "os_policy"', value)
+    overlay = "macos" if sys.platform == "darwin" else "linux"
+    value = 'unix_sockets = ["/tmp/cageforge-test.sock"]'
     return f"{source}\n[profiles.smoke.platforms.{overlay}.local_ipc]\n{value}\n"
 
 
@@ -331,6 +327,23 @@ def test_on_demand_escalation_rejects_unsupported_capability(tmp_path: Path) -> 
             "stage": "authorize",
             "operation": "validate_permission_request",
         }
+    finally:
+        runtime.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="native Windows pipe contract")
+def test_strict_windows_pipe_policy_refuses_launch(tmp_path: Path) -> None:
+    ensure_windows_setup()
+    context = runtime_context(tmp_path)
+    argv = smoke_argv()
+    strict = toml_for_argv(argv).replace('windows_named_pipe_mode = "os_policy"', '')
+    runtime = Cageforge.from_toml(strict, context=context, grant=smoke_grant(strict, context))
+    try:
+        with pytest.raises(CageforgeLaunchError) as failure:
+            runtime.launch(argv)
+        assert failure.value.code == "windows_unsupported_capability"
+        assert failure.value.category == "unsupported"
+        assert failure.value.hint and 'windows_named_pipe_mode = "os_policy"' in failure.value.hint
     finally:
         runtime.close()
 

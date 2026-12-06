@@ -89,6 +89,8 @@ The facade also re-exports `SandboxChild` for the common lifecycle operations:
 process identifier, standard streams, non-blocking status, blocking wait, and
 termination. All operations return the native backend's typed error.
 
+Rust callers select the [Windows command policy](0023-local-ipc-capability.md#windows-command-policy) with `WindowsNamedPipeMode`. The default is `Strict`.
+
 Local IPC uses the portable `LocalIpcEndpoint` model from Specification 0023.
 The facade accepts Unix-socket endpoints on Linux and macOS and Windows named
 pipe endpoints on Windows through the target-native backend. An endpoint that

@@ -382,6 +382,8 @@ fn configuration_diagnostic_error(error: impl Into<cageforge::ReportedConfigErro
         let set_result = (|| -> PyResult<()> {
             value.setattr("diagnostic_json", report.to_json().ok())?;
             value.setattr("code", diagnostic.code())?;
+            value.setattr("category", diagnostic.category())?;
+            value.setattr("hint", diagnostic.hint())?;
             value.setattr(
                 "config_path",
                 diagnostic
@@ -444,6 +446,8 @@ fn launch_diagnostic_error(
         let set_result = (|| -> PyResult<()> {
             value.setattr("diagnostic_json", report.to_json().ok())?;
             value.setattr("code", diagnostic.code())?;
+            value.setattr("category", diagnostic.category())?;
+            value.setattr("hint", diagnostic.hint())?;
             value.setattr(
                 "config_path",
                 diagnostic
@@ -824,6 +828,7 @@ fn runtime_inputs_with_ceiling(
         cageforge::PermissionMode::OnDemand | cageforge::PermissionMode::PreflightAndOnDemand
     ) {
         cageforge::SandboxPolicy::full_access()
+            .with_windows_named_pipe_mode(profile.policy().network().windows_named_pipe_mode())?
     } else {
         profile.policy().clone()
     };

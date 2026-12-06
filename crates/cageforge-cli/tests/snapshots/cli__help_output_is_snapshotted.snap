@@ -24,7 +24,11 @@ Commands:
 
 Options:
       --diagnostic-format <DIAGNOSTIC_FORMAT>
-          Format of Cageforge diagnostics written to standard error (human or json)
+          Select human-readable or JSON diagnostics on stderr
+
+          Possible values:
+          - human: Concise diagnostic with source context
+          - json:  One machine-readable JSON object
 
           [default: human]
 

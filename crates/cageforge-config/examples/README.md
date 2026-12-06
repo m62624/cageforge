@@ -82,9 +82,7 @@ resource must be added to the appropriate policy section and profile; it is
 not inferred from the IPC rule.
 
 The [`local-ipc-platforms.toml`](local-ipc-platforms.toml) file is the
-complete minimal policy shape: its common filesystem section makes the command
-launchable, and its three platform overlays select only the native endpoint
-syntax for the current OS. Use the overlay for the host that will run the
+strict policy example. The Windows backend refuses this profile before launch. The [runnable Windows example](runnable/windows/smoke.toml) explicitly delegates local named-pipe decisions to Windows. Each platform overlay selects the native endpoint syntax for the current OS. Use the overlay for the host that will run the
 command; the other endpoint kinds are not translated or silently widened.
 
 The [`runnable/macos/runtime-executable.toml`](runnable/macos/runtime-executable.toml)

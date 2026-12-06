@@ -242,3 +242,14 @@ Use `cageforge.verify_owner_directory(path, cageforge.OwnerDirectoryPolicy.EXCLU
 to inspect a private control directory. `EXCLUSIVE_WRITE` permits other users
 to read and traverse it. The path must be absolute. A failed check raises
 `CageforgeOwnerDirectoryError`, a subclass of `CageforgePermissionError`.
+
+## Windows named pipes
+
+Native commands use strict IPC isolation by default. The Windows backend returns `windows_unsupported_capability` before starting a command when strict isolation is required. To allow a program and its descendants to use local pipes according to their sandbox token and each pipe's Windows permissions, the owner can select a dedicated profile:
+
+```toml
+[profiles.tool.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+```
+
+Select this profile only for commands permitted to contact other local applications. An exact pipe list or mandatory strict ceiling prevents this opt-in. Filesystem, network and process policies apply independently.

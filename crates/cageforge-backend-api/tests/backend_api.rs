@@ -414,6 +414,7 @@ fn every_capability_has_a_human_readable_description() {
         BackendCapability::NetworkLocalIpcRules,
         BackendCapability::NetworkLocalIpcDenyRules,
         BackendCapability::NetworkWindowsNamedPipeRules,
+        BackendCapability::NetworkWindowsNamedPipeOsPolicy,
         BackendCapability::EnvironmentAll,
         BackendCapability::EnvironmentCore,
         BackendCapability::EnvironmentNone,

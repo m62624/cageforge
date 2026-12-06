@@ -22,6 +22,10 @@ pub struct ConfigDiagnostic {
     severity: DiagnosticSeverity,
     message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    category: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hint: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     profile: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     field: Option<String>,
@@ -54,6 +58,22 @@ impl ConfigDiagnostic {
     /// Returns the stable diagnostic code.
     pub fn code(&self) -> &str {
         self.code
+    }
+
+    /// Attaches optional guidance supplied by the native backend.
+    pub fn with_guidance(mut self, guidance: Option<(&'static str, &'static str)>) -> Self {
+        (self.category, self.hint) = guidance.unzip();
+        self
+    }
+
+    /// Returns the portable failure category when the backend supplies one.
+    pub fn category(&self) -> Option<&str> {
+        self.category
+    }
+
+    /// Returns the backend's advice for the owner.
+    pub fn hint(&self) -> Option<&str> {
+        self.hint
     }
 
     /// Returns the diagnostic severity.
@@ -108,6 +128,8 @@ impl ConfigDiagnostic {
         Self {
             code,
             severity: DiagnosticSeverity::Error,
+            category: None,
+            hint: None,
             message: message.into(),
             profile: Some(source.profile().to_owned()),
             field: field.map(str::to_owned),
@@ -356,6 +378,8 @@ impl ConfigError {
         ConfigDiagnostic {
             code,
             severity: DiagnosticSeverity::Error,
+            category: None,
+            hint: None,
             message: self.to_string(),
             profile,
             field,
@@ -442,6 +466,7 @@ fn public_assignment_prefix(line: &str) -> Option<usize> {
         "rules",
         "domains",
         "domain_mode",
+        "windows_named_pipe_mode",
         "timeout",
     ];
     let (key, _) = line.split_once('=')?;

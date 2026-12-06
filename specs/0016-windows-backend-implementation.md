@@ -306,13 +306,7 @@ sandbox account. The token:
 - includes one random network-route restricting SID when proxy routing is
   active;
 - keeps the user, `Everyone`, logon, and request capability SIDs as the
-  complete default object DACL, excluding the route SID; for strict named-pipe
-  local-IPC launches it instead contains the request capability SIDs and the
-  authenticated logon SID required for session startup, excluding broad user
-  and `Everyone` restricting SIDs and any route SID; and
-- authorizes every request capability SID on the private desktop object as
-  well as on the pipe and token default DACL, so a strict launch can complete
-  Windows session initialization without restoring broad user or logon access;
+  complete default object DACL, excluding the route SID; and
 - cannot inherit an administrator token or the real user's identity.
 
 The runner reads the completed token back before process creation. Token user,
@@ -320,15 +314,7 @@ canonical restricting-SID set, default-DACL ACE set and masks, and enabled
 privileges must exactly match the requested boundary. `WRITE_RESTRICTED` keeps
 Windows session, loader, and IPC reads such as CSRSS `ApiPort` usable through
 the dedicated account's normal token while the capability restricting set still
-authorizes writes. For an approved named pipe, the pipe DACL grants both the
-selected dedicated runner-account SID (the normal-token side of the access
-check) and the launch-unique capability SID (the launch-specific restricted
-side); it never grants `Everyone` as a substitute. Explicit deny ACEs for a
-capability SID remain mandatory and
-native tests prove their read and write effect; a policy requiring a global
-default-deny read namespace remains unsupported. The launch-unique logon SID
-remains only for objects explicitly created for that logon, including the
-private desktop. Any extra enabled privilege, duplicate canonical SID,
+authorizes writes. OS-policy mode does not use a token read restriction as proof of exact named-pipe isolation. The launch-unique logon SID remains scoped to objects created for that logon, including the private desktop. Any extra enabled privilege, duplicate canonical SID,
 route/default-DACL overlap, or Windows-canonicalized ACL difference fails
 before the child starts.
 
@@ -874,37 +860,13 @@ The gateway still performs one DNS snapshot and exact `SocketAddr`
 authorization immediately before connect. Firewall and route attribution are
 native ingress boundaries, not replacements for portable policy checks.
 
-Windows named-pipe local IPC is implemented as a launch-scoped capability.
-Each approved pipe receives a fresh capability SID and the selected dedicated
-runner-account SID in its DACL. The strict local-IPC token retains the logon
-SID only where Windows session initialization requires it; broad user and
-`Everyone` restricting SIDs are not used for pipe authorization. The private
-desktop and token default DACL also authorize the launch capability so the
-child can complete startup without widening the pipe boundary. The parent
-verifies the resulting DACL before the child starts. Original and
-post-mutation descriptors are journaled in the protected capability state;
-cleanup restores the exact original descriptor and removes the journal entry.
-Startup recovery performs the same comparison and restoration after an
-interrupted parent. Unexpected descriptor drift is a typed fail-closed error.
-POSIX Unix-socket endpoints remain unsupported on Windows and are never
-converted to TCP or an unrestricted named pipe.
-
-Each approved pipe has one retained host-side ACL handle for the complete
-launch transaction. The handle is used for original-state capture, DACL
-activation, read-back verification, restoration, and final restoration
-verification, and is released only after the journal is resolved. The
-transaction never relies on reopening the named-pipe path to obtain a fresh
-instance between these security steps. Interrupted-transaction recovery uses
-a separately opened and revalidated handle because the original live handle is
-not available.
-
-This section is the Windows-native realization of the portable endpoint and
-fail-closed contract in [Specification 0023](0023-local-ipc-capability.md).
-`NetworkWindowsNamedPipeRules` is advertised only after the backend has
-validated the complete setup, ACL, token, runner, and cleanup machinery. The
-portable `LocalIpcEndpoint::WindowsNamedPipe` value is lowered to the exact
-named-pipe object; it is never converted into a Unix path or a TCP loopback
-permission.
+Windows native commands follow [the Windows command policy](0023-local-ipc-capability.md#windows-command-policy).
+The backend must return unsupported before spawn for strict pipe isolation
+until it enforces empty and exact allowlists for arbitrary programs and their
+descendants. It must not advertise `NetworkWindowsNamedPipeRules` based on
+access to a selected pipe alone. Explicit `os_policy` leaves user-created pipe
+access to Windows. Private authenticated runner and standard-stream transports
+retain their existing security requirements.
 
 ## 8. Environment and standard streams
 
@@ -982,10 +944,7 @@ Windows-native black-box tests must cover at least:
 - private-desktop GUI and shell-activation escapes fail;
 - unrelated handles and named objects do not cross the boundary;
 - timeout, kill, drop, and parent death terminate the complete process tree;
-- `windows_named_pipe_allowlist_is_enforced_by_the_native_boundary` creates
-  separate approved and neighboring pipe servers, launches a real restricted
-  child, proves the approved connection succeeds and the neighboring one is
-  denied, and verifies exact setup cleanup;
+- strict requests fail before spawn for empty and populated lists. An explicit OS-policy test checks a child and its descendant against test-owned pipe permissions and independently verifies the network restriction;
 - a requested Windows named-pipe capability cannot be replaced by a POSIX
   socket or unrestricted loopback fallback; and
 - simultaneous backends keep identities, ACL state, routes, and jobs separate;
@@ -1236,3 +1195,5 @@ exact creation descriptor before the first native object appears, creates each
 component with that descriptor, and accepts only absent or exact verified
 recovery states. Marker and directory identities are pinned through the child
 lifetime, and uninstall removes them only after exact state reconciliation.
+
+The pinned Codex Windows runner (`windows-sandbox-rs/src/elevated/runner_pipe.rs`) authenticates its own transport using the sandbox account and expected client PID. That control covers the runner connection. Cageforge separately checks the requested policy for user-created local pipes before starting the command.

@@ -446,6 +446,7 @@ fn runtime_inputs_with_ceiling(
         cageforge::PermissionMode::OnDemand | cageforge::PermissionMode::PreflightAndOnDemand
     ) {
         cageforge::SandboxPolicy::full_access()
+            .with_windows_named_pipe_mode(profile.policy().network().windows_named_pipe_mode())?
     } else {
         profile.policy().clone()
     };

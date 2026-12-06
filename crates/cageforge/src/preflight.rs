@@ -19,6 +19,8 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
+const WINDOWS_PIPE_OS_POLICY: &str = "windows-pipes://os_policy";
+
 /// Immutable identity metadata bound to one preflight request.
 #[derive(Debug, Clone)]
 pub struct PreflightIdentity {
@@ -594,6 +596,11 @@ fn permission_set(
     if policy.network().local_network_access() == cageforge_policy::LocalNetworkAccess::Allow {
         capabilities = capabilities.with_network(NetworkCapability::new("network://local")?);
     }
+    if policy.network().windows_named_pipe_mode()
+        == cageforge_policy::WindowsNamedPipeMode::OsPolicy
+    {
+        capabilities = capabilities.with_network(NetworkCapability::new(WINDOWS_PIPE_OS_POLICY)?);
+    }
     Ok(capabilities)
 }
 
@@ -652,7 +659,10 @@ fn expanded_policy(
 
     for capability in additional.network() {
         let endpoint = capability.endpoint();
-        if endpoint.starts_with("network://") || endpoint.starts_with("unix://") {
+        if endpoint == WINDOWS_PIPE_OS_POLICY
+            || endpoint.starts_with("network://")
+            || endpoint.starts_with("unix://")
+        {
             return Err(PreflightError::UnsupportedEscalationCapability(
                 "unrestricted network sentinel",
             ));
@@ -676,9 +686,17 @@ fn expanded_policy(
                 ));
             }
             if network.mode() == NetworkMode::Disabled {
+                let previous = network;
                 network = NetworkPolicy::enabled()
+                    .with_windows_named_pipe_mode(previous.windows_named_pipe_mode())
+                    .map_err(|error| PreflightError::Narrowing(error.to_string()))?
                     .with_domain_mode(DomainMode::Restricted)
                     .with_unix_socket_mode(UnixSocketMode::Disabled);
+                for rule in previous.local_ipc() {
+                    network = network
+                        .with_local_ipc(rule.endpoint().clone(), rule.access())
+                        .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
+                }
             }
             network = network
                 .with_domain(endpoint, DomainAccess::Allow)
@@ -808,9 +826,9 @@ fn narrow_network(
     approved: &PermissionSet,
 ) -> Result<NetworkPolicy, PreflightError> {
     let original = policy.network();
-    match original.mode() {
-        NetworkMode::Disabled => Ok(NetworkPolicy::disabled()),
-        NetworkMode::External => Ok(NetworkPolicy::external()),
+    let mut narrowed = match original.mode() {
+        NetworkMode::Disabled => NetworkPolicy::disabled(),
+        NetworkMode::External => NetworkPolicy::external(),
         NetworkMode::Enabled => {
             let full_network = network_approved(approved, "network://enabled")?;
             let full_unix = network_approved(approved, "unix://enabled")?;
@@ -852,24 +870,30 @@ fn narrow_network(
                         .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
                 }
             }
-            for rule in original.local_ipc() {
-                let endpoint = match rule.endpoint() {
-                    cageforge_policy::LocalIpcEndpoint::UnixSocket(path) => {
-                        format!("unix:{}", path.as_path().display())
-                    }
-                    cageforge_policy::LocalIpcEndpoint::WindowsNamedPipe(name) => {
-                        format!("pipe:{}", name.as_str())
-                    }
-                };
-                if rule.access() == DomainAccess::Deny || network_approved(approved, &endpoint)? {
-                    narrowed = narrowed
-                        .with_local_ipc(rule.endpoint().clone(), rule.access())
-                        .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
-                }
+            narrowed
+        }
+    };
+    for rule in original.local_ipc() {
+        let endpoint = match rule.endpoint() {
+            cageforge_policy::LocalIpcEndpoint::UnixSocket(path) => {
+                format!("unix:{}", path.as_path().display())
             }
-            Ok(narrowed)
+            cageforge_policy::LocalIpcEndpoint::WindowsNamedPipe(name) => {
+                format!("pipe:{}", name.as_str())
+            }
+        };
+        if rule.access() == DomainAccess::Deny || network_approved(approved, &endpoint)? {
+            narrowed = narrowed
+                .with_local_ipc(rule.endpoint().clone(), rule.access())
+                .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
         }
     }
+    if network_approved(approved, WINDOWS_PIPE_OS_POLICY)? {
+        narrowed = narrowed
+            .with_windows_named_pipe_mode(original.windows_named_pipe_mode())
+            .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
+    }
+    Ok(narrowed)
 }
 
 fn network_approved(approved: &PermissionSet, endpoint: &str) -> Result<bool, PreflightError> {
@@ -1134,5 +1158,27 @@ mod tests {
                 .unwrap(),
             FilesystemDecision::Read
         );
+    }
+    #[test]
+    fn windows_pipe_authority_is_bound_to_the_approved_permission_set() {
+        use cageforge_policy::WindowsNamedPipeMode::{OsPolicy, Strict};
+        let context = cageforge_policy::PathResolutionContext::new();
+        let policy = SandboxPolicy::workspace()
+            .with_windows_named_pipe_mode(OsPolicy)
+            .unwrap();
+        let capabilities = permission_set(&policy, &context).unwrap();
+        assert_eq!(
+            narrow_network(&policy, &capabilities)
+                .unwrap()
+                .windows_named_pipe_mode(),
+            OsPolicy
+        );
+        assert_eq!(
+            narrow_network(&policy, &PermissionSet::new())
+                .unwrap()
+                .windows_named_pipe_mode(),
+            Strict
+        );
+        assert!(expanded_policy(&SandboxPolicy::workspace(), &context, &capabilities).is_err());
     }
 }

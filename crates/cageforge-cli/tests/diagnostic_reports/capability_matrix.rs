@@ -58,6 +58,7 @@ matrix! {
     NetworkLocalIpcRules => "Local IPC policy",
     NetworkLocalIpcDenyRules => "Local IPC policy",
     NetworkWindowsNamedPipeRules => "Local IPC policy",
+    NetworkWindowsNamedPipeOsPolicy => "Local IPC policy",
     EnvironmentAll => "Environment",
     EnvironmentCore => "Environment",
     EnvironmentNone => "Environment",

@@ -25,7 +25,7 @@ use model::DomainMatcher;
 pub use model::{
     AuthorizedSocketAddr, ConnectionAuthorization, DomainAccess, DomainMode, DomainRule,
     LocalIpcRule, LocalNetworkAccess, NetworkDecision, NetworkMode, NetworkPolicy,
-    ResolvedNetworkTarget, UnixSocketMode, UnixSocketRule,
+    ResolvedNetworkTarget, UnixSocketMode, UnixSocketRule, WindowsNamedPipeMode,
 };
 
 impl NetworkDecision {
@@ -226,6 +226,7 @@ impl NetworkPolicy {
             local_network_access: LocalNetworkAccess::Deny,
             domains: Vec::new(),
             unix_sockets: Vec::new(),
+            windows_named_pipe_mode: WindowsNamedPipeMode::Strict,
             local_ipc: Vec::new(),
         }
     }
@@ -243,6 +244,7 @@ impl NetworkPolicy {
             local_network_access: LocalNetworkAccess::Deny,
             domains: Vec::new(),
             unix_sockets: Vec::new(),
+            windows_named_pipe_mode: WindowsNamedPipeMode::Strict,
             local_ipc: Vec::new(),
         }
     }
@@ -256,6 +258,7 @@ impl NetworkPolicy {
             local_network_access: LocalNetworkAccess::Allow,
             domains: Vec::new(),
             unix_sockets: Vec::new(),
+            windows_named_pipe_mode: WindowsNamedPipeMode::Strict,
             local_ipc: Vec::new(),
         }
     }
@@ -269,6 +272,7 @@ impl NetworkPolicy {
             local_network_access: LocalNetworkAccess::Deny,
             domains: Vec::new(),
             unix_sockets: Vec::new(),
+            windows_named_pipe_mode: WindowsNamedPipeMode::Strict,
             local_ipc: Vec::new(),
         }
     }
@@ -360,6 +364,30 @@ impl NetworkPolicy {
         Ok(self)
     }
 
+    /// Returns the Windows named-pipe boundary, independently of TCP networking.
+    pub const fn windows_named_pipe_mode(&self) -> WindowsNamedPipeMode {
+        self.windows_named_pipe_mode
+    }
+
+    /// Selects the Windows boundary. OS policy cannot promise exact pipe rules.
+    pub fn with_windows_named_pipe_mode(
+        mut self,
+        mode: WindowsNamedPipeMode,
+    ) -> Result<Self, PolicyError> {
+        if mode == WindowsNamedPipeMode::OsPolicy
+            && self
+                .local_ipc
+                .iter()
+                .any(|rule| rule.endpoint().named_pipe().is_some())
+        {
+            return Err(PolicyError::InvalidRule {
+                message: "os_policy conflicts with explicit Windows named-pipe rules".into(),
+            });
+        }
+        self.windows_named_pipe_mode = mode;
+        Ok(self)
+    }
+
     /// Adds a typed local-IPC rule.
     pub fn with_local_ipc(
         mut self,
@@ -369,6 +397,13 @@ impl NetworkPolicy {
         if self.mode == NetworkMode::External {
             return Err(PolicyError::InvalidRule {
                 message: "local-IPC rules cannot be added to an external policy".to_owned(),
+            });
+        }
+        if self.windows_named_pipe_mode == WindowsNamedPipeMode::OsPolicy
+            && endpoint.named_pipe().is_some()
+        {
+            return Err(PolicyError::InvalidRule {
+                message: "os_policy conflicts with explicit Windows named-pipe rules".into(),
             });
         }
         if self
@@ -484,6 +519,7 @@ impl NetworkPolicy {
             local_network_access: self.local_network_access,
             domains,
             unix_sockets,
+            windows_named_pipe_mode: self.windows_named_pipe_mode,
             local_ipc,
         })
     }

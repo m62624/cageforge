@@ -98,6 +98,8 @@ impl BindingErrorKind {
 pub(crate) struct BindingDiagnostic {
     json: Option<String>,
     pub(crate) code: String,
+    pub(crate) category: Option<String>,
+    pub(crate) hint: Option<String>,
     pub(crate) config_path: Option<String>,
     pub(crate) profile: Option<String>,
     pub(crate) platform: Option<String>,
@@ -114,6 +116,8 @@ impl BindingDiagnostic {
         Self {
             json: error.report().to_json().ok(),
             code: diagnostic.code().to_owned(),
+            category: diagnostic.category().map(str::to_owned),
+            hint: diagnostic.hint().map(str::to_owned),
             config_path: diagnostic
                 .config_path()
                 .map(|path| path.display().to_string()),
@@ -146,6 +150,8 @@ impl BindingDiagnostic {
             Self {
                 json: report.to_json().ok(),
                 code: diagnostic.code().to_owned(),
+                category: diagnostic.category().map(str::to_owned),
+                hint: diagnostic.hint().map(str::to_owned),
                 config_path: diagnostic
                     .config_path()
                     .map(|path| path.display().to_string()),
@@ -276,6 +282,16 @@ fn throw_diagnostic_exception(
 ) -> jni::errors::Result<()> {
     let message = env.new_string(message)?;
     let code = env.new_string(&diagnostic.code)?;
+    let category = diagnostic
+        .category
+        .as_deref()
+        .map(|value| env.new_string(value))
+        .transpose()?;
+    let hint = diagnostic
+        .hint
+        .as_deref()
+        .map(|value| env.new_string(value))
+        .transpose()?;
     let config_path = diagnostic
         .config_path
         .as_deref()
@@ -319,7 +335,7 @@ fn throw_diagnostic_exception(
     };
     let object = env.new_object(
         class,
-        jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/String;)V"),
+        jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
         &[
             JValue::Object(message.as_ref()),
             JValue::Object(code.as_ref()),
@@ -330,6 +346,8 @@ fn throw_diagnostic_exception(
             JValue::Object(&line),
             JValue::Object(&column),
             JValue::Object(command.as_ref().map_or(JObject::null().as_ref(), |value| value.as_ref())),
+            JValue::Object(category.as_ref().map_or(JObject::null().as_ref(), |value| value.as_ref())),
+            JValue::Object(hint.as_ref().map_or(JObject::null().as_ref(), |value| value.as_ref())),
         ],
     )?;
     if let Some(json) = &diagnostic.json {

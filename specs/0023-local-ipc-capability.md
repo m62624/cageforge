@@ -45,8 +45,61 @@ Endpoint declarations are explicit, validated, deduplicated during profile
 merge, and immutable after native launch preparation. Unix-socket declarations
 enable the local network boundary needed by pathname socket enforcement;
 Windows named pipes remain compatible with `network = "disabled"` because they
-are enforced as kernel object capabilities, while external access remains
+use a separate local IPC policy, while external access remains
 governed by the ordinary network policy.
+
+## Windows command policy
+
+The owner selects `windows_named_pipe_mode` for a Windows native command.
+The canonical values are `strict` and `os_policy`. Omitting the setting selects
+`strict`, including for existing profiles and commands with no network rules.
+
+| Mode | Required behavior for the program and its descendants |
+| --- | --- |
+| `strict` | An empty list denies all user-created local named pipes. A nonempty list permits only the reviewed endpoints. Enforce this for read, write and duplex access from the first instruction of untrusted code. The Windows backend returns a typed unsupported error before spawn whenever it cannot enforce this contract for an arbitrary executable. |
+| `os_policy` | Windows evaluates local named-pipe access using the sandbox process token and the pipe's existing security descriptor. A program may open an unlisted local pipe when Windows permits it. Opening a particular pipe is never guaranteed. Cageforge grants no extra Windows rights and does not edit pipe ACLs for this mode. |
+
+Use the Windows platform overlay in an owner-controlled profile:
+
+```toml
+[profiles.tool.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+```
+
+Use `os_policy` only on an explicit owner request allowed by all mandatory
+ceilings. A mandatory strict boundary wins. Refuse a conflicting request
+before spawn. A guest, template or retry cannot relax a mandatory policy.
+Combining `os_policy` with an explicit pipe allowlist or deny rule is invalid:
+an exact endpoint promise cannot be represented in that mode. Reject unknown
+values. Selecting a Windows overlay leaves Unix-socket policy on other OSes
+intact. An explicitly selected Windows mode on a non-Windows native request is
+unsupported. Keep network, filesystem, process tree, approval, standard
+streams and runner authentication subject to their respective contracts.
+In particular, disabling TCP networking does not close local named pipes.
+
+Rust exposes the typed `WindowsNamedPipeMode::{Strict, OsPolicy}` on the
+Windows local-IPC policy. Its text and configuration values are identical to
+those used by the CLI, Python and Java/Kotlin. Bindings loading a profile use
+the same parser; any typed binding accessor round-trips the canonical value.
+The CLI uses its existing `run --config ... --profile ...` command. Never
+switch modes after a failed launch or silently discard an endpoint rule.
+
+Preserve the existing `UnsupportedCapability(NetworkWindowsNamedPipeRules)`
+classification and detailed code `windows_unsupported_capability`. The
+portable diagnostic category is `unsupported`. For an unenforceable strict
+policy on Windows report the following message:
+
+> Strict Windows named-pipe isolation is unavailable for this command.
+
+All adapters give the same conditional hint:
+
+> If owner policy permits, explicitly set `windows_named_pipe_mode = "os_policy"` in the owner-controlled Windows profile.
+
+The Rust error display, CLI human output and binding exceptions expose the
+message and applicable hint. Structured diagnostics, including CLI JSON, carry
+the same code, category, message and hint. Other unsupported capabilities keep
+their own diagnostics. Configuration validation and owner denial retain their
+own classifications. No confirmation dialog or diagnostic grants authority.
 
 ## Validation
 
@@ -62,33 +115,7 @@ enforcement paths. Their existing closed-by-default and exact pathname rules
 remain authoritative; the new typed model is an additional common entry point
 to those paths.
 
-Windows named-pipe enforcement combines strict host/sandbox DACLs, local-only
-pipe policy, a launch-unique capability SID, and a write-restricted token that
-does not restore broad user or Everyone access. The authenticated logon SID is
-retained where Windows session initialization requires it, including the
-session `ApiPort`; it is not an approval for any named pipe. The capability
-SID remains the narrow authorization for the explicitly approved pipe, and is
-also authorized on the private desktop and token default DACL. The DACL for an
-approved pipe additionally grants the selected dedicated runner-account SID,
-which supplies the normal-token side of Windows restricted-token access
-checking; the launch capability SID remains the second, launch-specific
-condition. This lets the child complete startup without widening pipe access.
-Neighboring unauthorized
-endpoints remain denied, descendants inherit the restriction, and cleanup is
-durable and deterministic. The original and intended DACLs are journaled
-before mutation and restored only after exact read-back; unexpected drift
-fails closed. A Windows Unix-socket endpoint is unsupported and receives the
-typed capability error before spawn. There is no unrestricted, TCP, or
-unsandboxed fallback.
-
-The Windows ACL transaction holds one host-side handle for each approved pipe
-from original-state capture through DACL activation, read-back verification,
-restoration, and final restoration verification. All security operations for
-that transaction address the retained handle; launch enforcement does not
-depend on repeatedly opening fresh named-pipe instances between transaction
-steps. The handle is released only after the journal is resolved. Recovery of
-an interrupted transaction opens and validates a replacement handle because no
-live launch transaction handle exists.
+The Windows backend must reject strict arbitrary-command launches until its native boundary enforces the complete strict contract. A trusted worker that restricts itself establishes no such guarantee for an arbitrary child. A POSIX Unix-socket endpoint on Windows remains unsupported.
 
 ## Foreign-language contract
 
@@ -104,17 +131,14 @@ generated/updated with the corresponding binding changes.
 
 ## Verification
 
-The implementation requires policy/config parsing tests, platform-overlay
-tests, Linux and macOS native allow/deny tests, Windows named-pipe allow/deny,
-descendant and ACL-recovery tests, typed unsupported Unix-socket tests, and
-binding success/error parity tests. The required native process scenario is
-host endpoint creation, an approved child connection, denial of a neighboring
-endpoint, restriction of a spawned descendant, and cleanup with no surviving
-helper or temporary enforcement state. Windows additionally verifies that an
-approved named pipe succeeds, another named pipe and loopback remain denied by
-the effective policy, and ACL drift or setup failure returns a typed error
-before spawn. Native tests run only in their matching CI environments; missing
-native prerequisites are failures, not skips.
+Verify the default, explicit strict mode, empty and exact lists, pre-spawn refusal,
+absence of retry, incompatible rules and owner-ceiling precedence. In an
+explicit OS-policy launch, compare the child and a descendant against native
+Windows access to test-owned permitted and denied pipes. Check all other
+requested restrictions independently. A future strict backend must prove
+allowed and unlisted sibling outcomes for read, write and duplex from
+arbitrary native code and its descendants. Verify diagnostic parity for Rust,
+the CLI (human and JSON), Python and Java/Kotlin. Retain Unix-socket coverage.
 
 Every checked-in TOML example is loaded through the Rust configuration API.
 The configuration crate checks parsing, and each target-specific native crate

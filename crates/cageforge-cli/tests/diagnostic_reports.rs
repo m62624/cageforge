@@ -527,6 +527,44 @@ fn windows_contracts() -> Vec<(&'static str, DiagnosticReport)> {
 }
 
 #[test]
+fn windows_named_pipe_owner_guidance_is_preserved_in_shared_report() {
+    let mut report = expected(
+        "windows",
+        Category::Unsupported,
+        "windows_unsupported_capability",
+        Stage::Prepare,
+        "Strict Windows named-pipe isolation is unavailable for this command.",
+    );
+    report.field = Some("local_ipc.windows_named_pipe_mode".to_owned());
+    report.resource = Some(DiagnosticResource {
+        kind: DiagnosticResourceKind::Capability,
+        value: Some(
+            BackendCapability::NetworkWindowsNamedPipeRules
+                .diagnostic_name()
+                .to_owned(),
+        ),
+    });
+    // Preserve the explicit owner-facing guidance from main, not an inferred
+    // suggestion based on an opaque operating-system status.
+    report.hint = Some(r#"If owner policy permits, explicitly set windows_named_pipe_mode = "os_policy" in the owner-controlled Windows profile."#.to_owned());
+    #[cfg(target_os = "windows")]
+    {
+        let error = cageforge::WindowsBackendError::UnsupportedCapability {
+            capability: BackendCapability::NetworkWindowsNamedPipeRules,
+        };
+        let metadata = error.diagnostic_metadata();
+        assert_eq!(
+            metadata.guidance(),
+            Some(("unsupported", report.hint.as_deref().unwrap()))
+        );
+        assert_eq!(error.diagnostic_report(), report);
+        assert_eq!(cageforge::native_diagnostic_report(&error), report);
+        assert_eq!(CliError::Windows(error).diagnostic_report(), report);
+    }
+    snapshot("windows_named_pipe_owner_guidance", &report);
+}
+
+#[test]
 fn macos_and_windows_report_contract_snapshots() {
     for (name, report) in macos_contracts().into_iter().chain(windows_contracts()) {
         snapshot(name, &report);

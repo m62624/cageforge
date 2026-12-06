@@ -306,3 +306,16 @@ For native behavior and host requirements, see the [Linux backend README](https:
 [Windows backend README](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/README.md),
 and [macOS backend README](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/README.md).
 The library is published as the [`cageforge` crate](https://crates.io/crates/cageforge).
+
+## Windows named pipes
+
+Native commands use strict IPC isolation by default. The Windows backend returns `windows_unsupported_capability` before starting a command when strict isolation is required. To allow a program and its descendants to use local pipes according to their sandbox token and each pipe's Windows permissions, the owner can select a dedicated profile:
+
+```toml
+[profiles.tool.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+```
+
+Select this profile only for commands permitted to contact other local applications. An exact pipe list or mandatory strict ceiling prevents this opt-in. Filesystem, network and process policies apply independently.
+
+Use `cageforge-cli --diagnostic-format json run --config sandbox.toml --profile tool -- PROGRAM` to receive structured runtime diagnostics on stderr. Human-readable diagnostics are the default.

@@ -51,6 +51,9 @@ pub struct DiagnosticReport {
     /// Origin of a confirmed decision or observed failure status.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decision_source: Option<DiagnosticDecisionSource>,
+    /// Explicit owner-facing guidance supplied by the error's domain, when available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
     /// Established creation state of the workload, not an inference from its output.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workload_state: Option<DiagnosticWorkloadState>,
@@ -325,6 +328,7 @@ impl DiagnosticReport {
             operation: None,
             resource: None,
             decision_source: None,
+            hint: None,
             workload_state: None,
             native: Vec::new(),
             causes: Vec::new(),
@@ -469,6 +473,9 @@ impl DiagnosticReport {
                 DiagnosticDecisionSource::Unknown => "unknown",
             };
             text.push_str(&format!("\n  decision source: {label}"));
+        }
+        if let Some(hint) = &self.hint {
+            text.push_str(&format!("\n  hint: {}", escape_control(hint)));
         }
         if let Some(state) = self.workload_state {
             let state = match state {

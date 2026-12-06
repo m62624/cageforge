@@ -284,3 +284,31 @@ fn runtime_roots_require_absolute_unique_safe_paths() {
         assert!(matches!(error, ConfigError::InvalidValue { .. }));
     }
 }
+
+#[test]
+fn windows_pipe_mode_is_explicit_and_scoped_to_the_target() {
+    use cageforge_policy::WindowsNamedPipeMode::{OsPolicy, Strict};
+    let source =
+        "[profiles.tool.platforms.windows.local_ipc]\nwindows_named_pipe_mode = \"os_policy\"\n";
+    let config = Config::from_toml(source).unwrap();
+    for (platform, expected) in [
+        (PlatformId::Windows, OsPolicy),
+        (PlatformId::Linux, Strict),
+        (PlatformId::Macos, Strict),
+    ] {
+        let profile = config.resolve_for_platform("tool", platform).unwrap();
+        assert_eq!(
+            profile.policy().network().windows_named_pipe_mode(),
+            expected
+        );
+    }
+    for list in ["[]", r#"['\\.\pipe\example']"#] {
+        let conflict = Config::from_toml(&format!("{source}named_pipes = {list}")).unwrap();
+        assert!(
+            conflict
+                .resolve_for_platform("tool", PlatformId::Windows)
+                .is_err()
+        );
+    }
+    assert!(Config::from_toml(&source.replace("os_policy", "automatic")).is_err());
+}

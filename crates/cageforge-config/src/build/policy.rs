@@ -328,6 +328,28 @@ fn build_network(
             })?;
     }
     if let Some(local_ipc) = local_ipc {
+        if let Some(mode) = local_ipc.windows_named_pipe_mode {
+            use crate::model::RawWindowsNamedPipeMode;
+            use cageforge_policy::WindowsNamedPipeMode;
+            let mode = match mode {
+                RawWindowsNamedPipeMode::Strict => WindowsNamedPipeMode::Strict,
+                RawWindowsNamedPipeMode::OsPolicy => WindowsNamedPipeMode::OsPolicy,
+            };
+            if mode == WindowsNamedPipeMode::OsPolicy && local_ipc.named_pipes.is_some() {
+                return Err(invalid_value(
+                    profile,
+                    "local_ipc.windows_named_pipe_mode",
+                    "os_policy conflicts with an explicit named_pipes list, including an empty list",
+                ));
+            }
+            policy = policy
+                .with_windows_named_pipe_mode(mode)
+                .map_err(|source| ConfigError::Policy {
+                    profile: profile.to_owned(),
+                    source,
+                    context: None,
+                })?;
+        }
         for path in &local_ipc.unix_sockets {
             policy = policy
                 .with_local_ipc(
@@ -346,7 +368,7 @@ fn build_network(
                     context: None,
                 })?;
         }
-        for name in &local_ipc.named_pipes {
+        for name in local_ipc.named_pipes.iter().flatten() {
             policy = policy
                 .with_local_ipc(
                     LocalIpcEndpoint::windows_named_pipe(name.clone()).map_err(|source| {

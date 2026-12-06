@@ -23,6 +23,7 @@ use crate::{
 pub struct BackendDiagnosticMetadata {
     code: &'static str,
     field: Option<&'static str>,
+    guidance: Option<(&'static str, &'static str)>,
     classification: Option<DiagnosticClassification>,
     operation: Option<&'static str>,
     capability: Option<BackendCapability>,
@@ -45,12 +46,24 @@ impl BackendDiagnosticMetadata {
         Self {
             code,
             field,
+            guidance: None,
             classification: None,
             operation: None,
             capability: None,
             decision_source: None,
             native: None,
         }
+    }
+
+    /// Includes a portable failure category and an actionable owner-facing hint.
+    pub const fn with_guidance(mut self, category: &'static str, hint: &'static str) -> Self {
+        self.guidance = Some((category, hint));
+        self
+    }
+
+    /// Returns the portable category and its owner guidance when available.
+    pub const fn guidance(self) -> Option<(&'static str, &'static str)> {
+        self.guidance
     }
 
     /// Adds a domain-owned classification without changing the legacy code
@@ -126,6 +139,7 @@ impl BackendDiagnosticMetadata {
             value: Some(capability.diagnostic_name().to_owned()),
         });
         report.decision_source = self.decision_source;
+        report.hint = self.guidance.map(|(_, hint)| hint.to_owned());
         report.native = self.native.into_iter().collect();
         report
     }

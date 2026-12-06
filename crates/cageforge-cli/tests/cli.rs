@@ -218,6 +218,15 @@ fn configuration_error_is_rendered_with_source_context() {
     let stderr = String::from_utf8_lossy(&output.stderr)
         .replace(&config.display().to_string(), "<config.toml>");
     insta::assert_snapshot!(stderr);
+    let json = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .args(["--diagnostic-format", "json", "run", "--config"])
+        .arg(&config)
+        .args(["--", "/bin/true"])
+        .output()
+        .unwrap();
+    assert_eq!(json.status.code(), Some(2));
+    let diagnostic: serde_json::Value = serde_json::from_slice(&json.stderr).unwrap();
+    assert!(stderr.contains(diagnostic["code"].as_str().unwrap()));
 }
 
 #[cfg(feature = "config")]

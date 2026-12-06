@@ -226,6 +226,18 @@ impl EffectiveSandbox {
 }
 
 impl EffectiveNetworkPolicy {
+    /// OS-managed Windows pipes require consent in the request and its ceiling.
+    pub fn windows_named_pipe_mode(&self) -> cageforge_policy::WindowsNamedPipeMode {
+        use cageforge_policy::WindowsNamedPipeMode;
+        if self.requested.windows_named_pipe_mode() == WindowsNamedPipeMode::OsPolicy
+            && self.ceiling.windows_named_pipe_mode() == WindowsNamedPipeMode::OsPolicy
+        {
+            WindowsNamedPipeMode::OsPolicy
+        } else {
+            WindowsNamedPipeMode::Strict
+        }
+    }
+
     pub(crate) fn new(requested: NetworkPolicy, ceiling: NetworkPolicy) -> Self {
         Self { requested, ceiling }
     }

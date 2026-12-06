@@ -445,6 +445,7 @@ pub fn config_diagnostic_for_runtime_failure(
         error.to_string(),
         report.field.as_deref().or(metadata.field()),
     )
+    .with_guidance(metadata.guidance())
 }
 
 fn find_error_source<'a, T: Error + 'static>(error: &'a (dyn Error + 'static)) -> Option<&'a T> {
