@@ -3,6 +3,9 @@
 //! Bounded application-level observations from the existing public execution
 //! lifecycle. No native audit policy, sandbox setting or collector is modified.
 
+#[cfg(target_os = "windows")]
+mod windows_audit;
+
 use std::io::{self, Write};
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -48,6 +51,10 @@ pub struct DiagnosticTrace {
     /// the active adapter, independent of host-wide auditing configuration.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_open_limitation: Option<&'static str>,
+    /// System File System audit policy read on Windows. Per-user policy and
+    /// object audit entries also affect which accesses Windows records.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub windows_file_audit_policy: Option<WindowsFileAuditPolicy>,
     /// Recorded public operation events, in observation order.
     pub events: Vec<DiagnosticTraceEvent>,
     /// Number of observations not retained because of the configured budget.
@@ -67,6 +74,29 @@ pub struct DiagnosticTraceSupport {
     /// Reason that per-process file-open events are unavailable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_open_limitation: Option<&'static str>,
+    /// System File System audit policy read on Windows. Per-user policy and
+    /// object audit entries also affect which accesses Windows records.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub windows_file_audit_policy: Option<WindowsFileAuditPolicy>,
+}
+
+/// Result of reading the system-wide Windows File System audit subcategory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum WindowsFileAuditPolicy {
+    /// The system policy returned its success and failure flags.
+    Known {
+        /// The system policy requests success auditing.
+        success: bool,
+        /// The system policy requests failure auditing.
+        failure: bool,
+    },
+    /// The policy query failed with a Win32 error.
+    Unavailable {
+        /// Error from the read-only policy query.
+        win32_code: u32,
+    },
 }
 
 /// Limits for a trace. Event JSON bytes and count are bounded separately
@@ -241,6 +271,12 @@ impl DiagnosticTraceSupport {
                 native_operations: TraceCollectorAvailability::Unavailable,
             },
             file_open_limitation,
+            #[cfg(target_os = "windows")]
+            windows_file_audit_policy: backend
+                .filter(|b| *b == TraceBackend::Windows)
+                .map(|_| windows_audit::file_system_policy()),
+            #[cfg(not(target_os = "windows"))]
+            windows_file_audit_policy: None,
         }
     }
 
@@ -263,6 +299,7 @@ impl DiagnosticTraceRecorder {
                 workload_output: None,
                 exit_status_source: None,
                 file_open_limitation: None,
+                windows_file_audit_policy: None,
                 events: Vec::new(),
                 dropped_events: 0,
                 truncated: false,
@@ -279,6 +316,7 @@ impl DiagnosticTraceRecorder {
         let support = DiagnosticTraceSupport::for_backend(Some(backend));
         self.trace.collectors = support.collectors;
         self.trace.file_open_limitation = support.file_open_limitation;
+        self.trace.windows_file_audit_policy = support.windows_file_audit_policy;
     }
 
     /// Marks a successfully launched workload whose output goes directly to
@@ -468,6 +506,24 @@ impl DiagnosticTrace {
         }
         if let Some(scope) = self.file_open_limitation {
             output.push_str(&format!("\n  file-open evidence: {scope}"));
+        }
+        if let Some(policy) = self.windows_file_audit_policy {
+            use std::fmt::Write as _;
+            output.push_str("\n  Windows system file audit policy: ");
+            match policy {
+                WindowsFileAuditPolicy::Known { success, failure } => {
+                    let state = |enabled| if enabled { "enabled" } else { "disabled" };
+                    let _ = write!(
+                        output,
+                        "success {}, failure {}",
+                        state(success),
+                        state(failure)
+                    );
+                }
+                WindowsFileAuditPolicy::Unavailable { win32_code } => {
+                    let _ = write!(output, "unavailable (Win32 error {win32_code})");
+                }
+            }
         }
         for event in &self.events {
             output.push_str(&format!(

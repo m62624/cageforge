@@ -255,4 +255,6 @@ windows_named_pipe_mode = "os_policy"
 Select this profile only for commands permitted to contact other local applications. An exact pipe list or mandatory strict ceiling prevents this opt-in. Filesystem, network and process policies apply independently.
 
 Call `Cageforge.trace_support_json()` before launch to read the native target, collector availability
-and the explanation of file-open coverage as JSON.
+and the explanation of file-open coverage as JSON. On Windows,
+`windows_file_audit_policy` gives the system File System audit flags or the
+Win32 error returned when querying them.

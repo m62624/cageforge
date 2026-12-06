@@ -224,3 +224,48 @@ fn target_coverage_matches_the_trace_report() {
         assert_eq!(support[field], trace[field]);
     }
 }
+
+#[test]
+fn windows_system_audit_policy_preserves_flags_and_query_errors() {
+    use cageforge_backend_api::WindowsFileAuditPolicy;
+    let mut trace = DiagnosticTraceRecorder::new(Default::default()).finish();
+    for (policy, fields, text) in [
+        (
+            WindowsFileAuditPolicy::Known {
+                success: true,
+                failure: false,
+            },
+            serde_json::json!({"status":"known","success":true,"failure":false}),
+            "success enabled, failure disabled",
+        ),
+        (
+            WindowsFileAuditPolicy::Unavailable { win32_code: 5 },
+            serde_json::json!({"status":"unavailable","win32_code":5}),
+            "unavailable (Win32 error 5)",
+        ),
+    ] {
+        trace.windows_file_audit_policy = Some(policy);
+        assert_eq!(
+            serde_json::to_value(&trace).unwrap()["windows_file_audit_policy"],
+            fields
+        );
+        assert!(trace.render_human().contains(text));
+        assert!(trace.events.is_empty());
+    }
+}
+
+#[test]
+fn system_audit_query_is_scoped_to_the_windows_target() {
+    let target = cageforge_backend_api::DiagnosticTraceSupport::current();
+    assert_eq!(
+        target.windows_file_audit_policy.is_some(),
+        cfg!(target_os = "windows")
+    );
+    let trace = DiagnosticTraceRecorder::new(Default::default()).finish();
+    assert!(
+        !trace
+            .to_json()
+            .unwrap()
+            .contains("windows_file_audit_policy")
+    );
+}

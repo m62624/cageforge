@@ -185,8 +185,9 @@ standard output and the original exit status, including the full 32-bit
 Windows status. Native operation collection is
 unavailable in the current implementation on Linux, macOS and Windows; the
 trace describes the selected backend's file-open visibility under
-`file_open_limitation`. This describes the adapter's coverage. It does not
-probe the host's audit settings. After spawn, `workload_output` identifies
+`file_open_limitation`. On Windows, `windows_file_audit_policy` also shows the system File System
+subcategory's success and failure flags or the Win32 error from reading them.
+Per-user policy and the object's audit entries can affect individual records. After spawn, `workload_output` identifies
 the child's inherited standard streams. The child's own explanation stays
 in its original language on those streams. When a backend returns an exit
 status, `exit_status_source` identifies the reporting helper, Seatbelt process
