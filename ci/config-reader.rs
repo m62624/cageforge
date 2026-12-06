@@ -21,8 +21,8 @@ fn main() -> ExitCode {
         return if recover { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
     let recover = args.next().as_deref() == Some("optional");
-    if let Some(identity_file) = args.next() {
-        std::fs::write(identity_file, std::process::id().to_string()).expect("fixture PID");
+    if args.next().as_deref() == Some("--report-pid") {
+        println!("fixture-pid={}", std::process::id());
     }
     match File::open(config).and_then(|mut file| file.read_exact(&mut [0])) {
         Ok(()) => {

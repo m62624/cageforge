@@ -21,8 +21,7 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
     name = "blocked.ini" if denied else "settings.ini" if mode == "success" else "missing.ini"
     path = workspace / name
     options = ["--diagnostic-trace", "--diagnostic-format", output_format] if output_format else []
-    identity = workspace / ("fixture-" + mode + ".pid")
-    extra = [identity] if audited_file else []
+    extra = ["--report-pid"] if audited_file else []
     result = subprocess.run(
         [CLI, *options, "run", "--config", profile, "--permission-store",
          workspace / ("store-" + mode + ".json"), "--approve", "--",
@@ -31,7 +30,16 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
     )
     status = int(mode != "success" and not recover)
     assert result.returncode == status, (mode, result.returncode, result.stderr)
-    assert result.stdout == (b"ready\n" if status == 0 else b""), result.stdout
+    stdout = result.stdout
+    if audited_file:
+        # Each parallel run has its own stdout pipe. Reporting identity here
+        # leaves the shared directory unchanged during the other ACL scans.
+        header, newline, stdout = stdout.partition(b"\n")
+        kind, separator, pid = header.partition(b"=")
+        assert newline and kind == b"fixture-pid" and separator and pid.isdigit(), header
+        fixture_pid = int(pid)
+        assert 0 < fixture_pid <= 0xffffffff, header
+    assert stdout == (b"ready\n" if status == 0 else b""), stdout
     authored = b""
     if mode != "success":
         message = "доступ к конфигурации запрещён" if denied else "конфигурация отсутствует"
@@ -70,7 +78,7 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
                     subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File",
                                     ROOT / "ci/windows-file-audit-fixture.ps1",
                                     "-Action", "Inspect", "-FixturePath", path,
-                                    "-FixturePid", str(int(identity.read_text()))],
+                                    "-FixturePid", str(fixture_pid)],
                                    check=True, timeout=20)
                     raise AssertionError((mode, audit))
                 assert "hint" not in record
