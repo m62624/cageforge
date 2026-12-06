@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_process_start] The macOS execution process could not be started. The requested object and exact authorization cause are not established.
+  stage: create process
+  platform: macos
+  operation: create_process
+  decision source: operating system
+  native: errno 2
+
+JSON:
+{
+  "category": "launch",
+  "code": "macos_process_start",
+  "decision_source": "os",
+  "message": "The macOS execution process could not be started. The requested object and exact authorization cause are not established.",
+  "native": [
+    {
+      "code": 2,
+      "domain": "errno"
+    }
+  ],
+  "operation": "create_process",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "spawn"
+}

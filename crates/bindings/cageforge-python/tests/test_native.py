@@ -181,13 +181,19 @@ def test_persistent_grant_store_uses_the_explicit_path(tmp_path: Path) -> None:
 
 
 def test_permission_request_exposes_typed_local_ipc_endpoints(tmp_path: Path) -> None:
+    if sys.platform == "win32":
+        with pytest.raises(CageforgeConfigurationError) as caught:
+            Cageforge.permission_request(local_ipc_toml(), context=runtime_context(tmp_path))
+        assert caught.value.field == "local_ipc.named_pipes"
+        assert "os_policy" in str(caught.value)
+        return
     request = Cageforge.permission_request(
         local_ipc_toml(), context=runtime_context(tmp_path)
     )
     try:
         endpoints = request.local_ipc()
         assert len(endpoints) == 1
-        assert endpoints[0].kind in {"unix_socket", "windows_named_pipe"}
+        assert endpoints[0].kind == "unix_socket"
         assert endpoints[0].value
     finally:
         request.close()
@@ -211,8 +217,16 @@ def test_persistent_store_handles_concurrent_binding_calls(tmp_path: Path) -> No
 
 
 def test_persistent_grant_store_rejects_relative_paths() -> None:
-    with pytest.raises(CageforgeStorePathError):
-        PermissionStore.open(Path("permissions.json"))
+    with pytest.raises(CageforgeStorePathError) as caught:
+        PermissionStore.open(Path("private-fixture-value.json"))
+    diagnostic = caught.value.diagnostic_json
+    assert diagnostic is not None
+    report = json.loads(diagnostic)
+    assert report["code"] == "permission_store_path_not_absolute"
+    assert report["category"] == "permission"
+    assert report["stage"] == "authorize"
+    assert "private-fixture-value" not in str(caught.value)
+    assert "private-fixture-value" not in diagnostic
 
 
 def test_permission_store_pages_and_revokes_by_stable_id(tmp_path: Path) -> None:
@@ -302,12 +316,23 @@ def test_on_demand_escalation_rejects_unsupported_capability(tmp_path: Path) -> 
     toml = smoke_toml().replace('mode = "preflight"', 'mode = "on-demand"')
     runtime = Cageforge.from_toml(toml, context=context)
     try:
-        with pytest.raises(CageforgeEscalationError):
+        with pytest.raises(CageforgeEscalationError) as caught:
             runtime.request_escalation(
                 filesystem=[("deny", str(tmp_path))],
                 network=[],
                 reason="invalid deny-only request",
             )
+        diagnostic = caught.value.diagnostic_json
+        assert diagnostic is not None
+        assert json.loads(diagnostic) == {
+            "schema_version": 1,
+            "category": "permission",
+            "code": "permission_invalid_capability",
+            "severity": "error",
+            "message": "The requested capability contains an invalid value.",
+            "stage": "authorize",
+            "operation": "validate_permission_request",
+        }
     finally:
         runtime.close()
 
@@ -350,8 +375,41 @@ def test_native_profile_launch_and_streams(tmp_path: Path) -> None:
         finally:
             process.close()
             process.close()
-        with pytest.raises(CageforgeProcessError):
+        with pytest.raises(CageforgeProcessError) as caught:
             process.id()
+        diagnostic_json = caught.value.diagnostic_json
+        assert diagnostic_json is not None
+        assert json.loads(diagnostic_json) == {
+            "schema_version": 1,
+            "category": "runtime",
+            "code": "process_handle_closed",
+            "severity": "error",
+            "message": "The sandbox process handle is closed.",
+            "stage": "unknown",
+            "operation": "access_process",
+        }
+    finally:
+        runtime.close()
+
+
+def test_native_nonzero_exit_is_an_ordinary_process_result(tmp_path: Path) -> None:
+    require_linux_guest()
+    ensure_windows_setup()
+    context = runtime_context(tmp_path)
+    expected_status = 513 if sys.platform == "win32" else 7
+    argv = (
+        [r"C:\Windows\System32\cmd.exe", "/d", "/c", "exit", str(expected_status)]
+        if sys.platform == "win32"
+        else ["/bin/sh", "-c", "exit 7"]
+    )
+    toml = toml_for_argv(argv)
+    runtime = Cageforge.from_toml(toml, context=context, grant=smoke_grant(toml, context))
+    try:
+        process = runtime.launch(argv)
+        try:
+            assert process.wait().exit_code == expected_status
+        finally:
+            process.close()
     finally:
         runtime.close()
 
@@ -484,3 +542,38 @@ def test_async_wait_cancellation_terminates_the_process(tmp_path: Path) -> None:
     finally:
         process.close()
         runtime.close()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS executable-root validation")
+def test_macos_missing_executable_root_has_typed_report(tmp_path: Path) -> None:
+    context = runtime_context(tmp_path)
+    missing = tmp_path / "missing-runtime"
+    assert not missing.exists()
+    toml = (
+        smoke_toml()
+        + "\n[profiles.smoke.platforms.macos.runtime]\nexecutable_roots = ["
+        + json.dumps(str(missing))
+        + "]\n"
+    )
+    grant = smoke_grant(toml, context)
+    try:
+        runtime = Cageforge.from_toml(toml, context=context, grant=grant)
+        try:
+            with pytest.raises(CageforgeLaunchError) as caught:
+                runtime.launch(["/bin/echo"])
+            diagnostic_json = caught.value.diagnostic_json
+            assert diagnostic_json is not None
+            report = json.loads(diagnostic_json)
+            assert report["schema_version"] == 1
+            assert report["code"] == "macos_executable_root_missing"
+            assert report["category"] == "configuration"
+            assert report["stage"] == "prepare" and report["platform"] == "macos"
+            assert report["field"] == "runtime.executable_roots"
+            assert report["operation"] == "validate_executable_root"
+            assert report["profile"] == "smoke"
+            assert "native" not in report and "causes" not in report
+            assert caught.value.code == "macos_invalid_executable_root"
+        finally:
+            runtime.close()
+    finally:
+        grant.close()

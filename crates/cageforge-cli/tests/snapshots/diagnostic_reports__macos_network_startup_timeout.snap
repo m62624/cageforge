@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_network_startup_timeout] The network gateway startup exceeded its deadline.
+  stage: prepare backend
+  platform: macos
+  operation: initialize_gateway
+  decision source: unknown
+
+JSON:
+{
+  "category": "timeout",
+  "code": "macos_network_startup_timeout",
+  "decision_source": "unknown",
+  "message": "The network gateway startup exceeded its deadline.",
+  "operation": "initialize_gateway",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

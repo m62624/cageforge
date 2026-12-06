@@ -10,6 +10,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.Properties
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.atomic.AtomicReference
@@ -123,6 +124,21 @@ internal object NativeLoader {
         return base.resolve(version).resolve("${target.os}-${target.arch}").toAbsolutePath().normalize()
     }
 
+    private fun unavailableResource(name: String): CageforgeException {
+        // JNI cannot be used to render an error before its library exists.
+        // Read the packaged Rust report contract, checked by the Rust suite.
+        val report =
+            runCatching {
+                val properties = Properties()
+                NativeLoader::class.java.classLoader
+                    .getResourceAsStream("META-INF/cageforge/native-resource-reports.properties")
+                    ?.use { properties.load(it) }
+                properties.getProperty(name)
+            }.getOrNull()
+        return CageforgeException("A required packaged native resource is unavailable: $name")
+            .attachDiagnosticJson(report)
+    }
+
     private fun extract(
         directory: Path,
         resource: String,
@@ -131,7 +147,7 @@ internal object NativeLoader {
         val destination = directory.resolve(name)
         val stream =
             NativeLoader::class.java.classLoader.getResourceAsStream(resource)
-                ?: throw CageforgeException("Missing Cageforge native resource: $resource")
+                ?: throw unavailableResource(name)
         stream.use { input ->
             val bytes = input.readBytes()
             if (Files.exists(destination)) {

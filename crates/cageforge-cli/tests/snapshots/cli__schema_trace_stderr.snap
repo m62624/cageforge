@@ -1,0 +1,41 @@
+---
+source: crates/cageforge-cli/tests/cli.rs
+expression: "serde_json::to_string_pretty(&trace).unwrap()"
+---
+{
+  "collectors": {
+    "lifecycle": "available",
+    "native_operations": "unavailable"
+  },
+  "dropped_events": 0,
+  "events": [
+    {
+      "attribution": "observation",
+      "operation": "parse_arguments",
+      "outcome": "started",
+      "sequence": 1
+    },
+    {
+      "attribution": "observation",
+      "operation": "parse_arguments",
+      "outcome": "completed",
+      "sequence": 2
+    },
+    {
+      "attribution": "observation",
+      "operation": "schema",
+      "outcome": "started",
+      "sequence": 3
+    },
+    {
+      "attribution": "observation",
+      "operation": "schema",
+      "outcome": "completed",
+      "sequence": 4
+    }
+  ],
+  "execution_id": 1,
+  "kind": "diagnostic_trace",
+  "schema_version": 1,
+  "truncated": false
+}

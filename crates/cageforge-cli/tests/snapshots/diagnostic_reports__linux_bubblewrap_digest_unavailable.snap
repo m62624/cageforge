@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_bubblewrap_digest_unavailable] The required launcher integrity metadata is unavailable.
+  stage: prepare backend
+  platform: linux
+  operation: verify_launcher
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_bubblewrap_digest_unavailable",
+  "decision_source": "unknown",
+  "message": "The required launcher integrity metadata is unavailable.",
+  "operation": "verify_launcher",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

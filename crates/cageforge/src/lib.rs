@@ -18,16 +18,23 @@
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
+mod diagnostic;
 mod native;
 mod preflight;
 
-#[cfg(feature = "config")]
-pub use native::config_diagnostic_for_runtime_failure;
+pub use diagnostic::{
+    RuntimeInputError, gateway_config_diagnostic_report, owner_directory_diagnostic_report,
+    permission_diagnostic_report, store_diagnostic_report,
+};
+
 pub use native::{
-    NativeDiagnosticMetadata, NativeSandboxError, native_diagnostic_metadata, native_sandbox,
+    NativeDiagnosticMetadata, NativeResourceError, NativeSandboxError, PackagedNativeResource,
+    native_diagnostic_metadata, native_diagnostic_report, native_sandbox,
 };
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub use native::{NativeSandboxConfig, native_sandbox_with};
+#[cfg(feature = "config")]
+pub use native::{config_diagnostic_for_runtime_failure, native_diagnostic_report_with_source};
 
 pub use cageforge_backend_api::*;
 pub use cageforge_command::*;
@@ -42,8 +49,8 @@ pub use cageforge_permissions::*;
 pub use cageforge_policy::*;
 pub use cageforge_policy_compose::*;
 pub use preflight::{
-    AuthorizedPlan, PermissionEscalationPlan, PreflightError, PreflightIdentity, PreflightPlan,
-    sha256_digest,
+    AuthorizedPlan, PermissionEscalationPlan, PreflightAccessError, PreflightError,
+    PreflightIdentity, PreflightPlan, sha256_digest,
 };
 
 #[cfg(feature = "config")]

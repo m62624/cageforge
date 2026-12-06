@@ -4,7 +4,7 @@
 
 use std::fs::File;
 use std::io::{self, Read};
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, OwnedHandle};
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -33,6 +33,7 @@ const WATCHDOG_THREAD_NAME: &str = "cageforge-windows-timeout";
 
 pub(crate) struct RunnerSession {
     launch: RunnerLaunch,
+    process: OwnedHandle,
     process_id: u32,
     stdin: Option<File>,
     stdout: Option<File>,
@@ -234,10 +235,13 @@ impl RunnerSession {
                 return Err(RunnerSessionError::UnexpectedHandshakeMessage { actual });
             }
         };
-        if let Err(error) = boundary.verify_child_job_membership(process_id) {
-            let _ = boundary.terminate(125);
-            return Err(error.into());
-        }
+        let process = match boundary.verified_child_process(process_id) {
+            Ok(process) => process,
+            Err(error) => {
+                let _ = boundary.terminate(125);
+                return Err(error.into());
+            }
+        };
         let (terminal_sender, terminal) = mpsc::channel();
         let timed_out = Arc::new(AtomicBool::new(false));
         let watchdog = timeout
@@ -266,6 +270,7 @@ impl RunnerSession {
             .map_err(|source| RunnerSessionError::DispatcherStart { source })?;
         Ok(Self {
             launch,
+            process,
             process_id,
             stdin,
             stdout,
@@ -277,6 +282,10 @@ impl RunnerSession {
             explicit_exit_code: None,
             finished: false,
         })
+    }
+
+    pub(crate) fn verified_process(&self) -> BorrowedHandle<'_> {
+        self.process.as_handle()
     }
 
     pub(crate) const fn id(&self) -> u32 {

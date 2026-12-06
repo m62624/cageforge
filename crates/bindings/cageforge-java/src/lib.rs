@@ -16,6 +16,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
+use cageforge::{BackendDiagnostic, ProcessAccessError};
 use jni::objects::{JByteArray, JClass, JObjectArray, JString};
 use jni::sys::{jbyteArray, jint, jlong, jobjectArray, jstring};
 use jni::{Env, EnvUnowned};
@@ -76,13 +77,10 @@ fn path(value: String, name: &str) -> Result<PathBuf, BindingError> {
 fn resolve_workspace_roots(
     current_directory: &Path,
     declarations: &[PathBuf],
-) -> Result<Vec<PathBuf>, BindingError> {
+) -> Result<Vec<PathBuf>, cageforge::PathResolutionError> {
     declarations
         .iter()
-        .map(|declaration| {
-            cageforge::resolve_lexical_path(current_directory, declaration)
-                .map_err(|error| format!("invalid workspace root {declaration:?}: {error}").into())
-        })
+        .map(|declaration| cageforge::resolve_lexical_path(current_directory, declaration))
         .collect()
 }
 
@@ -128,50 +126,37 @@ fn runtime_context(
     workspace_roots: &[PathBuf],
     minimal_path: Option<&Path>,
     executable_roots: &[PathBuf],
-) -> Result<cageforge::PathResolutionContext, String> {
+) -> Result<cageforge::PathResolutionContext, cageforge::PolicyError> {
     let mut context = cageforge::PathResolutionContext::new()
-        .with_root(platform_root(current_directory))
-        .map_err(|error| error.to_string())?
+        .with_root(platform_root(current_directory))?
         .with_minimal_path(
             minimal_path
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| platform_minimal_root(current_directory)),
-        )
-        .map_err(|error| error.to_string())?
-        .with_current_directory(current_directory.to_path_buf())
-        .map_err(|error| error.to_string())?;
+        )?
+        .with_current_directory(current_directory.to_path_buf())?;
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         context = context
-            .with_tmpdir(std::env::temp_dir())
-            .map_err(|error| error.to_string())?
-            .with_slash_tmp(PathBuf::from("/tmp"))
-            .map_err(|error| error.to_string())?;
+            .with_tmpdir(std::env::temp_dir())?
+            .with_slash_tmp(PathBuf::from("/tmp"))?;
     }
     #[cfg(target_os = "linux")]
     {
         for path in ["/bin", "/lib", "/lib64"] {
-            context = context
-                .with_minimal_path(PathBuf::from(path))
-                .map_err(|error| error.to_string())?;
+            context = context.with_minimal_path(PathBuf::from(path))?;
         }
     }
     #[cfg(target_os = "windows")]
     {
-        context = context
-            .with_tmpdir(std::env::temp_dir())
-            .map_err(|error| error.to_string())?;
+        context = context.with_tmpdir(std::env::temp_dir())?;
     }
     for root in workspace_roots {
-        context = context
-            .with_workspace_root(root.clone())
-            .map_err(|error| error.to_string())?;
+        context = context.with_workspace_root(root.clone())?;
     }
     for root in executable_roots {
-        context = context
-            .with_executable_root(root.clone())
-            .map_err(|error| error.to_string())?;
+        context = context.with_executable_root(root.clone())?;
     }
     Ok(context)
 }
@@ -179,7 +164,7 @@ fn runtime_context(
 fn native_backend(
     native_directory: &Path,
     _network_gateway: cageforge::GatewayConfig,
-) -> Result<Box<dyn cageforge::DynSandbox>, String> {
+) -> Result<Box<dyn cageforge::DynSandbox>, cageforge::NativeSandboxError> {
     #[cfg(target_os = "linux")]
     {
         let config = cageforge::NativeSandboxConfig::new()
@@ -188,38 +173,44 @@ fn native_backend(
             .with_hardening_helper_path(native_directory.join("cageforge-linux-helper"))
             .with_network_gateway(_network_gateway)
             .with_default_timeout(Duration::from_secs(300))
-            .map_err(|error| error.to_string())?;
-        return cageforge::native_sandbox_with(config).map_err(|error| error.to_string());
+            .map_err(|source| cageforge::NativeSandboxError::Initialization {
+                source: Box::new(source),
+            })?;
+        return cageforge::native_sandbox_with(config);
     }
     #[cfg(target_os = "macos")]
     {
         let config = cageforge::NativeSandboxConfig::new()
             .with_helper_executable(native_directory.join("cageforge-macos-helper"))
-            .map_err(|error| error.to_string())?
+            .map_err(|source| cageforge::NativeSandboxError::Initialization {
+                source: Box::new(source),
+            })?
             .with_network_gateway(_network_gateway);
-        return cageforge::native_sandbox_with(config).map_err(|error| error.to_string());
+        return cageforge::native_sandbox_with(config);
     }
     #[cfg(target_os = "windows")]
     {
         let setup = cageforge::WindowsSetupConfig::new()
             .with_setup_helper_path(native_directory.join("cageforge-windows-setup.exe"))
-            .map_err(|error| error.to_string())?
+            .map_err(|source| cageforge::NativeSandboxError::Initialization {
+                source: Box::new(source),
+            })?
             .with_command_runner_path(native_directory.join("cageforge-windows-command-runner.exe"))
-            .map_err(|error| error.to_string())?;
+            .map_err(|source| cageforge::NativeSandboxError::Initialization {
+                source: Box::new(source),
+            })?;
         return cageforge::native_sandbox_with(
             cageforge::NativeSandboxConfig::new()
                 .with_setup(setup)
                 .with_network_gateway(_network_gateway),
-        )
-        .map_err(|error| error.to_string());
+        );
     }
     #[allow(unreachable_code)]
     {
         let _ = native_directory;
-        Err(format!(
-            "no Cageforge native backend is available for {}",
-            std::env::consts::OS
-        ))
+        Err(cageforge::NativeSandboxError::UnsupportedPlatform {
+            target_os: std::env::consts::OS,
+        })
     }
 }
 
@@ -241,10 +232,15 @@ fn runtime_from_toml(
     let profile = resolve_profile(&config, profile_name.as_deref())?;
     let (context, effective, environment, ceiling) =
         runtime_inputs_with_ceiling(&profile, &current_directory, minimal_directory.as_deref())
-            .map_err(|error| BindingError::new(BindingErrorKind::Configuration, error))?;
+            .map_err(runtime_input_binding_error)?;
     if profile.approval().mode() == cageforge::PermissionMode::Disabled {
         let backend = native_backend(&native_directory, profile.network_gateway().clone())
-            .map_err(|error| BindingError::new(BindingErrorKind::Initialization, error))?;
+            .map_err(|error| {
+                BindingError::with_report(
+                    BindingErrorKind::Initialization,
+                    cageforge::native_diagnostic_report(&error),
+                )
+            })?;
         let state = RuntimeState {
             backend,
             context,
@@ -266,10 +262,14 @@ fn runtime_from_toml(
         &ceiling,
         identity,
     )
-    .map_err(|error| BindingError::new(BindingErrorKind::Permission, error.to_string()))?;
+    .map_err(|error| {
+        BindingError::with_report(BindingErrorKind::Permission, error.diagnostic_report())
+    })?;
     let plan = if let Some(command) = profile.command() {
         plan.with_process_program(command.command().program().to_string_lossy().into_owned())
-            .map_err(|error| BindingError::new(BindingErrorKind::Permission, error.to_string()))?
+            .map_err(|error| {
+                BindingError::with_report(BindingErrorKind::Permission, error.diagnostic_report())
+            })?
     } else {
         plan
     };
@@ -280,13 +280,15 @@ fn runtime_from_toml(
     );
     let effective = if grant_handle != 0 {
         plan.authorize(grant_ref(grant_handle)?.clone())
-            .map_err(|error| BindingError::new(BindingErrorKind::Permission, error.to_string()))?
+            .map_err(|error| {
+                BindingError::with_report(BindingErrorKind::Permission, error.diagnostic_report())
+            })?
             .effective()
             .clone()
     } else if requires_grant {
-        return Err(BindingError::new(
+        return Err(BindingError::with_report(
             BindingErrorKind::Permission,
-            "preflight approval is required; pass a trusted grant",
+            cageforge::PreflightAccessError::GrantRequired.diagnostic_report(),
         ));
     } else {
         effective
@@ -294,8 +296,13 @@ fn runtime_from_toml(
     let approved_program = profile
         .command()
         .map(|command| command.command().program().to_string_lossy().into_owned());
-    let backend = native_backend(&native_directory, profile.network_gateway().clone())
-        .map_err(|error| BindingError::new(BindingErrorKind::Initialization, error))?;
+    let backend =
+        native_backend(&native_directory, profile.network_gateway().clone()).map_err(|error| {
+            BindingError::with_report(
+                BindingErrorKind::Initialization,
+                cageforge::native_diagnostic_report(&error),
+            )
+        })?;
     let state = RuntimeState {
         backend,
         context,
@@ -337,7 +344,7 @@ fn preflight_identity(
 }
 
 fn config_from_toml(toml: &str) -> Result<cageforge::Config, BindingError> {
-    cageforge::Config::from_toml(toml).map_err(BindingError::configuration)
+    cageforge::Config::from_toml_reported(toml).map_err(BindingError::configuration)
 }
 
 fn permission_request_from_toml(
@@ -351,7 +358,7 @@ fn permission_request_from_toml(
     let profile = resolve_profile(&config, profile_name)?;
     let (context, effective, environment, ceiling) =
         runtime_inputs_with_ceiling(&profile, current_directory, minimal_directory)
-            .map_err(|error| BindingError::new(BindingErrorKind::Configuration, error))?;
+            .map_err(runtime_input_binding_error)?;
     let plan = cageforge::PreflightPlan::from_policy_with_ceiling(
         profile.policy(),
         &context,
@@ -360,11 +367,16 @@ fn permission_request_from_toml(
         &ceiling,
         identity,
     )
-    .map_err(|error| BindingError::new(BindingErrorKind::Configuration, error.to_string()))?;
+    .map_err(|error| {
+        BindingError::with_report(BindingErrorKind::Configuration, error.diagnostic_report())
+    })?;
     let plan = if let Some(command) = profile.command() {
         plan.with_process_program(command.command().program().to_string_lossy().into_owned())
             .map_err(|error| {
-                BindingError::new(BindingErrorKind::Configuration, error.to_string())
+                BindingError::with_report(
+                    BindingErrorKind::Configuration,
+                    error.diagnostic_report(),
+                )
             })?
     } else {
         plan
@@ -382,7 +394,11 @@ fn resolve_profile(
         Some(name) if !name.is_empty() => config.resolve_for_platform(name, platform),
         _ => config.resolve_default_for_platform(platform),
     }
-    .map_err(BindingError::configuration)
+    .map_err(|error| BindingError::configuration(config.report_error(error)))
+}
+
+fn runtime_input_binding_error(error: cageforge::RuntimeInputError) -> BindingError {
+    BindingError::with_report(BindingErrorKind::Configuration, error.diagnostic_report())
 }
 
 fn runtime_inputs(
@@ -394,7 +410,7 @@ fn runtime_inputs(
         cageforge::PathResolutionContext,
         cageforge::EffectiveSandbox,
     ),
-    String,
+    cageforge::RuntimeInputError,
 > {
     let (context, effective, _, _) =
         runtime_inputs_with_ceiling(profile, current_directory, minimal_path)?;
@@ -412,7 +428,7 @@ fn runtime_inputs_with_ceiling(
         cageforge::EnvironmentSpec,
         cageforge::PolicyCeiling,
     ),
-    String,
+    cageforge::RuntimeInputError,
 > {
     let workspace_roots = resolve_workspace_roots(current_directory, profile.workspace_roots())?;
     let context = runtime_context(
@@ -430,25 +446,20 @@ fn runtime_inputs_with_ceiling(
         cageforge::PermissionMode::OnDemand | cageforge::PermissionMode::PreflightAndOnDemand
     ) {
         cageforge::SandboxPolicy::full_access()
-            .with_windows_named_pipe_mode(profile.policy().network().windows_named_pipe_mode())
-            .map_err(|error| error.to_string())?
+            .with_windows_named_pipe_mode(profile.policy().network().windows_named_pipe_mode())?
     } else {
         profile.policy().clone()
     };
     let mut ceiling = cageforge::PolicyCeiling::new(ceiling_policy, environment.clone());
     if !workspace_roots.is_empty() {
-        ceiling = ceiling
-            .with_workspace_roots(workspace_roots.clone())
-            .map_err(|error| error.to_string())?;
+        ceiling = ceiling.with_workspace_roots(workspace_roots.clone())?;
     }
     let mut composition =
         cageforge::CompositionRequest::new(profile.policy(), &environment, &ceiling);
     if !workspace_roots.is_empty() {
-        composition = composition
-            .with_workspace_roots(workspace_roots)
-            .map_err(|error| error.to_string())?;
+        composition = composition.with_workspace_roots(workspace_roots)?;
     }
-    let effective = cageforge::compose(composition).map_err(|error| error.to_string())?;
+    let effective = cageforge::compose(composition)?;
     Ok((context, effective, environment, ceiling))
 }
 
@@ -475,9 +486,10 @@ fn permission_set_from_arrays<'local>(
         .len(env)
         .map_err(|error| BindingError::new(BindingErrorKind::Permission, error.to_string()))?;
     if filesystem_length % 2 != 0 {
-        return Err(BindingError::new(
-            BindingErrorKind::Permission,
-            "filesystem capabilities must contain operation/path pairs",
+        return Err(permission_model_binding_error(
+            cageforge::PermissionError::InvalidCapability {
+                value: "filesystem operation/path pairs are incomplete".to_owned(),
+            },
         ));
     }
     let mut permissions = cageforge::PermissionSet::new();
@@ -495,16 +507,16 @@ fn permission_set_from_arrays<'local>(
             "write" => cageforge::FilesystemOperation::Write,
             "map-executable" => cageforge::FilesystemOperation::MapExecutable,
             _ => {
-                return Err(BindingError::new(
-                    BindingErrorKind::Permission,
-                    format!("unsupported filesystem operation {operation:?}"),
+                return Err(permission_model_binding_error(
+                    cageforge::PermissionError::InvalidCapability {
+                        value: "unknown filesystem operation".to_owned(),
+                    },
                 ));
             }
         };
         permissions = permissions.with_filesystem(
-            cageforge::FilesystemCapability::new(operation, path).map_err(|error| {
-                BindingError::new(BindingErrorKind::Permission, error.to_string())
-            })?,
+            cageforge::FilesystemCapability::new(operation, path)
+                .map_err(permission_model_binding_error)?,
         );
     }
     let network_length = network
@@ -515,16 +527,22 @@ fn permission_set_from_arrays<'local>(
             .get_element(env, index)
             .map_err(|error| BindingError::new(BindingErrorKind::Permission, error.to_string()))?;
         let endpoint = java_string(env, endpoint_value, "network endpoint")?;
-        permissions =
-            permissions.with_network(cageforge::NetworkCapability::new(endpoint).map_err(
-                |error| BindingError::new(BindingErrorKind::Permission, error.to_string()),
-            )?);
+        permissions = permissions.with_network(
+            cageforge::NetworkCapability::new(endpoint).map_err(permission_model_binding_error)?,
+        );
     }
     Ok(permissions)
 }
 
+fn permission_model_binding_error(error: cageforge::PermissionError) -> BindingError {
+    BindingError::with_report(
+        BindingErrorKind::Permission,
+        cageforge::permission_diagnostic_report(&error),
+    )
+}
+
 fn store_binding_error(error: cageforge::StoreError) -> BindingError {
-    let message = error.to_string();
+    let report = cageforge::store_diagnostic_report(&error);
     let kind = match &error {
         cageforge::StoreError::PathNotAbsolute { .. } => BindingErrorKind::StorePath,
         cageforge::StoreError::GrantNotFound => BindingErrorKind::GrantNotFound,
@@ -536,9 +554,12 @@ fn store_binding_error(error: cageforge::StoreError) -> BindingError {
         cageforge::StoreError::Read { .. } => BindingErrorKind::StoreRead,
         cageforge::StoreError::Write { .. } => BindingErrorKind::StoreWrite,
         cageforge::StoreError::Format { .. } => BindingErrorKind::StoreFormat,
-        _ => BindingErrorKind::PermissionStore,
+        cageforge::StoreError::UnsupportedSchema(_)
+        | cageforge::StoreError::Poisoned
+        | cageforge::StoreError::GrantMismatch
+        | cageforge::StoreError::NonPersistentGrant => BindingErrorKind::PermissionStore,
     };
-    BindingError::new(kind, message)
+    BindingError::with_report(kind, report)
 }
 
 /// Returns validated profile names from an in-memory TOML document.
@@ -572,7 +593,8 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeCheckToml<'caller>(
             "current directory",
         )?;
         let minimal_directory = optional_path(env, minimal_directory, "minimal directory")?;
-        let _ = runtime_inputs(&profile, &current_directory, minimal_directory.as_deref())?;
+        let _ = runtime_inputs(&profile, &current_directory, minimal_directory.as_deref())
+            .map_err(runtime_input_binding_error)?;
         Ok(())
     });
 }
@@ -660,6 +682,20 @@ fn escalation_ref(
     // SAFETY: the handle is created by nativePermissionRequestEscalation and
     // reclaimed exactly once by nativeClosePermissionEscalation.
     Ok(unsafe { &*(handle as *const cageforge::PermissionEscalationPlan) })
+}
+
+/// Returns the shared collector availability for this native target.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeTraceSupportJson<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) -> jstring {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Initialization, |env| {
+        let json = cageforge::DiagnosticTraceSupport::current()
+            .to_json()
+            .map_err(|error| BindingError::from(error.to_string()))?;
+        Ok(env.new_string(json)?.into_raw())
+    })
 }
 
 /// Returns a read-only JSON representation of an opaque request.
@@ -809,16 +845,18 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeRequestPermissionEsc
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Escalation, |env| {
         let runtime = runtime_ref(runtime)?;
         let plan = runtime.preflight_plan.clone().ok_or_else(|| {
-            BindingError::new(
+            BindingError::with_report(
                 BindingErrorKind::Escalation,
-                "dynamic escalation is disabled",
+                cageforge::PreflightAccessError::EscalationDisabled.diagnostic_report(),
             )
         })?;
         let additional = permission_set_from_arrays(env, filesystem, network)?;
         let reason = java_string(env, reason, "escalation reason")?;
         let escalation = plan
             .request_escalation(additional, reason)
-            .map_err(|error| BindingError::new(BindingErrorKind::Escalation, error.to_string()))?;
+            .map_err(|error| {
+                BindingError::with_report(BindingErrorKind::Escalation, error.diagnostic_report())
+            })?;
         Ok(Box::into_raw(Box::new(escalation)) as jlong)
     })
 }
@@ -922,12 +960,21 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeApprovePermissionReq
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Permission, |env| {
         let request = request_ref(request)?.clone();
         let scope_value = java_string(env, scope, "permission scope")?;
-        let scope = cageforge::PermissionScope::parse(&scope_value)
-            .map_err(|error| BindingError::new(BindingErrorKind::Permission, error.to_string()))?;
+        let scope = cageforge::PermissionScope::parse(&scope_value).map_err(|error| {
+            BindingError::with_report(
+                BindingErrorKind::Permission,
+                cageforge::permission_diagnostic_report(&error),
+            )
+        })?;
         let expires_at = (expires_at >= 0).then_some(expires_at as u64);
         let grant = cageforge::GrantAuthority::new()
             .approve_with(&request, request.capabilities().clone(), scope, expires_at)
-            .map_err(|error| BindingError::new(BindingErrorKind::Permission, error.to_string()))?;
+            .map_err(|error| {
+                BindingError::with_report(
+                    BindingErrorKind::Permission,
+                    cageforge::permission_diagnostic_report(&error),
+                )
+            })?;
         Ok(Box::into_raw(Box::new(grant)) as jlong)
     })
 }
@@ -947,12 +994,21 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeApprovePermissionEsc
         let escalation = escalation_ref(escalation)?;
         let approved = permission_set_from_arrays(env, filesystem, network)?;
         let scope_value = java_string(env, scope, "permission scope")?;
-        let scope = cageforge::PermissionScope::parse(&scope_value)
-            .map_err(|error| BindingError::new(BindingErrorKind::Escalation, error.to_string()))?;
+        let scope = cageforge::PermissionScope::parse(&scope_value).map_err(|error| {
+            BindingError::with_report(
+                BindingErrorKind::Escalation,
+                cageforge::permission_diagnostic_report(&error),
+            )
+        })?;
         let expires_at = (expires_at >= 0).then_some(expires_at as u64);
         let grant = cageforge::GrantAuthority::new()
             .approve_escalation(escalation.request(), approved, scope, expires_at)
-            .map_err(|error| BindingError::new(BindingErrorKind::Escalation, error.to_string()))?;
+            .map_err(|error| {
+                BindingError::with_report(
+                    BindingErrorKind::Escalation,
+                    cageforge::permission_diagnostic_report(&error),
+                )
+            })?;
         Ok(Box::into_raw(Box::new(grant)) as jlong)
     })
 }
@@ -1031,7 +1087,12 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeVerifyOwnerDirectory
         };
         cageforge::open_owner_directory(Path::new(&path), policy)
             .map(drop)
-            .map_err(|err| BindingError::new(BindingErrorKind::OwnerDirectory, err.to_string()))
+            .map_err(|error| {
+                BindingError::with_report(
+                    BindingErrorKind::OwnerDirectory,
+                    cageforge::owner_directory_diagnostic_report(&error),
+                )
+            })
     })
 }
 
@@ -1044,8 +1105,8 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeOpenPermissionStore<
 ) -> jlong {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Permission, |env| {
         let value = java_string(env, path_value, "permission store path")?;
-        let path = path(value, "permission store path")?;
-        let store = cageforge::PermissionStore::open(path).map_err(store_binding_error)?;
+        let store =
+            cageforge::PermissionStore::open(PathBuf::from(value)).map_err(store_binding_error)?;
         Ok(Box::into_raw(Box::new(store)) as jlong)
     })
 }
@@ -1248,9 +1309,9 @@ fn runtime_ref(handle: jlong) -> Result<&'static RuntimeState, String> {
     Ok(unsafe { &*(handle as *const RuntimeState) })
 }
 
-fn child_ref(handle: jlong) -> Result<&'static ChildState, String> {
+fn child_ref(handle: jlong) -> Result<&'static ChildState, ProcessAccessError> {
     if handle == 0 {
-        return Err("process handle is closed".to_string());
+        return Err(ProcessAccessError::ProcessClosed);
     }
     // SAFETY: handles are created from Box::into_raw and reclaimed exactly
     // once by `native_close_process`; Java treats the value as opaque.
@@ -1325,7 +1386,10 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunch<'caller>(
         if runtime.preflight_required {
             let program = request.command().program().to_string_lossy();
             if runtime.approved_program.as_deref() != Some(program.as_ref()) {
-                return Err("preflight grant is bound to the profile command; prepare and authorize the requested argv first".to_owned().into());
+                return Err(BindingError::with_report(
+                    BindingErrorKind::Launch,
+                    cageforge::PreflightAccessError::CommandMismatch.diagnostic_report(),
+                ));
             }
         }
         let backend_request = cageforge::BackendRequest::new(&request, &runtime.effective);
@@ -1363,14 +1427,16 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunchEscalated<'cal
         let escalation = escalation_ref(escalation)?;
         let authorized = escalation
             .authorize(grant_ref(grant)?.clone())
-            .map_err(|error| BindingError::new(BindingErrorKind::Escalation, error.to_string()))?;
+            .map_err(|error| {
+                BindingError::with_report(BindingErrorKind::Escalation, error.diagnostic_report())
+            })?;
         let request = command_request(runtime, command_from_array(env, argv)?)?;
         if runtime.preflight_required {
             let program = request.command().program().to_string_lossy();
             if runtime.approved_program.as_deref() != Some(program.as_ref()) {
-                return Err(BindingError::new(
+                return Err(BindingError::with_report(
                     BindingErrorKind::Escalation,
-                    "escalation grant is bound to the profile command",
+                    cageforge::PreflightAccessError::CommandMismatch.diagnostic_report(),
                 ));
             }
         }
@@ -1400,6 +1466,28 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunchEscalated<'cal
     })
 }
 
+fn process_adapter_error(error: ProcessAccessError) -> BindingError {
+    BindingError::with_report(BindingErrorKind::Process, error.diagnostic_report())
+}
+
+fn stream_adapter_error(error: ProcessAccessError) -> BindingError {
+    BindingError::with_report(BindingErrorKind::Stream, error.diagnostic_report())
+}
+
+/// Reports a closed JVM process without accessing a native handle.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeClosedProcessError<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Internal, |_env| {
+        Err::<(), _>(BindingError::with_report(
+            BindingErrorKind::Internal,
+            ProcessAccessError::ProcessClosed.diagnostic_report(),
+        ))
+    });
+}
+
 /// Returns the native child identifier.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeId<'caller>(
@@ -1408,32 +1496,32 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeId<'caller>(
     process: jlong,
 ) -> jint {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |_env| {
-        let child = child_ref(process)?;
+        let child = child_ref(process).map_err(process_adapter_error)?;
         let child = child
             .child
             .lock()
-            .map_err(|_| "process handle is poisoned".to_string())?;
+            .map_err(|_| process_adapter_error(ProcessAccessError::ProcessStateUnavailable))?;
         Ok(child.id() as jint)
     })
 }
 
-fn stream_is_piped(process: jlong, stream: StreamKind) -> Result<bool, String> {
+fn stream_is_piped(process: jlong, stream: StreamKind) -> Result<bool, ProcessAccessError> {
     let child = child_ref(process)?;
     match stream {
         StreamKind::Stdin => Ok(child
             .stdin
             .lock()
-            .map_err(|_| "process stream handle is poisoned".to_string())?
+            .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
             .is_some()),
         StreamKind::Stdout => Ok(child
             .stdout
             .lock()
-            .map_err(|_| "process stream handle is poisoned".to_string())?
+            .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
             .is_some()),
         StreamKind::Stderr => Ok(child
             .stderr
             .lock()
-            .map_err(|_| "process stream handle is poisoned".to_string())?
+            .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
             .is_some()),
     }
 }
@@ -1453,7 +1541,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeHasStdin<'caller>(
     process: jlong,
 ) -> jni::sys::jboolean {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |_env| {
-        Ok(stream_is_piped(process, StreamKind::Stdin)?)
+        stream_is_piped(process, StreamKind::Stdin).map_err(stream_adapter_error)
     })
 }
 
@@ -1465,7 +1553,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeHasStdout<'caller>(
     process: jlong,
 ) -> jni::sys::jboolean {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |_env| {
-        Ok(stream_is_piped(process, StreamKind::Stdout)?)
+        stream_is_piped(process, StreamKind::Stdout).map_err(stream_adapter_error)
     })
 }
 
@@ -1477,7 +1565,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeHasStderr<'caller>(
     process: jlong,
 ) -> jni::sys::jboolean {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |_env| {
-        Ok(stream_is_piped(process, StreamKind::Stderr)?)
+        stream_is_piped(process, StreamKind::Stderr).map_err(stream_adapter_error)
     })
 }
 
@@ -1496,27 +1584,28 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeTryWait<'caller>(
     process: jlong,
 ) -> jint {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |_env| {
-        let child = child_ref(process)?;
+        let child = child_ref(process).map_err(process_adapter_error)?;
         let mut child_guard = child
             .child
             .lock()
-            .map_err(|_| "process handle is poisoned".to_string())?;
+            .map_err(|_| process_adapter_error(ProcessAccessError::ProcessStateUnavailable))?;
         if let Some(status) = *child
             .completed_status
             .lock()
-            .map_err(|_| "process status is poisoned".to_string())?
+            .map_err(|_| process_adapter_error(ProcessAccessError::ProcessStateUnavailable))?
         {
             return Ok(status);
         }
-        let status = child_guard
-            .try_wait()
-            .map(status_code)
-            .map_err(|error| error.to_string())?;
+        let status = child_guard.try_wait().map(status_code).map_err(|error| {
+            BindingError::with_report(
+                BindingErrorKind::Process,
+                cageforge::native_diagnostic_report(&error),
+            )
+        })?;
         if status != -1 {
-            *child
-                .completed_status
-                .lock()
-                .map_err(|_| "process status is poisoned".to_string())? = Some(status);
+            *child.completed_status.lock().map_err(|_| {
+                process_adapter_error(ProcessAccessError::ProcessStateUnavailable)
+            })? = Some(status);
         }
         Ok(status)
     })
@@ -1530,29 +1619,27 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWait<'caller>(
     process: jlong,
 ) -> jint {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |_env| {
-        let child = child_ref(process)?;
+        let child = child_ref(process).map_err(process_adapter_error)?;
         loop {
             let status = {
-                let mut child_guard = child
-                    .child
-                    .lock()
-                    .map_err(|_| "process handle is poisoned".to_string())?;
-                if let Some(status) = *child
-                    .completed_status
-                    .lock()
-                    .map_err(|_| "process status is poisoned".to_string())?
-                {
+                let mut child_guard = child.child.lock().map_err(|_| {
+                    process_adapter_error(ProcessAccessError::ProcessStateUnavailable)
+                })?;
+                if let Some(status) = *child.completed_status.lock().map_err(|_| {
+                    process_adapter_error(ProcessAccessError::ProcessStateUnavailable)
+                })? {
                     return Ok(status);
                 }
-                let status = child_guard
-                    .try_wait()
-                    .map(status_code)
-                    .map_err(|error| error.to_string())?;
+                let status = child_guard.try_wait().map(status_code).map_err(|error| {
+                    BindingError::with_report(
+                        BindingErrorKind::Process,
+                        cageforge::native_diagnostic_report(&error),
+                    )
+                })?;
                 if status != -1 {
-                    *child
-                        .completed_status
-                        .lock()
-                        .map_err(|_| "process status is poisoned".to_string())? = Some(status);
+                    *child.completed_status.lock().map_err(|_| {
+                        process_adapter_error(ProcessAccessError::ProcessStateUnavailable)
+                    })? = Some(status);
                 }
                 status
             };
@@ -1574,24 +1661,30 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeKill<'caller>(
     process: jlong,
 ) {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |_env| {
-        let child = child_ref(process)?;
+        let child = child_ref(process).map_err(process_adapter_error)?;
         let mut child_guard = child
             .child
             .lock()
-            .map_err(|_| "process handle is poisoned".to_string())?;
+            .map_err(|_| process_adapter_error(ProcessAccessError::ProcessStateUnavailable))?;
         if child
             .completed_status
             .lock()
-            .map_err(|_| "process status is poisoned".to_string())?
+            .map_err(|_| process_adapter_error(ProcessAccessError::ProcessStateUnavailable))?
             .is_some()
         {
             return Ok(());
         }
-        child_guard.kill().map_err(|error| error.to_string())?;
+        child_guard.kill().map_err(|error| {
+            BindingError::with_report(
+                BindingErrorKind::Process,
+                cageforge::native_diagnostic_report(&error),
+            )
+        })?;
         *child
             .completed_status
             .lock()
-            .map_err(|_| "process status is poisoned".to_string())? = Some(-2);
+            .map_err(|_| process_adapter_error(ProcessAccessError::ProcessStateUnavailable))? =
+            Some(-2);
         Ok(())
     });
 }
@@ -1602,25 +1695,31 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeKill<'caller>(
  * the lifecycle lock; terminating the boundary closes the peer pipe and
  * releases the blocked I/O operation.
  */
-fn read_stream(child: &ChildState, stdout: bool, size: jint) -> Result<Vec<u8>, String> {
+fn read_stream(
+    child: &ChildState,
+    stdout: bool,
+    size: jint,
+) -> Result<Vec<u8>, ProcessAccessError> {
     if size <= 0 || size > 16 * 1024 * 1024 {
-        return Err("read size must be between 1 and 16777216 bytes".to_string());
+        return Err(ProcessAccessError::InvalidReadSize);
     }
     let stream_slot = if stdout { &child.stdout } else { &child.stderr };
     let mut stream = stream_slot
         .lock()
-        .map_err(|_| "process stream handle is poisoned".to_string())?
+        .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
         .take()
-        .ok_or_else(|| "requested stream is not piped".to_string())?;
+        .ok_or(ProcessAccessError::StreamUnavailable)?;
     let result = (|| {
         let mut bytes = vec![0; size as usize];
-        let read = stream.read(&mut bytes).map_err(|error| error.to_string())?;
+        let read = stream
+            .read(&mut bytes)
+            .map_err(|source| ProcessAccessError::ReadFailed { source })?;
         bytes.truncate(read);
         Ok(bytes)
     })();
     stream_slot
         .lock()
-        .map_err(|_| "process stream handle is poisoned".to_string())?
+        .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
         .replace(stream);
     result
 }
@@ -1629,30 +1728,30 @@ fn read_stream(child: &ChildState, stdout: bool, size: jint) -> Result<Vec<u8>, 
  * Writes use the independently owned stdin pipe for the same reason as
  * reads: a full pipe may block, but it must not block lifecycle control.
  */
-fn write_stdin(child: &ChildState, bytes: &[u8]) -> Result<jint, String> {
+fn write_stdin(child: &ChildState, bytes: &[u8]) -> Result<jint, ProcessAccessError> {
     let mut stdin = child
         .stdin
         .lock()
-        .map_err(|_| "process stream handle is poisoned".to_string())?
+        .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
         .take()
-        .ok_or_else(|| "stdin is not piped".to_string())?;
+        .ok_or(ProcessAccessError::StreamUnavailable)?;
     let result = stdin
         .write_all(bytes)
         .map(|()| bytes.len() as jint)
-        .map_err(|error| error.to_string());
+        .map_err(|source| ProcessAccessError::WriteFailed { source });
     child
         .stdin
         .lock()
-        .map_err(|_| "process stream handle is poisoned".to_string())?
+        .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
         .replace(stdin);
     result
 }
 
-fn close_stdin(child: &ChildState) -> Result<(), String> {
+fn close_stdin(child: &ChildState) -> Result<(), ProcessAccessError> {
     *child
         .stdin
         .lock()
-        .map_err(|_| "process stream handle is poisoned".to_string())? = None;
+        .map_err(|_| ProcessAccessError::StreamStateUnavailable)? = None;
     Ok(())
 }
 
@@ -1665,9 +1764,9 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeReadStdout<'caller>(
     size: jint,
 ) -> jbyteArray {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |env| {
-        let child = child_ref(process)?;
+        let child = child_ref(process).map_err(stream_adapter_error)?;
         read_stream(child, true, size)
-            .map_err(BindingError::from)
+            .map_err(stream_adapter_error)
             .and_then(|bytes| {
                 env.byte_array_from_slice(&bytes)
                     .map(|array| array.into_raw())
@@ -1685,9 +1784,9 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeReadStderr<'caller>(
     size: jint,
 ) -> jbyteArray {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |env| {
-        let child = child_ref(process)?;
+        let child = child_ref(process).map_err(stream_adapter_error)?;
         read_stream(child, false, size)
-            .map_err(BindingError::from)
+            .map_err(stream_adapter_error)
             .and_then(|bytes| {
                 env.byte_array_from_slice(&bytes)
                     .map(|array| array.into_raw())
@@ -1706,8 +1805,8 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWriteStdin<'caller>(
 ) -> jint {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |env| {
         let bytes = env.convert_byte_array(data)?;
-        let child = child_ref(process)?;
-        write_stdin(child, &bytes).map_err(BindingError::from)
+        let child = child_ref(process).map_err(stream_adapter_error)?;
+        write_stdin(child, &bytes).map_err(stream_adapter_error)
     })
 }
 
@@ -1719,7 +1818,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeCloseStdin<'caller>(
     process: jlong,
 ) {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |_env| {
-        close_stdin(child_ref(process)?).map_err(BindingError::from)
+        close_stdin(child_ref(process).map_err(stream_adapter_error)?).map_err(stream_adapter_error)
     });
 }
 
@@ -1760,12 +1859,17 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeCloseProcess<'caller
 }
 
 #[cfg(target_os = "windows")]
+fn windows_setup_error(error: impl cageforge::BackendDiagnostic) -> BindingError {
+    BindingError::with_report(BindingErrorKind::WindowsSetup, error.diagnostic_report())
+}
+
+#[cfg(target_os = "windows")]
 fn windows_setup(native_directory: &Path) -> Result<cageforge::WindowsSetup, BindingError> {
     let setup = cageforge::WindowsSetupConfig::new()
         .with_setup_helper_path(native_directory.join("cageforge-windows-setup.exe"))
-        .map_err(|error| BindingError::from(error.to_string()))?
+        .map_err(windows_setup_error)?
         .with_command_runner_path(native_directory.join("cageforge-windows-command-runner.exe"))
-        .map_err(|error| BindingError::from(error.to_string()))?;
+        .map_err(windows_setup_error)?;
     Ok(cageforge::WindowsSetup::new(setup))
 }
 
@@ -1787,7 +1891,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsInstall<'call
             )?;
             windows_setup(&directory)?
                 .install()
-                .map_err(|error| error.to_string())?;
+                .map_err(windows_setup_error)?;
             Ok(())
         }
         #[cfg(not(target_os = "windows"))]
@@ -1818,7 +1922,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsStatus<'calle
             )?;
             let status = windows_setup(&directory)?
                 .status()
-                .map_err(|error| error.to_string())?;
+                .map_err(windows_setup_error)?;
             Ok(match status {
                 cageforge::WindowsSetupStatus::Missing { .. } => 0,
                 cageforge::WindowsSetupStatus::Stale { .. } => 1,
@@ -1853,7 +1957,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsVerify<'calle
             )?;
             windows_setup(&directory)?
                 .verify()
-                .map_err(|error| error.to_string())?;
+                .map_err(windows_setup_error)?;
             Ok(())
         }
         #[cfg(not(target_os = "windows"))]
@@ -1884,7 +1988,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsUninstall<'ca
             )?;
             windows_setup(&directory)?
                 .uninstall()
-                .map_err(|error| error.to_string())?;
+                .map_err(windows_setup_error)?;
             Ok(())
         }
         #[cfg(not(target_os = "windows"))]

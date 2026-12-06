@@ -1,0 +1,27 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_unsupported_capability] Strict Windows named-pipe isolation is unavailable for this command.
+  stage: prepare backend
+  platform: windows
+  field: local_ipc.windows_named_pipe_mode
+  resource: capability network_windows_named_pipe_rules
+  hint: If owner policy permits, explicitly set windows_named_pipe_mode = "os_policy" in the owner-controlled Windows profile.
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "windows_unsupported_capability",
+  "field": "local_ipc.windows_named_pipe_mode",
+  "hint": "If owner policy permits, explicitly set windows_named_pipe_mode = \"os_policy\" in the owner-controlled Windows profile.",
+  "message": "Strict Windows named-pipe isolation is unavailable for this command.",
+  "platform": "windows",
+  "resource": {
+    "kind": "capability",
+    "value": "network_windows_named_pipe_rules"
+  },
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

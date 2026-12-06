@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_helper_path] The configured helper executable failed validation.
+  stage: prepare backend
+  platform: macos
+  operation: validate_helper
+  decision source: unknown
+
+JSON:
+{
+  "category": "configuration",
+  "code": "macos_helper_path",
+  "decision_source": "unknown",
+  "message": "The configured helper executable failed validation.",
+  "operation": "validate_helper",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

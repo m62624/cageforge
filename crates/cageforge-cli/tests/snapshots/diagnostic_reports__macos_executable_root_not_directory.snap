@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_executable_root_not_directory] The configured executable root is not a directory.
+  stage: prepare backend
+  platform: macos
+  field: runtime.executable_roots
+  operation: validate_executable_root
+
+JSON:
+{
+  "category": "configuration",
+  "code": "macos_executable_root_not_directory",
+  "field": "runtime.executable_roots",
+  "message": "The configured executable root is not a directory.",
+  "operation": "validate_executable_root",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

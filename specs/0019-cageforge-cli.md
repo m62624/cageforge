@@ -26,8 +26,9 @@ cageforge-cli run --config cageforge.toml --profile isolated -- untrusted-progra
 The profile enumerates the filesystem scopes, network rules, local IPC
 endpoints, environment, workspace roots, gateway bounds, and timeout. Local
 IPC follows the platform-overlay contract in Specification 0023: Linux and
-macOS profiles name absolute Unix sockets, while Windows profiles name
-`\\.\pipe\...` named pipes. The command after `--` is argv, not shell
+macOS profiles name absolute Unix sockets. Windows profiles select a pipe mode.
+An explicit pipe list is a configuration error when resolving for Windows.
+The command after `--` is argv, not shell
 text; shell syntax is not interpreted. If a profile contains a command, it can
 be used when the command after `--` is omitted. A run without an explicit
 profile command is rejected rather than inferred from the host.
@@ -36,6 +37,17 @@ One `run` invocation creates one sandbox instance around the top-level
 program and all descendants. A caller can invoke the CLI repeatedly or an
 integrating program can reuse one backend and create several independent
 instances. The CLI does not intercept programs started outside it.
+
+### Diagnostic options
+
+The global `--diagnostic-format human|json` selects the stderr report format
+(default `human`). `--diagnostic-trace` explicitly requests bounded lifecycle
+observations. Both flags apply to every user-facing subcommand and are
+recognized before the explicit child `--` argument boundary. A successful
+command with tracing enabled has a separate trace record on stderr; an error
+attaches the trace to its report. The flags do not change native policy,
+standard output, or the original exit status. The shared report and
+observability contract is [Specification 0026](0026-structured-configuration-diagnostics.md).
 
 ## Backend selection and features
 
@@ -56,7 +68,7 @@ build does not compile Linux or macOS enforcement, and a Linux build does not
 compile Windows or macOS enforcement. Linux's bundled
 Bubblewrap option is explicit and keeps the same fixed verified resource
 contract as `cageforge-linux`.
-If Windows cannot enforce strict named-pipe isolation, `run` exits before starting the program. Its diagnostic identifies the [owner-controlled profile setting](0023-local-ipc-capability.md#windows-command-policy).
+A strict Windows pipe request causes `run` to exit before starting the program. Its diagnostic identifies the [owner-controlled profile setting](0023-local-ipc-capability.md#windows-command-policy).
 
 The CLI reports a typed unsupported-capability error when a profile requests an
 endpoint kind that the target backend cannot enforce; it never widens the
@@ -80,8 +92,9 @@ The adapter performs this sequence:
 
 The CLI reports configuration, composition, missing-configuration-feature,
 and native backend failures to stderr and returns a nonzero exit code. A child that
-exits normally returns its exit code; a signal or native lifecycle failure is
-reported without parsing human display strings as a protocol.
+exits normally returns its exit code, including its complete 32-bit Windows
+status. A signal or native lifecycle failure is reported without parsing
+human display strings as a protocol.
 
 The CLI uses inherited standard streams so interactive tools and build output
 remain visible. Applications needing captured output should use

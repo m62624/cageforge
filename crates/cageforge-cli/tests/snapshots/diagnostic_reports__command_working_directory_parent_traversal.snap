@@ -1,0 +1,20 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[command_working_directory_parent_traversal] The working directory contains a parent traversal component.
+  stage: resolve profile
+  field: command.working_directory
+  operation: validate_working_directory
+
+JSON:
+{
+  "category": "configuration",
+  "code": "command_working_directory_parent_traversal",
+  "field": "command.working_directory",
+  "message": "The working directory contains a parent traversal component.",
+  "operation": "validate_working_directory",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

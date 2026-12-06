@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_filesystem_planning] The requested filesystem policy could not be prepared safely.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_filesystem
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "composition",
+  "code": "windows_filesystem_planning",
+  "decision_source": "os",
+  "message": "The requested filesystem policy could not be prepared safely.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "prepare_filesystem",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_hardening_helper_runtime_failed] The Linux execution helper could not obtain the requested program's exit status.
+  stage: run workload
+  platform: linux
+  operation: wait_process
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "runtime",
+  "code": "linux_hardening_helper_runtime_failed",
+  "decision_source": "os",
+  "message": "The Linux execution helper could not obtain the requested program's exit status.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "wait_process",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "run"
+}

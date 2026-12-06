@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_elevation_canceled] The Windows setup approval was canceled by the user.
+  stage: authorize operation
+  platform: windows
+  operation: request_setup_approval
+  decision source: trusted owner
+
+JSON:
+{
+  "category": "permission",
+  "code": "windows_setup_elevation_canceled",
+  "decision_source": "owner",
+  "message": "The Windows setup approval was canceled by the user.",
+  "operation": "request_setup_approval",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

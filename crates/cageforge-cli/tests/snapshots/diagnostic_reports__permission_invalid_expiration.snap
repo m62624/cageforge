@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[permission_invalid_expiration] The grant expiration is invalid.
+  stage: authorize operation
+  operation: validate_grant
+
+JSON:
+{
+  "category": "permission",
+  "code": "permission_invalid_expiration",
+  "message": "The grant expiration is invalid.",
+  "operation": "validate_grant",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

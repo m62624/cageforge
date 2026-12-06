@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_network_bridge_token_generation] The network gateway could not be prepared.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_gateway
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_network_bridge_token_generation",
+  "decision_source": "unknown",
+  "message": "The network gateway could not be prepared.",
+  "operation": "prepare_gateway",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

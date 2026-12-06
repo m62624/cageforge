@@ -95,3 +95,11 @@ let _ = ingress_key;
 HTTP/SOCKS gateway, authentication, and relay implementation. This lets a
 configuration adapter reuse the canonical settings type without pulling the
 async network stack into parsing-only applications.
+
+## Configuration error diagnostics
+
+`GatewayConfigError::diagnostic_metadata()` provides a stable validation code,
+logical field and safe English explanation. The `cageforge` facade's
+`gateway_config_diagnostic_report` converts that metadata to the portable
+report used by configuration and CLI adapters. Runtime gateway errors remain
+typed; a validation report is not evidence about a later connection.

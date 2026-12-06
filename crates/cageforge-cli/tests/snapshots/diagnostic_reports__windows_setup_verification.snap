@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_verification] A mandatory Windows setup verification failed.
+  stage: prepare backend
+  platform: windows
+  operation: verify_setup
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_setup_verification",
+  "decision_source": "os",
+  "message": "A mandatory Windows setup verification failed.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "verify_setup",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

@@ -155,6 +155,63 @@ The only optional native packaging feature is
 for normal installs. It never falls back to an unsandboxed process on an
 unsupported target.
 
+## Diagnostic reports
+
+The default human-readable error includes a stable code, stage, known details,
+and numbered causal and secondary failure lists when present. A secondary
+failure does not overwrite the primary error. Repeated errors remain separate.
+Use the global flags before the subcommand (or before the child argv separator)
+to choose human-readable or JSON output and opt into tracing:
+
+```console
+$ cageforge-cli --diagnostic-format human permissions list --page-size 0
+$ cageforge-cli --diagnostic-format json permissions list --page-size 0
+$ cageforge-cli --diagnostic-trace schema
+$ cageforge-cli --diagnostic-trace --diagnostic-format json schema
+$ cageforge-cli --diagnostic-trace --diagnostic-format json run --config sandbox.toml --profile isolated -- untrusted-program
+```
+
+The first two examples intentionally use an invalid page size to display the
+same typed error in both formats. The schema examples demonstrate tracing
+without starting a workload. `--diagnostic-trace` after `--` is a child
+argument, not a Cageforge option. Both flags are listed by `--help`.
+Invalid CLI arguments are reported in both formats without echoing raw
+argument values; the message distinguishes the parser's error kind.
+
+The opt-in `--diagnostic-trace` adds bounded lifecycle observations to a failure
+report, or a separate trace record on standard error on success. The public
+prepare, spawn and wait steps are observed separately. It preserves
+standard output and the original exit status, including the full 32-bit
+Windows status. On Windows a completed run can report audited file-handle denials (Security
+4656) and uses of the file-read or directory-list right (Security 4663).
+Linux and macOS report lifecycle evidence; the
+trace describes the selected backend's file-open visibility under
+`file_open_limitation`. On Windows, `windows_file_audit_policy` also shows the system File System
+subcategory's success and failure flags. `windows_handle_manipulation_audit_policy`
+reports those flags for Audit Handle Manipulation. If failure auditing is off,
+denied handle requests may be missing. Each field carries its own Win32 query error
+if its settings could not be read. For the file audit settings and the independent Security 5157
+network denial settings, see [Windows diagnostic auditing](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-diagnostic-auditing).
+Per-user policy and the object's audit entries can affect individual records. After spawn, `workload_output` identifies
+the child's inherited standard streams. The child's own explanation stays
+in its original language on those streams. When a backend returns an exit
+status, `exit_status_source` identifies the reporting helper, Seatbelt process
+or Windows runner. On macOS the Seatbelt launcher can exit before entering
+the requested program. Its status alone cannot confirm service startup.
+
+On Linux the helper reports a failure to start the requested program even if
+launch preparation has already completed. For example, the report can identify
+`create_process` with `errno 2` before any service exit status exists. The
+helper status channel carries no results of file opens performed by a running
+service. Installing `strace` does not activate a collector in Cageforge.
+Linux file notifications lack the process identity needed to attribute a
+read to this workload ([inotify](https://man7.org/linux/man-pages/man7/inotify.7.html),
+[unprivileged fanotify](https://man7.org/linux/man-pages/man2/fanotify_init.2.html)).
+On macOS an Endpoint Security client needs an [Apple entitlement](https://developer.apple.com/documentation/BundleResources/Entitlements/com.apple.developer.endpoint-security.client).
+On Windows file access failure records depend on both [audit policy and a matching SACL](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/audit-file-system). An observed error or nonzero child
+exit is not by itself evidence of a policy denial. Collection includes no raw
+arguments, environment values or stream payloads and does not change policy.
+
 ## Preflight approval and persistent grants
 
 Approval is disabled by default. To make the CLI ask the trusted host before
@@ -187,7 +244,10 @@ on macOS, and `%LOCALAPPDATA%\\Cageforge` on Windows. The file is created only
 after a persistent approval, is protected by the host OS, and can be deleted
 by its owner to revoke saved approvals. A sandboxed command does not receive
 new permissions while it is running; a missing approval in a non-interactive
-invocation is denied rather than retried or auto-approved.
+invocation is denied rather than retried or auto-approved. The diagnostic
+code `cli_permission_approval_unavailable` distinguishes missing approval
+from an explicit owner denial (`cli_permission_denied`). Both stop before
+creating a workload.
 
 To inspect saved approvals, list one bounded page. The command prints safe
 metadata and a `next-cursor` line when another page exists:

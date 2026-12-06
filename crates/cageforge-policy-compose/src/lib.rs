@@ -40,7 +40,7 @@ pub use cageforge_command::{CoreEnvironment, EnvironmentInput};
 pub use compose::compose;
 pub use context::EffectivePathContext;
 pub use environment::{EffectiveEnvironment, EffectiveEnvironmentRequirements};
-pub use error::{CompositionBoundary, CompositionError};
+pub use error::{CompositionBoundary, CompositionDiagnosticMetadata, CompositionError};
 pub use filesystem::{EffectiveFilesystemPolicy, EffectiveFilesystemRequirements};
 pub use lowering::{
     EffectiveFilesystemLayer, EffectiveFilesystemLowering, EffectiveNetworkLayer,

@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_process_descriptor_range_exhausted] The process preparation exceeded an operating-system resource limit.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_process
+  decision source: unknown
+
+JSON:
+{
+  "category": "limit",
+  "code": "linux_process_descriptor_range_exhausted",
+  "decision_source": "unknown",
+  "message": "The process preparation exceeded an operating-system resource limit.",
+  "operation": "prepare_process",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_helper_exit_mismatch] The Windows setup helper exit code disagreed with its reported result.
+  stage: wait for workload
+  platform: windows
+  operation: read_setup_result
+  decision source: unknown
+  native: process exit code 0xC0000005
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_setup_helper_exit_mismatch",
+  "decision_source": "unknown",
+  "message": "The Windows setup helper exit code disagreed with its reported result.",
+  "native": [
+    {
+      "code": 3221225477,
+      "domain": "process_exit"
+    }
+  ],
+  "operation": "read_setup_result",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "wait"
+}

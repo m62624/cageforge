@@ -13,6 +13,8 @@ use serde::Serialize;
 use std::path::PathBuf;
 use thiserror::Error;
 
+pub(crate) const WINDOWS_PIPE_LIST_UNSUPPORTED: &str = "Windows profiles do not support named_pipes lists. Remove the list. Keep strict when pipe isolation is required, or explicitly select windows_named_pipe_mode = \"os_policy\" to use Windows pipe permissions.";
+
 /// A byte-based location in the source TOML document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct SourceLocation {

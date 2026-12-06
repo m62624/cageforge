@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_response_too_large] The Windows setup result exceeded the supported size limit.
+  stage: wait for workload
+  platform: windows
+  operation: read_setup_result
+  decision source: unknown
+
+JSON:
+{
+  "category": "limit",
+  "code": "windows_setup_response_too_large",
+  "decision_source": "unknown",
+  "message": "The Windows setup result exceeded the supported size limit.",
+  "operation": "read_setup_result",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "wait"
+}

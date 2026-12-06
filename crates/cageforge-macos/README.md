@@ -290,3 +290,21 @@ Use `MacosBackendError` and its nested typed error enums for construction,
 preflight, lowering, gateway, process, timeout, and cleanup failures. The
 parent does not parse command output or diagnostics as a protocol. Display
 text is for humans; applications match error variants and their sources.
+
+### Structured reports
+
+Import `cageforge_backend_api::BackendDiagnostic` to produce a shared
+`DiagnosticReport` from the typed `MacosBackendError`. Use `render_human()` or
+`to_json()` without parsing or replacing the original error. The same report interface is available for filesystem, network, helper, native-profile and backend-configuration errors. Observed POSIX errno values do not establish a policy denial.
+
+```rust
+use cageforge_backend_api::BackendDiagnostic;
+use cageforge_macos::MacosBackendError;
+
+fn describe(error: &MacosBackendError) -> String {
+    error.diagnostic_report().render_human()
+}
+```
+
+The report is also available through the `cageforge` facade and CLI. On macOS,
+the trace records sandbox lifecycle events. File-open events are unavailable.

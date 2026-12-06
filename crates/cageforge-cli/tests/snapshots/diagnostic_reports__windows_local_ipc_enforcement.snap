@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_local_ipc_enforcement] A local IPC resource could not be prepared or released.
+  stage: unknown
+  platform: windows
+  operation: manage_local_ipc
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "runtime",
+  "code": "windows_local_ipc_enforcement",
+  "decision_source": "os",
+  "message": "A local IPC resource could not be prepared or released.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "manage_local_ipc",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "unknown"
+}

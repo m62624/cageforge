@@ -1,0 +1,16 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[missing_default_profile] No default profile is configured.
+  stage: resolve profile
+
+JSON:
+{
+  "category": "configuration",
+  "code": "missing_default_profile",
+  "message": "No default profile is configured.",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

@@ -164,6 +164,11 @@ bytes. Directory handles remain pinned while their protected descriptors are
 checked. A reparse point, final-path mismatch, sharing conflict, or replacement
 attempt is a typed fail-closed setup error.
 
+For the mutable capability record, verification holds the capability-state
+mutation lock while checking the owner and DACL and decoding the same open
+file. It closes the file before releasing the lock. Other setup checks can
+then proceed concurrently with a runtime replacing the verified record.
+
 Install reconciliation uses the same lifecycle byte-range as uninstall and
 holds it exclusively before reading, replacing, or rotating any capability
 state, credential, helper, account, firewall, or WFP object. An existing lock
@@ -711,6 +716,11 @@ component by component below their nearest handle-validated existing ancestor.
 Each directory is created atomically with a protected owner/Admin/SYSTEM DACL;
 Cageforge never creates a permissive directory and tightens it afterwards.
 
+A launch holds the capability-state mutation lock from native filesystem
+planning through materialization and ACL enforcement. A concurrent launch
+classifies paths after its predecessor commits their final DACLs. The lock
+is released before runner startup.
+
 Materialization uses the capability-state record as a second write-ahead
 journal, mutually exclusive with an ACL mutation journal. Before creating one
 component, Cageforge durably stores its canonical path, exact creation DACL, a
@@ -906,7 +916,7 @@ attributes.
 The backend advertises command execution, checked working directories, all
 three standard-stream modes, all timeout modes, the supported elevated
 filesystem scope/glob/protection families, disabled and enabled networking,
-domain/local-address/exact-target enforcement, Windows named-pipe local IPC,
+domain/local-address/exact-target enforcement, explicit OS-managed local pipe access,
 and all portable environment modes and transformations.
 
 It does not advertise:
@@ -1197,3 +1207,12 @@ recovery states. Marker and directory identities are pinned through the child
 lifetime, and uninstall removes them only after exact state reconciliation.
 
 The pinned Codex Windows runner (`windows-sandbox-rs/src/elevated/runner_pipe.rs`) authenticates its own transport using the sandbox account and expected client PID. That control covers the runner connection. Cageforge separately checks the requested policy for user-created local pipes before starting the command.
+
+The parent retains the query-only process handle from its Job membership check
+through the runner session. An explicitly requested diagnostic lookup uses the
+process ID, token authentication ID, creation time and exit time from that
+process object. It counts Security 4656 file-object handle denials and Security
+4663 uses of ReadData/ListDirectory without rendering their payloads. Both
+queries share the same event limit and time budget. The lookup preserves the command
+result, audit settings and token rights. This optional observation extends the
+Cageforge parent-side lifecycle beyond the upstream runner transport.

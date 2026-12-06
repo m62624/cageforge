@@ -44,7 +44,7 @@ This example selects the profile for the current host and uses
 
 ```kotlin
 import ai.cageforge.Cageforge
-import ai.cageforge.PermissionGrant
+import ai.cageforge.PermissionApprover
 import ai.cageforge.RuntimeContext
 import java.nio.file.Files
 import java.nio.file.Path
@@ -65,7 +65,7 @@ Cageforge.checkToml(config, context = context)
 
 val request = Cageforge.permissionRequest(config, context = context)
 request.use { preflight ->
-    preflight.approve().use { grant ->
+    PermissionApprover().approve(preflight).use { grant ->
         Cageforge.fromTomlFile(profile, context = context, grant = grant, request = preflight).use { sandbox ->
             sandbox.launch().use { process ->
                 process.stdout?.bufferedReader()?.use { reader ->
@@ -94,9 +94,9 @@ then authorizes the grant against the exact identity that was approved.
 
 `PermissionRequest.localIpc` returns typed `LocalIpcEndpoint` values:
 `LocalIpcEndpoint.UnixSocket` for Linux/macOS and
-`LocalIpcEndpoint.WindowsNamedPipe` for Windows. The endpoint value is already
-validated by Rust; Windows never converts a named pipe into a Unix path or TCP
-fallback and fails closed if native isolation is not proven.
+`LocalIpcEndpoint.WindowsNamedPipe` for Windows. A Windows TOML profile containing
+`named_pipes` raises `CageforgeConfigurationException` during resolution.
+See [Windows named pipes](#windows-named-pipes) for the supported mode choices.
 
 ### Persistent grants and store paths
 
@@ -201,6 +201,42 @@ Configuration, initialization, launch, process, stream, and Windows setup
 failures use typed subclasses of `CageforgeException`, including
 `CageforgeConfigurationException`, `CageforgeLaunchException`, and
 `CageforgeProcessException`.
+
+The common `CageforgeException` base exposes the optional complete versioned
+report as `diagnosticJson` in Kotlin and `getDiagnosticJson()` in Java.
+Existing exception classes and legacy fields remain available; the report is
+null when the underlying operation did not supply one. Do not parse the
+human-readable message to recover codes or native facts.
+
+```kotlin
+import ai.cageforge.Cageforge
+import ai.cageforge.CageforgeConfigurationException
+
+try {
+    Cageforge.profileNames("default_profile = [")
+} catch (error: CageforgeConfigurationException) {
+    println(error.message)
+    error.diagnosticJson?.let { println(it) }
+}
+```
+
+A closed process handle retains its existing exception class and includes
+the shared process-access report; native stream I/O failures use the same
+report schema without exposing stream data. Native owner-directory
+verification failures expose a report through `CageforgeOwnerDirectoryException`
+without requiring TOML or a sandbox launch. Missing grants and other host-side
+preflight access failures also carry the shared report without inferring
+an explicit owner denial. Runtime-input validation and composition failures
+retain their owning domain report instead of a raw error string. Missing
+native package resources use the same Rust report contract from packaged
+metadata, including before the JNI library can be loaded.
+CLI trace flags are CLI options, not JVM API arguments.
+
+Before launch, `Cageforge.traceSupportJson()` reports which file events the host can
+observe. On Windows, `windows_file_audit_policy` and
+`windows_handle_manipulation_audit_policy` each report the system success and
+failure flags, or the Win32 error from querying that policy. For file access auditing and `windows_filtering_platform_connection_audit_policy`
+for outbound denials, see [Windows diagnostic auditing](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-diagnostic-auditing).
 
 ## Windows setup and native resources
 

@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_local_ipc_frame] The requested local IPC configuration could not be prepared.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_local_ipc
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_local_ipc_frame",
+  "decision_source": "os",
+  "message": "The requested local IPC configuration could not be prepared.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "prepare_local_ipc",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

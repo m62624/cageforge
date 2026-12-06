@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[native_try_wait_failed] Checking sandbox completion failed. The exact authorization cause is not established.
+  stage: wait for workload
+  platform: linux
+  operation: try_wait
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "runtime",
+  "code": "native_try_wait_failed",
+  "decision_source": "os",
+  "message": "Checking sandbox completion failed. The exact authorization cause is not established.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "try_wait",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "wait"
+}

@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_filesystem_external_ownership] This backend does not support external filesystem ownership.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_filesystem
+  decision source: unknown
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "windows_filesystem_external_ownership",
+  "decision_source": "unknown",
+  "message": "This backend does not support external filesystem ownership.",
+  "operation": "prepare_filesystem",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

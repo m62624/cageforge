@@ -675,6 +675,7 @@ jobs:
         working-directory: crates/bindings/cageforge-java/jvm/smoke
         env:
           NATIVE_CACHE: ${{ runner.temp }}/cageforge-java-native-cache
+          CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP: ${{ matrix.target == 'Windows' && '1' || '' }}
         run: |
           set -euo pipefail
           smoke_log="$RUNNER_TEMP/cageforge-java-smoke.log"
@@ -812,6 +813,7 @@ jobs:
         working-directory: crates/bindings/cageforge-python
         env:
           CAGEFORGE_PYTHON_NATIVE_SMOKE: ${{ matrix.target != 'Linux' && '1' || '' }}
+          CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP: ${{ matrix.target == 'Windows' && '1' || '' }}
         run: |
           cargo run --locked --quiet --bin stub_gen --no-default-features --features "${{ matrix.feature }}"
           git diff --exit-code -- python/cageforge/_cageforge.pyi
@@ -1237,6 +1239,10 @@ jobs:
           cargo clippy -p cageforge-cli --no-default-features --features config --all-targets -- -D warnings
           cargo test -p cageforge-cli --no-default-features --features config --all-targets
           cargo doc -p cageforge-cli --no-default-features --features config --no-deps
+      - name: Verify native service startup diagnostics
+        run: |
+          cargo build --locked -p cageforge-cli
+          python3 ci/service-startup-trace.py target/debug/cageforge-cli
   native-windows:
     name: "Windows sandbox (Windows Server 2025)"
     needs: changes
@@ -1354,6 +1360,11 @@ jobs:
           cargo clippy -p cageforge-cli --no-default-features --features config --all-targets -- -D warnings
           cargo test -p cageforge-cli --no-default-features --features config --all-targets
           cargo doc -p cageforge-cli --no-default-features --features config --no-deps
+      - name: Verify native service startup diagnostics
+        run: |
+          cargo build --locked -p cageforge-windows --bins -p cageforge-cli
+          target/debug/cageforge-cli.exe setup install
+          python ci/service-startup-trace.py target/debug/cageforge-cli.exe --audit-windows-fixture
       - name: Upload Windows native test report
         if: ${{ failure() && hashFiles('test-reports/**') != '' }}
         uses: actions/upload-artifact@v7

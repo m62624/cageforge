@@ -38,7 +38,7 @@ mod socks5;
 
 #[cfg(feature = "runtime")]
 pub use authentication::GatewayIngressKey;
-pub use config::{GatewayConfig, GatewayConfigError};
+pub use config::{GatewayConfig, GatewayConfigDiagnosticMetadata, GatewayConfigError};
 #[cfg(feature = "runtime")]
 pub use error::{GatewayError, UnsupportedNetworkRequirement};
 #[cfg(feature = "runtime")]

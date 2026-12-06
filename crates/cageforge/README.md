@@ -33,12 +33,12 @@ available through the optional `network-runtime` feature.
 For the complete TOML flow and separate runnable profiles for each operating
 system, see the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md).
 
-Local IPC uses one typed Rust model across platforms. Use absolute Unix-socket
-paths for Linux/macOS and `\\\\.\\pipe\\name` named-pipe names for Windows in
-the matching TOML platform overlay. Linux/macOS enforce Unix-socket endpoints;
-Windows strict mode requires exact isolation or a pre-spawn unsupported error. The specified owner opt-in, `windows_named_pipe_mode = "os_policy"`, permits local pipes according to Windows access checks. A
-wrong-platform endpoint remains a typed unsupported-capability error and never
-falls back to TCP or an unsandboxed process.
+Linux and macOS profiles can request Unix sockets by absolute path. The Rust
+model also represents Windows named pipes, but the current Windows backend
+rejects strict isolation before starting the command, even for an empty list.
+The owner can select `windows_named_pipe_mode = "os_policy"` to use the
+sandbox token and each pipe's existing Windows permissions. See the
+[Windows pipe modes](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/README.md#windows-named-pipes).
 
 On Linux, `linux-bundled-bubblewrap` is an optional alternative when you do
 not want to build or provide Bubblewrap separately. It includes Cageforge's
@@ -326,6 +326,38 @@ the original native error to
 backend-owned error code and field with the TOML path, profile, platform, and
 line/column metadata. The returned diagnostic is presentation data; the
 original typed error remains available for programmatic handling.
+
+For the shared versioned report without TOML, use
+`native_diagnostic_report(&error)`. With a resolved profile, use
+`native_diagnostic_report_with_source` to add safe source context. The report
+has `render_human()` and `to_json()` methods; neither consumes the original
+error. For command, policy and composition failures, import
+`BackendDiagnostic` and call `diagnostic_report()` on the typed error.
+
+```rust
+use cageforge::{DiagnosticReport, native_diagnostic_report};
+
+fn describe(error: &(dyn std::error::Error + 'static)) -> DiagnosticReport {
+    native_diagnostic_report(error)
+}
+```
+
+Permission and store errors use `permission_diagnostic_report` and
+`store_diagnostic_report`; owner-directory errors use
+`owner_directory_diagnostic_report`; host-side preflight access failures use
+`PreflightAccessError::diagnostic_report`. `RuntimeInputError` preserves
+lexical path, policy-input and composition errors through runtime-input
+construction and delegates reports to their owning domains. Unclassified native errors retain
+known execution stages and typed host I/O status values without inventing
+an authorization cause. `NativeResourceError` identifies a required package
+resource by its known basename, without exposing the package's host path.
+Gateway-configuration errors use
+`gateway_config_diagnostic_report`. `native_diagnostic_report` preserves separately retained execution errors as
+ordered related reports. `DiagnosticTraceRecorder` supports
+caller-selected bounded lifecycle observations and separate trace sinks,
+without changing the operation result. On Windows, the trace can also include file
+access events and outbound connection denials from the Security log. For the required audit policies, file settings,
+and trace fields, see [Windows diagnostic auditing](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-diagnostic-auditing).
 
 The public API is synchronous. Internal network gateways may use helper
 threads or asynchronous tasks. An async application only needs to run the

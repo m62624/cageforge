@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_process_creation_failed] Windows process creation failed. The requested object and exact authorization cause are not established.
+  stage: create process
+  platform: windows
+  operation: create_process
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "launch",
+  "code": "windows_process_creation_failed",
+  "decision_source": "os",
+  "message": "Windows process creation failed. The requested object and exact authorization cause are not established.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "create_process",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "spawn"
+}

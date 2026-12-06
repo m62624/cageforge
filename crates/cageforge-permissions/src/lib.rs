@@ -11,7 +11,10 @@
 
 #![deny(missing_docs)]
 
+mod diagnostic;
 mod owner_directory;
+
+pub use diagnostic::{PermissionDiagnosticCategory, PermissionDiagnosticMetadata};
 pub use owner_directory::{
     OwnerDirectoryError, OwnerDirectoryPolicy, open_owner_directory, verify_owner_directory,
 };

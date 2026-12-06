@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_network_runtime_shutdown_timeout] The network gateway cleanup exceeded its deadline.
+  stage: cleanup
+  platform: macos
+  operation: cleanup_gateway
+  decision source: unknown
+
+JSON:
+{
+  "category": "timeout",
+  "code": "macos_network_runtime_shutdown_timeout",
+  "decision_source": "unknown",
+  "message": "The network gateway cleanup exceeded its deadline.",
+  "operation": "cleanup_gateway",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "cleanup"
+}

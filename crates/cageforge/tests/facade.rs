@@ -195,3 +195,74 @@ fn native_selection_preserves_the_typed_initialization_error() {
             .is::<cageforge::LinuxBackendError>()
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_report_preserves_typed_classification_without_config() {
+    use cageforge::{BackendDiagnostic, DiagnosticCategory, DiagnosticStage, LinuxBackendError};
+    let error = LinuxBackendError::ProcessTimedOut;
+    let direct = error.diagnostic_report();
+    let wrapped = cageforge::SandboxExecutionError::Wait {
+        source: Box::new(error),
+    };
+    assert_eq!(direct, cageforge::native_diagnostic_report(&wrapped));
+    assert_eq!(direct.category, DiagnosticCategory::Timeout);
+    assert_eq!(direct.stage, DiagnosticStage::Wait);
+    assert_eq!(direct.code, "linux_process_timed_out");
+    assert_eq!(
+        cageforge::native_diagnostic_metadata(&wrapped).code(),
+        "linux_native_error"
+    );
+    use std::error::Error;
+    assert!(wrapped.source().unwrap().is::<LinuxBackendError>());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn typed_launch_errno_report_is_shared_without_toml() {
+    use cageforge::{
+        BackendDiagnostic, DiagnosticCategory, DiagnosticDecisionSource, LinuxBackendError,
+        NativeDiagnosticFact, SandboxExecutionError,
+    };
+    let error = LinuxBackendError::ProcessSpawnFailed {
+        source: std::io::Error::from_raw_os_error(2),
+    };
+    let report = error.diagnostic_report();
+    assert_eq!(report.category, DiagnosticCategory::Launch);
+    assert_eq!(report.operation.as_deref(), Some("create_process"));
+    assert_eq!(report.decision_source, Some(DiagnosticDecisionSource::Os));
+    assert_eq!(
+        report.native,
+        vec![NativeDiagnosticFact::Errno { code: 2, api: None }]
+    );
+    let wrapped = SandboxExecutionError::Spawn {
+        source: Box::new(error),
+    };
+    assert_eq!(cageforge::native_diagnostic_report(&wrapped), report);
+    assert!(report.message.contains("exact authorization cause"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn portable_contract_report_survives_native_wrapper_without_toml() {
+    use cageforge::{
+        BackendCapability, BackendContractError, BackendDiagnostic, DiagnosticCategory,
+        DiagnosticResourceKind, LinuxBackendError,
+    };
+    let error = BackendContractError::UnsupportedCapability {
+        capability: BackendCapability::StdioPipe,
+    };
+    let mut expected = error.diagnostic_report();
+    assert_eq!(expected.category, DiagnosticCategory::Unsupported);
+    let resource = expected.resource.as_ref().unwrap();
+    assert_eq!(resource.kind, DiagnosticResourceKind::Capability);
+    assert_eq!(resource.value.as_deref(), Some("stdio_pipe"));
+    let wrapped = LinuxBackendError::Contract(error);
+    expected.platform = Some("linux".to_owned());
+    assert_eq!(wrapped.diagnostic_report(), expected);
+    assert_eq!(cageforge::native_diagnostic_report(&wrapped), expected);
+    assert_eq!(
+        cageforge::native_diagnostic_metadata(&wrapped).code(),
+        "linux_native_error"
+    );
+}

@@ -1,0 +1,31 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_program_requires_executable_root] The executable was rejected by the effective executable-root policy.
+  stage: prepare backend
+  platform: macos
+  field: runtime.executable_roots
+  operation: validate_executable
+  resource: path /configured-program
+  decision source: Cageforge policy
+  workload: not created
+
+JSON:
+{
+  "category": "policy_denied",
+  "code": "macos_program_requires_executable_root",
+  "decision_source": "cageforge_policy",
+  "field": "runtime.executable_roots",
+  "message": "The executable was rejected by the effective executable-root policy.",
+  "operation": "validate_executable",
+  "platform": "macos",
+  "resource": {
+    "kind": "path",
+    "value": "/configured-program"
+  },
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare",
+  "workload_state": "not_created"
+}

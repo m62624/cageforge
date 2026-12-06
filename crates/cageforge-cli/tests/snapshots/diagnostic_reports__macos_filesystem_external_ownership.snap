@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_filesystem_external_ownership] The requested filesystem ownership is not supported by this backend.
+  stage: prepare backend
+  platform: macos
+  operation: prepare_filesystem
+  decision source: unknown
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "macos_filesystem_external_ownership",
+  "decision_source": "unknown",
+  "message": "The requested filesystem ownership is not supported by this backend.",
+  "operation": "prepare_filesystem",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[stream_direction_unsupported] The requested standard stream does not support this operation.
+  stage: run workload
+  operation: access_stream
+
+JSON:
+{
+  "category": "stream",
+  "code": "stream_direction_unsupported",
+  "message": "The requested standard stream does not support this operation.",
+  "operation": "access_stream",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "run"
+}

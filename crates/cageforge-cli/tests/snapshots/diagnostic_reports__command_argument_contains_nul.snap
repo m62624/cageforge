@@ -1,0 +1,20 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[command_argument_contains_nul] A command argument contains an invalid NUL character.
+  stage: resolve profile
+  field: command.args
+  operation: validate_command
+
+JSON:
+{
+  "category": "configuration",
+  "code": "command_argument_contains_nul",
+  "field": "command.args",
+  "message": "A command argument contains an invalid NUL character.",
+  "operation": "validate_command",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

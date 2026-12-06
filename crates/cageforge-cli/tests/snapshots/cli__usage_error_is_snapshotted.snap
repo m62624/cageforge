@@ -2,4 +2,5 @@
 source: crates/cageforge-cli/tests/cli.rs
 expression: "String::from_utf8_lossy(&output.stderr)"
 ---
-cageforge-cli: revoking all permission grants requires --yes
+cageforge-cli: [cli_store_confirmation_required] Revoking every grant requires explicit confirmation.
+  stage: authorize operation

@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[owner_directory_reparse_point] The requested directory did not pass native path verification.
+  stage: authorize operation
+  operation: verify_owner_directory
+
+JSON:
+{
+  "category": "permission",
+  "code": "owner_directory_reparse_point",
+  "message": "The requested directory did not pass native path verification.",
+  "operation": "verify_owner_directory",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

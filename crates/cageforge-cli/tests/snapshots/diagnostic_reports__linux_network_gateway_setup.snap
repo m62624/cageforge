@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_network_gateway_setup] The network gateway could not be prepared.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_gateway
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_network_gateway_setup",
+  "decision_source": "os",
+  "message": "The network gateway could not be prepared.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "prepare_gateway",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

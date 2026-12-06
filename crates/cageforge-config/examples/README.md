@@ -41,16 +41,12 @@ profile.
 | [`permission-inheritance.toml`](permission-inheritance.toml) | Approval merge and platform override | Scalar inheritance, child overrides, and Windows approval overlay |
 | [`platform-targets-unix.toml`](platform-targets-unix.toml) | Linux/macOS path and socket syntax | All portable filesystem and network rule fields |
 | [`platform-targets-windows.toml`](platform-targets-windows.toml) | Windows-native equivalent | Drive-qualified paths and the same portable policy fields |
-| [`local-ipc-platforms.toml`](local-ipc-platforms.toml) | Portable local IPC declaration | Unix sockets on Linux/macOS and named-pipe validation on Windows |
+| [`local-ipc-platforms.toml`](local-ipc-platforms.toml) | Portable local IPC declaration | Unix sockets on Linux/macOS and OS-managed pipe access on Windows |
 | [`runnable/macos/runtime-executable.toml`](runnable/macos/runtime-executable.toml) | macOS runtime executable mapping | Separate read access from Seatbelt `file-map-executable` access |
 
-Local IPC endpoint syntax is platform-specific inside one portable document:
-`local_ipc.unix_sockets` contains absolute POSIX paths for Linux/macOS, while
-`local_ipc.named_pipes` contains names from the Windows `\\.\pipe\` namespace.
-Rust callers use `LocalIpcEndpoint`; Python and Java/Kotlin permission requests
-expose the same endpoint kinds as typed values.
-The selected native backend must prove enforcement before launch; unsupported
-endpoint types fail closed.
+The platform overlays select Unix-socket paths on Linux/macOS and
+`windows_named_pipe_mode` on Windows. An explicit pipe list in the Windows
+profile produces a configuration error. See the [unsupported Windows example](CONFIGURATION_GUIDE.md#first-launch-and-local-ipc).
 
 The configuration test suite parses every checked-in TOML file. Each
 target-specific native crate also loads the examples through the Rust API and
@@ -74,16 +70,9 @@ needs the resources it uses to start and run:
 - `network.mode = "disabled"` unless the application explicitly needs a different
   network mode.
 
-The local-IPC rule is then added separately for the exact endpoint. On Linux
-and macOS that endpoint is an absolute Unix-socket path. On Windows it is a
-local `\\.\pipe\...` named pipe. Allowing an IPC endpoint does not grant the
-working directory, arbitrary files, TCP loopback, or other sockets. A missing
-resource must be added to the appropriate policy section and profile; it is
-not inferred from the IPC rule.
-
-The [`local-ipc-platforms.toml`](local-ipc-platforms.toml) file is the
-strict policy example. The Windows backend refuses this profile before launch. The [runnable Windows example](runnable/windows/smoke.toml) explicitly delegates local named-pipe decisions to Windows. Each platform overlay selects the native endpoint syntax for the current OS. Use the overlay for the host that will run the
-command; the other endpoint kinds are not translated or silently widened.
+The [local IPC profile](local-ipc-platforms.toml) shows how to combine those
+platform choices. The [Windows smoke profile](runnable/windows/smoke.toml)
+also supplies a command.
 
 The [`runnable/macos/runtime-executable.toml`](runnable/macos/runtime-executable.toml)
 profile shows the macOS case where reading a custom runtime directory is not

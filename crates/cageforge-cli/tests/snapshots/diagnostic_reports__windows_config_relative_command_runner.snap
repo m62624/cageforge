@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_config_relative_command_runner] The Windows command runner path must be absolute.
+  stage: load configuration
+  platform: windows
+  operation: validate_backend_config
+  decision source: unknown
+
+JSON:
+{
+  "category": "configuration",
+  "code": "windows_config_relative_command_runner",
+  "decision_source": "unknown",
+  "message": "The Windows command runner path must be absolute.",
+  "operation": "validate_backend_config",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_load"
+}

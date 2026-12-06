@@ -1,0 +1,48 @@
+---
+source: crates/cageforge-cli/tests/cli.rs
+expression: "serde_json::to_string_pretty(&report).unwrap()"
+---
+{
+  "category": "configuration",
+  "code": "cli_usage_error",
+  "message": "An unrecognized command was supplied. Consult --help for available commands.",
+  "operation": "parse_arguments",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_load",
+  "trace": {
+    "collectors": {
+      "lifecycle": "available",
+      "native_operations": "unavailable"
+    },
+    "dropped_events": 0,
+    "events": [
+      {
+        "attribution": "observation",
+        "operation": "parse_arguments",
+        "outcome": "started",
+        "sequence": 1
+      },
+      {
+        "attribution": "observation",
+        "operation": "parse_arguments",
+        "outcome": "failed",
+        "sequence": 2
+      },
+      {
+        "attribution": "observation",
+        "failure": {
+          "category": "configuration",
+          "stage": "config_load"
+        },
+        "operation": "report_failure",
+        "outcome": "failed",
+        "sequence": 3
+      }
+    ],
+    "execution_id": 1,
+    "kind": "diagnostic_trace",
+    "schema_version": 1,
+    "truncated": false
+  }
+}

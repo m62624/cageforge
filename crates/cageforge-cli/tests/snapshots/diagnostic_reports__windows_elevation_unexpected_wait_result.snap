@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_elevation_unexpected_wait_result] The Windows setup helper returned an unexpected wait result.
+  stage: wait for workload
+  platform: windows
+  operation: wait_setup_helper
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_elevation_unexpected_wait_result",
+  "decision_source": "unknown",
+  "message": "The Windows setup helper returned an unexpected wait result.",
+  "operation": "wait_setup_helper",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "wait"
+}

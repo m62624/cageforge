@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_network_gateway] The network gateway could not be initialized.
+  stage: prepare backend
+  platform: windows
+  operation: initialize_gateway
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_network_gateway",
+  "decision_source": "unknown",
+  "message": "The network gateway could not be initialized.",
+  "operation": "initialize_gateway",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

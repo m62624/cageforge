@@ -1,0 +1,13 @@
+---
+source: crates/cageforge-cli/tests/cli.rs
+expression: json
+---
+{
+  "category": "configuration",
+  "code": "cli_usage_error",
+  "message": "A command-line value is invalid. Consult the command help for accepted values.",
+  "operation": "parse_arguments",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_load"
+}

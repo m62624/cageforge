@@ -1,0 +1,31 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_stream_null_open] The null device could not be opened for the standard stream.
+  stage: prepare backend
+  platform: windows
+  field: stdio.stdout
+  operation: prepare_stream
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "stream",
+  "code": "windows_stream_null_open",
+  "decision_source": "os",
+  "field": "stdio.stdout",
+  "message": "The null device could not be opened for the standard stream.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "prepare_stream",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

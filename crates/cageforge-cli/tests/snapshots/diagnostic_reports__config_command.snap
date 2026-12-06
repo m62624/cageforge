@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[command_empty_program] The command program must not be empty.
+  stage: resolve profile
+  profile: fixture-profile
+  field: command.program
+  operation: validate_command
+
+JSON:
+{
+  "category": "configuration",
+  "code": "command_empty_program",
+  "field": "command.program",
+  "message": "The command program must not be empty.",
+  "operation": "validate_command",
+  "profile": "fixture-profile",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

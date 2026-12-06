@@ -1,0 +1,20 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[path_declaration_parent_traversal] The path declaration contains a parent traversal.
+  stage: resolve profile
+  field: workspace_roots
+  operation: resolve_path
+
+JSON:
+{
+  "category": "configuration",
+  "code": "path_declaration_parent_traversal",
+  "field": "workspace_roots",
+  "message": "The path declaration contains a parent traversal.",
+  "operation": "resolve_path",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

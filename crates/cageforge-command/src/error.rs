@@ -65,3 +65,110 @@ pub enum CommandError {
         supplied: EnvironmentBase,
     },
 }
+
+/// Stable presentation metadata for a typed command error.
+/// The original typed error remains the failure contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CommandDiagnosticMetadata {
+    /// Stable detailed code.
+    pub code: &'static str,
+    /// Known operation or validation step.
+    pub operation: &'static str,
+    /// Safe English explanation, without arbitrary input values.
+    pub summary: &'static str,
+    /// Logical command field, not its arbitrary value.
+    pub field: Option<&'static str>,
+}
+
+impl CommandError {
+    /// Classifies the error without copying arbitrary input values.
+    pub fn diagnostic_metadata(&self) -> CommandDiagnosticMetadata {
+        match self {
+            Self::EmptyProgram => CommandDiagnosticMetadata {
+                code: "command_empty_program",
+                operation: "validate_command",
+                summary: "The command program must not be empty.",
+                field: Some("command.program"),
+            },
+            Self::ProgramContainsNul => CommandDiagnosticMetadata {
+                code: "command_program_contains_nul",
+                operation: "validate_command",
+                summary: "The command program contains an invalid NUL character.",
+                field: Some("command.program"),
+            },
+            Self::ArgumentContainsNul => CommandDiagnosticMetadata {
+                code: "command_argument_contains_nul",
+                operation: "validate_command",
+                summary: "A command argument contains an invalid NUL character.",
+                field: Some("command.args"),
+            },
+            Self::EmptyWorkingDirectory => CommandDiagnosticMetadata {
+                code: "command_empty_working_directory",
+                operation: "validate_working_directory",
+                summary: "The working directory must not be empty.",
+                field: Some("command.working_directory"),
+            },
+            Self::WorkingDirectoryContainsNul => CommandDiagnosticMetadata {
+                code: "command_working_directory_contains_nul",
+                operation: "validate_working_directory",
+                summary: "The working directory contains an invalid NUL character.",
+                field: Some("command.working_directory"),
+            },
+            Self::WorkingDirectoryParentTraversal { .. } => CommandDiagnosticMetadata {
+                code: "command_working_directory_parent_traversal",
+                operation: "validate_working_directory",
+                summary: "The working directory contains a parent traversal component.",
+                field: Some("command.working_directory"),
+            },
+            Self::EmptyEnvironmentName => CommandDiagnosticMetadata {
+                code: "command_empty_environment_name",
+                operation: "validate_environment",
+                summary: "An environment variable name is empty.",
+                field: Some("command.environment"),
+            },
+            Self::EnvironmentNameContainsEquals => CommandDiagnosticMetadata {
+                code: "command_environment_name_contains_equals",
+                operation: "validate_environment",
+                summary: "An environment variable name contains an equals sign.",
+                field: Some("command.environment"),
+            },
+            Self::EnvironmentNameContainsNul => CommandDiagnosticMetadata {
+                code: "command_environment_name_contains_nul",
+                operation: "validate_environment",
+                summary: "An environment variable name contains an invalid NUL character.",
+                field: Some("command.environment"),
+            },
+            Self::EnvironmentValueContainsNul => CommandDiagnosticMetadata {
+                code: "command_environment_value_contains_nul",
+                operation: "validate_environment",
+                summary: "An environment variable value contains an invalid NUL character.",
+                field: Some("command.environment"),
+            },
+            Self::EmptyEnvironmentPattern => CommandDiagnosticMetadata {
+                code: "command_empty_environment_pattern",
+                operation: "validate_environment",
+                summary: "An environment filter pattern is empty.",
+                field: Some("command.environment"),
+            },
+            Self::EnvironmentPatternContainsNul => CommandDiagnosticMetadata {
+                code: "command_environment_pattern_contains_nul",
+                operation: "validate_environment",
+                summary: "An environment filter pattern contains an invalid NUL character.",
+                field: Some("command.environment"),
+            },
+            Self::EnvironmentPatternContainsEquals => CommandDiagnosticMetadata {
+                code: "command_environment_pattern_contains_equals",
+                operation: "validate_environment",
+                summary: "An environment filter pattern contains an equals sign.",
+                field: Some("command.environment"),
+            },
+            Self::EnvironmentBaseTooPermissive { .. } => CommandDiagnosticMetadata {
+                code: "command_environment_base_too_permissive",
+                operation: "prepare_environment",
+                summary: "The supplied environment base is broader than the requested environment permits.",
+                field: Some("command.environment"),
+            },
+        }
+    }
+}

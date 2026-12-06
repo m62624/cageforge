@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[permission_store_invalid_page_size] The requested page size is outside the supported range.
+  stage: authorize operation
+  operation: list_permission_grants
+
+JSON:
+{
+  "category": "permission",
+  "code": "permission_store_invalid_page_size",
+  "message": "The requested page size is outside the supported range.",
+  "operation": "list_permission_grants",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

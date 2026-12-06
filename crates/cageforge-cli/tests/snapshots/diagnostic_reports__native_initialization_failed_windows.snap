@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[native_initialization_failed] Native sandbox initialization failed. The exact cause is not established.
+  stage: prepare backend
+  platform: windows
+  operation: initialize_backend
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "native_initialization_failed",
+  "decision_source": "os",
+  "message": "Native sandbox initialization failed. The exact cause is not established.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "initialize_backend",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

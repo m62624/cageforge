@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[owner_directory_not_directory] The requested object is not a directory.
+  stage: authorize operation
+  operation: verify_owner_directory
+
+JSON:
+{
+  "category": "permission",
+  "code": "owner_directory_not_directory",
+  "message": "The requested object is not a directory.",
+  "operation": "verify_owner_directory",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_filesystem_base_unavailable] The requested filesystem policy does not provide the required runtime base.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_filesystem
+  decision source: unknown
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "windows_filesystem_base_unavailable",
+  "decision_source": "unknown",
+  "message": "The requested filesystem policy does not provide the required runtime base.",
+  "operation": "prepare_filesystem",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

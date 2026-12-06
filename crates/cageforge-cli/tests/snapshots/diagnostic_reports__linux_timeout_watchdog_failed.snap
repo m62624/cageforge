@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_timeout_watchdog_failed] The workload timeout operation failed.
+  stage: run workload
+  platform: linux
+  operation: enforce_timeout
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "runtime",
+  "code": "linux_timeout_watchdog_failed",
+  "decision_source": "os",
+  "message": "The workload timeout operation failed.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "enforce_timeout",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "run"
+}

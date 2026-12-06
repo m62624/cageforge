@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_timeout_pid_out_of_range] The workload timeout could not be represented by this backend.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_timeout
+  decision source: unknown
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "linux_timeout_pid_out_of_range",
+  "decision_source": "unknown",
+  "message": "The workload timeout could not be represented by this backend.",
+  "operation": "prepare_timeout",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

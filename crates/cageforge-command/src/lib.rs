@@ -32,7 +32,7 @@ pub use environment::{
     CoreEnvironment, EnvironmentBase, EnvironmentFilterAction, EnvironmentInput,
     EnvironmentNameKey, EnvironmentOverride, EnvironmentPattern, EnvironmentSpec,
 };
-pub use error::CommandError;
+pub use error::{CommandDiagnosticMetadata, CommandError};
 pub use request::CommandRequest;
 pub use stdio::{StdioMode, StdioSpec};
 pub use timeout::TimeoutPolicy;

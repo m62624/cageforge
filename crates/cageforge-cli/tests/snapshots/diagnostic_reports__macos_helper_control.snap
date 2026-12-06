@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_helper_control] The macOS helper control operation failed.
+  stage: prepare backend
+  platform: macos
+  operation: prepare_helper
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "macos_helper_control",
+  "decision_source": "unknown",
+  "message": "The macOS helper control operation failed.",
+  "operation": "prepare_helper",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

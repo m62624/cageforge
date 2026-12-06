@@ -1,0 +1,16 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[invalid_profile_name] The configuration contains an invalid profile name.
+  stage: resolve profile
+
+JSON:
+{
+  "category": "configuration",
+  "code": "invalid_profile_name",
+  "message": "The configuration contains an invalid profile name.",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

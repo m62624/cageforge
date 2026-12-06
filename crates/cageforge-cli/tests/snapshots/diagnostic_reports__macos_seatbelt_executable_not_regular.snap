@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_seatbelt_executable_not_regular] The configured macOS launcher is not a regular file.
+  stage: prepare backend
+  platform: macos
+  operation: validate_launcher
+  decision source: unknown
+
+JSON:
+{
+  "category": "configuration",
+  "code": "macos_seatbelt_executable_not_regular",
+  "decision_source": "unknown",
+  "message": "The configured macOS launcher is not a regular file.",
+  "operation": "validate_launcher",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

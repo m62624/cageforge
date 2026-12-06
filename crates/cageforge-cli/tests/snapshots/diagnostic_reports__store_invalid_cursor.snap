@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[permission_store_invalid_cursor] The supplied permission-store listing cursor is invalid.
+  stage: authorize operation
+  operation: list_permission_grants
+
+JSON:
+{
+  "category": "permission",
+  "code": "permission_store_invalid_cursor",
+  "message": "The supplied permission-store listing cursor is invalid.",
+  "operation": "list_permission_grants",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

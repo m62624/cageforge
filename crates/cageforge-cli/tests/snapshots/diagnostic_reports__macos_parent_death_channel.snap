@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_parent_death_channel] A required process resource could not be prepared.
+  stage: prepare backend
+  platform: macos
+  operation: prepare_boundary
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "macos_parent_death_channel",
+  "decision_source": "os",
+  "message": "A required process resource could not be prepared.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "prepare_boundary",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

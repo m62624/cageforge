@@ -218,10 +218,10 @@ impl BoundaryTerminator {
     }
 
     #[allow(unsafe_code)]
-    pub(crate) fn verify_child_job_membership(
+    pub(crate) fn verified_child_process(
         &self,
         process_id: u32,
-    ) -> Result<(), ParentBoundaryError> {
+    ) -> Result<OwnedHandle, ParentBoundaryError> {
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id) };
         if process.is_null() {
             return Err(ParentBoundaryError::ChildProcessOpen {
@@ -255,7 +255,7 @@ impl BoundaryTerminator {
         if assigned == 0 {
             Err(ParentBoundaryError::ChildOutsideJob { process_id })
         } else {
-            Ok(())
+            Ok(process)
         }
     }
 

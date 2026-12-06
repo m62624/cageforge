@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[preflight_approval_timeout] The approval host did not respond before the deadline.
+  stage: authorize operation
+  operation: authorize
+
+JSON:
+{
+  "category": "timeout",
+  "code": "preflight_approval_timeout",
+  "message": "The approval host did not respond before the deadline.",
+  "operation": "authorize",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

@@ -30,11 +30,9 @@ writable workspace root.
 
 ### First launch and local IPC
 
-The first launch must declare the ordinary command resources and the IPC
-resource independently. A local-IPC entry only authorizes the named endpoint;
-it does not authorize the executable's runtime files, the working directory,
-or network access. A minimal restricted profile therefore normally looks like
-this:
+Declare filesystem and local IPC settings separately. This example selects a
+Unix socket on Linux and macOS. On Windows it delegates pipe access to Windows
+permissions for the sandbox token.
 
 ```toml
 [profiles.tool.filesystem]
@@ -54,23 +52,25 @@ unix_sockets = ["/run/tool/service.sock"]
 unix_sockets = ["/var/run/tool/service.sock"]
 
 [profiles.tool.platforms.windows.local_ipc]
-named_pipes = ['\\.\pipe\tool-service']
+windows_named_pipe_mode = "os_policy"
 ```
 
 Use `workspace-root` only when the command actually starts in or writes to the
 workspace. Add other filesystem rules explicitly for other inputs or outputs.
-The platform overlay changes only the native endpoint spelling: Linux and
-macOS use absolute Unix-socket paths, while Windows uses the local named-pipe
-namespace. An IPC rule never enables TCP loopback or unrelated local IPC.
+In the Windows example the program and its descendants can open any local pipe
+permitted by their token and the pipe's security descriptor. A mandatory
+strict ceiling prevents this launch. File and TCP permissions apply independently.
 
-The Windows backend returns `windows_unsupported_capability` before starting a command with this strict profile. For an owner-approved command that can use the existing Windows pipe permissions, replace the entire Windows `local_ipc` table above with:
+**Unsupported Windows example.** Resolving the following profile for Windows
+returns a configuration error at `local_ipc.named_pipes`, before launch:
 
 ```toml
 [profiles.tool.platforms.windows.local_ipc]
-windows_named_pipe_mode = "os_policy"
+named_pipes = ['\\.\pipe\tool-service']
 ```
 
-The program and its descendants can then use any local named pipe accessible to their sandbox token. File and network restrictions still apply. A mandatory strict ceiling blocks this launch. The CLI, Rust, Python and JVM APIs share the same profile.
+Keep the default `strict` mode if isolation is mandatory. The current native
+Windows backend refuses to launch a command that requires strict isolation.
 
 Linux also needs a compatible Bubblewrap and unprivileged namespaces. The
 bundled feature supplies the pinned Bubblewrap resource:
@@ -206,9 +206,8 @@ working directory is the workspace.
 - `filesystem` selects restricted, unrestricted, or externally owned access;
 - `network` selects disabled, direct enabled, or external ownership and can
   restrict domains and Unix sockets;
-- `local_ipc` declares typed platform endpoints: absolute Unix sockets under
-  the Linux/macOS overlays and local `\\.\pipe\name` named pipes under the
-  Windows overlay;
+- `local_ipc` selects Unix-socket paths in the Linux/macOS overlays or the
+  named-pipe mode in the Windows overlay;
 - `command` contains the executable, argv, working directory, environment,
   stdio, and timeout;
 - `command.environment` applies the documented base/filter/set/remove stages;
@@ -259,12 +258,9 @@ field-by-field, and a platform overlay is applied after inheritance. In that
 example the Windows overlay disables approval while retaining the inherited
 timeout and persistence values for inspection.
 
-For Local IPC, use [`local-ipc-platforms.toml`](local-ipc-platforms.toml).
-Linux and macOS retain the existing Unix-socket enforcement. Windows validates
-named-pipe names and enforces the exact local endpoint through the Windows
-native boundary. A Unix socket requested on Windows remains a typed
-unsupported-capability error; the request is never converted to TCP or
-launched without the requested boundary.
+The [local IPC example](local-ipc-platforms.toml) demonstrates Unix-socket
+rules on Linux and macOS and Windows-managed pipe access on Windows. The
+[Windows smoke profile](runnable/windows/smoke.toml) includes a command to run.
 
 Approval is disabled when the `[profiles.<name>.approval]` section is omitted.
 `mode = "preflight"` is fail-closed: an absent or late approval denies the

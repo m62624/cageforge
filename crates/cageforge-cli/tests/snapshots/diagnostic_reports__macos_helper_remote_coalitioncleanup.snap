@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_helper_remote_failure] The macOS helper reported an operational failure. The exact authorization cause is not established.
+  stage: cleanup
+  platform: macos
+  operation: cleanup_boundary
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "cleanup",
+  "code": "macos_helper_remote_failure",
+  "decision_source": "os",
+  "message": "The macOS helper reported an operational failure. The exact authorization cause is not established.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "cleanup_boundary",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "cleanup"
+}

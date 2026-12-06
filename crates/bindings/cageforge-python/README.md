@@ -87,9 +87,9 @@ runtime then authorizes the grant against the exact identity that was approved.
 
 `PermissionRequest.local_ipc()` returns frozen typed `LocalIpcEndpoint` values.
 Their `kind` is `unix_socket` or `windows_named_pipe`, and `value` is the
-validated native endpoint. The platform overlay selects which endpoint kind
-is present; a Windows named-pipe request remains fail-closed if the native
-backend cannot prove the required isolation.
+validated native endpoint. A Windows TOML profile containing `named_pipes`
+raises `CageforgeConfigurationError` during resolution. See
+[Windows named pipes](#windows-named-pipes) for the supported mode choices.
 
 ### Persistent grants and store paths
 
@@ -183,13 +183,38 @@ failures use typed exceptions under `CageforgeError`, including
 `CageforgeProcessError`:
 
 ```python
+import json
 from cageforge import Cageforge, CageforgeConfigurationError
 
 try:
     Cageforge.check_toml("not valid = [")
 except CageforgeConfigurationError as error:
     print(f"invalid Cageforge configuration: {error}")
+    if error.diagnostic_json is not None:
+        report = json.loads(error.diagnostic_json)
+        print(report["code"], report["stage"])
 ```
+
+`CageforgeError.diagnostic_json` is optional: when supplied, it contains the
+complete versioned Rust report with the same stable code and known facts as
+the CLI. Existing exception classes and configuration/source attributes are
+unchanged. Inspect structured fields rather than parsing exception text.
+Closed process handles, unavailable streams and typed stream I/O failures
+also carry the shared process-access report. Stream payloads are not included.
+Native owner-directory verification failures also expose a report, without
+requiring TOML or a sandbox launch. Missing grants and other host-side
+preflight access failures also carry the shared report without inferring
+an explicit owner denial. Runtime-input validation and composition failures
+retain their owning domain report instead of a raw error string. Missing
+packaged native resources identify the known required basename rather than
+a private installation path.
+CLI trace flags are CLI options, not Python API arguments.
+
+Before launch, `Cageforge.trace_support_json()` reports which file events the host can
+observe. On Windows, `windows_file_audit_policy` and
+`windows_handle_manipulation_audit_policy` each report the system success and
+failure flags, or the Win32 error from querying that policy. For file access auditing and `windows_filtering_platform_connection_audit_policy`
+for outbound denials, see [Windows diagnostic auditing](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-diagnostic-auditing).
 
 ## Windows setup and native resources
 

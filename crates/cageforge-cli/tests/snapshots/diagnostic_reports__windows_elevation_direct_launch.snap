@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_elevation_direct_launch] The Windows setup helper could not complete its operation.
+  stage: unknown
+  platform: windows
+  operation: run_setup_helper
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_elevation_direct_launch",
+  "decision_source": "os",
+  "message": "The Windows setup helper could not complete its operation.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "run_setup_helper",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "unknown"
+}

@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[path_declaration_empty] The path declaration is empty.
+  stage: resolve profile
+  operation: resolve_path
+
+JSON:
+{
+  "category": "configuration",
+  "code": "path_declaration_empty",
+  "message": "The path declaration is empty.",
+  "operation": "resolve_path",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

@@ -222,7 +222,10 @@ dependencies = [
  "cageforge-policy-compose",
  "pretty_assertions",
  "proptest",
+ "serde",
+ "serde_json",
  "thiserror",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -240,7 +243,9 @@ name = "cageforge-cli"
 version = "0.8.0"
 dependencies = [
  "cageforge",
+ "cageforge-network-proxy",
  "clap",
+ "getrandom 0.4.3",
  "insta",
  "serde_json",
  "tempfile",
@@ -261,6 +266,7 @@ dependencies = [
 name = "cageforge-config"
 version = "0.8.0"
 dependencies = [
+ "cageforge-backend-api",
  "cageforge-command",
  "cageforge-network-proxy",
  "cageforge-path",

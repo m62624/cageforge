@@ -12,6 +12,8 @@ Preflight approval is disabled unless the selected TOML profile sets `approval.m
 
 The `permissions` subcommands list one bounded page or revoke host-owned persistent approvals without changing a running sandbox.
 
+Diagnostics use human-readable stderr by default. Select JSON with --diagnostic-format json or add --diagnostic-trace for more detail. Neither option changes policy or the command result.
+
 Usage: cageforge-cli [OPTIONS] <COMMAND>
 
 Commands:
@@ -30,6 +32,9 @@ Options:
 
           [default: human]
 
+      --diagnostic-trace
+          Trace the sandbox lifecycle and available Windows file and network audit events
+
   -h, --help
           Print help (see a summary with '-h')
 
@@ -40,6 +45,9 @@ EXAMPLES:
   cageforge-cli run --config sandbox.toml --profile isolated -- untrusted-program --safe-mode
   cageforge-cli run --config sandbox.toml --profile build -- cargo test --workspace
   cageforge-cli run --config permission-preflight.toml --approve --permission-store /path/to/permissions.json -- tool
+  cageforge-cli --diagnostic-format json permissions list --page-size 0
+  cageforge-cli --diagnostic-trace schema
+  cageforge-cli --diagnostic-trace --diagnostic-format json run --config sandbox.toml --profile isolated -- untrusted-program
   cageforge-cli permissions list --page-size 50
   cageforge-cli permissions revoke --id <grant-id>
   cageforge-cli permissions revoke-all --yes

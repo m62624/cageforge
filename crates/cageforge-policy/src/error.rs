@@ -100,3 +100,104 @@ pub enum PolicyError {
         reason: &'static str,
     },
 }
+
+/// Stable presentation metadata for a typed policy error.
+/// The original typed error remains the failure contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PolicyDiagnosticMetadata {
+    /// Stable detailed code.
+    pub code: &'static str,
+    /// Known operation or validation step.
+    pub operation: &'static str,
+    /// Safe English explanation, without arbitrary input values.
+    pub summary: &'static str,
+    /// Whether the error identifies an unsupported portable operation.
+    pub unsupported: bool,
+}
+
+impl PolicyError {
+    /// Classifies the error without copying arbitrary input values.
+    pub fn diagnostic_metadata(&self) -> PolicyDiagnosticMetadata {
+        match self {
+            Self::EmptyPath => PolicyDiagnosticMetadata {
+                code: "policy_empty_path",
+                operation: "validate_path",
+                summary: "The supplied policy path is empty.",
+                unsupported: false,
+            },
+            Self::ExpectedAbsolute { .. } => PolicyDiagnosticMetadata {
+                code: "policy_expected_absolute_path",
+                operation: "validate_path",
+                summary: "The supplied policy path must be absolute.",
+                unsupported: false,
+            },
+            Self::ExpectedRelative { .. } => PolicyDiagnosticMetadata {
+                code: "policy_expected_relative_path",
+                operation: "validate_path",
+                summary: "The supplied policy path must be workspace-relative.",
+                unsupported: false,
+            },
+            Self::PathContainsNul { .. } => PolicyDiagnosticMetadata {
+                code: "policy_path_contains_nul",
+                operation: "validate_path",
+                summary: "The supplied policy path contains an invalid NUL character.",
+                unsupported: false,
+            },
+            Self::ParentTraversal { .. } => PolicyDiagnosticMetadata {
+                code: "policy_parent_traversal",
+                operation: "validate_path",
+                summary: "The supplied policy path contains a disallowed parent traversal component.",
+                unsupported: false,
+            },
+            Self::InvalidDomainPattern { .. } => PolicyDiagnosticMetadata {
+                code: "policy_invalid_domain_pattern",
+                operation: "validate_policy",
+                summary: "The supplied domain pattern is invalid.",
+                unsupported: false,
+            },
+            Self::ResolvedAddressMismatch { .. } => PolicyDiagnosticMetadata {
+                code: "policy_resolved_address_mismatch",
+                operation: "validate_resolved_target",
+                summary: "The supplied resolved address does not match the target literal.",
+                unsupported: false,
+            },
+            Self::InvalidGlobPattern { .. } => PolicyDiagnosticMetadata {
+                code: "policy_invalid_glob_pattern",
+                operation: "validate_policy",
+                summary: "The supplied filesystem glob is invalid.",
+                unsupported: false,
+            },
+            Self::UnsupportedGlobAccess { .. } => PolicyDiagnosticMetadata {
+                code: "policy_unsupported_glob_access",
+                operation: "validate_policy",
+                summary: "The requested access mode is unsupported for filesystem glob rules.",
+                unsupported: true,
+            },
+            Self::InvalidProtectedPath { .. } => PolicyDiagnosticMetadata {
+                code: "policy_invalid_protected_path",
+                operation: "validate_policy",
+                summary: "The supplied protected relative path is invalid.",
+                unsupported: false,
+            },
+            Self::InvalidContext { .. } => PolicyDiagnosticMetadata {
+                code: "policy_invalid_context",
+                operation: "validate_context",
+                summary: "The supplied path resolution context is invalid.",
+                unsupported: false,
+            },
+            Self::InvalidRule { .. } => PolicyDiagnosticMetadata {
+                code: "policy_invalid_rule",
+                operation: "validate_policy",
+                summary: "The supplied policy rule is inconsistent.",
+                unsupported: false,
+            },
+            Self::InvalidLocalIpcEndpoint { .. } => PolicyDiagnosticMetadata {
+                code: "policy_invalid_local_ipc_endpoint",
+                operation: "validate_policy",
+                summary: "The supplied local IPC endpoint is invalid.",
+                unsupported: false,
+            },
+        }
+    }
+}

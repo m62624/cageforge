@@ -1,0 +1,31 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_program_requires_read] The effective filesystem policy does not permit reading the executable.
+  stage: prepare backend
+  platform: macos
+  field: command.program
+  operation: validate_executable
+  resource: path /configured-program
+  decision source: Cageforge policy
+  workload: not created
+
+JSON:
+{
+  "category": "policy_denied",
+  "code": "macos_program_requires_read",
+  "decision_source": "cageforge_policy",
+  "field": "command.program",
+  "message": "The effective filesystem policy does not permit reading the executable.",
+  "operation": "validate_executable",
+  "platform": "macos",
+  "resource": {
+    "kind": "path",
+    "value": "/configured-program"
+  },
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare",
+  "workload_state": "not_created"
+}

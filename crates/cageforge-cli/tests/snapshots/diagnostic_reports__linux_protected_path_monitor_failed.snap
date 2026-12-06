@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_protected_path_monitor_failed] A required monitoring operation failed.
+  stage: run workload
+  platform: linux
+  operation: run_workload
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "runtime",
+  "code": "linux_protected_path_monitor_failed",
+  "decision_source": "os",
+  "message": "A required monitoring operation failed.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "run_workload",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "run"
+}

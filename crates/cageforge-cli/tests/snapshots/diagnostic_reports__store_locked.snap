@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[permission_store_lock_failed] The persistent permission-store lock could not be acquired. A native status number is not available.
+  stage: authorize operation
+  operation: access_permission_store
+
+JSON:
+{
+  "category": "permission",
+  "code": "permission_store_lock_failed",
+  "message": "The persistent permission-store lock could not be acquired. A native status number is not available.",
+  "operation": "access_permission_store",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_unsupported_seccomp_architecture] The current architecture is unsupported by this backend.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_boundary
+  decision source: unknown
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "linux_unsupported_seccomp_architecture",
+  "decision_source": "unknown",
+  "message": "The current architecture is unsupported by this backend.",
+  "operation": "prepare_boundary",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

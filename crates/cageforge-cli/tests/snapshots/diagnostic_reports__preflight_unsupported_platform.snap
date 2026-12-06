@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[preflight_platform_unsupported] The requested host platform is unsupported.
+  stage: prepare backend
+  operation: prepare
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "preflight_platform_unsupported",
+  "message": "The requested host platform is unsupported.",
+  "operation": "prepare",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

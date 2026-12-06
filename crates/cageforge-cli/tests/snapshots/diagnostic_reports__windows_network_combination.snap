@@ -1,0 +1,31 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_network_combination] The requested network settings are not supported together.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_network
+  decision source: unknown
+  Causes (1):
+    1. [windows_network_external_ownership] This backend does not support external network ownership.
+
+JSON:
+{
+  "category": "unsupported",
+  "causes": [
+    {
+      "category": "unsupported",
+      "code": "windows_network_external_ownership",
+      "message": "This backend does not support external network ownership."
+    }
+  ],
+  "code": "windows_network_combination",
+  "decision_source": "unknown",
+  "message": "The requested network settings are not supported together.",
+  "operation": "prepare_network",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

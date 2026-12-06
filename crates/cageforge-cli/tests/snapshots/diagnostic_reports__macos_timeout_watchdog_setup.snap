@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_timeout_watchdog_setup] The workload timeout could not be prepared.
+  stage: prepare backend
+  platform: macos
+  operation: prepare_timeout
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "macos_timeout_watchdog_setup",
+  "decision_source": "os",
+  "message": "The workload timeout could not be prepared.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "prepare_timeout",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

@@ -96,6 +96,7 @@ impl BindingErrorKind {
 
 #[derive(Debug)]
 pub(crate) struct BindingDiagnostic {
+    json: Option<String>,
     pub(crate) code: String,
     pub(crate) category: Option<String>,
     pub(crate) hint: Option<String>,
@@ -109,10 +110,11 @@ pub(crate) struct BindingDiagnostic {
 }
 
 impl BindingDiagnostic {
-    pub(crate) fn from_config(error: &cageforge::ConfigError) -> Self {
-        let diagnostic = error.diagnostic();
+    pub(crate) fn from_config(error: &cageforge::ReportedConfigError) -> Self {
+        let diagnostic = error.error().diagnostic();
         let location = diagnostic.location();
         Self {
+            json: error.report().to_json().ok(),
             code: diagnostic.code().to_owned(),
             category: diagnostic.category().map(str::to_owned),
             hint: diagnostic.hint().map(str::to_owned),
@@ -135,12 +137,18 @@ impl BindingDiagnostic {
         command: &cageforge::CommandRequest,
         error: &(dyn std::error::Error + 'static),
     ) -> (Self, String) {
+        let report = cageforge::native_diagnostic_report_with_source(
+            source,
+            Some(command.command().program()),
+            error,
+        );
         let command = display_command(command);
         let diagnostic =
             cageforge::config_diagnostic_for_runtime_failure(source, Some(&command), error);
         let location = diagnostic.location();
         (
             Self {
+                json: report.to_json().ok(),
                 code: diagnostic.code().to_owned(),
                 category: diagnostic.category().map(str::to_owned),
                 hint: diagnostic.hint().map(str::to_owned),
@@ -156,7 +164,7 @@ impl BindingDiagnostic {
                 line: location.and_then(|value| i32::try_from(value.line).ok()),
                 column: location.and_then(|value| i32::try_from(value.column).ok()),
             },
-            diagnostic.render_human(),
+            report.render_human(),
         )
     }
 }
@@ -180,6 +188,7 @@ pub(crate) struct BindingError {
     pub(crate) kind: BindingErrorKind,
     message: String,
     diagnostic: Option<Box<BindingDiagnostic>>,
+    plain_report_json: Option<String>,
 }
 
 impl BindingError {
@@ -188,15 +197,26 @@ impl BindingError {
             kind,
             message: message.into(),
             diagnostic: None,
+            plain_report_json: None,
         }
     }
 
-    pub(crate) fn configuration(error: cageforge::ConfigError) -> Self {
-        let diagnostic = error.diagnostic();
+    pub(crate) fn with_report(kind: BindingErrorKind, report: cageforge::DiagnosticReport) -> Self {
+        Self {
+            kind,
+            message: report.render_human(),
+            diagnostic: None,
+            plain_report_json: report.to_json().ok(),
+        }
+    }
+
+    pub(crate) fn configuration(error: cageforge::ReportedConfigError) -> Self {
+        let report = error.report();
         Self {
             kind: BindingErrorKind::Configuration,
-            message: diagnostic.render_human(),
+            message: report.render_human(),
             diagnostic: Some(Box::new(BindingDiagnostic::from_config(&error))),
+            plain_report_json: None,
         }
     }
 
@@ -211,6 +231,7 @@ impl BindingError {
             message: rendered,
             kind,
             diagnostic: Some(Box::new(diagnostic)),
+            plain_report_json: None,
         }
     }
 
@@ -236,6 +257,7 @@ impl From<String> for BindingError {
             kind: BindingErrorKind::Internal,
             message,
             diagnostic: None,
+            plain_report_json: None,
         }
     }
 }
@@ -328,6 +350,38 @@ fn throw_diagnostic_exception(
             JValue::Object(hint.as_ref().map_or(JObject::null().as_ref(), |value| value.as_ref())),
         ],
     )?;
+    if let Some(json) = &diagnostic.json {
+        let json = env.new_string(json)?;
+        env.set_field(
+            &object,
+            jni::jni_str!("diagnosticJson"),
+            jni::jni_sig!("Ljava/lang/String;"),
+            JValue::Object(json.as_ref()),
+        )?;
+    }
+    let throwable = unsafe { JThrowable::from_raw(env, object.into_raw()) };
+    env.throw(throwable)
+}
+
+fn throw_report_exception(
+    env: &mut Env<'_>,
+    class: &JClass<'_>,
+    message: &str,
+    report_json: &str,
+) -> jni::errors::Result<()> {
+    let message = env.new_string(message)?;
+    let object = env.new_object(
+        class,
+        jni::jni_sig!("(Ljava/lang/String;)V"),
+        &[JValue::Object(message.as_ref())],
+    )?;
+    let json = env.new_string(report_json)?;
+    env.set_field(
+        &object,
+        jni::jni_str!("diagnosticJson"),
+        jni::jni_sig!("Ljava/lang/String;"),
+        JValue::Object(json.as_ref()),
+    )?;
     let throwable = unsafe { JThrowable::from_raw(env, object.into_raw()) };
     env.throw(throwable)
 }
@@ -345,7 +399,19 @@ impl<T: Default> ErrorPolicy<T, BindingError> for ThrowCageforgeException {
         if !env.exception_check() {
             let class = error.kind.class(env)?;
             if let Some(diagnostic) = error.diagnostic.as_ref() {
-                if throw_diagnostic_exception(env, &class, &error.message, diagnostic).is_err() {
+                // jni::Env::throw returns JavaException even when it has
+                // successfully installed the requested exception. Never
+                // replace that pending exception with a category-only one.
+                if throw_diagnostic_exception(env, &class, &error.message, diagnostic).is_err()
+                    && !env.exception_check()
+                {
+                    let message = jni::strings::JNIString::new(error.to_string());
+                    let _ = env.throw_new(class, message);
+                }
+            } else if let Some(report) = error.plain_report_json.as_deref() {
+                if throw_report_exception(env, &class, &error.message, report).is_err()
+                    && !env.exception_check()
+                {
                     let message = jni::strings::JNIString::new(error.to_string());
                     let _ = env.throw_new(class, message);
                 }

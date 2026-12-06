@@ -1,0 +1,20 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[preflight_escalation_disabled] This runtime does not have an enabled escalation plan.
+  stage: authorize operation
+  operation: request_escalation
+  decision source: unknown
+
+JSON:
+{
+  "category": "permission",
+  "code": "preflight_escalation_disabled",
+  "decision_source": "unknown",
+  "message": "This runtime does not have an enabled escalation plan.",
+  "operation": "request_escalation",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

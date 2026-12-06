@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_boundary_owned_by_recovery] The workload boundary is no longer controllable through this handle.
+  stage: cleanup
+  platform: linux
+  operation: cleanup_boundary
+  decision source: unknown
+
+JSON:
+{
+  "category": "cleanup",
+  "code": "linux_boundary_owned_by_recovery",
+  "decision_source": "unknown",
+  "message": "The workload boundary is no longer controllable through this handle.",
+  "operation": "cleanup_boundary",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "cleanup"
+}

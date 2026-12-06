@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[owner_directory_inspection_failed] The directory could not be inspected. The exact authorization cause is not established.
+  stage: authorize operation
+  operation: verify_owner_directory
+
+JSON:
+{
+  "category": "permission",
+  "code": "owner_directory_inspection_failed",
+  "message": "The directory could not be inspected. The exact authorization cause is not established.",
+  "operation": "verify_owner_directory",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

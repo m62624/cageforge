@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[owner_directory_owner_mismatch] The directory ownership does not satisfy the requested owner policy.
+  stage: authorize operation
+  operation: verify_owner_directory
+
+JSON:
+{
+  "category": "permission",
+  "code": "owner_directory_owner_mismatch",
+  "message": "The directory ownership does not satisfy the requested owner policy.",
+  "operation": "verify_owner_directory",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

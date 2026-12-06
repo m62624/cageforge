@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_owner_mismatch] The Windows setup belongs to a different owner.
+  stage: prepare backend
+  platform: windows
+  operation: verify_setup
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_setup_owner_mismatch",
+  "decision_source": "unknown",
+  "message": "The Windows setup belongs to a different owner.",
+  "operation": "verify_setup",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

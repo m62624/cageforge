@@ -118,7 +118,11 @@ The binding must keep these invariants from the Rust facade:
    global Windows objects implicitly.
 8. JNI handles are opaque, validated for zero/closed state, reclaimed exactly
    once, and never allow a Rust panic to cross the JNI boundary.
-9. Native errors become Java exceptions with the original diagnostic text;
+9. Native errors become the existing typed Java exceptions, with the safe
+   human-readable report and optional versioned JSON from the Rust owner.
+   `CageforgeException.getDiagnosticJson()` exposes the complete report when
+   supplied. Legacy exception fields and categories remain stable. The report
+   contract follows [Specification 0026](0026-structured-configuration-diagnostics.md);
    Rust model types and native backend internals do not cross the ABI.
 
 For an unsupported [Windows pipe policy](0023-local-ipc-capability.md#windows-command-policy), `CageforgeLaunchException` carries the diagnostic code, category and hint.
@@ -126,8 +130,9 @@ For an unsupported [Windows pipe policy](0023-local-ipc-capability.md#windows-co
 Local IPC follows Specification 0023 without a Java-specific transport string:
 the TOML profile carries platform overlays, and the binding exposes the same
 validated endpoint values and structured unsupported-capability failures as the
-Rust API. Linux and macOS use absolute Unix-socket endpoints; Windows uses
-named-pipe names. A POSIX socket request on Windows fails before launch rather
+Rust API. Linux and macOS use absolute Unix-socket paths. Resolving a Windows
+TOML profile with `named_pipes` raises a configuration exception before launch.
+A POSIX socket request on Windows fails before launch rather
 than being converted to loopback networking.
 
 The binding exports all security controls present in the Cageforge TOML and

@@ -27,8 +27,8 @@ rules = [
 [profiles.all-targets.network]
 mode = "enabled"
 domain_mode = "restricted"
-# POSIX pathname Unix sockets are not Windows named pipes. Keep this disabled
-# Native named-pipe local IPC is declared in local-ipc-platforms.toml.
+# Pathname Unix sockets are unsupported on Windows. For Windows named pipes,
+# see local-ipc-platforms.toml for the explicit Windows pipe mode.
 unix_socket_mode = "disabled"
 local_network_access = "deny"
 domains = [

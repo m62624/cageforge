@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_process_group_id_invalid] A workload process identifier was invalid.
+  stage: unknown
+  platform: macos
+  operation: manage_process
+  decision source: unknown
+
+JSON:
+{
+  "category": "internal",
+  "code": "macos_process_group_id_invalid",
+  "decision_source": "unknown",
+  "message": "A workload process identifier was invalid.",
+  "operation": "manage_process",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "unknown"
+}

@@ -1,4 +1,5 @@
-# One portable profile with native local-IPC endpoints selected by platform.
+# Linux and macOS select Unix sockets by path. On Windows the owner delegates
+# local pipe access to the sandbox token and each pipe's Windows permissions.
 # The filesystem entries are still required: an IPC endpoint does not grant a
 # working directory, executable runtime files, or unrelated filesystem access.
 default_profile = "tool"
@@ -17,4 +18,4 @@ unix_sockets = ["/run/tool/service.sock"]
 unix_sockets = ["/var/run/tool/service.sock"]
 
 [profiles.tool.platforms.windows.local_ipc]
-named_pipes = ['\\.\pipe\tool-service']
+windows_named_pipe_mode = "os_policy"

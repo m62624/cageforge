@@ -1,0 +1,60 @@
+---
+source: crates/cageforge-cli/tests/cli.rs
+expression: "serde_json::to_string_pretty(&actual).unwrap()"
+---
+{
+  "category": "permission",
+  "code": "permission_store_invalid_page_size",
+  "message": "The requested page size is outside the supported range.",
+  "operation": "list_permission_grants",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize",
+  "trace": {
+    "collectors": {
+      "lifecycle": "available",
+      "native_operations": "unavailable"
+    },
+    "dropped_events": 0,
+    "events": [
+      {
+        "attribution": "observation",
+        "operation": "parse_arguments",
+        "outcome": "started",
+        "sequence": 1
+      },
+      {
+        "attribution": "observation",
+        "operation": "parse_arguments",
+        "outcome": "completed",
+        "sequence": 2
+      },
+      {
+        "attribution": "observation",
+        "operation": "permission_store",
+        "outcome": "started",
+        "sequence": 3
+      },
+      {
+        "attribution": "observation",
+        "operation": "permission_store",
+        "outcome": "failed",
+        "sequence": 4
+      },
+      {
+        "attribution": "observation",
+        "failure": {
+          "category": "permission",
+          "stage": "authorize"
+        },
+        "operation": "report_failure",
+        "outcome": "failed",
+        "sequence": 5
+      }
+    ],
+    "execution_id": 1,
+    "kind": "diagnostic_trace",
+    "schema_version": 1,
+    "truncated": false
+  }
+}

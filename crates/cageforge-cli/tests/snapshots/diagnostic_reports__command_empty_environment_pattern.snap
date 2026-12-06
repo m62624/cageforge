@@ -1,0 +1,20 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[command_empty_environment_pattern] An environment filter pattern is empty.
+  stage: resolve profile
+  field: command.environment
+  operation: validate_environment
+
+JSON:
+{
+  "category": "configuration",
+  "code": "command_empty_environment_pattern",
+  "field": "command.environment",
+  "message": "An environment filter pattern is empty.",
+  "operation": "validate_environment",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

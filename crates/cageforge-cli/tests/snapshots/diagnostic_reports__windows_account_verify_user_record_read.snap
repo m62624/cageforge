@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_account_verify_user_record_read] A Windows setup account could not be inspected.
+  stage: prepare backend
+  platform: windows
+  operation: verify_account
+  decision source: operating system
+  native: NetAPI 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_account_verify_user_record_read",
+  "decision_source": "os",
+  "message": "A Windows setup account could not be inspected.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "net_api"
+    }
+  ],
+  "operation": "verify_account",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

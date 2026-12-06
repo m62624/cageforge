@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[stream_state_unavailable] The standard stream state is unavailable.
+  stage: run workload
+  operation: access_stream
+
+JSON:
+{
+  "category": "internal",
+  "code": "stream_state_unavailable",
+  "message": "The standard stream state is unavailable.",
+  "operation": "access_stream",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "run"
+}

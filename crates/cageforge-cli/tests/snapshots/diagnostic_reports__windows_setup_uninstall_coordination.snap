@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_uninstall_coordination] The Windows setup removal could not be coordinated.
+  stage: cleanup
+  platform: windows
+  operation: uninstall_setup
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "cleanup",
+  "code": "windows_setup_uninstall_coordination",
+  "decision_source": "os",
+  "message": "The Windows setup removal could not be coordinated.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "uninstall_setup",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "cleanup"
+}

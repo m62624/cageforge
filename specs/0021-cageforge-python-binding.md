@@ -76,6 +76,10 @@ Expected failures are exposed through the structured `CageforgeError`
 hierarchy: configuration, initialization, launch, permission, process,
 stream, Windows setup, and unsupported-platform failures retain stable Python
 exception categories. A Rust panic must never cross the PyO3 boundary.
+The optional `CageforgeError.diagnostic_json` attribute exposes the complete
+versioned Rust report when supplied, while retaining existing exception
+classes and legacy fields. Its schema and safe human rendering follow
+[Specification 0026](0026-structured-configuration-diagnostics.md).
 
 `PermissionRequest`, `PermissionGrant`, and `PermissionStore` preserve the
 same identity, grant, persistence, and closed-handle semantics as the Rust
@@ -88,7 +92,8 @@ For an unsupported [Windows pipe policy](0023-local-ipc-capability.md#windows-co
 
 Local IPC follows the shared contract in Specification 0023. Python receives
 validated endpoint objects and the same platform-overlay behavior as Rust:
-absolute Unix-socket paths on Linux/macOS and named-pipe names on Windows.
+absolute Unix-socket paths on Linux/macOS and the pipe mode on Windows.
+An explicit `named_pipes` list raises a configuration error when resolving for Windows.
 Unsupported endpoint kinds and native setup failures use stable exception
 categories before child creation; Python does not encode transports as an
 unvalidated string or widen a denied network policy.

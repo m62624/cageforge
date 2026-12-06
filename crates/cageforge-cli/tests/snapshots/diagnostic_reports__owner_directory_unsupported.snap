@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[owner_directory_unsupported] Verification of the directory permission representation is unsupported.
+  stage: authorize operation
+  operation: verify_owner_directory
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "owner_directory_unsupported",
+  "message": "Verification of the directory permission representation is unsupported.",
+  "operation": "verify_owner_directory",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

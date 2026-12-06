@@ -10,7 +10,10 @@ use std::{
 
 use cageforge_policy::PathResolutionContext;
 
-use crate::{BackendRequest, PreparedBackendRequest, SandboxBackend};
+use crate::{
+    BackendRequest, DiagnosticTraceRecorder, PreparedBackendRequest, SandboxBackend,
+    TraceOperation, TraceOutcome,
+};
 
 /// Execution through a reusable backend without naming its native child or error type.
 ///
@@ -32,6 +35,20 @@ pub trait DynSandbox: SandboxBackend + Send + Sync {
         request: BackendRequest<'_>,
         context: &PathResolutionContext,
     ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>;
+
+    /// Observes the public launch lifecycle without changing the result.
+    /// The default for custom dynamic backends records only the combined
+    /// launch. The blanket implementation also observes prepare and spawn.
+    /// No native syscall or enforcement events are collected.
+    fn launch_with_trace(
+        &self,
+        request: BackendRequest<'_>,
+        context: &PathResolutionContext,
+        recorder: &mut DiagnosticTraceRecorder,
+    ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
+    {
+        recorder.observe(TraceOperation::Launch, || self.launch(request, context))
+    }
 }
 
 /// A failed dynamic execution operation, retaining its concrete native cause.
@@ -71,6 +88,59 @@ pub enum SandboxExecutionError {
     Kill {
         /// The original native termination error.
         source: Box<dyn Error + Send + Sync>,
+    },
+    /// An original failure accompanied by independently reported failures.
+    #[error("{primary}")]
+    #[non_exhaustive]
+    WithRelated {
+        /// The failure that determines the operation's result and source chain.
+        #[source]
+        primary: Box<dyn Error + Send + Sync>,
+        /// Separately observed typed failures, in their original order.
+        related: Vec<Self>,
+    },
+}
+
+/// Typed host-side access failures for process and standard-stream adapters.
+/// These report failures of the requested API operation, not a native policy
+/// decision or a change to the workload lifecycle.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum ProcessAccessError {
+    /// The process handle has been closed.
+    #[error("The sandbox process handle is closed.")]
+    ProcessClosed,
+    /// The adapter cannot access its runtime state.
+    #[error("The sandbox runtime state is unavailable.")]
+    RuntimeStateUnavailable,
+    /// The adapter cannot access its process state.
+    #[error("The sandbox process state is unavailable.")]
+    ProcessStateUnavailable,
+    /// The adapter cannot access its standard-stream state.
+    #[error("The standard stream state is unavailable.")]
+    StreamStateUnavailable,
+    /// The requested standard stream is not currently available to this call.
+    #[error("The requested standard stream is unavailable.")]
+    StreamUnavailable,
+    /// The requested direction is not a supported standard-stream operation.
+    #[error("The requested standard stream does not support this operation.")]
+    StreamDirectionUnsupported,
+    /// The requested read size is outside the adapter's supported bounds.
+    #[error("The requested read size is outside the supported bounds.")]
+    InvalidReadSize,
+    /// A standard-stream read returned an I/O failure.
+    #[error("The standard stream read failed: {source}")]
+    ReadFailed {
+        /// Original typed I/O failure.
+        #[source]
+        source: std::io::Error,
+    },
+    /// A standard-stream write returned an I/O failure.
+    #[error("The standard stream write failed: {source}")]
+    WriteFailed {
+        /// Original typed I/O failure.
+        #[source]
+        source: std::io::Error,
     },
 }
 
@@ -148,8 +218,43 @@ pub trait SandboxChild {
     /// Waits for completion while enforcing the prepared timeout policy.
     fn wait(&mut self) -> Result<ExitStatus, Self::Error>;
 
+    /// Collects available native evidence after a successful wait. Call once per
+    /// traced run, before recording its exit. Collection is independent of the exit status.
+    fn collect_completed_trace(&self, _recorder: &mut DiagnosticTraceRecorder) {}
+
     /// Terminates and confirms the complete sandbox boundary.
     fn kill(&mut self) -> Result<(), Self::Error>;
+}
+
+impl SandboxExecutionError {
+    /// Associates an independently returned failure with this primary error.
+    /// This method does not execute or retry any operation. The caller must
+    /// already have received both typed failures. Repeated codes remain
+    /// separate, the primary display/source chain is unchanged, and the
+    /// original secondary errors remain available even if a report is bounded.
+    pub fn with_related(self, secondary: Self) -> Self {
+        match self {
+            Self::WithRelated {
+                primary,
+                mut related,
+            } => {
+                related.push(secondary);
+                Self::WithRelated { primary, related }
+            }
+            primary => Self::WithRelated {
+                primary: Box::new(primary),
+                related: vec![secondary],
+            },
+        }
+    }
+
+    /// Returns the independently retained typed failures, excluding the primary.
+    pub fn related_errors(&self) -> &[Self] {
+        match self {
+            Self::WithRelated { related, .. } => related,
+            _ => &[],
+        }
+    }
 }
 
 impl<B> DynSandbox for B
@@ -164,17 +269,27 @@ where
         context: &PathResolutionContext,
     ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
     {
-        let prepared =
-            self.prepare(request, context)
-                .map_err(|source| SandboxExecutionError::Prepare {
-                    source: Box::new(source),
-                })?;
-        let child = self
-            .spawn(prepared)
-            .map_err(|source| SandboxExecutionError::Spawn {
-                source: Box::new(source),
-            })?;
-        Ok(Box::new(ErasedChild { child }))
+        launch_backend(self, request, context, None)
+    }
+
+    fn launch_with_trace(
+        &self,
+        request: BackendRequest<'_>,
+        context: &PathResolutionContext,
+        recorder: &mut DiagnosticTraceRecorder,
+    ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
+    {
+        recorder.record(TraceOperation::Launch, TraceOutcome::Started);
+        let result = launch_backend(self, request, context, Some(recorder));
+        recorder.record(
+            TraceOperation::Launch,
+            if result.is_ok() {
+                TraceOutcome::Completed
+            } else {
+                TraceOutcome::Failed
+            },
+        );
+        result
     }
 }
 
@@ -229,6 +344,10 @@ where
             })
     }
 
+    fn collect_completed_trace(&self, recorder: &mut DiagnosticTraceRecorder) {
+        self.child.collect_completed_trace(recorder);
+    }
+
     fn kill(&mut self) -> Result<(), Self::Error> {
         self.child
             .kill()
@@ -236,4 +355,36 @@ where
                 source: Box::new(source),
             })
     }
+}
+
+fn launch_backend<B>(
+    backend: &B,
+    request: BackendRequest<'_>,
+    context: &PathResolutionContext,
+    mut trace: Option<&mut DiagnosticTraceRecorder>,
+) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
+where
+    B: Sandbox + Send + Sync,
+    B::Child: Send + 'static,
+    B::Error: Send + Sync,
+{
+    let prepared = match trace.as_deref_mut() {
+        Some(recorder) => recorder.observe(TraceOperation::PrepareBackend, || {
+            backend.prepare(request, context)
+        }),
+        None => backend.prepare(request, context),
+    }
+    .map_err(|source| SandboxExecutionError::Prepare {
+        source: Box::new(source),
+    })?;
+    let child = match trace {
+        Some(recorder) => {
+            recorder.observe(TraceOperation::SpawnWorkload, || backend.spawn(prepared))
+        }
+        None => backend.spawn(prepared),
+    }
+    .map_err(|source| SandboxExecutionError::Spawn {
+        source: Box::new(source),
+    })?;
+    Ok(Box::new(ErasedChild { child }))
 }

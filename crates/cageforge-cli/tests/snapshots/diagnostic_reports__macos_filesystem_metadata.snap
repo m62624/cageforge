@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_filesystem_metadata] A required filesystem resource could not be inspected.
+  stage: prepare backend
+  platform: macos
+  operation: inspect_filesystem
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "macos_filesystem_metadata",
+  "decision_source": "os",
+  "message": "A required filesystem resource could not be inspected.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "inspect_filesystem",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

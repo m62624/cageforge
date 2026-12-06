@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[preflight_command_mismatch] The requested command does not match the current preflight grant.
+  stage: authorize operation
+  operation: authorize
+  decision source: unknown
+  workload: not created
+
+JSON:
+{
+  "category": "permission",
+  "code": "preflight_command_mismatch",
+  "decision_source": "unknown",
+  "message": "The requested command does not match the current preflight grant.",
+  "operation": "authorize",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize",
+  "workload_state": "not_created"
+}

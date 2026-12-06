@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_glob_scan_failed] A filesystem pattern could not be evaluated because a required filesystem operation failed.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_filesystem
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_glob_scan_failed",
+  "decision_source": "os",
+  "message": "A filesystem pattern could not be evaluated because a required filesystem operation failed.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "prepare_filesystem",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

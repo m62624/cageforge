@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_hardening_helper_unavailable] The native Linux launcher could not be prepared. No authorization cause is established by this error.
+  stage: prepare backend
+  platform: linux
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_hardening_helper_unavailable",
+  "message": "The native Linux launcher could not be prepared. No authorization cause is established by this error.",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

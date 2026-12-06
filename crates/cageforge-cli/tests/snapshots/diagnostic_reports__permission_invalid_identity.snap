@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[permission_invalid_identity] A permission request identity field is invalid.
+  stage: authorize operation
+  operation: validate_permission_request
+
+JSON:
+{
+  "category": "permission",
+  "code": "permission_invalid_identity",
+  "message": "A permission request identity field is invalid.",
+  "operation": "validate_permission_request",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

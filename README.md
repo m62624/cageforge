@@ -2,7 +2,7 @@
 
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-**[What Cageforge is](#what-cageforge-is) · [Use it as a library](#start-with-the-cageforge-crate) ·
+**[Choose your platform](#choose-your-platform) · [Use it as a library](#start-with-the-cageforge-crate) ·
 [Install the CLI](#install-the-command-line-adapter) · [Workspace packages](#workspace-packages) ·
 [Isolation model](#isolation-model-and-references) ·
 [License](#license)**
@@ -23,6 +23,34 @@ program through the same library and native backend.
 The sandbox isolates processes using the host operating system's native
 enforcement mechanisms. Its guarantees depend on a correct host OS, correct
 native enforcement, and a correct Cageforge implementation.
+
+## Choose your platform
+
+Start with the host requirements, then run the matching smoke profile from the
+repository root. Each profile already declares a command.
+
+| Host | Read first | Profile to try |
+| --- | --- | --- |
+| Linux | [Bubblewrap and namespace requirements](crates/cageforge-linux/README.md#linux-requirements) | [Linux smoke profile](crates/cageforge-config/examples/runnable/linux/smoke.toml) |
+| macOS | [Seatbelt and the launch helper](crates/cageforge-macos/README.md#macos-requirements) | [macOS smoke profile](crates/cageforge-config/examples/runnable/macos/smoke.toml) |
+| Windows | [Provision the sandbox](crates/cageforge-cli/README.md#windows-first-time-setup), then check the [local pipe policy](crates/cageforge-windows/README.md#windows-named-pipes) | [Windows smoke profile](crates/cageforge-config/examples/runnable/windows/smoke.toml) |
+
+Install the [CLI](#install-the-command-line-adapter) to try a profile before
+embedding it. For example, after Windows setup, run:
+
+```console
+cageforge-cli --diagnostic-trace run --config crates/cageforge-config/examples/runnable/windows/smoke.toml
+```
+
+On Linux or macOS use the matching profile from the table. Review the preflight
+request when prompted. The [configuration guide](crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
+explains how to adapt the profile for your command.
+
+For application integration, use the [Rust facade](crates/cageforge/README.md),
+[Python package](crates/bindings/cageforge-python/README.md), or
+[Java/Kotlin binding](crates/bindings/cageforge-java/README.md).
+The facade selects the native backend automatically. The three platform guides
+above cover host-specific requirements and access controls.
 
 ## Start with the cageforge crate
 
@@ -184,10 +212,37 @@ explicit first-time `cageforge-cli setup install` step described in the
 
 For the CLI command reference, see the [`cageforge-cli` README](crates/cageforge-cli/README.md).
 
+## Diagnostics
+
+The CLI emits human-readable errors by default. Select machine-readable JSON
+with `--diagnostic-format json`; enable bounded lifecycle observations with
+`--diagnostic-trace`. Both are global options on Linux, macOS, and Windows.
+
+```console
+$ cageforge-cli --diagnostic-format json permissions list --page-size 0
+$ cageforge-cli --diagnostic-trace schema
+```
+
+The Rust facade provides `DiagnosticReport` and caller-owned lifecycle
+recording. Python's `CageforgeError.diagnostic_json` and the JVM's
+`CageforgeException.getDiagnosticJson()` expose the same report schema when
+available. These interfaces preserve the original operation result; an OS
+status alone is not evidence of a policy denial. Linux and macOS report lifecycle evidence. Windows traces can also report
+audited file access and blocked outbound connections for the workload. For setup and an explanation of missing events, see [Windows diagnostic auditing](crates/cageforge-windows/README.md#windows-diagnostic-auditing).
+
+See the [CLI diagnostics guide](crates/cageforge-cli/README.md#diagnostic-reports)
+and [structured diagnostics specification](specs/0026-structured-configuration-diagnostics.md).
+
 ## Workspace packages
 
-The workspace currently contains 17 Cargo packages: 16 reusable library,
-resource, binding, or CLI packages and one internal upstream-review tool.
+The public Rust entry point is [`cageforge`](crates/cageforge/README.md).
+For platform-specific APIs use [`cageforge-linux`](crates/cageforge-linux/README.md),
+[`cageforge-macos`](crates/cageforge-macos/README.md), or
+[`cageforge-windows`](crates/cageforge-windows/README.md).
+
+<details>
+<summary>All workspace packages and their roles</summary>
+
 
 | Package | Role | Native target or feature |
 | --- | --- | --- |
@@ -209,11 +264,7 @@ resource, binding, or CLI packages and one internal upstream-review tool.
 | [`cageforge-bwrap`](crates/cageforge-bwrap/README.md) | Builds and stages the pinned Bubblewrap resource | Linux build/release support |
 | `cageforge-upstream-review` | Read-only internal upstream comparison tool | `publish = false` |
 
-The native backend README files are the platform-specific guides. The
-`cageforge-java` and `cageforge-python` READMEs cover their language
-bindings and Maven/PyPI artifacts. The
-`cageforge-bwrap` README covers the separately licensed Bubblewrap build
-component.
+</details>
 
 ## Policy and command boundaries
 
@@ -281,12 +332,11 @@ The TOML examples are in
 The [configuration guide](crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
 shows which profile to run on Linux, macOS, or Windows and how `minimal` maps
 to each native runtime.
-The [`local-ipc-platforms.toml`](crates/cageforge-config/examples/local-ipc-platforms.toml)
-example shows one profile with Linux/macOS Unix-socket overrides and a
-Windows named-pipe override. The [Windows command contract](specs/0023-local-ipc-capability.md#windows-command-policy) specifies strict refusal by default and an explicit owner-selected `os_policy` alternative. Windows does not silently fall back to TCP or an
-unsandboxed launch when named-pipe isolation is unsupported.
-The main package is published on [crates.io](https://crates.io/crates/cageforge).
-and in the package README files linked above.
+The [local IPC example](crates/cageforge-config/examples/local-ipc-platforms.toml)
+selects Unix-socket paths on Linux and macOS and `os_policy` on Windows.
+See [Windows named pipes](crates/cageforge-windows/README.md#windows-named-pipes)
+for the strict default and the effect of delegating access.
+
 The legal and provenance records are maintained in
 [`specs/0001-project-charter-and-licensing.md`](specs/0001-project-charter-and-licensing.md),
 [`specs/0023-local-ipc-capability.md`](specs/0023-local-ipc-capability.md),

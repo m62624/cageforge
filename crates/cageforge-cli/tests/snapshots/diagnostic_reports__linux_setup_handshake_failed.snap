@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_setup_handshake_failed] The Linux boundary did not complete launch preparation.
+  stage: create process
+  platform: linux
+  operation: start_boundary
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_setup_handshake_failed",
+  "decision_source": "os",
+  "message": "The Linux boundary did not complete launch preparation.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "start_boundary",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "spawn"
+}

@@ -17,8 +17,11 @@ expected_markers=(
     "native-target=$expected_target"
     'toml-validation=ok'
     'typed-errors=ok'
+    'missing-preflight-grant-report=ok'
+    'owner-directory-report=ok'
     'concurrent-instances=ok'
     'consumer-smoke=ok'
+    'nonzero-exit-result=ok'
     'closed-handles=ok'
     'wait-kill=ok'
     'stream-kill=ok'
@@ -28,6 +31,15 @@ expected_markers=(
     'stdin-eof=ok'
     'stdio-routing=ok'
 )
+
+case "$expected_target" in
+    linux-*) expected_markers+=('linux-missing-command-report=ok') ;;
+    macos-*) expected_markers+=('macos-missing-runtime-root-report=ok') ;;
+esac
+
+if [[ ${CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP:-} == 1 ]]; then
+    expected_markers+=('windows-missing-setup-report=ok')
+fi
 
 for marker in "${expected_markers[@]}"; do
     grep -F "$marker" <<<"$java_output"

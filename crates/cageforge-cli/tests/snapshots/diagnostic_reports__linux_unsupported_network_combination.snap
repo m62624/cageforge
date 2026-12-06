@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_unsupported_network_combination] The requested network settings are not supported together.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_network
+  decision source: unknown
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "linux_unsupported_network_combination",
+  "decision_source": "unknown",
+  "message": "The requested network settings are not supported together.",
+  "operation": "prepare_network",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

@@ -49,12 +49,6 @@ pub struct WindowsBackend {
     identity: BackendIdentity,
 }
 
-struct WindowsLaunchPlan {
-    filesystem: FilesystemPlan,
-    account: RunnerAccount,
-    mode: WindowsExecutionMode,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WindowsExecutionMode {
     Disabled,
@@ -139,20 +133,30 @@ impl WindowsBackend {
         &self,
         prepared: PreparedBackendRequest<'request, Self>,
     ) -> Result<WindowsChild, WindowsBackendError> {
-        let plan = self.lower(&prepared)?;
+        let mode = execution_mode(&prepared, self)?;
+        let account = match mode {
+            WindowsExecutionMode::Disabled | WindowsExecutionMode::ProxyRouted => {
+                RunnerAccount::Offline
+            }
+            WindowsExecutionMode::Direct => RunnerAccount::Online,
+        };
         let active_lease = self
             .capability_state
             .acquire_active_lease()
             .map_err(WindowsBackendError::filesystem_enforcement)?;
         let sandbox = prepared.sandbox(self)?;
-        let network_route = self.network_route(plan.mode, sandbox.network().clone())?;
-        let enforcement = FilesystemAclEnforcement::apply(
-            &plan.filesystem,
-            &self.capability_state,
-            self.setup.accounts().group_sid(),
-        )
-        .map_err(WindowsBackendError::filesystem_enforcement)?;
-        let runner_account_sid = match plan.account {
+        let network_route = self.network_route(mode, sandbox.network().clone())?;
+        // A sibling launch may materialize missing paths and apply their final
+        // DACLs. Observe path existence and enforce that plan in one transaction.
+        let state = self
+            .capability_state
+            .begin()
+            .map_err(WindowsBackendError::filesystem_enforcement)?;
+        let filesystem = FilesystemPlan::lower(self, &prepared).map_err(map_filesystem_plan)?;
+        let enforcement =
+            FilesystemAclEnforcement::apply(&filesystem, state, self.setup.accounts().group_sid())
+                .map_err(WindowsBackendError::filesystem_enforcement)?;
+        let runner_account_sid = match account {
             RunnerAccount::Offline => self.setup.accounts().offline_sid(),
             RunnerAccount::Online => self.setup.accounts().online_sid(),
         };
@@ -186,13 +190,13 @@ impl WindowsBackend {
             capability_sids,
             strict_local_ipc,
             route_sid,
-            account: plan.account,
+            account,
         };
         let launch = RunnerLaunch::start(
             &self.runner_resources,
             &self.setup,
             prepared.working_directory(self)?,
-            plan.account,
+            account,
         )
         .map_err(WindowsBackendError::runner_launch)?;
         let session = match RunnerSession::start(launch, request, stdio, timeout) {
@@ -216,25 +220,6 @@ impl WindowsBackend {
             network_route,
             local_ipc,
         ))
-    }
-
-    fn lower<'request>(
-        &self,
-        prepared: &PreparedBackendRequest<'request, Self>,
-    ) -> Result<WindowsLaunchPlan, WindowsBackendError> {
-        let mode = execution_mode(prepared, self)?;
-        let filesystem = FilesystemPlan::lower(self, prepared).map_err(map_filesystem_plan)?;
-        let account = match mode {
-            WindowsExecutionMode::Disabled | WindowsExecutionMode::ProxyRouted => {
-                RunnerAccount::Offline
-            }
-            WindowsExecutionMode::Direct => RunnerAccount::Online,
-        };
-        Ok(WindowsLaunchPlan {
-            filesystem,
-            account,
-            mode,
-        })
     }
 
     fn network_route(

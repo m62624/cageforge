@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_process_timed_out] The workload exceeded its deadline.
+  stage: wait for workload
+  platform: macos
+
+JSON:
+{
+  "category": "timeout",
+  "code": "macos_process_timed_out",
+  "message": "The workload exceeded its deadline.",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "wait"
+}

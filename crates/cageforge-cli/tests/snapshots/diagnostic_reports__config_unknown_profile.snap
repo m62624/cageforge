@@ -1,0 +1,16 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[unknown_profile] The selected profile does not exist.
+  stage: resolve profile
+
+JSON:
+{
+  "category": "configuration",
+  "code": "unknown_profile",
+  "message": "The selected profile does not exist.",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

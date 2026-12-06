@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_elevation_exit_code] The Windows setup helper exit code could not be read.
+  stage: wait for workload
+  platform: windows
+  operation: wait_setup_helper
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_elevation_exit_code",
+  "decision_source": "os",
+  "message": "The Windows setup helper exit code could not be read.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "wait_setup_helper",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "wait"
+}

@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_bundled_resource_missing] A required Windows setup resource is unavailable.
+  stage: prepare backend
+  platform: windows
+  operation: locate_resources
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_setup_bundled_resource_missing",
+  "decision_source": "unknown",
+  "message": "A required Windows setup resource is unavailable.",
+  "operation": "locate_resources",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

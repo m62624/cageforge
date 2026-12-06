@@ -1,0 +1,24 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_stream_invalid_pipe] The operating system returned an invalid standard-stream pipe.
+  stage: prepare backend
+  platform: windows
+  field: stdio.stderr
+  operation: prepare_stream
+  decision source: unknown
+
+JSON:
+{
+  "category": "stream",
+  "code": "windows_stream_invalid_pipe",
+  "decision_source": "unknown",
+  "field": "stdio.stderr",
+  "message": "The operating system returned an invalid standard-stream pipe.",
+  "operation": "prepare_stream",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

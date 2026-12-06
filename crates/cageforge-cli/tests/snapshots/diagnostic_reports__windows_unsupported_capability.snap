@@ -1,0 +1,25 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_unsupported_capability] The Windows backend cannot enforce a required capability.
+  stage: prepare backend
+  platform: windows
+  field: capability
+  resource: capability stdio_pipe
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "windows_unsupported_capability",
+  "field": "capability",
+  "message": "The Windows backend cannot enforce a required capability.",
+  "platform": "windows",
+  "resource": {
+    "kind": "capability",
+    "value": "stdio_pipe"
+  },
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

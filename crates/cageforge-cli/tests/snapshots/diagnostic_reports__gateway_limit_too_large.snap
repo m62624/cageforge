@@ -1,0 +1,20 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[gateway_limit_too_large] The configured gateway limit exceeds the supported maximum.
+  stage: resolve profile
+  field: network.gateway
+  operation: validate_gateway_configuration
+
+JSON:
+{
+  "category": "configuration",
+  "code": "gateway_limit_too_large",
+  "field": "network.gateway",
+  "message": "The configured gateway limit exceeds the supported maximum.",
+  "operation": "validate_gateway_configuration",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

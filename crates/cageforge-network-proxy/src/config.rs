@@ -58,6 +58,18 @@ pub enum GatewayConfigError {
     },
 }
 
+/// Stable presentation facts for a gateway configuration failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GatewayConfigDiagnosticMetadata {
+    /// Stable detailed code.
+    pub code: &'static str,
+    /// Safe English summary.
+    pub summary: &'static str,
+    /// Logical field, not its value.
+    pub field: &'static str,
+}
+
 impl Default for GatewayConfig {
     fn default() -> Self {
         Self {
@@ -223,6 +235,31 @@ impl GatewayConfig {
     /// Returns the combined request/response or tunnel byte ceiling.
     pub const fn relay_byte_limit(&self) -> Option<NonZeroU64> {
         self.relay_byte_limit
+    }
+}
+
+impl GatewayConfigError {
+    /// Classifies the typed validation failure without copying raw values.
+    pub fn diagnostic_metadata(&self) -> GatewayConfigDiagnosticMetadata {
+        let (code, summary) = match self {
+            Self::ZeroTimeout { .. } => (
+                "gateway_zero_timeout",
+                "A gateway timeout must be greater than zero.",
+            ),
+            Self::HttpHeaderLimitTooSmall { .. } => (
+                "gateway_http_header_limit_too_small",
+                "The configured HTTP header limit is below the supported minimum.",
+            ),
+            Self::LimitTooLarge { .. } => (
+                "gateway_limit_too_large",
+                "The configured gateway limit exceeds the supported maximum.",
+            ),
+        };
+        GatewayConfigDiagnosticMetadata {
+            code,
+            summary,
+            field: "network.gateway",
+        }
     }
 }
 

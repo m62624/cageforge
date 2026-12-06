@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_timeout_watchdog_start] The workload timeout could not be prepared.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_timeout
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_timeout_watchdog_start",
+  "decision_source": "os",
+  "message": "The workload timeout could not be prepared.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "prepare_timeout",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

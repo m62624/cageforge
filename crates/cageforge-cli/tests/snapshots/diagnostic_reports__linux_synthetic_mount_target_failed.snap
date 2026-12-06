@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_synthetic_mount_target_failed] A required filesystem resource could not be prepared or cleaned up.
+  stage: unknown
+  platform: linux
+  operation: manage_boundary
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "runtime",
+  "code": "linux_synthetic_mount_target_failed",
+  "decision_source": "os",
+  "message": "A required filesystem resource could not be prepared or cleaned up.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "manage_boundary",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "unknown"
+}

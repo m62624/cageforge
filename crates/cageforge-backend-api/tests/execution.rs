@@ -15,8 +15,9 @@ use std::{
 };
 
 use cageforge_backend_api::{
-    BackendCapabilities, BackendContractError, BackendIdentity, BackendRequest, DynSandbox,
-    PreparedBackendRequest, Sandbox, SandboxBackend, SandboxChild, SandboxExecutionError,
+    BackendCapabilities, BackendContractError, BackendIdentity, BackendRequest,
+    DiagnosticTraceRecorder, DynSandbox, PreparedBackendRequest, Sandbox, SandboxBackend,
+    SandboxChild, SandboxExecutionError, TraceOperation, TraceOutcome,
 };
 use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec};
 use cageforge_policy::{PathResolutionContext, SandboxPolicy};
@@ -39,6 +40,8 @@ struct Child {
 
 #[derive(Default)]
 struct State {
+    prepare_attempts: AtomicUsize,
+    spawn_attempts: AtomicUsize,
     spawned: AtomicUsize,
     dropped: AtomicUsize,
     fail_spawn: AtomicBool,
@@ -74,6 +77,7 @@ impl Sandbox for Backend {
         request: BackendRequest<'a>,
         context: &PathResolutionContext,
     ) -> Result<PreparedBackendRequest<'a, Self>, Self::Error> {
+        self.state.prepare_attempts.fetch_add(1, Ordering::SeqCst);
         Ok(request.prepare_for(self, context)?)
     }
 
@@ -81,6 +85,7 @@ impl Sandbox for Backend {
         &self,
         prepared: PreparedBackendRequest<'a, Self>,
     ) -> Result<Self::Child, Self::Error> {
+        self.state.spawn_attempts.fetch_add(1, Ordering::SeqCst);
         let command = prepared.command_spec(self)?;
         if self.state.fail_spawn.load(Ordering::SeqCst) {
             return Err(FixtureError::Spawn);
@@ -229,6 +234,77 @@ fn dynamic_spawn_preserves_native_error_type() {
             .and_then(|source| source.downcast_ref::<FixtureError>()),
         Some(FixtureError::Spawn)
     ));
+}
+
+#[test]
+fn dynamic_launch_trace_observes_each_public_step_once() {
+    use TraceOperation as Op;
+    use TraceOutcome as Outcome;
+    for (fail_prepare, fail_spawn) in [(false, false), (true, false), (false, true)] {
+        let (command, effective, context) = inputs("fixture-program");
+        let request = BackendRequest::new(&command, &effective);
+        let mut backend = backend(request);
+        if fail_prepare {
+            backend.capabilities = BackendCapabilities::new();
+        }
+        backend.state.fail_spawn.store(fail_spawn, Ordering::SeqCst);
+        let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+        let dynamic: &dyn DynSandbox = &backend;
+        let result = dynamic.launch_with_trace(request, &context, &mut recorder);
+        let trace = recorder.finish();
+        let mut expected = vec![
+            (Op::Launch, Outcome::Started),
+            (Op::PrepareBackend, Outcome::Started),
+            (
+                Op::PrepareBackend,
+                if fail_prepare {
+                    Outcome::Failed
+                } else {
+                    Outcome::Completed
+                },
+            ),
+        ];
+        if !fail_prepare {
+            expected.push((Op::SpawnWorkload, Outcome::Started));
+            expected.push((
+                Op::SpawnWorkload,
+                if fail_spawn {
+                    Outcome::Failed
+                } else {
+                    Outcome::Completed
+                },
+            ));
+        }
+        expected.push((
+            Op::Launch,
+            if fail_prepare || fail_spawn {
+                Outcome::Failed
+            } else {
+                Outcome::Completed
+            },
+        ));
+        assert_eq!(
+            trace
+                .events
+                .iter()
+                .map(|event| (event.operation, event.outcome))
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(backend.state.prepare_attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            backend.state.spawn_attempts.load(Ordering::SeqCst),
+            usize::from(!fail_prepare)
+        );
+        if fail_prepare {
+            assert!(matches!(result, Err(SandboxExecutionError::Prepare { .. })));
+        } else if fail_spawn {
+            assert!(matches!(result, Err(SandboxExecutionError::Spawn { .. })));
+        } else {
+            drop(result.expect("fixture child"));
+            assert_eq!(backend.state.dropped.load(Ordering::SeqCst), 1);
+        }
+    }
 }
 
 #[test]

@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[process_state_unavailable] The sandbox process state is unavailable.
+  stage: unknown
+  operation: access_process
+
+JSON:
+{
+  "category": "internal",
+  "code": "process_state_unavailable",
+  "message": "The sandbox process state is unavailable.",
+  "operation": "access_process",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "unknown"
+}

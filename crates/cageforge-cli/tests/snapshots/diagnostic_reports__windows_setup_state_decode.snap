@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_state_decode] The Windows setup state could not be decoded.
+  stage: prepare backend
+  platform: windows
+  operation: read_setup
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_setup_state_decode",
+  "decision_source": "unknown",
+  "message": "The Windows setup state could not be decoded.",
+  "operation": "read_setup",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

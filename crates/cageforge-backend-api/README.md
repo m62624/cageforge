@@ -186,3 +186,61 @@ selection that connect this contract to a concrete execution flow.
 
 The complete API is documented on
 [docs.rs](https://docs.rs/cageforge-backend-api/latest/cageforge_backend_api/).
+
+## Structured diagnostics and lifecycle observations
+
+`PathResolutionError`, command, policy and composition errors implement
+`BackendDiagnostic` for portable input-validation reports.
+
+`DiagnosticReport` distinguishes the primary error from its ordered `causes`
+and its independent `related` failures. `with_cause` retains up to eight
+classified causal summaries. `with_related` retains up to eight reports per
+parent, preserving repeated codes and their individual details. Omitted direct
+entries are counted in `causes_dropped` and `related_dropped`; the original
+Rust error remains authoritative. `SandboxExecutionError::with_related`
+retains independently returned typed errors without executing or retrying
+operations; `related_errors()` exposes them even when a report is bounded. These values are presentation data, not
+proof of authorization.
+
+`DiagnosticTraceRecorder` is an optional caller-owned lifecycle recorder, also
+available through the facade. `observe` invokes an operation once and returns
+its original result. `DynSandbox::launch_with_trace` observes the combined
+launch; the blanket implementation also distinguishes the public prepare and
+spawn steps without repeating either operation. On failure a caller can attach the completed trace to a
+report with `with_trace`; on success the caller can deliver it separately via
+`write_json_line`. Handle sink failures separately from the operation result.
+The recorder retains at most 128 events and 32 KiB of serialized event data
+(excluding the fixed envelope), with lower caller-selected limits and explicit
+dropped counts. Execution IDs are process-local, not child PIDs. Each recorder
+has its own sequence. Reported failure events include only the typed portable
+category and stage, not arbitrary report text or error details. Workload
+exit observations preserve unsigned 32-bit Windows status values. After a successful wait, call `child.collect_completed_trace(&mut recorder)`
+before recording the exit status. The Windows backend looks for existing Security
+4656 and 4663 records for the verified process. The report counts denied
+file-handle requests and uses of the file-read or directory-list right
+separately. A lookup error preserves observations already collected. Linux and macOS
+currently provide lifecycle observations.
+
+For example, an unsupported portable capability can be rendered without
+starting a process or requiring a TOML profile:
+
+```rust
+use cageforge_backend_api::{BackendCapability, BackendContractError, BackendDiagnostic};
+
+let error = BackendContractError::UnsupportedCapability {
+    capability: BackendCapability::StdioPipe,
+};
+let report = error.diagnostic_report();
+assert_eq!(report.code, "backend_unsupported_capability");
+println!("{}", report.render_human());
+```
+
+The [diagnostic code registry](diagnostic-codes.md) documents stable report
+codes. The [capability matrix](capability-diagnostic-matrix.md) documents the
+portable negotiation report contract.
+
+
+Host-side process and standard-stream adapters can use `ProcessAccessError`
+with `BackendDiagnostic::diagnostic_report()` for closed handles, unavailable
+streams and typed I/O failures. This report does not infer native policy
+failure from a host API misuse or an OS status; stream payloads are excluded.

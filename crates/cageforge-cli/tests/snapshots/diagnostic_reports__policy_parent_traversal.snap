@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[policy_parent_traversal] The supplied policy path contains a disallowed parent traversal component.
+  stage: resolve profile
+  operation: validate_path
+
+JSON:
+{
+  "category": "configuration",
+  "code": "policy_parent_traversal",
+  "message": "The supplied policy path contains a disallowed parent traversal component.",
+  "operation": "validate_path",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[stream_write_failed] Writing the standard stream failed. The exact cause is not established.
+  stage: run workload
+  operation: write_stream
+
+JSON:
+{
+  "category": "stream",
+  "code": "stream_write_failed",
+  "message": "Writing the standard stream failed. The exact cause is not established.",
+  "operation": "write_stream",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "run"
+}

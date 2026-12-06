@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_elevation_current_process_token] The Windows setup approval context could not be read.
+  stage: prepare backend
+  platform: windows
+  operation: request_setup_approval
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_elevation_current_process_token",
+  "decision_source": "os",
+  "message": "The Windows setup approval context could not be read.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "request_setup_approval",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

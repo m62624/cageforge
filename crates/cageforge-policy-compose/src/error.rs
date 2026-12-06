@@ -103,11 +103,106 @@ pub enum CompositionError {
     },
 }
 
+/// Stable presentation metadata for a typed policy compose error.
+/// The original typed error remains the failure contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CompositionDiagnosticMetadata {
+    /// Stable detailed code.
+    pub code: &'static str,
+    /// Known operation or validation step.
+    pub operation: &'static str,
+    /// Safe English explanation, without arbitrary input values.
+    pub summary: &'static str,
+    /// Whether the typed composition error establishes a policy denial.
+    pub policy_denied: bool,
+}
+
 impl std::fmt::Display for CompositionBoundary {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Filesystem => formatter.write_str("filesystem"),
             Self::Network => formatter.write_str("network"),
+        }
+    }
+}
+
+impl CompositionError {
+    /// Classifies the error without copying arbitrary input values.
+    pub fn diagnostic_metadata(&self) -> CompositionDiagnosticMetadata {
+        match self {
+            Self::InvalidRequestedPolicy { .. } => CompositionDiagnosticMetadata {
+                code: "composition_invalid_requested_policy",
+                operation: "compose",
+                summary: "The requested policy is invalid.",
+                policy_denied: false,
+            },
+            Self::InvalidCeiling { .. } => CompositionDiagnosticMetadata {
+                code: "composition_invalid_ceiling",
+                operation: "compose",
+                summary: "The supplied policy ceiling is invalid.",
+                policy_denied: false,
+            },
+            Self::InvalidWorkspaceRoot { .. } => CompositionDiagnosticMetadata {
+                code: "composition_invalid_workspace_root",
+                operation: "compose",
+                summary: "A requested workspace-root declaration is invalid.",
+                policy_denied: false,
+            },
+            Self::WorkspaceRootNotGranted { .. } => CompositionDiagnosticMetadata {
+                code: "composition_workspace_root_not_granted",
+                operation: "compose",
+                summary: "The requested workspace root is not permitted by the policy ceiling.",
+                policy_denied: true,
+            },
+            Self::InvalidPathContext { .. } => CompositionDiagnosticMetadata {
+                code: "composition_invalid_path_context",
+                operation: "compose",
+                summary: "The effective path resolution context could not be constructed.",
+                policy_denied: false,
+            },
+            Self::PathContextMismatch => CompositionDiagnosticMetadata {
+                code: "composition_path_context_mismatch",
+                operation: "validate_context",
+                summary: "The effective path context belongs to a different composition.",
+                policy_denied: false,
+            },
+            Self::EnvironmentBaseTooPermissive { .. } => CompositionDiagnosticMetadata {
+                code: "composition_environment_base_too_permissive",
+                operation: "prepare_environment",
+                summary: "The supplied environment base exceeds the effective environment constraint.",
+                policy_denied: false,
+            },
+            Self::EnvironmentApplication { .. } => CompositionDiagnosticMetadata {
+                code: "composition_environment_application_failed",
+                operation: "prepare_environment",
+                summary: "The effective environment transformation failed.",
+                policy_denied: false,
+            },
+            Self::EnforcementOwnershipConflict { .. } => CompositionDiagnosticMetadata {
+                code: "composition_enforcement_ownership_conflict",
+                operation: "compose",
+                summary: "The supplied policy boundaries declare incompatible enforcement ownership.",
+                policy_denied: false,
+            },
+            Self::ExternalOwnerMismatch { .. } => CompositionDiagnosticMetadata {
+                code: "composition_external_owner_mismatch",
+                operation: "compose",
+                summary: "The requested external enforcement has no matching shared owner declaration.",
+                policy_denied: false,
+            },
+            Self::UnexpectedExternalOwner { .. } => CompositionDiagnosticMetadata {
+                code: "composition_unexpected_external_owner",
+                operation: "compose",
+                summary: "An external owner declaration is incompatible with the requested local enforcement.",
+                policy_denied: false,
+            },
+            Self::PolicyEvaluation { .. } => CompositionDiagnosticMetadata {
+                code: "composition_policy_evaluation_failed",
+                operation: "evaluate_policy",
+                summary: "A component policy could not be evaluated; a policy denial is not established by this error.",
+                policy_denied: false,
+            },
         }
     }
 }

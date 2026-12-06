@@ -5,15 +5,19 @@ package ai.cageforge.smoke;
 import ai.cageforge.Cageforge;
 import ai.cageforge.CageforgeConfigurationException;
 import ai.cageforge.CageforgeException;
+import ai.cageforge.CageforgeInvalidPageSizeException;
 import ai.cageforge.CageforgeLaunchException;
+import ai.cageforge.CageforgePermissionException;
 import ai.cageforge.CageforgeProcess;
 import ai.cageforge.CageforgeProcessException;
+import ai.cageforge.CageforgeWindowsSetupException;
 import ai.cageforge.CageforgeOwnerDirectoryException;
 import ai.cageforge.OwnerDirectoryPolicy;
 import ai.cageforge.PermissionApprover;
 import ai.cageforge.PermissionEscalationRequest;
 import ai.cageforge.PermissionGrant;
 import ai.cageforge.PermissionRequest;
+import ai.cageforge.PermissionStore;
 import ai.cageforge.RuntimeContext;
 import ai.cageforge.SandboxProcess;
 import ai.cageforge.WindowsSetup;
@@ -39,6 +43,65 @@ public final class Main {
 
     private Main() {}
 
+    private static void verifyMissingWindowsSetupReport() {
+        // Read-only verification of the actual initial Windows setup state.
+        try {
+            WindowsSetup.verify();
+            throw new AssertionError("verification accepted missing Windows setup");
+        } catch (CageforgeWindowsSetupException expected) {
+            String report = "{\"schema_version\":1,\"category\":\"setup\","
+                    + "\"code\":\"windows_setup_missing\",\"severity\":\"error\","
+                    + "\"message\":\"The required Windows setup is missing.\","
+                    + "\"stage\":\"prepare\",\"platform\":\"windows\","
+                    + "\"operation\":\"verify_setup\",\"decision_source\":\"unknown\"}";
+            if (!report.equals(expected.getDiagnosticJson())
+                    || !expected.getMessage().contains("[windows_setup_missing]")) {
+                throw new AssertionError("Windows setup report differs from the Rust report");
+            }
+            System.out.println("windows-missing-setup-report=ok");
+        }
+    }
+
+    private static void verifyMissingCommandReport(String toml, RuntimeContext context, Path program) {
+        try (Cageforge runtime = openRuntime(toml, context, program.toString())) {
+            try (SandboxProcess ignored = runtime.launch(List.of(program.toString()))) {
+                throw new AssertionError("missing command was accepted as a launch");
+            } catch (CageforgeLaunchException expected) {
+                String report = expected.getDiagnosticJson();
+                if (report == null || !report.contains("\"code\":\"linux_setup_handshake_failed\"")
+                        || !report.contains("\"category\":\"setup\"")
+                        || !report.contains("\"stage\":\"spawn\"")
+                        || !report.contains("\"platform\":\"linux\"")
+                        || !report.contains("\"native\":[{\"domain\":\"errno\",\"code\":2}]")
+                        || !report.contains("\"code\":\"linux_helper_command_start_failed\"")) {
+                    throw new AssertionError("missing command report differs from the Rust report");
+                }
+                System.out.println("linux-missing-command-report=ok");
+            }
+        }
+    }
+
+    private static void verifyMissingRuntimeRootReport(String toml, RuntimeContext context, Path root) {
+        String invalid = toml + "\n[profiles.smoke.platforms.macos.runtime]\nexecutable_roots = [\""
+                + tomlString(root) + "\"]\n";
+        try (Cageforge runtime = openRuntime(invalid, context, "/bin/echo")) {
+            try (SandboxProcess ignored = runtime.launch(List.of("/bin/echo"))) {
+                throw new AssertionError("missing executable root was accepted");
+            } catch (CageforgeLaunchException expected) {
+                String report = expected.getDiagnosticJson();
+                if (report == null || !report.contains("\"code\":\"macos_executable_root_missing\"")
+                        || !report.contains("\"category\":\"configuration\"")
+                        || !report.contains("\"stage\":\"prepare\"")
+                        || !report.contains("\"platform\":\"macos\"")
+                        || !report.contains("\"field\":\"runtime.executable_roots\"")
+                        || !"macos_invalid_executable_root".equals(expected.getCode())) {
+                    throw new AssertionError("missing runtime root report differs from the Rust report");
+                }
+                System.out.println("macos-missing-runtime-root-report=ok");
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Path currentDirectory = Files.createTempDirectory("cageforge-java-smoke-")
                 .toAbsolutePath().normalize();
@@ -50,7 +113,14 @@ public final class Main {
             OwnerDirectoryPolicy.EXCLUSIVE_ACCESS.verify(ordinary);
             throw new AssertionError("directory verification accepted a regular file");
         } catch (CageforgeOwnerDirectoryException expected) {
-            // Native verification rejects regular files on every platform.
+            String report = expected.getDiagnosticJson();
+            if (report == null || !report.equals("{\"schema_version\":1,"
+                    + "\"category\":\"permission\",\"code\":\"owner_directory_not_directory\","
+                    + "\"severity\":\"error\",\"message\":\"The requested object is not a directory.\","
+                    + "\"stage\":\"authorize\",\"operation\":\"verify_owner_directory\"}")) {
+                throw new AssertionError("owner-directory input report differs from the Rust report");
+            }
+            System.out.println("owner-directory-report=ok");
         } finally {
             Files.delete(ordinary);
         }
@@ -98,21 +168,85 @@ public final class Main {
             Cageforge.profileNames("default_profile = [");
             throw new CageforgeException("invalid TOML was accepted");
         } catch (CageforgeConfigurationException expected) {
+            String report = expected.getDiagnosticJson();
+            if (report == null || !report.contains("\"schema_version\":1")
+                    || !report.contains("\"category\":\"configuration\"")
+                    || !report.contains("\"code\":\"invalid_toml\"")
+                    || !"invalid_toml".equals(expected.getCode())) {
+                throw new CageforgeException("configuration diagnostic missing or invalid");
+            }
             System.out.println("typed-errors=ok");
         }
+        try (PermissionStore store = PermissionStore.open(currentDirectory.resolve("permission-store.json"))) {
+            try {
+                store.listPage(0);
+                throw new AssertionError("invalid permission page size was accepted");
+            } catch (CageforgeInvalidPageSizeException expected) {
+                String report = expected.getDiagnosticJson();
+                if (report == null || !report.contains("\"code\":\"permission_store_invalid_page_size\"")
+                        || !report.contains("\"category\":\"permission\"")) {
+                    throw new CageforgeException("permission store diagnostic missing or invalid");
+                }
+            }
+        }
         Cageforge.checkToml(toml, "smoke", context);
+        try {
+            Cageforge.permissionRequest(toml, "smoke", context, "", null, null, null);
+            throw new AssertionError("empty permission identity was accepted");
+        } catch (CageforgeConfigurationException expected) {
+            String report = expected.getDiagnosticJson();
+            if (report == null || !report.contains("\"code\":\"permission_invalid_identity\"")
+                    || !report.contains("\"category\":\"permission\"")) {
+                throw new CageforgeException("preflight diagnostic missing or invalid");
+            }
+        }
+        String preflightToml = toml + "\n[profiles.smoke.approval]\nmode = \"preflight\"\n";
+        try (Cageforge unexpected = Cageforge.fromToml(preflightToml, "smoke", context)) {
+            throw new AssertionError("missing preflight grant was accepted");
+        } catch (CageforgePermissionException expected) {
+            String report = expected.getDiagnosticJson();
+            if (report == null || !report.contains("\"code\":\"preflight_grant_required\"")
+                    || !report.contains("\"category\":\"permission\"")
+                    || !report.contains("\"stage\":\"authorize\"")
+                    || !report.contains("\"decision_source\":\"unknown\"")
+                    || !report.contains("\"workload_state\":\"not_created\"")) {
+                throw new AssertionError("missing-grant report differs from the Rust report");
+            }
+            System.out.println("missing-preflight-grant-report=ok");
+        }
         System.out.println("toml-validation=ok");
         System.out.println("native-target=" + Cageforge.nativeTarget());
+        String support = Cageforge.traceSupportJson();
+        String operations = support.contains("\"backend\":\"windows\"") ? "conditional" : "unavailable";
+        if (!support.contains("\"lifecycle\":\"available\"")
+                || !support.contains("\"native_operations\":\"" + operations + "\"")
+                || !support.contains("\"file_open_limitation\"")) {
+            throw new AssertionError("missing trace coverage");
+        }
         boolean cleanupWindowsSetup = false;
         Path approvedInput = null;
         try {
             if (windows) {
-                cleanupWindowsSetup = WindowsSetup.status() != WindowsSetupState.READY;
+                WindowsSetupState initialSetup = WindowsSetup.status();
+                if ("1".equals(System.getenv("CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP"))
+                        && initialSetup != WindowsSetupState.MISSING) {
+                    throw new AssertionError("the fresh CI runner must start without Cageforge setup");
+                }
+                if (initialSetup == WindowsSetupState.MISSING) {
+                    verifyMissingWindowsSetupReport();
+                }
+                cleanupWindowsSetup = initialSetup != WindowsSetupState.READY;
                 WindowsSetup.install();
                 if (WindowsSetup.status() != WindowsSetupState.READY) {
                     throw new CageforgeException("Windows setup did not become ready");
                 }
                 WindowsSetup.verify();
+            }
+            String nativeTarget = Cageforge.nativeTarget();
+            if (nativeTarget.startsWith("linux-")) {
+                verifyMissingCommandReport(toml, context, currentDirectory.resolve("missing-command"));
+            } else if (nativeTarget.startsWith("macos-")) {
+                verifyMissingRuntimeRootReport(toml, context, currentDirectory.resolve("missing-runtime"));
             }
             System.out.println("stage=concurrent-instances");
             List<String> argv = windows
@@ -158,6 +292,17 @@ public final class Main {
                     throw new CageforgeException("sandbox command did not exit successfully");
                 }
                 System.out.println("consumer-smoke=ok");
+            }
+            int expectedStatus = windows ? 513 : 7;
+            List<String> nonzeroArgv = windows
+                    ? List.of(command.toString(), "/d", "/c", "exit", Integer.toString(expectedStatus))
+                    : List.of("/bin/sh", "-c", "exit 7");
+            try (Cageforge runtime = openRuntime(toml, context, nonzeroArgv.get(0));
+                 SandboxProcess process = runtime.launch(nonzeroArgv)) {
+                if (!Integer.valueOf(expectedStatus).equals(process.waitForAsync().join().getExitCode())) {
+                    throw new AssertionError("ordinary nonzero exit status was not preserved");
+                }
+                System.out.println("nonzero-exit-result=ok");
             }
             System.out.println("stage=dynamic-escalation");
             approvedInput = Files.createTempDirectory("cageforge-java-approved-")
@@ -250,7 +395,13 @@ public final class Main {
             try {
                 closedProcess.tryWait();
             } catch (CageforgeException expected) {
-                // A closed process must reject new native operations.
+                // A closed process must reject new native operations and retain
+                // the existing exception class with the shared report.
+                if (expected.getClass() != CageforgeException.class
+                        || expected.getDiagnosticJson() == null
+                        || !expected.getDiagnosticJson().contains("\"code\":\"process_handle_closed\"")) {
+                    throw new AssertionError("closed process diagnostic is missing or incorrect");
+                }
                 processRejected = true;
             }
             if (!processRejected) {

@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_resource_directory_canonicalize_failed] The required Linux resource directory could not be resolved.
+  stage: prepare backend
+  platform: linux
+  operation: locate_resources
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_resource_directory_canonicalize_failed",
+  "decision_source": "os",
+  "message": "The required Linux resource directory could not be resolved.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "locate_resources",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

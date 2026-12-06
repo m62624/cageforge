@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_request_too_large] The setup request exceeded the supported size limit.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_setup_request
+  decision source: unknown
+
+JSON:
+{
+  "category": "limit",
+  "code": "windows_setup_request_too_large",
+  "decision_source": "unknown",
+  "message": "The setup request exceeded the supported size limit.",
+  "operation": "prepare_setup_request",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

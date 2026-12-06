@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[policy_invalid_rule] The supplied policy rule is inconsistent.
+  stage: resolve profile
+  operation: validate_policy
+
+JSON:
+{
+  "category": "configuration",
+  "code": "policy_invalid_rule",
+  "message": "The supplied policy rule is inconsistent.",
+  "operation": "validate_policy",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

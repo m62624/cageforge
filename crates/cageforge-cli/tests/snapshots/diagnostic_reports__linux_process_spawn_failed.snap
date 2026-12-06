@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_process_spawn_failed] The Linux backend could not start a process. The requested object and exact authorization cause are not established.
+  stage: create process
+  platform: linux
+  operation: create_process
+  decision source: operating system
+  native: errno 2
+
+JSON:
+{
+  "category": "launch",
+  "code": "linux_process_spawn_failed",
+  "decision_source": "os",
+  "message": "The Linux backend could not start a process. The requested object and exact authorization cause are not established.",
+  "native": [
+    {
+      "code": 2,
+      "domain": "errno"
+    }
+  ],
+  "operation": "create_process",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "spawn"
+}

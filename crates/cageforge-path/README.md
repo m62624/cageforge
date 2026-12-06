@@ -115,3 +115,10 @@ maps or compares paths before handing values to those crates.
 API reference: [`cageforge-path` on docs.rs](https://docs.rs/cageforge-path/latest/cageforge_path/).
 
 Repository: [github.com/m62624/cageforge](https://github.com/m62624/cageforge).
+
+## Error diagnostics
+
+`PathResolutionError::diagnostic_code()` and `diagnostic_summary()` identify
+lexical validation failures without copying the caller's path. The
+`cageforge-backend-api::BackendDiagnostic` implementation converts them to
+the shared report with the configuration-resolution stage and operation.

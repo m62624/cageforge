@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_network_startup_channel_closed] The network gateway did not report readiness.
+  stage: prepare backend
+  platform: macos
+  operation: initialize_gateway
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "macos_network_startup_channel_closed",
+  "decision_source": "unknown",
+  "message": "The network gateway did not report readiness.",
+  "operation": "initialize_gateway",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_request_serialize] The setup request could not be encoded.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_setup_request
+  decision source: unknown
+
+JSON:
+{
+  "category": "internal",
+  "code": "windows_setup_request_serialize",
+  "decision_source": "unknown",
+  "message": "The setup request could not be encoded.",
+  "operation": "prepare_setup_request",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

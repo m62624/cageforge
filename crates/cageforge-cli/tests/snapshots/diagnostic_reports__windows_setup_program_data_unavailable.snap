@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_program_data_unavailable] The Windows setup directory could not be resolved.
+  stage: prepare backend
+  platform: windows
+  operation: locate_setup
+  decision source: operating system
+  native: HRESULT 0x80004005
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_setup_program_data_unavailable",
+  "decision_source": "os",
+  "message": "The Windows setup directory could not be resolved.",
+  "native": [
+    {
+      "code": 2147500037,
+      "domain": "hresult"
+    }
+  ],
+  "operation": "locate_setup",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

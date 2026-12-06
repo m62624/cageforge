@@ -173,6 +173,22 @@ Cancellation is a separate lifecycle signal and can still terminate a request
 in any timeout state. A process adapter can add PTY allocation, output caps,
 streaming, and process handles around this request model.
 
+## Error diagnostics
+
+`CommandError::diagnostic_metadata()` returns a stable detailed code, safe
+English summary, validation operation and logical field when known. It does
+not include arbitrary command arguments or environment values. Keep the
+original typed error for matching and use the metadata for presentation.
+
+```rust
+use cageforge_command::CommandError;
+let error = CommandError::EmptyProgram;
+assert_eq!(error.diagnostic_metadata().code, "command_empty_program");
+```
+
+The `cageforge` facade exposes the same classification through
+`BackendDiagnostic::diagnostic_report()` when a portable report is needed.
+
 ## Using it with a sandbox project
 
 Build the command request in the layer that owns configuration, then pass it to

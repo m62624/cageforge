@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_response_version_mismatch] The Windows setup result version is incompatible with this build.
+  stage: wait for workload
+  platform: windows
+  operation: read_setup_result
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_setup_response_version_mismatch",
+  "decision_source": "unknown",
+  "message": "The Windows setup result version is incompatible with this build.",
+  "operation": "read_setup_result",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "wait"
+}

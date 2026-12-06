@@ -1,0 +1,20 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[invalid_value] A profile field contains an invalid or incomplete value.
+  stage: resolve profile
+  profile: fixture-profile
+  field: command.program
+
+JSON:
+{
+  "category": "configuration",
+  "code": "invalid_value",
+  "field": "command.program",
+  "message": "A profile field contains an invalid or incomplete value.",
+  "profile": "fixture-profile",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

@@ -3,8 +3,10 @@
 package ai.cageforge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -16,8 +18,41 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class JavaApiTest {
+    @Test
+    void missingPackagedResourceHasReportBeforeJniLoads(@TempDir Path directory) {
+        String key = "cageforge.native.cache";
+        String previous = System.getProperty(key);
+        String platform = Cageforge.nativeTarget().split("-")[0];
+        String library = switch (platform) {
+            case "linux" -> "libcageforge_java.so";
+            case "macos" -> "libcageforge_java.dylib";
+            default -> "cageforge_java.dll";
+        };
+        try {
+            System.setProperty(key, directory.resolve("private-fixture-value").toString());
+            // The Gradle test runtime is deliberately unbundled. No JNI
+            // library or sandbox workload is loaded by this test.
+            CageforgeException error = assertThrows(CageforgeException.class,
+                    () -> Cageforge.profileNames("default_profile = \"smoke\"\n[profiles.smoke]\n"));
+            String report = error.getDiagnosticJson();
+            assertNotNull(report);
+            assertTrue(report.contains("\"code\":\"native_resource_unavailable\""));
+            assertTrue(report.contains("\"platform\":\"" + platform + "\""));
+            assertTrue(report.contains("\"value\":\"" + library + "\""));
+            assertFalse(report.contains("private-fixture-value"));
+            assertFalse(error.getMessage().contains("private-fixture-value"));
+        } finally {
+            if (previous == null) {
+                System.clearProperty(key);
+            } else {
+                System.setProperty(key, previous);
+            }
+        }
+    }
+
     @Test
     void ownerDirectoryRequiresAnAbsoluteLocalPath() {
         assertThrows(CageforgeOwnerDirectoryException.class,

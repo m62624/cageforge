@@ -1,0 +1,7 @@
+---
+source: crates/cageforge-cli/tests/cli.rs
+expression: text
+---
+cageforge-cli: [cli_usage_error] A required command-line argument is missing. Consult the command help.
+  stage: load configuration
+  operation: parse_arguments

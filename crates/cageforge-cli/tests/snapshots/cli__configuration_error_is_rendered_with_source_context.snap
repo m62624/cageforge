@@ -3,7 +3,12 @@ source: crates/cageforge-cli/tests/cli.rs
 expression: stderr
 ---
 cageforge-cli: configuration error:
-[invalid_value] profile "broken" has invalid workspace_roots: path must not contain parent traversal
+[invalid_value] A profile field contains an invalid or incomplete value.
+  stage: resolve profile
   --> <config.toml>:4:1
+    |
+  4 | workspace_roots = * ************ * **** *
+    | ^^^^^^^^^^^^^^^
+  Source values redacted.
   profile: broken
   field: workspace_roots

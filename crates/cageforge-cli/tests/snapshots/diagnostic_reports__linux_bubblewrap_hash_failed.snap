@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_bubblewrap_hash_failed] The launcher integrity check could not be completed.
+  stage: prepare backend
+  platform: linux
+  operation: verify_launcher
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_bubblewrap_hash_failed",
+  "decision_source": "os",
+  "message": "The launcher integrity check could not be completed.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "verify_launcher",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

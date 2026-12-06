@@ -103,8 +103,9 @@ let policy = NetworkPolicy::disabled()
 ```
 
 `LocalIpcEndpoint::windows_named_pipe("\\\\.\\pipe\\tool-service")` is the
-corresponding Windows form. Native support is decided by backend capability
-preflight; an unsupported endpoint fails closed before process creation.
+typed form of a strict Windows endpoint request. The current Windows backend
+refuses to launch a command requiring exact pipe isolation. The owner can
+separately select `WindowsNamedPipeMode::OsPolicy` with no endpoint list.
 
 The built-in `SandboxPolicy::read_only`, `SandboxPolicy::workspace`, and
 `SandboxPolicy::full_access` constructors are Cageforge presets. They are not
@@ -277,6 +278,20 @@ connect to that exact address
 
 `decision_for_domain` is useful for inspecting a host rule, but it is not a
 connection authorization because it does not bind the decision to an address.
+
+## Error diagnostics
+
+`PolicyError::diagnostic_metadata()` supplies a stable code, operation, safe
+English explanation and unsupported-operation indicator for a typed policy
+validation error. It does not infer a native denial from validation or copy
+arbitrary input values. The `cageforge` facade converts the same metadata into
+`DiagnosticReport` through the `BackendDiagnostic` trait.
+
+```rust
+use cageforge_policy::PolicyError;
+let error = PolicyError::EmptyPath;
+assert_eq!(error.diagnostic_metadata().code, "policy_empty_path");
+```
 
 ## Using it with other crates
 

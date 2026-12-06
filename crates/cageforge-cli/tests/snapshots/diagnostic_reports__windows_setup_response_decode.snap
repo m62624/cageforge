@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_response_decode] The Windows setup result could not be decoded.
+  stage: wait for workload
+  platform: windows
+  operation: read_setup_result
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_setup_response_decode",
+  "decision_source": "unknown",
+  "message": "The Windows setup result could not be decoded.",
+  "operation": "read_setup_result",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "wait"
+}

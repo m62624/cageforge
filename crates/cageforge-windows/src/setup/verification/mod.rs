@@ -92,7 +92,6 @@ pub(super) fn verify(
     let state = details.state_directory();
     let bin_directory = state.join("bin");
     let credentials_path = state.join("credentials.json.dpapi");
-    let capability_state_path = state.join(crate::capability::state::CAPABILITY_STATE_NAME);
     let capability_lock_path = state.join(crate::capability::state::CAPABILITY_LOCK_NAME);
     let setup_helper_path = bin_directory.join(SETUP_HELPER_NAME);
     let _state_directory = paths::verify_protected_dacl(state, details.owner_sid(), true)?;
@@ -103,6 +102,8 @@ pub(super) fn verify(
     )?;
     let _capability_lock =
         paths::verify_protected_dacl(&capability_lock_path, details.owner_sid(), false)?;
+    // The store pins and verifies the mutable record under its mutation lock.
+    // Subsequent setup checks must leave it available for atomic replacement.
     verify_capability_state(state, details.owner_sid())?;
     let mut credentials =
         paths::verify_protected_dacl(&credentials_path, details.owner_sid(), false)?;
@@ -114,8 +115,6 @@ pub(super) fn verify(
         details.owner_sid(),
         false,
     )?;
-    let _capability_state =
-        paths::verify_protected_dacl(&capability_state_path, details.owner_sid(), false)?;
     let _runner_resources = PinnedRunnerResources::open(details)?;
     rights::verify(details.accounts().offline_sid())?;
     rights::verify(details.accounts().online_sid())?;

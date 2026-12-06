@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_process_descriptor_mapping_collision] The process could not be prepared safely.
+  stage: prepare backend
+  platform: linux
+  operation: prepare_process
+  decision source: unknown
+
+JSON:
+{
+  "category": "internal",
+  "code": "linux_process_descriptor_mapping_collision",
+  "decision_source": "unknown",
+  "message": "The process could not be prepared safely.",
+  "operation": "prepare_process",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

@@ -1,0 +1,13 @@
+---
+source: crates/cageforge-cli/tests/cli.rs
+expression: "serde_json::to_string_pretty(&actual).unwrap()"
+---
+{
+  "category": "permission",
+  "code": "permission_store_invalid_page_size",
+  "message": "The requested page size is outside the supported range.",
+  "operation": "list_permission_grants",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

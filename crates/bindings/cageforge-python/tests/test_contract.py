@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import cageforge
@@ -23,6 +28,14 @@ def test_structured_errors_are_a_single_exported_hierarchy() -> None:
     assert all(error.__module__ == "cageforge._cageforge" for error in concrete)
 
 
+def test_trace_support_is_available_before_launch() -> None:
+    support = json.loads(cageforge.Cageforge.trace_support_json())
+    assert support["backend"] == cageforge.native_target().split("-")[0]
+    assert support["collectors"]["lifecycle"] == "available"
+    assert support["collectors"]["native_operations"] == ("conditional" if os.name == "nt" else "unavailable")
+    assert support["file_open_limitation"]
+
+
 def test_native_target_is_a_platform_architecture_pair() -> None:
     target = cageforge.native_target()
     assert target == cageforge.Cageforge.native_target()
@@ -37,17 +50,37 @@ def test_windows_setup_matches_native_platform_behavior() -> None:
 
 
 def test_owner_directory_policy_uses_native_permissions(tmp_path: Path) -> None:
-    import os
-
     private = cageforge.OwnerDirectoryPolicy.EXCLUSIVE_ACCESS
     write = cageforge.OwnerDirectoryPolicy.EXCLUSIVE_WRITE
     assert issubclass(cageforge.CageforgeOwnerDirectoryError, cageforge.CageforgePermissionError)
-    with pytest.raises(cageforge.CageforgeOwnerDirectoryError):
+    with pytest.raises(cageforge.CageforgeOwnerDirectoryError) as caught:
         cageforge.verify_owner_directory("relative", private)
+    diagnostic = caught.value.diagnostic_json
+    assert diagnostic is not None
+    assert json.loads(diagnostic) == {
+        "schema_version": 1,
+        "category": "permission",
+        "code": "owner_directory_path_not_absolute",
+        "severity": "error",
+        "message": "The owner directory path must be absolute.",
+        "stage": "authorize",
+        "operation": "verify_owner_directory",
+    }
     ordinary = tmp_path / "file"
     ordinary.touch()
-    with pytest.raises(cageforge.CageforgeOwnerDirectoryError):
+    with pytest.raises(cageforge.CageforgeOwnerDirectoryError) as caught:
         cageforge.verify_owner_directory(ordinary, write)
+    diagnostic = caught.value.diagnostic_json
+    assert diagnostic is not None
+    assert json.loads(diagnostic) == {
+        "schema_version": 1,
+        "category": "permission",
+        "code": "owner_directory_not_directory",
+        "severity": "error",
+        "message": "The requested object is not a directory.",
+        "stage": "authorize",
+        "operation": "verify_owner_directory",
+    }
     if os.name == "posix":
         tmp_path.chmod(0o700)
         cageforge.verify_owner_directory(tmp_path, private)
@@ -55,3 +88,137 @@ def test_owner_directory_policy_uses_native_permissions(tmp_path: Path) -> None:
         cageforge.verify_owner_directory(tmp_path, write)
         with pytest.raises(cageforge.CageforgeOwnerDirectoryError):
             cageforge.verify_owner_directory(tmp_path, private)
+
+
+def test_windows_setup_missing_report_from_read_only_verification() -> None:
+    if not cageforge.WindowsSetup.is_supported():
+        pytest.skip("Windows setup verification requires Windows")
+    state = cageforge.WindowsSetup.status()
+    if os.environ.get("CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP") == "1":
+        assert state == "missing", "the fresh CI runner must start without Cageforge setup"
+    elif state != "missing":
+        pytest.skip("existing setup is not modified for a diagnostic test")
+
+    # Verify is read-only. Do not remove an existing setup to create an error.
+    with pytest.raises(cageforge.CageforgeWindowsSetupError) as caught:
+        cageforge.WindowsSetup.verify()
+    diagnostic_json = caught.value.diagnostic_json
+    assert diagnostic_json is not None
+    assert json.loads(diagnostic_json) == {
+        "schema_version": 1,
+        "category": "setup",
+        "code": "windows_setup_missing",
+        "severity": "error",
+        "message": "The required Windows setup is missing.",
+        "stage": "prepare",
+        "platform": "windows",
+        "operation": "verify_setup",
+        "decision_source": "unknown",
+    }
+    assert "[windows_setup_missing]" in str(caught.value)
+
+
+def test_missing_preflight_grant_report_does_not_infer_owner_denial(tmp_path: Path) -> None:
+    minimal = tmp_path / "minimal"
+    minimal.mkdir()
+    context = cageforge.RuntimeContext(tmp_path, minimal)
+    toml = """
+    default_profile = "smoke"
+    [profiles.smoke]
+    workspace_roots = { "." = true }
+    [profiles.smoke.command]
+    program = "ordinary-missing-program"
+    [profiles.smoke.approval]
+    mode = "preflight"
+    [profiles.smoke.filesystem]
+    mode = "restricted"
+    rules = [{ target = "minimal", access = "read" }]
+    [profiles.smoke.network]
+    mode = "disabled"
+    """
+    with pytest.raises(cageforge.CageforgePermissionError) as caught:
+        cageforge.Cageforge.from_toml(toml, context=context)
+    diagnostic = caught.value.diagnostic_json
+    assert diagnostic is not None
+    assert json.loads(diagnostic) == {
+        "schema_version": 1,
+        "category": "permission",
+        "code": "preflight_grant_required",
+        "severity": "error",
+        "message": "A required preflight grant was not supplied.",
+        "stage": "authorize",
+        "operation": "authorize",
+        "decision_source": "unknown",
+        "workload_state": "not_created",
+    }
+
+
+def test_runtime_input_validation_preserves_the_typed_policy_report(tmp_path: Path) -> None:
+    # An ordinary unrepresentable path in the caller-supplied context is
+    # rejected during portable validation, before native initialization.
+    context = cageforge.RuntimeContext(tmp_path, tmp_path / "private-fixture-value\0")
+    toml = """
+    default_profile = "smoke"
+    [profiles.smoke]
+    workspace_roots = { "." = true }
+    """
+    with pytest.raises(cageforge.CageforgeConfigurationError) as caught:
+        cageforge.Cageforge.check_toml(toml, context=context)
+    diagnostic = caught.value.diagnostic_json
+    assert diagnostic is not None
+    report = json.loads(diagnostic)
+    assert report["code"] == "policy_path_contains_nul"
+    assert report["category"] == "configuration"
+    assert report["stage"] == "config_resolve"
+    assert "private-fixture-value" not in diagnostic
+    assert "private-fixture-value" not in str(caught.value)
+
+
+def test_missing_native_package_resource_report(tmp_path: Path) -> None:
+    # Copy the public Python package front and loaded extension into a
+    # private test directory, leaving the installed package untouched.
+    # No native backend is initialized or workload launched.
+    import cageforge._cageforge as native_module
+
+    assert cageforge.__file__ is not None
+    assert native_module.__file__ is not None
+    root = tmp_path / "private-fixture-value"
+    package = root / "cageforge"
+    package.mkdir(parents=True)
+    shutil.copy2(cageforge.__file__, package / "__init__.py")
+    extension = Path(native_module.__file__)
+    shutil.copy2(extension, package / extension.name)
+    script = r"""
+import cageforge
+try:
+    cageforge.Cageforge.from_toml('default_profile = "smoke"\n[profiles.smoke]\n')
+except cageforge.CageforgeInitializationError as error:
+    assert error.diagnostic_json is not None
+    assert "private-fixture-value" not in str(error)
+    print(error.diagnostic_json)
+else:
+    raise AssertionError("incomplete native package was accepted")
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", script], cwd=root, capture_output=True, text=True, check=True
+    )
+    report = json.loads(completed.stdout)
+    platform = cageforge.native_target().split("-")[0]
+    expected_resource = {
+        "linux": "cageforge-linux-helper",
+        "macos": "cageforge-macos-helper",
+        "windows": "cageforge-windows-setup.exe",
+    }[platform]
+    assert report == {
+        "schema_version": 1,
+        "category": "setup",
+        "code": "native_resource_unavailable",
+        "severity": "error",
+        "message": "A required packaged native resource is unavailable.",
+        "stage": "prepare",
+        "platform": platform,
+        "operation": "locate_resources",
+        "resource": {"kind": "path", "value": expected_resource},
+        "decision_source": "unknown",
+    }
+    assert "private-fixture-value" not in completed.stdout

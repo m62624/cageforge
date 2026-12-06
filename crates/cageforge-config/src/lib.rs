@@ -31,7 +31,7 @@ mod model;
 mod resolve;
 mod schema;
 
-pub use diagnostics::{ConfigDiagnostic, DiagnosticSeverity};
+pub use diagnostics::{ConfigDiagnostic, DiagnosticSeverity, ReportedConfigError};
 pub use error::{ConfigError, ConfigErrorContext, SourceLocation};
 pub use resolve::{Config, ProfileSourceContext, ResolvedProfile};
 pub use schema::config_schema_json;

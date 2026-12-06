@@ -90,9 +90,8 @@ receive that permission. See the [configuration guide](https://github.com/m62624
 and the [`runtime-executable.toml`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/macos/runtime-executable.toml)
 example.
 
-Local IPC uses the same platform-overlay model. Linux and macOS accept
-absolute Unix-socket paths; Windows uses the local named-pipe namespace and
-never treats a Windows pipe as a Unix path:
+Use platform overlays to select Unix-socket paths on Linux and macOS and
+the pipe access mode on Windows.
 
 ```toml
 [profiles.tool.platforms.linux.local_ipc]
@@ -102,22 +101,12 @@ unix_sockets = ["/run/tool/service.sock"]
 unix_sockets = ["/var/run/tool/service.sock"]
 
 [profiles.tool.platforms.windows.local_ipc]
-named_pipes = ['\\.\pipe\tool-service']
+windows_named_pipe_mode = "os_policy"
 ```
 
-The endpoint is explicit and validated before backend launch. A backend must
-advertise native enforcement for the endpoint type; otherwise preflight
-returns a typed unsupported-capability error and does not start the child.
-Windows named-pipe support is advertised only for the native
-`NetworkWindowsNamedPipeRules` capability, which authorizes the exact local
-pipe through a launch-scoped ACL transaction and a restricted token. A Unix
-socket requested on Windows remains a typed unsupported-capability error.
-There is no TCP or unsandboxed fallback.
-
-The transaction retains one host-side handle per approved pipe for
-original-state capture, DACL activation, read-back, restoration, and final
-verification. It does not reopen a fresh named-pipe instance between those
-steps.
+Here the Windows owner allows the sandbox token to use existing Windows pipe
+permissions. Resolving a Windows profile with any explicit `named_pipes` list
+returns a configuration error. See [Windows named pipes](#windows-named-pipes).
 
 The endpoint declaration is separate from the resources needed to start the
 command. A runnable restricted profile normally also declares `minimal` read
@@ -327,6 +316,22 @@ typed resolution errors used by the library.
 The latter remain available as typed source errors, so an integrating
 application can handle a configuration problem at the correct layer without
 parsing error text.
+
+### Source-aware reports
+
+`Config::from_toml_reported` and `Config::from_file_reported` retain the
+original typed `ConfigError` together with a versioned `DiagnosticReport`.
+Use `ReportedConfigError::report()` for human/JSON rendering. When known,
+the report includes line, column, byte offset and length, and a bounded
+source excerpt with its marker. Potentially confidential source values are
+masked. The legacy `ConfigError::diagnostic()` interface remains available.
+
+```rust
+use cageforge_config::Config;
+let error = Config::from_toml_reported("default_profile = [").unwrap_err();
+assert_eq!(error.report().code, "invalid_toml");
+println!("{}", error.report().render_human());
+```
 
 ## Using the resolved values
 

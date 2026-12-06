@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[native_unsupported_platform] This target does not have a native Cageforge backend.
+  stage: prepare backend
+  platform: fixture-target
+  operation: initialize_backend
+  decision source: unknown
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "native_unsupported_platform",
+  "decision_source": "unknown",
+  "message": "This target does not have a native Cageforge backend.",
+  "operation": "initialize_backend",
+  "platform": "fixture-target",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

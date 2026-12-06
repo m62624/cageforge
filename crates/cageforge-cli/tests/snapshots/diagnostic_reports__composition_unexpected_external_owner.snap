@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[composition_unexpected_external_owner] An external owner declaration is incompatible with the requested local enforcement.
+  stage: compose policy
+  operation: compose
+
+JSON:
+{
+  "category": "composition",
+  "code": "composition_unexpected_external_owner",
+  "message": "An external owner declaration is incompatible with the requested local enforcement.",
+  "operation": "compose",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "compose"
+}

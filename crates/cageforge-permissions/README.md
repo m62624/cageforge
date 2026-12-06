@@ -195,6 +195,23 @@ The store is host state, not application policy. Keep it in a host-controlled
 location and pass its path explicitly when the launch environment requires a
 non-default location.
 
+## Error diagnostics
+
+`PermissionError`, `StoreError` and `OwnerDirectoryError` provide
+`diagnostic_metadata()` for stable
+codes, category, operation and safe English explanations. The original typed
+error remains the authority for matching. In the `cageforge` facade,
+`permission_diagnostic_report`, `store_diagnostic_report` and
+`owner_directory_diagnostic_report` convert this metadata to the same
+versioned human/JSON report used by CLI and bindings. Directory inspection
+reports retain typed native statuses when supplied by the original I/O error.
+
+```rust
+use cageforge_permissions::StoreError;
+let error = StoreError::InvalidGrantId;
+assert_eq!(error.diagnostic_metadata().code, "permission_invalid_grant_id");
+```
+
 ## Integration
 
 The `cageforge` crate builds requests from resolved profiles and combines an

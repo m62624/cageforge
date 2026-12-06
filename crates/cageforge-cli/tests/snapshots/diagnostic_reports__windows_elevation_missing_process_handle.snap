@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_elevation_missing_process_handle] Windows did not return a setup helper process handle.
+  stage: create process
+  platform: windows
+  operation: run_setup_helper
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_elevation_missing_process_handle",
+  "decision_source": "unknown",
+  "message": "Windows did not return a setup helper process handle.",
+  "operation": "run_setup_helper",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "spawn"
+}

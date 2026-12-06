@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[native_spawn_failed] Sandbox launch failed. The exact authorization cause is not established.
+  stage: create process
+  platform: macos
+  operation: launch
+  decision source: unknown
+
+JSON:
+{
+  "category": "launch",
+  "code": "native_spawn_failed",
+  "decision_source": "unknown",
+  "message": "Sandbox launch failed. The exact authorization cause is not established.",
+  "operation": "launch",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "spawn"
+}

@@ -89,6 +89,13 @@ class Cageforge private constructor(
     override fun close() = native.close()
 
     companion object {
+        /** Returns JSON describing the collectors available in the native library. */
+        @JvmStatic
+        fun traceSupportJson(): String {
+            NativeLoader.load()
+            return NativeBridge.nativeTraceSupportJson()
+        }
+
         /** Returns validated profile names in deterministic lexical order. */
         @JvmStatic
         fun profileNames(toml: String): List<String> {

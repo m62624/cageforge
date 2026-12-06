@@ -353,7 +353,7 @@ launch.
 | Linear HANDLE ownership | Every launch | Closes runner duplicates after process creation and Job assignment while `WindowsChild` retains its parent pipe endpoints until their documented lifecycle boundary. |
 | Authenticated runner transport | Every launch | Uses bounded, versioned typed frames for readiness, spawn, failure, and exit; expected failures become typed library errors. |
 | Private named-pipe authentication | Runner bootstrap and lifecycle | Uses launch-unique protected pipes, verifies server PID and owner identity, and rejects forged or direct helper protocols. |
-| Local named-pipe policy | Native Windows commands | Strict requires pre-spawn refusal on an unsupported backend. Explicit OS policy delegates access to the sandbox token and existing Windows pipe permissions. |
+| Local named-pipe policy | Native Windows commands | Strict mode refuses launch. An explicit `os_policy` choice uses the sandbox token and the permissions on each pipe. |
 | Offline firewall and WFP deny boundary | Disabled and proxy-routed networking | Blocks direct outbound and loopback access for the offline account; failure to verify WFP is fatal. |
 | Direct networking account separation | Unrestricted direct networking | Uses the separately verified online account for direct sockets without weakening restricted filesystem enforcement. |
 | Four-tuple PID attribution | Proxy-routed networking | Maps an accepted IPv4 connection to its owning PID, pins process identity against PID reuse, and reads the exact token restriction set. |
@@ -368,16 +368,29 @@ launch.
 not advertised as Windows-native capabilities. Unrestricted filesystem
 execution and the platform-specific conventional Unix temporary scope are also
 rejected before lowering because this backend has no verified native boundary
-for them. Windows named pipes are distinct policy endpoints:
+for them.
+
+## Windows named pipes
+
+The default `strict` mode requests isolation for the program and its descendants.
+Without an explicit pipe list, the Windows backend returns
+`windows_unsupported_capability` before launch when strict isolation is
+required. TOML profiles for Windows reject the `named_pipes` field earlier,
+during profile resolution, including an empty list.
+
+If the owner accepts access to any local pipe permitted by Windows, use:
 
 ```toml
 [profiles.tool.platforms.windows.local_ipc]
-named_pipes = ['\\.\pipe\tool-service']
+windows_named_pipe_mode = "os_policy"
 ```
 
-The specified default is `strict`. The owner can explicitly select
-`windows_named_pipe_mode = "os_policy"` when ambient local pipe access is
-acceptable. See the [mode and diagnostics contract](../../specs/0023-local-ipc-capability.md#windows-command-policy).
+Windows checks the sandbox token, the pipe's security descriptor and the
+access requested. A child may open an unlisted pipe if those checks pass.
+Combining this mode with an explicit pipe list is invalid. A mandatory strict
+ceiling also prevents delegation. Disabling TCP leaves local pipe permissions
+in effect. Standard streams and Cageforge's authenticated runner pipes have
+separate contracts. See the [Windows command policy](../../specs/0023-local-ipc-capability.md#windows-command-policy).
 
 ## Network behavior
 
@@ -421,3 +434,118 @@ before the authenticated failure report can be established.
 `WindowsSetup::uninstall` is intentionally separate from child cleanup. Drop or
 wait for every `WindowsChild` and backend before uninstalling so that the
 protected setup resources can be reconciled in their dependency order.
+
+### Structured reports
+
+Import `cageforge_backend_api::BackendDiagnostic` to produce a shared
+`DiagnosticReport` from the typed `WindowsBackendError`. Use `render_human()` or
+`to_json()` without parsing or replacing the original error. Windows setup, elevation, account, backend-configuration and standard-stream
+errors also implement the report interface, as do unsupported filesystem
+shapes and network combinations. Known standard-stream names and
+reported Win32 codes are retained, without exposing arbitrary stream labels
+or inferring a policy denial. Win32, HRESULT, NetAPI, unsigned process exit
+codes and statuses with an unknown namespace remain distinct.
+
+```rust
+use cageforge_backend_api::BackendDiagnostic;
+use cageforge_windows::WindowsBackendError;
+
+fn describe(error: &WindowsBackendError) -> String {
+    error.diagnostic_report().render_human()
+}
+```
+
+The report is also available through the `cageforge` facade and CLI.
+
+## Windows diagnostic auditing
+
+Use `cageforge-cli --diagnostic-trace run` with your usual profile and command.
+Add `--diagnostic-format json` before `run` to read the same observations as JSON.
+The host needs read access to the Windows Security log. Cageforge checks the
+audit settings and leaves them unchanged.
+
+### Windows file access auditing
+
+Ordinary sandbox runs and lifecycle traces work with the existing Windows audit
+policy. For additional evidence about a service opening a configuration file,
+Windows can record a denied handle request (Security event 4656) or use of the
+file-read or directory-list right (4663). Cageforge reads matching records for
+the traced process. Sandbox setup and UAC approval leave audit settings unchanged.
+
+1. **Configure the Windows audit policy.** As an administrator, open
+   `secpol.msc` and navigate to **Advanced Audit Policy Configuration → System
+   Audit Policies → Object Access**. In **Audit File System** and **Audit
+   Handle Manipulation**, record the current settings, select **Configure the
+   following audit events**, then select **Success** and **Failure**. These are
+   system policies. On managed machines, the administrator can configure the
+   corresponding Group Policy. This combination covers both successful reads
+   and denied handle requests.
+2. **Select the file and the sandbox identity.** In File Explorer, open the
+   configuration file's **Properties → Security → Advanced → Auditing → Add →
+   Select a principal**. Select the owner's offline sandbox account for disabled
+   or proxy-routed networking, or the online account for direct networking.
+   The Rust setup result exposes the names through `details.accounts().offline_name()`
+   and `details.accounts().online_name()`. For a CLI profile that permits
+   `whoami.exe`, running it with `/user` under that profile also prints the
+   workload account and SID.
+3. **Choose what to record.** In the auditing entry select **Type → Fail**
+   and **Show advanced permissions → List folder / read data**. Apply the entry
+   to this file. Choose **All** instead of **Fail** to record successful reads
+   as well. Entries on the **Auditing** tab control logging; the file's access
+   permissions still govern whether the service can open it.
+4. **Repeat the workload with tracing.** Add `--diagnostic-trace` before the
+   CLI's `run` command. Add `--diagnostic-format json` for machine-readable
+   output. The host collecting the trace needs access to the Security log.
+   The trace reports system policy under `windows_file_audit_policy` and
+   `windows_handle_manipulation_audit_policy`. Each has independent success
+   and failure flags, or a Win32 error if the policy query failed.
+
+In a human trace, `Windows system Audit Handle Manipulation: success disabled,
+failure disabled` means Windows may omit a 4656 denial even when the service
+receives access denied. If both policies are enabled and the trace is empty,
+check the audit entry for the workload account, any per-user policy, and the
+host's access to the Security log. A trace with `delivery_timed_out` may have
+finished before Windows delivered the record. The trace omits file names. A
+recorded denial alone does not establish why a service exited. To undo temporary auditing, remove
+the file auditing entry you added and restore the previous policy settings.
+
+See Microsoft's [advanced audit policy settings](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/advanced-security-audit-policy-settings)
+and [file and folder auditing instructions](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/apply-a-basic-audit-policy-on-a-file-or-folder).
+
+### Outbound connection denials
+
+To see where a service tried to connect, open `secpol.msc` as an administrator.
+Under **Advanced Audit Policy Configuration → System Audit Policies → Object
+Access**, open **Audit Filtering Platform Connection**. Record the original
+settings, select **Configure the following audit events**, and enable
+**Failure**. On a managed machine, the administrator can set the same subcategory
+through Group Policy. Failure auditing is sufficient for Security event 5157.
+The file and folder auditing entries above apply only to file access.
+
+Run the service with tracing. For example, a human trace can contain this line:
+
+```text
+5. outbound connection (Windows Security 5157): failed (observation), TCP to 127.0.0.1:443, blocked by WFP filter 67434
+```
+
+In JSON the event has `operation: "windows_outbound_connection"` and a
+`windows_security_5157` object with `destination_address`, `destination_port`,
+`protocol` (6 for TCP, 17 for UDP), and `filter_id`. The run-time filter ID
+identifies the filter Windows reported. It does not by itself identify a
+Cageforge profile rule. The address is the peer the process tried to reach.
+For a connection to a proxy, that can be the proxy address. DNS names, URLs
+and traffic contents are outside this event.
+
+Each delivered denial for the traced process has its own entry, including
+repeated destinations. Cageforge reads the existing records for the process
+lifetime and subscribes to later deliveries within a two-second window.
+`windows_network_audit.additional_records` identifies overflow past the
+32-record scan limit. The trace's event and byte budgets can also omit entries.
+If no record arrived, inspect `windows_filtering_platform_connection_audit_policy`
+for the system failure-audit setting and `windows_network_audit` for a timeout
+or Win32 query error. A service can also fail to connect because the network
+is unreachable or the peer refused the connection. Neither requires a WFP
+block. Restore the previous audit setting after temporary troubleshooting.
+
+See Microsoft's [Security 5157 field reference](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-5157)
+and [Filtering Platform Connection audit policy](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/audit-filtering-platform-connection).

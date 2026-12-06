@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[preflight_unsupported_mode] The requested permission mode is not supported by this launch adapter.
+  stage: prepare backend
+  operation: prepare
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "preflight_unsupported_mode",
+  "message": "The requested permission mode is not supported by this launch adapter.",
+  "operation": "prepare",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

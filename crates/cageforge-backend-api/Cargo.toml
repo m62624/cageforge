@@ -21,7 +21,12 @@ cageforge-command.workspace = true
 cageforge-path.workspace = true
 cageforge-policy.workspace = true
 cageforge-policy-compose.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Security_Authentication_Identity"] }
 
 [dev-dependencies]
 pretty_assertions.workspace = true

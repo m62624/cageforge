@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_bubblewrap_identity_failed] The installed Linux launcher identity could not be verified.
+  stage: prepare backend
+  platform: linux
+  operation: inspect_launcher
+  decision source: operating system
+  native: errno 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_bubblewrap_identity_failed",
+  "decision_source": "os",
+  "message": "The installed Linux launcher identity could not be verified.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "errno"
+    }
+  ],
+  "operation": "inspect_launcher",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

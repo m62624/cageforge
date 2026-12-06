@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[policy_expected_absolute_path] The supplied policy path must be absolute.
+  stage: resolve profile
+  operation: validate_path
+
+JSON:
+{
+  "category": "configuration",
+  "code": "policy_expected_absolute_path",
+  "message": "The supplied policy path must be absolute.",
+  "operation": "validate_path",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

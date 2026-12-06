@@ -1,0 +1,7 @@
+---
+source: crates/cageforge-cli/tests/cli.rs
+expression: text
+---
+cageforge-cli: [cli_usage_error] An unrecognized argument was supplied. Consult the command help for accepted arguments.
+  stage: load configuration
+  operation: parse_arguments
