@@ -558,6 +558,11 @@ fn trace_failure_attaches_without_changing_primary_report() {
         serde_json::from_slice::<serde_json::Value>(&plain.stderr).unwrap()
     );
     assert_eq!(trace["events"][3]["outcome"], "failed");
+    assert_eq!(
+        trace["events"][4]["failure"]["category"],
+        actual["category"]
+    );
+    assert_eq!(trace["events"][4]["failure"]["stage"], actual["stage"]);
     actual["trace"] = trace;
     insta::assert_snapshot!(
         "permission_store_failure_trace_stderr",

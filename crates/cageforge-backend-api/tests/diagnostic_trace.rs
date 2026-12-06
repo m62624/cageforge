@@ -70,6 +70,19 @@ fn classified_cause_and_unknown_os_result_stay_distinct() {
         TraceAttribution::ConfirmedCause
     );
     assert_eq!(trace.events[1].attribution, TraceAttribution::Unknown);
+    for event in &trace.events {
+        let failure = event.failure.unwrap();
+        assert_eq!(failure.category, DiagnosticCategory::PolicyDenied);
+        assert_eq!(failure.stage, DiagnosticStage::Authorize);
+    }
+    let json = trace.to_json().unwrap();
+    assert!(!json.contains("fixture_denial"));
+    assert!(!json.contains("The owner declined the request."));
+    assert!(
+        trace
+            .render_human()
+            .contains("category: policy denial, stage: authorize operation")
+    );
 }
 
 #[test]

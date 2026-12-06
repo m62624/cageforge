@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
 
-use crate::{DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport};
+use crate::{DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport, DiagnosticStage};
 
 const MAX_EVENTS: usize = 128;
 const MAX_EVENT_BYTES: usize = 32 * 1024;
@@ -104,6 +104,19 @@ pub struct DiagnosticTraceEvent {
     /// Child signal, only when the platform reported one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signal: Option<i32>,
+    /// Classification of the already-reported failure, without copying
+    /// arbitrary report strings or confidential operation inputs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<TraceFailure>,
+}
+
+/// Portable classification recorded for a reported failure event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct TraceFailure {
+    /// Category established by the owning report.
+    pub category: DiagnosticCategory,
+    /// Stage established by the owning report.
+    pub stage: DiagnosticStage,
 }
 
 /// Public application-level operations available to the lifecycle collector.
@@ -199,6 +212,7 @@ impl DiagnosticTraceRecorder {
             TraceAttribution::Observation,
             None,
             None,
+            None,
         );
     }
 
@@ -238,6 +252,7 @@ impl DiagnosticTraceRecorder {
             TraceAttribution::Observation,
             status.code(),
             signal,
+            None,
         );
     }
 
@@ -265,6 +280,10 @@ impl DiagnosticTraceRecorder {
             attribution,
             None,
             None,
+            Some(TraceFailure {
+                category: report.category,
+                stage: report.stage,
+            }),
         );
     }
 
@@ -280,6 +299,7 @@ impl DiagnosticTraceRecorder {
         attribution: TraceAttribution,
         exit_code: Option<i32>,
         signal: Option<i32>,
+        failure: Option<TraceFailure>,
     ) {
         let event = DiagnosticTraceEvent {
             sequence: self.next_sequence,
@@ -288,6 +308,7 @@ impl DiagnosticTraceRecorder {
             attribution,
             exit_code,
             signal,
+            failure,
         };
         self.next_sequence = self.next_sequence.saturating_add(1);
         // Event fields are fixed-size typed values; their serialization is
@@ -347,6 +368,13 @@ impl DiagnosticTrace {
             }
             if let Some(signal) = event.signal {
                 output.push_str(&format!(", signal {signal}"));
+            }
+            if let Some(failure) = event.failure {
+                output.push_str(&format!(
+                    ", category: {}, stage: {}",
+                    failure.category.label(),
+                    failure.stage.label()
+                ));
             }
         }
         if self.truncated {

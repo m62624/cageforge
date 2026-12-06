@@ -30,6 +30,10 @@ expression: "serde_json::to_string_pretty(&report).unwrap()"
       },
       {
         "attribution": "observation",
+        "failure": {
+          "category": "configuration",
+          "stage": "config_load"
+        },
         "operation": "report_failure",
         "outcome": "failed",
         "sequence": 3

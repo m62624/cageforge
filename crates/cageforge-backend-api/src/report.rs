@@ -545,8 +545,28 @@ impl NativeDiagnosticFact {
     }
 }
 
+impl DiagnosticCategory {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Configuration => "configuration",
+            Self::Composition => "policy composition",
+            Self::Permission => "permission",
+            Self::PolicyDenied => "policy denial",
+            Self::Unsupported => "unsupported",
+            Self::Setup => "setup",
+            Self::Launch => "launch",
+            Self::Runtime => "runtime",
+            Self::Limit => "resource limit",
+            Self::Timeout => "timeout",
+            Self::Stream => "stream",
+            Self::Cleanup => "cleanup",
+            Self::Internal => "internal",
+        }
+    }
+}
+
 impl DiagnosticStage {
-    const fn label(self) -> &'static str {
+    pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::ConfigLoad => "load configuration",
             Self::ConfigResolve => "resolve profile",

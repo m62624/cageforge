@@ -43,6 +43,10 @@ expression: "serde_json::to_string_pretty(&actual).unwrap()"
       },
       {
         "attribution": "observation",
+        "failure": {
+          "category": "permission",
+          "stage": "authorize"
+        },
         "operation": "report_failure",
         "outcome": "failed",
         "sequence": 5
