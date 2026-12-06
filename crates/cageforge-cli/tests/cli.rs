@@ -532,6 +532,42 @@ fn trace_success_preserves_schema_output_and_status() {
 
 #[cfg(feature = "config")]
 #[test]
+fn unwritable_trace_stderr_preserves_cli_result() {
+    use std::fs::File;
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("read-only-handle.txt");
+    let sentinel = b"unchanged diagnostic sink";
+    std::fs::write(&path, sentinel).unwrap();
+
+    for (arguments, expected_status) in [(["schema"], 0), (["--unknown-option"], 2)] {
+        let plain = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert_eq!(plain.status.code(), Some(expected_status));
+        for format in ["human", "json"] {
+            // Give the child a real OS handle without write access, rather
+            // than simulating a failed recorder or changing file permissions.
+            let mut sink = File::open(&path).unwrap();
+            assert!(sink.write_all(b"would fail").is_err());
+            let traced = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+                .args(["--diagnostic-trace", "--diagnostic-format", format])
+                .args(arguments)
+                .stderr(Stdio::from(sink))
+                .output()
+                .unwrap();
+            assert_eq!(traced.status, plain.status, "{format}: {arguments:?}");
+            assert_eq!(traced.stdout, plain.stdout, "{format}: {arguments:?}");
+            assert_eq!(std::fs::read(&path).unwrap(), sentinel);
+        }
+    }
+}
+
+#[cfg(feature = "config")]
+#[test]
 fn trace_failure_attaches_without_changing_primary_report() {
     let args = [
         "--diagnostic-format=json",
