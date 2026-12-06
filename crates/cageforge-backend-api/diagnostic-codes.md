@@ -180,6 +180,13 @@ may have a known file path without a source excerpt or native error number.
 | windows_filesystem_enforcement | runtime | unknown |
 | windows_runner_protocol | runtime | unknown |
 | windows_standard_stream | stream | prepare |
+| windows_stream_pipe_create | stream | prepare |
+| windows_stream_invalid_pipe | stream | prepare |
+| windows_stream_missing_inherited_handle | stream | prepare |
+| windows_stream_inherited_handle_query | stream | prepare |
+| windows_stream_null_open | stream | prepare |
+| windows_stream_handle_duplicate | stream | prepare |
+| windows_stream_invalid_handle_duplicate | stream | prepare |
 | windows_runner_boundary | runtime | unknown |
 | windows_runner_dispatcher_start | setup | prepare |
 | windows_timeout_watchdog_start | setup | prepare |

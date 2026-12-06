@@ -106,6 +106,18 @@ fn contract(
         "unclassified" => report
             .native
             .push(NativeDiagnosticFact::Unclassified { code: 5 }),
+        "stdin" | "stdout" | "stderr" | "stdin_win32" | "stdout_win32" | "stderr_win32" => {
+            let (stream, has_native) = evidence
+                .strip_suffix("_win32")
+                .map_or((evidence, false), |stream| (stream, true));
+            report.field = Some(format!("stdio.{stream}"));
+            if has_native {
+                report.decision_source = Some(Source::Os);
+                report
+                    .native
+                    .push(NativeDiagnosticFact::Win32 { code: 5, api: None });
+            }
+        }
         "owner" => report.decision_source = Some(Source::Owner),
         "" => {}
         _ => panic!("unknown test evidence: {evidence}"),

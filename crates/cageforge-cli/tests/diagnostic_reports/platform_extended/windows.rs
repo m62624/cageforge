@@ -35,8 +35,6 @@ fn windows_reports_have_named_snapshots_and_typed_parity() {
         E::FilesystemEnforcement { source: Box::new(io()) }, CliError::Windows);
     report_case!("windows", "windows_runner_protocol", "windows_runner_protocol", (Category::Runtime, Stage::Unknown), "manage_process", "The workload control operation did not complete.", "io";
         E::RunnerProtocol(cageforge::WindowsRunnerProtocolError::LengthRead { source: io() }), CliError::Windows);
-    report_case!("windows", "windows_standard_stream", "windows_standard_stream", (Category::Stream, Stage::Prepare), "prepare_stream", "A required standard stream could not be prepared.", "";
-        E::StandardStream(cageforge::WindowsStandardStreamError::MissingInheritedHandle { stream: "stdout" }), CliError::Windows);
     report_case!("windows", "windows_runner_boundary", "windows_runner_boundary", (Category::Runtime, Stage::Unknown), "manage_process", "A required workload process operation failed.", "io";
         E::RunnerBoundary { source: Box::new(io()) }, CliError::Windows);
     report_case!("windows", "windows_runner_dispatcher_start", "windows_runner_dispatcher_start", (Category::Setup, Stage::Prepare), "prepare_process", "The workload lifecycle worker could not be started.", "io";
@@ -45,4 +43,26 @@ fn windows_reports_have_named_snapshots_and_typed_parity() {
         E::TimeoutWatchdogStart { source: io() }, CliError::Windows);
     report_case!("windows", "windows_runner_lifecycle", "windows_runner_lifecycle", (Category::Runtime, Stage::Unknown), "manage_process", "The workload lifecycle operation failed.", "io";
         E::RunnerLifecycle { source: Box::new(io()) }, CliError::Windows);
+}
+
+#[test]
+fn windows_standard_stream_reports_have_named_snapshots_and_typed_parity() {
+    #[cfg(target_os = "windows")]
+    use cageforge::{WindowsBackendError as E, WindowsStandardStreamError as S};
+    #[cfg(target_os = "windows")]
+    use cageforge_cli::CliError;
+    report_case!("windows", "windows_stream_pipe_create", "windows_stream_pipe_create", (Category::Stream, Stage::Prepare), "prepare_stream", "The standard-stream pipe could not be created.", "stdout_win32";
+        S::PipeCreate { stream: "stdout", code: 5 }, E::StandardStream, CliError::Windows);
+    report_case!("windows", "windows_stream_invalid_pipe", "windows_stream_invalid_pipe", (Category::Stream, Stage::Prepare), "prepare_stream", "The operating system returned an invalid standard-stream pipe.", "stderr";
+        S::InvalidPipe { stream: "stderr" }, E::StandardStream, CliError::Windows);
+    report_case!("windows", "windows_stream_missing_inherited_handle", "windows_stream_missing_inherited_handle", (Category::Stream, Stage::Prepare), "prepare_stream", "The parent process has no handle for the requested inherited stream.", "stdout";
+        S::MissingInheritedHandle { stream: "stdout" }, E::StandardStream, CliError::Windows);
+    report_case!("windows", "windows_stream_inherited_handle_query", "windows_stream_inherited_handle_query", (Category::Stream, Stage::Prepare), "prepare_stream", "The inherited standard-stream handle could not be queried.", "stdin_win32";
+        S::InheritedHandleQuery { stream: "stdin", code: 5 }, E::StandardStream, CliError::Windows);
+    report_case!("windows", "windows_stream_null_open", "windows_stream_null_open", (Category::Stream, Stage::Prepare), "prepare_stream", "The null device could not be opened for the standard stream.", "stdout_win32";
+        S::NullOpen { stream: "stdout", code: 5 }, E::StandardStream, CliError::Windows);
+    report_case!("windows", "windows_stream_handle_duplicate", "windows_stream_handle_duplicate", (Category::Stream, Stage::Prepare), "prepare_stream", "The prepared standard-stream handle could not be transferred.", "stdout_win32";
+        S::HandleDuplicate { stream: "stdout", code: 5 }, E::StandardStream, CliError::Windows);
+    report_case!("windows", "windows_stream_invalid_handle_duplicate", "windows_stream_invalid_handle_duplicate", (Category::Stream, Stage::Prepare), "prepare_stream", "The operating system returned an invalid standard-stream handle.", "";
+        S::InvalidHandleDuplicate { stream: "private-fixture-value" }, E::StandardStream, CliError::Windows);
 }

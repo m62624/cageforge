@@ -2,18 +2,20 @@
 source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
-[windows_standard_stream] A required standard stream could not be prepared.
+[windows_stream_missing_inherited_handle] The parent process has no handle for the requested inherited stream.
   stage: prepare backend
   platform: windows
+  field: stdio.stdout
   operation: prepare_stream
   decision source: unknown
 
 JSON:
 {
   "category": "stream",
-  "code": "windows_standard_stream",
+  "code": "windows_stream_missing_inherited_handle",
   "decision_source": "unknown",
-  "message": "A required standard stream could not be prepared.",
+  "field": "stdio.stdout",
+  "message": "The parent process has no handle for the requested inherited stream.",
   "operation": "prepare_stream",
   "platform": "windows",
   "schema_version": 1,

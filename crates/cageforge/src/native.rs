@@ -108,6 +108,10 @@ pub fn native_diagnostic_metadata(error: &(dyn Error + 'static)) -> NativeDiagno
                 find_error_source::<cageforge_windows::WindowsAccountLookupError>(error)
                     .map(BackendDiagnostic::diagnostic_metadata)
             })
+            .or_else(|| {
+                find_error_source::<cageforge_windows::WindowsStandardStreamError>(error)
+                    .map(BackendDiagnostic::diagnostic_metadata)
+            })
             .unwrap_or_else(|| BackendDiagnosticMetadata::new("windows_native_error", None))
     }
 
@@ -231,6 +235,11 @@ fn backend_owned_report(error: &(dyn Error + 'static)) -> Option<DiagnosticRepor
         }
         if let Some(error) =
             find_error_source::<cageforge_windows::WindowsAccountLookupError>(error)
+        {
+            return Some(error.diagnostic_report());
+        }
+        if let Some(error) =
+            find_error_source::<cageforge_windows::WindowsStandardStreamError>(error)
         {
             return Some(error.diagnostic_report());
         }

@@ -431,7 +431,11 @@ protected setup resources can be reconciled in their dependency order.
 
 Import `cageforge_backend_api::BackendDiagnostic` to produce a shared
 `DiagnosticReport` from the typed `WindowsBackendError`. Use `render_human()` or
-`to_json()` without parsing or replacing the original error. Windows setup, elevation, account and backend-configuration errors also implement the report interface. Win32, HRESULT, NetAPI, unsigned process exit codes and statuses with an unknown namespace remain distinct.
+`to_json()` without parsing or replacing the original error. Windows setup, elevation, account, backend-configuration and standard-stream
+errors also implement the report interface. Known standard-stream names and
+reported Win32 codes are retained, without exposing arbitrary stream labels
+or inferring a policy denial. Win32, HRESULT, NetAPI, unsigned process exit
+codes and statuses with an unknown namespace remain distinct.
 
 ```rust
 use cageforge_backend_api::BackendDiagnostic;

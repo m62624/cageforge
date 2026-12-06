@@ -9,8 +9,8 @@ use cageforge_backend_api::{
     DiagnosticDecisionSource, DiagnosticReport, DiagnosticStage as Stage, NativeDiagnosticFact,
 };
 
-use crate::WindowsRunnerFailureStage;
 use crate::error::WindowsBackendError;
+use crate::{WindowsRunnerFailureStage, WindowsStandardStreamError};
 
 impl BackendDiagnostic for WindowsBackendError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
@@ -86,6 +86,8 @@ impl BackendDiagnostic for WindowsBackendError {
             report
         } else if let Self::Setup(error) = self {
             error.diagnostic_report()
+        } else if let Self::StandardStream(error) = self {
+            error.diagnostic_report()
         } else {
             let mut report = self.diagnostic_metadata().diagnostic_report();
             report = windows_with_io_fact(report, self);
@@ -95,6 +97,78 @@ impl BackendDiagnostic for WindowsBackendError {
                 report
             }
         }
+    }
+}
+
+impl BackendDiagnostic for WindowsStandardStreamError {
+    fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
+        let (code, stream, native, summary) = match self {
+            Self::PipeCreate { stream, code } => (
+                "windows_stream_pipe_create",
+                *stream,
+                Some(*code),
+                "The standard-stream pipe could not be created.",
+            ),
+            Self::InvalidPipe { stream } => (
+                "windows_stream_invalid_pipe",
+                *stream,
+                None,
+                "The operating system returned an invalid standard-stream pipe.",
+            ),
+            Self::MissingInheritedHandle { stream } => (
+                "windows_stream_missing_inherited_handle",
+                *stream,
+                None,
+                "The parent process has no handle for the requested inherited stream.",
+            ),
+            Self::InheritedHandleQuery { stream, code } => (
+                "windows_stream_inherited_handle_query",
+                *stream,
+                Some(*code),
+                "The inherited standard-stream handle could not be queried.",
+            ),
+            Self::NullOpen { stream, code } => (
+                "windows_stream_null_open",
+                *stream,
+                Some(*code),
+                "The null device could not be opened for the standard stream.",
+            ),
+            Self::HandleDuplicate { stream, code } => (
+                "windows_stream_handle_duplicate",
+                *stream,
+                Some(*code),
+                "The prepared standard-stream handle could not be transferred.",
+            ),
+            Self::InvalidHandleDuplicate { stream } => (
+                "windows_stream_invalid_handle_duplicate",
+                *stream,
+                None,
+                "The operating system returned an invalid standard-stream handle.",
+            ),
+        };
+        // The public error accepts a string. Only known stream names may be
+        // exposed, never arbitrary caller-provided text.
+        let field = match stream {
+            "stdin" => Some("stdio.stdin"),
+            "stdout" => Some("stdio.stdout"),
+            "stderr" => Some("stdio.stderr"),
+            _ => None,
+        };
+        BackendDiagnosticMetadata::new("windows_native_error", field)
+            .with_classification(
+                code,
+                Category::Stream,
+                Stage::Prepare,
+                summary,
+                Some("windows"),
+            )
+            .with_operation("prepare_stream")
+            .with_decision_source(if native.is_some() {
+                DiagnosticDecisionSource::Os
+            } else {
+                DiagnosticDecisionSource::Unknown
+            })
+            .with_native_fact(native.map(|code| NativeDiagnosticFact::Win32 { code, api: None }))
     }
 }
 
