@@ -202,6 +202,26 @@ failures use typed subclasses of `CageforgeException`, including
 `CageforgeConfigurationException`, `CageforgeLaunchException`, and
 `CageforgeProcessException`.
 
+The common `CageforgeException` base exposes the optional complete versioned
+report as `diagnosticJson` in Kotlin and `getDiagnosticJson()` in Java.
+Existing exception classes and legacy fields remain available; the report is
+null when the underlying operation did not supply one. Do not parse the
+human-readable message to recover codes or native facts.
+
+```kotlin
+import ai.cageforge.Cageforge
+import ai.cageforge.CageforgeConfigurationException
+
+try {
+    Cageforge.profileNames("default_profile = [")
+} catch (error: CageforgeConfigurationException) {
+    println(error.message)
+    error.diagnosticJson?.let { println(it) }
+}
+```
+
+CLI trace flags are CLI options, not JVM API arguments.
+
 ## Windows setup and native resources
 
 Windows provisioning is explicit because installation can require UAC. An

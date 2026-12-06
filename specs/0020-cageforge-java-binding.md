@@ -118,7 +118,11 @@ The binding must keep these invariants from the Rust facade:
    global Windows objects implicitly.
 8. JNI handles are opaque, validated for zero/closed state, reclaimed exactly
    once, and never allow a Rust panic to cross the JNI boundary.
-9. Native errors become Java exceptions with the original diagnostic text;
+9. Native errors become the existing typed Java exceptions, with the safe
+   human-readable report and optional versioned JSON from the Rust owner.
+   `CageforgeException.getDiagnosticJson()` exposes the complete report when
+   supplied. Legacy exception fields and categories remain stable. The report
+   contract follows [Specification 0026](0026-structured-configuration-diagnostics.md);
    Rust model types and native backend internals do not cross the ABI.
 
 Local IPC follows Specification 0023 without a Java-specific transport string:

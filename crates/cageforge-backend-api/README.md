@@ -207,3 +207,21 @@ The recorder retains at most 128 events and 32 KiB of serialized event data
 dropped counts. Execution IDs are process-local, not child PIDs. Each recorder
 has its own sequence. No native syscall or audit collector is active on any
 of the three supported operating systems; the trace does not claim otherwise.
+
+For example, an unsupported portable capability can be rendered without
+starting a process or requiring a TOML profile:
+
+```rust
+use cageforge_backend_api::{BackendCapability, BackendContractError, BackendDiagnostic};
+
+let error = BackendContractError::UnsupportedCapability {
+    capability: BackendCapability::StdioPipe,
+};
+let report = error.diagnostic_report();
+assert_eq!(report.code, "backend_unsupported_capability");
+println!("{}", report.render_human());
+```
+
+The [diagnostic code registry](diagnostic-codes.md) documents stable report
+codes. The [capability matrix](capability-diagnostic-matrix.md) documents the
+portable negotiation report contract.

@@ -426,3 +426,22 @@ before the authenticated failure report can be established.
 `WindowsSetup::uninstall` is intentionally separate from child cleanup. Drop or
 wait for every `WindowsChild` and backend before uninstalling so that the
 protected setup resources can be reconciled in their dependency order.
+
+### Structured reports
+
+Import `cageforge_backend_api::BackendDiagnostic` to produce a shared
+`DiagnosticReport` from the typed `WindowsBackendError`. Use `render_human()` or
+`to_json()` without parsing or replacing the original error. Windows setup, elevation, account and backend-configuration errors also implement the report interface. Win32, HRESULT, NetAPI, unsigned process exit codes and statuses with an unknown namespace remain distinct.
+
+```rust
+use cageforge_backend_api::BackendDiagnostic;
+use cageforge_windows::WindowsBackendError;
+
+fn describe(error: &WindowsBackendError) -> String {
+    error.diagnostic_report().render_human()
+}
+```
+
+The report is also available through the `cageforge` facade and CLI. Optional
+lifecycle tracing is shared across the supported OSes; it does not currently
+collect native syscall or audit events.

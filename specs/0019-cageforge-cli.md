@@ -37,6 +37,17 @@ program and all descendants. A caller can invoke the CLI repeatedly or an
 integrating program can reuse one backend and create several independent
 instances. The CLI does not intercept programs started outside it.
 
+### Diagnostic options
+
+The global `--diagnostic-format human|json` selects the stderr report format
+(default `human`). `--diagnostic-trace` explicitly requests bounded lifecycle
+observations. Both flags apply to every user-facing subcommand and are
+recognized before the explicit child `--` argument boundary. A successful
+command with tracing enabled has a separate trace record on stderr; an error
+attaches the trace to its report. The flags do not change native policy,
+standard output, or the original exit status. The shared report and
+observability contract is [Specification 0026](0026-structured-configuration-diagnostics.md).
+
 ## Backend selection and features
 
 The crate has no default configuration feature. Its native backend is selected

@@ -76,6 +76,10 @@ Expected failures are exposed through the structured `CageforgeError`
 hierarchy: configuration, initialization, launch, permission, process,
 stream, Windows setup, and unsupported-platform failures retain stable Python
 exception categories. A Rust panic must never cross the PyO3 boundary.
+The optional `CageforgeError.diagnostic_json` attribute exposes the complete
+versioned Rust report when supplied, while retaining existing exception
+classes and legacy fields. Its schema and safe human rendering follow
+[Specification 0026](0026-structured-configuration-diagnostics.md).
 
 `PermissionRequest`, `PermissionGrant`, and `PermissionStore` preserve the
 same identity, grant, persistence, and closed-handle semantics as the Rust

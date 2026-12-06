@@ -184,6 +184,27 @@ explicit first-time `cageforge-cli setup install` step described in the
 
 For the CLI command reference, see the [`cageforge-cli` README](crates/cageforge-cli/README.md).
 
+## Diagnostics
+
+The CLI emits human-readable errors by default. Select machine-readable JSON
+with `--diagnostic-format json`; enable bounded lifecycle observations with
+`--diagnostic-trace`. Both are global options on Linux, macOS, and Windows.
+
+```console
+$ cageforge-cli --diagnostic-format json permissions list --page-size 0
+$ cageforge-cli --diagnostic-trace schema
+```
+
+The Rust facade provides `DiagnosticReport` and caller-owned lifecycle
+recording. Python's `CageforgeError.diagnostic_json` and the JVM's
+`CageforgeException.getDiagnosticJson()` expose the same report schema when
+available. These interfaces preserve the original operation result; an OS
+status alone is not evidence of a policy denial. The current trace records
+Cageforge lifecycle events, not native audit or syscall events.
+
+See the [CLI diagnostics guide](crates/cageforge-cli/README.md#diagnostic-reports)
+and [structured diagnostics specification](specs/0026-structured-configuration-diagnostics.md).
+
 ## Workspace packages
 
 The workspace currently contains 17 Cargo packages: 16 reusable library,

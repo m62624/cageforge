@@ -152,6 +152,15 @@ identity. Cloning an owner preserves that identity.
 The complete API is documented on
 [docs.rs](https://docs.rs/cageforge-policy-compose/latest/cageforge_policy_compose/).
 
+## Error diagnostics
+
+`CompositionError::diagnostic_metadata()` provides a stable code, operation,
+safe English explanation and whether the typed result establishes a policy
+denial. The original error retains its typed sources. The facade's
+`BackendDiagnostic::diagnostic_report()` preserves classified causes in the
+portable report; use that report for human or JSON output, not for making an
+authorization decision.
+
 ## Using it in another project
 
 The crate can be used with any configuration source. Construct a

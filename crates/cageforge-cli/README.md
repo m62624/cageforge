@@ -160,12 +160,21 @@ unsupported target.
 The default human-readable error includes a stable code, stage, known details,
 and numbered causal and secondary failure lists when present. A secondary
 failure does not overwrite the primary error. Repeated errors remain separate.
-Use `--diagnostic-format json` for the same structured report:
+Use the global flags before the subcommand (or before the child argv separator)
+to choose human-readable or JSON output and opt into tracing:
 
 ```console
+$ cageforge-cli --diagnostic-format human permissions list --page-size 0
 $ cageforge-cli --diagnostic-format json permissions list --page-size 0
+$ cageforge-cli --diagnostic-trace schema
 $ cageforge-cli --diagnostic-trace --diagnostic-format json schema
+$ cageforge-cli --diagnostic-trace --diagnostic-format json run --config sandbox.toml --profile isolated -- untrusted-program
 ```
+
+The first two examples intentionally use an invalid page size to display the
+same typed error in both formats. The schema examples demonstrate tracing
+without starting a workload. `--diagnostic-trace` after `--` is a child
+argument, not a Cageforge option. Both flags are listed by `--help`.
 
 The opt-in `--diagnostic-trace` adds bounded lifecycle observations to a failure
 report, or a separate trace record on standard error on success. It preserves

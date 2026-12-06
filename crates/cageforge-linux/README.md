@@ -487,3 +487,22 @@ For restricted launches, the helper also disables Linux core dumps and marks
 the hardened process non-dumpable before starting the command. These are
 process-boundary safeguards, not settings that modify the long-lived parent
 application.
+
+### Structured reports
+
+Import `cageforge_backend_api::BackendDiagnostic` to produce a shared
+`DiagnosticReport` from the typed `LinuxBackendError`. Use `render_human()` or
+`to_json()` without parsing or replacing the original error. Observed POSIX errno values are kept separate from signals, and no OS status is classified as a policy denial without evidence.
+
+```rust
+use cageforge_backend_api::BackendDiagnostic;
+use cageforge_linux::LinuxBackendError;
+
+fn describe(error: &LinuxBackendError) -> String {
+    error.diagnostic_report().render_human()
+}
+```
+
+The report is also available through the `cageforge` facade and CLI. Optional
+lifecycle tracing is shared across the supported OSes; it does not currently
+collect native syscall or audit events.

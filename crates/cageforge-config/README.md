@@ -328,6 +328,22 @@ The latter remain available as typed source errors, so an integrating
 application can handle a configuration problem at the correct layer without
 parsing error text.
 
+### Source-aware reports
+
+`Config::from_toml_reported` and `Config::from_file_reported` retain the
+original typed `ConfigError` together with a versioned `DiagnosticReport`.
+Use `ReportedConfigError::report()` for human/JSON rendering. When known,
+the report includes line, column, byte offset and length, and a bounded
+source excerpt with its marker. Potentially confidential source values are
+masked. The legacy `ConfigError::diagnostic()` interface remains available.
+
+```rust
+use cageforge_config::Config;
+let error = Config::from_toml_reported("default_profile = [").unwrap_err();
+assert_eq!(error.report().code, "invalid_toml");
+println!("{}", error.report().render_human());
+```
+
 ## Using the resolved values
 
 `cageforge-config` is a configuration adapter, so another project can keep its

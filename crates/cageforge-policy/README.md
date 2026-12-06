@@ -278,6 +278,20 @@ connect to that exact address
 `decision_for_domain` is useful for inspecting a host rule, but it is not a
 connection authorization because it does not bind the decision to an address.
 
+## Error diagnostics
+
+`PolicyError::diagnostic_metadata()` supplies a stable code, operation, safe
+English explanation and unsupported-operation indicator for a typed policy
+validation error. It does not infer a native denial from validation or copy
+arbitrary input values. The `cageforge` facade converts the same metadata into
+`DiagnosticReport` through the `BackendDiagnostic` trait.
+
+```rust
+use cageforge_policy::PolicyError;
+let error = PolicyError::EmptyPath;
+assert_eq!(error.diagnostic_metadata().code, "policy_empty_path");
+```
+
 ## Using it with other crates
 
 `cageforge-config` is one way to create a `SandboxPolicy` from named TOML

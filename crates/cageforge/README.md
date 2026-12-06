@@ -327,6 +327,28 @@ backend-owned error code and field with the TOML path, profile, platform, and
 line/column metadata. The returned diagnostic is presentation data; the
 original typed error remains available for programmatic handling.
 
+For the shared versioned report without TOML, use
+`native_diagnostic_report(&error)`. With a resolved profile, use
+`native_diagnostic_report_with_source` to add safe source context. The report
+has `render_human()` and `to_json()` methods; neither consumes the original
+error. For command, policy and composition failures, import
+`BackendDiagnostic` and call `diagnostic_report()` on the typed error.
+
+```rust
+use cageforge::{DiagnosticReport, native_diagnostic_report};
+
+fn describe(error: &(dyn std::error::Error + 'static)) -> DiagnosticReport {
+    native_diagnostic_report(error)
+}
+```
+
+Permission and store errors use `permission_diagnostic_report` and
+`store_diagnostic_report`; gateway-configuration errors use
+`gateway_config_diagnostic_report`. `DiagnosticTraceRecorder` supports
+caller-selected bounded lifecycle observations and separate trace sinks,
+without changing the operation result. Native OS event collection is not
+currently available.
+
 The public API is synchronous. Internal network gateways may use helper
 threads or asynchronous tasks. An async application only needs to run the
 blocking process operations in its blocking-task facility.

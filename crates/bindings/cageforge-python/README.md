@@ -183,13 +183,23 @@ failures use typed exceptions under `CageforgeError`, including
 `CageforgeProcessError`:
 
 ```python
+import json
 from cageforge import Cageforge, CageforgeConfigurationError
 
 try:
     Cageforge.check_toml("not valid = [")
 except CageforgeConfigurationError as error:
     print(f"invalid Cageforge configuration: {error}")
+    if error.diagnostic_json is not None:
+        report = json.loads(error.diagnostic_json)
+        print(report["code"], report["stage"])
 ```
+
+`CageforgeError.diagnostic_json` is optional: when supplied, it contains the
+complete versioned Rust report with the same stable code and known facts as
+the CLI. Existing exception classes and configuration/source attributes are
+unchanged. Inspect structured fields rather than parsing exception text.
+CLI trace flags are CLI options, not Python API arguments.
 
 ## Windows setup and native resources
 
