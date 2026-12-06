@@ -89,6 +89,12 @@ try:
         assert closed_report["category"] == "runtime"
     else:
         raise AssertionError("closed process was accepted")
+    process = runtime.launch(["/bin/sh", "-c", "exit 7"])
+    try:
+        assert process.wait().exit_code == 7
+        print("linux-nonzero-exit-result=ok")
+    finally:
+        process.close()
 finally:
     runtime.close()
 

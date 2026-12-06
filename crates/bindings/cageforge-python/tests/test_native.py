@@ -354,6 +354,27 @@ def test_native_profile_launch_and_streams(tmp_path: Path) -> None:
         runtime.close()
 
 
+def test_native_nonzero_exit_is_an_ordinary_process_result(tmp_path: Path) -> None:
+    require_linux_guest()
+    ensure_windows_setup()
+    context = runtime_context(tmp_path)
+    argv = (
+        [r"C:\Windows\System32\cmd.exe", "/d", "/c", "exit", "7"]
+        if sys.platform == "win32"
+        else ["/bin/sh", "-c", "exit 7"]
+    )
+    toml = toml_for_argv(argv)
+    runtime = Cageforge.from_toml(toml, context=context, grant=smoke_grant(toml, context))
+    try:
+        process = runtime.launch(argv)
+        try:
+            assert process.wait().exit_code == 7
+        finally:
+            process.close()
+    finally:
+        runtime.close()
+
+
 def test_wait_releases_the_gil(tmp_path: Path) -> None:
     require_linux_guest()
     ensure_windows_setup()
