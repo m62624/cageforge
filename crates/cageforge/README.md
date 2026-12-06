@@ -349,7 +349,9 @@ Permission and store errors use `permission_diagnostic_report` and
 lexical path, policy-input and composition errors through runtime-input
 construction and delegates reports to their owning domains. Unclassified native errors retain
 known execution stages and typed host I/O status values without inventing
-an authorization cause. Gateway-configuration errors use
+an authorization cause. `NativeResourceError` identifies a required package
+resource by its known basename, without exposing the package's host path.
+Gateway-configuration errors use
 `gateway_config_diagnostic_report`. `DiagnosticTraceRecorder` supports
 caller-selected bounded lifecycle observations and separate trace sinks,
 without changing the operation result. Native OS event collection is not

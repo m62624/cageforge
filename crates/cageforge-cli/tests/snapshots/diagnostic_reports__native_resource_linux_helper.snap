@@ -1,0 +1,27 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[native_resource_unavailable] A required packaged native resource is unavailable.
+  stage: prepare backend
+  platform: linux
+  operation: locate_resources
+  resource: path cageforge-linux-helper
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "native_resource_unavailable",
+  "decision_source": "unknown",
+  "message": "A required packaged native resource is unavailable.",
+  "operation": "locate_resources",
+  "platform": "linux",
+  "resource": {
+    "kind": "path",
+    "value": "cageforge-linux-helper"
+  },
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

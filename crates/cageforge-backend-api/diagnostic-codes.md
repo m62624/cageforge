@@ -268,6 +268,7 @@ may have a known file path without a source excerpt or native error number.
 | windows_account_verify_unexpected_group_membership | setup | prepare |
 | native_unsupported_platform | unsupported | prepare |
 | native_initialization_failed | setup | prepare |
+| native_resource_unavailable | setup | prepare |
 | native_prepare_failed | setup | prepare |
 | native_spawn_failed | launch | spawn |
 | native_try_wait_failed | runtime | wait |
@@ -487,6 +488,7 @@ platform. Neither kind of test is a substitute for native enforcement coverage.
 | Config::from_file_reported, CLI run | Linux, macOS, Windows | malformed source file | same parsed report and file path, invalid_toml | malformed_toml_json_matches_rust_report |
 | CLI run | Linux, macOS, Windows | invalid profile field | source location and field, invalid_value | configuration_error_is_rendered_with_source_context |
 | Rust / CLI / binding runtime input construction | Linux, macOS, Windows | lexical path, runtime context or composition failure | owning domain code, typed source; workspace field when known | lexical_path_and_runtime_input_reports_preserve_the_owner |
+| Rust / Python / JVM packaged initialization | Linux, macOS, Windows | unavailable required native package entry | setup, native_resource_unavailable; known basename, no invented OS result | packaged_native_resource_reports_identify_only_known_basename; test_missing_native_package_resource_report; missingPackagedResourceHasReportBeforeJniLoads |
 | CLI argument parser | Linux, macOS, Windows | invalid arguments | usage failure, cli_usage_error; no raw arguments | usage_json_does_not_echo_raw_arguments |
 | Python profile_names | Linux, macOS, Windows | malformed source | existing exception class, code, report and source marker | test_configuration_failures_are_structured |
 | JVM profileNames | Linux, macOS, Windows | malformed source | existing exception class, code and report | JVM consumer typed-errors check |

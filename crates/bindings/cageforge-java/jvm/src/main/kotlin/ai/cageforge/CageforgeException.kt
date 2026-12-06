@@ -12,6 +12,12 @@ open class CageforgeException
         /** Complete versioned JSON report when the native operation supplies one. */
         var diagnosticJson: String? = null
             private set
+
+        /** Supplies a packaged report when JNI is not yet available. */
+        internal fun attachDiagnosticJson(report: String?): CageforgeException {
+            diagnosticJson = report
+            return this
+        }
     }
 
 /** Raised when an explicitly OS-specific Cageforge operation targets another host OS. */

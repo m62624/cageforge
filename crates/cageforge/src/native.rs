@@ -6,7 +6,8 @@ use std::error::Error;
 
 use cageforge_backend_api::{
     BackendDiagnostic, BackendDiagnosticMetadata, DiagnosticCategory, DiagnosticDecisionSource,
-    DiagnosticReport, DiagnosticStage, SandboxExecutionError,
+    DiagnosticReport, DiagnosticResource, DiagnosticResourceKind, DiagnosticStage,
+    SandboxExecutionError,
 };
 
 use crate::DynSandbox;
@@ -42,12 +43,117 @@ pub enum NativeSandboxError {
     },
 }
 
+/// Failure to locate a required native resource in a binding package.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum NativeResourceError {
+    /// The required package entry could not be identified as a regular file.
+    #[error("A required packaged native resource is unavailable.")]
+    Unavailable {
+        /// The known package resource, not a caller-supplied path.
+        resource: PackagedNativeResource,
+    },
+}
+
+/// Public native resource filenames used by packaged bindings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PackagedNativeResource {
+    /// Linux helper executable.
+    LinuxHelper,
+    /// Linux bundled Bubblewrap executable.
+    Bubblewrap,
+    /// Bubblewrap digest file.
+    BubblewrapDigest,
+    /// Bubblewrap license text.
+    BubblewrapLicense,
+    /// macOS helper executable.
+    MacosHelper,
+    /// Windows setup executable.
+    WindowsSetup,
+    /// Windows command runner executable.
+    WindowsRunner,
+    /// Linux JVM native library.
+    LinuxJvmLibrary,
+    /// macOS JVM native library.
+    MacosJvmLibrary,
+    /// Windows JVM native library.
+    WindowsJvmLibrary,
+}
+
+impl BackendDiagnostic for NativeResourceError {
+    fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
+        let Self::Unavailable { resource } = self;
+        BackendDiagnosticMetadata::new("native_resource_unavailable", None)
+            .with_classification(
+                "native_resource_unavailable",
+                DiagnosticCategory::Setup,
+                DiagnosticStage::Prepare,
+                "A required packaged native resource is unavailable.",
+                Some(resource.platform()),
+            )
+            .with_operation("locate_resources")
+            .with_decision_source(DiagnosticDecisionSource::Unknown)
+    }
+
+    fn diagnostic_report(&self) -> DiagnosticReport {
+        let Self::Unavailable { resource } = self;
+        let mut report = self.diagnostic_metadata().diagnostic_report();
+        report.resource = Some(DiagnosticResource {
+            kind: DiagnosticResourceKind::Path,
+            value: Some(resource.file_name().to_owned()),
+        });
+        report
+    }
+}
+
+impl PackagedNativeResource {
+    /// Known basename in the native package directory.
+    pub const fn file_name(self) -> &'static str {
+        match self {
+            Self::LinuxHelper => "cageforge-linux-helper",
+            Self::Bubblewrap => "bwrap",
+            Self::BubblewrapDigest => "bwrap.sha256",
+            Self::BubblewrapLicense => "bubblewrap-COPYING",
+            Self::MacosHelper => "cageforge-macos-helper",
+            Self::WindowsSetup => "cageforge-windows-setup.exe",
+            Self::WindowsRunner => "cageforge-windows-command-runner.exe",
+            Self::LinuxJvmLibrary => "libcageforge_java.so",
+            Self::MacosJvmLibrary => "libcageforge_java.dylib",
+            Self::WindowsJvmLibrary => "cageforge_java.dll",
+        }
+    }
+
+    /// The package platform for this resource.
+    pub const fn platform(self) -> &'static str {
+        match self {
+            Self::LinuxHelper
+            | Self::Bubblewrap
+            | Self::BubblewrapDigest
+            | Self::BubblewrapLicense
+            | Self::LinuxJvmLibrary => "linux",
+            Self::MacosHelper | Self::MacosJvmLibrary => "macos",
+            Self::WindowsSetup | Self::WindowsRunner | Self::WindowsJvmLibrary => "windows",
+        }
+    }
+}
+
 /// Classifies a typed native failure for source-aware adapters.
 ///
 /// Target-specific classification remains in the selected native backend.
 /// This facade function only dispatches to that backend; the original error
 /// remains the typed source error and must be retained by the caller.
 pub fn native_diagnostic_metadata(error: &(dyn Error + 'static)) -> NativeDiagnosticMetadata {
+    if let Some(resource) = error.downcast_ref::<NativeResourceError>().or_else(|| {
+        match find_error_source::<NativeSandboxError>(error) {
+            Some(NativeSandboxError::Initialization { source }) => {
+                source.downcast_ref::<NativeResourceError>()
+            }
+            _ => None,
+        }
+    }) {
+        return resource.diagnostic_metadata();
+    }
     #[cfg(target_os = "macos")]
     {
         find_error_source::<cageforge_macos::MacosBackendError>(error)
@@ -280,8 +386,12 @@ fn backend_owned_report(error: &(dyn Error + 'static)) -> Option<DiagnosticRepor
             return Some(error.diagnostic_report());
         }
     }
-    find_error_source::<cageforge_backend_api::BackendContractError>(error)
+    find_error_source::<NativeResourceError>(error)
         .map(BackendDiagnostic::diagnostic_report)
+        .or_else(|| {
+            find_error_source::<cageforge_backend_api::BackendContractError>(error)
+                .map(BackendDiagnostic::diagnostic_report)
+        })
 }
 
 /// Adds configuration context to the native report. The command argument is

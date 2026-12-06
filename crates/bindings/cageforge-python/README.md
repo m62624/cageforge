@@ -205,7 +205,9 @@ Native owner-directory verification failures also expose a report, without
 requiring TOML or a sandbox launch. Missing grants and other host-side
 preflight access failures also carry the shared report without inferring
 an explicit owner denial. Runtime-input validation and composition failures
-retain their owning domain report instead of a raw error string.
+retain their owning domain report instead of a raw error string. Missing
+packaged native resources identify the known required basename rather than
+a private installation path.
 CLI trace flags are CLI options, not Python API arguments.
 
 ## Windows setup and native resources

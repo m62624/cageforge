@@ -227,7 +227,9 @@ verification failures expose a report through `CageforgeOwnerDirectoryException`
 without requiring TOML or a sandbox launch. Missing grants and other host-side
 preflight access failures also carry the shared report without inferring
 an explicit owner denial. Runtime-input validation and composition failures
-retain their owning domain report instead of a raw error string.
+retain their owning domain report instead of a raw error string. Missing
+native package resources use the same Rust report contract from packaged
+metadata, including before the JNI library can be loaded.
 CLI trace flags are CLI options, not JVM API arguments.
 
 ## Windows setup and native resources

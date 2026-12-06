@@ -28,8 +28,8 @@ pub use diagnostic::{
 };
 
 pub use native::{
-    NativeDiagnosticMetadata, NativeSandboxError, native_diagnostic_metadata,
-    native_diagnostic_report, native_sandbox,
+    NativeDiagnosticMetadata, NativeResourceError, NativeSandboxError, PackagedNativeResource,
+    native_diagnostic_metadata, native_diagnostic_report, native_sandbox,
 };
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub use native::{NativeSandboxConfig, native_sandbox_with};

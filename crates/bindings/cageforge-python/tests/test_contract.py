@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import cageforge
@@ -161,3 +164,53 @@ def test_runtime_input_validation_preserves_the_typed_policy_report(tmp_path: Pa
     assert report["stage"] == "config_resolve"
     assert "private-fixture-value" not in diagnostic
     assert "private-fixture-value" not in str(caught.value)
+
+
+def test_missing_native_package_resource_report(tmp_path: Path) -> None:
+    # Copy the public Python package front and loaded extension into a
+    # private test directory, leaving the installed package untouched.
+    # No native backend is initialized or workload launched.
+    import cageforge._cageforge as native_module
+
+    assert cageforge.__file__ is not None
+    assert native_module.__file__ is not None
+    root = tmp_path / "private-fixture-value"
+    package = root / "cageforge"
+    package.mkdir(parents=True)
+    shutil.copy2(cageforge.__file__, package / "__init__.py")
+    extension = Path(native_module.__file__)
+    shutil.copy2(extension, package / extension.name)
+    script = r"""
+import cageforge
+try:
+    cageforge.Cageforge.from_toml('default_profile = "smoke"\n[profiles.smoke]\n')
+except cageforge.CageforgeInitializationError as error:
+    assert error.diagnostic_json is not None
+    assert "private-fixture-value" not in str(error)
+    print(error.diagnostic_json)
+else:
+    raise AssertionError("incomplete native package was accepted")
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", script], cwd=root, capture_output=True, text=True, check=True
+    )
+    report = json.loads(completed.stdout)
+    platform = cageforge.native_target().split("-")[0]
+    expected_resource = {
+        "linux": "cageforge-linux-helper",
+        "macos": "cageforge-macos-helper",
+        "windows": "cageforge-windows-setup.exe",
+    }[platform]
+    assert report == {
+        "schema_version": 1,
+        "category": "setup",
+        "code": "native_resource_unavailable",
+        "severity": "error",
+        "message": "A required packaged native resource is unavailable.",
+        "stage": "prepare",
+        "platform": platform,
+        "operation": "locate_resources",
+        "resource": {"kind": "path", "value": expected_resource},
+        "decision_source": "unknown",
+    }
+    assert "private-fixture-value" not in completed.stdout

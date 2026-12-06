@@ -919,30 +919,28 @@ fn native_directory(module: &Bound<'_, PyModule>) -> PyResult<PathBuf> {
 }
 
 fn validate_native_resources(directory: &Path) -> PyResult<()> {
-    let names: &[&str] = if cfg!(target_os = "linux") {
+    use cageforge::PackagedNativeResource as Resource;
+    let resources: &[Resource] = if cfg!(target_os = "linux") {
         &[
-            "cageforge-linux-helper",
-            "bwrap",
-            "bwrap.sha256",
-            "bubblewrap-COPYING",
+            Resource::LinuxHelper,
+            Resource::Bubblewrap,
+            Resource::BubblewrapDigest,
+            Resource::BubblewrapLicense,
         ]
     } else if cfg!(target_os = "macos") {
-        &["cageforge-macos-helper"]
+        &[Resource::MacosHelper]
     } else if cfg!(target_os = "windows") {
-        &[
-            "cageforge-windows-setup.exe",
-            "cageforge-windows-command-runner.exe",
-        ]
+        &[Resource::WindowsSetup, Resource::WindowsRunner]
     } else {
         &[]
     };
-    for name in names {
-        let path = directory.join(name);
-        if !path.is_file() {
-            return Err(initialization_error(format!(
-                "missing Cageforge native resource: {}",
-                path.display()
-            )));
+    for &resource in resources {
+        if !directory.join(resource.file_name()).is_file() {
+            return Err(initialization_diagnostic_error(
+                cageforge::NativeSandboxError::Initialization {
+                    source: Box::new(cageforge::NativeResourceError::Unavailable { resource }),
+                },
+            ));
         }
     }
     Ok(())

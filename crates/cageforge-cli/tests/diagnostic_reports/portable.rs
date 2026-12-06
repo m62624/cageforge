@@ -445,6 +445,76 @@ fn preflight_variants_have_named_reports() {
 }
 
 #[test]
+fn packaged_native_resource_reports_identify_only_known_basename() {
+    use cageforge::{
+        DiagnosticCategory, DiagnosticDecisionSource, DiagnosticResourceKind, NativeResourceError,
+        NativeSandboxError, PackagedNativeResource as R,
+    };
+    // The JVM loader cannot call Rust before its native library is loaded.
+    // Its packaged data must be the same owner-generated report contract.
+    let properties = include_str!(
+        "../../../bindings/cageforge-java/jvm/src/main/resources/META-INF/cageforge/native-resource-reports.properties"
+    );
+    let mut jvm_reports = std::collections::BTreeMap::new();
+    for line in properties
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.is_empty())
+    {
+        let (name, json) = line.split_once('=').unwrap();
+        assert!(
+            jvm_reports.insert(name, json).is_none(),
+            "duplicate resource report {name}"
+        );
+    }
+    for (name, resource) in [
+        ("linux_helper", R::LinuxHelper),
+        ("linux_bubblewrap", R::Bubblewrap),
+        ("linux_bubblewrap_digest", R::BubblewrapDigest),
+        ("linux_bubblewrap_license", R::BubblewrapLicense),
+        ("macos_helper", R::MacosHelper),
+        ("windows_setup", R::WindowsSetup),
+        ("windows_runner", R::WindowsRunner),
+        ("linux_jvm_library", R::LinuxJvmLibrary),
+        ("macos_jvm_library", R::MacosJvmLibrary),
+        ("windows_jvm_library", R::WindowsJvmLibrary),
+    ] {
+        let error = NativeResourceError::Unavailable { resource };
+        let report = error.diagnostic_report();
+        assert_eq!(report.code, "native_resource_unavailable");
+        assert_eq!(report.category, DiagnosticCategory::Setup);
+        assert_eq!(
+            report.decision_source,
+            Some(DiagnosticDecisionSource::Unknown)
+        );
+        assert_eq!(report.platform.as_deref(), Some(resource.platform()));
+        let known = report.resource.as_ref().unwrap();
+        assert_eq!(known.kind, DiagnosticResourceKind::Path);
+        assert_eq!(known.value.as_deref(), Some(resource.file_name()));
+        assert!(report.native.is_empty());
+        let jvm: serde_json::Value = serde_json::from_str(
+            jvm_reports
+                .remove(resource.file_name())
+                .expect("JVM resource report"),
+        )
+        .unwrap();
+        assert_eq!(jvm, serde_json::to_value(&report).unwrap());
+        assert_eq!(cageforge::native_diagnostic_report(&error), report);
+        let wrapped = NativeSandboxError::Initialization {
+            source: Box::new(error),
+        };
+        assert_eq!(cageforge::native_diagnostic_report(&wrapped), report);
+        assert!(
+            std::error::Error::source(&wrapped)
+                .unwrap()
+                .is::<NativeResourceError>()
+        );
+        assert_eq!(CliError::NativeSandbox(wrapped).diagnostic_report(), report);
+        snapshot(&format!("native_resource_{name}"), &report);
+    }
+    assert!(jvm_reports.is_empty(), "unexpected JVM resource reports");
+}
+
+#[test]
 fn opaque_native_operation_reports_retain_only_observed_facts() {
     use cageforge::{
         DiagnosticCategory as Category, DiagnosticDecisionSource, DiagnosticReport,
