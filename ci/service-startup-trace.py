@@ -13,7 +13,7 @@ CLI = Path(sys.argv[1]).resolve(strict=True)
 OS = {"darwin": "macos", "win32": "windows", "linux": "linux"}[sys.platform]
 
 
-def exercise(workspace, service, profile, mode, output_format):
+def exercise(workspace, service, profile, mode, output_format, *, audited_file=False):
     denied = mode.startswith("denied-")
     recover = mode in {"recover", "denied-recover"}
     name = "blocked.ini" if denied else "settings.ini" if mode == "success" else "missing.ini"
@@ -55,6 +55,10 @@ def exercise(workspace, service, profile, mode, output_format):
             assert record["collectors"]["native_operations"] == expected
             requests = [e for e in record["events"] if e["operation"] == "windows_file_handle_request"]
             assert len(requests) == audit["denied_requests"]
+            if audited_file:
+                assert "win32_error" not in audit and not audit["additional_records"], (mode, audit)
+                assert bool(requests) == denied, (mode, audit)
+                assert "hint" not in record
             assert all(e["outcome"] == "failed" and e["attribution"] == "observation" for e in requests)
         else:
             assert record["collectors"]["native_operations"] == "unavailable"
@@ -125,9 +129,20 @@ def main():
         profile = workspace / "sandbox.toml"
         profile.write_text(toml, encoding="utf-8")
         check_missing_executable(workspace, profile, runtime)
+        audited_file = sys.argv[2:] == ["--audit-windows-fixture"]
+        if sys.argv[2:] and not (audited_file and OS == "windows"):
+            raise ValueError("unsupported startup-trace test options")
         modes = ["success", "fatal", "recover", "denied-fatal", "denied-recover"]
         blocked = workspace / "blocked.ini"
-        if OS == "windows":
+        if audited_file:
+            # Exercise the ordinary machine configuration before installing the
+            # test file's audit rule. The original child outcome is authoritative.
+            exercise(workspace, service, profile, "fatal", "json")
+            blocked.write_bytes(b"secret-fixture-value")
+            audit_setup = ["pwsh", "-NoProfile", "-NonInteractive", "-File",
+                           ROOT / "ci/windows-file-audit-fixture.ps1", "-FixturePath", blocked]
+            subprocess.run([*audit_setup, "-Action", "Prepare"], check=True, timeout=30)
+        elif OS == "windows":
             # Opening a directory as a regular file yields access denied on
             # Windows. The service reports the status without assigning a rule.
             blocked.mkdir()
@@ -139,13 +154,17 @@ def main():
                 exercise(workspace, service, profile, mode, None)
                 exercise(workspace, service, profile, mode, "human")
             with ThreadPoolExecutor(max_workers=3) as pool:
-                results = [pool.submit(exercise, workspace, service, profile, mode, "json")
+                results = [pool.submit(exercise, workspace, service, profile, mode, "json", audited_file=audited_file)
                            for mode in modes]
                 for result in results:
                     result.result()
         finally:
+            if audited_file:
+                subprocess.run([*audit_setup, "-Action", "Restore"], check=True, timeout=30)
             if OS in {"linux", "macos"}:
                 blocked.chmod(0o600)
+        if audited_file:
+            print("windows: actual Security 4656 denial observed on fatal and recovered reads")
         print(f"{OS}: service read, fatal error and recovery passed (lifecycle evidence)")
 
 

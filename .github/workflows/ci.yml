@@ -1364,7 +1364,7 @@ jobs:
         run: |
           cargo build --locked -p cageforge-windows --bins -p cageforge-cli
           target/debug/cageforge-cli.exe setup install
-          python ci/service-startup-trace.py target/debug/cageforge-cli.exe
+          python ci/service-startup-trace.py target/debug/cageforge-cli.exe --audit-windows-fixture
       - name: Upload Windows native test report
         if: ${{ failure() && hashFiles('test-reports/**') != '' }}
         uses: actions/upload-artifact@v7
