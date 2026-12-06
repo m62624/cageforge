@@ -10,6 +10,9 @@ fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let config = args.next().expect("config path");
     let recover = args.next().as_deref() == Some("optional");
+    if let Some(identity_file) = args.next() {
+        std::fs::write(identity_file, std::process::id().to_string()).expect("fixture PID");
+    }
     match File::open(config).and_then(|mut file| file.read_exact(&mut [0])) {
         Ok(()) => {
             println!("ready");

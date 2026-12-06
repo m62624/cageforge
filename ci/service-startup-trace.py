@@ -19,10 +19,12 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
     name = "blocked.ini" if denied else "settings.ini" if mode == "success" else "missing.ini"
     path = workspace / name
     options = ["--diagnostic-trace", "--diagnostic-format", output_format] if output_format else []
+    identity = workspace / ("fixture-" + mode + ".pid")
+    extra = [identity] if audited_file else []
     result = subprocess.run(
         [CLI, *options, "run", "--config", profile, "--permission-store",
          workspace / ("store-" + mode + ".json"), "--approve", "--",
-         service, path, "optional" if recover else "required"],
+         service, path, "optional" if recover else "required", *extra],
         cwd=workspace, capture_output=True, timeout=60,
     )
     status = int(mode != "success" and not recover)
@@ -57,7 +59,13 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
             assert len(requests) == audit["denied_requests"]
             if audited_file:
                 assert "win32_error" not in audit and not audit["additional_records"], (mode, audit)
-                assert bool(requests) == denied, (mode, audit)
+                if bool(requests) != denied:
+                    subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File",
+                                    ROOT / "ci/windows-file-audit-fixture.ps1",
+                                    "-Action", "Inspect", "-FixturePath", path,
+                                    "-FixturePid", str(int(identity.read_text()))],
+                                   check=True, timeout=20)
+                    raise AssertionError((mode, audit))
                 assert "hint" not in record
             assert all(e["outcome"] == "failed" and e["attribution"] == "observation" for e in requests)
         else:
