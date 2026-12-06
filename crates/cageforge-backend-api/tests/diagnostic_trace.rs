@@ -249,7 +249,30 @@ fn windows_system_audit_policy_preserves_flags_and_query_errors() {
             serde_json::to_value(&trace).unwrap()["windows_file_audit_policy"],
             fields
         );
-        assert!(trace.render_human().contains(text));
+        assert!(
+            trace
+                .render_human()
+                .contains(&format!("Windows system file audit policy: {text}"))
+        );
+
+        trace.windows_handle_manipulation_audit_policy = Some(policy);
+        trace.windows_file_audit_policy = Some(WindowsFileAuditPolicy::Known {
+            success: false,
+            failure: true,
+        });
+        let json = serde_json::to_value(&trace).unwrap();
+        assert_eq!(json["windows_handle_manipulation_audit_policy"], fields);
+        assert_eq!(json["windows_file_audit_policy"]["failure"], true);
+        assert!(
+            trace
+                .render_human()
+                .contains(&format!("Windows system Audit Handle Manipulation: {text}"))
+        );
+        assert!(
+            trace
+                .render_human()
+                .contains("Windows system file audit policy: success disabled, failure enabled")
+        );
         assert!(trace.events.is_empty());
     }
 }
@@ -261,7 +284,17 @@ fn system_audit_query_is_scoped_to_the_windows_target() {
         target.windows_file_audit_policy.is_some(),
         cfg!(target_os = "windows")
     );
+    assert_eq!(
+        target.windows_handle_manipulation_audit_policy.is_some(),
+        cfg!(target_os = "windows")
+    );
     let trace = DiagnosticTraceRecorder::new(Default::default()).finish();
+    assert!(
+        !trace
+            .to_json()
+            .unwrap()
+            .contains("windows_handle_manipulation_audit_policy")
+    );
     assert!(
         !trace
             .to_json()

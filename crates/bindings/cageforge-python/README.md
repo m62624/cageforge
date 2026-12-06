@@ -256,5 +256,6 @@ Select this profile only for commands permitted to contact other local applicati
 
 Call `Cageforge.trace_support_json()` before launch to read the native target, collector availability
 and the explanation of file-open coverage as JSON. On Windows,
-`windows_file_audit_policy` gives the system File System audit flags or the
-Win32 error returned when querying them.
+`windows_file_audit_policy` and `windows_handle_manipulation_audit_policy` give
+the system File System and Handle Manipulation audit flags, respectively. Each
+includes its own Win32 error if querying that subcategory failed.

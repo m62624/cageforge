@@ -97,3 +97,11 @@ $readAcl.AddAuditRule([Security.AccessControl.FileSystemAuditRule]::new($account
 Set-Acl -LiteralPath $allowed -AclObject $readAcl
 & auditpol.exe /set $user /include $subcategory /success:enable /failure:enable
 if ($LASTEXITCODE -ne 0) { throw "Enabling the test account's file-failure audit failed: $LASTEXITCODE" }
+# Include handle requests for the same disposable account. Restore removes
+# both settings after the run. Roll back file auditing if this setup fails.
+& auditpol.exe /set $user /include '/subcategory:{0cce9223-69ae-11d9-bed3-505054503030}' /success:enable /failure:enable
+if ($LASTEXITCODE -ne 0) {
+    $handleError = $LASTEXITCODE
+    & auditpol.exe /remove $user
+    throw "Enabling the test account's handle audit failed: $handleError"
+}

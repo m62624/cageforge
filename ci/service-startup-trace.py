@@ -77,13 +77,15 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
             assert record["collectors"]["native_operations"] == "unavailable"
         assert record["workload_output"] == "child_on_inherited_streams"
         if OS == "windows":
-            policy = record["windows_file_audit_policy"]
-            if policy["status"] == "known":
-                assert type(policy["success"]) is bool and type(policy["failure"]) is bool
-            else:
-                assert policy["status"] == "unavailable" and policy["win32_code"] > 0
+            for field in ("windows_file_audit_policy", "windows_handle_manipulation_audit_policy"):
+                policy = record[field]
+                if policy["status"] == "known":
+                    assert type(policy["success"]) is bool and type(policy["failure"]) is bool
+                else:
+                    assert policy["status"] == "unavailable" and policy["win32_code"] > 0
         else:
             assert "windows_file_audit_policy" not in record
+            assert "windows_handle_manipulation_audit_policy" not in record
         assert record["file_open_limitation"]
         exits = [e for e in record["events"] if e["operation"] == "workload_exit"]
         assert len(exits) == 1 and exits[0]["exit_code"] == status, exits

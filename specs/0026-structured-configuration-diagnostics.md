@@ -234,7 +234,13 @@ The Windows collector may query existing Security records for a completed
 process. Event 4656 with the failure keyword records a denied file-object
 handle request. Event 4663 with the ReadData/ListDirectory access bit records
 use of that right on a file-system object. The trace omits object names.
-Neither event establishes why the process exited.
+Neither event establishes why the process exited. On Windows the trace and
+prelaunch support report expose the system File System and Handle Manipulation
+audit subcategories in `windows_file_audit_policy` and
+`windows_handle_manipulation_audit_policy`. Each reports its success and
+failure flags or its own Win32 query error. With failure auditing disabled,
+handle denials may be absent even when the process receives access denied;
+per-user policy and the object audit entries also affect coverage.
 
 The subscription reads the initial results and waits for notifications of
 matching records for the completed process lifetime. It returns the first

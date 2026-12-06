@@ -55,6 +55,9 @@ pub struct DiagnosticTrace {
     /// object audit entries also affect which accesses Windows records.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub windows_file_audit_policy: Option<WindowsFileAuditPolicy>,
+    /// System Audit Handle Manipulation settings affecting Security 4656 visibility.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub windows_handle_manipulation_audit_policy: Option<WindowsFileAuditPolicy>,
     /// Outcome of looking for existing Windows Security file audit records.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub windows_file_audit: Option<WindowsFileAuditResult>,
@@ -81,6 +84,9 @@ pub struct DiagnosticTraceSupport {
     /// object audit entries also affect which accesses Windows records.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub windows_file_audit_policy: Option<WindowsFileAuditPolicy>,
+    /// System Audit Handle Manipulation settings affecting Security 4656 visibility.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub windows_handle_manipulation_audit_policy: Option<WindowsFileAuditPolicy>,
 }
 
 /// Result of reading the system-wide Windows File System audit subcategory.
@@ -278,6 +284,13 @@ impl DiagnosticTraceSupport {
     }
 
     fn for_backend(backend: Option<TraceBackend>) -> Self {
+        #[cfg(target_os = "windows")]
+        let (file_policy, handle_policy) = backend
+            .filter(|b| *b == TraceBackend::Windows)
+            .map(|_| windows_audit::policies())
+            .unzip();
+        #[cfg(not(target_os = "windows"))]
+        let (file_policy, handle_policy) = (None, None);
         let file_open_limitation = backend.map(|backend| match backend {
             TraceBackend::Linux => {
                 "The Linux helper reports command-start errors and exit status. Its status channel carries no file-open results from the service."
@@ -286,7 +299,7 @@ impl DiagnosticTraceSupport {
                 "The macOS launcher receives process status. Endpoint Security file events require an entitled client."
             }
             TraceBackend::Windows => {
-                "Windows Security 4656 covers denied file handle requests. Security 4663 can record file reads or directory listings. Records depend on audit settings and log access. The trace omits object names."
+                "Windows Security 4656 covers denied file handle requests. Security 4663 can record file reads or directory listings. With system Audit Handle Manipulation failure auditing disabled, Security 4656 denials may be absent. Per-user policy, object audit entries and log access also affect visibility. The trace omits object names."
             }
         });
         Self {
@@ -300,12 +313,8 @@ impl DiagnosticTraceSupport {
                 },
             },
             file_open_limitation,
-            #[cfg(target_os = "windows")]
-            windows_file_audit_policy: backend
-                .filter(|b| *b == TraceBackend::Windows)
-                .map(|_| windows_audit::file_system_policy()),
-            #[cfg(not(target_os = "windows"))]
-            windows_file_audit_policy: None,
+            windows_file_audit_policy: file_policy,
+            windows_handle_manipulation_audit_policy: handle_policy,
         }
     }
 
@@ -329,6 +338,7 @@ impl DiagnosticTraceRecorder {
                 exit_status_source: None,
                 file_open_limitation: None,
                 windows_file_audit_policy: None,
+                windows_handle_manipulation_audit_policy: None,
                 windows_file_audit: None,
                 events: Vec::new(),
                 dropped_events: 0,
@@ -347,6 +357,8 @@ impl DiagnosticTraceRecorder {
         self.trace.collectors = support.collectors;
         self.trace.file_open_limitation = support.file_open_limitation;
         self.trace.windows_file_audit_policy = support.windows_file_audit_policy;
+        self.trace.windows_handle_manipulation_audit_policy =
+            support.windows_handle_manipulation_audit_policy;
     }
 
     /// Marks a successfully launched workload whose output goes directly to
@@ -565,9 +577,19 @@ impl DiagnosticTrace {
         if let Some(scope) = self.file_open_limitation {
             output.push_str(&format!("\n  file-open evidence: {scope}"));
         }
-        if let Some(policy) = self.windows_file_audit_policy {
+        for (label, policy) in [
+            (
+                "Windows system file audit policy",
+                self.windows_file_audit_policy,
+            ),
+            (
+                "Windows system Audit Handle Manipulation",
+                self.windows_handle_manipulation_audit_policy,
+            ),
+        ] {
+            let Some(policy) = policy else { continue };
             use std::fmt::Write as _;
-            output.push_str("\n  Windows system file audit policy: ");
+            let _ = write!(output, "\n  {label}: ");
             match policy {
                 WindowsFileAuditPolicy::Known { success, failure } => {
                     let state = |enabled| if enabled { "enabled" } else { "disabled" };
