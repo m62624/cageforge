@@ -416,7 +416,7 @@ fn prompt_for_approval(
     timeout_ms: u64,
 ) -> Result<bool, CliError> {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
-        return Ok(false);
+        return Err(CliError::PermissionApprovalUnavailable);
     }
     eprintln!(
         "Cageforge preflight request for {} {} on {}:",
@@ -442,12 +442,15 @@ fn prompt_for_approval(
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut answer = String::new();
-        let _ = io::stdin().read_line(&mut answer);
-        let _ = sender.send(answer);
+        let read = io::stdin().read_line(&mut answer);
+        let _ = sender.send((read, answer));
     });
-    let answer = receiver
+    let (read, answer) = receiver
         .recv_timeout(std::time::Duration::from_millis(timeout_ms))
         .map_err(|_| CliError::Preflight(cageforge::PreflightError::ApprovalTimeout))?;
+    if !matches!(read, Ok(count) if count > 0) {
+        return Err(CliError::PermissionApprovalUnavailable);
+    }
     Ok(matches!(answer.trim(), "y" | "Y" | "yes" | "YES"))
 }
 

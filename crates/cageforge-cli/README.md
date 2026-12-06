@@ -216,7 +216,10 @@ on macOS, and `%LOCALAPPDATA%\\Cageforge` on Windows. The file is created only
 after a persistent approval, is protected by the host OS, and can be deleted
 by its owner to revoke saved approvals. A sandboxed command does not receive
 new permissions while it is running; a missing approval in a non-interactive
-invocation is denied rather than retried or auto-approved.
+invocation is denied rather than retried or auto-approved. The diagnostic
+code `cli_permission_approval_unavailable` distinguishes missing approval
+from an explicit owner denial (`cli_permission_denied`). Both stop before
+creating a workload.
 
 To inspect saved approvals, list one bounded page. The command prints safe
 metadata and a `next-cursor` line when another page exists:

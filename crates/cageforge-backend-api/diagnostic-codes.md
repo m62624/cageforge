@@ -292,6 +292,7 @@ native status domain or advice is inferred from the fallback code.
 | cli_store_path_unavailable | configuration | config_resolve |
 | cli_store_path_not_absolute | configuration | config_resolve |
 | cli_permission_denied | policy_denied | authorize |
+| cli_permission_approval_unavailable | permission | authorize |
 | cli_store_confirmation_required | permission | authorize |
 | cli_io_failed | internal | unknown |
 | cli_schema_failed | internal | unknown |

@@ -507,6 +507,77 @@ fn permission_store_validation_json_matches_rust_without_toml() {
 
 #[cfg(feature = "config")]
 #[test]
+fn noninteractive_preflight_reports_missing_approval_not_owner_denial() {
+    let workspace = tempfile::tempdir().unwrap();
+    let config = workspace.path().join("config.toml");
+    let store = workspace.path().join("permissions.json");
+    std::fs::write(
+        &config,
+        r#"default_profile = "test"
+
+[profiles.test]
+workspace_roots = { "." = true }
+
+[profiles.test.approval]
+mode = "preflight"
+persistence = "session"
+
+[profiles.test.filesystem]
+mode = "restricted"
+rules = [ { target = "minimal", access = "read" } ]
+
+[profiles.test.network]
+mode = "disabled"
+"#,
+    )
+    .unwrap();
+    // The invocation must stop before creating a workload. No owner has
+    // answered the approval prompt and no stored grant exists.
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .current_dir(workspace.path())
+        .args([
+            "--diagnostic-format=json",
+            "--diagnostic-trace",
+            "run",
+            "--config",
+        ])
+        .arg(&config)
+        .arg("--permission-store")
+        .arg(&store)
+        .args(["--", "ordinary-missing-program"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let mut actual: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    let trace = actual.as_object_mut().unwrap().remove("trace").unwrap();
+    assert_eq!(
+        actual,
+        serde_json::to_value(
+            cageforge_cli::CliError::PermissionApprovalUnavailable.diagnostic_report()
+        )
+        .unwrap()
+    );
+    let events = trace["events"].as_array().unwrap();
+    let failure = events.last().unwrap();
+    assert_eq!(failure["attribution"], "unknown");
+    assert_eq!(failure["failure"]["category"], "permission");
+    insta::assert_snapshot!(
+        "approval_unavailable_stderr",
+        serde_json::to_string_pretty(&actual).unwrap()
+    );
+    insta::assert_snapshot!(
+        "approval_unavailable_stdout",
+        format!("{:?}", output.stdout)
+    );
+    insta::assert_snapshot!(
+        "approval_unavailable_status",
+        output.status.code().unwrap().to_string()
+    );
+}
+
+#[cfg(feature = "config")]
+#[test]
 fn trace_success_preserves_schema_output_and_status() {
     let plain = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
         .arg("schema")

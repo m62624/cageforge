@@ -7,7 +7,10 @@ use std::path::PathBuf;
 
 #[cfg(feature = "config")]
 use cageforge::DiagnosticLocation;
-use cageforge::{BackendDiagnostic, DiagnosticCategory, DiagnosticReport, DiagnosticStage};
+use cageforge::{
+    BackendDiagnostic, DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport,
+    DiagnosticStage, DiagnosticWorkloadState,
+};
 use thiserror::Error;
 
 /// Failure while parsing, preparing, or running a CLI request.
@@ -84,6 +87,9 @@ pub enum CliError {
     /// The trusted host denied the requested preflight.
     #[error("permission request denied")]
     PermissionDenied,
+    /// Required approval was unavailable, with no recorded owner decision.
+    #[error("permission approval is unavailable")]
+    PermissionApprovalUnavailable,
     /// The destructive revoke-all operation needs explicit confirmation.
     #[error("revoking all permission grants requires --yes")]
     PermissionStoreConfirmationRequired,
@@ -211,6 +217,12 @@ impl CliError {
                 Stage::Authorize,
                 "The trusted approval host denied the permission request.",
             ),
+            Self::PermissionApprovalUnavailable => (
+                Category::Permission,
+                "cli_permission_approval_unavailable",
+                Stage::Authorize,
+                "Preflight approval was required but unavailable. No owner decision was recorded.",
+            ),
             Self::PermissionStoreConfirmationRequired => (
                 Category::Permission,
                 "cli_store_confirmation_required",
@@ -254,7 +266,20 @@ impl CliError {
             #[cfg(target_os = "macos")]
             Self::MacosConfig(error) => return error.diagnostic_report(),
         };
-        DiagnosticReport::new(category, code, stage, message)
+        let mut report = DiagnosticReport::new(category, code, stage, message);
+        if matches!(
+            self,
+            Self::PermissionDenied | Self::PermissionApprovalUnavailable
+        ) {
+            report.operation = Some("authorize".to_owned());
+            report.workload_state = Some(DiagnosticWorkloadState::NotCreated);
+            report.decision_source = Some(if matches!(self, Self::PermissionDenied) {
+                DiagnosticDecisionSource::Owner
+            } else {
+                DiagnosticDecisionSource::Unknown
+            });
+        }
+        report
     }
 
     pub(crate) fn render(&self) -> String {

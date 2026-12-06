@@ -39,6 +39,35 @@ fn snapshot(name: &str, report: &DiagnosticReport) {
 }
 
 #[test]
+fn approval_unavailable_is_not_an_owner_denial() {
+    let denied = CliError::PermissionDenied.diagnostic_report();
+    let unavailable = CliError::PermissionApprovalUnavailable.diagnostic_report();
+    assert_eq!(denied.category, Category::PolicyDenied);
+    assert_eq!(denied.decision_source, Some(Source::Owner));
+    assert_eq!(unavailable.category, Category::Permission);
+    assert_eq!(unavailable.decision_source, Some(Source::Unknown));
+    let mut recorder = cageforge::DiagnosticTraceRecorder::new(Default::default());
+    recorder.record_failure(&denied);
+    recorder.record_failure(&unavailable);
+    let trace = recorder.finish();
+    assert_eq!(
+        trace.events[0].attribution,
+        cageforge::TraceAttribution::ConfirmedCause
+    );
+    assert_eq!(
+        trace.events[1].attribution,
+        cageforge::TraceAttribution::Unknown
+    );
+    for report in [&denied, &unavailable] {
+        assert_eq!(
+            report.workload_state,
+            Some(DiagnosticWorkloadState::NotCreated)
+        );
+        snapshot(&report.code, report);
+    }
+}
+
+#[test]
 fn store_error_variants_have_named_reports() {
     for (name, error) in [
         (

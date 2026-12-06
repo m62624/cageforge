@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[cli_permission_denied] The trusted approval host denied the permission request.
+  stage: authorize operation
+  operation: authorize
+  decision source: trusted owner
+  workload: not created
+
+JSON:
+{
+  "category": "policy_denied",
+  "code": "cli_permission_denied",
+  "decision_source": "owner",
+  "message": "The trusted approval host denied the permission request.",
+  "operation": "authorize",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize",
+  "workload_state": "not_created"
+}

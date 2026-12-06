@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[cli_permission_approval_unavailable] Preflight approval was required but unavailable. No owner decision was recorded.
+  stage: authorize operation
+  operation: authorize
+  decision source: unknown
+  workload: not created
+
+JSON:
+{
+  "category": "permission",
+  "code": "cli_permission_approval_unavailable",
+  "decision_source": "unknown",
+  "message": "Preflight approval was required but unavailable. No owner decision was recorded.",
+  "operation": "authorize",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize",
+  "workload_state": "not_created"
+}

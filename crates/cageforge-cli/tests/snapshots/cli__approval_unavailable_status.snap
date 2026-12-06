@@ -1,0 +1,5 @@
+---
+source: crates/cageforge-cli/tests/cli.rs
+expression: output.status.code().unwrap().to_string()
+---
+2
