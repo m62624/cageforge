@@ -278,20 +278,33 @@ fn windows_audit_denials_are_separate_observations_even_when_the_service_succeed
     recorder.set_backend(TraceBackend::Windows);
     let scan = WindowsFileAuditResult {
         denied_requests: 2,
+        read_accesses: 1,
         additional_records: true,
+        delivery_timed_out: false,
         win32_error: None,
     };
     recorder.record_windows_file_audit(scan);
     recorder.record_windows_file_audit(scan);
     recorder.record_workload_exit(std::process::ExitStatus::default());
     let trace = recorder.finish();
-    assert_eq!(trace.events.len(), 3);
+    assert_eq!(trace.events.len(), 4);
     for event in &trace.events[..2] {
         assert_eq!(event.operation, TraceOperation::WindowsFileHandleRequest);
         assert_eq!(event.attribution, TraceAttribution::Observation);
         assert_eq!(event.outcome, TraceOutcome::Failed);
     }
-    assert_eq!(trace.events[2].exit_code, Some(0));
+    assert_eq!(
+        trace.events[2].operation,
+        TraceOperation::WindowsFileReadAccess
+    );
+    assert_eq!(trace.events[2].outcome, TraceOutcome::Completed);
+    assert_eq!(trace.events[2].attribution, TraceAttribution::Observation);
+    assert_eq!(trace.events[3].exit_code, Some(0));
+    assert!(trace.render_human().contains("Windows Security 4663: 1"));
+    assert_eq!(
+        serde_json::to_value(&trace).unwrap()["windows_file_audit"]["read_accesses"],
+        1
+    );
     assert!(trace.render_human().contains("additional records omitted"));
     assert_eq!(
         serde_json::to_value(&trace).unwrap()["windows_file_audit"]["denied_requests"],

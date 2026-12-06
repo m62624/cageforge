@@ -1201,7 +1201,8 @@ The pinned Codex Windows runner (`windows-sandbox-rs/src/elevated/runner_pipe.rs
 The parent retains the query-only process handle from its Job membership check
 through the runner session. An explicitly requested diagnostic lookup uses the
 process ID, token authentication ID, creation time and exit time from that
-process object. It counts existing Security 4656 failure records for file
-objects without rendering their payloads. The lookup preserves the command
+process object. It counts Security 4656 file-object handle denials and Security
+4663 uses of ReadData/ListDirectory without rendering their payloads. Both
+queries share the same event limit and time budget. The lookup preserves the command
 result, audit settings and token rights. This optional observation extends the
 Cageforge parent-side lifecycle beyond the upstream runner transport.

@@ -230,12 +230,18 @@ operation. When the backend returns an exit status, `exit_status_source`
 identifies its source. A launcher exit status alone cannot establish that the
 requested program entered user code.
 
-The Windows collector may query existing Security 4656 failure records for a
-completed process. A match establishes that a file-object handle request was
-declined. It neither identifies a particular configuration file nor establishes
-the cause of exit. An empty result describes the records visible at lookup
-time. An incomplete lookup preserves its Win32 status and any observations
-already obtained. A capped lookup indicates when additional records exist.
+The Windows collector may query existing Security records for a completed
+process. Event 4656 with the failure keyword records a denied file-object
+handle request. Event 4663 with the ReadData/ListDirectory access bit records
+use of that right on a file-system object. The trace omits object names.
+Neither event establishes why the process exited.
+
+The subscription reads the initial results and waits for notifications of
+matching records for the completed process lifetime. It returns the first
+available batch. If no match arrives within the two-second delivery window,
+`delivery_timed_out` is true. Later records may still appear. An incomplete
+lookup preserves its Win32 status and any observations already obtained.
+A capped lookup indicates when additional records exist.
 
 Default reports exclude environment values, credentials, pipe payloads,
 file contents, raw command arguments and raw traces. Human output escapes

@@ -91,5 +91,9 @@ $acl = Get-Acl -LiteralPath $FixturePath -Audit
 $acl.AddAuditRule([Security.AccessControl.FileSystemAuditRule]::new($account.SID, 'ReadData', 'Failure'))
 $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($account.SID, 'ReadData', 'Deny'))
 Set-Acl -LiteralPath $FixturePath -AclObject $acl
-& auditpol.exe /set $user /include $subcategory /failure:enable
+$allowed = Join-Path (Split-Path -LiteralPath $FixturePath) 'settings.ini'
+$readAcl = Get-Acl -LiteralPath $allowed -Audit
+$readAcl.AddAuditRule([Security.AccessControl.FileSystemAuditRule]::new($account.SID, 'ReadData', 'Success'))
+Set-Acl -LiteralPath $allowed -AclObject $readAcl
+& auditpol.exe /set $user /include $subcategory /success:enable /failure:enable
 if ($LASTEXITCODE -ne 0) { throw "Enabling the test account's file-failure audit failed: $LASTEXITCODE" }

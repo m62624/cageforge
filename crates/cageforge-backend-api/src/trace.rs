@@ -55,7 +55,7 @@ pub struct DiagnosticTrace {
     /// object audit entries also affect which accesses Windows records.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub windows_file_audit_policy: Option<WindowsFileAuditPolicy>,
-    /// Outcome of looking for existing Windows Security 4656 failure records.
+    /// Outcome of looking for existing Windows Security file audit records.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub windows_file_audit: Option<WindowsFileAuditResult>,
     /// Recorded public operation events, in observation order.
@@ -107,8 +107,12 @@ pub enum WindowsFileAuditPolicy {
 pub struct WindowsFileAuditResult {
     /// Number of matching denied file-object handle requests examined.
     pub denied_requests: u8,
+    /// Recorded uses of ReadData or ListDirectory on a file-system object.
+    pub read_accesses: u8,
     /// At least one more record existed beyond the collector's scan limit.
     pub additional_records: bool,
+    /// No matching event arrived before the notification wait expired.
+    pub delivery_timed_out: bool,
     /// Error querying the process identity, lifetime or log. Earlier observations survive.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub win32_error: Option<u32>,
@@ -229,6 +233,8 @@ pub enum TraceOperation {
     Wait,
     /// Windows Security event 4656 with failure auditing for a file object.
     WindowsFileHandleRequest,
+    /// Windows Security 4663 use of ReadData or ListDirectory.
+    WindowsFileReadAccess,
     /// Recorded child exit status.
     WorkloadExit,
     /// Persistent permission-store operation.
@@ -280,7 +286,7 @@ impl DiagnosticTraceSupport {
                 "The macOS launcher receives process status. Endpoint Security file events require an entitled client."
             }
             TraceBackend::Windows => {
-                "Windows Security 4656 covers audited requests for file or directory handles. Records depend on audit settings and log access. The trace omits object names."
+                "Windows Security 4656 covers denied file handle requests. Security 4663 can record file reads or directory listings. Records depend on audit settings and log access. The trace omits object names."
             }
         });
         Self {
@@ -355,16 +361,24 @@ impl DiagnosticTraceRecorder {
             return;
         }
         self.trace.windows_file_audit = Some(result);
-        self.trace.collectors.native_operations =
-            if result.win32_error.is_none() || result.denied_requests > 0 {
-                TraceCollectorAvailability::Available
-            } else {
-                TraceCollectorAvailability::Unavailable
-            };
+        self.trace.collectors.native_operations = if result.win32_error.is_none()
+            || result.denied_requests > 0
+            || result.read_accesses > 0
+        {
+            TraceCollectorAvailability::Available
+        } else {
+            TraceCollectorAvailability::Unavailable
+        };
         for _ in 0..result.denied_requests {
             self.record(
                 TraceOperation::WindowsFileHandleRequest,
                 TraceOutcome::Failed,
+            );
+        }
+        for _ in 0..result.read_accesses {
+            self.record(
+                TraceOperation::WindowsFileReadAccess,
+                TraceOutcome::Completed,
             );
         }
     }
@@ -576,8 +590,16 @@ impl DiagnosticTrace {
                 "\n  Windows Security 4656: {} denied file handle requests observed",
                 audit.denied_requests
             );
+            let _ = write!(
+                output,
+                "\n  Windows Security 4663: {} file reads or directory listings observed",
+                audit.read_accesses
+            );
             if audit.additional_records {
                 output.push_str(" (additional records omitted; exact count unknown)");
+            }
+            if audit.delivery_timed_out {
+                output.push_str("\n  No matching audit event arrived within the delivery window.");
             }
             if let Some(code) = audit.win32_error {
                 let _ = write!(output, ", lookup incomplete (Win32 error {code})");
@@ -691,6 +713,9 @@ impl TraceOperation {
             Self::Wait => "wait",
             Self::WindowsFileHandleRequest => {
                 "request a file or directory handle (Windows Security 4656)"
+            }
+            Self::WindowsFileReadAccess => {
+                "read file data or list directory (Windows Security 4663)"
             }
             Self::WorkloadExit => "workload exit",
             Self::PermissionStore => "permission store",

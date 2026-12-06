@@ -182,7 +182,8 @@ The opt-in `--diagnostic-trace` adds bounded lifecycle observations to a failure
 report, or a separate trace record on standard error on success. The public
 prepare, spawn and wait steps are observed separately. It preserves
 standard output and the original exit status, including the full 32-bit
-Windows status. On Windows a completed run can query existing Security 4656 failure records for its process.
+Windows status. On Windows a completed run can report audited file-handle denials (Security
+4656) and uses of the file-read or directory-list right (Security 4663).
 Linux and macOS report lifecycle evidence; the
 trace describes the selected backend's file-open visibility under
 `file_open_limitation`. On Windows, `windows_file_audit_policy` also shows the system File System

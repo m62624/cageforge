@@ -53,12 +53,17 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
         }[OS]
         if OS == "windows":
             audit = record["windows_file_audit"]
-            expected = "available" if "win32_error" not in audit or audit["denied_requests"] else "unavailable"
+            expected = "available" if "win32_error" not in audit or audit["denied_requests"] or audit["read_accesses"] else "unavailable"
             assert record["collectors"]["native_operations"] == expected
             requests = [e for e in record["events"] if e["operation"] == "windows_file_handle_request"]
             assert len(requests) == audit["denied_requests"]
+            reads = [e for e in record["events"] if e["operation"] == "windows_file_read_access"]
+            assert len(reads) == audit["read_accesses"]
+            assert all(e["outcome"] == "completed" and e["attribution"] == "observation" for e in reads)
             if audited_file:
                 assert "win32_error" not in audit and not audit["additional_records"], (mode, audit)
+                if mode == "success":
+                    assert reads, ("expected Windows Security 4663 read on the audited fixture", audit)
                 if bool(requests) != denied:
                     subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File",
                                     ROOT / "ci/windows-file-audit-fixture.ps1",
