@@ -297,3 +297,44 @@ impl CliError {
         }
     }
 }
+
+/// Classifies the parser's typed error kind without displaying arbitrary
+/// command-line values, suggestions derived from them, or raw parser text.
+pub(crate) fn usage_report(kind: clap::error::ErrorKind) -> DiagnosticReport {
+    use clap::error::ErrorKind;
+    let message = match kind {
+        ErrorKind::InvalidSubcommand => {
+            "An unrecognized command was supplied. Consult --help for available commands."
+        }
+        ErrorKind::UnknownArgument => {
+            "An unrecognized argument was supplied. Consult the command help for accepted arguments."
+        }
+        ErrorKind::InvalidValue | ErrorKind::ValueValidation => {
+            "A command-line value is invalid. Consult the command help for accepted values."
+        }
+        ErrorKind::MissingRequiredArgument => {
+            "A required command-line argument is missing. Consult the command help."
+        }
+        ErrorKind::MissingSubcommand | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+            "A command or required argument is missing. Consult --help."
+        }
+        ErrorKind::NoEquals => {
+            "An argument requires an equals-separated value. Consult the command help."
+        }
+        ErrorKind::TooManyValues | ErrorKind::TooFewValues | ErrorKind::WrongNumberOfValues => {
+            "The number of values supplied for an argument is invalid. Consult the command help."
+        }
+        ErrorKind::ArgumentConflict => {
+            "The selected command-line arguments conflict. Consult the command help."
+        }
+        _ => "Invalid command-line arguments. Consult the command help for accepted arguments.",
+    };
+    let mut report = DiagnosticReport::new(
+        DiagnosticCategory::Configuration,
+        "cli_usage_error",
+        DiagnosticStage::ConfigLoad,
+        message,
+    );
+    report.operation = Some("parse_arguments".to_owned());
+    report
+}

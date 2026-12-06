@@ -2,4 +2,4 @@
 source: crates/cageforge-cli/tests/cli.rs
 expression: text
 ---
-{"schema_version":1,"category":"configuration","code":"cli_usage_error","severity":"error","message":"Invalid command-line arguments. Consult the command help for accepted arguments.","stage":"config_load"}
+{"schema_version":1,"category":"configuration","code":"cli_usage_error","severity":"error","message":"An unrecognized command was supplied. Consult --help for available commands.","stage":"config_load","operation":"parse_arguments"}

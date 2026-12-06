@@ -5,7 +5,8 @@ expression: "serde_json::to_string_pretty(&report).unwrap()"
 {
   "category": "configuration",
   "code": "cli_usage_error",
-  "message": "Invalid command-line arguments. Consult the command help for accepted arguments.",
+  "message": "An unrecognized command was supplied. Consult --help for available commands.",
+  "operation": "parse_arguments",
   "schema_version": 1,
   "severity": "error",
   "stage": "config_load",

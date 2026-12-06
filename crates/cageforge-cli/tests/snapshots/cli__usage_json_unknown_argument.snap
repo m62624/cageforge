@@ -1,0 +1,13 @@
+---
+source: crates/cageforge-cli/tests/cli.rs
+expression: json
+---
+{
+  "category": "configuration",
+  "code": "cli_usage_error",
+  "message": "An unrecognized argument was supplied. Consult the command help for accepted arguments.",
+  "operation": "parse_arguments",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_load"
+}

@@ -20,8 +20,7 @@ use std::process::ExitCode;
 use clap::Parser;
 
 use cageforge::{
-    DiagnosticCategory, DiagnosticReport, DiagnosticStage, DiagnosticTrace,
-    DiagnosticTraceRecorder, TraceOperation, TraceOutcome,
+    DiagnosticReport, DiagnosticTrace, DiagnosticTraceRecorder, TraceOperation, TraceOutcome,
 };
 
 #[cfg(target_os = "windows")]
@@ -97,13 +96,8 @@ fn run_outcome() -> CliRunOutcome {
         Err(error) => {
             let json = requested_json(&arguments);
             let traced = requested_trace(&arguments);
-            if error.use_stderr() && (json || traced) {
-                let mut report = DiagnosticReport::new(
-                    DiagnosticCategory::Configuration,
-                    "cli_usage_error",
-                    DiagnosticStage::ConfigLoad,
-                    "Invalid command-line arguments. Consult the command help for accepted arguments.",
-                );
+            if error.use_stderr() {
+                let mut report = error::usage_report(error.kind());
                 if traced {
                     let mut recorder = DiagnosticTraceRecorder::new(Default::default());
                     recorder.record(TraceOperation::ParseArguments, TraceOutcome::Started);

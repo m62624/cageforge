@@ -1,0 +1,7 @@
+---
+source: crates/cageforge-cli/tests/cli.rs
+expression: text
+---
+cageforge-cli: [cli_usage_error] A command-line value is invalid. Consult the command help for accepted values.
+  stage: load configuration
+  operation: parse_arguments

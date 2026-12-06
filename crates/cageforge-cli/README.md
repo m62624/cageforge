@@ -175,6 +175,8 @@ The first two examples intentionally use an invalid page size to display the
 same typed error in both formats. The schema examples demonstrate tracing
 without starting a workload. `--diagnostic-trace` after `--` is a child
 argument, not a Cageforge option. Both flags are listed by `--help`.
+Invalid CLI arguments are reported in both formats without echoing raw
+argument values; the message distinguishes the parser's error kind.
 
 The opt-in `--diagnostic-trace` adds bounded lifecycle observations to a failure
 report, or a separate trace record on standard error on success. It preserves

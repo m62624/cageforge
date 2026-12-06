@@ -525,6 +525,60 @@ fn usage_json_does_not_echo_raw_arguments() {
     insta::assert_snapshot!("usage_json_stderr", text);
 }
 
+#[test]
+fn usage_human_does_not_echo_raw_arguments() {
+    for (name, arguments) in [
+        ("unknown_command", vec!["private-fixture-value"]),
+        (
+            "unknown_argument",
+            vec!["schema", "--private-fixture-value"],
+        ),
+        (
+            "invalid_value",
+            vec![
+                "permissions",
+                "list",
+                "--page-size",
+                "private-fixture-value",
+            ],
+        ),
+        ("missing_required_argument", vec!["run"]),
+    ] {
+        let plain = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .args(&arguments)
+            .output()
+            .unwrap();
+        let explicit = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .arg("--diagnostic-format=human")
+            .args(&arguments)
+            .output()
+            .unwrap();
+        assert_eq!(plain.status.code(), Some(2));
+        assert_eq!(explicit.status, plain.status);
+        assert!(plain.stdout.is_empty());
+        assert_eq!(explicit.stdout, plain.stdout);
+        assert_eq!(explicit.stderr, plain.stderr);
+        let text = String::from_utf8(plain.stderr).unwrap();
+        assert!(!text.contains("private-fixture-value"));
+        assert!(text.contains("cli_usage_error"));
+        let json = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .arg("--diagnostic-format=json")
+            .args(&arguments)
+            .output()
+            .unwrap();
+        assert_eq!(json.status, plain.status);
+        assert_eq!(json.stdout, plain.stdout);
+        let report: serde_json::Value = serde_json::from_slice(&json.stderr).unwrap();
+        assert_eq!(report["code"], "cli_usage_error");
+        assert_eq!(report["operation"], "parse_arguments");
+        assert!(text.contains(report["message"].as_str().unwrap()));
+        let json = serde_json::to_string_pretty(&report).unwrap();
+        assert!(!json.contains("private-fixture-value"));
+        insta::assert_snapshot!(format!("usage_human_{name}"), text);
+        insta::assert_snapshot!(format!("usage_json_{name}"), json);
+    }
+}
+
 #[cfg(feature = "config")]
 #[test]
 fn permission_store_validation_json_matches_rust_without_toml() {
