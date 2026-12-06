@@ -196,6 +196,10 @@ enum ProcessCallError {
     Process(ProcessAccessError),
     Stream(ProcessAccessError),
     Native(cageforge::SandboxExecutionError),
+    CloseWithRelated {
+        primary: Box<Self>,
+        secondary: ProcessAccessError,
+    },
 }
 
 impl Drop for OperationGuard {
@@ -569,19 +573,26 @@ fn attach_diagnostic_report(exception: PyErr, report: &cageforge::DiagnosticRepo
     })
 }
 
-fn native_process_error(error: cageforge::SandboxExecutionError) -> PyErr {
-    let report = cageforge::native_diagnostic_report(&error);
-    attach_diagnostic_report(
-        CageforgeProcessError::new_err(report.render_human()),
-        &report,
-    )
+fn process_call_error(error: ProcessCallError) -> PyErr {
+    let report = process_call_report(&error);
+    let message = report.render_human();
+    let exception = if matches!(error, ProcessCallError::Stream(_)) {
+        CageforgeStreamError::new_err(message)
+    } else {
+        CageforgeProcessError::new_err(message)
+    };
+    attach_diagnostic_report(exception, &report)
 }
 
-fn process_call_error(error: ProcessCallError) -> PyErr {
+fn process_call_report(error: &ProcessCallError) -> cageforge::DiagnosticReport {
     match error {
-        ProcessCallError::Process(error) => process_error(error),
-        ProcessCallError::Stream(error) => stream_error(error),
-        ProcessCallError::Native(error) => native_process_error(error),
+        ProcessCallError::Process(error) | ProcessCallError::Stream(error) => {
+            error.diagnostic_report()
+        }
+        ProcessCallError::Native(error) => cageforge::native_diagnostic_report(error),
+        ProcessCallError::CloseWithRelated { primary, secondary } => {
+            process_call_report(primary).with_related(secondary.diagnostic_report())
+        }
     }
 }
 
@@ -605,14 +616,6 @@ fn display_command(command: &cageforge::CommandRequest) -> String {
         .map(|part| part.to_string_lossy().into_owned())
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-fn stream_error(error: ProcessAccessError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgeStreamError::new_err(report.render_human()),
-        &report,
-    )
 }
 
 fn permission_set_from_parts(
@@ -2132,18 +2135,23 @@ impl SandboxProcess {
                 lifecycle.closing = true;
             }
             let termination = terminate_child(&state);
-            let mut lifecycle = state.lifecycle.lock().map_err(|_| {
-                ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
-            })?;
-            while lifecycle.active_operations != 0 {
-                lifecycle = state.no_active_operations.wait(lifecycle).map_err(|_| {
-                    ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
-                })?;
-            }
-            lifecycle.closed = true;
-            lifecycle.closing = false;
-            state.no_active_operations.notify_all();
-            termination
+            let completion = (|| {
+                let mut lifecycle = state
+                    .lifecycle
+                    .lock()
+                    .map_err(|_| ProcessAccessError::ProcessStateUnavailable)?;
+                while lifecycle.active_operations != 0 {
+                    lifecycle = state
+                        .no_active_operations
+                        .wait(lifecycle)
+                        .map_err(|_| ProcessAccessError::ProcessStateUnavailable)?;
+                }
+                lifecycle.closed = true;
+                lifecycle.closing = false;
+                state.no_active_operations.notify_all();
+                Ok(())
+            })();
+            combine_close_results(termination, completion)
         })
         .map_err(process_call_error)
     }
@@ -2230,6 +2238,23 @@ fn terminate_child(state: &Arc<ChildState>) -> Result<(), ProcessCallError> {
     child.kill().map_err(ProcessCallError::Native)?;
     *completed_status = Some(None);
     Ok(())
+}
+
+// Preserve independently returned failures without retrying or changing
+// either operation. Lifecycle completion follows the termination attempt.
+fn combine_close_results(
+    termination: Result<(), ProcessCallError>,
+    completion: Result<(), ProcessAccessError>,
+) -> Result<(), ProcessCallError> {
+    match (termination, completion) {
+        (Err(primary), Err(secondary)) => Err(ProcessCallError::CloseWithRelated {
+            primary: Box::new(primary),
+            secondary,
+        }),
+        (Err(primary), Ok(())) => Err(primary),
+        (Ok(()), Err(secondary)) => Err(ProcessCallError::Process(secondary)),
+        (Ok(()), Ok(())) => Ok(()),
+    }
 }
 
 fn read_stream(
@@ -2543,3 +2568,61 @@ fn _cageforge(module: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 pyo3_stub_gen::define_stub_info_gatherer!(stub_info);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_result_retains_independently_returned_failures() {
+        // Pure typed results exercise the private presentation contract, not
+        // native lifecycle behavior or any mechanism for inducing failure.
+        let primary = || {
+            ProcessCallError::Native(cageforge::SandboxExecutionError::Kill {
+                source: Box::new(std::io::Error::other("fixture")),
+            })
+        };
+        let secondary = || ProcessAccessError::ProcessStateUnavailable;
+        let Err(combined) = combine_close_results(Err(primary()), Err(secondary())) else {
+            panic!("expected both failures");
+        };
+        let first = process_call_report(&primary());
+        let second = secondary().diagnostic_report();
+        let report = process_call_report(&combined);
+        assert_eq!(report, first.clone().with_related(second.clone()));
+        assert_eq!(report.related.len(), 1);
+        Python::initialize();
+        Python::attach(|py| {
+            let exception = process_call_error(combined);
+            assert!(exception.is_instance_of::<CageforgeProcessError>(py));
+            let json: String = exception
+                .value(py)
+                .getattr("diagnostic_json")
+                .unwrap()
+                .extract()
+                .unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+                serde_json::to_value(&report).unwrap()
+            );
+        });
+
+        let Err(first_only) = combine_close_results(Err(primary()), Ok(())) else {
+            panic!("expected primary failure");
+        };
+        assert_eq!(process_call_report(&first_only), first);
+        let Err(second_only) = combine_close_results(Ok(()), Err(secondary())) else {
+            panic!("expected secondary failure");
+        };
+        assert_eq!(process_call_report(&second_only), second);
+        assert!(combine_close_results(Ok(()), Ok(())).is_ok());
+        let Err(repeated) = combine_close_results(
+            Err(ProcessCallError::Process(secondary())),
+            Err(secondary()),
+        ) else {
+            panic!("expected repeated failures");
+        };
+        let repeated_report = process_call_report(&repeated);
+        assert_eq!(repeated_report.code, repeated_report.related[0].code);
+    }
+}
