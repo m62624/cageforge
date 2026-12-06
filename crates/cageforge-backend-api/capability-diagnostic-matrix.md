@@ -16,9 +16,10 @@ not evidence of enforcement by the local backend.
 The fixture `capability_diagnostic_matrix_is_exhaustive` checks the
 classification, portable resource name, absence of invented native facts,
 facade/CLI parity, and one named report snapshot per row. The exhaustive
-match in the test requires a new row for new enum variants. Native acceptance
-of operations remains a separate gate; these fixtures do not execute a
-workload.
+match in the test requires a new row for new enum variants. See the
+[public operation and outcome contracts](diagnostic-codes.md#public-operation-report-contracts)
+for report and ordinary lifecycle scenarios. Native acceptance of operations
+remains a separate gate; these fixtures do not execute a workload.
 
 | Capability (wire name) | Public preparation domain | Platforms at portable boundary | Scenario | Category / code | Evidence | Test |
 |---|---|---|---|---|---|---|

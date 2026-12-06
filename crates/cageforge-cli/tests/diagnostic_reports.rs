@@ -30,12 +30,64 @@ use cageforge_cli::CliError;
 fn snapshot(name: &str, report: &DiagnosticReport) {
     let json: serde_json::Value = serde_json::from_str(&report.to_json().unwrap()).unwrap();
     assert_eq!(json, serde_json::to_value(report).unwrap());
+    assert_registered_report(
+        &json,
+        matches!(
+            name,
+            "multiple_related_failures" | "multiple_related_failures_truncated"
+        ),
+    );
     let rendered = format!(
         "{}\n\nJSON:\n{}",
         report.render_human(),
         serde_json::to_string_pretty(&json).unwrap()
     );
     insta::assert_snapshot!(name, rendered);
+}
+
+fn assert_registered_report(report: &serde_json::Value, synthetic_fixture: bool) {
+    let code = report["code"].as_str().unwrap();
+    let category = report["category"].as_str().unwrap();
+    let stage = report.get("stage").map(|stage| stage.as_str().unwrap());
+    // The envelope-only fixtures deliberately use invented codes. Every
+    // owner-classified report and causal summary must match the registry.
+    let synthetic =
+        synthetic_fixture && matches!(code, "fixture_launch" | "fixture_setup" | "fixture_cleanup");
+    if !synthetic {
+        let registry = include_str!("../../cageforge-backend-api/diagnostic-codes.md");
+        let registered = registry
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.strip_prefix("| ")?.strip_suffix(" |")?.split(" | ");
+                let registered_code = fields.next()?;
+                let registered_category = fields.next()?;
+                let registered_stage = fields.next()?;
+                if fields.next().is_some() {
+                    return None;
+                }
+                Some((registered_code, registered_category, registered_stage))
+            })
+            .any(|(registered_code, registered_category, registered_stage)| {
+                registered_code == code
+                    && (registered_category == category
+                        || registered_category.starts_with("varies by typed "))
+                    && stage.is_none_or(|stage| {
+                        registered_stage == stage
+                            || registered_stage.starts_with("varies by typed ")
+                    })
+            });
+        assert!(
+            registered,
+            "report or cause is not registered: {code}, {category}, {stage:?}"
+        );
+    }
+    for field in ["causes", "related"] {
+        if let Some(children) = report.get(field).and_then(serde_json::Value::as_array) {
+            for child in children {
+                assert_registered_report(child, synthetic_fixture);
+            }
+        }
+    }
 }
 
 #[test]

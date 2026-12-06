@@ -455,9 +455,12 @@ portable `BackendCapability` with its required-but-unadvertised scenario and
 checked report contract. Its exhaustive fixture checks owner, facade and
 CLI parity for all variants, without asserting native enforcement.
 
-## Portable diagnostic fixtures
+## Public operation report contracts
 
-These fixture assertions verify report semantics, not native enforcement.
+The rows below identify report contracts and the tests that exercise them.
+Typed fixtures verify presentation semantics; an installed consumer or native
+CLI smoke test additionally exercises the ordinary operation on its named
+platform. Neither kind of test is a substitute for native enforcement coverage.
 
 | Public operation | Applicable platforms | Scenario | Evidence and expected code | Test |
 |---|---|---|---|---|
@@ -482,6 +485,30 @@ These fixture assertions verify report semantics, not native enforcement.
 | Process/stream adapter / Python / JVM | Linux, macOS, Windows | closed handle, unavailable stream, typed I/O failure | runtime/stream/internal code from shared ProcessAccessError; no unverified policy inference | process_access_errors_have_named_reports; standard_stream_io_preserves_status_namespace_not_policy_denial; installed consumer closed-handle checks |
 | Rust / CLI permissions list | Linux, macOS, Windows | invalid page size without profile | permission, permission_store_invalid_page_size | permission_store_validation_json_matches_rust_without_toml |
 | Python and JVM public store API | Linux, macOS, Windows | invalid page size without profile | existing exception type and report | test_permission_store_report_without_toml; JVM consumer store check |
+| Rust / Python / JVM owner-directory verification | Linux, macOS, Windows | ordinary file instead of directory | permission, owner_directory_not_directory; existing exception class; no invented authorization cause | owner_directory_variants_have_named_reports; test_owner_directory_policy_uses_native_permissions; JVM consumer owner-directory-report check |
+| Rust owner-directory verification | Linux, macOS, Windows | typed I/O failure | permission, owner_directory_inspection_failed; errno or Win32 in its original namespace | owner_directory_native_io_namespaces_have_named_reports |
+| Rust / CLI Windows standard stream preparation | Windows | typed stream preparation error | stream, corresponding windows_stream_* registry row; known standard stream, optional Win32 status | windows_standard_stream_reports_have_named_snapshots_and_typed_parity |
+| CLI run | Linux, macOS, Windows | no interactive approval and no grant | permission, cli_permission_approval_unavailable; no owner decision, workload not created | noninteractive_preflight_reports_missing_approval_not_owner_denial |
+| CLI report | Linux, macOS, Windows | typed explicit owner denial | policy_denied, cli_permission_denied; owner decision, workload not created | approval_unavailable_is_not_an_owner_denial |
+
+## Outcome and trace contracts
+
+Successful operations and ordinary process exits do not have error categories
+or diagnostic error codes. Trace failure classification never manufactures a
+native event, even when a native test exercises the underlying operation.
+
+| Public operation | Applicable platforms | Scenario | Expected outcome / evidence | Test |
+|---|---|---|---|---|
+| Installed Python / JVM launch and wait | Linux, macOS, Windows | ordinary successful command | process result, exit 0 and child stdout; no error report | Python native profile launch and QEMU smoke; JVM consumer-smoke |
+| Installed Python / JVM launch and wait | Linux, macOS, Windows | ordinary nonzero command exit | process result, exit 7 on Unix or 513 on Windows, not a policy failure | test_native_nonzero_exit_is_an_ordinary_process_result; Python QEMU nonzero-exit check; JVM nonzero-exit-result |
+| CLI run (bundled native smoke) | Linux | ordinary nonzero exit, plain/human/JSON trace | unchanged child stdout, stderr prefix and exit 7; workload exit observation | linux_cli_starts_a_sandbox_with_its_self_hosted_helper_entrypoint |
+| CLI binary / shared trace recorder | Windows | full-width process status | unchanged OS status bit pattern; unsigned trace exit code | binary_exit_preserves_windows_status_beyond_eight_bits; windows_workload_exit_keeps_the_unsigned_status_in_both_formats |
+| JVM launch | Linux, macOS, Windows | concurrent ordinary commands | each process returns its own result | installed JVM concurrent-instances check |
+| Shared trace recorder | Linux, macOS, Windows | concurrent recorders | distinct execution IDs and sequences | parallel_recorders_have_separate_sequences |
+| CLI trace sink | Linux, macOS, Windows | unwritable stderr | original successful or failed command outcome and stdout unchanged | unwritable_trace_stderr_preserves_cli_result |
+| Shared trace recorder | Linux, macOS, Windows | trace budget exhausted | explicit truncation and dropped count | counts_and_bytes_are_independently_bounded |
+| Shared report | Linux, macOS, Windows | multiple independent failures, including repeats | primary preserved and ordered related reports; bounded omitted counts | multiple_failures_preserve_primary_and_independent_repetitions (typed envelope fixture, not native cleanup evidence) |
+| CLI trace / shared recorder | Linux, macOS, Windows | native operation collector unavailable | explicit unavailable state; no fabricated events, rule, owner or advice | trace_success_preserves_schema_output_and_status; observation_preserves_original_result_and_does_not_repeat_the_action |
 
 The `diagnostic_reports` CLI integration suite has individually named human
 and JSON report snapshots for every portable backend-contract and store error variant, every command, policy, composition, permission,
@@ -494,7 +521,10 @@ corresponding host. They are typed fixtures, not launched workloads.
 The Linux, macOS and Windows top-level errors have explicit exhaustive
 classification, with portable contract wrappers delegating to their owner.
 The native matches use no wildcard, so additions require a classification
-decision. Further nested native causes still require their own detailed classification
-and fixtures where appropriate. These tests do not
-stand in for the native operation/capability acceptance matrix required by
-Specification 0026.
+decision. The snapshot helper checks registered category and stage for each
+real report and separately checks the registered category of its causal
+summaries. Further nested native causes still require detailed classification
+and fixtures where appropriate. This contract table does not stand in for
+native operation/capability acceptance: lifecycle observations do not establish
+native denial attribution, and the related-report fixture is not evidence of an
+actual secondary native cleanup failure.
