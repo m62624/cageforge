@@ -8,8 +8,8 @@ use std::path::PathBuf;
 #[cfg(feature = "config")]
 use cageforge::DiagnosticLocation;
 use cageforge::{
-    BackendDiagnostic, DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport,
-    DiagnosticStage, DiagnosticWorkloadState,
+    BackendDiagnostic, DiagnosticAuthority, DiagnosticCategory, DiagnosticDecisionSource,
+    DiagnosticReport, DiagnosticStage, DiagnosticWorkloadState,
 };
 use thiserror::Error;
 
@@ -277,11 +277,12 @@ impl CliError {
         ) {
             report.operation = Some("authorize".to_owned());
             report.workload_state = Some(DiagnosticWorkloadState::NotCreated);
-            report.decision_source = Some(if matches!(self, Self::PermissionDenied) {
-                DiagnosticDecisionSource::Owner
+            if matches!(self, Self::PermissionDenied) {
+                report.decision_source = Some(DiagnosticDecisionSource::Owner);
+                report.authority = Some(DiagnosticAuthority::TrustedOwner);
             } else {
-                DiagnosticDecisionSource::Unknown
-            });
+                report.decision_source = Some(DiagnosticDecisionSource::Unknown);
+            }
         }
         report
     }

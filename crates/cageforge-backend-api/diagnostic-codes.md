@@ -4,7 +4,11 @@ The version-one report is presentation data. It does not replace a typed Rust
 error or prove a grant, process creation, an authorization decision, or a
 native enforcement outcome. Legacy configuration diagnostics and native
 metadata keep their existing code strings. A more precise report code can
-coexist with a legacy generic code.
+coexist with a legacy generic code. The optional `authority` field identifies
+an established role, not a person or an authorization grant. For an explicit
+owner authorization decision, `trusted_owner` denotes the trusted approval
+host. An unavailable approval or a native status alone does not establish
+that role.
 
 ## Source configuration
 

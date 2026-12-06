@@ -21,9 +21,9 @@ use std::path::PathBuf;
 
 use cageforge::{
     BackendCapability, BackendContractError, BackendDiagnostic, CompositionError,
-    DiagnosticCategory as Category, DiagnosticDecisionSource as Source, DiagnosticReport,
-    DiagnosticResource, DiagnosticResourceKind, DiagnosticStage as Stage, DiagnosticWorkloadState,
-    NativeDiagnosticFact, PolicyError, StoreError,
+    DiagnosticAuthority, DiagnosticCategory as Category, DiagnosticDecisionSource as Source,
+    DiagnosticReport, DiagnosticResource, DiagnosticResourceKind, DiagnosticStage as Stage,
+    DiagnosticWorkloadState, NativeDiagnosticFact, PolicyError, StoreError,
 };
 use cageforge_cli::CliError;
 
@@ -96,8 +96,20 @@ fn approval_unavailable_is_not_an_owner_denial() {
     let unavailable = CliError::PermissionApprovalUnavailable.diagnostic_report();
     assert_eq!(denied.category, Category::PolicyDenied);
     assert_eq!(denied.decision_source, Some(Source::Owner));
+    assert_eq!(denied.authority, Some(DiagnosticAuthority::TrustedOwner));
+    assert_eq!(
+        serde_json::to_value(&denied).unwrap()["authority"],
+        "trusted_owner"
+    );
     assert_eq!(unavailable.category, Category::Permission);
     assert_eq!(unavailable.decision_source, Some(Source::Unknown));
+    assert_eq!(unavailable.authority, None);
+    assert!(
+        serde_json::to_value(&unavailable)
+            .unwrap()
+            .get("authority")
+            .is_none()
+    );
     let mut recorder = cageforge::DiagnosticTraceRecorder::new(Default::default());
     recorder.record_failure(&denied);
     recorder.record_failure(&unavailable);

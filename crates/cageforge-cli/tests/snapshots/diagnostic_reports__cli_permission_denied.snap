@@ -6,10 +6,12 @@ expression: rendered
   stage: authorize operation
   operation: authorize
   decision source: trusted owner
+  authority: trusted approval host
   workload: not created
 
 JSON:
 {
+  "authority": "trusted_owner",
   "category": "policy_denied",
   "code": "cli_permission_denied",
   "decision_source": "owner",

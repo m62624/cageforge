@@ -620,6 +620,7 @@ fn opaque_native_operation_reports_retain_only_observed_facts() {
     );
     assert!(actual.native.is_empty());
     assert!(actual.resource.is_none());
+    assert!(actual.authority.is_none());
     assert!(!actual.render_human().contains("private-fixture-value"));
     assert!(!actual.to_json().unwrap().contains("private-fixture-value"));
     for platform in ["linux", "macos", "windows"] {

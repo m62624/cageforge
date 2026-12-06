@@ -51,6 +51,9 @@ pub struct DiagnosticReport {
     /// Origin of a confirmed decision or observed failure status.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decision_source: Option<DiagnosticDecisionSource>,
+    /// Established role controlling the decision, not an identity or grant.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authority: Option<DiagnosticAuthority>,
     /// Explicit owner-facing guidance supplied by the error's domain, when available.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
@@ -179,6 +182,15 @@ pub enum DiagnosticDecisionSource {
     Child,
     /// The source has not been established.
     Unknown,
+}
+
+/// Role with established authority over a reported decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DiagnosticAuthority {
+    /// The trusted host that explicitly decided the permission request.
+    TrustedOwner,
 }
 
 /// One observed numeric native status. Namespace is part of the type;
@@ -328,6 +340,7 @@ impl DiagnosticReport {
             operation: None,
             resource: None,
             decision_source: None,
+            authority: None,
             hint: None,
             workload_state: None,
             native: Vec::new(),
@@ -473,6 +486,12 @@ impl DiagnosticReport {
                 DiagnosticDecisionSource::Unknown => "unknown",
             };
             text.push_str(&format!("\n  decision source: {label}"));
+        }
+        if let Some(authority) = self.authority {
+            let label = match authority {
+                DiagnosticAuthority::TrustedOwner => "trusted approval host",
+            };
+            text.push_str(&format!("\n  authority: {label}"));
         }
         if let Some(hint) = &self.hint {
             text.push_str(&format!("\n  hint: {}", escape_control(hint)));
