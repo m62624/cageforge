@@ -231,31 +231,34 @@ def check_missing_executable(workspace, profile, runtime):
         assert "exit_status_source" not in report["trace"]
 
 
-def check_concurrent_windows_first_launches():
+def check_concurrent_first_launches():
     with TemporaryDirectory() as tmp:
         workspace = Path(tmp).resolve()
         profile = workspace / "sandbox.toml"
-        profile.write_bytes((ROOT / "crates/cageforge-config/examples/runnable/windows/smoke.toml").read_bytes())
+        profile.write_bytes((ROOT / "crates/cageforge-config/examples/runnable" / OS / "smoke.toml").read_bytes())
+        echo = [r"C:\Windows\System32\cmd.exe", "/d", "/c", "echo"] if OS == "windows" else ["/bin/echo"]
         workers = 20
         start = Barrier(workers, timeout=30)
 
         def run(worker):
+            token = f"cageforge-first-launch-{worker}"
             start.wait()
             result = subprocess.run(
                 [CLI, "--diagnostic-format", "json", "run", "--config", profile,
-                 "--permission-store", workspace / f"store-{worker}.json", "--approve"],
+                 "--permission-store", workspace / f"store-{worker}.json", "--approve",
+                 "--", *echo, token],
                 cwd=workspace, capture_output=True, timeout=60,
             )
-            assert result.returncode == 0, (worker, result.stderr)
-            assert result.stdout.splitlines() == [b"cageforge-windows-smoke"], (worker, result.stdout)
+            assert result.returncode == 0, (worker, result.returncode, result.stderr)
+            assert result.stdout.splitlines() == [token.encode("ascii")], (worker, result.stdout)
 
         with ThreadPoolExecutor(max_workers=workers) as pool:
             list(pool.map(run, range(workers)))
+        print(f"{OS}: all {workers} parallel first launches returned their own output", flush=True)
 
 
 def main():
-    if OS == "windows":
-        check_concurrent_windows_first_launches()
+    check_concurrent_first_launches()
     with TemporaryDirectory() as tmp:
         workspace = Path(tmp).resolve()
         runtime = workspace / "bin"
