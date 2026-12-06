@@ -1239,6 +1239,10 @@ jobs:
           cargo clippy -p cageforge-cli --no-default-features --features config --all-targets -- -D warnings
           cargo test -p cageforge-cli --no-default-features --features config --all-targets
           cargo doc -p cageforge-cli --no-default-features --features config --no-deps
+      - name: Verify native service startup diagnostics
+        run: |
+          cargo build --locked -p cageforge-cli
+          python3 ci/service-startup-trace.py target/debug/cageforge-cli
   native-windows:
     name: "Windows sandbox (Windows Server 2025)"
     needs: changes
@@ -1356,6 +1360,11 @@ jobs:
           cargo clippy -p cageforge-cli --no-default-features --features config --all-targets -- -D warnings
           cargo test -p cageforge-cli --no-default-features --features config --all-targets
           cargo doc -p cageforge-cli --no-default-features --features config --no-deps
+      - name: Verify native service startup diagnostics
+        run: |
+          cargo build --locked -p cageforge-windows --bins -p cageforge-cli
+          target/debug/cageforge-cli.exe setup install
+          python ci/service-startup-trace.py target/debug/cageforge-cli.exe
       - name: Upload Windows native test report
         if: ${{ failure() && hashFiles('test-reports/**') != '' }}
         uses: actions/upload-artifact@v7

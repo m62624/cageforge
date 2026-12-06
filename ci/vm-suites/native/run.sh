@@ -40,3 +40,6 @@ echo 'Running the CLI checks with the bundled Bubblewrap feature.'
 cargo clippy -p cageforge-cli --no-default-features --features linux-bundled-bubblewrap --all-targets --locked -- -D warnings
 cargo test -p cageforge-cli --no-default-features --features linux-bundled-bubblewrap --locked
 cargo doc -p cageforge-cli --no-default-features --features linux-bundled-bubblewrap --no-deps --locked
+
+cargo build --locked -p cageforge-cli --features linux-bundled-bubblewrap
+python3 ci/service-startup-trace.py target/debug/cageforge-cli

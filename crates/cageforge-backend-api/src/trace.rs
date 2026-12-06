@@ -38,6 +38,10 @@ pub struct DiagnosticTrace {
     pub backend: Option<TraceBackend>,
     /// Availability of the observation sources.
     pub collectors: TraceCollectors,
+    /// Scope of file-open evidence for the selected backend. This describes
+    /// the active adapter, independent of host-wide auditing configuration.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_open_limitation: Option<&'static str>,
     /// Recorded public operation events, in observation order.
     pub events: Vec<DiagnosticTraceEvent>,
     /// Number of observations not retained because of the configured budget.
@@ -193,6 +197,7 @@ impl DiagnosticTraceRecorder {
                     lifecycle: TraceCollectorAvailability::Available,
                     native_operations: TraceCollectorAvailability::Unavailable,
                 },
+                file_open_limitation: None,
                 events: Vec::new(),
                 dropped_events: 0,
                 truncated: false,
@@ -206,6 +211,17 @@ impl DiagnosticTraceRecorder {
     /// Records a backend selection, not a claim that a process was created.
     pub fn set_backend(&mut self, backend: TraceBackend) {
         self.trace.backend = Some(backend);
+        self.trace.file_open_limitation = Some(match backend {
+            TraceBackend::Linux => {
+                "The Linux launcher receives process status. Inotify file notifications omit the initiating process identity."
+            }
+            TraceBackend::Macos => {
+                "The macOS launcher receives process status. Endpoint Security file events require an entitled client."
+            }
+            TraceBackend::Windows => {
+                "The Windows launcher receives process status. File access failure auditing depends on host audit policy and the file audit settings."
+            }
+        });
     }
 
     /// Records a fixed-label observation.
@@ -362,6 +378,9 @@ impl DiagnosticTrace {
         );
         if let Some(backend) = self.backend {
             output.push_str(&format!("\n  backend: {}", backend.label()));
+        }
+        if let Some(scope) = self.file_open_limitation {
+            output.push_str(&format!("\n  file-open evidence: {scope}"));
         }
         for event in &self.events {
             output.push_str(&format!(
