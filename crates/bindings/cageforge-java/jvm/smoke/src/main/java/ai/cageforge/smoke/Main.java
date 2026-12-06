@@ -112,7 +112,14 @@ public final class Main {
             OwnerDirectoryPolicy.EXCLUSIVE_ACCESS.verify(ordinary);
             throw new AssertionError("directory verification accepted a regular file");
         } catch (CageforgeOwnerDirectoryException expected) {
-            // Native verification rejects regular files on every platform.
+            String report = expected.getDiagnosticJson();
+            if (report == null || !report.equals("{\"schema_version\":1,"
+                    + "\"category\":\"permission\",\"code\":\"owner_directory_not_directory\","
+                    + "\"severity\":\"error\",\"message\":\"The requested object is not a directory.\","
+                    + "\"stage\":\"authorize\",\"operation\":\"verify_owner_directory\"}")) {
+                throw new AssertionError("owner-directory input report differs from the Rust report");
+            }
+            System.out.println("owner-directory-report=ok");
         } finally {
             Files.delete(ordinary);
         }

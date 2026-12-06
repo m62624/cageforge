@@ -42,12 +42,34 @@ def test_owner_directory_policy_uses_native_permissions(tmp_path: Path) -> None:
     private = cageforge.OwnerDirectoryPolicy.EXCLUSIVE_ACCESS
     write = cageforge.OwnerDirectoryPolicy.EXCLUSIVE_WRITE
     assert issubclass(cageforge.CageforgeOwnerDirectoryError, cageforge.CageforgePermissionError)
-    with pytest.raises(cageforge.CageforgeOwnerDirectoryError):
+    with pytest.raises(cageforge.CageforgeOwnerDirectoryError) as caught:
         cageforge.verify_owner_directory("relative", private)
+    diagnostic = caught.value.diagnostic_json
+    assert diagnostic is not None
+    assert json.loads(diagnostic) == {
+        "schema_version": 1,
+        "category": "permission",
+        "code": "owner_directory_path_not_absolute",
+        "severity": "error",
+        "message": "The owner directory path must be absolute.",
+        "stage": "authorize",
+        "operation": "verify_owner_directory",
+    }
     ordinary = tmp_path / "file"
     ordinary.touch()
-    with pytest.raises(cageforge.CageforgeOwnerDirectoryError):
+    with pytest.raises(cageforge.CageforgeOwnerDirectoryError) as caught:
         cageforge.verify_owner_directory(ordinary, write)
+    diagnostic = caught.value.diagnostic_json
+    assert diagnostic is not None
+    assert json.loads(diagnostic) == {
+        "schema_version": 1,
+        "category": "permission",
+        "code": "owner_directory_not_directory",
+        "severity": "error",
+        "message": "The requested object is not a directory.",
+        "stage": "authorize",
+        "operation": "verify_owner_directory",
+    }
     if os.name == "posix":
         tmp_path.chmod(0o700)
         cageforge.verify_owner_directory(tmp_path, private)

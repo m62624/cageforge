@@ -201,6 +201,8 @@ the CLI. Existing exception classes and configuration/source attributes are
 unchanged. Inspect structured fields rather than parsing exception text.
 Closed process handles, unavailable streams and typed stream I/O failures
 also carry the shared process-access report. Stream payloads are not included.
+Native owner-directory verification failures also expose a report, without
+requiring TOML or a sandbox launch.
 CLI trace flags are CLI options, not Python API arguments.
 
 ## Windows setup and native resources

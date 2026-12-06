@@ -2,9 +2,13 @@
 
 //! Adapts owner-classified permission-domain errors to the portable report.
 
-use cageforge_backend_api::{DiagnosticCategory, DiagnosticReport, DiagnosticStage};
+use cageforge_backend_api::{
+    DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport, DiagnosticStage,
+    NativeDiagnosticFact,
+};
 use cageforge_permissions::{
-    PermissionDiagnosticCategory, PermissionDiagnosticMetadata, PermissionError, StoreError,
+    OwnerDirectoryError, PermissionDiagnosticCategory, PermissionDiagnosticMetadata,
+    PermissionError, StoreError,
 };
 
 /// Produces a portable report for a typed permission-model error.
@@ -15,6 +19,28 @@ pub fn permission_diagnostic_report(error: &PermissionError) -> DiagnosticReport
 /// Produces a portable report for a typed permission-store error.
 pub fn store_diagnostic_report(error: &StoreError) -> DiagnosticReport {
     permission_report(error.diagnostic_metadata())
+}
+
+/// Produces a portable report for a typed host-owned directory verification error.
+pub fn owner_directory_diagnostic_report(error: &OwnerDirectoryError) -> DiagnosticReport {
+    let mut report = permission_report(error.diagnostic_metadata());
+    if let OwnerDirectoryError::Io(source) = error
+        && let Some(code) = source.raw_os_error()
+    {
+        report.platform = Some(std::env::consts::OS.to_owned());
+        report.decision_source = Some(DiagnosticDecisionSource::Os);
+        #[cfg(unix)]
+        let fact = NativeDiagnosticFact::Errno { code, api: None };
+        #[cfg(windows)]
+        let fact = NativeDiagnosticFact::Win32 {
+            code: code as u32,
+            api: None,
+        };
+        #[cfg(not(any(unix, windows)))]
+        let fact = NativeDiagnosticFact::Unclassified { code: code as u32 };
+        report.native.push(fact);
+    }
+    report
 }
 
 fn permission_report(metadata: PermissionDiagnosticMetadata) -> DiagnosticReport {

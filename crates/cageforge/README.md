@@ -343,7 +343,8 @@ fn describe(error: &(dyn std::error::Error + 'static)) -> DiagnosticReport {
 ```
 
 Permission and store errors use `permission_diagnostic_report` and
-`store_diagnostic_report`; gateway-configuration errors use
+`store_diagnostic_report`; owner-directory errors use
+`owner_directory_diagnostic_report`; gateway-configuration errors use
 `gateway_config_diagnostic_report`. `DiagnosticTraceRecorder` supports
 caller-selected bounded lifecycle observations and separate trace sinks,
 without changing the operation result. Native OS event collection is not

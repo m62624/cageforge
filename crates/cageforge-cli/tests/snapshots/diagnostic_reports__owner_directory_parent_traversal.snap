@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[owner_directory_parent_traversal] The owner directory path contains a parent traversal.
+  stage: authorize operation
+  operation: verify_owner_directory
+
+JSON:
+{
+  "category": "permission",
+  "code": "owner_directory_parent_traversal",
+  "message": "The owner directory path contains a parent traversal.",
+  "operation": "verify_owner_directory",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

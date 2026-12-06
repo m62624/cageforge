@@ -266,6 +266,84 @@ fn permission_model_variants_have_named_reports() {
 }
 
 #[test]
+fn owner_directory_variants_have_named_reports() {
+    use cageforge::OwnerDirectoryError as E;
+    for (code, error) in [
+        ("owner_directory_path_not_absolute", E::RelativePath),
+        ("owner_directory_parent_traversal", E::ParentTraversal),
+        ("owner_directory_not_directory", E::NotDirectory),
+        ("owner_directory_reparse_point", E::ReparsePoint),
+        ("owner_directory_owner_mismatch", E::OwnerMismatch),
+        ("owner_directory_excess_access", E::ExcessAccess),
+        ("owner_directory_unsupported", E::Unsupported),
+        (
+            "owner_directory_inspection_failed",
+            E::Io(std::io::Error::other("private-fixture-value")),
+        ),
+    ] {
+        let report = cageforge::owner_directory_diagnostic_report(&error);
+        assert_eq!(report.code, code);
+        assert_eq!(error.diagnostic_metadata().code, code);
+        let registry = include_str!("../../../cageforge-backend-api/diagnostic-codes.md");
+        let category = serde_json::to_value(report.category).unwrap();
+        assert!(
+            registry.lines().any(
+                |row| row == format!("| {code} | {} | authorize |", category.as_str().unwrap())
+            )
+        );
+        assert_eq!(report.operation.as_deref(), Some("verify_owner_directory"));
+        assert!(!report.to_json().unwrap().contains("private-fixture-value"));
+        assert!(!report.render_human().contains("private-fixture-value"));
+        snapshot(code, &report);
+    }
+}
+
+#[test]
+fn owner_directory_native_io_namespaces_have_named_reports() {
+    use cageforge::{
+        DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport, DiagnosticStage,
+        NativeDiagnosticFact, OwnerDirectoryError,
+    };
+    for (platform, name, native) in [
+        (
+            "linux",
+            "owner_directory_io_linux",
+            NativeDiagnosticFact::Errno { code: 5, api: None },
+        ),
+        (
+            "macos",
+            "owner_directory_io_macos",
+            NativeDiagnosticFact::Errno { code: 5, api: None },
+        ),
+        (
+            "windows",
+            "owner_directory_io_windows",
+            NativeDiagnosticFact::Win32 { code: 5, api: None },
+        ),
+    ] {
+        let mut expected = DiagnosticReport::new(
+            DiagnosticCategory::Permission,
+            "owner_directory_inspection_failed",
+            DiagnosticStage::Authorize,
+            "The directory could not be inspected. The exact authorization cause is not established.",
+        );
+        expected.platform = Some(platform.to_owned());
+        expected.operation = Some("verify_owner_directory".to_owned());
+        expected.decision_source = Some(DiagnosticDecisionSource::Os);
+        expected.native.push(native);
+        if std::env::consts::OS == platform {
+            let source = OwnerDirectoryError::Io(std::io::Error::from_raw_os_error(5));
+            assert_eq!(
+                cageforge::owner_directory_diagnostic_report(&source),
+                expected
+            );
+            assert!(std::error::Error::source(&source).is_some());
+        }
+        snapshot(name, &expected);
+    }
+}
+
+#[test]
 fn preflight_variants_have_named_reports() {
     use PreflightError as E;
     for (name, error) in [

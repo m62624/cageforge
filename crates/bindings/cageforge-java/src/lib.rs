@@ -1078,7 +1078,12 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeVerifyOwnerDirectory
         };
         cageforge::open_owner_directory(Path::new(&path), policy)
             .map(drop)
-            .map_err(|err| BindingError::new(BindingErrorKind::OwnerDirectory, err.to_string()))
+            .map_err(|error| {
+                BindingError::with_report(
+                    BindingErrorKind::OwnerDirectory,
+                    cageforge::owner_directory_diagnostic_report(&error),
+                )
+            })
     })
 }
 

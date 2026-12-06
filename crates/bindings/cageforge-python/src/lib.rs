@@ -2419,7 +2419,13 @@ fn verify_owner_directory(
         OwnerDirectoryPolicy::ExclusiveAccess => cageforge::OwnerDirectoryPolicy::ExclusiveAccess,
     };
     py.detach(move || cageforge::open_owner_directory(&path, policy).map(drop))
-        .map_err(|err| CageforgeOwnerDirectoryError::new_err(err.to_string()))
+        .map_err(|error| {
+            let report = cageforge::owner_directory_diagnostic_report(&error);
+            attach_diagnostic_report(
+                CageforgeOwnerDirectoryError::new_err(report.render_human()),
+                &report,
+            )
+        })
 }
 
 #[gen_stub_pyfunction(module = "cageforge._cageforge")]

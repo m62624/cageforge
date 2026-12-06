@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Classified permission-model and persistent-store failures. Presentation
-//! metadata does not change the request, grant or store state.
+//! Classified permission-model, directory and persistent-store failures.
+//! Presentation metadata does not change the request, grant or store state.
 
-use crate::{PermissionError, StoreError};
+use crate::{OwnerDirectoryError, PermissionError, StoreError};
 
 /// Permission-domain presentation metadata, independent of the backend API.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,7 +24,7 @@ pub struct PermissionDiagnosticMetadata {
 pub enum PermissionDiagnosticCategory {
     /// Permission request, grant or store operation.
     Permission,
-    /// The requested store representation is unsupported.
+    /// The requested permission representation is unsupported.
     Unsupported,
     /// Failure to maintain an internal invariant.
     Internal,
@@ -185,6 +185,62 @@ impl StoreError {
             code,
             category,
             operation,
+            summary,
+        }
+    }
+}
+
+impl OwnerDirectoryError {
+    /// Classifies a directory verification failure without exporting the
+    /// inspected path, account information or localized native error text.
+    pub fn diagnostic_metadata(&self) -> PermissionDiagnosticMetadata {
+        use PermissionDiagnosticCategory as Category;
+        let (code, category, summary) = match self {
+            Self::RelativePath => (
+                "owner_directory_path_not_absolute",
+                Category::Permission,
+                "The owner directory path must be absolute.",
+            ),
+            Self::ParentTraversal => (
+                "owner_directory_parent_traversal",
+                Category::Permission,
+                "The owner directory path contains a parent traversal.",
+            ),
+            Self::NotDirectory => (
+                "owner_directory_not_directory",
+                Category::Permission,
+                "The requested object is not a directory.",
+            ),
+            Self::ReparsePoint => (
+                "owner_directory_reparse_point",
+                Category::Permission,
+                "The requested directory did not pass native path verification.",
+            ),
+            Self::OwnerMismatch => (
+                "owner_directory_owner_mismatch",
+                Category::Permission,
+                "The directory ownership does not satisfy the requested owner policy.",
+            ),
+            Self::ExcessAccess => (
+                "owner_directory_excess_access",
+                Category::Permission,
+                "The directory permissions do not satisfy the requested owner policy.",
+            ),
+            Self::Unsupported => (
+                "owner_directory_unsupported",
+                Category::Unsupported,
+                "Verification of the directory permission representation is unsupported.",
+            ),
+            Self::Io(_) => (
+                "owner_directory_inspection_failed",
+                Category::Permission,
+                "The directory could not be inspected. The exact authorization cause is not established.",
+            ),
+        };
+        PermissionDiagnosticMetadata {
+            code,
+            category,
+            operation: "verify_owner_directory",
             summary,
         }
     }

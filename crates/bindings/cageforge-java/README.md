@@ -222,7 +222,9 @@ try {
 
 A closed process handle retains its existing exception class and includes
 the shared process-access report; native stream I/O failures use the same
-report schema without exposing stream data.
+report schema without exposing stream data. Native owner-directory
+verification failures expose a report through `CageforgeOwnerDirectoryException`
+without requiring TOML or a sandbox launch.
 CLI trace flags are CLI options, not JVM API arguments.
 
 ## Windows setup and native resources

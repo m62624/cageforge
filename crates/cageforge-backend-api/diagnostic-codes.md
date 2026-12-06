@@ -352,6 +352,14 @@ evaluation is not itself proof of a policy denial.
 | permission_store_invalid_page_size | permission | authorize |
 | permission_store_invalid_cursor | permission | authorize |
 | permission_store_lock_failed | permission | authorize |
+| owner_directory_path_not_absolute | permission | authorize |
+| owner_directory_parent_traversal | permission | authorize |
+| owner_directory_not_directory | permission | authorize |
+| owner_directory_reparse_point | permission | authorize |
+| owner_directory_owner_mismatch | permission | authorize |
+| owner_directory_excess_access | permission | authorize |
+| owner_directory_unsupported | unsupported | authorize |
+| owner_directory_inspection_failed | permission | authorize |
 
 The permission domain provides its own stable metadata and the facade
 translates it into the shared report. Store failures that retain only an
