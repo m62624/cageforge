@@ -219,7 +219,8 @@ coverage is not a prerequisite for truthful reporting.
 Maintain a checked-in mapping from each public failing operation and each
 `BackendCapability` variant to its diagnostic scenarios, applicable native
 platforms, evidence available there, test identifiers and expected portable
-category/code. Account for unsupported combinations and capabilities delegated
+category/code. The portable capability negotiation contract is documented in the
+[capability diagnostic matrix](../crates/cageforge-backend-api/capability-diagnostic-matrix.md). Account for unsupported combinations and capabilities delegated
 to an external owner. The implementation PR must cover at least these families:
 
 | Family | Scenarios and platform-specific evidence |

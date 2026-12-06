@@ -411,6 +411,13 @@ profile and location. Compound composition/backend-contract failures may
 include up to eight classified causal summaries. The original typed Rust
 sources are preserved.
 
+## Capability matrix
+
+The [capability diagnostic matrix](capability-diagnostic-matrix.md) lists every
+portable `BackendCapability` with its required-but-unadvertised scenario and
+checked report contract. Its exhaustive fixture checks owner, facade and
+CLI parity for all variants, without asserting native enforcement.
+
 ## Portable diagnostic fixtures
 
 These fixture assertions verify report semantics, not native enforcement.

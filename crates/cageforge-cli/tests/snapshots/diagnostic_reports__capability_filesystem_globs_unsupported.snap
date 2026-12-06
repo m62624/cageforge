@@ -1,0 +1,25 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[backend_unsupported_capability] The backend does not advertise a capability required by the prepared request.
+  stage: prepare backend
+  field: capability
+  operation: prepare
+  resource: capability filesystem_globs
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "backend_unsupported_capability",
+  "field": "capability",
+  "message": "The backend does not advertise a capability required by the prepared request.",
+  "operation": "prepare",
+  "resource": {
+    "kind": "capability",
+    "value": "filesystem_globs"
+  },
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

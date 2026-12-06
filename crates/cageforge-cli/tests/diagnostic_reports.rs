@@ -4,6 +4,9 @@
 //! execute a workload, prove native policy enforcement, or discover denials.
 //! Native jobs separately exercise real backend behavior.
 
+#[path = "diagnostic_reports/capability_matrix.rs"]
+mod capability_matrix;
+
 #[cfg(target_os = "linux")]
 #[path = "diagnostic_reports/linux.rs"]
 mod linux;
