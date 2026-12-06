@@ -378,6 +378,7 @@ fn executable_mapping_requires_an_advertised_native_capability() {
 
 #[test]
 fn every_capability_has_a_human_readable_description() {
+    let mut labels = std::collections::BTreeSet::new();
     for capability in [
         BackendCapability::CommandExecution,
         BackendCapability::WorkingDirectory,
@@ -412,6 +413,7 @@ fn every_capability_has_a_human_readable_description() {
         BackendCapability::NetworkLocalIpcIsolation,
         BackendCapability::NetworkLocalIpcRules,
         BackendCapability::NetworkLocalIpcDenyRules,
+        BackendCapability::NetworkWindowsNamedPipeRules,
         BackendCapability::EnvironmentAll,
         BackendCapability::EnvironmentCore,
         BackendCapability::EnvironmentNone,
@@ -419,6 +421,15 @@ fn every_capability_has_a_human_readable_description() {
         BackendCapability::EnvironmentOverrides,
     ] {
         assert!(!capability.to_string().is_empty());
+        assert!(labels.insert(capability.diagnostic_name()));
+        use cageforge_backend_api::BackendDiagnostic;
+        let error = BackendContractError::UnsupportedCapability { capability };
+        let report = error.diagnostic_report();
+        assert_eq!(report.code, "backend_unsupported_capability");
+        assert_eq!(
+            report.resource.unwrap().value.as_deref(),
+            Some(capability.diagnostic_name())
+        );
     }
 }
 
@@ -1337,4 +1348,48 @@ fn portable_diagnostic_escapes_terminal_controls_and_omits_unknown_context() {
     let json: serde_json::Value = serde_json::from_str(&report.to_json().unwrap()).unwrap();
     assert_eq!(json["config_path"], "path\nwith\u{1b}control");
     assert!(json.get("location").is_none());
+}
+
+#[test]
+fn native_fact_namespaces_and_unsigned_statuses_are_distinct() {
+    use cageforge_backend_api::{
+        DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport, DiagnosticStage,
+        NativeDiagnosticFact,
+    };
+    let mut report = DiagnosticReport::new(
+        DiagnosticCategory::Launch,
+        "launch_failed",
+        DiagnosticStage::Spawn,
+        "An operating-system operation failed; the authorization cause is unknown.",
+    );
+    report.decision_source = Some(DiagnosticDecisionSource::Os);
+    report.operation = Some("create_process".to_owned());
+    report.native = vec![
+        NativeDiagnosticFact::Errno { code: 5, api: None },
+        NativeDiagnosticFact::Win32 { code: 5, api: None },
+        NativeDiagnosticFact::NtStatus {
+            code: 0xC000_0001,
+            api: None,
+        },
+        NativeDiagnosticFact::Hresult {
+            code: 0x8000_4005,
+            api: None,
+        },
+        NativeDiagnosticFact::Signal { code: 5 },
+    ];
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["native"][0]["domain"], "errno");
+    assert_eq!(json["native"][1]["domain"], "win32");
+    assert_eq!(json["native"][2]["domain"], "ntstatus");
+    assert_eq!(json["native"][2]["code"], 0xC000_0001u32);
+    assert_eq!(json["native"][3]["domain"], "hresult");
+    assert_eq!(json["native"][3]["code"], 0x8000_4005u32);
+    assert_eq!(json["native"][4]["domain"], "signal");
+    assert!(json["native"][0].get("api").is_none());
+    let human = report.render_human();
+    assert!(human.contains("native: errno 5"));
+    assert!(human.contains("native: Win32 5"));
+    assert!(human.contains("native: NTSTATUS 0xC0000001"));
+    assert!(human.contains("native: HRESULT 0x80004005"));
+    assert!(human.contains("native: signal 5"));
 }

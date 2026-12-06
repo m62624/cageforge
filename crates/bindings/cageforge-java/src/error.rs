@@ -182,6 +182,7 @@ pub(crate) struct BindingError {
     pub(crate) kind: BindingErrorKind,
     message: String,
     diagnostic: Option<Box<BindingDiagnostic>>,
+    plain_report_json: Option<String>,
 }
 
 impl BindingError {
@@ -190,6 +191,16 @@ impl BindingError {
             kind,
             message: message.into(),
             diagnostic: None,
+            plain_report_json: None,
+        }
+    }
+
+    pub(crate) fn with_report(kind: BindingErrorKind, report: cageforge::DiagnosticReport) -> Self {
+        Self {
+            kind,
+            message: report.render_human(),
+            diagnostic: None,
+            plain_report_json: report.to_json().ok(),
         }
     }
 
@@ -199,6 +210,7 @@ impl BindingError {
             kind: BindingErrorKind::Configuration,
             message: report.render_human(),
             diagnostic: Some(Box::new(BindingDiagnostic::from_config(&error))),
+            plain_report_json: None,
         }
     }
 
@@ -213,6 +225,7 @@ impl BindingError {
             message: rendered,
             kind,
             diagnostic: Some(Box::new(diagnostic)),
+            plain_report_json: None,
         }
     }
 
@@ -238,6 +251,7 @@ impl From<String> for BindingError {
             kind: BindingErrorKind::Internal,
             message,
             diagnostic: None,
+            plain_report_json: None,
         }
     }
 }
@@ -331,6 +345,29 @@ fn throw_diagnostic_exception(
     env.throw(throwable)
 }
 
+fn throw_report_exception(
+    env: &mut Env<'_>,
+    class: &JClass<'_>,
+    message: &str,
+    report_json: &str,
+) -> jni::errors::Result<()> {
+    let message = env.new_string(message)?;
+    let object = env.new_object(
+        class,
+        jni::jni_sig!("(Ljava/lang/String;)V"),
+        &[JValue::Object(message.as_ref())],
+    )?;
+    let json = env.new_string(report_json)?;
+    env.set_field(
+        &object,
+        jni::jni_str!("diagnosticJson"),
+        jni::jni_sig!("Ljava/lang/String;"),
+        JValue::Object(json.as_ref()),
+    )?;
+    let throwable = unsafe { JThrowable::from_raw(env, object.into_raw()) };
+    env.throw(throwable)
+}
+
 pub(crate) struct ThrowCageforgeException;
 
 impl<T: Default> ErrorPolicy<T, BindingError> for ThrowCageforgeException {
@@ -348,6 +385,13 @@ impl<T: Default> ErrorPolicy<T, BindingError> for ThrowCageforgeException {
                 // successfully installed the requested exception. Never
                 // replace that pending exception with a category-only one.
                 if throw_diagnostic_exception(env, &class, &error.message, diagnostic).is_err()
+                    && !env.exception_check()
+                {
+                    let message = jni::strings::JNIString::new(error.to_string());
+                    let _ = env.throw_new(class, message);
+                }
+            } else if let Some(report) = error.plain_report_json.as_deref() {
+                if throw_report_exception(env, &class, &error.message, report).is_err()
                     && !env.exception_check()
                 {
                     let message = jni::strings::JNIString::new(error.to_string());

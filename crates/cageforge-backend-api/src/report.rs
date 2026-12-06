@@ -40,6 +40,21 @@ pub struct DiagnosticReport {
     /// Executable, when known; never the full raw argument vector.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// User-facing operation, only when established by the original error.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation: Option<String>,
+    /// Kinds and safe display values of resources actually identified.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resource: Option<DiagnosticResource>,
+    /// Origin of a confirmed decision or observed failure status.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision_source: Option<DiagnosticDecisionSource>,
+    /// Established creation state of the workload, not an inference from its output.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workload_state: Option<DiagnosticWorkloadState>,
+    /// Known native facts, never inferred from localized error text.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub native: Vec<NativeDiagnosticFact>,
 }
 
 /// A bounded source excerpt with a marker relative to the displayed text.
@@ -70,6 +85,114 @@ pub struct DiagnosticLocation {
     pub offset: usize,
     /// Byte length of the span.
     pub length: usize,
+}
+
+/// A known resource associated with a failed operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiagnosticResource {
+    /// Resource namespace.
+    pub kind: DiagnosticResourceKind,
+    /// Safe display value, when it is appropriate to include it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+}
+
+/// Resource namespace. The value is not an authorization token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+#[serde(rename_all = "snake_case")]
+pub enum DiagnosticResourceKind {
+    /// Filesystem path.
+    Path,
+    /// Local IPC endpoint.
+    IpcEndpoint,
+    /// Network destination.
+    NetworkDestination,
+    /// Environment variable name, never its value.
+    EnvironmentName,
+    /// Resource limit name.
+    LimitName,
+    /// Required backend capability.
+    Capability,
+}
+
+/// Known workload-creation state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+#[serde(rename_all = "snake_case")]
+pub enum DiagnosticWorkloadState {
+    /// The failed operation occurred before creating the workload.
+    NotCreated,
+    /// A workload process was created; entry into user code is not established.
+    Created,
+    /// Entry into the workload's user code is established.
+    UserCodeStarted,
+    /// Available evidence does not establish workload creation.
+    Unknown,
+}
+
+/// Origin of an observed or confirmed result. An OS status by itself does
+/// not identify the authorization rule or the party that owns it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DiagnosticDecisionSource {
+    /// A confirmed Cageforge policy decision.
+    CageforgePolicy,
+    /// A decision explicitly made by the trusted request owner.
+    Owner,
+    /// An observed operating-system result, not necessarily policy-related.
+    Os,
+    /// A result produced by the child workload.
+    Child,
+    /// The source has not been established.
+    Unknown,
+}
+
+/// One observed numeric native status. Namespace is part of the type;
+/// identically numbered statuses from different domains are not equivalent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "domain", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum NativeDiagnosticFact {
+    /// POSIX errno value returned by a failed operation.
+    Errno {
+        /// The observed errno number.
+        code: i32,
+        /// Native API, when independently established by the error owner.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        api: Option<&'static str>,
+    },
+    /// Win32 error number.
+    Win32 {
+        /// Unsigned Win32 code.
+        code: u32,
+        /// Native API, when independently established.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        api: Option<&'static str>,
+    },
+    /// NTSTATUS, preserving the original unsigned bit pattern.
+    #[serde(rename = "ntstatus")]
+    NtStatus {
+        /// Unsigned NTSTATUS bit pattern.
+        code: u32,
+        /// Native API, when independently established.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        api: Option<&'static str>,
+    },
+    /// HRESULT, preserving the original unsigned bit pattern.
+    Hresult {
+        /// Unsigned HRESULT bit pattern.
+        code: u32,
+        /// Native API, when independently established.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        api: Option<&'static str>,
+    },
+    /// POSIX signal, never interpreted as an errno.
+    Signal {
+        /// Observed signal number.
+        code: i32,
+    },
 }
 
 /// Stable portable failure categories.
@@ -155,6 +278,11 @@ impl DiagnosticReport {
             location: None,
             source_excerpt: None,
             command: None,
+            operation: None,
+            resource: None,
+            decision_source: None,
+            workload_state: None,
+            native: Vec::new(),
         }
     }
 
@@ -218,12 +346,65 @@ impl DiagnosticReport {
             ("profile", &self.profile),
             ("field", &self.field),
             ("command", &self.command),
+            ("operation", &self.operation),
         ] {
             if let Some(value) = value {
                 text.push_str(&format!("\n  {label}: {}", escape_control(value)));
             }
         }
+        if let Some(resource) = &self.resource {
+            let kind = match resource.kind {
+                DiagnosticResourceKind::Path => "path",
+                DiagnosticResourceKind::IpcEndpoint => "IPC endpoint",
+                DiagnosticResourceKind::NetworkDestination => "network destination",
+                DiagnosticResourceKind::EnvironmentName => "environment name",
+                DiagnosticResourceKind::LimitName => "limit",
+                DiagnosticResourceKind::Capability => "capability",
+            };
+            text.push_str(&format!("\n  resource: {kind}"));
+            if let Some(value) = &resource.value {
+                text.push_str(&format!(" {}", escape_control(value)));
+            }
+        }
+        if let Some(source) = self.decision_source {
+            let label = match source {
+                DiagnosticDecisionSource::CageforgePolicy => "Cageforge policy",
+                DiagnosticDecisionSource::Owner => "trusted owner",
+                DiagnosticDecisionSource::Os => "operating system",
+                DiagnosticDecisionSource::Child => "child workload",
+                DiagnosticDecisionSource::Unknown => "unknown",
+            };
+            text.push_str(&format!("\n  decision source: {label}"));
+        }
+        if let Some(state) = self.workload_state {
+            let state = match state {
+                DiagnosticWorkloadState::NotCreated => "not created",
+                DiagnosticWorkloadState::Created => "created",
+                DiagnosticWorkloadState::UserCodeStarted => "user code started",
+                DiagnosticWorkloadState::Unknown => "unknown",
+            };
+            text.push_str(&format!("\n  workload: {state}"));
+        }
+        for fact in &self.native {
+            text.push_str(&format!("\n  native: {}", fact.render_human()));
+        }
         text
+    }
+}
+
+impl NativeDiagnosticFact {
+    fn render_human(self) -> String {
+        let (label, code, api) = match self {
+            Self::Errno { code, api } => ("errno", code.to_string(), api),
+            Self::Win32 { code, api } => ("Win32", code.to_string(), api),
+            Self::NtStatus { code, api } => ("NTSTATUS", format!("0x{code:08X}"), api),
+            Self::Hresult { code, api } => ("HRESULT", format!("0x{code:08X}"), api),
+            Self::Signal { code } => ("signal", code.to_string(), None),
+        };
+        match api {
+            Some(api) => format!("{label} {code} ({})", escape_control(api)),
+            None => format!("{label} {code}"),
+        }
     }
 }
 

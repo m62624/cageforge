@@ -1,0 +1,28 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_runner_wait_failed] Windows could not obtain the workload outcome. The exact cause is not established.
+  platform: windows
+  operation: wait_process
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "runtime",
+  "code": "windows_runner_wait_failed",
+  "decision_source": "os",
+  "message": "Windows could not obtain the workload outcome. The exact cause is not established.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "wait_process",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "wait"
+}

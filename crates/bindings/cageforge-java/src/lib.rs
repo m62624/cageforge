@@ -522,7 +522,7 @@ fn permission_set_from_arrays<'local>(
 }
 
 fn store_binding_error(error: cageforge::StoreError) -> BindingError {
-    let message = error.to_string();
+    let report = cageforge::store_diagnostic_report(&error);
     let kind = match &error {
         cageforge::StoreError::PathNotAbsolute { .. } => BindingErrorKind::StorePath,
         cageforge::StoreError::GrantNotFound => BindingErrorKind::GrantNotFound,
@@ -534,9 +534,12 @@ fn store_binding_error(error: cageforge::StoreError) -> BindingError {
         cageforge::StoreError::Read { .. } => BindingErrorKind::StoreRead,
         cageforge::StoreError::Write { .. } => BindingErrorKind::StoreWrite,
         cageforge::StoreError::Format { .. } => BindingErrorKind::StoreFormat,
-        _ => BindingErrorKind::PermissionStore,
+        cageforge::StoreError::UnsupportedSchema(_)
+        | cageforge::StoreError::Poisoned
+        | cageforge::StoreError::GrantMismatch
+        | cageforge::StoreError::NonPersistentGrant => BindingErrorKind::PermissionStore,
     };
-    BindingError::new(kind, message)
+    BindingError::with_report(kind, report)
 }
 
 /// Returns validated profile names from an in-memory TOML document.

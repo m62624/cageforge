@@ -2,7 +2,11 @@
 
 //! Shared metadata for native backend diagnostics.
 
-use crate::{DiagnosticCategory, DiagnosticReport, DiagnosticStage};
+use crate::{
+    BackendCapability, BackendContractError, DiagnosticCategory, DiagnosticDecisionSource,
+    DiagnosticReport, DiagnosticResource, DiagnosticResourceKind, DiagnosticStage,
+    DiagnosticWorkloadState, NativeDiagnosticFact,
+};
 
 /// Stable presentation metadata for one native backend failure.
 ///
@@ -15,6 +19,10 @@ pub struct BackendDiagnosticMetadata {
     code: &'static str,
     field: Option<&'static str>,
     classification: Option<DiagnosticClassification>,
+    operation: Option<&'static str>,
+    capability: Option<BackendCapability>,
+    decision_source: Option<DiagnosticDecisionSource>,
+    native: Option<NativeDiagnosticFact>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +41,10 @@ impl BackendDiagnosticMetadata {
             code,
             field,
             classification: None,
+            operation: None,
+            capability: None,
+            decision_source: None,
+            native: None,
         }
     }
 
@@ -53,6 +65,31 @@ impl BackendDiagnosticMetadata {
             summary,
             platform,
         });
+        self
+    }
+
+    /// Identifies the failed user-facing operation when known.
+    pub const fn with_operation(mut self, operation: &'static str) -> Self {
+        self.operation = Some(operation);
+        self
+    }
+
+    /// Records a capability identified by the typed error.
+    pub const fn with_capability(mut self, capability: BackendCapability) -> Self {
+        self.capability = Some(capability);
+        self
+    }
+
+    /// Records the source of a decision or observed failure. A native status
+    /// alone is not a confirmed authorization cause.
+    pub const fn with_decision_source(mut self, source: DiagnosticDecisionSource) -> Self {
+        self.decision_source = Some(source);
+        self
+    }
+
+    /// Attaches a native fact already carried by the typed error.
+    pub const fn with_native_fact(mut self, fact: Option<NativeDiagnosticFact>) -> Self {
+        self.native = fact;
         self
     }
 
@@ -78,6 +115,13 @@ impl BackendDiagnosticMetadata {
             ),
         };
         report.field = self.field.map(str::to_owned);
+        report.operation = self.operation.map(str::to_owned);
+        report.resource = self.capability.map(|capability| DiagnosticResource {
+            kind: DiagnosticResourceKind::Capability,
+            value: Some(capability.diagnostic_name().to_owned()),
+        });
+        report.decision_source = self.decision_source;
+        report.native = self.native.into_iter().collect();
         report
     }
 
@@ -110,5 +154,119 @@ pub trait BackendDiagnostic {
     /// Produces a portable report without replacing the original typed error.
     fn diagnostic_report(&self) -> DiagnosticReport {
         self.diagnostic_metadata().diagnostic_report()
+    }
+}
+
+impl BackendDiagnostic for BackendContractError {
+    fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
+        use DiagnosticCategory as Category;
+        let (code, category, field, operation, summary) = match self {
+            Self::UnsupportedCapability { .. } => (
+                "backend_unsupported_capability",
+                Category::Unsupported,
+                Some("capability"),
+                "prepare",
+                "The backend does not advertise a capability required by the prepared request.",
+            ),
+            Self::CommandEnvironmentMismatch => (
+                "backend_command_environment_mismatch",
+                Category::Configuration,
+                Some("command.environment"),
+                "prepare",
+                "The command environment and the composed environment request differ.",
+            ),
+            Self::InvalidRuntimeContext { .. } => (
+                "backend_invalid_runtime_context",
+                Category::Composition,
+                None,
+                "prepare",
+                "The effective runtime context could not be constructed.",
+            ),
+            Self::EnvironmentPreparation { .. } => (
+                "backend_environment_preparation_failed",
+                Category::Composition,
+                Some("command.environment"),
+                "prepare_environment",
+                "The environment could not be prepared from the effective policy.",
+            ),
+            Self::FilesystemEvaluation { .. } => (
+                "backend_filesystem_evaluation_failed",
+                Category::Composition,
+                None,
+                "evaluate_filesystem",
+                "The filesystem policy could not be evaluated. A denial is not established by this error.",
+            ),
+            Self::WorkingDirectoryDenied { .. } => (
+                "backend_working_directory_denied",
+                Category::PolicyDenied,
+                Some("command.working_directory"),
+                "validate_working_directory",
+                "The effective filesystem policy does not permit the working directory.",
+            ),
+            Self::WorkingDirectoryResolution { .. } => (
+                "backend_working_directory_resolution_failed",
+                Category::Configuration,
+                Some("command.working_directory"),
+                "resolve_working_directory",
+                "A relative working directory could not be resolved because the runtime current directory is unavailable.",
+            ),
+            Self::MissingRuntimeCurrentDirectory => (
+                "backend_missing_runtime_current_directory",
+                Category::Configuration,
+                Some("command.working_directory"),
+                "resolve_working_directory",
+                "The runtime current directory is required but was not supplied.",
+            ),
+            Self::NetworkEvaluation { .. } => (
+                "backend_network_evaluation_failed",
+                Category::Composition,
+                None,
+                "evaluate_network",
+                "The network policy could not be evaluated. A denial is not established by this error.",
+            ),
+            Self::BackendIdentityMismatch => (
+                "backend_identity_mismatch",
+                Category::Internal,
+                None,
+                "validate_prepared_request",
+                "The prepared request is associated with a different backend instance.",
+            ),
+            Self::BackendCapabilitiesMismatch => (
+                "backend_capabilities_mismatch",
+                Category::Internal,
+                None,
+                "validate_prepared_request",
+                "Backend capabilities no longer match the prepared request.",
+            ),
+        };
+        let metadata = BackendDiagnosticMetadata::new(code, field)
+            .with_classification(code, category, DiagnosticStage::Prepare, summary, None)
+            .with_operation(operation);
+        if matches!(self, Self::WorkingDirectoryDenied { .. }) {
+            metadata.with_decision_source(DiagnosticDecisionSource::CageforgePolicy)
+        } else {
+            metadata
+        }
+    }
+
+    fn diagnostic_report(&self) -> DiagnosticReport {
+        let mut report = self.diagnostic_metadata().diagnostic_report();
+        report.resource = match self {
+            Self::UnsupportedCapability { capability } => Some(DiagnosticResource {
+                kind: DiagnosticResourceKind::Capability,
+                value: Some(capability.diagnostic_name().to_owned()),
+            }),
+            Self::WorkingDirectoryDenied { path } | Self::WorkingDirectoryResolution { path } => {
+                Some(DiagnosticResource {
+                    kind: DiagnosticResourceKind::Path,
+                    value: Some(path.display().to_string()),
+                })
+            }
+            _ => None,
+        };
+        if matches!(self, Self::WorkingDirectoryDenied { .. }) {
+            report.workload_state = Some(DiagnosticWorkloadState::NotCreated);
+        }
+        report
     }
 }

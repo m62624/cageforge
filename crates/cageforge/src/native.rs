@@ -85,8 +85,8 @@ pub fn native_diagnostic_metadata(error: &(dyn Error + 'static)) -> NativeDiagno
 /// native error retains only the stage known at the dynamic facade boundary.
 pub fn native_diagnostic_report(error: &(dyn Error + 'static)) -> DiagnosticReport {
     let metadata = native_diagnostic_metadata(error);
-    let mut report = metadata.diagnostic_report();
-    if !metadata.is_classified() {
+    let mut report = backend_owned_report(error).unwrap_or_else(|| metadata.diagnostic_report());
+    if !metadata.is_classified() && report.stage == DiagnosticStage::Unknown {
         if let Some(error) = find_error_source::<SandboxExecutionError>(error) {
             use DiagnosticCategory as Category;
             use DiagnosticStage as Stage;
@@ -143,6 +143,28 @@ pub fn native_diagnostic_report(error: &(dyn Error + 'static)) -> DiagnosticRepo
     report
 }
 
+fn backend_owned_report(error: &(dyn Error + 'static)) -> Option<DiagnosticReport> {
+    #[cfg(target_os = "linux")]
+    if let Some(error) = find_error_source::<cageforge_linux::LinuxBackendError>(error) {
+        return Some(error.diagnostic_report());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(error) = find_error_source::<cageforge_macos::MacosBackendError>(error) {
+            return Some(error.diagnostic_report());
+        }
+        if let Some(error) = find_error_source::<cageforge_macos::MacosFilesystemError>(error) {
+            return Some(error.diagnostic_report());
+        }
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(error) = find_error_source::<cageforge_windows::WindowsBackendError>(error) {
+        return Some(error.diagnostic_report());
+    }
+    find_error_source::<cageforge_backend_api::BackendContractError>(error)
+        .map(BackendDiagnostic::diagnostic_report)
+}
+
 /// Adds configuration context to the native report. The command argument is
 /// the executable alone; raw argv must not be copied into this report.
 #[cfg(feature = "config")]
@@ -187,11 +209,12 @@ pub fn config_diagnostic_for_runtime_failure(
         |command| source.clone().with_command(command.to_owned()),
     );
     let metadata = native_diagnostic_metadata(error);
+    let report = native_diagnostic_report(error);
     cageforge_config::ConfigDiagnostic::for_runtime_failure(
         &source,
         metadata.code(),
         error.to_string(),
-        metadata.field(),
+        report.field.as_deref().or(metadata.field()),
     )
 }
 

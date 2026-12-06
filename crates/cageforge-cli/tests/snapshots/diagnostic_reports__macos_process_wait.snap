@@ -1,0 +1,28 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_process_wait] The macOS backend could not obtain the workload outcome. The exact cause is not established.
+  platform: macos
+  operation: wait_process
+  decision source: operating system
+  native: errno 4
+
+JSON:
+{
+  "category": "runtime",
+  "code": "macos_process_wait",
+  "decision_source": "os",
+  "message": "The macOS backend could not obtain the workload outcome. The exact cause is not established.",
+  "native": [
+    {
+      "code": 4,
+      "domain": "errno"
+    }
+  ],
+  "operation": "wait_process",
+  "platform": "macos",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "wait"
+}

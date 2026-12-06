@@ -42,6 +42,7 @@ may have a known file path without a source excerpt or native error number.
 | macos_program_requires_read | policy_denied | prepare |
 | macos_program_requires_executable_root | policy_denied | prepare |
 | macos_invalid_executable_root | configuration | prepare |
+| macos_executable_root_read_denied | policy_denied | prepare |
 | macos_process_start | launch | spawn |
 | macos_process_wait | runtime | wait |
 | macos_process_timed_out | timeout | wait |
@@ -49,11 +50,22 @@ may have a known file path without a source excerpt or native error number.
 | macos_unsupported_capability | unsupported | prepare |
 | windows_unsupported_capability | unsupported | prepare |
 | windows_runner_launch | launch | spawn |
+| windows_runner_setup_failed | setup | spawn |
+| windows_process_creation_failed | launch | spawn |
+| windows_runner_wait_failed | runtime | wait |
+| windows_runner_cleanup_failed | cleanup | cleanup |
 | windows_process_timed_out | timeout | wait |
 | native_unsupported_platform | unsupported | prepare |
 
 Native platform and logical field are present when the owner identifies
 them. The facade can attach profile, path, location and executable context.
+The native owner may preserve an observed errno or Win32 status. The
+envelope distinguishes these from NTSTATUS, HRESULT and signal namespaces;
+Windows status bit patterns are unsigned. A status number alone establishes
+neither a missing grant nor a rule owner. Confirmed preflight policy denials
+can identify the configured resource and the decision source, but do not
+guess an owning rule or suggest changing permissions.
+
 The generic legacy codes `linux_native_error`, `macos_native_error`,
 `windows_native_error` and `native_error` are fallback classifications;
 they do not identify a detailed cause. The typed dynamic execution wrapper
@@ -80,9 +92,65 @@ native status domain or advice is inferred from the fallback code.
 
 For domain errors without detailed report classification, the CLI uses
 `invalid_command`, `invalid_policy`, `composition_failed`,
-`preflight_failed`, `permission_store_failed`, `windows_setup_failed` or
+`preflight_failed`, `windows_setup_failed` or
 `macos_config_failed` as generic failure labels. They do not determine the
 underlying resource or authority.
+
+## Portable backend contract
+
+| Report code | Category | Stage |
+|---|---|---|
+| backend_unsupported_capability | unsupported | prepare |
+| backend_command_environment_mismatch | configuration | prepare |
+| backend_invalid_runtime_context | composition | prepare |
+| backend_environment_preparation_failed | composition | prepare |
+| backend_filesystem_evaluation_failed | composition | prepare |
+| backend_working_directory_denied | policy_denied | prepare |
+| backend_working_directory_resolution_failed | configuration | prepare |
+| backend_missing_runtime_current_directory | configuration | prepare |
+| backend_network_evaluation_failed | composition | prepare |
+| backend_identity_mismatch | internal | prepare |
+| backend_capabilities_mismatch | internal | prepare |
+
+Unsupported capability reports include the stable capability wire name, with
+a total, exhaustive match on the public capability enum. All such reports are
+applicable to the portable prepare contract on Linux, macOS and Windows; they
+do not claim that a native backend advertises or enforces a capability.
+Working-directory failures can carry the caller's requested path. A failed
+evaluation is not itself proof of a policy denial.
+
+## Permission domain
+
+| Report code | Category | Stage |
+|---|---|---|
+| permission_invalid_capability | permission | authorize |
+| permission_invalid_identity | permission | authorize |
+| permission_invalid_digest | permission | authorize |
+| permission_invalid_grant_id | permission | authorize |
+| permission_invalid_scope | permission | authorize |
+| permission_grant_exceeds_request | permission | authorize |
+| permission_invalid_expiration | permission | authorize |
+| permission_invalid_timeout | permission | authorize |
+| permission_invalid_escalation_reason | permission | authorize |
+| permission_empty_escalation | permission | authorize |
+| permission_store_path_not_absolute | permission | authorize |
+| permission_store_read_failed | permission | authorize |
+| permission_store_invalid_format | permission | authorize |
+| permission_store_unsupported_schema | unsupported | authorize |
+| permission_store_lock_poisoned | internal | authorize |
+| permission_store_grant_mismatch | permission | authorize |
+| permission_store_non_persistent_grant | permission | authorize |
+| permission_store_write_failed | permission | authorize |
+| permission_store_grant_not_found | permission | authorize |
+| permission_store_listing_expired | permission | authorize |
+| permission_store_invalid_page_size | permission | authorize |
+| permission_store_invalid_cursor | permission | authorize |
+| permission_store_lock_failed | permission | authorize |
+
+The permission domain provides its own stable metadata and the facade
+translates it into the shared report. Store failures that retain only an
+underlying text message do not fabricate a native status or expose the
+untrusted store contents in the report.
 
 ## Portable diagnostic fixtures
 
@@ -97,8 +165,23 @@ These fixture assertions verify report semantics, not native enforcement.
 | Python profile_names | Linux, macOS, Windows | malformed source | existing exception class, code, report and source marker | test_configuration_failures_are_structured |
 | JVM profileNames | Linux, macOS, Windows | malformed source | existing exception class, code and report | JVM consumer typed-errors check |
 | Rust native report | Linux | typed timeout value | timeout, linux_process_timed_out, original typed source | native_report_preserves_typed_classification_without_config |
+| Rust portable backend contract | Linux, macOS, Windows | required capability not advertised | unsupported, backend_unsupported_capability, stable capability name | every_capability_has_a_human_readable_description |
+| Rust facade | Linux | typed process-start error | launch, typed errno and unknown authorization cause | typed_launch_errno_report_is_shared_without_toml |
+| Rust facade | Linux | typed portable backend contract error | unsupported, backend_unsupported_capability, same owner report | portable_contract_report_survives_native_wrapper_without_toml |
+| Rust shared envelope | Linux, macOS, Windows | native status serialization | distinct domains and unsigned Windows bit patterns | native_fact_namespaces_and_unsigned_statuses_are_distinct |
+| Rust / CLI permissions list | Linux, macOS, Windows | invalid page size without profile | permission, permission_store_invalid_page_size | permission_store_validation_json_matches_rust_without_toml |
+| Python and JVM public store API | Linux, macOS, Windows | invalid page size without profile | existing exception type and report | test_permission_store_report_without_toml; JVM consumer store check |
 
-Native error matches deliberately list the reviewed generic cases rather than
-using a wildcard, so additions to the existing top-level error enums require
-a classification decision. These fixtures do not stand in for the native
-operation/capability acceptance matrix required by Specification 0026.
+The `diagnostic_reports` CLI integration suite has individually named human
+and JSON report snapshots for every portable backend-contract and store error
+variant and the expressly classified Linux, macOS and Windows cases. The
+macOS/Windows expected wire contracts are checked on every host; the
+OS-guarded typed-error comparison checks the actual owner and CLI on its
+corresponding host. They are typed fixtures, not launched workloads.
+
+Native error matches deliberately list the generic cases rather than using
+a wildcard, so additions to the existing top-level error enums require a
+classification decision. The generic fallback variants still require their
+own detailed classification/fixtures where appropriate. These tests do not
+stand in for the native operation/capability acceptance matrix required by
+Specification 0026.

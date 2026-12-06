@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_unsupported_capability] The macOS backend cannot enforce a required capability.
+  platform: macos
+  resource: capability stdio_pipe
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "macos_unsupported_capability",
+  "message": "The macOS backend cannot enforce a required capability.",
+  "platform": "macos",
+  "resource": {
+    "kind": "capability",
+    "value": "stdio_pipe"
+  },
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

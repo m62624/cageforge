@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[permission_store_grant_mismatch] The grant does not match the supplied permission request.
+  operation: validate_grant
+
+JSON:
+{
+  "category": "permission",
+  "code": "permission_store_grant_mismatch",
+  "message": "The grant does not match the supplied permission request.",
+  "operation": "validate_grant",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

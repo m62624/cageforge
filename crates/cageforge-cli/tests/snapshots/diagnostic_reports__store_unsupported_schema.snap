@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[permission_store_unsupported_schema] The permission-store schema is not supported by this version.
+  operation: read_permission_store
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "permission_store_unsupported_schema",
+  "message": "The permission-store schema is not supported by this version.",
+  "operation": "read_permission_store",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

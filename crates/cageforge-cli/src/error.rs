@@ -150,7 +150,9 @@ impl CliError {
                 report.config_path = diagnostic
                     .config_path()
                     .map(|path| path.display().to_string());
-                report.field = diagnostic.field().map(str::to_owned);
+                report.field = report
+                    .field
+                    .or_else(|| diagnostic.field().map(str::to_owned));
                 report.location = diagnostic.location().map(|location| DiagnosticLocation {
                     line: location.line,
                     column: location.column,
@@ -210,12 +212,7 @@ impl CliError {
                 Stage::Authorize,
                 "Permission preflight failed.",
             ),
-            Self::PermissionStore(_) => (
-                Category::Permission,
-                "permission_store_failed",
-                Stage::Authorize,
-                "The permission store could not complete the requested operation.",
-            ),
+            Self::PermissionStore(error) => return cageforge::store_diagnostic_report(error),
             Self::PermissionStorePathUnavailable { .. } => (
                 Category::Configuration,
                 "cli_store_path_unavailable",
@@ -303,7 +300,9 @@ impl CliError {
             }
             #[cfg(feature = "config")]
             Self::NativeDiagnostic { .. } => self.diagnostic_report().render_human(),
-            Self::NativeSandbox(_) | Self::Execution(_) => self.diagnostic_report().render_human(),
+            Self::NativeSandbox(_) | Self::Execution(_) | Self::PermissionStore(_) => {
+                self.diagnostic_report().render_human()
+            }
             _ => self.to_string(),
         }
     }

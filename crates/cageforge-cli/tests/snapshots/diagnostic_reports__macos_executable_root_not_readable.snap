@@ -1,0 +1,30 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[macos_executable_root_read_denied] The effective filesystem policy does not permit reading the configured executable root.
+  platform: macos
+  field: runtime.executable_roots
+  operation: validate_executable_root
+  resource: path /configured-runtime
+  decision source: Cageforge policy
+  workload: not created
+
+JSON:
+{
+  "category": "policy_denied",
+  "code": "macos_executable_root_read_denied",
+  "decision_source": "cageforge_policy",
+  "field": "runtime.executable_roots",
+  "message": "The effective filesystem policy does not permit reading the configured executable root.",
+  "operation": "validate_executable_root",
+  "platform": "macos",
+  "resource": {
+    "kind": "path",
+    "value": "/configured-runtime"
+  },
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare",
+  "workload_state": "not_created"
+}

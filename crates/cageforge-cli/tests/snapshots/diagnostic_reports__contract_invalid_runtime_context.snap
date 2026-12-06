@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[backend_invalid_runtime_context] The effective runtime context could not be constructed.
+  operation: prepare
+
+JSON:
+{
+  "category": "composition",
+  "code": "backend_invalid_runtime_context",
+  "message": "The effective runtime context could not be constructed.",
+  "operation": "prepare",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

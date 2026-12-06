@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[permission_store_lock_poisoned] The local permission-store lock is poisoned.
+  operation: access_permission_store
+
+JSON:
+{
+  "category": "internal",
+  "code": "permission_store_lock_poisoned",
+  "message": "The local permission-store lock is poisoned.",
+  "operation": "access_permission_store",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

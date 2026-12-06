@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_runner_launch] The Windows command runner could not be started. The exact authorization cause is not established.
+  platform: windows
+
+JSON:
+{
+  "category": "launch",
+  "code": "windows_runner_launch",
+  "message": "The Windows command runner could not be started. The exact authorization cause is not established.",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "spawn"
+}

@@ -455,18 +455,15 @@ fn escalation_error(error: impl ToString) -> PyErr {
 }
 
 fn store_error(error: cageforge::StoreError) -> PyErr {
-    let message = error.to_string();
-    match error {
+    let report = cageforge::store_diagnostic_report(&error);
+    let message = report.render_human();
+    let exception = match error {
         cageforge::StoreError::PathNotAbsolute { .. } => CageforgeStorePathError::new_err(message),
-        cageforge::StoreError::GrantNotFound => {
-            CageforgeGrantNotFoundError::new_err("permission grant was not found")
-        }
+        cageforge::StoreError::GrantNotFound => CageforgeGrantNotFoundError::new_err(message),
         cageforge::StoreError::ListingSnapshotExpired => {
             CageforgeListingSnapshotExpiredError::new_err(message)
         }
-        cageforge::StoreError::InvalidGrantId => {
-            CageforgeInvalidGrantIdError::new_err("invalid grant id")
-        }
+        cageforge::StoreError::InvalidGrantId => CageforgeInvalidGrantIdError::new_err(message),
         cageforge::StoreError::InvalidCursor => CageforgeInvalidCursorError::new_err(message),
         cageforge::StoreError::InvalidPageSize { .. } => {
             CageforgeInvalidPageSizeError::new_err(message)
@@ -475,8 +472,24 @@ fn store_error(error: cageforge::StoreError) -> PyErr {
         cageforge::StoreError::Read { .. } => CageforgeStoreReadError::new_err(message),
         cageforge::StoreError::Write { .. } => CageforgeStoreWriteError::new_err(message),
         cageforge::StoreError::Format { .. } => CageforgeStoreFormatError::new_err(message),
-        _ => CageforgeStoreError::new_err(message),
-    }
+        cageforge::StoreError::UnsupportedSchema(_)
+        | cageforge::StoreError::Poisoned
+        | cageforge::StoreError::GrantMismatch
+        | cageforge::StoreError::NonPersistentGrant => CageforgeStoreError::new_err(message),
+    };
+    attach_diagnostic_report(exception, &report)
+}
+
+fn attach_diagnostic_report(exception: PyErr, report: &cageforge::DiagnosticReport) -> PyErr {
+    Python::attach(|py| {
+        match exception
+            .value(py)
+            .setattr("diagnostic_json", report.to_json().ok())
+        {
+            Ok(()) => exception,
+            Err(error) => error,
+        }
+    })
 }
 
 fn process_error(error: impl ToString) -> PyErr {
@@ -1822,7 +1835,13 @@ impl GrantId {
     fn from_hex(value: &str) -> PyResult<Self> {
         cageforge::GrantId::from_hex(value)
             .map(|inner| Self { inner })
-            .map_err(|_| CageforgeInvalidGrantIdError::new_err("invalid grant id"))
+            .map_err(|error| {
+                let report = cageforge::permission_diagnostic_report(&error);
+                attach_diagnostic_report(
+                    CageforgeInvalidGrantIdError::new_err(report.render_human()),
+                    &report,
+                )
+            })
     }
 
     /// Returns the canonical lowercase hexadecimal ID.

@@ -1,0 +1,24 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[backend_working_directory_resolution_failed] A relative working directory could not be resolved because the runtime current directory is unavailable.
+  field: command.working_directory
+  operation: resolve_working_directory
+  resource: path configured-directory
+
+JSON:
+{
+  "category": "configuration",
+  "code": "backend_working_directory_resolution_failed",
+  "field": "command.working_directory",
+  "message": "A relative working directory could not be resolved because the runtime current directory is unavailable.",
+  "operation": "resolve_working_directory",
+  "resource": {
+    "kind": "path",
+    "value": "configured-directory"
+  },
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[backend_filesystem_evaluation_failed] The filesystem policy could not be evaluated. A denial is not established by this error.
+  operation: evaluate_filesystem
+
+JSON:
+{
+  "category": "composition",
+  "code": "backend_filesystem_evaluation_failed",
+  "message": "The filesystem policy could not be evaluated. A denial is not established by this error.",
+  "operation": "evaluate_filesystem",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

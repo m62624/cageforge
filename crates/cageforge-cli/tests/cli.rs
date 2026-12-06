@@ -471,3 +471,36 @@ fn usage_json_does_not_echo_raw_arguments() {
     assert_eq!(report["code"], "cli_usage_error");
     insta::assert_snapshot!("usage_json_stderr", text);
 }
+
+#[cfg(feature = "config")]
+#[test]
+fn permission_store_validation_json_matches_rust_without_toml() {
+    let error = cageforge::GrantPageRequest::new(0, None).expect_err("invalid page size");
+    let expected = serde_json::to_value(cageforge::store_diagnostic_report(&error)).unwrap();
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .args([
+            "--diagnostic-format=json",
+            "permissions",
+            "list",
+            "--page-size",
+            "0",
+        ])
+        .output()
+        .expect("run CLI");
+    let actual: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert_eq!(actual, expected);
+    insta::assert_snapshot!(
+        "permission_store_invalid_page_size_stderr",
+        serde_json::to_string_pretty(&actual).unwrap()
+    );
+    insta::assert_snapshot!(
+        "permission_store_invalid_page_size_stdout",
+        format!("{:?}", output.stdout)
+    );
+    insta::assert_snapshot!(
+        "permission_store_invalid_page_size_status",
+        output.status.code().unwrap().to_string()
+    );
+}

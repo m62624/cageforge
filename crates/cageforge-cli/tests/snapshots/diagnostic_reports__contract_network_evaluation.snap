@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[backend_network_evaluation_failed] The network policy could not be evaluated. A denial is not established by this error.
+  operation: evaluate_network
+
+JSON:
+{
+  "category": "composition",
+  "code": "backend_network_evaluation_failed",
+  "message": "The network policy could not be evaluated. A denial is not established by this error.",
+  "operation": "evaluate_network",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

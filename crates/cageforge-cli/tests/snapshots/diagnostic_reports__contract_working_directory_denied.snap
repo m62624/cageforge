@@ -1,0 +1,28 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[backend_working_directory_denied] The effective filesystem policy does not permit the working directory.
+  field: command.working_directory
+  operation: validate_working_directory
+  resource: path configured-directory
+  decision source: Cageforge policy
+  workload: not created
+
+JSON:
+{
+  "category": "policy_denied",
+  "code": "backend_working_directory_denied",
+  "decision_source": "cageforge_policy",
+  "field": "command.working_directory",
+  "message": "The effective filesystem policy does not permit the working directory.",
+  "operation": "validate_working_directory",
+  "resource": {
+    "kind": "path",
+    "value": "configured-directory"
+  },
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare",
+  "workload_state": "not_created"
+}

@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[backend_identity_mismatch] The prepared request is associated with a different backend instance.
+  operation: validate_prepared_request
+
+JSON:
+{
+  "category": "internal",
+  "code": "backend_identity_mismatch",
+  "message": "The prepared request is associated with a different backend instance.",
+  "operation": "validate_prepared_request",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

@@ -1,0 +1,19 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[backend_environment_preparation_failed] The environment could not be prepared from the effective policy.
+  field: command.environment
+  operation: prepare_environment
+
+JSON:
+{
+  "category": "composition",
+  "code": "backend_environment_preparation_failed",
+  "field": "command.environment",
+  "message": "The environment could not be prepared from the effective policy.",
+  "operation": "prepare_environment",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

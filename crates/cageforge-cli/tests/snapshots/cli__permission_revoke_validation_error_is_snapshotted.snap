@@ -2,4 +2,5 @@
 source: crates/cageforge-cli/tests/cli.rs
 expression: "String::from_utf8_lossy(&output.stderr)"
 ---
-cageforge-cli: permission store: invalid grant id
+cageforge-cli: [permission_invalid_grant_id] The grant identifier must be a hexadecimal SHA-256 value.
+  operation: validate_grant_id

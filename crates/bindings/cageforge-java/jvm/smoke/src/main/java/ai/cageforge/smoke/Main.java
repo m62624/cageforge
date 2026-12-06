@@ -5,6 +5,7 @@ package ai.cageforge.smoke;
 import ai.cageforge.Cageforge;
 import ai.cageforge.CageforgeConfigurationException;
 import ai.cageforge.CageforgeException;
+import ai.cageforge.CageforgeInvalidPageSizeException;
 import ai.cageforge.CageforgeProcess;
 import ai.cageforge.CageforgeProcessException;
 import ai.cageforge.CageforgeOwnerDirectoryException;
@@ -13,6 +14,7 @@ import ai.cageforge.PermissionApprover;
 import ai.cageforge.PermissionEscalationRequest;
 import ai.cageforge.PermissionGrant;
 import ai.cageforge.PermissionRequest;
+import ai.cageforge.PermissionStore;
 import ai.cageforge.RuntimeContext;
 import ai.cageforge.SandboxProcess;
 import ai.cageforge.WindowsSetup;
@@ -102,6 +104,18 @@ public final class Main {
                 throw new CageforgeException("configuration diagnostic missing or invalid");
             }
             System.out.println("typed-errors=ok");
+        }
+        try (PermissionStore store = PermissionStore.open(currentDirectory.resolve("permission-store.json"))) {
+            try {
+                store.listPage(0);
+                throw new AssertionError("invalid permission page size was accepted");
+            } catch (CageforgeInvalidPageSizeException expected) {
+                String report = expected.getDiagnosticJson();
+                if (report == null || !report.contains("\"code\":\"permission_store_invalid_page_size\"")
+                        || !report.contains("\"category\":\"permission\"")) {
+                    throw new CageforgeException("permission store diagnostic missing or invalid");
+                }
+            }
         }
         Cageforge.checkToml(toml, "smoke", context);
         System.out.println("toml-validation=ok");

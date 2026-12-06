@@ -1,0 +1,19 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[backend_command_environment_mismatch] The command environment and the composed environment request differ.
+  field: command.environment
+  operation: prepare
+
+JSON:
+{
+  "category": "configuration",
+  "code": "backend_command_environment_mismatch",
+  "field": "command.environment",
+  "message": "The command environment and the composed environment request differ.",
+  "operation": "prepare",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

@@ -1,0 +1,28 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_runner_setup_failed] Windows launch preparation failed. The exact authorization cause is not established.
+  platform: windows
+  operation: prepare_launch
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_runner_setup_failed",
+  "decision_source": "os",
+  "message": "Windows launch preparation failed. The exact authorization cause is not established.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "prepare_launch",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "spawn"
+}

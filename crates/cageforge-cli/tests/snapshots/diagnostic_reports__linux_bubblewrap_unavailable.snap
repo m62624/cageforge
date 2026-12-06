@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_bubblewrap_unavailable] The native Linux launcher could not be prepared. No authorization cause is established by this error.
+  platform: linux
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_bubblewrap_unavailable",
+  "message": "The native Linux launcher could not be prepared. No authorization cause is established by this error.",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

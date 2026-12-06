@@ -1,0 +1,19 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[backend_missing_runtime_current_directory] The runtime current directory is required but was not supplied.
+  field: command.working_directory
+  operation: resolve_working_directory
+
+JSON:
+{
+  "category": "configuration",
+  "code": "backend_missing_runtime_current_directory",
+  "field": "command.working_directory",
+  "message": "The runtime current directory is required but was not supplied.",
+  "operation": "resolve_working_directory",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}
