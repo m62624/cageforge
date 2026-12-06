@@ -98,12 +98,14 @@ pub fn native_diagnostic_metadata(error: &(dyn Error + 'static)) -> NativeDiagno
                 find_error_source::<cageforge_windows::WindowsBackendConfigError>(error)
                     .map(BackendDiagnostic::diagnostic_metadata)
             })
+            // Account verification can own a nested account lookup failure.
+            // Select the parent report before the lookup cause.
             .or_else(|| {
-                find_error_source::<cageforge_windows::WindowsAccountLookupError>(error)
+                find_error_source::<cageforge_windows::WindowsAccountVerificationError>(error)
                     .map(BackendDiagnostic::diagnostic_metadata)
             })
             .or_else(|| {
-                find_error_source::<cageforge_windows::WindowsAccountVerificationError>(error)
+                find_error_source::<cageforge_windows::WindowsAccountLookupError>(error)
                     .map(BackendDiagnostic::diagnostic_metadata)
             })
             .unwrap_or_else(|| BackendDiagnosticMetadata::new("windows_native_error", None))
@@ -221,13 +223,14 @@ fn backend_owned_report(error: &(dyn Error + 'static)) -> Option<DiagnosticRepor
         {
             return Some(error.diagnostic_report());
         }
+        // Verification is the primary operation; account lookup is its cause.
         if let Some(error) =
-            find_error_source::<cageforge_windows::WindowsAccountLookupError>(error)
+            find_error_source::<cageforge_windows::WindowsAccountVerificationError>(error)
         {
             return Some(error.diagnostic_report());
         }
         if let Some(error) =
-            find_error_source::<cageforge_windows::WindowsAccountVerificationError>(error)
+            find_error_source::<cageforge_windows::WindowsAccountLookupError>(error)
         {
             return Some(error.diagnostic_report());
         }
