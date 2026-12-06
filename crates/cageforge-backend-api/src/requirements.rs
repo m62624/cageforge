@@ -132,6 +132,13 @@ pub(super) fn add_network_capabilities(
         NetworkMode::Enabled => BackendCapability::NetworkEnabled,
         NetworkMode::External => BackendCapability::NetworkExternal,
     });
+    if sandbox.network().windows_named_pipe_mode()
+        == cageforge_policy::WindowsNamedPipeMode::OsPolicy
+    {
+        required
+            .capabilities
+            .insert(BackendCapability::NetworkWindowsNamedPipeOsPolicy);
+    }
     if requirements.windows_named_pipe_rules() {
         required
             .capabilities

@@ -36,7 +36,7 @@ system, see the [configuration guide](https://github.com/m62624/cageforge/blob/m
 Local IPC uses one typed Rust model across platforms. Use absolute Unix-socket
 paths for Linux/macOS and `\\\\.\\pipe\\name` named-pipe names for Windows in
 the matching TOML platform overlay. Linux/macOS enforce Unix-socket endpoints;
-Windows enforces local named-pipe endpoints through its native boundary. A
+Windows strict mode requires exact isolation or a pre-spawn unsupported error. The specified owner opt-in, `windows_named_pipe_mode = "os_policy"`, permits local pipes according to Windows access checks. A
 wrong-platform endpoint remains a typed unsupported-capability error and never
 falls back to TCP or an unsandboxed process.
 

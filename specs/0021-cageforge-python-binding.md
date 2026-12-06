@@ -84,6 +84,8 @@ wait, status, termination, and stream operations; blocking methods release
 the GIL. Async waiting delegates to a worker without polling from the Python
 event loop, and cancellation terminates the native boundary.
 
+The [Windows command policy](0023-local-ipc-capability.md#windows-command-policy) defines the shared `windows_named_pipe_mode` values, pre-spawn failure and English diagnostic hint for this surface.
+
 Local IPC follows the shared contract in Specification 0023. Python receives
 validated endpoint objects and the same platform-overlay behavior as Rust:
 absolute Unix-socket paths on Linux/macOS and named-pipe names on Windows.

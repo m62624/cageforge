@@ -22,8 +22,8 @@ use clap::Parser;
 #[cfg(target_os = "windows")]
 pub use cli::SetupCommand;
 pub use cli::{
-    Cli, Command, PermissionsCommand, PermissionsListArgs, PermissionsRevokeAllArgs,
-    PermissionsRevokeArgs, RunArgs,
+    Cli, Command, DiagnosticFormat, PermissionsCommand, PermissionsListArgs,
+    PermissionsRevokeAllArgs, PermissionsRevokeArgs, RunArgs,
 };
 pub use error::CliError;
 pub use execution::execute;
@@ -51,10 +51,18 @@ pub fn run() -> ExitCode {
     }
     let cli = Cli::parse();
     let mut stderr = io::stderr().lock();
+    let format = cli.diagnostic_format;
     match execute(cli) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
-            let _ = writeln!(stderr, "cageforge-cli: {}", error.render());
+            match format {
+                DiagnosticFormat::Human => {
+                    let _ = writeln!(stderr, "cageforge-cli: {}", error.render());
+                }
+                DiagnosticFormat::Json => {
+                    let _ = writeln!(stderr, "{}", error.render_json());
+                }
+            }
             ExitCode::from(error.exit_code())
         }
     }

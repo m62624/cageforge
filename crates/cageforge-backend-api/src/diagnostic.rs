@@ -12,12 +12,28 @@
 pub struct BackendDiagnosticMetadata {
     code: &'static str,
     field: Option<&'static str>,
+    guidance: Option<(&'static str, &'static str)>,
 }
 
 impl BackendDiagnosticMetadata {
     /// Creates metadata for a backend failure.
     pub const fn new(code: &'static str, field: Option<&'static str>) -> Self {
-        Self { code, field }
+        Self {
+            code,
+            field,
+            guidance: None,
+        }
+    }
+
+    /// Includes a portable failure category and an actionable owner-facing hint.
+    pub const fn with_guidance(mut self, category: &'static str, hint: &'static str) -> Self {
+        self.guidance = Some((category, hint));
+        self
+    }
+
+    /// Returns the portable category and its English guidance when available.
+    pub const fn guidance(self) -> Option<(&'static str, &'static str)> {
+        self.guidance
     }
 
     /// Returns the stable diagnostic code.

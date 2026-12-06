@@ -16,7 +16,28 @@ pub struct NetworkPolicy {
     pub(super) local_network_access: LocalNetworkAccess,
     pub(super) domains: Vec<DomainRule>,
     pub(super) unix_sockets: Vec<UnixSocketRule>,
+    pub(super) windows_named_pipe_mode: WindowsNamedPipeMode,
     pub(super) local_ipc: Vec<LocalIpcRule>,
+}
+
+/// Local named-pipe boundary requested for Windows native commands.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WindowsNamedPipeMode {
+    /// Require exact endpoint isolation, including denial for an empty list.
+    #[default]
+    Strict,
+    /// Rely on the sandbox token and existing Windows pipe permissions.
+    OsPolicy,
+}
+
+impl WindowsNamedPipeMode {
+    /// Returns the spelling used by profiles and bindings.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Strict => "strict",
+            Self::OsPolicy => "os_policy",
+        }
+    }
 }
 
 /// A normalized hostname or literal together with the exact addresses a

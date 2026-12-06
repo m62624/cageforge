@@ -169,6 +169,8 @@ must render a human-readable description of the missing enforcement category;
 diagnostics must not require callers to decode an opaque boolean or numeric
 code.
 
+The [Windows command policy](0023-local-ipc-capability.md#windows-command-policy) defines the shared `windows_named_pipe_mode` values, pre-spawn failure and English diagnostic hint for this surface.
+
 `NetworkWindowsNamedPipeRules` is the Windows capability for the portable
 `WindowsNamedPipe` endpoint. A backend may advertise it only when it can
 enforce the exact named-pipe object through its native boundary. A POSIX

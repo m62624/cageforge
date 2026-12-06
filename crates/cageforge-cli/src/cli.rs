@@ -19,9 +19,22 @@ use clap::{Parser, Subcommand};
     arg_required_else_help = true
 )]
 pub struct Cli {
+    /// Select human-readable or JSON diagnostics on stderr.
+    #[arg(long, global = true, value_enum, default_value_t = DiagnosticFormat::Human)]
+    pub diagnostic_format: DiagnosticFormat,
+
     #[command(subcommand)]
     /// The operation to perform.
     pub command: Command,
+}
+
+/// Presentation of failures on standard error.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum DiagnosticFormat {
+    /// Concise diagnostic with source context.
+    Human,
+    /// One machine-readable JSON object.
+    Json,
 }
 
 /// Supported CLI operations.

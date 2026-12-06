@@ -89,6 +89,8 @@ The facade also re-exports `SandboxChild` for the common lifecycle operations:
 process identifier, standard streams, non-blocking status, blocking wait, and
 termination. All operations return the native backend's typed error.
 
+The [Windows command policy](0023-local-ipc-capability.md#windows-command-policy) defines the shared `windows_named_pipe_mode` values, pre-spawn failure and English diagnostic hint for this surface.
+
 Local IPC uses the portable `LocalIpcEndpoint` model from Specification 0023.
 The facade accepts Unix-socket endpoints on Linux and macOS and Windows named
 pipe endpoints on Windows through the target-native backend. An endpoint that

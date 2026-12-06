@@ -362,6 +362,8 @@ fn configuration_diagnostic_error(error: cageforge::ConfigError) -> PyErr {
         let value = exception.value(py);
         let set_result = (|| -> PyResult<()> {
             value.setattr("code", diagnostic.code())?;
+            value.setattr("category", diagnostic.category())?;
+            value.setattr("hint", diagnostic.hint())?;
             value.setattr(
                 "config_path",
                 diagnostic
@@ -410,6 +412,8 @@ fn launch_diagnostic_error(
         let value = exception.value(py);
         let set_result = (|| -> PyResult<()> {
             value.setattr("code", diagnostic.code())?;
+            value.setattr("category", diagnostic.category())?;
+            value.setattr("hint", diagnostic.hint())?;
             value.setattr(
                 "config_path",
                 diagnostic
@@ -726,6 +730,8 @@ fn runtime_inputs_with_ceiling(
         cageforge::PermissionMode::OnDemand | cageforge::PermissionMode::PreflightAndOnDemand
     ) {
         cageforge::SandboxPolicy::full_access()
+            .with_windows_named_pipe_mode(profile.policy().network().windows_named_pipe_mode())
+            .map_err(|error| error.to_string())?
     } else {
         profile.policy().clone()
     };

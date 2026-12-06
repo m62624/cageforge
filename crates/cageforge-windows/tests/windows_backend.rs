@@ -165,7 +165,15 @@ fn request_with_environment(
     ])
     .with_additional_protected_relative_path(".cageforge-test-protected")
     .expect("protected test path");
-    request_with_filesystem_environment(workspace, filesystem, network, command, environment)
+    request_with_filesystem_environment(
+        workspace,
+        filesystem,
+        network
+            .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
+            .expect("Windows pipe policy for native fixture"),
+        command,
+        environment,
+    )
 }
 
 fn request_with_full_filesystem_environment(
@@ -204,7 +212,12 @@ fn request_with_filesystem_environment(
     let minimal = workspace.join(".cageforge-test-runtime");
     fs::create_dir_all(&minimal).expect("minimal runtime fixture directory");
     let policy = SandboxPolicy::new(filesystem, network);
-    let ceiling = PolicyCeiling::new(SandboxPolicy::full_access(), environment.clone());
+    let ceiling = PolicyCeiling::new(
+        SandboxPolicy::full_access()
+            .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
+            .expect("owner allows Windows pipe policy"),
+        environment.clone(),
+    );
     let effective = compose(CompositionRequest::new(&policy, &environment, &ceiling))
         .expect("policies compose");
     let context = PathResolutionContext::new()
@@ -376,7 +389,7 @@ fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
 }
 
 #[test]
-fn windows_named_pipe_allowlist_is_enforced_by_the_native_boundary() {
+fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
     let _setup_test_guard = setup_test_lock();
     let temporary = tempfile::tempdir().expect("temporary directory");
     let state_base_directory = temporary.path().join("state");
@@ -442,13 +455,45 @@ fn windows_named_pipe_allowlist_is_enforced_by_the_native_boundary() {
         .expect("named-pipe policy");
     let (command, effective, context) = request_with_full_filesystem_environment(
         &workspace,
-        network,
+        network.clone(),
+        access_fixture_command(&fixture),
+        environment.clone(),
+    );
+    let assert_strict = |outcome| {
+        assert!(matches!(
+            outcome,
+            Err(WindowsBackendError::UnsupportedCapability {
+                capability: cageforge_backend_api::BackendCapability::NetworkWindowsNamedPipeRules
+            })
+        ))
+    };
+    assert_strict(
+        backend
+            .prepare(BackendRequest::new(&command, &effective), &context)
+            .map(|_| ()),
+    );
+    let (command, effective, context) = request_with_full_filesystem_environment(
+        &workspace,
+        NetworkPolicy::disabled(),
+        access_fixture_command(&fixture),
+        environment.clone(),
+    );
+    assert_strict(
+        backend
+            .prepare(BackendRequest::new(&command, &effective), &context)
+            .map(|_| ()),
+    );
+    let (command, effective, context) = request_with_full_filesystem_environment(
+        &workspace,
+        NetworkPolicy::disabled()
+            .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
+            .expect("explicit OS policy"),
         access_fixture_command(&fixture),
         environment,
     );
     let prepared = backend
         .prepare(BackendRequest::new(&command, &effective), &context)
-        .expect("prepare named-pipe policy");
+        .expect("prepare explicitly approved Windows policy");
     let mut child = backend.spawn(prepared).expect("spawn named-pipe probe");
     let status = match child.wait() {
         Ok(status) => status,
@@ -1461,9 +1506,16 @@ fn restricted_command_can_start_a_native_runtime_program() {
             FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
             FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
         ]),
-        NetworkPolicy::disabled(),
+        NetworkPolicy::disabled()
+            .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
+            .expect("explicit OS policy"),
     );
-    let ceiling = PolicyCeiling::new(SandboxPolicy::full_access(), environment.clone());
+    let ceiling = PolicyCeiling::new(
+        SandboxPolicy::full_access()
+            .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
+            .expect("owner allows Windows pipe policy"),
+        environment.clone(),
+    );
     let effective =
         compose(CompositionRequest::new(&policy, &environment, &ceiling)).expect("compose policy");
     let request = CommandRequest::new(
@@ -1644,7 +1696,9 @@ fn explicit_read_file_root_supports_launch_and_exact_acl_cleanup() {
         let (request, effective, context) = request_with_filesystem_environment(
             workspace.path(),
             filesystem,
-            NetworkPolicy::disabled(),
+            NetworkPolicy::disabled()
+                .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
+                .expect("Windows policy for file test"),
             command,
             environment,
         );
@@ -1742,7 +1796,12 @@ fn runnable_windows_profile_launches_through_the_native_backend_api() {
         .with_working_directory(workspace.path().to_path_buf())
         .expect("runnable working directory");
     let environment = command.environment().clone();
-    let ceiling = PolicyCeiling::new(SandboxPolicy::full_access(), environment.clone());
+    let ceiling = PolicyCeiling::new(
+        SandboxPolicy::full_access()
+            .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
+            .expect("owner allows Windows pipe policy"),
+        environment.clone(),
+    );
     let effective = compose(CompositionRequest::new(
         profile.policy(),
         &environment,

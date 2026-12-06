@@ -56,6 +56,8 @@ build does not compile Linux or macOS enforcement, and a Linux build does not
 compile Windows or macOS enforcement. Linux's bundled
 Bubblewrap option is explicit and keeps the same fixed verified resource
 contract as `cageforge-linux`.
+The [Windows command policy](0023-local-ipc-capability.md#windows-command-policy) defines the shared `windows_named_pipe_mode` values, pre-spawn failure and English diagnostic hint for this surface.
+
 The CLI reports a typed unsupported-capability error when a profile requests an
 endpoint kind that the target backend cannot enforce; it never widens the
 network policy or launches without the requested boundary.

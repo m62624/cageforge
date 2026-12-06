@@ -120,7 +120,16 @@ impl WindowsBackend {
         request: BackendRequest<'request>,
         context: &cageforge_policy::PathResolutionContext,
     ) -> Result<PreparedBackendRequest<'request, Self>, WindowsBackendError> {
-        let prepared = request.prepare_for(self, context)?;
+        let prepared = request
+            .prepare_for(self, context)
+            .map_err(|error| match error {
+                cageforge_backend_api::BackendContractError::UnsupportedCapability {
+                    capability: BackendCapability::NetworkWindowsNamedPipeRules,
+                } => WindowsBackendError::UnsupportedCapability {
+                    capability: BackendCapability::NetworkWindowsNamedPipeRules,
+                },
+                other => WindowsBackendError::from(other),
+            })?;
         let _ = execution_mode(&prepared, self)?;
         Ok(prepared)
     }
@@ -288,7 +297,7 @@ fn windows_capabilities() -> BackendCapabilities {
         BackendCapability::NetworkDomainRules,
         BackendCapability::NetworkLocalAddressRestrictions,
         BackendCapability::NetworkResolvedTargets,
-        BackendCapability::NetworkWindowsNamedPipeRules,
+        BackendCapability::NetworkWindowsNamedPipeOsPolicy,
         BackendCapability::EnvironmentAll,
         BackendCapability::EnvironmentCore,
         BackendCapability::EnvironmentNone,
@@ -335,6 +344,12 @@ fn execution_mode<'request>(
     let _ = prepared.filesystem_lowering(backend)?;
     let _ = prepared.network_lowering(backend)?;
     let filesystem = sandbox.filesystem().requirements().mode();
+    if sandbox.network().windows_named_pipe_mode() == cageforge_policy::WindowsNamedPipeMode::Strict
+    {
+        return Err(WindowsBackendError::UnsupportedCapability {
+            capability: BackendCapability::NetworkWindowsNamedPipeRules,
+        });
+    }
     let network_requirements = sandbox.network().requirements();
     let network = network_requirements.mode();
     match (filesystem, network) {
@@ -559,7 +574,7 @@ mod tests {
             BackendCapability::NetworkDomainRules,
             BackendCapability::NetworkLocalAddressRestrictions,
             BackendCapability::NetworkResolvedTargets,
-            BackendCapability::NetworkWindowsNamedPipeRules,
+            BackendCapability::NetworkWindowsNamedPipeOsPolicy,
             BackendCapability::EnvironmentAll,
             BackendCapability::EnvironmentCore,
             BackendCapability::EnvironmentNone,
@@ -575,6 +590,7 @@ mod tests {
             BackendCapability::FilesystemExternal,
             BackendCapability::FilesystemConventionalTemporaryScopes,
             BackendCapability::NetworkExternal,
+            BackendCapability::NetworkWindowsNamedPipeRules,
             BackendCapability::NetworkLocalIpcIsolation,
             BackendCapability::NetworkLocalIpcRules,
             BackendCapability::NetworkLocalIpcDenyRules,

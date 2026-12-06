@@ -186,6 +186,9 @@ impl ProfileMerger {
             .merged
             .local_ipc
             .get_or_insert_with(RawLocalIpc::default);
+        if let Some(mode) = child.windows_named_pipe_mode {
+            merged.windows_named_pipe_mode = Some(mode);
+        }
         for path in &child.unix_sockets {
             let key = PlatformPathKey::new(path, self.dialect);
             if let Some(&index) = self.local_ipc_unix_sockets.get(&key) {
@@ -196,14 +199,17 @@ impl ProfileMerger {
                 merged.unix_sockets.push(path.clone());
             }
         }
-        for name in &child.named_pipes {
+        let Some(names) = &child.named_pipes else {
+            return;
+        };
+        let merged_names = merged.named_pipes.get_or_insert_with(Vec::new);
+        for name in names {
             let key = name.to_ascii_lowercase();
             if let Some(&index) = self.local_ipc_named_pipes.get(&key) {
-                merged.named_pipes[index] = name.clone();
+                merged_names[index] = name.clone();
             } else {
-                self.local_ipc_named_pipes
-                    .insert(key, merged.named_pipes.len());
-                merged.named_pipes.push(name.clone());
+                self.local_ipc_named_pipes.insert(key, merged_names.len());
+                merged_names.push(name.clone());
             }
         }
     }
