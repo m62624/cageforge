@@ -19,6 +19,7 @@ expected_markers=(
     'typed-errors=ok'
     'concurrent-instances=ok'
     'consumer-smoke=ok'
+    'nonzero-exit-result=ok'
     'closed-handles=ok'
     'wait-kill=ok'
     'stream-kill=ok'
