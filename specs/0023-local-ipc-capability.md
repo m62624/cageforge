@@ -87,7 +87,7 @@ switch modes after a failed launch or silently discard an endpoint rule.
 Preserve the existing `UnsupportedCapability(NetworkWindowsNamedPipeRules)`
 classification and detailed code `windows_unsupported_capability`. The
 portable diagnostic category is `unsupported`. For an unenforceable strict
-policy on Windows the common English message is:
+policy on Windows report the following message:
 
 > Strict Windows named-pipe isolation is unavailable for this command.
 

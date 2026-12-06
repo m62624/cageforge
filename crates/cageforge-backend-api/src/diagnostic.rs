@@ -31,7 +31,7 @@ impl BackendDiagnosticMetadata {
         self
     }
 
-    /// Returns the portable category and its English guidance when available.
+    /// Returns the portable category and its owner guidance when available.
     pub const fn guidance(self) -> Option<(&'static str, &'static str)> {
         self.guidance
     }
