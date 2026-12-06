@@ -98,9 +98,9 @@ pub struct DiagnosticTraceEvent {
     pub outcome: TraceOutcome,
     /// Whether the causal relationship has been established.
     pub attribution: TraceAttribution,
-    /// Child exit code, only for a reported child outcome.
+    /// Child exit code, with the unsigned 32-bit Windows status preserved.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub exit_code: Option<i32>,
+    pub exit_code: Option<i64>,
     /// Child signal, only when the platform reported one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signal: Option<i32>,
@@ -246,11 +246,15 @@ impl DiagnosticTraceRecorder {
         };
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         let signal = None;
+        #[cfg(windows)]
+        let exit_code = status.code().map(|code| i64::from(code as u32));
+        #[cfg(not(windows))]
+        let exit_code = status.code().map(i64::from);
         self.record_event(
             TraceOperation::WorkloadExit,
             TraceOutcome::Completed,
             TraceAttribution::Observation,
-            status.code(),
+            exit_code,
             signal,
             None,
         );
@@ -297,7 +301,7 @@ impl DiagnosticTraceRecorder {
         operation: TraceOperation,
         outcome: TraceOutcome,
         attribution: TraceAttribution,
-        exit_code: Option<i32>,
+        exit_code: Option<i64>,
         signal: Option<i32>,
         failure: Option<TraceFailure>,
     ) {

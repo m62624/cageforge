@@ -255,12 +255,13 @@ public final class Main {
                 }
                 System.out.println("consumer-smoke=ok");
             }
+            int expectedStatus = windows ? 513 : 7;
             List<String> nonzeroArgv = windows
-                    ? List.of(command.toString(), "/d", "/c", "exit", "7")
+                    ? List.of(command.toString(), "/d", "/c", "exit", Integer.toString(expectedStatus))
                     : List.of("/bin/sh", "-c", "exit 7");
             try (Cageforge runtime = openRuntime(toml, context, nonzeroArgv.get(0));
                  SandboxProcess process = runtime.launch(nonzeroArgv)) {
-                if (!Integer.valueOf(7).equals(process.waitForAsync().join().getExitCode())) {
+                if (!Integer.valueOf(expectedStatus).equals(process.waitForAsync().join().getExitCode())) {
                     throw new AssertionError("ordinary nonzero exit status was not preserved");
                 }
                 System.out.println("nonzero-exit-result=ok");

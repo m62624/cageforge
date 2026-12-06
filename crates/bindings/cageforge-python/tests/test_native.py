@@ -377,8 +377,9 @@ def test_native_nonzero_exit_is_an_ordinary_process_result(tmp_path: Path) -> No
     require_linux_guest()
     ensure_windows_setup()
     context = runtime_context(tmp_path)
+    expected_status = 513 if sys.platform == "win32" else 7
     argv = (
-        [r"C:\Windows\System32\cmd.exe", "/d", "/c", "exit", "7"]
+        [r"C:\Windows\System32\cmd.exe", "/d", "/c", "exit", str(expected_status)]
         if sys.platform == "win32"
         else ["/bin/sh", "-c", "exit 7"]
     )
@@ -387,7 +388,7 @@ def test_native_nonzero_exit_is_an_ordinary_process_result(tmp_path: Path) -> No
     try:
         process = runtime.launch(argv)
         try:
-            assert process.wait().exit_code == 7
+            assert process.wait().exit_code == expected_status
         finally:
             process.close()
     finally:

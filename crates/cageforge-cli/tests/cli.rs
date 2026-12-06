@@ -412,6 +412,59 @@ fn linux_cli_starts_a_sandbox_with_its_self_hosted_helper_entrypoint() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+
+    // Ordinary child output and a nonzero exit are results, not diagnostics.
+    // Run the same workload in the existing native CI smoke profile in all
+    // three modes; no additional permissions or enforcement probes are used.
+    let run = |format: Option<&str>| {
+        let mut command = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"));
+        command.current_dir(workspace.path());
+        if let Some(format) = format {
+            command.args(["--diagnostic-trace", "--diagnostic-format", format]);
+        }
+        command
+            .args(["run", "--config"])
+            .arg(&config)
+            .args(["--approve", "--permission-store"])
+            .arg(workspace.path().join("permissions.json"))
+            .args([
+                "--",
+                "/bin/sh",
+                "-c",
+                "printf 'workload stdout\\n'; printf 'workload stderr\\n' >&2; exit 7",
+            ])
+            .output()
+            .unwrap()
+    };
+    let plain = run(None);
+    assert_eq!(plain.status.code(), Some(7));
+    assert_eq!(plain.stdout, b"workload stdout\n");
+    assert_eq!(plain.stderr, b"workload stderr\n");
+    for format in ["human", "json"] {
+        let traced = run(Some(format));
+        assert_eq!(traced.status, plain.status);
+        assert_eq!(traced.stdout, plain.stdout);
+        let trace = traced
+            .stderr
+            .strip_prefix(&plain.stderr[..])
+            .expect("preserved child stderr");
+        if format == "json" {
+            let json: serde_json::Value = serde_json::from_slice(trace).unwrap();
+            assert_eq!(json["kind"], "diagnostic_trace");
+            let event = json["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|event| event["operation"] == "workload_exit")
+                .unwrap();
+            assert_eq!(event["outcome"], "completed");
+            assert_eq!(event["attribution"], "observation");
+            assert_eq!(event["exit_code"], 7);
+        } else {
+            let trace = std::str::from_utf8(trace).unwrap();
+            assert!(trace.contains("exit code 7"));
+        }
+    }
 }
 
 #[cfg(feature = "config")]

@@ -33,15 +33,50 @@ pub use cli::{
 pub use error::CliError;
 pub use execution::{execute, execute_with_trace};
 
+enum CliRunOutcome {
+    Status(i32),
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    NativeHelper(ExitCode),
+}
+
 /// Parses the process arguments, executes the selected command, and renders
-/// a concise diagnostic on failure.
+/// a concise diagnostic on failure. This embedding API retains its historical
+/// eight-bit `ExitCode` return value.
 pub fn run() -> ExitCode {
+    match run_outcome() {
+        CliRunOutcome::Status(code) => ExitCode::from(code as u8),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        CliRunOutcome::NativeHelper(code) => code,
+    }
+}
+
+/// Binary entry point. Preserves the full native exit code on Windows rather
+/// than narrowing a completed workload's status to eight bits.
+///
+/// May terminate the process directly after execution and rendering have
+/// finished when the native status cannot be represented by `ExitCode`.
+pub fn run_process() -> ExitCode {
+    match run_outcome() {
+        CliRunOutcome::Status(code) => finish_process(code),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        CliRunOutcome::NativeHelper(code) => code,
+    }
+}
+
+fn finish_process(code: i32) -> ExitCode {
+    match u8::try_from(code) {
+        Ok(code) => ExitCode::from(code),
+        Err(_) => std::process::exit(code),
+    }
+}
+
+fn run_outcome() -> CliRunOutcome {
     #[cfg(target_os = "macos")]
     if std::env::args_os()
         .nth(1)
         .is_some_and(|argument| argument == cageforge::MACOS_HELPER_ARGUMENT)
     {
-        return cageforge::run_macos_helper();
+        return CliRunOutcome::NativeHelper(cageforge::run_macos_helper());
     }
     #[cfg(target_os = "linux")]
     {
@@ -51,7 +86,9 @@ pub fn run() -> ExitCode {
             .next()
             .is_some_and(|argument| argument == "--apply-hardening")
         {
-            return cageforge::run_hardening_helper(std::env::args_os().skip(1));
+            return CliRunOutcome::NativeHelper(cageforge::run_hardening_helper(
+                std::env::args_os().skip(1),
+            ));
         }
     }
     let arguments: Vec<_> = std::env::args_os().collect();
@@ -83,10 +120,10 @@ pub fn run() -> ExitCode {
                         report.render_human()
                     );
                 }
-                return ExitCode::from(error.exit_code() as u8);
+                return CliRunOutcome::Status(error.exit_code());
             }
             let _ = error.print();
-            return ExitCode::from(error.exit_code() as u8);
+            return CliRunOutcome::Status(error.exit_code());
         }
     };
     let format = cli.diagnostic_format;
@@ -94,10 +131,10 @@ pub fn run() -> ExitCode {
         let mut recorder = DiagnosticTraceRecorder::new(Default::default());
         recorder.record(TraceOperation::ParseArguments, TraceOutcome::Started);
         recorder.record(TraceOperation::ParseArguments, TraceOutcome::Completed);
-        return match execute_with_trace(cli, &mut recorder) {
+        return match execution::execute_inner(cli, Some(&mut recorder)) {
             Ok(code) => {
                 write_trace(format, &recorder.finish());
-                ExitCode::from(code)
+                CliRunOutcome::Status(code)
             }
             Err(error) => {
                 let report = error.diagnostic_report();
@@ -113,12 +150,12 @@ pub fn run() -> ExitCode {
                     }
                     DiagnosticFormat::Json => write_json(&report),
                 }
-                ExitCode::from(error.exit_code())
+                CliRunOutcome::Status(i32::from(error.exit_code()))
             }
         };
     }
-    match execute(cli) {
-        Ok(code) => ExitCode::from(code),
+    match execution::execute_inner(cli, None) {
+        Ok(code) => CliRunOutcome::Status(code),
         Err(error) => {
             match format {
                 DiagnosticFormat::Human => {
@@ -126,7 +163,7 @@ pub fn run() -> ExitCode {
                 }
                 DiagnosticFormat::Json => write_json(&error.diagnostic_report()),
             }
-            ExitCode::from(error.exit_code())
+            CliRunOutcome::Status(i32::from(error.exit_code()))
         }
     }
 }
@@ -177,5 +214,31 @@ fn write_trace(format: DiagnosticFormat, trace: &DiagnosticTrace) {
 fn write_json(report: &DiagnosticReport) {
     if let Ok(json) = report.to_json() {
         let _ = writeln!(io::stderr().lock(), "{json}");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::finish_process;
+
+    #[test]
+    fn binary_exit_preserves_windows_status_beyond_eight_bits() {
+        const CHILD_MARKER: &str = "CAGEFORGE_TEST_WIDE_EXIT_CHILD";
+        const STATUS: i32 = 0x8000_0201u32 as i32;
+        if std::env::var_os(CHILD_MARKER).is_some() {
+            // The test harness child verifies the actual OS exit boundary,
+            // without invoking a sandbox or adding a production test hook.
+            let _ = finish_process(STATUS);
+            panic!("wide status should terminate the test child");
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::binary_exit_preserves_windows_status_beyond_eight_bits",
+            ])
+            .env(CHILD_MARKER, "1")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(STATUS));
     }
 }

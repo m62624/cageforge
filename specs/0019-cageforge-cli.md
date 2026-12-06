@@ -89,8 +89,9 @@ The adapter performs this sequence:
 
 The CLI reports configuration, composition, missing-configuration-feature,
 and native backend failures to stderr and returns a nonzero exit code. A child that
-exits normally returns its exit code; a signal or native lifecycle failure is
-reported without parsing human display strings as a protocol.
+exits normally returns its exit code, including its complete 32-bit Windows
+status. A signal or native lifecycle failure is reported without parsing
+human display strings as a protocol.
 
 The CLI uses inherited standard streams so interactive tools and build output
 remain visible. Applications needing captured output should use

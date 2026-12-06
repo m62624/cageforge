@@ -47,23 +47,25 @@ struct Invocation {
     source: cageforge::ProfileSourceContext,
 }
 
-/// Executes a parsed CLI request and returns the process exit code.
+/// Executes a parsed CLI request and returns the historical eight-bit
+/// embedding result. The executable preserves wider native status values.
 pub fn execute(cli: Cli) -> Result<u8, CliError> {
-    execute_inner(cli, None)
+    execute_inner(cli, None).map(|code| code as u8)
 }
 
-/// Executes a parsed request with a caller-owned lifecycle recorder.
+/// Executes a parsed request with a caller-owned lifecycle recorder and the
+/// same historical eight-bit embedding result as [`execute`].
 pub fn execute_with_trace(
     cli: Cli,
     recorder: &mut DiagnosticTraceRecorder,
 ) -> Result<u8, CliError> {
-    execute_inner(cli, Some(recorder))
+    execute_inner(cli, Some(recorder)).map(|code| code as u8)
 }
 
-fn execute_inner(
+pub(crate) fn execute_inner(
     cli: Cli,
     mut trace: Option<&mut DiagnosticTraceRecorder>,
-) -> Result<u8, CliError> {
+) -> Result<i32, CliError> {
     let operation = match &cli.command {
         Command::Run(_) => TraceOperation::RunCommand,
         Command::Schema => TraceOperation::Schema,
@@ -107,7 +109,7 @@ fn observe<T, E>(
 }
 
 #[cfg(feature = "config")]
-fn execute_permissions(command: PermissionsCommand) -> Result<u8, CliError> {
+fn execute_permissions(command: PermissionsCommand) -> Result<i32, CliError> {
     match command {
         PermissionsCommand::List(args) => execute_permissions_list(args),
         PermissionsCommand::Revoke(args) => execute_permissions_revoke(args),
@@ -116,7 +118,7 @@ fn execute_permissions(command: PermissionsCommand) -> Result<u8, CliError> {
 }
 
 #[cfg(not(feature = "config"))]
-fn execute_permissions(_command: PermissionsCommand) -> Result<u8, CliError> {
+fn execute_permissions(_command: PermissionsCommand) -> Result<i32, CliError> {
     Err(CliError::ConfigFeatureRequired)
 }
 
@@ -128,7 +130,7 @@ fn open_permission_store(path: Option<&Path>) -> Result<cageforge::PermissionSto
 }
 
 #[cfg(feature = "config")]
-fn execute_permissions_list(args: PermissionsListArgs) -> Result<u8, CliError> {
+fn execute_permissions_list(args: PermissionsListArgs) -> Result<i32, CliError> {
     let cursor = args
         .cursor
         .as_deref()
@@ -158,7 +160,7 @@ fn execute_permissions_list(args: PermissionsListArgs) -> Result<u8, CliError> {
 }
 
 #[cfg(feature = "config")]
-fn execute_permissions_revoke(args: PermissionsRevokeArgs) -> Result<u8, CliError> {
+fn execute_permissions_revoke(args: PermissionsRevokeArgs) -> Result<i32, CliError> {
     let id = cageforge::GrantId::from_hex(&args.id)
         .map_err(|_| cageforge::StoreError::InvalidGrantId)?;
     let store = open_permission_store(args.permission_store.as_deref())?;
@@ -172,7 +174,7 @@ fn execute_permissions_revoke(args: PermissionsRevokeArgs) -> Result<u8, CliErro
 }
 
 #[cfg(feature = "config")]
-fn execute_permissions_revoke_all(args: PermissionsRevokeAllArgs) -> Result<u8, CliError> {
+fn execute_permissions_revoke_all(args: PermissionsRevokeAllArgs) -> Result<i32, CliError> {
     if !args.yes {
         return Err(CliError::PermissionStoreConfirmationRequired);
     }
@@ -186,7 +188,7 @@ fn execute_permissions_revoke_all(args: PermissionsRevokeAllArgs) -> Result<u8, 
 fn execute_run(
     args: RunArgs,
     mut trace: Option<&mut DiagnosticTraceRecorder>,
-) -> Result<u8, CliError> {
+) -> Result<i32, CliError> {
     let config = observe(&mut trace, TraceOperation::LoadConfiguration, || {
         cageforge::Config::from_file_reported(&args.config)
     })?;
@@ -455,7 +457,7 @@ fn prompt_for_approval(
 }
 
 #[cfg(target_os = "windows")]
-fn execute_setup(operation: SetupCommand) -> Result<u8, CliError> {
+fn execute_setup(operation: SetupCommand) -> Result<i32, CliError> {
     let setup = cageforge::WindowsSetup::new(cageforge::WindowsSetupConfig::new());
     match operation {
         SetupCommand::Install => {
@@ -513,7 +515,7 @@ fn warn_if_windows_setup_is_unavailable() {
 fn execute_run(
     _args: RunArgs,
     _trace: Option<&mut DiagnosticTraceRecorder>,
-) -> Result<u8, CliError> {
+) -> Result<i32, CliError> {
     Err(CliError::ConfigFeatureRequired)
 }
 
@@ -649,7 +651,7 @@ fn platform_minimal_root(current_directory: &Path) -> Result<PathBuf, CliError> 
 fn execute_native(
     invocation: Invocation,
     trace: Option<&mut DiagnosticTraceRecorder>,
-) -> Result<u8, CliError> {
+) -> Result<i32, CliError> {
     let source = invocation.source.clone();
     execute_native_inner(invocation, trace).map_err(|error| enrich_native_error(source, error))
 }
@@ -661,7 +663,7 @@ fn execute_native(
 fn execute_native_inner(
     invocation: Invocation,
     mut trace: Option<&mut DiagnosticTraceRecorder>,
-) -> Result<u8, CliError> {
+) -> Result<i32, CliError> {
     if let (Some(recorder), Some(backend)) = (trace.as_deref_mut(), TraceBackend::current()) {
         recorder.set_backend(backend);
     }
@@ -683,7 +685,7 @@ fn execute_native_inner(
     if let Some(recorder) = trace {
         recorder.record_workload_exit(status);
     }
-    Ok(status.code().unwrap_or(1) as u8)
+    Ok(status.code().unwrap_or(1))
 }
 
 #[cfg(all(
@@ -705,7 +707,7 @@ fn enrich_native_error(source: cageforge::ProfileSourceContext, error: CliError)
 fn execute_native(
     _invocation: Invocation,
     _trace: Option<&mut DiagnosticTraceRecorder>,
-) -> Result<u8, CliError> {
+) -> Result<i32, CliError> {
     let Invocation {
         command,
         effective,
@@ -722,12 +724,12 @@ fn execute_native(
 }
 
 #[cfg(feature = "config")]
-fn execute_schema() -> Result<u8, CliError> {
+fn execute_schema() -> Result<i32, CliError> {
     println!("{}", cageforge::config_schema_json()?);
     Ok(0)
 }
 
 #[cfg(not(feature = "config"))]
-fn execute_schema() -> Result<u8, CliError> {
+fn execute_schema() -> Result<i32, CliError> {
     Err(CliError::ConfigFeatureRequired)
 }

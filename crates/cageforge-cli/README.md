@@ -178,7 +178,8 @@ argument, not a Cageforge option. Both flags are listed by `--help`.
 
 The opt-in `--diagnostic-trace` adds bounded lifecycle observations to a failure
 report, or a separate trace record on standard error on success. It preserves
-standard output and the original exit status. Native operation collection is
+standard output and the original exit status, including the full 32-bit
+Windows status. Native operation collection is
 unavailable in the current implementation on Linux, macOS and Windows; the
 trace explicitly reports that limitation. An observed error or nonzero child
 exit is not by itself evidence of a policy denial. Collection includes no raw

@@ -206,7 +206,8 @@ The recorder retains at most 128 events and 32 KiB of serialized event data
 (excluding the fixed envelope), with lower caller-selected limits and explicit
 dropped counts. Execution IDs are process-local, not child PIDs. Each recorder
 has its own sequence. Reported failure events include only the typed portable
-category and stage, not arbitrary report text or error details. No native
+category and stage, not arbitrary report text or error details. Workload
+exit observations preserve unsigned 32-bit Windows status values. No native
 syscall or audit collector is active on any
 of the three supported operating systems; the trace does not claim otherwise.
 

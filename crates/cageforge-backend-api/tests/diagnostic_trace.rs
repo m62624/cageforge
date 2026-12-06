@@ -156,3 +156,18 @@ fn nonzero_workload_exit_is_an_observation_not_a_policy_failure() {
     assert_eq!(trace.events[0].outcome, TraceOutcome::Completed);
     assert_eq!(trace.events[0].attribution, TraceAttribution::Observation);
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_workload_exit_keeps_the_unsigned_status_in_both_formats() {
+    use std::os::windows::process::ExitStatusExt;
+    let status = std::process::ExitStatus::from_raw(0x8000_0201);
+    let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+    recorder.record_workload_exit(status);
+    let trace = recorder.finish();
+    assert_eq!(trace.events[0].exit_code, Some(0x8000_0201));
+    assert_eq!(trace.events[0].attribution, TraceAttribution::Observation);
+    let json: serde_json::Value = serde_json::from_str(&trace.to_json().unwrap()).unwrap();
+    assert_eq!(json["events"][0]["exit_code"], 0x8000_0201u32);
+    assert!(trace.render_human().contains("2147484161"));
+}
