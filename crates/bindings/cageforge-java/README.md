@@ -44,7 +44,7 @@ This example selects the profile for the current host and uses
 
 ```kotlin
 import ai.cageforge.Cageforge
-import ai.cageforge.PermissionGrant
+import ai.cageforge.PermissionApprover
 import ai.cageforge.RuntimeContext
 import java.nio.file.Files
 import java.nio.file.Path
@@ -65,7 +65,7 @@ Cageforge.checkToml(config, context = context)
 
 val request = Cageforge.permissionRequest(config, context = context)
 request.use { preflight ->
-    preflight.approve().use { grant ->
+    PermissionApprover().approve(preflight).use { grant ->
         Cageforge.fromTomlFile(profile, context = context, grant = grant, request = preflight).use { sandbox ->
             sandbox.launch().use { process ->
                 process.stdout?.bufferedReader()?.use { reader ->
@@ -232,6 +232,12 @@ native package resources use the same Rust report contract from packaged
 metadata, including before the JNI library can be loaded.
 CLI trace flags are CLI options, not JVM API arguments.
 
+Before launch, `Cageforge.traceSupportJson()` reports which file events the host can
+observe. On Windows, `windows_file_audit_policy` and
+`windows_handle_manipulation_audit_policy` each report the system success and
+failure flags, or the Win32 error from querying that policy. To record access
+to a specific file, see [Windows file access auditing](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-file-access-auditing).
+
 ## Windows setup and native resources
 
 Windows provisioning is explicit because installation can require UAC. An
@@ -285,9 +291,3 @@ windows_named_pipe_mode = "os_policy"
 ```
 
 Select this profile only for commands permitted to contact other local applications. An exact pipe list or mandatory strict ceiling prevents this opt-in. Filesystem, network and process policies apply independently.
-
-Call `Cageforge.traceSupportJson()` before launch to read the native target, collector availability
-and the explanation of file-open coverage as JSON. On Windows,
-`windows_file_audit_policy` and `windows_handle_manipulation_audit_policy` give
-the system File System and Handle Manipulation audit flags, respectively. Each
-includes its own Win32 error if querying that subcategory failed.

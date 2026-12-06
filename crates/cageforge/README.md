@@ -355,8 +355,9 @@ Gateway-configuration errors use
 `gateway_config_diagnostic_report`. `native_diagnostic_report` preserves separately retained execution errors as
 ordered related reports. `DiagnosticTraceRecorder` supports
 caller-selected bounded lifecycle observations and separate trace sinks,
-without changing the operation result. Native OS event collection is not
-currently available.
+without changing the operation result. On Windows, the trace can also include file
+access events from the Security log. For the required audit policies, file settings,
+and trace fields, see [Windows file access auditing](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-file-access-auditing).
 
 The public API is synchronous. Internal network gateways may use helper
 threads or asynchronous tasks. An async application only needs to run the

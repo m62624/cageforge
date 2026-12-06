@@ -190,7 +190,8 @@ trace describes the selected backend's file-open visibility under
 subcategory's success and failure flags. `windows_handle_manipulation_audit_policy`
 reports those flags for Audit Handle Manipulation. If failure auditing is off,
 denied handle requests may be missing. Each field carries its own Win32 query error
-if its settings could not be read.
+if its settings could not be read. For instructions on enabling the events for
+one file, see [Windows file access auditing](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-file-access-auditing).
 Per-user policy and the object's audit entries can affect individual records. After spawn, `workload_output` identifies
 the child's inherited standard streams. The child's own explanation stays
 in its original language on those streams. When a backend returns an exit

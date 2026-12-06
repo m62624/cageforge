@@ -442,6 +442,52 @@ fn describe(error: &WindowsBackendError) -> String {
 }
 ```
 
-The report is also available through the `cageforge` facade and CLI. Optional
-lifecycle tracing is shared across the supported OSes; it does not currently
-collect native syscall or audit events.
+The report is also available through the `cageforge` facade and CLI.
+
+## Windows file access auditing
+
+Ordinary sandbox runs and lifecycle traces work with the existing Windows audit
+policy. For additional evidence about a service opening a configuration file,
+Windows can record a denied handle request (Security event 4656) or use of the
+file-read or directory-list right (4663). Cageforge reads matching records for
+the traced process. Sandbox setup and UAC approval leave audit settings unchanged.
+
+1. **Configure the Windows audit policy.** As an administrator, open
+   `secpol.msc` and navigate to **Advanced Audit Policy Configuration → System
+   Audit Policies → Object Access**. In **Audit File System** and **Audit
+   Handle Manipulation**, record the current settings, select **Configure the
+   following audit events**, then select **Success** and **Failure**. These are
+   system policies. On managed machines, the administrator can configure the
+   corresponding Group Policy. This combination covers both successful reads
+   and denied handle requests.
+2. **Select the file and the sandbox identity.** In File Explorer, open the
+   configuration file's **Properties → Security → Advanced → Auditing → Add →
+   Select a principal**. Select the owner's offline sandbox account for disabled
+   or proxy-routed networking, or the online account for direct networking.
+   The Rust setup result exposes the names through `details.accounts().offline_name()`
+   and `details.accounts().online_name()`. For a CLI profile that permits
+   `whoami.exe`, running it with `/user` under that profile also prints the
+   workload account and SID.
+3. **Choose what to record.** In the auditing entry select **Type → Fail**
+   and **Show advanced permissions → List folder / read data**. Apply the entry
+   to this file. Choose **All** instead of **Fail** to record successful reads
+   as well. Entries on the **Auditing** tab control logging; the file's access
+   permissions still govern whether the service can open it.
+4. **Repeat the workload with tracing.** Add `--diagnostic-trace` before the
+   CLI's `run` command. Add `--diagnostic-format json` for machine-readable
+   output. The host collecting the trace needs access to the Security log.
+   The trace reports system policy under `windows_file_audit_policy` and
+   `windows_handle_manipulation_audit_policy`. Each has independent success
+   and failure flags, or a Win32 error if the policy query failed.
+
+In a human trace, `Windows system Audit Handle Manipulation: success disabled,
+failure disabled` means Windows may omit a 4656 denial even when the service
+receives access denied. If both policies are enabled and the trace is empty,
+check the audit entry for the workload account, any per-user policy, and the
+host's access to the Security log. A trace with `delivery_timed_out` may have
+finished before Windows delivered the record. The trace omits file names. A
+recorded denial alone does not establish why a service exited. To undo temporary auditing, remove
+the file auditing entry you added and restore the previous policy settings.
+
+See Microsoft's [advanced audit policy settings](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/advanced-security-audit-policy-settings)
+and [file and folder auditing instructions](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/apply-a-basic-audit-policy-on-a-file-or-folder).

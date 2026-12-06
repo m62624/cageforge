@@ -199,8 +199,8 @@ The Rust facade provides `DiagnosticReport` and caller-owned lifecycle
 recording. Python's `CageforgeError.diagnostic_json` and the JVM's
 `CageforgeException.getDiagnosticJson()` expose the same report schema when
 available. These interfaces preserve the original operation result; an OS
-status alone is not evidence of a policy denial. The current trace records
-Cageforge lifecycle events, not native audit or syscall events.
+status alone is not evidence of a policy denial. Windows traces can also report
+audited file access for the workload. For setup and an explanation of missing events, see [Windows file access auditing](crates/cageforge-windows/README.md#windows-file-access-auditing).
 
 See the [CLI diagnostics guide](crates/cageforge-cli/README.md#diagnostic-reports)
 and [structured diagnostics specification](specs/0026-structured-configuration-diagnostics.md).

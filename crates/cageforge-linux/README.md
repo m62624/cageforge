@@ -504,6 +504,5 @@ fn describe(error: &LinuxBackendError) -> String {
 }
 ```
 
-The report is also available through the `cageforge` facade and CLI. Optional
-lifecycle tracing is shared across the supported OSes; it does not currently
-collect native syscall or audit events.
+The report is also available through the `cageforge` facade and CLI. On Linux,
+the trace records sandbox lifecycle events. File-open events are unavailable.

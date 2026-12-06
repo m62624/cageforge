@@ -210,6 +210,12 @@ packaged native resources identify the known required basename rather than
 a private installation path.
 CLI trace flags are CLI options, not Python API arguments.
 
+Before launch, `Cageforge.trace_support_json()` reports which file events the host can
+observe. On Windows, `windows_file_audit_policy` and
+`windows_handle_manipulation_audit_policy` each report the system success and
+failure flags, or the Win32 error from querying that policy. To record access
+to a specific file, see [Windows file access auditing](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-file-access-auditing).
+
 ## Windows setup and native resources
 
 Windows provisioning is explicit because installation can require UAC. Before
@@ -253,9 +259,3 @@ windows_named_pipe_mode = "os_policy"
 ```
 
 Select this profile only for commands permitted to contact other local applications. An exact pipe list or mandatory strict ceiling prevents this opt-in. Filesystem, network and process policies apply independently.
-
-Call `Cageforge.trace_support_json()` before launch to read the native target, collector availability
-and the explanation of file-open coverage as JSON. On Windows,
-`windows_file_audit_policy` and `windows_handle_manipulation_audit_policy` give
-the system File System and Handle Manipulation audit flags, respectively. Each
-includes its own Win32 error if querying that subcategory failed.
