@@ -213,8 +213,8 @@ CLI trace flags are CLI options, not Python API arguments.
 Before launch, `Cageforge.trace_support_json()` reports which file events the host can
 observe. On Windows, `windows_file_audit_policy` and
 `windows_handle_manipulation_audit_policy` each report the system success and
-failure flags, or the Win32 error from querying that policy. To record access
-to a specific file, see [Windows file access auditing](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-file-access-auditing).
+failure flags, or the Win32 error from querying that policy. For file access auditing and `windows_filtering_platform_connection_audit_policy`
+for outbound denials, see [Windows diagnostic auditing](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-diagnostic-auditing).
 
 ## Windows setup and native resources
 

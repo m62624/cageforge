@@ -2,7 +2,9 @@
 """Run the same service through the installed native CLI in each CI guest."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 import json
+import socket
 from pathlib import Path
 import subprocess
 import sys
@@ -53,7 +55,7 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
         }[OS]
         if OS == "windows":
             audit = record["windows_file_audit"]
-            expected = "available" if "win32_error" not in audit or audit["denied_requests"] or audit["read_accesses"] else "unavailable"
+            expected = "available" if "win32_error" not in audit or "win32_error" not in record["windows_network_audit"] or audit["denied_requests"] or audit["read_accesses"] else "unavailable"
             assert record["collectors"]["native_operations"] == expected
             requests = [e for e in record["events"] if e["operation"] == "windows_file_handle_request"]
             assert len(requests) == audit["denied_requests"]
@@ -95,6 +97,98 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
     for private in ("secret-fixture-value", name, authored.decode().strip()):
         if private:
             assert private not in trace
+
+
+@contextmanager
+def connection_failure_auditing():
+    """Temporarily enable only the failure bit on the disposable Windows CI host."""
+    import ctypes
+    import os
+    import uuid
+    from ctypes import wintypes
+
+    if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise RuntimeError("network audit fixture requires a disposable hosted Windows runner")
+    category = uuid.UUID("0cce9226-69ae-11d9-bed3-505054503030")
+    guid = ctypes.c_ubyte * 16
+
+    class Policy(ctypes.Structure):
+        _fields_ = [("subcategory", guid), ("flags", wintypes.DWORD), ("category", guid)]
+
+    api = ctypes.WinDLL("advapi32", use_last_error=True)
+    api.AuditQuerySystemPolicy.argtypes = [ctypes.POINTER(guid), wintypes.ULONG,
+                                          ctypes.POINTER(ctypes.POINTER(Policy))]
+    api.AuditQuerySystemPolicy.restype = ctypes.c_ubyte
+    api.AuditFree.argtypes = [ctypes.c_void_p]
+    api.AuditFree.restype = None
+
+    def failure_enabled():
+        result = ctypes.POINTER(Policy)()
+        if not api.AuditQuerySystemPolicy(ctypes.byref(guid.from_buffer_copy(category.bytes_le)),
+                                          1, ctypes.byref(result)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            return bool(result.contents.flags & 2)
+        finally:
+            api.AuditFree(result)
+
+    original = failure_enabled()
+    setting = ["auditpol.exe", "/set", f"/subcategory:{{{category}}}"]
+    try:
+        if not original:
+            subprocess.run([*setting, "/failure:enable"], check=True)
+        assert failure_enabled()
+        yield
+    finally:
+        if not original:
+            subprocess.run([*setting, "/failure:disable"], check=True)
+            assert not failure_enabled()
+
+
+def check_network_denials(workspace, service, profile):
+    def run(ports, mode, fmt):
+        command = [CLI, "--diagnostic-trace", "--diagnostic-format", fmt, "run",
+                   "--config", profile, "--approve", "--", service, "--connect", mode, *map(str, ports)]
+        result = subprocess.run(command, cwd=workspace, capture_output=True, timeout=60)
+        assert result.returncode == int(mode == "required"), (mode, result.stderr)
+        assert not result.stdout
+        authored = b"connect denied\n"
+        assert result.stderr.startswith(authored), result.stderr
+        trace = result.stderr[len(authored):].decode()
+        if fmt == "human":
+            for port in ports:
+                assert f"TCP to 127.0.0.1:{port}, blocked by WFP filter " in trace, trace
+            return
+        record = json.loads(trace)
+        audit = record["windows_network_audit"]
+        assert "win32_error" not in audit and not audit["delivery_timed_out"], audit
+        assert record["windows_filtering_platform_connection_audit_policy"]["failure"] is True
+        events = [e for e in record["events"] if e["operation"] == "windows_outbound_connection"]
+        observed = set()
+        for event in events:
+            assert event["attribution"] == "observation" and event["outcome"] == "failed"
+            block = event["windows_security_5157"]
+            assert block["protocol"] == 6 and block["destination_address"] == "127.0.0.1"
+            assert block["filter_id"] > 0
+            observed.add(block["destination_port"])
+        assert observed == set(ports), (ports, observed, record)
+        assert any(e["operation"] == "workload_exit" and e["exit_code"] == result.returncode
+                   for e in record["events"])
+
+    with ExitStack() as resources:
+        ports = []
+        for _ in range(4):
+            listener = resources.enter_context(socket.socket())
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            ports.append(listener.getsockname()[1])
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            tasks = [pool.submit(run, ports[:2], "required", "json"),
+                     pool.submit(run, ports[2:], "optional", "json")]
+            for task in tasks:
+                task.result()
+        run(ports[:2], "optional", "human")
+    print("windows: Security 5157 observed for both destinations per process, including recovered denials")
 
 
 def check_missing_executable(workspace, profile, runtime):
@@ -165,6 +259,9 @@ def main():
             blocked.write_bytes(b"secret-fixture-value")
             blocked.chmod(0)
         try:
+            if audited_file:
+                with connection_failure_auditing():
+                    check_network_denials(workspace, service, profile)
             for mode in modes:
                 exercise(workspace, service, profile, mode, None)
                 exercise(workspace, service, profile, mode, "human")

@@ -2,7 +2,7 @@
 
 //! Public Windows child lifecycle over the authenticated command runner.
 
-mod file_audit;
+mod audit;
 
 use std::io::{Read, Write};
 use std::process::ExitStatus;
@@ -79,7 +79,7 @@ impl cageforge_backend_api::SandboxChild for WindowsChild {
         recorder: &mut cageforge_backend_api::DiagnosticTraceRecorder,
     ) {
         if let Some(session) = self.session.as_ref().filter(|session| session.finished()) {
-            recorder.record_windows_file_audit(file_audit::lookup(session.verified_process()));
+            audit::collect(session.verified_process(), recorder);
         }
     }
 

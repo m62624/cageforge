@@ -444,7 +444,14 @@ fn describe(error: &WindowsBackendError) -> String {
 
 The report is also available through the `cageforge` facade and CLI.
 
-## Windows file access auditing
+## Windows diagnostic auditing
+
+Use `cageforge-cli --diagnostic-trace run` with your usual profile and command.
+Add `--diagnostic-format json` before `run` to read the same observations as JSON.
+The host needs read access to the Windows Security log. Cageforge checks the
+audit settings and leaves them unchanged.
+
+### Windows file access auditing
 
 Ordinary sandbox runs and lifecycle traces work with the existing Windows audit
 policy. For additional evidence about a service opening a configuration file,
@@ -491,3 +498,41 @@ the file auditing entry you added and restore the previous policy settings.
 
 See Microsoft's [advanced audit policy settings](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/advanced-security-audit-policy-settings)
 and [file and folder auditing instructions](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/apply-a-basic-audit-policy-on-a-file-or-folder).
+
+### Outbound connection denials
+
+To see where a service tried to connect, open `secpol.msc` as an administrator.
+Under **Advanced Audit Policy Configuration → System Audit Policies → Object
+Access**, open **Audit Filtering Platform Connection**. Record the original
+settings, select **Configure the following audit events**, and enable
+**Failure**. On a managed machine, the administrator can set the same subcategory
+through Group Policy. Failure auditing is sufficient for Security event 5157.
+The file and folder auditing entries above apply only to file access.
+
+Run the service with tracing. For example, a human trace can contain this line:
+
+```text
+5. outbound connection (Windows Security 5157): failed (observation), TCP to 127.0.0.1:443, blocked by WFP filter 67434
+```
+
+In JSON the event has `operation: "windows_outbound_connection"` and a
+`windows_security_5157` object with `destination_address`, `destination_port`,
+`protocol` (6 for TCP, 17 for UDP), and `filter_id`. The run-time filter ID
+identifies the filter Windows reported. It does not by itself identify a
+Cageforge profile rule. The address is the peer the process tried to reach.
+For a connection to a proxy, that can be the proxy address. DNS names, URLs
+and traffic contents are outside this event.
+
+Each delivered denial for the traced process has its own entry, including
+repeated destinations. Cageforge reads the existing records for the process
+lifetime and subscribes to later deliveries within a two-second window.
+`windows_network_audit.additional_records` identifies overflow past the
+32-record scan limit. The trace's event and byte budgets can also omit entries.
+If no record arrived, inspect `windows_filtering_platform_connection_audit_policy`
+for the system failure-audit setting and `windows_network_audit` for a timeout
+or Win32 query error. A service can also fail to connect because the network
+is unreachable or the peer refused the connection. Neither requires a WFP
+block. Restore the previous audit setting after temporary troubleshooting.
+
+See Microsoft's [Security 5157 field reference](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-5157)
+and [Filtering Platform Connection audit policy](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/audit-filtering-platform-connection).

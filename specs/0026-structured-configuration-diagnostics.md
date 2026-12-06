@@ -242,12 +242,23 @@ failure flags or its own Win32 query error. With failure auditing disabled,
 handle denials may be absent even when the process receives access denied;
 per-user policy and the object audit entries also affect coverage.
 
-The subscription reads the initial results and waits for notifications of
+The file subscription reads the initial results and waits for notifications of
 matching records for the completed process lifetime. It returns the first
 available batch. If no match arrives within the two-second delivery window,
 `delivery_timed_out` is true. Later records may still appear. An incomplete
 lookup preserves its Win32 status and any observations already obtained.
 A capped lookup indicates when additional records exist.
+
+An outbound Windows Filtering Platform block is an observed failed connection.
+Security event 5157 must match the held workload process ID, its lifetime and
+the outbound direction. Each delivered record retains the numerical destination
+IP address, port, IP protocol number and run-time filter ID. Multiple records
+remain separate, including repeats. The network subscription drains existing
+records and accepts subsequent notifications until its delivery window or scan
+limit. The trace reports native overflow, delivery timeout and query errors
+independently of the workload outcome. System Filtering Platform Connection
+audit flags are reported separately from file audit flags. A filter ID alone
+does not establish who owns the filter or why the workload exited.
 
 Default reports exclude environment values, credentials, pipe payloads,
 file contents, raw command arguments and raw traces. Human output escapes

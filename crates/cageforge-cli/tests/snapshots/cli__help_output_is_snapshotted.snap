@@ -33,7 +33,7 @@ Options:
           [default: human]
 
       --diagnostic-trace
-          Trace the sandbox lifecycle and available Windows file audit events
+          Trace the sandbox lifecycle and available Windows file and network audit events
 
   -h, --help
           Print help (see a summary with '-h')

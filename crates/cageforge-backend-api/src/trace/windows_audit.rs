@@ -4,16 +4,22 @@
 
 use windows_sys::Win32::Foundation::{ERROR_INVALID_DATA, GetLastError};
 use windows_sys::Win32::Security::Authentication::Identity::{
-    Audit_ObjectAccess_FileSystem, Audit_ObjectAccess_Handle, AuditFree, AuditQuerySystemPolicy,
-    POLICY_AUDIT_EVENT_FAILURE, POLICY_AUDIT_EVENT_SUCCESS,
+    Audit_ObjectAccess_FileSystem, Audit_ObjectAccess_FirewallConnection,
+    Audit_ObjectAccess_Handle, AuditFree, AuditQuerySystemPolicy, POLICY_AUDIT_EVENT_FAILURE,
+    POLICY_AUDIT_EVENT_SUCCESS,
 };
 
 use super::WindowsFileAuditPolicy;
 
-pub(super) fn policies() -> (WindowsFileAuditPolicy, WindowsFileAuditPolicy) {
+pub(super) fn policies() -> (
+    Option<WindowsFileAuditPolicy>,
+    Option<WindowsFileAuditPolicy>,
+    Option<WindowsFileAuditPolicy>,
+) {
     (
-        query(&Audit_ObjectAccess_FileSystem),
-        query(&Audit_ObjectAccess_Handle),
+        Some(query(&Audit_ObjectAccess_FileSystem)),
+        Some(query(&Audit_ObjectAccess_Handle)),
+        Some(query(&Audit_ObjectAccess_FirewallConnection)),
     )
 }
 

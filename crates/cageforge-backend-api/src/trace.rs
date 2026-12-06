@@ -58,9 +58,15 @@ pub struct DiagnosticTrace {
     /// System Audit Handle Manipulation settings affecting Security 4656 visibility.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub windows_handle_manipulation_audit_policy: Option<WindowsFileAuditPolicy>,
+    /// System Filtering Platform Connection policy for Security 5157.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub windows_filtering_platform_connection_audit_policy: Option<WindowsFileAuditPolicy>,
     /// Outcome of looking for existing Windows Security file audit records.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub windows_file_audit: Option<WindowsFileAuditResult>,
+    /// Delivery status of the outbound connection denial lookup.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub windows_network_audit: Option<WindowsNetworkAuditResult>,
     /// Recorded public operation events, in observation order.
     pub events: Vec<DiagnosticTraceEvent>,
     /// Number of observations not retained because of the configured budget.
@@ -87,6 +93,9 @@ pub struct DiagnosticTraceSupport {
     /// System Audit Handle Manipulation settings affecting Security 4656 visibility.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub windows_handle_manipulation_audit_policy: Option<WindowsFileAuditPolicy>,
+    /// System Filtering Platform Connection policy for Security 5157.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub windows_filtering_platform_connection_audit_policy: Option<WindowsFileAuditPolicy>,
 }
 
 /// Result of reading the system-wide Windows File System audit subcategory.
@@ -109,7 +118,7 @@ pub enum WindowsFileAuditPolicy {
 }
 
 /// Evidence from the completed workload's window in the Windows Security log.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct WindowsFileAuditResult {
     /// Number of matching denied file-object handle requests examined.
     pub denied_requests: u8,
@@ -122,6 +131,31 @@ pub struct WindowsFileAuditResult {
     /// Error querying the process identity, lifetime or log. Earlier observations survive.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub win32_error: Option<u32>,
+}
+
+/// Coverage of the Security 5157 lookup for one verified process lifetime.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct WindowsNetworkAuditResult {
+    /// A further event existed beyond the native scan limit.
+    pub additional_records: bool,
+    /// No matching denial was delivered within the bounded wait.
+    pub delivery_timed_out: bool,
+    /// Win32 status if querying or decoding a record failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub win32_error: Option<u32>,
+}
+
+/// Outbound destination and blocking WFP filter reported by Security event 5157.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct WindowsNetworkDenial {
+    /// Numerical IP address from the OS record.
+    pub destination_address: std::net::IpAddr,
+    /// Destination port from the OS record.
+    pub destination_port: u16,
+    /// IP protocol number (6 for TCP, 17 for UDP).
+    pub protocol: u8,
+    /// Run-time WFP filter identifier. Its owner is unknown.
+    pub filter_id: u64,
 }
 
 /// Limits for a trace. Event JSON bytes and count are bounded separately
@@ -201,6 +235,9 @@ pub struct DiagnosticTraceEvent {
     /// arbitrary report strings or confidential operation inputs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure: Option<TraceFailure>,
+    /// Outbound WFP block, when the OS supplied its endpoint and filter ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub windows_security_5157: Option<WindowsNetworkDenial>,
 }
 
 /// Portable classification recorded for a reported failure event.
@@ -241,6 +278,8 @@ pub enum TraceOperation {
     WindowsFileHandleRequest,
     /// Windows Security 4663 use of ReadData or ListDirectory.
     WindowsFileReadAccess,
+    /// Windows Filtering Platform blocked an outbound connection.
+    WindowsOutboundConnection,
     /// Recorded child exit status.
     WorkloadExit,
     /// Persistent permission-store operation.
@@ -285,12 +324,12 @@ impl DiagnosticTraceSupport {
 
     fn for_backend(backend: Option<TraceBackend>) -> Self {
         #[cfg(target_os = "windows")]
-        let (file_policy, handle_policy) = backend
+        let (file_policy, handle_policy, network_policy) = backend
             .filter(|b| *b == TraceBackend::Windows)
             .map(|_| windows_audit::policies())
-            .unzip();
+            .unwrap_or_default();
         #[cfg(not(target_os = "windows"))]
-        let (file_policy, handle_policy) = (None, None);
+        let (file_policy, handle_policy, network_policy) = (None, None, None);
         let file_open_limitation = backend.map(|backend| match backend {
             TraceBackend::Linux => {
                 "The Linux helper reports command-start errors and exit status. Its status channel carries no file-open results from the service."
@@ -315,6 +354,7 @@ impl DiagnosticTraceSupport {
             file_open_limitation,
             windows_file_audit_policy: file_policy,
             windows_handle_manipulation_audit_policy: handle_policy,
+            windows_filtering_platform_connection_audit_policy: network_policy,
         }
     }
 
@@ -340,6 +380,8 @@ impl DiagnosticTraceRecorder {
                 windows_file_audit_policy: None,
                 windows_handle_manipulation_audit_policy: None,
                 windows_file_audit: None,
+                windows_network_audit: None,
+                windows_filtering_platform_connection_audit_policy: None,
                 events: Vec::new(),
                 dropped_events: 0,
                 truncated: false,
@@ -359,6 +401,9 @@ impl DiagnosticTraceRecorder {
         self.trace.windows_file_audit_policy = support.windows_file_audit_policy;
         self.trace.windows_handle_manipulation_audit_policy =
             support.windows_handle_manipulation_audit_policy;
+        self.trace
+            .windows_filtering_platform_connection_audit_policy =
+            support.windows_filtering_platform_connection_audit_policy;
     }
 
     /// Marks a successfully launched workload whose output goes directly to
@@ -393,6 +438,29 @@ impl DiagnosticTraceRecorder {
                 TraceOutcome::Completed,
             );
         }
+    }
+
+    /// Records an OS-observed block within the ordinary event and byte budgets.
+    pub fn record_windows_network_denial(&mut self, denial: WindowsNetworkDenial) {
+        self.push_event(DiagnosticTraceEvent {
+            sequence: self.next_sequence,
+            operation: TraceOperation::WindowsOutboundConnection,
+            outcome: TraceOutcome::Failed,
+            attribution: TraceAttribution::Observation,
+            exit_code: None,
+            signal: None,
+            failure: None,
+            windows_security_5157: Some(denial),
+        });
+        self.trace.collectors.native_operations = TraceCollectorAvailability::Available;
+    }
+
+    /// Records the independent delivery status for the connection lookup.
+    pub fn record_windows_network_audit(&mut self, result: WindowsNetworkAuditResult) {
+        if result.win32_error.is_none() {
+            self.trace.collectors.native_operations = TraceCollectorAvailability::Available;
+        }
+        self.trace.windows_network_audit = Some(result);
     }
 
     /// Records a fixed-label observation.
@@ -509,7 +577,12 @@ impl DiagnosticTraceRecorder {
             exit_code,
             signal,
             failure,
+            windows_security_5157: None,
         };
+        self.push_event(event);
+    }
+
+    fn push_event(&mut self, event: DiagnosticTraceEvent) {
         self.next_sequence = self.next_sequence.saturating_add(1);
         // Event fields are fixed-size typed values; their serialization is
         // bounded and contains no caller-supplied strings.
@@ -586,6 +659,10 @@ impl DiagnosticTrace {
                 "Windows system Audit Handle Manipulation",
                 self.windows_handle_manipulation_audit_policy,
             ),
+            (
+                "Windows system Audit Filtering Platform Connection",
+                self.windows_filtering_platform_connection_audit_policy,
+            ),
         ] {
             let Some(policy) = policy else { continue };
             use std::fmt::Write as _;
@@ -627,6 +704,23 @@ impl DiagnosticTrace {
                 let _ = write!(output, ", lookup incomplete (Win32 error {code})");
             }
         }
+        if let Some(audit) = self.windows_network_audit {
+            if audit.delivery_timed_out {
+                output.push_str(
+                    "\n  No outbound Security 5157 denial arrived within the delivery window.",
+                );
+            }
+            if audit.additional_records {
+                output.push_str(
+                    "\n  Additional outbound Security 5157 records omitted (exact count unknown).",
+                );
+            }
+            if let Some(code) = audit.win32_error {
+                output.push_str(&format!(
+                    "\n  Security 5157 lookup incomplete (Win32 error {code})."
+                ));
+            }
+        }
         for event in &self.events {
             output.push_str(&format!(
                 "\n  {}. {}: {} ({})",
@@ -637,6 +731,19 @@ impl DiagnosticTrace {
             ));
             if let Some(code) = event.exit_code {
                 output.push_str(&format!(", exit code {code}"));
+            }
+            if let Some(block) = event.windows_security_5157 {
+                let protocol = match block.protocol {
+                    6 => "TCP".to_owned(),
+                    17 => "UDP".to_owned(),
+                    number => format!("IP protocol {number}"),
+                };
+                let endpoint =
+                    std::net::SocketAddr::new(block.destination_address, block.destination_port);
+                output.push_str(&format!(
+                    ", {protocol} to {endpoint}, blocked by WFP filter {}",
+                    block.filter_id
+                ));
             }
             if let Some(signal) = event.signal {
                 output.push_str(&format!(", signal {signal}"));
@@ -739,6 +846,7 @@ impl TraceOperation {
             Self::WindowsFileReadAccess => {
                 "read file data or list directory (Windows Security 4663)"
             }
+            Self::WindowsOutboundConnection => "outbound connection (Windows Security 5157)",
             Self::WorkloadExit => "workload exit",
             Self::PermissionStore => "permission store",
             Self::Schema => "configuration schema",

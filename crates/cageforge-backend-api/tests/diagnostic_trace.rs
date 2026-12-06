@@ -344,3 +344,40 @@ fn windows_audit_denials_are_separate_observations_even_when_the_service_succeed
         2
     );
 }
+
+#[test]
+fn repeated_network_denials_preserve_endpoints_and_the_event_budget() {
+    use cageforge_backend_api::{WindowsNetworkAuditResult, WindowsNetworkDenial};
+
+    let mut recorder = DiagnosticTraceRecorder::new(DiagnosticTraceOptions::new(2, usize::MAX));
+    for port in [443, 443, 8443] {
+        recorder.record_windows_network_denial(WindowsNetworkDenial {
+            destination_address: std::net::Ipv6Addr::LOCALHOST.into(),
+            destination_port: port,
+            protocol: 6,
+            filter_id: 42,
+        });
+    }
+    recorder.record_windows_network_audit(WindowsNetworkAuditResult::default());
+    let trace = recorder.finish();
+    assert_eq!(trace.dropped_events, 1);
+    let json = serde_json::to_value(&trace).unwrap();
+    let events = json["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2);
+    for event in events {
+        assert_eq!(event["operation"], "windows_outbound_connection");
+        assert_eq!(event["attribution"], "observation");
+        assert_eq!(event["outcome"], "failed");
+        assert_eq!(event["windows_security_5157"]["destination_address"], "::1");
+        assert_eq!(event["windows_security_5157"]["destination_port"], 443);
+        assert_eq!(event["windows_security_5157"]["protocol"], 6);
+        assert_eq!(event["windows_security_5157"]["filter_id"], 42);
+    }
+    assert_eq!(
+        trace
+            .render_human()
+            .matches("TCP to [::1]:443, blocked by WFP filter 42")
+            .count(),
+        2
+    );
+}

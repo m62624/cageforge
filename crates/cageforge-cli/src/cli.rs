@@ -22,7 +22,7 @@ pub struct Cli {
     /// Select human-readable or JSON diagnostics on stderr.
     #[arg(long, global = true, value_enum, default_value_t = DiagnosticFormat::Human)]
     pub diagnostic_format: DiagnosticFormat,
-    /// Trace the sandbox lifecycle and available Windows file audit events.
+    /// Trace the sandbox lifecycle and available Windows file and network audit events.
     #[arg(long, global = true)]
     pub diagnostic_trace: bool,
     #[command(subcommand)]

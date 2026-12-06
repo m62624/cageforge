@@ -4,41 +4,26 @@
 //! built from the held process handle and its token, never from command input.
 //! Only matching event handles are counted. No event payload is rendered.
 
-use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
-
+use super::{DELIVERY_BUDGET, EventHandle, FAILURE_KEYWORD, SCAN_LIMIT, notification, subscribe};
 use cageforge_backend_api::WindowsFileAuditResult;
-use windows_sys::Win32::Foundation::{
-    ERROR_INVALID_DATA, ERROR_NO_MORE_ITEMS, ERROR_TIMEOUT, FILETIME, GetLastError, SYSTEMTIME,
-    WAIT_OBJECT_0, WAIT_TIMEOUT,
+use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
+use windows_sys::Win32::{
+    Foundation::{
+        ERROR_INVALID_DATA, ERROR_NO_MORE_ITEMS, ERROR_TIMEOUT, GetLastError, WAIT_OBJECT_0,
+        WAIT_TIMEOUT,
+    },
+    Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_STATISTICS, TokenStatistics},
+    System::{
+        EventLog::EvtNext,
+        Threading::{OpenProcessToken, ResetEvent, WaitForMultipleObjects},
+    },
 };
-use windows_sys::Win32::Security::{
-    GetTokenInformation, TOKEN_QUERY, TOKEN_STATISTICS, TokenStatistics,
-};
-use windows_sys::Win32::System::EventLog::{
-    EVT_HANDLE, EvtClose, EvtNext, EvtSubscribe, EvtSubscribeStartAtOldestRecord,
-    EvtSubscribeStrict,
-};
-use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetProcessId, GetProcessTimes, OpenProcessToken, ResetEvent,
-    WaitForMultipleObjects,
-};
-use windows_sys::Win32::System::Time::FileTimeToSystemTime;
 
-const SCAN_LIMIT: u8 = 32;
-const DELIVERY_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
-const FAILURE_KEYWORD: u64 = 0x10_0000_0000_0000;
-
-struct EventHandle(EVT_HANDLE);
-
-#[allow(unsafe_code)]
-impl Drop for EventHandle {
-    fn drop(&mut self) {
-        // Only owned, non-null handles returned by wevtapi are wrapped here.
-        unsafe { EvtClose(self.0) };
-    }
-}
-
-pub(super) fn lookup(process: BorrowedHandle<'_>) -> WindowsFileAuditResult {
+pub(super) fn lookup(
+    process: BorrowedHandle<'_>,
+    pid: u32,
+    system: &str,
+) -> WindowsFileAuditResult {
     let mut result = WindowsFileAuditResult {
         denied_requests: 0,
         read_accesses: 0,
@@ -46,26 +31,23 @@ pub(super) fn lookup(process: BorrowedHandle<'_>) -> WindowsFileAuditResult {
         delivery_timed_out: false,
         win32_error: None,
     };
-    if let Err(code) = scan(process, &mut result) {
+    if let Err(code) = scan(process, pid, system, &mut result) {
         result.win32_error = Some(code);
     }
     result
 }
 
 #[allow(unsafe_code)]
-fn scan(process: BorrowedHandle<'_>, result: &mut WindowsFileAuditResult) -> Result<(), u32> {
+fn scan(
+    process: BorrowedHandle<'_>,
+    pid: u32,
+    system: &str,
+    result: &mut WindowsFileAuditResult,
+) -> Result<(), u32> {
     let start = std::time::Instant::now();
-    let pid = unsafe { GetProcessId(process.as_raw_handle()) };
-    if pid == 0 {
-        return Err(unsafe { GetLastError() });
-    }
     let logon = authentication_id(process)?;
-    let (created, exited) = lifetime(process)?;
     let for_process = format!(
         "Data[@Name='ProcessId']='{pid:#x}' and Data[@Name='SubjectLogonId']='{logon:#x}' and Data[@Name='ObjectType']='File'"
-    );
-    let system = format!(
-        "Provider[@Name='Microsoft-Windows-Security-Auditing'] and TimeCreated[@SystemTime>='{created}' and @SystemTime<='{exited}']"
     );
     let denied = format!(
         "*[System[{system} and EventID=4656 and band(Keywords,{FAILURE_KEYWORD})]] and *[EventData[{for_process}]]"
@@ -123,38 +105,6 @@ fn scan(process: BorrowedHandle<'_>, result: &mut WindowsFileAuditResult) -> Res
         if result.additional_records {
             return Ok(());
         }
-    }
-}
-
-#[allow(unsafe_code)]
-fn notification() -> Result<OwnedHandle, u32> {
-    // Drain the initial result set before waiting for new notifications.
-    let signal = unsafe { CreateEventW(std::ptr::null(), 1, 1, std::ptr::null()) };
-    if signal.is_null() {
-        return Err(unsafe { GetLastError() });
-    }
-    Ok(unsafe { OwnedHandle::from_raw_handle(signal) })
-}
-
-#[allow(unsafe_code)]
-fn subscribe(filter: &str, signal: &OwnedHandle) -> Result<EventHandle, u32> {
-    let wide: Vec<_> = filter.encode_utf16().chain([0]).collect();
-    let raw = unsafe {
-        EvtSubscribe(
-            0,
-            signal.as_raw_handle(),
-            windows_sys::core::w!("Security"),
-            wide.as_ptr(),
-            0,
-            std::ptr::null(),
-            None,
-            EvtSubscribeStartAtOldestRecord | EvtSubscribeStrict,
-        )
-    };
-    if raw == 0 {
-        Err(unsafe { GetLastError() })
-    } else {
-        Ok(EventHandle(raw))
     }
 }
 
@@ -231,46 +181,4 @@ fn authentication_id(process: BorrowedHandle<'_>) -> Result<u64, u32> {
     }
     Ok((u64::from(stats.AuthenticationId.HighPart as u32) << 32)
         | u64::from(stats.AuthenticationId.LowPart))
-}
-
-#[allow(unsafe_code)]
-fn lifetime(process: BorrowedHandle<'_>) -> Result<(String, String), u32> {
-    let mut created = FILETIME::default();
-    let mut exited = FILETIME::default();
-    let mut kernel = FILETIME::default();
-    let mut user = FILETIME::default();
-    if unsafe {
-        GetProcessTimes(
-            process.as_raw_handle(),
-            &mut created,
-            &mut exited,
-            &mut kernel,
-            &mut user,
-        )
-    } == 0
-    {
-        return Err(unsafe { GetLastError() });
-    }
-    let ticks =
-        |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
-    if ticks(created) == 0 || ticks(exited) < ticks(created) {
-        return Err(ERROR_INVALID_DATA);
-    }
-    let timestamp = |time: FILETIME| {
-        let mut utc = SYSTEMTIME::default();
-        if unsafe { FileTimeToSystemTime(&time, &mut utc) } == 0 {
-            return Err(unsafe { GetLastError() });
-        }
-        Ok(format!(
-            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:07}Z",
-            utc.wYear,
-            utc.wMonth,
-            utc.wDay,
-            utc.wHour,
-            utc.wMinute,
-            utc.wSecond,
-            ticks(time) % 10_000_000
-        ))
-    };
-    Ok((timestamp(created)?, timestamp(exited)?))
 }
