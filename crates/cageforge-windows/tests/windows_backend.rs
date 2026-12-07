@@ -1722,12 +1722,14 @@ fn explicit_read_file_root_supports_launch_and_exact_acl_cleanup() {
             .expect("stdout")
             .read_to_string(&mut stdout)
             .expect("read stdout");
-        let mut stderr = String::new();
+        // System cmd.exe can write localized diagnostics in the active OEM code page.
+        let mut stderr = Vec::new();
         child
             .stderr()
             .expect("stderr")
-            .read_to_string(&mut stderr)
+            .read_to_end(&mut stderr)
             .expect("read stderr");
+        let stderr = String::from_utf8_lossy(&stderr);
         assert_eq!(
             status.success(),
             expected_success,
