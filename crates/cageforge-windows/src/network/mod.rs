@@ -935,12 +935,26 @@ async fn serve_connection(
             endpoint: "peer",
             source,
         })?;
+    serve_attributed_stream(stream, local, peer, routes, pre_attribution_permit).await
+}
+
+async fn serve_attributed_stream<S>(
+    stream: S,
+    local: std::net::SocketAddr,
+    peer: std::net::SocketAddr,
+    routes: RouteRegistry,
+    pre_attribution_permit: OwnedSemaphorePermit,
+) -> Result<(), WindowsNetworkIngressError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+{
     let restricting_sids =
         tokio::task::spawn_blocking(move || restricting_sids_for_tcp_connection(local, peer))
             .await
             .map_err(|_| WindowsNetworkIngressError::AttributionWorker)??;
     let route = registered_route_for_sids(&routes, &restricting_sids)?;
-    wait_for_protocol_while_admitted(&stream, route.handshake_timeout, pre_attribution_permit)
+    let mut stream = tokio::io::BufReader::with_capacity(1, stream);
+    wait_for_protocol_while_admitted(&mut stream, route.handshake_timeout, pre_attribution_permit)
         .await?;
     serve_authenticated_route(stream, route).await
 }
@@ -965,13 +979,13 @@ fn registered_route_for_sids(
     }
 }
 
-async fn wait_for_protocol_while_admitted(
-    stream: &TcpStream,
+async fn wait_for_protocol_while_admitted<S: tokio::io::AsyncBufRead + Unpin>(
+    stream: &mut S,
     handshake_timeout: Duration,
     _pre_attribution_permit: OwnedSemaphorePermit,
 ) -> Result<(), WindowsNetworkIngressError> {
-    let mut first = [0];
-    let read = timeout(handshake_timeout, stream.peek(&mut first))
+    use tokio::io::AsyncBufReadExt;
+    let bytes = timeout(handshake_timeout, stream.fill_buf())
         .await
         .map_err(|_| WindowsNetworkIngressError::ProtocolTimeout {
             protocol: "HTTP/SOCKS5",
@@ -980,25 +994,27 @@ async fn wait_for_protocol_while_admitted(
             protocol: "HTTP/SOCKS5",
             source,
         })?;
-    if read == 0 {
+    if bytes.is_empty() {
         return Err(WindowsNetworkIngressError::ClientDisconnected);
     }
     Ok(())
 }
 
-async fn serve_authenticated_route(
-    stream: TcpStream,
+async fn serve_authenticated_route<S>(
+    stream: S,
     route: Arc<RouteServices>,
-) -> Result<(), WindowsNetworkIngressError> {
-    // Only the gateway reader sees this prefix. The client supplies protocol bytes
-    // after attribution and receives protocol responses directly on the same socket.
+) -> Result<(), WindowsNetworkIngressError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+{
+    // The trusted ingress supplies this prefix after it has identified the route.
     let mut proof = Vec::new();
     route
         .ingress_key
         .authenticate(&mut proof)
         .await
         .map_err(|source| WindowsNetworkIngressError::GatewayAuthentication { source })?;
-    let (reader, writer) = stream.into_split();
+    let (reader, writer) = tokio::io::split(stream);
     let authenticated = tokio::io::join(std::io::Cursor::new(proof).chain(reader), writer);
     route
         .gateway
@@ -1330,20 +1346,27 @@ mod tests {
         let permit = Arc::clone(&admission)
             .try_acquire_owned()
             .expect("one admission permit");
-        let verification =
-            wait_for_protocol_while_admitted(&server, Duration::from_secs(1), permit);
-        tokio::pin!(verification);
+        let mut server = tokio::io::BufReader::with_capacity(1, server);
+        {
+            let verification =
+                wait_for_protocol_while_admitted(&mut server, Duration::from_secs(1), permit);
+            tokio::pin!(verification);
 
-        assert!(
-            timeout(Duration::from_millis(20), &mut verification)
-                .await
-                .is_err()
-        );
-        assert_eq!(admission.available_permits(), 0);
+            assert!(
+                timeout(Duration::from_millis(20), &mut verification)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(admission.available_permits(), 0);
 
-        client.write_all(b"G").await.expect("HTTP protocol byte");
-        verification.await.expect("protocol verification");
+            client.write_all(b"G").await.expect("HTTP protocol byte");
+            verification.await.expect("protocol verification");
+        }
         assert_eq!(admission.available_permits(), 1);
+        assert_eq!(
+            server.read_u8().await.expect("preserved protocol byte"),
+            b'G'
+        );
     }
 
     #[tokio::test]
