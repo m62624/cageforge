@@ -4,6 +4,8 @@ The Windows Sandbox run of `laptop_proxy_policy_and_route_mismatch` passed on 20
 
 The pinned listener runs in a separate AppContainer under the sandbox account. For each accepted socket it sends the local and peer ports over inherited private pipe handles to the runner. The parent checks the owning client’s restricting SIDs against the route registered for the launch. The gateway starts handling the socket only after a matching affirmative response. This fixture uses one policy, five sequential requests and a fixed local resolver. Separate coverage is needed for independently running routes, cancellation and production lifecycle.
 
+The runner serializes a version 1.0 process security environment using the Windows PSEC schema and FlatBuffers. It binds the proxy to the named peer and loopback port, and derives the desktop and file capability names from the launch. Filesystem grant fields are absent from the serialized policy. All five connection cases passed with this representation.
+
 ## Reconstruct the experiment
 
 1. Make a separate source checkout at `1210a4e03310d185e6287b13f6b06e7961c80384` named `src`. Apply `verified-prototype.patch` inside it with `git apply --binary`.

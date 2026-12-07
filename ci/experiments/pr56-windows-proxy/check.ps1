@@ -12,7 +12,7 @@ $ownsDir = $false
 $ownsRule = $false
 $ownsPeer = $false
 
-$log="C:\PR56NetOutput\proxy-route-mismatch-$([guid]::NewGuid().ToString('N')).log"
+$log="C:\PR56NetOutput\proxy-peer-schema-$([guid]::NewGuid().ToString('N')).log"
 function Note($value){Add-Content -LiteralPath $log -Value $value -Encoding UTF8}
 try{
     Note 'confined system curl; private peer-to-parent route check before gateway admission: CONNECT and SOCKS5 deny before resolution; verify allowed bytes from fixed loopback origin; both use same-account named gateway'

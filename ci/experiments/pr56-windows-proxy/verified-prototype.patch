@@ -1,5 +1,34 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index d837a4e..aa468e3 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -432,6 +432,7 @@ dependencies = [
+  "cageforge-permissions",
+  "cageforge-policy",
+  "cageforge-policy-compose",
++ "flatbuffers",
+  "getrandom 0.4.3",
+  "pretty_assertions",
+  "serde",
+@@ -750,6 +751,16 @@ version = "0.1.11"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "d45db016d36b838f563236e9193d0ee6ce38f3f68b6c94e914b4929c96bbb890"
+ 
++[[package]]
++name = "flatbuffers"
++version = "25.12.19"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "35f6839d7b3b98adde531effaf34f0c2badc6f4735d26fe74709d8e513a96ef3"
++dependencies = [
++ "bitflags",
++ "rustc_version",
++]
++
+ [[package]]
+ name = "fluent-uri"
+ version = "0.4.1"
 diff --git a/crates/cageforge-windows/Cargo.toml b/crates/cageforge-windows/Cargo.toml
-index d368c83..1d8722a 100644
+index d368c83..e2e0b3d 100644
 --- a/crates/cageforge-windows/Cargo.toml
 +++ b/crates/cageforge-windows/Cargo.toml
 @@ -18,6 +18,7 @@ targets = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]
@@ -10,7 +39,15 @@ index d368c83..1d8722a 100644
  
  [lib]
  name = "cageforge_windows"
-@@ -68,8 +69,11 @@ windows-sys = { workspace = true, features = [
+@@ -31,6 +32,7 @@ bench = false
+ doc = false
+ 
+ [target.'cfg(target_os = "windows")'.dependencies]
++flatbuffers = "=25.12.19"
+ cageforge-backend-api.workspace = true
+ cageforge-command.workspace = true
+ cageforge-network-proxy = { workspace = true, features = ["runtime"] }
+@@ -68,8 +70,11 @@ windows-sys = { workspace = true, features = [
      "Win32_System_Diagnostics_Debug",
      "Win32_System_Diagnostics_ToolHelp",
      "Win32_System_EventLog",
@@ -35,31 +72,6 @@ index a198d2e..67d0af1 100644
                  .map_err(WindowsBackendError::filesystem_enforcement)?;
          let runner_account_sid = match account {
              RunnerAccount::Offline => self.setup.accounts().offline_sid(),
-diff --git a/crates/cageforge-windows/src/bin/windows_runner/baseline.bin b/crates/cageforge-windows/src/bin/windows_runner/baseline.bin
-new file mode 100644
-index 0000000000000000000000000000000000000000..2b1c5ed604a05ccd5a1d068cf089de7010c500f1
-GIT binary patch
-literal 120
-zcmb1PU|<Lcc6AnE5MW?ofB_x`1_llW5e5bZMg|537X}8f9Ec54qsqX*;A|D+oS2@P
-wmS2>f8W3b^=9gHKS(X}8P@I~qTb^H(U0jfuoC-FD1FRcFf-nmM2r@7L07|M54gdfE
-
-literal 0
-HcmV?d00001
-
-diff --git a/crates/cageforge-windows/src/bin/windows_runner/desktop-peer.bin b/crates/cageforge-windows/src/bin/windows_runner/desktop-peer.bin
-new file mode 100644
-index 0000000000000000000000000000000000000000..47a04c50d406256f595db3ed9b78e46094cec26f
-GIT binary patch
-literal 332
-zcmb1PU|<Lcc6AnE5Mf|p;9!6N0R{#J9tIHx1_nk328KHf3=A#|3=Aw#K8RLjU|?{z
-zig8X%Pfg1&N>2?4GBxu{EXgcOjVUNjP1Y^XFUl@1NK8&;;9}qd>*QeIVqjnZnQQ>I
-zgpGlNfrWt$YOWXq14BkhNr9EVzM+x1o`If$o}rbog`uS(1A__3E|^7nAe;08Qd5ic
-zjMEG(EX)l}lg-kMObkp-ER!tF3{xzOO)V^qlGBnbK-NexFfbGpWtJtDr23_nfL!IA
-elbM=V5}aC8mRiKX;EGpX2kt*z0|J17fdK$m;6+~m
-
-literal 0
-HcmV?d00001
-
 diff --git a/crates/cageforge-windows/src/bin/windows_runner/desktop.rs b/crates/cageforge-windows/src/bin/windows_runner/desktop.rs
 index 8f2ff60..b306cc1 100644
 --- a/crates/cageforge-windows/src/bin/windows_runner/desktop.rs
@@ -144,18 +156,19 @@ index 8f2ff60..b306cc1 100644
 +    if status==0 {Err(("access_check",error))} else {Ok((allow!=0, format!("{granted:#x}")))}
 +}
 diff --git a/crates/cageforge-windows/src/bin/windows_runner/mod.rs b/crates/cageforge-windows/src/bin/windows_runner/mod.rs
-index a0f64c0..6d7748e 100644
+index a0f64c0..0836cf2 100644
 --- a/crates/cageforge-windows/src/bin/windows_runner/mod.rs
 +++ b/crates/cageforge-windows/src/bin/windows_runner/mod.rs
-@@ -17,6 +17,7 @@ mod identity;
+@@ -17,6 +17,8 @@ mod identity;
  mod object_security;
  mod package;
  mod process;
 +mod psec_compat;
++mod peer_policy;
  mod token;
  
  fn range_fits_buffer(buffer: &[u8], pointer: *const u8, length: usize) -> bool {
-@@ -237,7 +238,7 @@ pub(super) fn run() -> ExitCode {
+@@ -237,7 +239,7 @@ pub(super) fn run() -> ExitCode {
              return transport.fail(failure);
          }
      };
@@ -164,7 +177,7 @@ index a0f64c0..6d7748e 100644
          Ok(process) => process,
          Err(error) => {
              let failure = runner_failure(
-@@ -249,6 +250,22 @@ pub(super) fn run() -> ExitCode {
+@@ -249,6 +251,22 @@ pub(super) fn run() -> ExitCode {
              return transport.fail(failure);
          }
      };
@@ -187,7 +200,7 @@ index a0f64c0..6d7748e 100644
      if let Err(error) = write_frame(
          &mut transport.response,
          RunnerMessage::Spawned {
-@@ -263,6 +280,9 @@ pub(super) fn run() -> ExitCode {
+@@ -263,6 +281,9 @@ pub(super) fn run() -> ExitCode {
          );
          return transport.fail(failure);
      }
@@ -198,7 +211,7 @@ index a0f64c0..6d7748e 100644
          Ok(exit_code) => exit_code,
          Err(error) => {
 diff --git a/crates/cageforge-windows/src/bin/windows_runner/package.rs b/crates/cageforge-windows/src/bin/windows_runner/package.rs
-index 62a3259..e7e25fe 100644
+index 62a3259..15c34e9 100644
 --- a/crates/cageforge-windows/src/bin/windows_runner/package.rs
 +++ b/crates/cageforge-windows/src/bin/windows_runner/package.rs
 @@ -179,6 +179,13 @@ impl PackageSid {
@@ -233,10 +246,12 @@ index 62a3259..e7e25fe 100644
  }
  #[allow(unsafe_code)]
  impl Drop for PackageSid {
-@@ -270,3 +274,25 @@ fn delete_profile(name: &[u16]) -> Result<(), u32> {
+@@ -270,3 +274,27 @@ fn delete_profile(name: &[u16]) -> Result<(), u32> {
      let hr = unsafe { DeleteAppContainerProfile(name.as_ptr()) };
      if hr < 0 { Err(hr as u32) } else { Ok(()) }
  }
++
++pub(super) const FIXTURE_PEER_PROFILE: &str = "Cageforge.PR56.Peer.3f088715c6f240549b961d835892cfb8";
 +
 +pub(super) struct FixtureRegistration {
 +    name:Vec<u16>,
@@ -246,7 +261,7 @@ index 62a3259..e7e25fe 100644
 +
 +impl FixtureRegistration {
 +    pub(super) fn create()->Result<Self,u32>{
-+        let name=wide("Cageforge.PR56.Peer.3f088715c6f240549b961d835892cfb8");
++        let name=wide(FIXTURE_PEER_PROFILE);
 +        // A pre-existing registration does not belong to this diagnostic.
 +        let sid=PackageSid::create(&name)?;
 +        Ok(Self{name,sid,owned:true})
@@ -259,22 +274,87 @@ index 62a3259..e7e25fe 100644
 +    }
 +}
 +impl Drop for FixtureRegistration {fn drop(&mut self){let _=self.remove();}}
-diff --git a/crates/cageforge-windows/src/bin/windows_runner/peer.bin b/crates/cageforge-windows/src/bin/windows_runner/peer.bin
+diff --git a/crates/cageforge-windows/src/bin/windows_runner/peer_policy.rs b/crates/cageforge-windows/src/bin/windows_runner/peer_policy.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..80c378caa3323462a180b9a1003929378c24b64d
-GIT binary patch
-literal 256
-zcmb1PU|<Lcc6AnE5Mf|p;9!6N0R{#J9tIHx1_nk328KNh3=A#|3=Aw#K8RLjU|?{z
-zig8X%Pfg1&N>2?4GBxu{EXgcOjVUNjP1Y^XFUl@1NK8&;;9}qd>*QeIVqjnZnQQ>I
-zgpGlNfrWt$YOWXq14BkhNr9EVzM+x1o`If$o}rbog`uS(1A__3E|^7nAe;08Qd5ic
-zlG2QmQjF7#l9CJ!OpFXo6O+u6k`m3#j7<^~6U~#2LDonyFfbGpWtJtDr23_nfL!IA
-RlbM=V5}aC8mRiKX004NhF{l6l
-
-literal 0
-HcmV?d00001
-
+index 0000000..cda5397
+--- /dev/null
++++ b/crates/cageforge-windows/src/bin/windows_runner/peer_policy.rs
+@@ -0,0 +1,73 @@
++// SPDX-License-Identifier: Apache-2.0
++
++//! Build the v1.0 ProcessSecurityEnvironment.fbs policy for a single named peer.
++//! File access remains subject to the launch's policy capability and filesystem ACLs.
++
++use std::num::NonZeroU16;
++
++use flatbuffers::{FlatBufferBuilder, Push};
++
++#[repr(C)]
++struct Version {
++    major: u16,
++    minor: u16,
++}
++
++impl Push for Version {
++    type Output = Self;
++
++    #[allow(unsafe_code)]
++    unsafe fn push(&self, destination: &mut [u8], _: usize) {
++        destination[..2].copy_from_slice(&self.major.to_le_bytes());
++        destination[2..4].copy_from_slice(&self.minor.to_le_bytes());
++    }
++}
++
++// FlatBuffers vtable offsets for the four tables/fields used from the SDK schema.
++mod schema {
++    pub const VERSION: u16 = 4;
++    pub const CAPABILITIES: u16 = 6;
++    pub const NETWORK_POLICY: u16 = 18;
++    pub const PROXY: u16 = 4;
++    pub const ALLOWED_APPCONTAINER_PEER: u16 = 8;
++    pub const PROXY_URL: u16 = 4;
++}
++
++pub(super) fn named_peer_policy(
++    peer: &str,
++    port: NonZeroU16,
++    desktop: &str,
++    file_tag: &str,
++) -> Option<Vec<u8>> {
++    let tag_ok = |tag: &str| tag.len() == 32 && tag.bytes().all(|b| b.is_ascii_hexdigit());
++    if !desktop.strip_prefix("Cageforge-").is_some_and(tag_ok)
++        || !tag_ok(file_tag)
++        || !peer.starts_with("Cageforge.")
++        || peer.len() > 64
++        || !peer
++            .bytes()
++            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
++    {
++        return None;
++    }
++    let mut builder = FlatBufferBuilder::with_capacity(256);
++    let capabilities = builder.create_string(&format!(
++        "privateNetworkClientServer,{desktop},Cageforge-Files-{file_tag}"
++    ));
++    let name = builder.create_string(peer);
++    let address = builder.create_string(&format!("http://127.0.0.1:{port}"));
++    let table = builder.start_table();
++    builder.push_slot_always(schema::PROXY_URL, address);
++    let proxy = builder.end_table(table);
++    let table = builder.start_table();
++    builder.push_slot_always(schema::ALLOWED_APPCONTAINER_PEER, name);
++    builder.push_slot_always(schema::PROXY, proxy);
++    let network = builder.end_table(table);
++    let table = builder.start_table();
++    builder.push_slot_always(schema::NETWORK_POLICY, network);
++    builder.push_slot_always(schema::CAPABILITIES, capabilities);
++    builder.push_slot_always(schema::VERSION, Version { major: 1, minor: 0 });
++    let root = builder.end_table(table);
++    builder.finish(root, Some("PSEC"));
++    Some(builder.finished_data().to_vec())
++}
 diff --git a/crates/cageforge-windows/src/bin/windows_runner/process.rs b/crates/cageforge-windows/src/bin/windows_runner/process.rs
-index 37b4b06..cf52051 100644
+index 37b4b06..9410cc7 100644
 --- a/crates/cageforge-windows/src/bin/windows_runner/process.rs
 +++ b/crates/cageforge-windows/src/bin/windows_runner/process.rs
 @@ -32,11 +32,13 @@ use super::{
@@ -326,7 +406,7 @@ index 37b4b06..cf52051 100644
 +        let name=desktop.launch_name();
 +        let file=crate::native_strings::policy_capability(&request.package_tag).map_err(|code|ProcessStartError::Psec{step:"derive policy file capability",code})?;
 +        let local_peer=SameAccountPeer::start(&args[2],port,route,token.user_sid(),&desktop)?;
-+        let env=super::psec_compat::Environment::checked_peer(Some(&name),&request.package_tag,port)?;
++        let env=super::psec_compat::Environment::checked_peer(&name,&request.package_tag,port)?;
          let job_value =
              usize::try_from(request.job_handle).map_err(|_| ProcessStartError::InvalidJobHandle)?;
          let job_handle = job_value as *mut c_void;
@@ -702,10 +782,10 @@ index 37b4b06..cf52051 100644
 +}
 diff --git a/crates/cageforge-windows/src/bin/windows_runner/psec_compat.rs b/crates/cageforge-windows/src/bin/windows_runner/psec_compat.rs
 new file mode 100644
-index 0000000..c70d4fd
+index 0000000..52557b1
 --- /dev/null
 +++ b/crates/cageforge-windows/src/bin/windows_runner/psec_compat.rs
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,48 @@
 +// Disposable native compatibility test. Only requests with a proxy route use this environment.
 +use std::ffi::c_void;
 +use super::process::ProcessStartError;
@@ -724,7 +804,7 @@ index 0000000..c70d4fd
 +
 +#[allow(unsafe_code)]
 +impl Environment {
-+    pub(super) fn checked_peer(desktop_name: Option<&str>, file_tag: &str, port: u16) -> Result<Self, ProcessStartError> {
++    pub(super) fn checked_peer(desktop_name: &str, file_tag: &str, port: u16) -> Result<Self, ProcessStartError> {
 +        let module = Module(unsafe { LoadLibraryExW(windows_sys::w!("processmodel.dll"), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) });
 +        if module.0.is_null() {return Err(last("load System32 processmodel"));}
 +        let create = unsafe { GetProcAddress(module.0,c"CreateProcessSecurityEnvironment".as_ptr().cast()) }.ok_or_else(|| last("resolve create"))?;
@@ -736,32 +816,10 @@ index 0000000..c70d4fd
 +            let hr = unsafe {create(spec.as_ptr().cast(),spec.len() as u32,0,&mut h)};
 +            if hr<0 || h.is_null() {Err(ProcessStartError::Psec{step,code:if hr<0 {hr as u32} else {6}})} else {Ok(h)}
 +        };
-+        let control = open(include_bytes!("baseline.bin"), "create no-network environment under runner account")?;
-+        unsafe {close(control)};
-+        let handle = if let Some(name)=desktop_name {
-+            let mut spec=include_bytes!("desktop-peer.bin").to_vec();
-+            let url = b"http://127.0.0.1:38191";
-+            let offsets: Vec<_> = spec.windows(url.len()).enumerate().filter(|(_, part)| *part==url).map(|(i,_)| i).collect();
-+            let [offset] = offsets[..] else { return Err(ProcessStartError::Psec {step:"expected unique peer URL",code:13}); };
-+            let port_text = port.to_string();
-+            spec[offset+url.len()-5..offset+url.len()].copy_from_slice(port_text.as_bytes());
-+            let slot=287usize;
-+            if name.len()!=42 || !name.starts_with("Cageforge-") || !name[10..].bytes().all(|b|b.is_ascii_hexdigit()){return Err(ProcessStartError::Psec{step:"invalid launch capability name",code:13});}
-+            spec[slot..slot+42].copy_from_slice(name.as_bytes());
-+            if file_tag.len()!=32 || !file_tag.bytes().all(|byte|byte.is_ascii_hexdigit()) {return Err(ProcessStartError::Psec{step:"invalid policy identity",code:13});}
-+            let start=slot-"privateNetworkClientServer,".len();
-+            let mut names=spec[start..slot+42].to_vec();
-+            names.extend_from_slice(b",Cageforge-Files-");
-+            names.extend_from_slice(file_tag.as_bytes());
-+            spec.truncate(start);
-+            spec[start-4..start].copy_from_slice(&(names.len() as u32).to_le_bytes());
-+            spec.extend(names);
-+            spec.push(0);
-+            spec.resize(spec.len().next_multiple_of(4),0);
-+            open(&spec,"create named-peer policy with file and desktop capabilities")?
-+        }else{
-+            open(include_bytes!("peer.bin"),"create named-peer policy")?
-+        };
++        let port = std::num::NonZeroU16::new(port).ok_or(ProcessStartError::Psec { step: "missing proxy port", code: 13 })?;
++        let spec = super::peer_policy::named_peer_policy(super::package::FIXTURE_PEER_PROFILE, port, desktop_name, file_tag)
++            .ok_or(ProcessStartError::Psec { step: "invalid scoped peer policy", code: 13 })?;
++        let handle = open(&spec, "create scoped named-peer policy")?;
 +        Ok(Self {handle, close, _module:module})
 +    }
 +    pub(super) fn attach(&self, list: LPPROC_THREAD_ATTRIBUTE_LIST) -> Result<(),ProcessStartError> {
