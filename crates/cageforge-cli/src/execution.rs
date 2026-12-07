@@ -15,6 +15,9 @@ use crate::cli::{Cli, Command, PermissionsCommand, RunArgs};
 #[cfg(feature = "config")]
 use crate::cli::{PermissionsListArgs, PermissionsRevokeAllArgs, PermissionsRevokeArgs};
 use crate::error::CliError;
+#[cfg(any(feature = "config", target_os = "windows"))]
+use crate::presentation::MessageStyle;
+use crate::presentation::Presentation;
 #[cfg(feature = "config")]
 use cageforge::TraceBackend;
 use cageforge::{DiagnosticTraceRecorder, TraceOperation, TraceOutcome};
@@ -50,7 +53,8 @@ struct Invocation {
 /// Executes a parsed CLI request and returns the historical eight-bit
 /// embedding result. The executable preserves wider native status values.
 pub fn execute(cli: Cli) -> Result<u8, CliError> {
-    execute_inner(cli, None).map(|code| code as u8)
+    let mut presentation = Presentation::for_cli(&cli);
+    execute_inner(cli, None, &mut presentation).map(|code| code as u8)
 }
 
 /// Executes a parsed request with a caller-owned lifecycle recorder and the
@@ -59,12 +63,14 @@ pub fn execute_with_trace(
     cli: Cli,
     recorder: &mut DiagnosticTraceRecorder,
 ) -> Result<u8, CliError> {
-    execute_inner(cli, Some(recorder)).map(|code| code as u8)
+    let mut presentation = Presentation::for_cli(&cli);
+    execute_inner(cli, Some(recorder), &mut presentation).map(|code| code as u8)
 }
 
 pub(crate) fn execute_inner(
     cli: Cli,
     mut trace: Option<&mut DiagnosticTraceRecorder>,
+    presentation: &mut Presentation,
 ) -> Result<i32, CliError> {
     let operation = match &cli.command {
         Command::Run(_) => TraceOperation::RunCommand,
@@ -77,11 +83,11 @@ pub(crate) fn execute_inner(
         recorder.record(operation, TraceOutcome::Started);
     }
     let result = match cli.command {
-        Command::Run(args) => execute_run(args, trace.as_deref_mut()),
+        Command::Run(args) => execute_run(args, trace.as_deref_mut(), presentation),
         Command::Schema => execute_schema(),
-        Command::Permissions(command) => execute_permissions(command),
+        Command::Permissions(command) => execute_permissions(command, presentation),
         #[cfg(target_os = "windows")]
-        Command::Setup(operation) => execute_setup(operation),
+        Command::Setup(operation) => execute_setup(operation, presentation),
     };
     if let Some(recorder) = trace {
         recorder.record(
@@ -109,16 +115,22 @@ fn observe<T, E>(
 }
 
 #[cfg(feature = "config")]
-fn execute_permissions(command: PermissionsCommand) -> Result<i32, CliError> {
+fn execute_permissions(
+    command: PermissionsCommand,
+    presentation: &Presentation,
+) -> Result<i32, CliError> {
     match command {
         PermissionsCommand::List(args) => execute_permissions_list(args),
-        PermissionsCommand::Revoke(args) => execute_permissions_revoke(args),
-        PermissionsCommand::RevokeAll(args) => execute_permissions_revoke_all(args),
+        PermissionsCommand::Revoke(args) => execute_permissions_revoke(args, presentation),
+        PermissionsCommand::RevokeAll(args) => execute_permissions_revoke_all(args, presentation),
     }
 }
 
 #[cfg(not(feature = "config"))]
-fn execute_permissions(_command: PermissionsCommand) -> Result<i32, CliError> {
+fn execute_permissions(
+    _command: PermissionsCommand,
+    _presentation: &Presentation,
+) -> Result<i32, CliError> {
     Err(CliError::ConfigFeatureRequired)
 }
 
@@ -160,13 +172,20 @@ fn execute_permissions_list(args: PermissionsListArgs) -> Result<i32, CliError> 
 }
 
 #[cfg(feature = "config")]
-fn execute_permissions_revoke(args: PermissionsRevokeArgs) -> Result<i32, CliError> {
+fn execute_permissions_revoke(
+    args: PermissionsRevokeArgs,
+    presentation: &Presentation,
+) -> Result<i32, CliError> {
     let id = cageforge::GrantId::from_hex(&args.id)
         .map_err(|_| cageforge::StoreError::InvalidGrantId)?;
     let store = open_permission_store(args.permission_store.as_deref())?;
     match store.revoke(id)? {
         cageforge::RevokeResult::Revoked => {
-            println!("revoked\t{id}");
+            writeln!(
+                presentation.terminal_stdout(),
+                "{}\t{id}",
+                MessageStyle::Success.paint("revoked")
+            )?;
             Ok(0)
         }
         cageforge::RevokeResult::NotFound => Err(cageforge::StoreError::GrantNotFound.into()),
@@ -174,13 +193,20 @@ fn execute_permissions_revoke(args: PermissionsRevokeArgs) -> Result<i32, CliErr
 }
 
 #[cfg(feature = "config")]
-fn execute_permissions_revoke_all(args: PermissionsRevokeAllArgs) -> Result<i32, CliError> {
+fn execute_permissions_revoke_all(
+    args: PermissionsRevokeAllArgs,
+    presentation: &Presentation,
+) -> Result<i32, CliError> {
     if !args.yes {
         return Err(CliError::PermissionStoreConfirmationRequired);
     }
     let store = open_permission_store(args.permission_store.as_deref())?;
     store.revoke_all()?;
-    println!("revoked-all");
+    writeln!(
+        presentation.terminal_stdout(),
+        "{}",
+        MessageStyle::Success.paint("revoked-all")
+    )?;
     Ok(0)
 }
 
@@ -188,6 +214,7 @@ fn execute_permissions_revoke_all(args: PermissionsRevokeAllArgs) -> Result<i32,
 fn execute_run(
     args: RunArgs,
     mut trace: Option<&mut DiagnosticTraceRecorder>,
+    presentation: &mut Presentation,
 ) -> Result<i32, CliError> {
     let config = observe(&mut trace, TraceOperation::LoadConfiguration, || {
         cageforge::Config::from_file_reported(&args.config)
@@ -261,7 +288,11 @@ fn execute_run(
                 Some(grant) => grant,
                 None => {
                     if args.approve
-                        || prompt_for_approval(plan.request(), profile.approval().timeout_ms())?
+                        || prompt_for_approval(
+                            plan.request(),
+                            profile.approval().timeout_ms(),
+                            presentation,
+                        )?
                     {
                         let scope = match profile.approval().persistence() {
                             cageforge::ApprovalPersistence::Launch => {
@@ -307,7 +338,7 @@ fn execute_run(
         source,
     };
     #[cfg(target_os = "windows")]
-    warn_if_windows_setup_is_unavailable();
+    warn_if_windows_setup_is_unavailable(presentation);
     execute_native(invocation, trace)
 }
 
@@ -416,31 +447,41 @@ mod tests {
 fn prompt_for_approval(
     request: &cageforge::PermissionRequest,
     timeout_ms: u64,
+    presentation: &Presentation,
 ) -> Result<bool, CliError> {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return Err(CliError::PermissionApprovalUnavailable);
     }
-    eprintln!(
-        "Cageforge preflight request for {} {} on {}:",
+    let mut stderr = presentation.terminal_stderr().lock();
+    writeln!(
+        stderr,
+        "{} for {} {} on {}:",
+        MessageStyle::Info.paint("Cageforge preflight request"),
         request.tool_id(),
         request.tool_version(),
         request.platform()
-    );
+    )?;
     for capability in request.capabilities().filesystem() {
-        eprintln!(
+        writeln!(
+            stderr,
             "  filesystem {:?}: {}",
             capability.operation(),
             capability.path()
-        );
+        )?;
     }
     for capability in request.capabilities().network() {
-        eprintln!("  network: {}", capability.endpoint());
+        writeln!(stderr, "  network: {}", capability.endpoint())?;
     }
     for capability in request.capabilities().child_processes() {
-        eprintln!("  child process: {}", capability.program());
+        writeln!(stderr, "  child process: {}", capability.program())?;
     }
-    eprint!("Approve this request? [y/N] ");
-    io::stderr().flush()?;
+    write!(
+        stderr,
+        "{} ",
+        MessageStyle::Warning.paint("Approve this request? [y/N]")
+    )?;
+    stderr.flush()?;
+    drop(stderr);
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut answer = String::new();
@@ -457,54 +498,72 @@ fn prompt_for_approval(
 }
 
 #[cfg(target_os = "windows")]
-fn execute_setup(operation: SetupCommand) -> Result<i32, CliError> {
+fn execute_setup(operation: SetupCommand, presentation: &Presentation) -> Result<i32, CliError> {
+    use std::io::Write as _;
+    let mut stdout = presentation.terminal_stdout().lock();
     let setup = cageforge::WindowsSetup::new(cageforge::WindowsSetupConfig::new());
     match operation {
         SetupCommand::Install => {
             let details = setup.install()?;
-            println!(
-                "Windows Cageforge setup is ready (state directory: {:?})",
+            writeln!(
+                stdout,
+                "{} (state directory: {:?})",
+                MessageStyle::Success.paint("Windows Cageforge setup is ready"),
                 details.state_directory()
-            );
+            )?;
         }
         SetupCommand::Status => match setup.status()? {
             cageforge::WindowsSetupStatus::Missing { marker_path } => {
-                println!("Windows Cageforge setup is missing ({marker_path:?})");
+                writeln!(
+                    stdout,
+                    "{} ({marker_path:?})",
+                    MessageStyle::Warning.paint("Windows Cageforge setup is missing")
+                )?;
             }
             cageforge::WindowsSetupStatus::Stale {
                 marker_path,
                 reason,
             } => {
-                println!("Windows Cageforge setup is stale ({marker_path:?}, reason: {reason:?})");
+                writeln!(
+                    stdout,
+                    "{} ({marker_path:?}, reason: {reason:?})",
+                    MessageStyle::Warning.paint("Windows Cageforge setup is stale")
+                )?;
             }
             cageforge::WindowsSetupStatus::Ready(details) => {
-                println!(
-                    "Windows Cageforge setup is ready (version {}, state directory: {:?})",
+                writeln!(
+                    stdout,
+                    "{} (version {}, state directory: {:?})",
+                    MessageStyle::Success.paint("Windows Cageforge setup is ready"),
                     details.version(),
                     details.state_directory()
-                );
+                )?;
             }
         },
         SetupCommand::Uninstall => {
             setup.uninstall()?;
-            println!("Windows Cageforge setup was removed");
+            writeln!(
+                stdout,
+                "{}",
+                MessageStyle::Success.paint("Windows Cageforge setup was removed")
+            )?;
         }
     }
     Ok(0)
 }
 
 #[cfg(all(feature = "config", target_os = "windows"))]
-fn warn_if_windows_setup_is_unavailable() {
+fn warn_if_windows_setup_is_unavailable(presentation: &mut Presentation) {
     let setup = cageforge::WindowsSetup::new(cageforge::WindowsSetupConfig::new());
     match setup.status() {
         Ok(cageforge::WindowsSetupStatus::Missing { .. }) => {
-            eprintln!(
-                "warning: Windows Cageforge setup is not installed; run `cageforge-cli setup install` before running a sandbox"
+            presentation.warning(
+                "Windows Cageforge setup is not installed; run `cageforge-cli setup install` before running a sandbox"
             );
         }
         Ok(cageforge::WindowsSetupStatus::Stale { .. }) => {
-            eprintln!(
-                "warning: Windows Cageforge setup is stale; run `cageforge-cli setup install` to reconcile it"
+            presentation.warning(
+                "Windows Cageforge setup is stale; run `cageforge-cli setup install` to reconcile it"
             );
         }
         Ok(cageforge::WindowsSetupStatus::Ready(_)) | Err(_) => {}
@@ -515,6 +574,7 @@ fn warn_if_windows_setup_is_unavailable() {
 fn execute_run(
     _args: RunArgs,
     _trace: Option<&mut DiagnosticTraceRecorder>,
+    _presentation: &mut Presentation,
 ) -> Result<i32, CliError> {
     Err(CliError::ConfigFeatureRequired)
 }

@@ -136,17 +136,35 @@ retain their meaning. Bindings accept unknown detailed codes and future optional
 ## CLI rendering
 
 All user-facing `cageforge-cli` commands, including permission/store actions and
-Windows setup commands, support the global `--diagnostic-format human|json`.
-Human is the default. Usage and argument errors use the selected format when
-a valid global selection precedes the error. Arguments after `--` belong to
-the child. Help, version, existing success formats, child streams and exit
-codes retain their existing semantics. Cageforge emits a concise English
-error to stderr in human mode. The report includes
-known resource, policy origin or OS code and an action when supported by
-evidence. JSON mode emits one complete report per failed command on stderr
-as a single JSON line, with related errors inside that record. Child stderr
-is preserved; a merged transcript can contain child bytes. Consumers needing reliable
-structured-only delivery must use a binding or a dedicated diagnostic sink.
+Windows setup commands, support the global `--diagnostic-format human|json`,
+`--diagnostic-file PATH` and `--color auto|always|never`. Human and auto are
+the defaults. Usage and argument errors use valid global selections before
+the child argument boundary. Arguments after `--` belong to the child.
+Help, version, schema and permission listing output retain their existing
+roles; child streams and exit codes retain their original semantics.
+
+Cageforge emits a concise English report, with known resource, policy origin
+or OS code and evidence-backed action when available. JSON mode emits one
+complete report per failed command or one trace per completed traced command.
+Reports and traces default to stderr; the optional diagnostic file is a
+separate, uncolored sink created when diagnostics are emitted. An existing
+file is not truncated or appended to. A file delivery failure emits a warning
+on stderr and preserves the operation result; the record is not redirected
+to the child's streams. Interactive preflight prompts stay on stderr, not in
+the diagnostic file. Native helper stderr retains its non-authoritative
+message semantics. A separate file therefore isolates CLI-owned diagnostic
+records, not arbitrary helper output or terminal prompts.
+
+Human terminal styling distinguishes informational headers and started stages
+(cyan), warnings and approval questions (yellow), errors (red), and successful
+operations (green); details use the default color. A nonzero workload exit
+or signal is a child result rather than a Cageforge failure. Auto colors only
+supported terminals and honors `NO_COLOR`; always explicitly forces color
+and never disables it. JSON, schema, diagnostic files and tabular permission
+lists are uncolored. Styling applies only to Cageforge-owned presentation; the
+inherited standard input, output and error streams of the workload are not
+processed or recolored by the CLI. Child stderr is preserved; without a
+dedicated sink, a merged transcript can contain child bytes.
 Existing helper and elevated-setup wire protocols retain their structured
 channels and framing. Human/JSON rendering belongs to the user-facing
 boundary; structured facts are not recovered from a helper's console.

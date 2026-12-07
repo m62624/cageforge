@@ -12,7 +12,7 @@ Preflight approval is disabled unless the selected TOML profile sets `approval.m
 
 The `permissions` subcommands list one bounded page or revoke host-owned persistent approvals without changing a running sandbox.
 
-Diagnostics use human-readable stderr by default. Select JSON with --diagnostic-format json or add --diagnostic-trace for more detail. Neither option changes policy or the command result.
+Diagnostics use human-readable stderr by default. Select JSON with --diagnostic-format json or add --diagnostic-trace for more detail. Use --diagnostic-file PATH for a separate, uncolored report, and --color auto|always|never for human terminal messages. These options do not change policy, child streams or the command result.
 
 Usage: cageforge-cli [OPTIONS] <COMMAND>
 
@@ -24,7 +24,7 @@ Commands:
 
 Options:
       --diagnostic-format <DIAGNOSTIC_FORMAT>
-          Select human-readable or JSON diagnostics on stderr
+          Select human-readable or JSON diagnostic reports
 
           Possible values:
           - human: Concise diagnostic with source context
@@ -34,6 +34,19 @@ Options:
 
       --diagnostic-trace
           Trace the sandbox lifecycle and available Windows file and network audit events
+
+      --diagnostic-file <PATH>
+          Write Cageforge diagnostic reports and traces to a new file instead of stderr
+
+      --color <COLOR>
+          Control colors in human-readable Cageforge terminal messages
+
+          Possible values:
+          - auto:   Color supported terminals, respecting NO_COLOR
+          - always: Force colors in human-readable terminal messages
+          - never:  Do not emit colors
+
+          [default: auto]
 
   -h, --help
           Print help (see a summary with '-h')
@@ -47,6 +60,8 @@ EXAMPLES:
   cageforge-cli run --config permission-preflight.toml --approve --permission-store /path/to/permissions.json -- tool
   cageforge-cli --diagnostic-format json permissions list --page-size 0
   cageforge-cli --diagnostic-trace schema
+  cageforge-cli --diagnostic-trace --diagnostic-format json --diagnostic-file trace.json run --config sandbox.toml -- tool
+  cageforge-cli --color never --diagnostic-trace schema
   cageforge-cli --diagnostic-trace --diagnostic-format json run --config sandbox.toml --profile isolated -- untrusted-program
   cageforge-cli permissions list --page-size 50
   cageforge-cli permissions revoke --id <grant-id>

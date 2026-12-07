@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Presentation of Cageforge-owned messages. The child's standard streams are
+//! inherited directly and never pass through this module.
+
+use std::ffi::OsString;
+use std::fs::{File, OpenOptions};
+use std::io::{self, IsTerminal, Write};
+use std::path::PathBuf;
+
+use anstream::{AutoStream, ColorChoice};
+use cageforge::{DiagnosticReport, DiagnosticTrace, TraceOutcome};
+
+use crate::{Cli, ColorMode, DiagnosticFormat};
+
+pub(crate) struct Presentation {
+    options: PresentationOptions,
+    file: Option<File>,
+    file_failed: bool,
+}
+
+pub(crate) struct PresentationOptions {
+    pub(crate) format: DiagnosticFormat,
+    pub(crate) color: ColorMode,
+    pub(crate) file: Option<PathBuf>,
+    pub(crate) trace: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum MessageStyle {
+    Info,
+    Warning,
+    Error,
+    Success,
+}
+
+impl Presentation {
+    pub(crate) fn new(options: PresentationOptions) -> Self {
+        Self {
+            options,
+            file: None,
+            file_failed: false,
+        }
+    }
+
+    pub(crate) fn for_cli(cli: &Cli) -> Self {
+        Self::new(PresentationOptions {
+            format: cli.diagnostic_format,
+            color: cli.color,
+            file: cli.diagnostic_file.clone(),
+            trace: cli.diagnostic_trace,
+        })
+    }
+
+    pub(crate) fn trace_enabled(&self) -> bool {
+        self.options.trace
+    }
+
+    pub(crate) fn report(&mut self, report: &DiagnosticReport, human: &str) {
+        match self.options.format {
+            DiagnosticFormat::Human => {
+                let mut text = human.to_owned();
+                if let Some(trace) = &report.trace {
+                    let plain = trace.render_human();
+                    if let Some(prefix) = text.strip_suffix(&plain) {
+                        text = format!("{prefix}{}", styled_trace(trace));
+                    }
+                }
+                self.diagnostic(&format!(
+                    "{} {text}",
+                    MessageStyle::Error.paint("cageforge-cli:")
+                ));
+            }
+            DiagnosticFormat::Json => {
+                if let Ok(json) = report.to_json() {
+                    self.diagnostic(&json);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn trace(&mut self, trace: &DiagnosticTrace) {
+        match self.options.format {
+            DiagnosticFormat::Human => self.diagnostic(&styled_trace(trace)),
+            DiagnosticFormat::Json => {
+                if let Ok(json) = trace.to_json() {
+                    self.diagnostic(&json);
+                }
+            }
+        }
+    }
+
+    #[cfg(all(feature = "config", target_os = "windows"))]
+    pub(crate) fn warning(&mut self, message: &str) {
+        // The structured final report carries the setup failure in JSON mode.
+        if self.options.format == DiagnosticFormat::Human {
+            self.diagnostic(&format!(
+                "{} {message}",
+                MessageStyle::Warning.paint("warning:")
+            ));
+        }
+    }
+
+    // Interactive prompts stay on the terminal even with a diagnostic file.
+    #[cfg(feature = "config")]
+    pub(crate) fn terminal_stderr(&self) -> AutoStream<io::Stderr> {
+        let stderr = io::stderr();
+        let choice = self.color_choice(stderr.is_terminal());
+        AutoStream::new(stderr, choice)
+    }
+
+    #[cfg(any(feature = "config", target_os = "windows"))]
+    pub(crate) fn terminal_stdout(&self) -> AutoStream<io::Stdout> {
+        let stdout = io::stdout();
+        let choice = self.color_choice(stdout.is_terminal());
+        AutoStream::new(stdout, choice)
+    }
+
+    fn color_choice(&self, terminal: bool) -> ColorChoice {
+        if self.options.format == DiagnosticFormat::Json {
+            return ColorChoice::Never;
+        }
+        match self.options.color {
+            ColorMode::Always => ColorChoice::Always,
+            ColorMode::Never => ColorChoice::Never,
+            ColorMode::Auto if terminal && std::env::var_os("NO_COLOR").is_none() => {
+                ColorChoice::Auto
+            }
+            ColorMode::Auto => ColorChoice::Never,
+        }
+    }
+
+    fn diagnostic(&mut self, text: &str) {
+        if self.options.file.is_some() {
+            if self.file_failed {
+                return;
+            }
+            let result = self.write_file(text);
+            if let Err(error) = result {
+                self.file_failed = true;
+                // A diagnostic sink failure must not change the workload result.
+                let stderr = io::stderr();
+                let choice = self.color_choice(stderr.is_terminal());
+                let _ = writeln!(
+                    AutoStream::new(stderr, choice),
+                    "{} could not write diagnostic file {:?}: {error}",
+                    MessageStyle::Warning.paint("cageforge-cli: warning:"),
+                    self.options.file.as_ref().expect("diagnostic path")
+                );
+            }
+        } else {
+            let stderr = io::stderr();
+            let choice = self.color_choice(stderr.is_terminal());
+            let _ = writeln!(AutoStream::new(stderr, choice), "{text}");
+        }
+    }
+
+    fn write_file(&mut self, text: &str) -> io::Result<()> {
+        let file = match &mut self.file {
+            Some(file) => file,
+            slot @ None => slot.insert(
+                OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(self.options.file.as_ref().expect("diagnostic path"))?,
+            ),
+        };
+        // Files and structured diagnostics are always plain, even with --color always.
+        // Human rendering only contains escaped values and our own style sequences.
+        if self.options.format == DiagnosticFormat::Human {
+            writeln!(anstream::StripStream::new(file), "{text}")
+        } else {
+            writeln!(file, "{text}")
+        }
+    }
+}
+
+impl PresentationOptions {
+    // Recover valid global presentation selections even if Clap rejects another
+    // argument. Never interpret the child's explicit argv as CLI options.
+    pub(crate) fn requested(arguments: &[OsString]) -> Self {
+        let mut options = Self {
+            format: DiagnosticFormat::Human,
+            color: ColorMode::Auto,
+            file: None,
+            trace: false,
+        };
+        let mut arguments = arguments.iter().skip(1).peekable();
+        while let Some(argument) = arguments.next() {
+            if argument == "--" {
+                break;
+            }
+            if argument == "--diagnostic-trace" {
+                options.trace = true;
+                continue;
+            }
+            let Some(arg) = argument.to_str() else {
+                continue;
+            };
+            let (name, inline) = arg
+                .split_once('=')
+                .map_or((arg, None), |(n, v)| (n, Some(v)));
+            if !matches!(
+                name,
+                "--diagnostic-format" | "--diagnostic-file" | "--color"
+            ) {
+                continue;
+            }
+            let value = inline.map(OsString::from).or_else(|| {
+                if arguments
+                    .peek()
+                    .is_some_and(|next| !next.as_encoded_bytes().starts_with(b"-"))
+                {
+                    arguments.next().cloned()
+                } else {
+                    None
+                }
+            });
+            let Some(value) = value else { continue };
+            match name {
+                "--diagnostic-format" => match value.to_str() {
+                    Some("human") => options.format = DiagnosticFormat::Human,
+                    Some("json") => options.format = DiagnosticFormat::Json,
+                    _ => {}
+                },
+                "--color" => match value.to_str() {
+                    Some("auto") => options.color = ColorMode::Auto,
+                    Some("always") => options.color = ColorMode::Always,
+                    Some("never") => options.color = ColorMode::Never,
+                    _ => {}
+                },
+                "--diagnostic-file" if !value.is_empty() => options.file = Some(value.into()),
+                _ => {}
+            }
+        }
+        options
+    }
+}
+
+impl MessageStyle {
+    pub(crate) fn paint(self, label: &str) -> String {
+        let code = match self {
+            Self::Info => 36,
+            Self::Warning => 33,
+            Self::Error => 31,
+            Self::Success => 32,
+        };
+        format!("\x1b[{code}m{label}\x1b[0m")
+    }
+}
+
+// Decorate the renderer's own event labels, not child output or free-form
+// report text. Use the typed outcome rather than inferring success from text.
+fn styled_trace(trace: &DiagnosticTrace) -> String {
+    let plain = trace.render_human();
+    let mut lines = plain.lines();
+    let mut styled = MessageStyle::Info.paint(lines.next().unwrap_or_default());
+    let mut events = trace.events.iter().peekable();
+    for line in lines {
+        styled.push('\n');
+        if let Some(event) = events.peek()
+            && line.starts_with(&format!("  {}. ", event.sequence))
+            && let Some((prefix, body)) = line.split_once(": ")
+            && let Some((status, details)) = body.split_once(" (")
+        {
+            let style = match event.outcome {
+                TraceOutcome::Started => MessageStyle::Info,
+                TraceOutcome::Completed => {
+                    if event.exit_code.is_some_and(|code| code != 0) || event.signal.is_some() {
+                        MessageStyle::Warning
+                    } else {
+                        MessageStyle::Success
+                    }
+                }
+                TraceOutcome::Failed => MessageStyle::Error,
+            };
+            styled.push_str(&format!("{prefix}: {} ({details}", style.paint(status)));
+            events.next();
+        } else if line == "  Trace truncated by the configured event budget." {
+            styled.push_str(&MessageStyle::Warning.paint(line));
+        } else {
+            styled.push_str(line);
+        }
+    }
+    styled
+}

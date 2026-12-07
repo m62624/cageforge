@@ -216,11 +216,16 @@ For the CLI command reference, see the [`cageforge-cli` README](crates/cageforge
 
 The CLI emits human-readable errors by default. Select machine-readable JSON
 with `--diagnostic-format json`; enable bounded lifecycle observations with
-`--diagnostic-trace`. Both are global options on Linux, macOS, and Windows.
+`--diagnostic-trace`. Use `--diagnostic-file PATH` to keep CLI reports and traces separate from
+the program's inherited stdout and stderr. Configure human terminal colors
+with `--color auto|always|never` (default `auto`, honors `NO_COLOR`).
+These are global options on Linux, macOS, and Windows.
 
 ```console
 $ cageforge-cli --diagnostic-format json permissions list --page-size 0
 $ cageforge-cli --diagnostic-trace schema
+$ cageforge-cli --color never --diagnostic-trace schema
+$ cageforge-cli --diagnostic-trace --diagnostic-format json --diagnostic-file trace.json run --config sandbox.toml -- tool > output.txt 2> errors.txt
 ```
 
 The Rust facade provides `DiagnosticReport` and caller-owned lifecycle

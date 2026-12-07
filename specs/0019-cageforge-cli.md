@@ -40,14 +40,23 @@ instances. The CLI does not intercept programs started outside it.
 
 ### Diagnostic options
 
-The global `--diagnostic-format human|json` selects the stderr report format
+The global `--diagnostic-format human|json` selects the report format
 (default `human`). `--diagnostic-trace` explicitly requests bounded lifecycle
-observations. Both flags apply to every user-facing subcommand and are
-recognized before the explicit child `--` argument boundary. A successful
-command with tracing enabled has a separate trace record on stderr; an error
-attaches the trace to its report. The flags do not change native policy,
-standard output, or the original exit status. The shared report and
-observability contract is [Specification 0026](0026-structured-configuration-diagnostics.md).
+observations. `--diagnostic-file PATH` selects a new file instead of stderr
+for Cageforge reports and traces. `--color auto|always|never` selects human
+terminal styling (default `auto`). These flags apply to every user-facing
+subcommand before the explicit child `--` argument boundary.
+
+A successful command with tracing enabled has a separate trace record; an
+error attaches the trace to its report. The selected file is created only when
+there is diagnostic output, never overwrites an existing file, and remains
+plain text or JSON regardless of the color setting. A diagnostic-file failure
+is reported as a warning on stderr and does not change the command result.
+Interactive preflight questions stay on stderr and require terminal stdin and
+stderr; system prompts and native helper messages keep their existing routing.
+The flags do not change native policy, child standard streams, or the original
+exit status. The shared report and observability contract is
+[Specification 0026](0026-structured-configuration-diagnostics.md).
 
 ## Backend selection and features
 
