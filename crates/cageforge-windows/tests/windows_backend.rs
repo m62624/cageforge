@@ -244,6 +244,34 @@ fn fixture_command(path: &Path) -> CommandSpec {
         .expect("sandbox fixture arguments")
 }
 
+fn with_test_backend(timeout: Duration, check: impl FnOnce(&WindowsBackend, &Path)) {
+    let _guard = setup_test_lock();
+    let temp = tempfile::tempdir().unwrap();
+    let config = WindowsSetupConfig::new()
+        .with_state_directory(temp.path().join("state"))
+        .unwrap()
+        .with_setup_helper_path(PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-setup")))
+        .unwrap()
+        .with_command_runner_path(PathBuf::from(env!(
+            "CARGO_BIN_EXE_cageforge-windows-command-runner"
+        )))
+        .unwrap();
+    let setup = WindowsSetup::new(config);
+    let _cleanup = SetupCleanup {
+        setup: &setup,
+        armed: true,
+    };
+    setup.install().unwrap();
+    let backend = WindowsBackend::new(
+        WindowsBackendConfig::new()
+            .with_setup(setup.config().clone())
+            .with_default_timeout(timeout)
+            .unwrap(),
+    )
+    .unwrap();
+    check(&backend, temp.path());
+}
+
 fn setup_test_lock() -> std::sync::MutexGuard<'static, ()> {
     SETUP_TEST_LOCK
         .get_or_init(|| Mutex::new(()))
@@ -544,6 +572,60 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
 
 fn access_fixture_command(path: &Path) -> CommandSpec {
     CommandSpec::new(path).expect("denied-read fixture command")
+}
+
+#[test]
+fn approved_network_direct_http() {
+    check_fresh_http_route(NetworkPolicy::unrestricted(), "direct-http");
+}
+
+#[test]
+fn approved_network_http_proxy() {
+    check_fresh_http_route(allowed_loopback_policy(), "http-proxy");
+}
+
+#[test]
+fn approved_network_socks5() {
+    check_fresh_http_route(allowed_loopback_policy(), "socks5");
+}
+
+fn allowed_loopback_policy() -> NetworkPolicy {
+    NetworkPolicy::enabled()
+        .with_domain_mode(DomainMode::Restricted)
+        .with_unix_socket_mode(UnixSocketMode::Enabled)
+        .with_domain("127.0.0.1", DomainAccess::Allow)
+        .expect("allow the loopback fixture")
+}
+
+fn check_fresh_http_route(policy: NetworkPolicy, mode: &str) {
+    with_test_backend(NATIVE_NETWORK_PROBE_TIMEOUT, |backend, directory| {
+        let workspace = directory.join("workspace");
+        fs::create_dir(&workspace).expect("create network fixture workspace");
+        let fixture = workspace.join("network-fixture.exe");
+        fs::copy(
+            env!("CARGO_BIN_EXE_cageforge-windows-test-fixture"),
+            &fixture,
+        )
+        .expect("copy network fixture into the workspace");
+        check_allowed_http_route(backend, &workspace, &fixture, policy, mode);
+    });
+}
+
+fn check_allowed_http_route(
+    backend: &WindowsBackend,
+    workspace: &Path,
+    fixture: &Path,
+    policy: NetworkPolicy,
+    mode: &str,
+) {
+    let (target, server) = start_http_server();
+    let mut child = spawn_network_probe(backend, workspace, fixture, policy, mode, target);
+    let client_result = probe_result(&mut child, mode);
+    let server_result = server.join().expect("HTTP fixture thread panicked");
+    assert!(
+        client_result.is_ok() && server_result.is_ok(),
+        "{mode} failed: client={client_result:?}, server={server_result:?}"
+    );
 }
 
 fn network_environment(mode: &str, target: SocketAddr) -> EnvironmentSpec {
@@ -2312,56 +2394,27 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         assert_no_connection(&target, mode);
     }
 
-    let (direct_target, direct_server) = start_http_server();
-    run_network_probe(
+    check_allowed_http_route(
         &backend,
         workspace.path(),
         &access_fixture,
         NetworkPolicy::unrestricted(),
         "direct-http",
-        direct_target,
     );
-    direct_server
-        .join()
-        .expect("direct HTTP fixture thread")
-        .expect("direct Windows sandbox network");
-
-    let allowed_network = NetworkPolicy::enabled()
-        .with_domain_mode(DomainMode::Restricted)
-        .with_unix_socket_mode(UnixSocketMode::Enabled)
-        .with_domain("127.0.0.1", DomainAccess::Allow)
-        .expect("allowed loopback policy");
-    let (routed_target, routed_server) = start_http_server();
-    run_network_probe(
+    check_allowed_http_route(
         &backend,
         workspace.path(),
         &access_fixture,
-        allowed_network,
+        allowed_loopback_policy(),
         "http-proxy",
-        routed_target,
     );
-    routed_server
-        .join()
-        .expect("routed HTTP fixture thread")
-        .expect("exactly allowed routed target");
-
-    let (socks_target, socks_server) = start_http_server();
-    run_network_probe(
+    check_allowed_http_route(
         &backend,
         workspace.path(),
         &access_fixture,
-        NetworkPolicy::enabled()
-            .with_domain_mode(DomainMode::Restricted)
-            .with_unix_socket_mode(UnixSocketMode::Enabled)
-            .with_domain("127.0.0.1", DomainAccess::Allow)
-            .expect("allowed SOCKS loopback policy"),
+        allowed_loopback_policy(),
         "socks5",
-        socks_target,
     );
-    socks_server
-        .join()
-        .expect("routed SOCKS fixture thread")
-        .expect("exactly allowed SOCKS target");
 
     let denied_target =
         TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("denied routed target listener");

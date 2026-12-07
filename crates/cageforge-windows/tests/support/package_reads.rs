@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    END_TO_END_PROBE_TIMEOUT, SetupCleanup, WindowsBackend, WindowsBackendConfig, WindowsChild,
-    WindowsSetup, WindowsSetupConfig, request_with_filesystem_environment, setup_test_lock,
+    END_TO_END_PROBE_TIMEOUT, WindowsBackend, WindowsChild, request_with_filesystem_environment,
+    with_test_backend,
 };
 use cageforge_backend_api::BackendRequest;
 use cageforge_command::{CommandSpec, EnvironmentSpec, StdioMode, StdioSpec};
@@ -35,12 +35,12 @@ use windows_sys::Win32::System::Threading::{
 
 #[test]
 fn concurrent_commands_read_only_their_approved_resources() {
-    with_backend(check_reader_lifetimes);
+    with_test_backend(END_TO_END_PROBE_TIMEOUT, check_reader_lifetimes);
 }
 
 #[test]
 fn native_applications_initialize_on_launch_unique_desktops() {
-    with_backend(|backend, directory| {
+    with_test_backend(END_TO_END_PROBE_TIMEOUT, |backend, directory| {
         let work = directory.join("desktop-work");
         fs::create_dir(&work).unwrap();
         let exe = work.join("desktop-name.exe");
@@ -84,34 +84,6 @@ fn native_applications_initialize_on_launch_unique_desktops() {
         };
         assert_ne!(launch(), launch(), "two launches reused a private desktop");
     });
-}
-
-fn with_backend(check: impl FnOnce(&WindowsBackend, &Path)) {
-    let _guard = setup_test_lock();
-    let temp = tempfile::tempdir().unwrap();
-    let config = WindowsSetupConfig::new()
-        .with_state_directory(temp.path().join("state"))
-        .unwrap()
-        .with_setup_helper_path(PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-setup")))
-        .unwrap()
-        .with_command_runner_path(PathBuf::from(env!(
-            "CARGO_BIN_EXE_cageforge-windows-command-runner"
-        )))
-        .unwrap();
-    let setup = WindowsSetup::new(config);
-    let _cleanup = SetupCleanup {
-        setup: &setup,
-        armed: true,
-    };
-    setup.install().unwrap();
-    let backend = WindowsBackend::new(
-        WindowsBackendConfig::new()
-            .with_setup(setup.config().clone())
-            .with_default_timeout(END_TO_END_PROBE_TIMEOUT)
-            .unwrap(),
-    )
-    .unwrap();
-    check(&backend, temp.path());
 }
 
 fn check_reader_lifetimes(backend: &WindowsBackend, directory: &Path) {
