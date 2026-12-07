@@ -16,6 +16,7 @@ mod desktop;
 mod identity;
 mod object_security;
 mod package;
+mod peer;
 mod peer_policy;
 mod process;
 mod security_environment;
@@ -129,6 +130,9 @@ pub(super) fn run() -> ExitCode {
         eprintln!("{COMMAND_RUNNER_NAME}: {error}");
         return ExitCode::from(RunnerBootstrapStage::Arguments as u8);
     };
+    if first == "--cageforge-proxy-peer" {
+        return peer::run_receiver(raw_arguments);
+    }
     if first == "--cageforge-bootstrap" {
         return bootstrap::run(raw_arguments);
     }
@@ -205,6 +209,34 @@ pub(super) fn run() -> ExitCode {
             return transport.fail(failure);
         }
     };
+    if let RunnerMessage::StartProxyPeer {
+        port,
+        job,
+        commands,
+        events,
+    } = message
+    {
+        if !transport
+            .account
+            .matches(crate::runner_protocol::RunnerAccount::Offline)
+        {
+            return transport.fail(runner_failure(
+                WindowsRunnerFailureStage::Request,
+                WindowsRunnerFailureCode::RequestedAccountMismatch,
+                None,
+                "proxy receiver requires offline account",
+            ));
+        }
+        return match peer::supervise(&mut transport, port, job, commands, events) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => transport.fail(runner_failure(
+                WindowsRunnerFailureStage::Process,
+                WindowsRunnerFailureCode::ProxyPeer,
+                error.raw_os_error().map(|e| e as u32),
+                error.to_string(),
+            )),
+        };
+    }
     let RunnerMessage::Spawn { request } = message else {
         let protocol_error = WindowsRunnerProtocolError::UnexpectedMessage {
             phase: "initial spawn request",

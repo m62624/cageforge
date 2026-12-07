@@ -293,7 +293,7 @@ impl TokenHardeningError {
 }
 
 #[allow(unsafe_code)]
-fn open_base_token() -> Result<OwnedHandle, TokenHardeningError> {
+pub(super) fn open_base_token() -> Result<OwnedHandle, TokenHardeningError> {
     let access = TOKEN_DUPLICATE
         | TOKEN_QUERY
         | TOKEN_ASSIGN_PRIMARY
@@ -470,7 +470,7 @@ fn token_user_sid(token: *mut c_void) -> Result<String, TokenHardeningError> {
     sid_to_string("token user", user.User.Sid)
 }
 
-fn token_logon_sid(token: *mut c_void) -> Result<String, TokenHardeningError> {
+pub(super) fn token_logon_sid(token: *mut c_void) -> Result<String, TokenHardeningError> {
     let buffer = token_information(token, windows_sys::Win32::Security::TokenGroups, "groups")?;
     let groups = token_group_entries(&buffer, "groups")?;
     let mut logon = groups

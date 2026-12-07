@@ -47,7 +47,7 @@ struct PreparedStandardHandles {
     stderr: OwnedHandle,
 }
 
-struct ProcessAttributeList {
+pub(super) struct ProcessAttributeList {
     storage: Vec<usize>,
     handle_list: Vec<HANDLE>,
     job_list: Vec<HANDLE>,
@@ -507,7 +507,7 @@ impl PreparedStandardHandles {
 
 impl ProcessAttributeList {
     #[allow(unsafe_code)]
-    fn new(attribute_count: u32) -> Result<Self, ProcessStartError> {
+    pub(super) fn new(attribute_count: u32) -> Result<Self, ProcessStartError> {
         let mut bytes = 0usize;
         let first = unsafe {
             InitializeProcThreadAttributeList(std::ptr::null_mut(), attribute_count, 0, &mut bytes)
@@ -537,7 +537,10 @@ impl ProcessAttributeList {
     }
 
     #[allow(unsafe_code)]
-    fn apply_handles(&mut self, handles: [*mut c_void; 3]) -> Result<(), ProcessStartError> {
+    pub(super) fn apply_handles<const N: usize>(
+        &mut self,
+        handles: [*mut c_void; N],
+    ) -> Result<(), ProcessStartError> {
         let (handle_list, handle_list_bytes) = self.store_handles(&handles);
         if unsafe {
             UpdateProcThreadAttribute(
@@ -559,7 +562,7 @@ impl ProcessAttributeList {
     }
 
     #[allow(unsafe_code)]
-    fn apply_job(&mut self, job: *mut c_void) -> Result<(), ProcessStartError> {
+    pub(super) fn apply_job(&mut self, job: *mut c_void) -> Result<(), ProcessStartError> {
         let (job_list, job_list_bytes) = self.store_job(job);
         if unsafe {
             UpdateProcThreadAttribute(
@@ -580,8 +583,8 @@ impl ProcessAttributeList {
         Ok(())
     }
 
-    fn store_handles(&mut self, handles: &[*mut c_void; 3]) -> (*const c_void, usize) {
-        self.handle_list = Vec::from(*handles);
+    fn store_handles(&mut self, handles: &[*mut c_void]) -> (*const c_void, usize) {
+        self.handle_list = handles.to_vec();
         (
             self.handle_list.as_ptr().cast(),
             std::mem::size_of_val(self.handle_list.as_slice()),
@@ -596,7 +599,7 @@ impl ProcessAttributeList {
         )
     }
 
-    fn as_mut_ptr(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
+    pub(super) fn as_mut_ptr(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
         self.storage.as_mut_ptr().cast()
     }
 }

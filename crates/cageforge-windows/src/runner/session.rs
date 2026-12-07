@@ -73,7 +73,7 @@ enum RunnerTerminal {
 }
 
 #[derive(Clone, Copy)]
-enum RunnerHandshakePhase {
+pub(crate) enum RunnerHandshakePhase {
     Readiness,
     Spawn,
 }
@@ -568,7 +568,7 @@ fn dispatch_responses(
     }
 }
 
-fn read_frame_until(
+pub(crate) fn read_frame_until(
     reader: &mut File,
     deadline: Instant,
     phase: RunnerHandshakePhase,

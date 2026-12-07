@@ -223,8 +223,7 @@ impl WindowsBackend {
         if mode != WindowsExecutionMode::ProxyRouted {
             return Ok(None);
         }
-        let ingress =
-            WindowsProxyIngress::shared(self.setup.owner_sid(), self.setup.proxy_ports())?;
+        let ingress = WindowsProxyIngress::for_setup(&self.setup, &self.runner_resources)?;
         let route = ingress.register_route(policy, self.config.network_gateway_config().clone())?;
         Ok(Some(route))
     }

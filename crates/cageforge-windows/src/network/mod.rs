@@ -3,11 +3,16 @@
 //! Process-wide Windows proxy ingress and per-launch route isolation.
 
 pub(crate) mod attribution;
+mod peer;
 
 use std::collections::{HashMap, HashSet};
 use std::io;
+#[cfg(test)]
 use std::mem::size_of;
-use std::net::{Ipv4Addr, SocketAddrV4, TcpListener as StdTcpListener};
+#[cfg(test)]
+use std::net::TcpListener as StdTcpListener;
+use std::net::{Ipv4Addr, SocketAddrV4};
+#[cfg(test)]
 use std::os::windows::io::{FromRawSocket, RawSocket};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Weak, mpsc};
 use std::thread::JoinHandle;
@@ -19,19 +24,25 @@ use cageforge_network_proxy::{
 use cageforge_policy_compose::EffectiveNetworkPolicy;
 use thiserror::Error;
 use tokio::io::AsyncReadExt;
+#[cfg(test)]
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
+use tokio::sync::oneshot;
+#[cfg(test)]
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+#[cfg(test)]
 use tokio::task::JoinSet;
 use tokio::time::timeout;
+#[cfg(test)]
 use windows_sys::Win32::Networking::WinSock::{
     AF_INET, IN_ADDR, IN_ADDR_0, INVALID_SOCKET, IPPROTO_TCP, SO_EXCLUSIVEADDRUSE, SOCK_STREAM,
-    SOCKADDR, SOCKADDR_IN, SOCKET, SOCKET_ERROR, SOL_SOCKET, SOMAXCONN, WSACleanup, WSADATA,
-    WSAGetLastError, WSAStartup, bind, closesocket, listen, setsockopt, socket,
+    SOCKADDR, SOCKADDR_IN, SOCKET, SOCKET_ERROR, SOL_SOCKET, SOMAXCONN, WSAGetLastError, bind,
+    closesocket, listen, setsockopt, socket,
 };
+use windows_sys::Win32::Networking::WinSock::{WSACleanup, WSADATA, WSAStartup};
 
-use crate::network::attribution::{
-    WindowsNetworkAttributionError, restricting_sids_for_tcp_connection,
-};
+use crate::network::attribution::WindowsNetworkAttributionError;
+#[cfg(test)]
+use crate::network::attribution::restricting_sids_for_tcp_connection;
 
 const MAX_PRE_ATTRIBUTION_CONNECTIONS: usize = 256;
 const MAX_ROUTE_SID_ATTEMPTS: usize = 64;
@@ -64,6 +75,7 @@ struct RouteServices {
 
 struct WinsockSession;
 
+#[cfg(test)]
 struct RawSocketGuard(SOCKET);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -90,6 +102,12 @@ struct WindowsIngressRecovery {
 /// Failure while constructing the shared Windows ingress or one isolated route.
 #[derive(Debug, Error)]
 pub enum WindowsNetworkGatewayError {
+    /// The verified offline-account receiver could not be started.
+    #[error("failed to start the Windows proxy receiver: {source}")]
+    PeerStart {
+        /// Runner or receiver setup failure.
+        source: io::Error,
+    },
     /// Setup did not provide exactly one fixed port.
     #[error("Windows proxy ingress requires one non-zero port, found {ports:?}")]
     InvalidProxyPorts {
@@ -252,6 +270,12 @@ pub enum WindowsNetworkRuntimeError {
 /// A typed failure produced by the process-wide Windows ingress thread.
 #[derive(Debug, Error)]
 pub enum WindowsNetworkRuntimeFailure {
+    /// The private transport to the named receiver failed.
+    #[error("Windows proxy receiver channel failed: {source}")]
+    PeerChannel {
+        /// Native channel or protocol failure.
+        source: io::Error,
+    },
     /// Tokio could not construct the dedicated runtime.
     #[error("failed to construct the Windows proxy ingress runtime: {source}")]
     RuntimeConstruction {
@@ -287,6 +311,7 @@ pub enum WindowsNetworkRuntimeFailure {
 
 #[derive(Debug, Error)]
 enum WindowsNetworkIngressError {
+    #[cfg(test)]
     #[error("failed to read accepted Windows proxy {endpoint} address: {source}")]
     Address {
         endpoint: &'static str,
@@ -322,6 +347,7 @@ enum WindowsNetworkIngressError {
         source: GatewayError,
     },
     #[error("Windows proxy attribution worker panicked or was cancelled")]
+    #[cfg(test)]
     AttributionWorker,
 }
 
@@ -329,9 +355,35 @@ static SHARED_INGRESSES: LazyLock<(Mutex<SharedIngressRegistry>, Condvar)> =
     LazyLock::new(|| (Mutex::new(SharedIngressRegistry::default()), Condvar::new()));
 
 impl WindowsProxyIngress {
-    pub(crate) fn shared(
+    pub(crate) fn for_setup(
+        setup: &crate::setup::WindowsSetupDetails,
+        resources: &crate::setup::verification::PinnedRunnerResources,
+    ) -> Result<Arc<Self>, WindowsNetworkGatewayError> {
+        Self::shared_with(setup.owner_sid(), setup.proxy_ports(), |identity| {
+            let session = peer::Session::start(setup, resources, identity.address.port())
+                .map_err(|source| WindowsNetworkGatewayError::PeerStart { source })?;
+            Self::start_with(identity, move |routes, ready, shutdown| {
+                session.run(routes, ready, shutdown)
+            })
+        })
+    }
+
+    #[cfg(test)]
+    fn shared(owner_sid: &str, ports: &[u16]) -> Result<Arc<Self>, WindowsNetworkGatewayError> {
+        Self::shared_with(owner_sid, ports, |identity| {
+            let winsock = initialize_winsock()?;
+            let listener = exclusive_listener(identity.address)?;
+            Self::start_with(identity, move |routes, ready, shutdown| {
+                let _winsock = winsock;
+                run_ingress(listener, routes, ready, shutdown)
+            })
+        })
+    }
+
+    fn shared_with(
         owner_sid: &str,
         ports: &[u16],
+        start: impl FnOnce(IngressIdentity) -> Result<Self, WindowsNetworkGatewayError>,
     ) -> Result<Arc<Self>, WindowsNetworkGatewayError> {
         let address = ingress_address(ports)?;
         let identity = IngressIdentity {
@@ -411,7 +463,7 @@ impl WindowsProxyIngress {
             // Native listener creation and readiness may perform blocking I/O
             // and join a failed startup thread; never do either under the
             // process-wide registry mutex.
-            let started = Self::start(identity.clone());
+            let started = start(identity.clone());
             let mut shared = match registry.lock() {
                 Ok(shared) => shared,
                 Err(_) => {
@@ -544,9 +596,17 @@ impl WindowsProxyIngress {
         }
     }
 
-    fn start(identity: IngressIdentity) -> Result<Self, WindowsNetworkGatewayError> {
+    fn start_with(
+        identity: IngressIdentity,
+        run: impl FnOnce(
+            RouteRegistry,
+            mpsc::SyncSender<Result<(), WindowsNetworkRuntimeFailure>>,
+            oneshot::Receiver<()>,
+        ) -> Result<(), WindowsNetworkRuntimeFailure>
+        + Send
+        + 'static,
+    ) -> Result<Self, WindowsNetworkGatewayError> {
         let winsock = initialize_winsock()?;
-        let listener = exclusive_listener(identity.address)?;
         let routes = Arc::new(Mutex::new(HashMap::new()));
         let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
         let (shutdown_sender, shutdown_receiver) = oneshot::channel();
@@ -554,7 +614,7 @@ impl WindowsProxyIngress {
             .name(PROXY_INGRESS_THREAD_NAME.to_owned())
             .spawn({
                 let routes = Arc::clone(&routes);
-                move || run_ingress(listener, routes, ready_sender, shutdown_receiver)
+                move || run(routes, ready_sender, shutdown_receiver)
             })
             .map_err(|source| WindowsNetworkGatewayError::ThreadSpawn { source })?;
         let port = identity.address.port();
@@ -732,6 +792,7 @@ impl Drop for WinsockSession {
 }
 
 #[allow(unsafe_code)]
+#[cfg(test)]
 impl Drop for RawSocketGuard {
     fn drop(&mut self) {
         if self.0 != INVALID_SOCKET {
@@ -742,6 +803,7 @@ impl Drop for RawSocketGuard {
     }
 }
 
+#[cfg(test)]
 impl RawSocketGuard {
     fn take(&mut self) -> SOCKET {
         std::mem::replace(&mut self.0, INVALID_SOCKET)
@@ -765,6 +827,7 @@ fn initialize_winsock() -> Result<WinsockSession, WindowsNetworkGatewayError> {
 }
 
 #[allow(unsafe_code)]
+#[cfg(test)]
 fn exclusive_listener(address: SocketAddrV4) -> Result<StdTcpListener, WindowsNetworkGatewayError> {
     let label = "HTTP/SOCKS5";
     let socket = unsafe { socket(AF_INET as i32, SOCK_STREAM, IPPROTO_TCP) };
@@ -833,6 +896,7 @@ fn exclusive_listener(address: SocketAddrV4) -> Result<StdTcpListener, WindowsNe
     Ok(listener)
 }
 
+#[cfg(test)]
 fn run_ingress(
     listener: StdTcpListener,
     routes: RouteRegistry,
@@ -869,6 +933,7 @@ fn run_ingress(
     })
 }
 
+#[cfg(test)]
 async fn serve_ingress(
     listener: TcpListener,
     routes: RouteRegistry,
@@ -904,6 +969,7 @@ async fn serve_ingress(
     }
 }
 
+#[cfg(test)]
 fn spawn_connection(
     connections: &mut JoinSet<()>,
     pre_attribution: Arc<Semaphore>,
@@ -918,6 +984,7 @@ fn spawn_connection(
     });
 }
 
+#[cfg(test)]
 async fn serve_connection(
     stream: TcpStream,
     routes: RouteRegistry,
@@ -938,6 +1005,7 @@ async fn serve_connection(
     serve_attributed_stream(stream, local, peer, routes, pre_attribution_permit).await
 }
 
+#[cfg(test)]
 async fn serve_attributed_stream<S>(
     stream: S,
     local: std::net::SocketAddr,
@@ -954,8 +1022,12 @@ where
             .map_err(|_| WindowsNetworkIngressError::AttributionWorker)??;
     let route = registered_route_for_sids(&routes, &restricting_sids)?;
     let mut stream = tokio::io::BufReader::with_capacity(1, stream);
-    wait_for_protocol_while_admitted(&mut stream, route.handshake_timeout, pre_attribution_permit)
-        .await?;
+    wait_for_protocol_while_admitted(
+        &mut stream,
+        route.handshake_timeout,
+        &pre_attribution_permit,
+    )
+    .await?;
     serve_authenticated_route(stream, route).await
 }
 
@@ -982,7 +1054,7 @@ fn registered_route_for_sids(
 async fn wait_for_protocol_while_admitted<S: tokio::io::AsyncBufRead + Unpin>(
     stream: &mut S,
     handshake_timeout: Duration,
-    _pre_attribution_permit: OwnedSemaphorePermit,
+    _pre_attribution_permit: &tokio::sync::OwnedSemaphorePermit,
 ) -> Result<(), WindowsNetworkIngressError> {
     use tokio::io::AsyncBufReadExt;
     let bytes = timeout(handshake_timeout, stream.fill_buf())
@@ -1349,7 +1421,7 @@ mod tests {
         let mut server = tokio::io::BufReader::with_capacity(1, server);
         {
             let verification =
-                wait_for_protocol_while_admitted(&mut server, Duration::from_secs(1), permit);
+                wait_for_protocol_while_admitted(&mut server, Duration::from_secs(1), &permit);
             tokio::pin!(verification);
 
             assert!(
@@ -1362,6 +1434,7 @@ mod tests {
             client.write_all(b"G").await.expect("HTTP protocol byte");
             verification.await.expect("protocol verification");
         }
+        drop(permit);
         assert_eq!(admission.available_permits(), 1);
         assert_eq!(
             server.read_u8().await.expect("preserved protocol byte"),

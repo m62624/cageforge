@@ -30,6 +30,28 @@ pub(crate) enum RunnerMessage {
         token_handle: u64,
     },
     Ready,
+    StartProxyPeer {
+        port: u16,
+        job: u64,
+        commands: u64,
+        events: u64,
+    },
+    ProxyPeerSuspended {
+        process_id: u32,
+        process_handle: u64,
+    },
+    ProxyPeerListening {
+        port: u16,
+    },
+    ProxyPeerConnection {
+        remote_port: u16,
+        input: u64,
+        output: u64,
+    },
+    ProxyPeerVerdict {
+        remote_port: u16,
+        allowed: bool,
+    },
     Spawn {
         request: RunnerSpawnRequest,
     },
@@ -118,6 +140,8 @@ pub enum WindowsRunnerFailureStage {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum WindowsRunnerFailureCode {
+    /// The authenticated proxy receiver failed to launch or complete its private transport.
+    ProxyPeer,
     /// The installed runner manifest could not be located beside the executable.
     ManifestPath,
     /// The installed runner manifest or executable could not be opened or read.
@@ -287,6 +311,11 @@ impl RunnerMessage {
             Self::BootstrapRunner { .. } => "bootstrap_runner",
             Self::ParentIdentity { .. } => "parent_identity",
             Self::Ready => "ready",
+            Self::StartProxyPeer { .. } => "start_proxy_peer",
+            Self::ProxyPeerSuspended { .. } => "proxy_peer_suspended",
+            Self::ProxyPeerListening { .. } => "proxy_peer_listening",
+            Self::ProxyPeerConnection { .. } => "proxy_peer_connection",
+            Self::ProxyPeerVerdict { .. } => "proxy_peer_verdict",
             Self::Spawn { .. } => "spawn",
             Self::Suspended { .. } => "suspended",
             Self::ResumeVerified { .. } => "resume_verified",

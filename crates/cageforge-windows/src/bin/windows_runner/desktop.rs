@@ -72,6 +72,15 @@ impl Drop for PrivateDesktop {
 impl PrivateDesktop {
     #[allow(unsafe_code)]
     pub(super) fn create(token: &RestrictedPrimaryToken) -> Result<Self, PrivateDesktopError> {
+        Self::for_account(token.user_sid(), token.logon_sid(), token.capability_sids())
+    }
+
+    #[allow(unsafe_code)]
+    pub(super) fn for_account(
+        user_sid: &str,
+        logon_sid: &str,
+        capabilities: &[String],
+    ) -> Result<Self, PrivateDesktopError> {
         let mut random = [0u8; 16];
         getrandom::fill(&mut random).map_err(|source| PrivateDesktopError::Random { source })?;
         let nonce = random
@@ -80,22 +89,18 @@ impl PrivateDesktop {
             .collect::<String>();
         let name = format!("Cageforge-{nonce}");
         let name_wide = to_wide(&name);
-        let capabilities = NamedCapability::derive(&name)
+        let desktop_capability = NamedCapability::derive(&name)
             .map_err(|code| PrivateDesktopError::Capability { code })?;
-        let capability_sid = capabilities
+        let capability_sid = desktop_capability
             .sid_string()
             .map_err(|code| PrivateDesktopError::Capability { code })?;
-        let capability_aces = token
-            .capability_sids()
+        let capability_aces = capabilities
             .iter()
             .map(|sid| format!("(A;;0x{PRIVATE_DESKTOP_ACCESS:08x};;;{sid})"))
             .collect::<String>();
         let sddl = format!(
             "O:{}D:P(A;;0x{PRIVATE_DESKTOP_ACCESS:08x};;;SY)(A;;0x{PRIVATE_DESKTOP_ACCESS:08x};;;BA)(A;;0x{PRIVATE_DESKTOP_ACCESS:08x};;;{})(A;;0x{PRIVATE_DESKTOP_ACCESS:08x};;;{}){}(A;;0x{CHILD_DESKTOP_ACCESS:08x};;;{capability_sid})",
-            token.user_sid(),
-            token.user_sid(),
-            token.logon_sid(),
-            capability_aces,
+            user_sid, user_sid, logon_sid, capability_aces,
         );
         let descriptor = Descriptor::parse(&sddl)
             .map_err(|code| PrivateDesktopError::DescriptorParse { code })?;
@@ -116,7 +121,7 @@ impl PrivateDesktop {
             });
         }
         let desktop = Self {
-            capabilities,
+            capabilities: desktop_capability,
             handle,
             startup_name: startup_desktop_name(&name),
             capability_name: name,

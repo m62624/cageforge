@@ -835,6 +835,12 @@ Commands launched for the same offline account and port name the same receiver
 AppContainer. Its inbound firewall rule requires that package SID, the offline
 account, the installed runner executable, and the exact IPv4 loopback address
 at both ends. Setup verifies those scopes and removes the rule on uninstall.
+The offline-account runner launches the receiver suspended in a dedicated
+owner-controlled Job. The owner checks Job membership and the runner checks
+the receiver's package SID before it resumes. The receiver binds the setup
+port exclusively and holds each accepted socket while the owner attributes it.
+For an admitted socket, two private pipes carry bytes between that receiver
+and the owner-side gateway. A denied socket gets no gateway stream.
 Each command retains its own independent route identity. The frozen implementation's
 owner-PID attribution is IPv4-only, so Cageforge does not expose an IPv6
 listener whose clients it cannot attribute; the offline boundary continues to
