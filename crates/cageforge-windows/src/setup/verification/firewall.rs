@@ -119,6 +119,25 @@ pub(super) fn verify(details: &WindowsSetupDetails) -> Result<(), WindowsSetupVe
             )?;
         verify_rule(&rule, spec)?;
     }
+    let program = details
+        .state_directory()
+        .join("bin")
+        .join(crate::runner::manifest::COMMAND_RUNNER_NAME);
+    crate::peer_firewall::PeerRule::new(
+        details.owner_sid(),
+        details.accounts().offline_sid(),
+        details.proxy_ports(),
+        program,
+    )
+    .and_then(|rule| rule.verify(&rules))
+    .map_err(
+        |source| WindowsSetupVerificationError::FirewallRulePropertyMismatch {
+            name: format!("{expected_policy_id}.proxy-peer"),
+            property: "loopback proxy receiver",
+            expected: "installed runner, offline account and peer package at the setup port".into(),
+            actual: source.to_string(),
+        },
+    )?;
     Ok(())
 }
 

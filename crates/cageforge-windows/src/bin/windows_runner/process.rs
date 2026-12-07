@@ -143,12 +143,11 @@ impl SpawnedProcess {
         let job = unsafe { OwnedHandle::from_raw_handle(job_handle as RawHandle) };
         let mut peer_profile = None;
         let environment = if let Some(route) = &request.proxy {
-            use sha2::{Digest, Sha256};
-            let hash = Sha256::digest(format!("Cageforge/peer/{}", route.sid).as_bytes());
-            let tag: String = hash[..16].iter().map(|b| format!("{b:02x}")).collect();
-            peer_profile = Some(super::package::Profile::acquire(&tag, token.user_sid())?);
+            let (profile, peer_name) =
+                super::package::Profile::acquire_peer(route.port, token.user_sid())?;
+            peer_profile = Some(profile);
             Some(super::security_environment::Environment::new(
-                &format!("Cageforge.{tag}"),
+                &peer_name,
                 route.port,
                 desktop.capability_name(),
                 &request.package_tag,

@@ -126,6 +126,30 @@ pub(super) fn install_and_verify(
     for spec in &specs {
         ensure_rule(&rules, spec, progress)?;
     }
+    let program = request
+        .state_directory
+        .join("bin")
+        .join(crate::runner_manifest::COMMAND_RUNNER_NAME);
+    crate::peer_firewall::PeerRule::new(
+        &request.owner_sid,
+        offline_sid,
+        &request.proxy_ports,
+        program,
+    )
+    .and_then(|rule| rule.install(&rules))
+    .map_err(|source| {
+        let code = match &source {
+            crate::peer_firewall::PeerRuleError::Api(error) => Some(error.code().0 as u32),
+            crate::peer_firewall::PeerRuleError::Package(code) => Some(*code),
+            _ => None,
+        };
+        NativeSetupFailure::new(
+            SetupStage::Firewall,
+            SetupFailureCode::FirewallRuleReadBack,
+            code,
+            source.to_string(),
+        )
+    })?;
     progress(
         SetupStage::Firewall,
         "completed firewall policy verification",
@@ -192,7 +216,7 @@ pub(super) fn remove(owner_sid: &str) -> NativeSetupResult<()> {
         )
     })?;
     let policy_id = firewall_policy_id(owner_sid);
-    for suffix in ["non-loopback", "loopback-udp", "loopback-tcp"] {
+    for suffix in ["non-loopback", "loopback-udp", "loopback-tcp", "proxy-peer"] {
         let name = format!("{policy_id}.{suffix}");
         let name_bstr = BSTR::from(name.as_str());
         if unsafe { rules.Item(&name_bstr) }.is_ok() {

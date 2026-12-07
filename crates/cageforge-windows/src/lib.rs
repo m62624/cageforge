@@ -28,6 +28,7 @@ mod native_strings;
 mod net_api_strings;
 mod network;
 mod owner_identity;
+mod peer_firewall;
 mod process;
 mod runner;
 mod setup;

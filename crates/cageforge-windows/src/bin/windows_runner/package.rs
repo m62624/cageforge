@@ -41,23 +41,42 @@ struct RegistrationLock<'a>(&'a OwnedHandle);
 
 impl Profile {
     pub(super) fn acquire(tag: &str, user_sid: &str) -> Result<Self, ProcessStartError> {
-        Self::register(tag, user_sid).map_err(|code| ProcessStartError::Package {
+        if tag.len() != 32
+            || !tag
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(ProcessStartError::Package {
+                operation: WindowsRunnerFailureCode::PackageProfile,
+                code: ERROR_INVALID_DATA,
+            });
+        }
+        Self::acquire_named(&format!("Cageforge.{tag}"), user_sid)
+    }
+
+    pub(super) fn acquire_peer(
+        port: u16,
+        user_sid: &str,
+    ) -> Result<(Self, String), ProcessStartError> {
+        let name = crate::account_identity::proxy_peer_profile(user_sid, port);
+        Ok((Self::acquire_named(&name, user_sid)?, name))
+    }
+
+    fn acquire_named(name: &str, user_sid: &str) -> Result<Self, ProcessStartError> {
+        Self::register(name, user_sid).map_err(|code| ProcessStartError::Package {
             operation: WindowsRunnerFailureCode::PackageProfile,
             code,
         })
     }
 
     #[allow(unsafe_code)]
-    fn register(tag: &str, user_sid: &str) -> Result<Self, u32> {
-        if tag.len() != 32
-            || !tag
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
-            return Err(ERROR_INVALID_DATA);
-        }
-        let name = wide(&format!("Cageforge.{tag}"));
-        let prefix = format!(r"Global\Cageforge.{user_sid}.{tag}");
+    fn register(profile_name: &str, user_sid: &str) -> Result<Self, u32> {
+        // Preserve the lease namespace used by existing command profiles.
+        let suffix = profile_name
+            .strip_prefix("Cageforge.")
+            .ok_or(ERROR_INVALID_DATA)?;
+        let name = wide(profile_name);
+        let prefix = format!(r"Global\Cageforge.{user_sid}.{suffix}");
         let mutex_name = wide(&format!("{prefix}.lock"));
         let lease_name = wide(&format!("{prefix}.leases"));
         // Use explicit object-specific masks so the verified ACL matches the

@@ -1790,6 +1790,11 @@ fn direct_commands_can_start_concurrently() {
     check_concurrent_native_commands(NetworkPolicy::unrestricted());
 }
 
+#[test]
+fn proxy_commands_share_the_receiver_profile_during_concurrent_launches() {
+    check_concurrent_native_commands(allowed_loopback_policy());
+}
+
 fn check_concurrent_native_commands(network: NetworkPolicy) {
     let _setup_test_guard = setup_test_lock();
     let temporary = tempfile::tempdir().expect("temporary directory");

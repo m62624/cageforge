@@ -830,7 +830,12 @@ Offline setup must prove all of the following:
   Group Policy.
 
 Proxy routing uses one process-wide listener on `127.0.0.1` for HTTP and SOCKS5.
-The HTTP and SOCKS5 proxy URLs use different schemes and the same setup port. The frozen implementation's
+The HTTP and SOCKS5 proxy URLs use different schemes and the same setup port.
+Commands launched for the same offline account and port name the same receiver
+AppContainer. Its inbound firewall rule requires that package SID, the offline
+account, the installed runner executable, and the exact IPv4 loopback address
+at both ends. Setup verifies those scopes and removes the rule on uninstall.
+Each command retains its own independent route identity. The frozen implementation's
 owner-PID attribution is IPv4-only, so Cageforge does not expose an IPv6
 listener whose clients it cannot attribute; the offline boundary continues to
 block direct IPv6 loopback. Each execution receives a random restricting SID
