@@ -1,8 +1,8 @@
-# Windows named-peer proxy experiment
+# Windows proxy experiment with system curl
 
-The Windows Sandbox run of `laptop_confined_proxy_protocols` passed the HTTP CONNECT and SOCKS5 allow and deny cases on 2026-12-07. The client used the real Windows runner. The parent verified Job membership before resuming it. The live client token had seven restricting SIDs.
+The Windows Sandbox run of `laptop_proxy_policy_on_accepted_socket` passed on 2026-12-07. The unmodified system curl used HTTP CONNECT and SOCKS5 over four TCP connections. Both requests for `allowed.test` returned the run-specific bytes from a loopback HTTP origin. The gateway denied `denied.test` before calling the resolver. Curl received HTTP 403 and SOCKS5 reply 0x02. The parent verified the suspended client’s Job membership. The observer counted seven restricting SIDs on the confined process.
 
-The listener and client run under the same sandbox account in separate AppContainers. The listener starts with core environment variables from that account. The gateway checks a fixed test policy and resolver. A loopback origin returns a run-specific marker for the allowed domain. The test verifies two successful resolutions and zero resolutions for denied requests. The fixture client sends a private run marker before the proxy protocol. Standard proxy clients, external destinations and concurrent route ownership still require integration and native validation.
+The pinned listener runs in a separate AppContainer under the sandbox account. For each accepted socket it sends the local and peer ports over inherited private pipe handles to the runner. The parent checks the owning client’s restricting SIDs against the route registered for the launch. The gateway starts handling the socket only after a matching affirmative response. This fixture uses one policy, four sequential requests and a fixed local resolver. Separate coverage is needed for concurrent routes, identity mismatch, cancellation and production lifecycle.
 
 ## Reconstruct the experiment
 
@@ -11,4 +11,4 @@ The listener and client run under the same sandbox account in separate AppContai
 3. Build `observe.c` with `spec.h` as a Unicode Windows executable named `launcher.exe`, linked against IP Helper, Userenv, Advapi32 and Winsock. Cross-build the Windows backend test with bundled helpers and the supplied Rust compiler wrapper for guest paths.
 4. Place the executables listed in `native-sha256.txt` beside the PowerShell scripts in the PR56 guest mapping. The manifest records the exact files used in the passing run. Run `check.cmd` manually inside Windows Sandbox.
 
-The patch includes diagnostic branches for the fixed fixture. Keep it out of release builds. The production design must bind an accepted client to its authorised route, enforce the caller's effective policy at the gateway, and preserve process and profile cleanup on cancellation.
+The patch contains the fixed experiment and its diagnostics. The previous fixture with a private client preface is available at `d5a16a1`. The tested gateway build uses the regular binary target. The older standalone protocol smoke test targets that earlier fixture.

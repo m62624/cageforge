@@ -10,8 +10,8 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+    io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    net::TcpListener,
 };
 
 #[path = "../../src/crates/cageforge-network-proxy/tests/support/mod.rs"]
@@ -22,6 +22,29 @@ mod support;
 const ALLOWED: &str = "allowed.test";
 const DENIED: &str = "denied.test";
 type Check<T> = Result<T, u8>;
+
+// Record only the first twelve successfully written response bytes. This lets the
+// SOCKS denial assertion distinguish an explicit refusal from a dead listener.
+struct ObservedReply {
+    socket: tokio::net::tcp::OwnedWriteHalf,
+    prefix: Arc<std::sync::Mutex<Vec<u8>>>,
+}
+
+impl AsyncWrite for ObservedReply {
+    fn poll_write(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, data: &[u8]) -> std::task::Poll<io::Result<usize>> {
+        let written = std::task::ready!(std::pin::Pin::new(&mut self.socket).poll_write(cx, data))?;
+        let mut prefix = self.prefix.lock().map_err(|_| io::Error::other("test capture poisoned"))?;
+        let keep = written.min(12 - prefix.len());
+        prefix.extend_from_slice(&data[..keep]);
+        std::task::Poll::Ready(Ok(written))
+    }
+    fn poll_flush(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<io::Result<()>> {
+        std::pin::Pin::new(&mut self.socket).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<io::Result<()>> {
+        std::pin::Pin::new(&mut self.socket).poll_shutdown(cx)
+    }
+}
 
 struct LocalResolver(Arc<AtomicUsize>, u16);
 
@@ -35,7 +58,7 @@ impl NetworkResolver for LocalResolver {
     }
 }
 
-async fn serve(nonce: &str, ingress: SocketAddr) -> Check<()> {
+async fn serve(nonce: &str, ingress: SocketAddr, mut requests: std::fs::File, mut replies: std::fs::File) -> Check<()> {
     let origin_port=ingress.port()+1;
     let calls = Arc::new(AtomicUsize::new(0));
     let policy = NetworkPolicy::enabled()
@@ -57,12 +80,13 @@ async fn serve(nonce: &str, ingress: SocketAddr) -> Check<()> {
     let origin_task = tokio::spawn(async move {
         for _ in 0..2 {
             let (mut conn, _) = origin.accept().await.map_err(|_| 15u8)?;
-            let mut request = [0u8; 32];
-            conn.read_exact(&mut request).await.map_err(|_| 16u8)?;
-            if request != marker.as_bytes() {
+            let request = support::read_header(&mut conn).await;
+            if !request.starts_with(format!("GET /{marker} HTTP/1.1\r\n").as_bytes()) {
                 return Err(16);
             }
-            conn.write_all(format!("origin-{marker}").as_bytes())
+            let body = format!("origin-{marker}");
+            let response = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            conn.write_all(response.as_bytes())
                 .await
                 .map_err(|_| 17u8)?;
             conn.shutdown().await.map_err(|_| 17u8)?;
@@ -70,28 +94,27 @@ async fn serve(nonce: &str, ingress: SocketAddr) -> Check<()> {
         Ok(())
     });
     for (index, expected_resolutions) in [0, 0, 1, 2].into_iter().enumerate() {
-        let (mut socket, _) = listener.accept().await.map_err(|_| 18u8)?;
-        let mut ingress_nonce = [0u8; 32];
-        socket
-            .read_exact(&mut ingress_nonce)
-            .await
-            .map_err(|_| 19u8)?;
-        if ingress_nonce != nonce.as_bytes() {
-            return Err(20);
+        let (socket, remote) = listener.accept().await.map_err(|_| 18u8)?;
+        let local = socket.local_addr().map_err(|_| 19u8)?;
+        let ticket = [index as u16 + 1, local.port(), remote.port()];
+        let packet = ticket.map(u16::to_be_bytes).concat();
+        std::io::Write::write_all(&mut requests, &packet).map_err(|_| 60u8)?;
+        let mut answer = [0u8; 7];
+        std::io::Read::read_exact(&mut replies, &mut answer).map_err(|_| 60u8)?;
+        if answer[..6] != packet || answer[6] != 1 { return Err(61); }
+        // The authentication frame is private to the gateway. The ensuing bytes
+        // come directly from the accepted client only after the parent approves it.
+        let (mut proof_writer, proof_reader) = tokio::io::duplex(256);
+        gateway.ingress_key().authenticate(&mut proof_writer).await.map_err(|_| 21u8)?;
+        drop(proof_writer);
+        let (rx, tx) = socket.into_split();
+        let prefix = Arc::new(std::sync::Mutex::new(Vec::with_capacity(12)));
+        let output = ObservedReply { socket: tx, prefix: Arc::clone(&prefix) };
+        let stream = tokio::io::join(proof_reader.chain(rx), output);
+        let dispatch = gateway.serve_connection(stream).await;
+        if index == 1 && prefix.lock().map_err(|_| 51u8)?.as_slice() != [5, 0, 5, 2, 0, 1, 0, 0, 0, 0, 0, 0] {
+            return Err(51);
         }
-        let (mut bridge, trusted_stream) = tokio::io::duplex(8192);
-        gateway
-            .ingress_key()
-            .authenticate(&mut bridge)
-            .await
-            .map_err(|_| 21u8)?;
-        let active_gateway = gateway.clone();
-        let task =
-            tokio::spawn(async move { active_gateway.serve_connection(trusted_stream).await });
-        tokio::io::copy_bidirectional(&mut socket, &mut bridge)
-            .await
-            .map_err(|_| 22u8)?;
-        let dispatch = task.await.map_err(|_| 23u8)?;
         match (index, dispatch) {
             (1, Err(cageforge_network_proxy::GatewayError::PolicyDenied { .. })) => {}
             (1, _) => return Err(24),
@@ -107,76 +130,40 @@ async fn serve(nonce: &str, ingress: SocketAddr) -> Check<()> {
 }
 
 async fn fetch(nonce: &str, ingress: SocketAddr) -> Check<()> {
-    let origin_port=ingress.port()+1;
+    let curl = std::path::Path::new(r"C:\Windows\System32\curl.exe");
+    let origin_port = ingress.port()+1;
     for host in [DENIED, ALLOWED] {
-        for protocol in ["CONNECT", "SOCKS5"] {
-            let allowed = host == ALLOWED;
-            eprintln!("connecting {protocol} host={host} peer={ingress}");
-            let mut stream = tokio::time::timeout(Duration::from_secs(6),TcpStream::connect(ingress))
-                .await.map_err(|_| { eprintln!("connect timed out"); 30u8 })?
-                .map_err(|e| {eprintln!("connect failed: {e}"); 31u8})?;
-            eprintln!("connected {protocol} host={host}");
-            stream.write_all(nonce.as_bytes()).await.map_err(|_| 32u8)?;
-            if protocol == "CONNECT" {
-                let request = format!(
-                    "CONNECT {host}:{origin_port} HTTP/1.1\r\nHost: {host}:{origin_port}\r\n\r\n"
-                );
-                stream
-                    .write_all(request.as_bytes())
-                    .await
-                    .map_err(|_| 33u8)?;
-                let head = support::read_header(&mut stream).await;
-                let expected = if allowed {
-                    b"HTTP/1.1 200 "
-                } else {
-                    b"HTTP/1.1 403 "
-                };
-                if !head.starts_with(expected) {
-                    return Err(if allowed { 35 } else { 34 });
-                }
+        for protocol in ["http", "socks5h"] {
+            let mut cmd = std::process::Command::new(curl);
+            cmd.args(["--disable", "--silent", "--show-error", "--http1.1", "--noproxy", "", "--connect-timeout", "3", "--max-time", "5"]);
+            cmd.args(["--proxy", &format!("{protocol}://{ingress}")]);
+            if protocol == "http" { cmd.arg("--proxytunnel"); }
+            let output = cmd.arg(format!("http://{host}:{origin_port}/{nonce}")).output().map_err(|e| { eprintln!("curl launch: {e}"); 30u8 })?;
+            eprintln!("curl {protocol} {host}: exit={:?} stderr={}", output.status.code(), String::from_utf8_lossy(&output.stderr));
+            if host == ALLOWED {
+                if !output.status.success() || output.stdout != format!("origin-{nonce}").as_bytes() { return Err(31); }
             } else {
-                stream.write_all(&[5, 1, 0]).await.map_err(|_| 38u8)?;
-                let mut greeting = [0; 2];
-                stream.read_exact(&mut greeting).await.map_err(|_| 39u8)?;
-                if greeting != [5, 0] {
-                    return Err(40);
-                }
-                let mut req = vec![5, 1, 0, 3, host.len() as u8];
-                req.extend_from_slice(host.as_bytes());
-                req.extend_from_slice(&origin_port.to_be_bytes());
-                stream.write_all(&req).await.map_err(|_| 41u8)?;
-                let mut reply = [0; 10];
-                stream.read_exact(&mut reply).await.map_err(|_| 42u8)?;
-                if reply[..4] != [5, if allowed { 0 } else { 2 }, 0, 1] {
-                    return Err(if allowed { 44 } else { 43 });
-                }
+                // The server also requires the full SOCKS5 denial frame on this attributed socket.
+                let stderr = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+                let refused = if protocol == "http" { stderr.contains("403") } else { matches!(output.status.code(), Some(7 | 97)) };
+                if output.status.success() || !refused || !output.stdout.is_empty() { return Err(32); }
             }
-            if allowed {
-                stream.write_all(nonce.as_bytes()).await.map_err(|_| 45u8)?;
-                let mut response = [0; 39];
-                stream.read_exact(&mut response).await.map_err(|_| 46u8)?;
-                if response != format!("origin-{nonce}").as_bytes() {
-                    return Err(47);
-                }
-            }
-            eprintln!("verified {protocol} host={host} allowed={allowed}");
-            stream.shutdown().await.map_err(|_| 48u8)?;
-            // Drain the HTTP denial body as well as EOF before starting the next case.
-            let mut trailing = Vec::new();
-            stream
-                .take(8192)
-                .read_to_end(&mut trailing)
-                .await
-                .map_err(|_| 49u8)?;
         }
     }
     Ok(())
 }
 
+// These handles belong to the pinned fixture and are inherited only by its server process.
+fn control_file(arg: &str) -> Check<std::fs::File> {
+    use std::os::windows::io::FromRawHandle;
+    let value = arg.parse::<usize>().map_err(|_| 98u8)?;
+    if value == 0 || value == usize::MAX { return Err(98); }
+    Ok(unsafe { std::fs::File::from_raw_handle(value as _) })
+}
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::process::ExitCode {
     let args: Vec<_> = std::env::args().collect();
-    if args.len() != 4 || args[2].len() != 32 || !args[2].bytes().all(|c| c.is_ascii_hexdigit()) {
+    if !(4..=6).contains(&args.len()) || args[2].len() != 32 || !args[2].bytes().all(|c| c.is_ascii_hexdigit()) {
         return 99.into();
     }
     let Some(port) = args[3].parse::<u16>().ok().filter(|p| (40000..49152).contains(p)) else { return 99.into(); };
@@ -184,13 +171,13 @@ async fn main() -> std::process::ExitCode {
     let deadline = if args[1] == "serve" { 45 } else { 15 };
     let result = tokio::time::timeout(Duration::from_secs(deadline), async {
         match args[1].as_str() {
-            "serve" => serve(&args[2], ingress).await,
-            "fetch" => fetch(&args[2], ingress).await,
+            "serve" if args.len() == 6 && args[4] != args[5] => serve(&args[2], ingress, control_file(&args[4])?, control_file(&args[5])?).await,
+            "fetch" if args.len() == 4 => fetch(&args[2], ingress).await,
             _ => Err(98),
         }
     })
     .await
     .unwrap_or(Err(97));
-    if args[1]=="fetch" && result.is_ok() { println!("four-proxy-cases-verified"); }
+    if args[1]=="fetch" && result.is_ok() { println!("four-curl-routes-verified"); }
     std::process::ExitCode::from(result.err().unwrap_or(0))
 }

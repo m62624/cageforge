@@ -10,4 +10,6 @@ cageforge-policy-compose.path = "../src/crates/cageforge-policy-compose"
 cageforge-command.path = "../src/crates/cageforge-command"
 tokio = { version = "=1.53.1", features = ["rt", "macros", "net", "time", "io-util"] }
 
+cageforge-windows = { path = "../src/crates/cageforge-windows", default-features = false, features = ["pr56-route-probe"] }
+
 [workspace]

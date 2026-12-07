@@ -1,8 +1,16 @@
 diff --git a/crates/cageforge-windows/Cargo.toml b/crates/cageforge-windows/Cargo.toml
-index d368c832a3a958b750df9c8514635cc29f1b42f0..c44c14ade936382703cd79035c3fab31ecef4e14 100644
+index d368c83..1d8722a 100644
 --- a/crates/cageforge-windows/Cargo.toml
 +++ b/crates/cageforge-windows/Cargo.toml
-@@ -68,8 +68,11 @@ windows-sys = { workspace = true, features = [
+@@ -18,6 +18,7 @@ targets = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]
+ [features]
+ default = ["bundled-helpers"]
+ bundled-helpers = []
++pr56-route-probe = []
+ 
+ [lib]
+ name = "cageforge_windows"
+@@ -68,8 +69,11 @@ windows-sys = { workspace = true, features = [
      "Win32_System_Diagnostics_Debug",
      "Win32_System_Diagnostics_ToolHelp",
      "Win32_System_EventLog",
@@ -15,7 +23,7 @@ index d368c832a3a958b750df9c8514635cc29f1b42f0..c44c14ade936382703cd79035c3fab31
      "Win32_System_Pipes",
      "Win32_System_Registry",
 diff --git a/crates/cageforge-windows/src/backend.rs b/crates/cageforge-windows/src/backend.rs
-index a198d2e0a481d5135a173864afce6f658f113163..67d0af12ec696722f3c44c630c93b27dd2a5f3b7 100644
+index a198d2e..67d0af1 100644
 --- a/crates/cageforge-windows/src/backend.rs
 +++ b/crates/cageforge-windows/src/backend.rs
 @@ -154,7 +154,7 @@ impl WindowsBackend {
@@ -53,7 +61,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/crates/cageforge-windows/src/bin/windows_runner/desktop.rs b/crates/cageforge-windows/src/bin/windows_runner/desktop.rs
-index 8f2ff60544624bf1a734e17a188572d11e8d6a53..b306cc1277d80e62afe8b230e540e71e05b2ecb8 100644
+index 8f2ff60..b306cc1 100644
 --- a/crates/cageforge-windows/src/bin/windows_runner/desktop.rs
 +++ b/crates/cageforge-windows/src/bin/windows_runner/desktop.rs
 @@ -132,6 +132,11 @@ impl PrivateDesktop {
@@ -136,7 +144,7 @@ index 8f2ff60544624bf1a734e17a188572d11e8d6a53..b306cc1277d80e62afe8b230e540e71e
 +    if status==0 {Err(("access_check",error))} else {Ok((allow!=0, format!("{granted:#x}")))}
 +}
 diff --git a/crates/cageforge-windows/src/bin/windows_runner/mod.rs b/crates/cageforge-windows/src/bin/windows_runner/mod.rs
-index a0f64c0702ec387acf2b24c781567b334c458943..a2f4c9919ecb02afa2c25161f96a61f7d0ae74be 100644
+index a0f64c0..6d7748e 100644
 --- a/crates/cageforge-windows/src/bin/windows_runner/mod.rs
 +++ b/crates/cageforge-windows/src/bin/windows_runner/mod.rs
 @@ -17,6 +17,7 @@ mod identity;
@@ -179,8 +187,18 @@ index a0f64c0702ec387acf2b24c781567b334c458943..a2f4c9919ecb02afa2c25161f96a61f7
      if let Err(error) = write_frame(
          &mut transport.response,
          RunnerMessage::Spawned {
+@@ -263,6 +280,9 @@ pub(super) fn run() -> ExitCode {
+         );
+         return transport.fail(failure);
+     }
++    if let Err(error) = process.relay_route_queries(&mut transport) {
++        return transport.fail(runner_failure(error.stage(), error.failure_code(), error.native_code(), error.to_string()));
++    }
+     let exit_code = match process.wait() {
+         Ok(exit_code) => exit_code,
+         Err(error) => {
 diff --git a/crates/cageforge-windows/src/bin/windows_runner/package.rs b/crates/cageforge-windows/src/bin/windows_runner/package.rs
-index 62a32593769f58300818966977ef2646806f2f95..e7e25feb1a8b21c6d30df86c19badf47d712843e 100644
+index 62a3259..e7e25fe 100644
 --- a/crates/cageforge-windows/src/bin/windows_runner/package.rs
 +++ b/crates/cageforge-windows/src/bin/windows_runner/package.rs
 @@ -179,6 +179,13 @@ impl PackageSid {
@@ -256,7 +274,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/crates/cageforge-windows/src/bin/windows_runner/process.rs b/crates/cageforge-windows/src/bin/windows_runner/process.rs
-index 37b4b068ce474907efdfb9fd876b0c90219381cb..4e8b9286013bb10d614566078efc3602f6b71ec8 100644
+index 37b4b06..8674c2f 100644
 --- a/crates/cageforge-windows/src/bin/windows_runner/process.rs
 +++ b/crates/cageforge-windows/src/bin/windows_runner/process.rs
 @@ -32,11 +32,13 @@ use super::{
@@ -307,7 +325,7 @@ index 37b4b068ce474907efdfb9fd876b0c90219381cb..4e8b9286013bb10d614566078efc3602
 +            .ok_or_else(|| ProcessStartError::Audit("expected setup HTTP port".into()))?;
 +        let name=desktop.launch_name();
 +        let file=crate::native_strings::policy_capability(&request.package_tag).map_err(|code|ProcessStartError::Psec{step:"derive policy file capability",code})?;
-+        let local_peer=SameAccountPeer::start(&args[2],port,token.user_sid(),&desktop)?;
++        let local_peer=SameAccountPeer::start(&args[2],port,route,token.user_sid(),&desktop)?;
 +        let env=super::psec_compat::Environment::checked_peer(Some(&name),&request.package_tag,port)?;
          let job_value =
              usize::try_from(request.job_handle).map_err(|_| ProcessStartError::InvalidJobHandle)?;
@@ -339,7 +357,7 @@ index 37b4b068ce474907efdfb9fd876b0c90219381cb..4e8b9286013bb10d614566078efc3602
              if unsafe {
                  UpdateProcThreadAttribute(attributes.as_mut_ptr(), 0,
                  windows_sys::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
-@@ -226,24 +248,35 @@ impl SpawnedProcess {
+@@ -226,24 +248,67 @@ impl SpawnedProcess {
          let process_handle = unsafe { OwnedHandle::from_raw_handle(process.hProcess as RawHandle) };
          let thread = unsafe { OwnedHandle::from_raw_handle(process.hThread as RawHandle) };
          let child = Self {
@@ -375,6 +393,38 @@ index 37b4b068ce474907efdfb9fd876b0c90219381cb..4e8b9286013bb10d614566078efc3602
          }
 -        Ok(child)
 +        Ok((child, thread))
++    }
++
++    #[allow(unsafe_code)]
++    pub(super) fn relay_route_queries(&mut self, transport: &mut super::AuthenticatedTransport) -> Result<(), ProcessStartError> {
++        use crate::runner_protocol::{read_frame, write_frame, RunnerMessage};
++        use std::io::{Read, Write};
++        use windows_sys::Win32::System::{Pipes::PeekNamedPipe, Threading::WaitForSingleObject};
++        let end = std::time::Instant::now() + std::time::Duration::from_secs(18);
++        let fail = |detail: String| ProcessStartError::Audit(format!("route control: {detail}"));
++        for sequence in 1..=4 {
++            let mut query = [0u8; 6];
++            loop {
++                let mut available = 0;
++                let ok = unsafe { PeekNamedPipe(self.local_peer.queries.as_raw_handle(), std::ptr::null_mut(), 0, std::ptr::null_mut(), &mut available, std::ptr::null_mut()) };
++                if ok != 0 && available >= 6 { break; }
++                if unsafe { WaitForSingleObject(self.process.as_raw_handle(), 4) } == 0 || ok == 0 {
++                    write_frame(&mut transport.response, RunnerMessage::RouteQueriesDone).map_err(|e| fail(e.to_string()))?;
++                    return Ok(());
++                }
++                if std::time::Instant::now() >= end { return Err(fail("peer query deadline".into())); }
++            }
++            self.local_peer.queries.read_exact(&mut query).map_err(|e| fail(e.to_string()))?;
++            let ticket = [u16::from_be_bytes([query[0],query[1]]), u16::from_be_bytes([query[2],query[3]]), u16::from_be_bytes([query[4],query[5]])];
++            if ticket[0] != sequence { return Err(fail("unexpected peer sequence".into())); }
++            write_frame(&mut transport.response,RunnerMessage::RouteQuery{ticket}).map_err(|e| fail(e.to_string()))?;
++            let answer = read_frame(&mut transport.request).map_err(|e|fail(e.to_string()))?;
++            let RunnerMessage::RouteVerdict {ticket: echoed, admitted} = answer else {return Err(fail("expected route verdict".into()));};
++            if echoed != ticket {return Err(fail("route reply mismatch".into()));}
++            let mut reply=[0u8;7]; reply[..6].copy_from_slice(&query); reply[6]=u8::from(admitted);
++            self.local_peer.verdicts.write_all(&reply).map_err(|e|fail(e.to_string()))?;
++        }
++        write_frame(&mut transport.response,RunnerMessage::RouteQueriesDone).map_err(|e|fail(e.to_string()))
      }
  
 +    pub(super) fn peer_env(&self) -> &str { &self.local_peer.env_diagnostic }
@@ -382,15 +432,15 @@ index 37b4b068ce474907efdfb9fd876b0c90219381cb..4e8b9286013bb10d614566078efc3602
      pub(super) const fn id(&self) -> u32 {
          self.process_id
      }
-@@ -277,6 +310,7 @@ impl SpawnedProcess {
+@@ -277,6 +342,7 @@ impl SpawnedProcess {
              });
          }
          self.finished = true;
-+        if exit_code==0 {self.local_peer.finish()?;}
++        if let Err(err) = self.local_peer.finish() { return Err(ProcessStartError::Audit(format!("fixture client exit={exit_code}, {err}"))); }
          self.profile.release()?;
          Ok(exit_code)
      }
-@@ -300,6 +334,33 @@ impl Drop for SpawnedProcess {
+@@ -300,6 +366,33 @@ impl Drop for SpawnedProcess {
      }
  }
  
@@ -424,7 +474,25 @@ index 37b4b068ce474907efdfb9fd876b0c90219381cb..4e8b9286013bb10d614566078efc3602
  impl PreparedStandardHandles {
      #[allow(unsafe_code)]
      fn new(handles: RunnerStandardHandles, job: usize) -> Result<Self, ProcessStartError> {
-@@ -475,7 +536,7 @@ impl ProcessStartError {
+@@ -383,7 +476,7 @@ impl ProcessAttributeList {
+     }
+ 
+     #[allow(unsafe_code)]
+-    fn apply_handles(&mut self, handles: [*mut c_void; 3]) -> Result<(), ProcessStartError> {
++    fn apply_handles<const N: usize>(&mut self, handles: [*mut c_void; N]) -> Result<(), ProcessStartError> {
+         let (handle_list, handle_list_bytes) = self.store_handles(&handles);
+         if unsafe {
+             UpdateProcThreadAttribute(
+@@ -426,7 +519,7 @@ impl ProcessAttributeList {
+         Ok(())
+     }
+ 
+-    fn store_handles(&mut self, handles: &[*mut c_void; 3]) -> (*const c_void, usize) {
++    fn store_handles<const N: usize>(&mut self, handles: &[*mut c_void; N]) -> (*const c_void, usize) {
+         self.handle_list = Vec::from(*handles);
+         (
+             self.handle_list.as_ptr().cast(),
+@@ -475,7 +568,7 @@ impl ProcessStartError {
              | Self::StandardHandleNotInheritable { .. }
              | Self::UnexpectedStandardHandleFlags { .. }
              | Self::StandardHandleInherit { .. } => WindowsRunnerFailureStage::Request,
@@ -433,7 +501,7 @@ index 37b4b068ce474907efdfb9fd876b0c90219381cb..4e8b9286013bb10d614566078efc3602
              Self::AttributeListSize { .. }
              | Self::AttributeListInitialize { .. }
              | Self::HandleListApply { .. }
-@@ -494,7 +555,7 @@ impl ProcessStartError {
+@@ -494,7 +587,7 @@ impl ProcessStartError {
              | Self::InvalidEnvironmentBlock
              | Self::EmptyWorkingDirectory => WindowsRunnerFailureCode::RequestField,
              Self::Package { operation, .. } => *operation,
@@ -442,7 +510,7 @@ index 37b4b068ce474907efdfb9fd876b0c90219381cb..4e8b9286013bb10d614566078efc3602
              Self::InvalidJobHandle => WindowsRunnerFailureCode::JobHandleInvalid,
              Self::StandardHandleWidth { .. }
              | Self::InvalidStandardHandle { .. }
-@@ -531,6 +592,8 @@ impl ProcessStartError {
+@@ -531,6 +624,8 @@ impl ProcessStartError {
              | Self::ProcessWait { code }
              | Self::ExitCodeRead { code } => Some(*code),
              Self::Package { code, .. } => Some(*code),
@@ -451,7 +519,7 @@ index 37b4b068ce474907efdfb9fd876b0c90219381cb..4e8b9286013bb10d614566078efc3602
              Self::PrivateDesktop(error) => error.native_code(),
              Self::EmptyCommand
              | Self::EmbeddedNul { .. }
-@@ -767,3 +830,167 @@ mod tests {
+@@ -767,3 +862,180 @@ mod tests {
          ));
      }
  }
@@ -460,6 +528,8 @@ index 37b4b068ce474907efdfb9fd876b0c90219381cb..4e8b9286013bb10d614566078efc3602
 +const PEER_DIR: &str = r"C:\Program Files\CageforgePeerHttpPR56";
 +
 +struct SameAccountPeer {
++    queries: std::io::PipeReader,
++    verdicts: std::io::PipeWriter,
 +    env_diagnostic:String,
 +    process: OwnedHandle,
 +    _job: OwnedHandle,
@@ -468,7 +538,7 @@ index 37b4b068ce474907efdfb9fd876b0c90219381cb..4e8b9286013bb10d614566078efc3602
 +
 +impl SameAccountPeer {
 +    #[allow(unsafe_code)]
-+    fn start(nonce: &str, port: u16, account: &str, desktop: &PrivateDesktop) -> Result<Self, ProcessStartError> {
++    fn start(nonce: &str, port: u16, route: &str, account: &str, desktop: &PrivateDesktop) -> Result<Self, ProcessStartError> {
 +        use std::os::windows::fs::OpenOptionsExt;
 +        use windows_sys::Win32::System::JobObjects::*;
 +        use windows_sys::Win32::System::Threading::*;
@@ -479,8 +549,8 @@ index 37b4b068ce474907efdfb9fd876b0c90219381cb..4e8b9286013bb10d614566078efc3602
 +        let mut image_file=std::fs::OpenOptions::new().read(true).share_mode(1).open(PEER_IMAGE)
 +            .map_err(|e|ProcessStartError::Audit(format!("open pinned peer: {e}")))?;
 +        let mut bytes=Vec::new();
-+        std::io::Read::read_to_end(&mut std::io::Read::take(&mut image_file,12872193),&mut bytes).map_err(|e|ProcessStartError::Audit(format!("hash peer image: {e}")))?;
-+        if bytes.len()!=12872192 || Sha256::digest(&bytes)[..]!=[117, 56, 228, 160, 100, 8, 226, 168, 148, 128, 235, 193, 224, 229, 146, 208, 186, 9, 189, 208, 111, 148, 111, 57, 11, 23, 5, 149, 91, 1, 127, 116] {return Err(ProcessStartError::Audit("peer image mismatch".into()));}
++        std::io::Read::read_to_end(&mut std::io::Read::take(&mut image_file,12794881),&mut bytes).map_err(|e|ProcessStartError::Audit(format!("hash peer image: {e}")))?;
++        if bytes.len()!=12794880 || Sha256::digest(&bytes)[..]!=[57, 47, 95, 89, 239, 249, 57, 31, 126, 20, 9, 78, 234, 51, 26, 12, 199, 146, 81, 64, 24, 10, 119, 216, 227, 125, 68, 230, 211, 62, 95, 118] {return Err(ProcessStartError::Audit("peer image mismatch".into()));}
 +        let registration=super::package::FixtureRegistration::create()
 +            .map_err(|e|ProcessStartError::Audit(format!("create same-user peer profile: {e:#x}")))?;
 +        let raw=unsafe{CreateJobObjectW(std::ptr::null(),std::ptr::null())};
@@ -494,7 +564,14 @@ index 37b4b068ce474907efdfb9fd876b0c90219381cb..4e8b9286013bb10d614566078efc3602
 +        if unsafe{CreateWellKnownSid(WinCapabilityPrivateNetworkClientServerSid,std::ptr::null_mut(),(&raw mut private_sid).cast(),&mut len)}==0{return Err(fail("private-network capability"));}
 +        let mut caps=[SID_AND_ATTRIBUTES{Sid:(&raw mut private_sid).cast(),Attributes:SE_GROUP_ENABLED as u32},desktop.capability()];
 +        let security=SECURITY_CAPABILITIES{AppContainerSid:registration.sid(),Capabilities:caps.as_mut_ptr(),CapabilityCount:2,Reserved:0};
-+        let mut attrs=ProcessAttributeList::new(2)?;
++        let (queries, send_query) = std::io::pipe().map_err(|e|ProcessStartError::Audit(format!("create peer request pipe: {e}")))?;
++        let (read_verdict, verdicts) = std::io::pipe().map_err(|e|ProcessStartError::Audit(format!("create peer decision pipe: {e}")))?;
++        let peer_ends = [send_query.as_raw_handle(), read_verdict.as_raw_handle()];
++        for end in peer_ends {
++            if unsafe { SetHandleInformation(end, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) } == 0 { return Err(fail("mark peer control handle")); }
++        }
++        let mut attrs=ProcessAttributeList::new(3)?;
++        attrs.apply_handles(peer_ends)?;
 +        attrs.apply_job(raw)?;
 +        if unsafe{UpdateProcThreadAttribute(attrs.as_mut_ptr(),0,PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,(&raw const security).cast(),size_of_val(&security),std::ptr::null_mut(),std::ptr::null())}==0{return Err(fail("package attributes"));}
 +        let mut startup=STARTUPINFOEXW::default();
@@ -503,11 +580,12 @@ index 37b4b068ce474907efdfb9fd876b0c90219381cb..4e8b9286013bb10d614566078efc3602
 +        startup.lpAttributeList=attrs.as_mut_ptr();
 +        let image=wide(PEER_IMAGE);
 +        let working_dir=wide(PEER_DIR);
-+        let original_cmd=wide(&format!("\"{PEER_IMAGE}\" serve {nonce} {port}"));
++        if !route.starts_with("S-1-") || !route[2..].bytes().all(|b| b == b'-' || b.is_ascii_digit()) {return Err(ProcessStartError::Audit("invalid test route SID".into()));}
++        let original_cmd=wide(&format!("\"{PEER_IMAGE}\" serve {nonce} {port} {} {}", peer_ends[0] as usize, peer_ends[1] as usize));
 +        let create=|env:&[u16]| -> Result<PROCESS_INFORMATION,u32> {
 +            let mut pi=PROCESS_INFORMATION::default();
 +            let mut cmd=original_cmd.clone();
-+            let ok=unsafe{CreateProcessW(image.as_ptr(),cmd.as_mut_ptr(),std::ptr::null(),std::ptr::null(),0,
++            let ok=unsafe{CreateProcessW(image.as_ptr(),cmd.as_mut_ptr(),std::ptr::null(),std::ptr::null(),1,
 +                CREATE_SUSPENDED|CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT|EXTENDED_STARTUPINFO_PRESENT,
 +                env.as_ptr().cast(),working_dir.as_ptr(),&startup.StartupInfo,&mut pi)};
 +            if ok==0 {let code=unsafe{GetLastError()};Err(code)} else {Ok(pi)}
@@ -515,7 +593,9 @@ index 37b4b068ce474907efdfb9fd876b0c90219381cb..4e8b9286013bb10d614566078efc3602
 +        let (core,names)=peer_account_environment()?;
 +        let pi=create(&core).map_err(|code| ProcessStartError::Audit(format!("create fixed gateway with account core: {code}")))?;
 +        let env_diagnostic=format!("account core; names={names}");
-+        let peer=Self{env_diagnostic,process: unsafe{OwnedHandle::from_raw_handle(pi.hProcess)},_job:job,registration};
++        drop(send_query);
++        drop(read_verdict);
++        let peer=Self{queries,verdicts,env_diagnostic,process: unsafe{OwnedHandle::from_raw_handle(pi.hProcess)},_job:job,registration};
 +        let thread=unsafe{OwnedHandle::from_raw_handle(pi.hThread)};
 +        let mut member=0;
 +        if unsafe{IsProcessInJob(pi.hProcess,raw,&mut member)}==0 || member==0{return Err(fail("verify Job"));}
@@ -542,7 +622,8 @@ index 37b4b068ce474907efdfb9fd876b0c90219381cb..4e8b9286013bb10d614566078efc3602
 +        use windows_sys::Win32::System::Threading::*;
 +        let p=self.process.as_raw_handle();
 +        let mut code=0;
-+        if unsafe{WaitForSingleObject(p,4000)}!=0 || unsafe{GetExitCodeProcess(p,&mut code)}==0 || code!=0 {
++        let wait=unsafe{WaitForSingleObject(p,1200)};
++        if unsafe{GetExitCodeProcess(p,&mut code)}==0 || wait!=0 || code!=0 {
 +            return Err(ProcessStartError::Audit(format!("same-account responder did not complete reply: code={code}")));
 +        }
 +        self.registration.remove().map_err(|e|ProcessStartError::Audit(format!("remove same-account peer profile: {e:#x}")))
@@ -621,7 +702,7 @@ index 37b4b068ce474907efdfb9fd876b0c90219381cb..4e8b9286013bb10d614566078efc3602
 +}
 diff --git a/crates/cageforge-windows/src/bin/windows_runner/psec_compat.rs b/crates/cageforge-windows/src/bin/windows_runner/psec_compat.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c70d4fd5a764dc01482ad583c7f6df40abc855c1
+index 0000000..c70d4fd
 --- /dev/null
 +++ b/crates/cageforge-windows/src/bin/windows_runner/psec_compat.rs
 @@ -0,0 +1,70 @@
@@ -696,7 +777,7 @@ index 0000000000000000000000000000000000000000..c70d4fd5a764dc01482ad583c7f6df40
 +#[allow(unsafe_code)]
 +impl Drop for Module {fn drop(&mut self){if !self.0.is_null(){unsafe{FreeLibrary(self.0)};}}}
 diff --git a/crates/cageforge-windows/src/bin/windows_runner/token.rs b/crates/cageforge-windows/src/bin/windows_runner/token.rs
-index eaa60c104a1d13c24f3ddf1f97677e97a95cd58b..cf8fb6010b31c30a7fcfc7c9e7e1483b1f760e5d 100644
+index eaa60c1..cf8fb60 100644
 --- a/crates/cageforge-windows/src/bin/windows_runner/token.rs
 +++ b/crates/cageforge-windows/src/bin/windows_runner/token.rs
 @@ -465,7 +465,7 @@ fn verify_token(
@@ -745,7 +826,7 @@ index eaa60c104a1d13c24f3ddf1f97677e97a95cd58b..cf8fb6010b31c30a7fcfc7c9e7e1483b
 +    Ok(caps==expected && restrictions.contains(route))
 +}
 diff --git a/crates/cageforge-windows/src/filesystem/acl.rs b/crates/cageforge-windows/src/filesystem/acl.rs
-index d33fc69272eb5dcd59b51c5d436e301bffbfe5be..ad960fe3278d2412b71dc16fb4ae7ef42fe7a15d 100644
+index d33fc69..ad960fe 100644
 --- a/crates/cageforge-windows/src/filesystem/acl.rs
 +++ b/crates/cageforge-windows/src/filesystem/acl.rs
 @@ -380,12 +380,15 @@ impl FilesystemAclEnforcement {
@@ -766,8 +847,24 @@ index d33fc69272eb5dcd59b51c5d436e301bffbfe5be..ad960fe3278d2412b71dc16fb4ae7ef4
          let plan = FilesystemAclPlan::build(
              filesystem,
              &materialized.directories,
+diff --git a/crates/cageforge-windows/src/lib.rs b/crates/cageforge-windows/src/lib.rs
+index 8c98fdd..b72f382 100644
+--- a/crates/cageforge-windows/src/lib.rs
++++ b/crates/cageforge-windows/src/lib.rs
+@@ -63,3 +63,11 @@ pub use setup::{
+     WindowsSandboxAccounts, WindowsSetup, WindowsSetupDetails, WindowsSetupStaleReason,
+     WindowsSetupStatus,
+ };
++
++/// Reads the owning client token for one accepted TCP connection in the laptop fixture.
++#[cfg(feature = "pr56-route-probe")]
++pub fn fixture_client_sids(local: std::net::SocketAddr, peer: std::net::SocketAddr)
++    -> Result<Vec<String>, WindowsNetworkAttributionError>
++{
++    network::attribution::restricting_sids_for_tcp_connection(local, peer)
++}
 diff --git a/crates/cageforge-windows/src/native_strings.rs b/crates/cageforge-windows/src/native_strings.rs
-index bdfbc6a98ee911969c3a00cd129c4ae13e768160..9aef77e0094da3a021d981e7845fb4bd20ca6767 100644
+index bdfbc6a..9aef77e 100644
 --- a/crates/cageforge-windows/src/native_strings.rs
 +++ b/crates/cageforge-windows/src/native_strings.rs
 @@ -79,3 +79,67 @@ pub(crate) fn local_wide_string_with_length(value: *const u16, length: u32) -> O
@@ -839,7 +936,7 @@ index bdfbc6a98ee911969c3a00cd129c4ae13e768160..9aef77e0094da3a021d981e7845fb4bd
 +}
 +
 diff --git a/crates/cageforge-windows/src/network/mod.rs b/crates/cageforge-windows/src/network/mod.rs
-index c9edd1c20a317644f66e2797f120b861ecd5a1f9..72823366661c651437e30871115339b9fd70f343 100644
+index c9edd1c..7282336 100644
 --- a/crates/cageforge-windows/src/network/mod.rs
 +++ b/crates/cageforge-windows/src/network/mod.rs
 @@ -573,8 +573,10 @@ impl WindowsProxyIngress {
@@ -921,7 +1018,7 @@ index c9edd1c20a317644f66e2797f120b861ecd5a1f9..72823366661c651437e30871115339b9
                      protocol: ProxyProtocol::Socks5.label(),
                      source,
 diff --git a/crates/cageforge-windows/src/runner/parent.rs b/crates/cageforge-windows/src/runner/parent.rs
-index 0e82d350239a7520e160349dbec4de6d8dc190f9..39600ab8dc54ebd909fa367263ec024efdd6e03e 100644
+index 0e82d35..39600ab 100644
 --- a/crates/cageforge-windows/src/runner/parent.rs
 +++ b/crates/cageforge-windows/src/runner/parent.rs
 @@ -239,6 +239,7 @@ impl BoundaryTerminator {
@@ -942,32 +1039,47 @@ index 0e82d350239a7520e160349dbec4de6d8dc190f9..39600ab8dc54ebd909fa367263ec024e
          } else {
              Ok(process)
 diff --git a/crates/cageforge-windows/src/runner/protocol.rs b/crates/cageforge-windows/src/runner/protocol.rs
-index e63401d946964cc53586787e28828f0a330109db..ea56fa5fdeef63a269a5b09a97d02a15eb49838b 100644
+index e63401d..3478ab1 100644
 --- a/crates/cageforge-windows/src/runner/protocol.rs
 +++ b/crates/cageforge-windows/src/runner/protocol.rs
-@@ -33,6 +33,8 @@ pub(crate) enum RunnerMessage {
+@@ -33,6 +33,11 @@ pub(crate) enum RunnerMessage {
      Spawn {
          request: RunnerSpawnRequest,
      },
 +    Suspended { process_id: u32, peer_environment:String },
 +    ResumeVerified { process_id: u32 },
++    RouteQuery { ticket: [u16; 3] },
++    RouteVerdict { ticket: [u16; 3], admitted: bool },
++    RouteQueriesDone,
      Spawned {
          process_id: u32,
      },
-@@ -277,6 +279,8 @@ impl RunnerMessage {
+@@ -277,7 +282,12 @@ impl RunnerMessage {
              Self::ParentIdentity { .. } => "parent_identity",
              Self::Ready => "ready",
              Self::Spawn { .. } => "spawn",
 +            Self::Suspended { .. } => "suspended",
 +            Self::ResumeVerified { .. } => "resume_verified",
              Self::Spawned { .. } => "spawned",
++            Self::RouteQuery { .. } => "route_query",
++            Self::RouteVerdict { .. } => "route_verdict",
++            Self::RouteQueriesDone => "route_queries_done",
              Self::Exited { .. } => "exited",
              Self::Failed { .. } => "failed",
+         }
 diff --git a/crates/cageforge-windows/src/runner/session.rs b/crates/cageforge-windows/src/runner/session.rs
-index 5da3b57703b3aa53be43a027014d25883fbac922..09d2efe16907d6422914738eb68cb1130a2d59c9 100644
+index 5da3b57..f0ae612 100644
 --- a/crates/cageforge-windows/src/runner/session.rs
 +++ b/crates/cageforge-windows/src/runner/session.rs
-@@ -204,7 +204,6 @@ impl RunnerSession {
+@@ -198,13 +198,14 @@ impl RunnerSession {
+             }
+         };
+         let (standard_handles, stdin, stdout, stderr) = stdio.into_parts();
++        let expected_route = request.route_sid.clone();
++        let ingress_port = request.command.get(3).and_then(|p|String::from_utf16(p).ok()).and_then(|s|s.parse::<u16>().ok());
+         let request = request.bind(standard_handles, launch.job_handle);
+         let mut request_pipe = launch.take_request()?;
+         if let Err(error) = write_frame(&mut request_pipe, RunnerMessage::Spawn { request }) {
              let _ = boundary.terminate(125);
              return Err(error.into());
          }
@@ -975,7 +1087,7 @@ index 5da3b57703b3aa53be43a027014d25883fbac922..09d2efe16907d6422914738eb68cb113
          let message = match read_frame_until(
              &mut response_pipe,
              Instant::now() + SPAWN_HANDSHAKE_TIMEOUT,
-@@ -225,7 +224,7 @@ impl RunnerSession {
+@@ -225,7 +226,7 @@ impl RunnerSession {
              }
          };
          let process_id = match message {
@@ -984,7 +1096,7 @@ index 5da3b57703b3aa53be43a027014d25883fbac922..09d2efe16907d6422914738eb68cb113
              RunnerMessage::Failed { failure } => {
                  let _ = boundary.terminate(125);
                  return Err(runner_failure(failure));
-@@ -239,10 +238,25 @@ impl RunnerSession {
+@@ -239,10 +240,47 @@ impl RunnerSession {
          let process = match boundary.verified_child_process(process_id) {
              Ok(process) => process,
              Err(error) => {
@@ -996,7 +1108,6 @@ index 5da3b57703b3aa53be43a027014d25883fbac922..09d2efe16907d6422914738eb68cb113
          };
 +        eprintln!("parent_verified_suspended_job=true");
 +        write_frame(&mut request_pipe,RunnerMessage::ResumeVerified{process_id})?;
-+        drop(request_pipe);
 +        match std::process::Command::new(r"C:\CageforgePR56Native\bin\pr56-observe.exe")
 +            .args(["observe", &process_id.to_string()]).output() {
 +            Ok(out) => eprintln!("confined observer status={} {}", out.status, String::from_utf8_lossy(&out.stdout)),
@@ -1007,11 +1118,34 @@ index 5da3b57703b3aa53be43a027014d25883fbac922..09d2efe16907d6422914738eb68cb113
 +            RunnerMessage::Failed{failure} => return Err(runner_failure(failure)),
 +            other => return Err(RunnerSessionError::UnexpectedHandshakeMessage{actual:other.kind()}),
 +        }
++        let mut sequence = 0u16;
++        loop {
++            let frame = read_frame_until(&mut response_pipe,Instant::now()+SPAWN_HANDSHAKE_TIMEOUT,RunnerHandshakePhase::Spawn)?;
++            match frame {
++                RunnerMessage::RouteQueriesDone => break,
++                RunnerMessage::RouteQuery { ticket } if sequence < 4 && ticket[0] == sequence + 1 => {
++                    sequence += 1;
++                    let [_, local, remote] = ticket;
++                    let addr = |p| std::net::SocketAddr::from(([127,0,0,1],p));
++                    let admitted = Some(local) == ingress_port && remote != 0 && expected_route.as_ref().is_some_and(|expected| {
++                        match crate::network::attribution::restricting_sids_for_tcp_connection(addr(local),addr(remote)) {
++                            Ok(sids) => sids.iter().any(|sid| sid.eq_ignore_ascii_case(expected)),
++                            Err(e) => {eprintln!("route lookup: {e}"); false}
++                        }
++                    });
++                    eprintln!("parent route ticket={ticket:?} admitted={admitted}");
++                    write_frame(&mut request_pipe,RunnerMessage::RouteVerdict{ticket,admitted})?;
++                }
++                RunnerMessage::Failed{failure} => return Err(runner_failure(failure)),
++                other => return Err(RunnerSessionError::UnexpectedHandshakeMessage{actual:other.kind()}),
++            }
++        }
++        drop(request_pipe);
          let (terminal_sender, terminal) = mpsc::channel();
          let timed_out = Arc::new(AtomicBool::new(false));
          let watchdog = timeout
 diff --git a/crates/cageforge-windows/tests/support/windows_sandbox_fixture.rs b/crates/cageforge-windows/tests/support/windows_sandbox_fixture.rs
-index 9f25c07c03c31e4137267fd98878e761fab66eb2..5ceb65008566b00d56c8bd101a6cc8b86e8c49ac 100644
+index 9f25c07..5ceb650 100644
 --- a/crates/cageforge-windows/tests/support/windows_sandbox_fixture.rs
 +++ b/crates/cageforge-windows/tests/support/windows_sandbox_fixture.rs
 @@ -106,6 +106,9 @@ fn main() -> ExitCode {
@@ -1025,7 +1159,7 @@ index 9f25c07c03c31e4137267fd98878e761fab66eb2..5ceb65008566b00d56c8bd101a6cc8b8
      let sibling = PathBuf::from(std::env::args_os().nth(3).ok_or("missing sibling path")?);
      let spaced_file = PathBuf::from(
 diff --git a/crates/cageforge-windows/tests/windows_backend.rs b/crates/cageforge-windows/tests/windows_backend.rs
-index 829e5341f0da4ae9e1ee43adaa6e4d095d303d78..693447eff568cc230aa8a26ce4fdc502e09c8272 100644
+index 829e534..a4b20c8 100644
 --- a/crates/cageforge-windows/tests/windows_backend.rs
 +++ b/crates/cageforge-windows/tests/windows_backend.rs
 @@ -1815,37 +1815,11 @@ fn check_read_file_root_and_cleanup(network: NetworkPolicy) {
@@ -1115,7 +1249,7 @@ index 829e5341f0da4ae9e1ee43adaa6e4d095d303d78..693447eff568cc230aa8a26ce4fdc502
 +}
 +
 +#[test]
-+fn laptop_confined_proxy_protocols() {
++fn laptop_proxy_policy_on_accepted_socket() {
 +    let _setup_test_guard = setup_test_lock();
 +    let temporary = tempfile::tempdir().expect("temporary state");
 +    let config = WindowsSetupConfig::new()
@@ -1177,5 +1311,5 @@ index 829e5341f0da4ae9e1ee43adaa6e4d095d303d78..693447eff568cc230aa8a26ce4fdc502
 +    setup.uninstall().expect("restore ACLs and uninstall");
 +    cleanup.armed=false;
 +    assert!(result.expect("wait for confined fixture").success());
-+    assert_eq!(text.trim(),"four-proxy-cases-verified");
++    assert_eq!(text.trim(),"four-curl-routes-verified");
 +}
