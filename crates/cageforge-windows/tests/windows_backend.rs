@@ -576,17 +576,30 @@ fn access_fixture_command(path: &Path) -> CommandSpec {
 
 #[test]
 fn approved_network_direct_http() {
-    check_fresh_http_route(NetworkPolicy::unrestricted(), "direct-http");
+    check_fresh_http_route(
+        NetworkPolicy::unrestricted(),
+        "direct-http",
+        Ipv4Addr::LOCALHOST,
+    );
+}
+
+#[test]
+fn approved_network_direct_http_on_guest_interface() {
+    check_fresh_http_route(
+        NetworkPolicy::unrestricted(),
+        "direct-http",
+        non_loopback_interface(),
+    );
 }
 
 #[test]
 fn approved_network_http_proxy() {
-    check_fresh_http_route(allowed_loopback_policy(), "http-proxy");
+    check_fresh_http_route(allowed_loopback_policy(), "http-proxy", Ipv4Addr::LOCALHOST);
 }
 
 #[test]
 fn approved_network_socks5() {
-    check_fresh_http_route(allowed_loopback_policy(), "socks5");
+    check_fresh_http_route(allowed_loopback_policy(), "socks5", Ipv4Addr::LOCALHOST);
 }
 
 fn allowed_loopback_policy() -> NetworkPolicy {
@@ -597,7 +610,7 @@ fn allowed_loopback_policy() -> NetworkPolicy {
         .expect("allow the loopback fixture")
 }
 
-fn check_fresh_http_route(policy: NetworkPolicy, mode: &str) {
+fn check_fresh_http_route(policy: NetworkPolicy, mode: &str, interface: Ipv4Addr) {
     with_test_backend(NATIVE_NETWORK_PROBE_TIMEOUT, |backend, directory| {
         let workspace = directory.join("workspace");
         fs::create_dir(&workspace).expect("create network fixture workspace");
@@ -607,7 +620,7 @@ fn check_fresh_http_route(policy: NetworkPolicy, mode: &str) {
             &fixture,
         )
         .expect("copy network fixture into the workspace");
-        check_allowed_http_route(backend, &workspace, &fixture, policy, mode);
+        check_allowed_http_route(backend, &workspace, &fixture, policy, mode, interface);
     });
 }
 
@@ -617,14 +630,15 @@ fn check_allowed_http_route(
     fixture: &Path,
     policy: NetworkPolicy,
     mode: &str,
+    interface: Ipv4Addr,
 ) {
-    let (target, server) = start_http_server();
+    let (target, server) = start_http_server_at(SocketAddr::from((interface, 0)));
     let mut child = spawn_network_probe(backend, workspace, fixture, policy, mode, target);
     let client_result = probe_result(&mut child, mode);
     let server_result = server.join().expect("HTTP fixture thread panicked");
     assert!(
         client_result.is_ok() && server_result.is_ok(),
-        "{mode} failed: client={client_result:?}, server={server_result:?}"
+        "{mode} to {target} failed: client={client_result:?}, server={server_result:?}"
     );
 }
 
@@ -799,10 +813,6 @@ fn unrelated_named_event(unique_name: &str) -> (String, OwnedHandle) {
     })
 }
 
-fn start_http_server() -> (SocketAddr, thread::JoinHandle<io::Result<()>>) {
-    start_http_server_at(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
-}
-
 fn start_udp_server() -> (SocketAddr, thread::JoinHandle<io::Result<bool>>) {
     let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("UDP listener");
     socket
@@ -880,7 +890,7 @@ fn start_http_server_at(address: SocketAddr) -> (SocketAddr, thread::JoinHandle<
     (address, server)
 }
 
-fn start_non_loopback_tcp_target() -> TcpListener {
+fn non_loopback_interface() -> Ipv4Addr {
     let route_probe =
         UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).expect("bind non-loopback route probe");
     route_probe
@@ -889,13 +899,12 @@ fn start_non_loopback_tcp_target() -> TcpListener {
     let local_address = route_probe
         .local_addr()
         .expect("read non-loopback route address");
-    let local_ip = match local_address.ip() {
+    match local_address.ip() {
         std::net::IpAddr::V4(address) if !address.is_loopback() && !address.is_unspecified() => {
             address
         }
         address => panic!("route probe selected unusable non-loopback address {address}"),
-    };
-    TcpListener::bind((local_ip, 0)).expect("bind non-loopback denied target listener")
+    }
 }
 
 fn start_counting_http_server(
@@ -2319,7 +2328,8 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         "disabled Windows sandbox IPv6 loopback network",
     );
 
-    let disabled_non_loopback_target = start_non_loopback_tcp_target();
+    let disabled_non_loopback_target = TcpListener::bind((non_loopback_interface(), 0))
+        .expect("bind non-loopback denied target listener");
     let disabled_non_loopback_address = disabled_non_loopback_target
         .local_addr()
         .expect("disabled non-loopback target address");
@@ -2400,6 +2410,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         &access_fixture,
         NetworkPolicy::unrestricted(),
         "direct-http",
+        Ipv4Addr::LOCALHOST,
     );
     check_allowed_http_route(
         &backend,
@@ -2407,6 +2418,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         &access_fixture,
         allowed_loopback_policy(),
         "http-proxy",
+        Ipv4Addr::LOCALHOST,
     );
     check_allowed_http_route(
         &backend,
@@ -2414,6 +2426,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         &access_fixture,
         allowed_loopback_policy(),
         "socks5",
+        Ipv4Addr::LOCALHOST,
     );
 
     let denied_target =
