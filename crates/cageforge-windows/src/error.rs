@@ -201,7 +201,7 @@ pub enum WindowsSetupVerificationError {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },
-    /// The marker does not contain exactly two usable ingress ports.
+    /// The marker does not contain exactly one usable ingress port.
     #[error("Windows setup marker has invalid proxy ingress ports: {ports:?}")]
     InvalidProxyPorts {
         /// Rejected marker ports.

@@ -77,7 +77,7 @@ pub(super) fn claim(request: &SetupRequest) -> NativeSetupResult<OwnerSetupLease
             {
                 super::wfp::remove_proxy_filters(
                     &request.owner_sid,
-                    &crate::firewall_contract::proxy_ports_for_state_directory(&existing),
+                    &crate::firewall_contract::proxy_port_pair_for_state_directory(&existing),
                 )?;
                 write_state_directory(lease.key, &request.state_directory)?;
                 return Ok(lease);

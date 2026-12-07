@@ -2178,7 +2178,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         first.accounts().offline_sid(),
         first.accounts().online_sid()
     );
-    assert_eq!(first.proxy_ports().len(), 2);
+    assert_eq!(first.proxy_ports().len(), 1);
     assert!(matches!(
         setup.status().expect("verified setup status"),
         WindowsSetupStatus::Ready(_)

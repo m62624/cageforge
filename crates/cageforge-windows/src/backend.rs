@@ -26,7 +26,7 @@ use crate::error::{
 use crate::filesystem::acl::FilesystemAclEnforcement;
 use crate::filesystem::plan::{FilesystemPlan, FilesystemPlanError};
 use crate::local_ipc::recover_named_pipe_acls;
-use crate::network::{ProxyAddresses, WindowsProxyIngress, WindowsProxyRoute};
+use crate::network::{WindowsProxyIngress, WindowsProxyRoute};
 use crate::process::{WindowsChild, recover_failed_session_start};
 use crate::runner::launch::RunnerLaunch;
 use crate::runner::protocol::RunnerAccount;
@@ -164,7 +164,7 @@ impl WindowsBackend {
         let environment = self.environment_input(sandbox.environment().base())?;
         let mut environment = prepared.apply_environment(self, environment)?;
         if let Some(route) = &network_route {
-            apply_proxy_environment(&mut environment, route.addresses());
+            apply_proxy_environment(&mut environment, route.address());
         }
         let timeout = timeout(&prepared, self)?;
         let stdio = prepared.stdio(self)?;
@@ -172,7 +172,7 @@ impl WindowsBackend {
             .as_ref()
             .map(|route| crate::runner::protocol::RunnerProxyRoute {
                 sid: route.sid().to_owned(),
-                port: route.addresses().http().port(),
+                port: route.address().port(),
             });
         let capability_sids = enforcement.token_sids().to_vec();
         let request = PendingRunnerSpawnRequest {
@@ -359,7 +359,7 @@ fn execution_mode<'request>(
 
 fn apply_proxy_environment(
     environment: &mut BTreeMap<OsString, OsString>,
-    addresses: ProxyAddresses,
+    address: std::net::SocketAddrV4,
 ) {
     const MANAGED_PROXY_NAMES: [&str; 8] = [
         "HTTP_PROXY",
@@ -376,8 +376,8 @@ fn apply_proxy_environment(
         environment.retain(|name, _| EnvironmentNameKey::new(name) != managed_key);
     }
 
-    let http_proxy = OsString::from(format!("http://{}", addresses.http()));
-    let socks_proxy = OsString::from(format!("socks5h://{}", addresses.socks()));
+    let http_proxy = OsString::from(format!("http://{address}"));
+    let socks_proxy = OsString::from(format!("socks5h://{address}"));
     environment.insert(OsString::from("HTTP_PROXY"), http_proxy.clone());
     environment.insert(OsString::from("HTTPS_PROXY"), http_proxy);
     environment.insert(OsString::from("ALL_PROXY"), socks_proxy);
@@ -487,7 +487,6 @@ mod tests {
         apply_proxy_environment, encode_environment, is_windows_core_environment_name,
         windows_capabilities,
     };
-    use crate::network::ProxyAddresses;
     use cageforge_backend_api::{BackendCapabilities, BackendCapability};
 
     #[test]
@@ -601,9 +600,9 @@ mod tests {
             ),
             (OsString::from("PATH"), OsString::from(r"C:\Tools")),
         ]);
-        let addresses = ProxyAddresses::from_setup_ports(&[31_280, 31_281]).expect("ports");
+        let address = std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 31_280);
 
-        apply_proxy_environment(&mut environment, addresses);
+        apply_proxy_environment(&mut environment, address);
 
         assert_eq!(
             environment.get(OsStr::new("HTTP_PROXY")),
@@ -615,7 +614,7 @@ mod tests {
         );
         assert_eq!(
             environment.get(OsStr::new("ALL_PROXY")),
-            Some(&OsString::from("socks5h://127.0.0.1:31281"))
+            Some(&OsString::from("socks5h://127.0.0.1:31280"))
         );
         assert_eq!(
             environment.get(OsStr::new("NO_PROXY")),
