@@ -87,6 +87,7 @@ const UNRELATED_NAMED_OBJECT: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_UNRELATE
 
 fn main() -> ExitCode {
     let result = match std::env::args_os().nth(1).as_deref() {
+        #[cfg(target_os = "windows")]
         Some(argument) if argument == "--desktop-name" => {
             current_desktop_name().map(|name| println!("{name}"))
         }
