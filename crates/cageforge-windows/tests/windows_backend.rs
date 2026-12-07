@@ -699,6 +699,37 @@ fn approved_network_socks5() {
     check_fresh_http_route(allowed_loopback_policy(), "socks5", Ipv4Addr::LOCALHOST);
 }
 
+#[test]
+fn denied_network_http_proxy() {
+    with_network_fixture(|backend, workspace, fixture| {
+        check_denied_proxy_route(backend, workspace, fixture, "http-proxy-denied");
+    });
+}
+
+#[test]
+fn denied_network_socks5() {
+    with_network_fixture(|backend, workspace, fixture| {
+        check_denied_proxy_route(backend, workspace, fixture, "socks5-denied");
+    });
+}
+
+fn check_denied_proxy_route(
+    backend: &WindowsBackend,
+    workspace: &Path,
+    fixture: &Path,
+    mode: &str,
+) {
+    let target = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind denied proxy target");
+    let address = target.local_addr().expect("denied proxy target address");
+    let policy = NetworkPolicy::enabled()
+        .with_domain_mode(DomainMode::Restricted)
+        .with_unix_socket_mode(UnixSocketMode::Enabled);
+    let mut child = spawn_network_probe(backend, workspace, fixture, policy, mode, address);
+    let result = probe_result(&mut child, mode);
+    assert_no_connection(&target, mode);
+    result.unwrap_or_else(|error| panic!("{error}"));
+}
+
 fn allowed_loopback_policy() -> NetworkPolicy {
     NetworkPolicy::enabled()
         .with_domain_mode(DomainMode::Restricted)
@@ -2618,39 +2649,9 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         Ipv4Addr::LOCALHOST,
     );
 
-    let denied_target =
-        TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("denied routed target listener");
-    let denied_address = denied_target
-        .local_addr()
-        .expect("denied routed target address");
-    run_network_probe(
-        &backend,
-        workspace.path(),
-        &access_fixture,
-        NetworkPolicy::enabled()
-            .with_domain_mode(DomainMode::Restricted)
-            .with_unix_socket_mode(UnixSocketMode::Enabled),
-        "http-proxy-denied",
-        denied_address,
-    );
-    assert_no_connection(&denied_target, "denied Windows proxy route");
-
-    let denied_socks_target =
-        TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("denied SOCKS target listener");
-    let denied_socks_address = denied_socks_target
-        .local_addr()
-        .expect("denied SOCKS target address");
-    run_network_probe(
-        &backend,
-        workspace.path(),
-        &access_fixture,
-        NetworkPolicy::enabled()
-            .with_domain_mode(DomainMode::Restricted)
-            .with_unix_socket_mode(UnixSocketMode::Enabled),
-        "socks5-denied",
-        denied_socks_address,
-    );
-    assert_no_connection(&denied_socks_target, "denied Windows SOCKS route");
+    for mode in ["http-proxy-denied", "socks5-denied"] {
+        check_denied_proxy_route(&backend, workspace.path(), &access_fixture, mode);
+    }
 
     let bypass_target =
         TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("routed direct-bypass target listener");

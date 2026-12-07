@@ -1079,17 +1079,20 @@ fn http_proxy(expect_denial: bool) -> Result<(), String> {
     let proxy = proxy_endpoint("HTTP_PROXY")?;
     let mut stream = connect(proxy)?;
     send_http_request(&mut stream, target)?;
+    if !expect_denial {
+        return require_success_response(&mut stream);
+    }
     let mut response = Vec::new();
-    match stream.read_to_end(&mut response) {
-        Ok(_) if expect_denial && !is_success_response(&response) => Ok(()),
-        Ok(_) if expect_denial => Err("proxy reached a denied network target".to_string()),
-        Ok(_) if is_success_response(&response) => Ok(()),
-        Ok(_) => Err(format!(
-            "proxy response was not successful: {}",
+    stream
+        .read_to_end(&mut response)
+        .map_err(|error| format!("read HTTP proxy denial: {error}"))?;
+    if response.starts_with(b"HTTP/1.1 403 ") || response.starts_with(b"HTTP/1.0 403 ") {
+        Ok(())
+    } else {
+        Err(format!(
+            "expected HTTP proxy denial 403, received {:?}",
             String::from_utf8_lossy(&response)
-        )),
-        Err(_) if expect_denial => Ok(()),
-        Err(error) => Err(format!("read proxy response: {error}")),
+        ))
     }
 }
 
@@ -1121,23 +1124,25 @@ fn socks5(expect_denial: bool) -> Result<(), String> {
         .write_all(&request)
         .map_err(|error| format!("write SOCKS5 connect request: {error}"))?;
     let mut response = [0; 10];
-    match stream.read_exact(&mut response) {
-        Ok(()) if expect_denial && response[1] != 0 => Ok(()),
-        Ok(()) if expect_denial => Err("SOCKS5 proxy reached a denied network target".to_string()),
-        Ok(()) if response[1] == 0 => {
-            write!(
-                stream,
-                "GET / HTTP/1.1\r\nHost: {target}\r\nConnection: close\r\n\r\n"
-            )
-            .map_err(|error| format!("write tunneled HTTP request: {error}"))?;
-            require_success_response(&mut stream)
-        }
-        Ok(()) => Err(format!(
-            "SOCKS5 proxy rejected allowed target: {response:?}"
-        )),
-        Err(_) if expect_denial => Ok(()),
-        Err(error) => Err(format!("read SOCKS5 connect response: {error}")),
+    stream
+        .read_exact(&mut response)
+        .map_err(|error| format!("read SOCKS5 connect response: {error}"))?;
+    // This gateway always emits an IPv4 bind address and a zero reserved byte.
+    let expected_reply = if expect_denial { 0x02 } else { 0 };
+    if response[..4] != [5, expected_reply, 0, 1] {
+        return Err(format!(
+            "expected SOCKS5 reply {expected_reply:#04x}, received {response:?}"
+        ));
     }
+    if expect_denial {
+        return Ok(());
+    }
+    write!(
+        stream,
+        "GET / HTTP/1.1\r\nHost: {target}\r\nConnection: close\r\n\r\n"
+    )
+    .map_err(|error| format!("write tunneled HTTP request: {error}"))?;
+    require_success_response(&mut stream)
 }
 
 fn network_target() -> Result<SocketAddr, String> {
@@ -1184,7 +1189,7 @@ fn require_success_response(stream: &mut TcpStream) -> Result<(), String> {
     stream
         .read_to_end(&mut response)
         .map_err(|error| format!("read HTTP response: {error}"))?;
-    if is_success_response(&response) {
+    if is_success_response(&response) && response.ends_with(b"\r\n\r\nok") {
         Ok(())
     } else {
         Err(format!(
