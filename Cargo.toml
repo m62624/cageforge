@@ -80,6 +80,7 @@ cageforge-policy-compose = { path = "crates/cageforge-policy-compose", version =
 cageforge-permissions = { path = "crates/cageforge-permissions", version = "0.9.0" }
 cageforge-path = { path = "crates/cageforge-path", version = "0.9.0" }
 cageforge-windows = { path = "crates/cageforge-windows", version = "0.9.0" }
+anstream = "1.0.0"
 command-fds = "0.3.3"
 block2 = "0.6.2"
 clap = { version = "4.6.6", features = ["derive", "env"] }

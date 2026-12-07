@@ -889,3 +889,226 @@ fn trace_flag_after_child_separator_is_not_a_cli_option() {
         [OsString::from("tool"), OsString::from("--diagnostic-trace")]
     );
 }
+
+#[test]
+fn presentation_flags_stop_at_child_argv() {
+    let cli = Cli::try_parse_from([
+        "cageforge-cli",
+        "run",
+        "--config",
+        "sandbox.toml",
+        "--",
+        "tool",
+        "--diagnostic-file",
+        "child.txt",
+        "--color",
+        "always",
+    ])
+    .unwrap();
+    assert!(cli.diagnostic_file.is_none());
+    assert_eq!(cli.color, cageforge_cli::ColorMode::Auto);
+    let Command::Run(args) = cli.command else {
+        panic!("expected run");
+    };
+    assert_eq!(
+        args.command,
+        [
+            "tool",
+            "--diagnostic-file",
+            "child.txt",
+            "--color",
+            "always"
+        ]
+        .map(OsString::from)
+    );
+}
+
+#[test]
+fn usage_report_uses_selected_file_even_when_parsing_fails() {
+    let directory = tempfile::tempdir().unwrap();
+    for format in ["human", "json"] {
+        let path = directory.path().join(format);
+        let args = [
+            "--color",
+            "always",
+            "--diagnostic-trace",
+            "--diagnostic-format",
+            format,
+        ];
+        let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .args(args)
+            .arg("--diagnostic-file")
+            .arg(&path)
+            .arg("--unknown-option")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(output.stderr.is_empty());
+        let bytes = std::fs::read(path).unwrap();
+        assert!(!bytes.contains(&0x1b));
+        if format == "json" {
+            let report: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(report["code"], "cli_usage_error");
+            assert!(report["trace"]["events"].is_array());
+        } else {
+            let text = String::from_utf8(bytes).unwrap();
+            assert!(text.contains("[cli_usage_error]"));
+            assert!(text.contains("Trace (execution"));
+        }
+    }
+}
+
+#[test]
+fn color_modes_change_only_human_presentation() {
+    let run = |mode: &str, format: &str, no_color: bool| {
+        let mut command = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"));
+        command.env_remove("NO_COLOR").env_remove("CLICOLOR_FORCE");
+        if no_color {
+            command.env("NO_COLOR", "1");
+        }
+        command
+            .args([
+                "--diagnostic-trace",
+                "--color",
+                mode,
+                "--diagnostic-format",
+                format,
+                "--unknown-option",
+            ])
+            .output()
+            .unwrap()
+    };
+    let plain = run("never", "human", false);
+    assert_eq!(plain.status.code(), Some(2));
+    let colored = run("always", "human", false);
+    assert_eq!(colored.status, plain.status);
+    assert_eq!(colored.stdout, plain.stdout);
+    let text = String::from_utf8(colored.stderr).unwrap();
+    assert!(text.contains("\x1b[31mcageforge-cli:\x1b[0m"));
+    assert!(text.contains("\x1b[36mstarted\x1b[0m"));
+    assert!(text.contains("\x1b[31mfailed\x1b[0m"));
+    assert_eq!(
+        anstream::adapter::strip_str(&text).to_string().as_bytes(),
+        plain.stderr
+    );
+    assert_eq!(run("auto", "human", false).stderr, plain.stderr);
+    assert_eq!(run("auto", "human", true).stderr, plain.stderr);
+    assert!(!plain.stderr.contains(&0x1b));
+    let json = run("always", "json", false);
+    assert_eq!(json.status, plain.status);
+    assert!(!json.stderr.contains(&0x1b));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&json.stderr).unwrap()["code"],
+        "cli_usage_error"
+    );
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn trace_file_preserves_schema_output_and_never_overwrites() {
+    let directory = tempfile::tempdir().unwrap();
+    let plain = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .arg("schema")
+        .output()
+        .unwrap();
+    for format in ["human", "json"] {
+        let path = directory.path().join(format);
+        let run = || {
+            ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+                .args([
+                    "--diagnostic-trace",
+                    "--color",
+                    "always",
+                    "--diagnostic-format",
+                    format,
+                    "--diagnostic-file",
+                ])
+                .arg(&path)
+                .arg("schema")
+                .output()
+                .unwrap()
+        };
+        let output = run();
+        assert_eq!(output.status, plain.status);
+        assert_eq!(output.stdout, plain.stdout);
+        assert!(output.stderr.is_empty());
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(!bytes.contains(&0x1b));
+        if format == "json" {
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["kind"],
+                "diagnostic_trace"
+            );
+        } else {
+            assert!(String::from_utf8_lossy(&bytes).contains("configuration schema: completed"));
+        }
+        let repeated = run();
+        assert_eq!(repeated.status, plain.status);
+        assert_eq!(repeated.stdout, plain.stdout);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert!(
+            String::from_utf8_lossy(&repeated.stderr).contains("could not write diagnostic file")
+        );
+    }
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn human_trace_colors_success_without_changing_schema() {
+    let run = |mode| {
+        ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .args(["--color", mode, "--diagnostic-trace", "schema"])
+            .output()
+            .unwrap()
+    };
+    let plain = run("never");
+    let colored = run("always");
+    assert!(plain.status.success());
+    assert_eq!(colored.status, plain.status);
+    assert_eq!(colored.stdout, plain.stdout);
+    assert!(String::from_utf8_lossy(&colored.stderr).contains("\x1b[32mcompleted\x1b[0m"));
+    assert!(!plain.stderr.contains(&0x1b));
+}
+
+#[test]
+fn diagnostic_file_does_not_require_tracing_and_preserves_failure_status() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("diagnostic.json");
+    let run = || {
+        ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .args(["--diagnostic-format=json", "--diagnostic-file"])
+            .arg(&path)
+            .arg("--unknown-option")
+            .output()
+            .unwrap()
+    };
+    let output = run();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stderr.is_empty());
+    let bytes = std::fs::read(&path).unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(report["code"], "cli_usage_error");
+    assert!(report.get("trace").is_none());
+    let repeated = run();
+    assert_eq!(repeated.status, output.status);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert!(String::from_utf8_lossy(&repeated.stderr).contains("could not write diagnostic file"));
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn successful_untraced_command_does_not_create_a_diagnostic_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("unused.txt");
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .arg("--diagnostic-file")
+        .arg(&path)
+        .arg("schema")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    assert!(!path.exists());
+    assert!(serde_json::from_slice::<serde_json::Value>(&output.stdout).is_ok());
+}

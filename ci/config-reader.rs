@@ -3,12 +3,20 @@
 //! Service fixture for the native startup diagnostic suites.
 
 use std::fs::File;
-use std::io::{ErrorKind, Read};
+use std::io::{self, ErrorKind, Read};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let config = args.next().expect("fixture mode or config path");
+    if config == "--stdio" {
+        let mut input = String::new();
+        io::stdin().read_line(&mut input).expect("child stdin");
+        assert_eq!(input.trim_end(), "stdio fixture");
+        println!("\x1b[35mchild stdout\x1b[0m");
+        eprintln!("\x1b[34mchild stderr\x1b[0m");
+        return ExitCode::from(7);
+    }
     if config == "--connect" {
         let recover = args.next().as_deref() == Some("optional");
         for port in args {
@@ -18,7 +26,11 @@ fn main() -> ExitCode {
             assert_eq!(error.raw_os_error(), Some(10013), "unexpected socket error");
         }
         eprintln!("connect denied");
-        return if recover { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+        return if recover {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
     }
     let recover = args.next().as_deref() == Some("optional");
     if args.next().as_deref() == Some("--report-pid") {
