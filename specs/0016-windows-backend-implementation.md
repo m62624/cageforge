@@ -1228,8 +1228,11 @@ lifetime, and uninstall removes them only after exact state reconciliation.
 
 The pinned Codex Windows runner (`windows-sandbox-rs/src/elevated/runner_pipe.rs`) authenticates its own transport using the sandbox account and expected client PID. That control covers the runner connection. Cageforge separately checks the requested policy for user-created local pipes before starting the command.
 
-The parent retains the query-only process handle from its Job membership check
-through the runner session. An explicitly requested diagnostic lookup uses the
+The runner creates the command suspended in the Job Object. The parent opens
+the reported process, verifies membership in its own Job Object and confirms
+the same process ID over the authenticated runner transport. Only then does the
+runner resume the initial thread and acknowledge startup. The parent retains
+the query-only process handle through the session. An explicitly requested diagnostic lookup uses the
 process ID, token authentication ID, creation time and exit time from that
 process object. It counts Security 4656 file-object handle denials and Security
 4663 uses of ReadData/ListDirectory without rendering their payloads. Both

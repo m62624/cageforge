@@ -237,7 +237,7 @@ pub(super) fn run() -> ExitCode {
             return transport.fail(failure);
         }
     };
-    let mut process = match process::SpawnedProcess::start(&token, request) {
+    let (mut process, thread) = match process::SpawnedProcess::start_suspended(&token, request) {
         Ok(process) => process,
         Err(error) => {
             let failure = runner_failure(
@@ -249,6 +249,31 @@ pub(super) fn run() -> ExitCode {
             return transport.fail(failure);
         }
     };
+    let process_id = process.id();
+    if let Err(error) = write_frame(
+        &mut transport.response,
+        RunnerMessage::Suspended { process_id },
+    ) {
+        return transport.fail(runner_failure(
+            WindowsRunnerFailureStage::Process,
+            WindowsRunnerFailureCode::ResponseFrame,
+            None,
+            error.to_string(),
+        ));
+    }
+    if let Err(failure) = require_resume_confirmation(&mut transport.request, process_id) {
+        drop(process);
+        return transport.fail(failure);
+    }
+    if let Err(error) = process::SpawnedProcess::resume_verified(thread) {
+        drop(process);
+        return transport.fail(runner_failure(
+            error.stage(),
+            error.failure_code(),
+            error.native_code(),
+            error.to_string(),
+        ));
+    }
     if let Err(error) = write_frame(
         &mut transport.response,
         RunnerMessage::Spawned {
@@ -282,6 +307,28 @@ pub(super) fn run() -> ExitCode {
             ExitCode::from(125)
         }
     }
+}
+
+fn require_resume_confirmation(
+    reader: &mut impl std::io::Read,
+    process_id: u32,
+) -> Result<(), WindowsRunnerFailure> {
+    let detail = match read_frame(reader) {
+        Ok(RunnerMessage::ResumeVerified {
+            process_id: verified,
+        }) if verified == process_id => return Ok(()),
+        Ok(RunnerMessage::ResumeVerified { .. }) => {
+            "parent confirmed a different suspended process".into()
+        }
+        Ok(message) => format!("expected Job confirmation, received {}", message.kind()),
+        Err(error) => error.to_string(),
+    };
+    Err(runner_failure(
+        WindowsRunnerFailureStage::Request,
+        WindowsRunnerFailureCode::RequestFrame,
+        None,
+        detail,
+    ))
 }
 
 fn runner_failure(
@@ -389,4 +436,30 @@ fn authentication_failure(error: &identity::RunnerAuthenticationError) -> Window
         error.native_code(),
         error.to_string(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RunnerMessage, require_resume_confirmation, write_frame};
+
+    #[test]
+    fn suspended_child_requires_complete_confirmation_for_its_pid() {
+        let encode = |message| {
+            let mut bytes = Vec::new();
+            write_frame(&mut bytes, message).unwrap();
+            bytes
+        };
+        let valid = encode(RunnerMessage::ResumeVerified { process_id: 42 });
+        assert!(require_resume_confirmation(&mut valid.as_slice(), 42).is_ok());
+        let mut truncated = valid.clone();
+        truncated.pop();
+        for invalid in [
+            Vec::new(),
+            truncated,
+            encode(RunnerMessage::Spawned { process_id: 42 }),
+            encode(RunnerMessage::ResumeVerified { process_id: 43 }),
+        ] {
+            assert!(require_resume_confirmation(&mut invalid.as_slice(), 42).is_err());
+        }
+    }
 }

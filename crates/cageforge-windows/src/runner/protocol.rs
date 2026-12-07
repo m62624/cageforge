@@ -33,6 +33,12 @@ pub(crate) enum RunnerMessage {
     Spawn {
         request: RunnerSpawnRequest,
     },
+    Suspended {
+        process_id: u32,
+    },
+    ResumeVerified {
+        process_id: u32,
+    },
     Spawned {
         process_id: u32,
     },
@@ -276,6 +282,8 @@ impl RunnerMessage {
             Self::ParentIdentity { .. } => "parent_identity",
             Self::Ready => "ready",
             Self::Spawn { .. } => "spawn",
+            Self::Suspended { .. } => "suspended",
+            Self::ResumeVerified { .. } => "resume_verified",
             Self::Spawned { .. } => "spawned",
             Self::Exited { .. } => "exited",
             Self::Failed { .. } => "failed",

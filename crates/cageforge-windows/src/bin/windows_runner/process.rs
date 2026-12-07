@@ -114,10 +114,10 @@ pub(super) enum ProcessStartError {
 
 impl SpawnedProcess {
     #[allow(unsafe_code)]
-    pub(super) fn start(
+    pub(super) fn start_suspended(
         token: &RestrictedPrimaryToken,
         request: RunnerSpawnRequest,
-    ) -> Result<Self, ProcessStartError> {
+    ) -> Result<(Self, OwnedHandle), ProcessStartError> {
         validate_request(&request)?;
         let mut command_line = command_line(&request.command);
         command_line.push(0);
@@ -233,15 +233,24 @@ impl SpawnedProcess {
             _desktop: desktop,
         };
         child.profile.verify(child.process.as_raw_handle())?;
-        if unsafe { windows_sys::Win32::System::Threading::ResumeThread(thread.as_raw_handle()) }
-            == u32::MAX
-        {
-            return Err(ProcessStartError::Package {
+        Ok((child, thread))
+    }
+
+    #[allow(unsafe_code)]
+    pub(super) fn resume_verified(thread: OwnedHandle) -> Result<(), ProcessStartError> {
+        let previous =
+            unsafe { windows_sys::Win32::System::Threading::ResumeThread(thread.as_raw_handle()) };
+        match previous {
+            1 => Ok(()),
+            u32::MAX => Err(ProcessStartError::Package {
                 operation: WindowsRunnerFailureCode::PackageResume,
                 code: unsafe { GetLastError() },
-            });
+            }),
+            _ => Err(ProcessStartError::Package {
+                operation: WindowsRunnerFailureCode::PackageResume,
+                code: windows_sys::Win32::Foundation::ERROR_INVALID_STATE,
+            }),
         }
-        Ok(child)
     }
 
     pub(super) const fn id(&self) -> u32 {

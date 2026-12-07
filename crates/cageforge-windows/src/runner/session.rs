@@ -203,7 +203,6 @@ impl RunnerSession {
             let _ = boundary.terminate(125);
             return Err(error.into());
         }
-        drop(request_pipe);
         let message = match read_frame_until(
             &mut response_pipe,
             Instant::now() + SPAWN_HANDSHAKE_TIMEOUT,
@@ -224,7 +223,7 @@ impl RunnerSession {
             }
         };
         let process_id = match message {
-            RunnerMessage::Spawned { process_id } if process_id != 0 => process_id,
+            RunnerMessage::Suspended { process_id } if process_id != 0 => process_id,
             RunnerMessage::Failed { failure } => {
                 let _ = boundary.terminate(125);
                 return Err(runner_failure(failure));
@@ -235,11 +234,32 @@ impl RunnerSession {
                 return Err(RunnerSessionError::UnexpectedHandshakeMessage { actual });
             }
         };
-        let process = match boundary.verified_child_process(process_id) {
-            Ok(process) => process,
+        let confirm = || -> Result<OwnedHandle, RunnerSessionError> {
+            let process = boundary.verified_child_process(process_id)?;
+            write_frame(
+                &mut request_pipe,
+                RunnerMessage::ResumeVerified { process_id },
+            )?;
+            drop(request_pipe);
+            match read_frame_until(
+                &mut response_pipe,
+                Instant::now() + SPAWN_HANDSHAKE_TIMEOUT,
+                RunnerHandshakePhase::Spawn,
+            )? {
+                RunnerMessage::Spawned {
+                    process_id: resumed,
+                } if resumed == process_id => Ok(process),
+                RunnerMessage::Failed { failure } => Err(runner_failure(failure)),
+                other => Err(RunnerSessionError::UnexpectedHandshakeMessage {
+                    actual: other.kind(),
+                }),
+            }
+        };
+        let process = match confirm() {
+            Ok(handle) => handle,
             Err(error) => {
                 let _ = boundary.terminate(125);
-                return Err(error.into());
+                return Err(error);
             }
         };
         let (terminal_sender, terminal) = mpsc::channel();
