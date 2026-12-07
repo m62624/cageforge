@@ -52,6 +52,16 @@ def test_configuration_failures_are_structured() -> None:
         RuntimeContext(Path("relative"))
 
 
+def test_configuration_suggestion_does_not_expose_unknown_key_or_value() -> None:
+    with pytest.raises(CageforgeConfigurationError) as caught:
+        Cageforge.profile_names('[profiles.demo]\nworkspce_roots = { "private-path" = true }')
+    diagnostic_json = caught.value.diagnostic_json
+    assert diagnostic_json is not None
+    assert json.loads(diagnostic_json)["suggestion"] == "workspace_roots"
+    assert "workspce_roots" not in diagnostic_json
+    assert "private-path" not in diagnostic_json
+
+
 def test_permission_store_report_without_toml(tmp_path: Path) -> None:
     with (
         PermissionStore.open(tmp_path / "permissions.json") as store,

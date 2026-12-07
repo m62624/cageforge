@@ -178,6 +178,12 @@ argument, not a Cageforge option. Both flags are listed by `--help`.
 Invalid CLI arguments are reported in both formats without echoing raw
 argument values; the message distinguishes the parser's error kind.
 
+Configuration reports retain the original line and column and mask arbitrary
+values and unknown keys. For a unique close match among the expected public
+schema fields, the report preserves the assignment separator; the human
+report includes a `Did you mean ...?` help line and JSON includes the optional
+`suggestion` field. Suggestions never apply changes.
+
 The opt-in `--diagnostic-trace` adds bounded lifecycle observations to a failure
 report, or a separate trace record on standard error on success. The public
 prepare, spawn and wait steps are observed separately. It preserves

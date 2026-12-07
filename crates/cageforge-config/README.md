@@ -20,7 +20,9 @@ an execution layer, or narrowed first with `cageforge-policy-compose` and a
 ## When to use it
 
 Use this crate when users or operators need named TOML profiles, inheritance,
-editor schema, and structured configuration diagnostics. If an application
+editor schema, and structured configuration diagnostics. Reported parse errors
+retain redacted source excerpts and suggest a public field when a unique close
+match is among the expected schema fields. If an application
 already has a typed configuration model, it can build `cageforge-policy` and
 `cageforge-command` values directly instead.
 

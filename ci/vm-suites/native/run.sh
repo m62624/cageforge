@@ -8,6 +8,23 @@ cd "$root_dir"
 export PATH=/home/ubuntu/.cargo/bin:$PATH
 export RUST_BACKTRACE=1
 
+# Report resource evidence before the guest is shut down. A killed test
+# process alone does not establish why the kernel or supervisor killed it.
+report_memory_on_failure() {
+    local result=$?
+    if (( result != 0 )); then
+        echo "--- native suite memory diagnostics (exit $result) ---" >&2
+        free -m >&2 || true
+        cat /proc/pressure/memory >&2 || true
+        sudo journalctl -k -b --no-pager |
+            grep -Ei 'out of memory|oom[-_ ]kill|killed process|invoked oom' |
+            tail -n 30 >&2 || true
+    fi
+    return "$result"
+}
+trap report_memory_on_failure EXIT
+free -m
+
 cargo fmt --all -- --check
 cargo clippy -p cageforge-bwrap --all-targets --locked -- -D warnings
 
@@ -33,10 +50,14 @@ cargo test -p cageforge --no-default-features --locked
 
 echo 'Running the CLI checks with the config feature.'
 cargo clippy -p cageforge-cli --no-default-features --features config --all-targets --locked -- -D warnings
-cargo test -p cageforge-cli --no-default-features --features config --locked
+# Run the 20-launch stress case separately from unrelated CLI tests. Both
+# feature modes still exercise the case with all 20 simultaneous launches.
+cargo test -p cageforge-cli --no-default-features --features config --locked -- --skip service_startup_trace_preserves_config_read_outcomes
+cargo test -p cageforge-cli --no-default-features --features config --locked --test cli service_startup_trace_preserves_config_read_outcomes -- --exact
 cargo doc -p cageforge-cli --no-default-features --features config --no-deps --locked
 
 echo 'Running the CLI checks with the bundled Bubblewrap feature.'
 cargo clippy -p cageforge-cli --no-default-features --features linux-bundled-bubblewrap --all-targets --locked -- -D warnings
-cargo test -p cageforge-cli --no-default-features --features linux-bundled-bubblewrap --locked
+cargo test -p cageforge-cli --no-default-features --features linux-bundled-bubblewrap --locked -- --skip service_startup_trace_preserves_config_read_outcomes
+cargo test -p cageforge-cli --no-default-features --features linux-bundled-bubblewrap --locked --test cli service_startup_trace_preserves_config_read_outcomes -- --exact
 cargo doc -p cageforge-cli --no-default-features --features linux-bundled-bubblewrap --no-deps --locked

@@ -177,6 +177,16 @@ public final class Main {
             }
             System.out.println("typed-errors=ok");
         }
+        try {
+            Cageforge.profileNames("[profiles.demo]\nworkspce_roots = { \"private-path\" = true }");
+            throw new AssertionError("unknown TOML field was accepted");
+        } catch (CageforgeConfigurationException expected) {
+            String report = expected.getDiagnosticJson();
+            if (report == null || !report.contains("\"suggestion\":\"workspace_roots\"")
+                    || report.contains("workspce_roots") || report.contains("private-path")) {
+                throw new CageforgeException("configuration suggestion missing or not redacted");
+            }
+        }
         try (PermissionStore store = PermissionStore.open(currentDirectory.resolve("permission-store.json"))) {
             try {
                 store.listPage(0);

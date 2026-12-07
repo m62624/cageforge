@@ -275,8 +275,17 @@ start_guest() {
     for payload_iso in "${payload_iso_paths[@]}"; do
         drive_args+=("-drive" "if=ide,media=cdrom,readonly=on,format=raw,file=${payload_iso}")
     done
+    # Leave at least 3 GiB for the runner and QEMU overhead. Public GitHub
+    # runners have enough memory for an 8 GiB guest, but retain the existing
+    # 4 GiB budget on smaller hosts.
+    local available_kib guest_memory_mib=4096
+    available_kib=$(awk '$1 == "MemAvailable:" { print $2 }' /proc/meminfo)
+    if [[ "$available_kib" =~ ^[0-9]+$ ]] && (( available_kib >= 11 * 1024 * 1024 )); then
+        guest_memory_mib=8192
+    fi
+    echo "QEMU guest RAM: ${guest_memory_mib} MiB (host available: ${available_kib} KiB)"
     local qemu_args=(
-        -machine q35,accel=kvm -cpu host -no-reboot -smp 2 -m 4096
+        -machine q35,accel=kvm -cpu host -no-reboot -smp 2 -m "$guest_memory_mib"
         -drive "if=virtio,format=qcow2,file=${overlay}"
         -drive "if=ide,media=cdrom,readonly=on,format=raw,file=${seed_iso}"
         "${drive_args[@]}"
@@ -446,6 +455,12 @@ bash "$CAGEFORGE_VM_SUITE/run.sh"
 EOF
 result=$?
 set -e
+if [[ "$result" -ne 0 ]]; then
+    echo '--- guest memory diagnostics ---' >&2
+    ssh_guest 'free -m; cat /proc/pressure/memory;
+        sudo journalctl -k -b --no-pager |
+            grep -Ei "out of memory|oom[-_ ]kill|killed process|invoked oom" | tail -n 30' >&2 || true
+fi
 stop_guest
 
 if [[ "$result" -ne 0 ]]; then

@@ -1913,3 +1913,48 @@ fn safe_source_excerpt_marks_location_without_exposing_values() {
     assert!(!report.to_json().unwrap().contains("private-token"));
     assert!(!report.render_human().contains("private-token"));
 }
+
+#[test]
+fn unknown_assignment_field_suggests_only_public_schema_names() {
+    for (key, expected) in [
+        ("workspce_roots", "workspace_roots"),
+        ("worskpace_roots", "workspace_roots"),
+        ("workspace_rootss", "workspace_roots"),
+    ] {
+        let source = format!("[profiles.demo]\n{key} = {{ \"private-path\" = true }}");
+        let error = Config::from_toml_reported(&source).expect_err("unknown field");
+        let report = error.report();
+        assert_eq!(report.code, "invalid_toml");
+        assert_eq!(report.suggestion.as_deref(), Some(expected), "{error:?}");
+        let excerpt = report.source_excerpt.as_ref().unwrap();
+        assert!(excerpt.redacted);
+        assert!(excerpt.text.contains(" = "));
+        let json = report.to_json().unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&json).unwrap()["suggestion"],
+            expected
+        );
+        let human = report.render_human();
+        assert!(human.contains(&format!("Did you mean `{expected}`?")));
+        for secret in [key, "private-path"] {
+            assert!(!json.contains(secret));
+            assert!(!human.contains(secret));
+        }
+    }
+}
+
+#[test]
+fn unrelated_unknown_fields_and_invalid_values_do_not_generate_suggestions() {
+    for source in [
+        "[profiles.demo]\nprivate_token_identifier = \"private-value\"",
+        "[profiles.demo.network]\nworkspce_roots = \"private-value\"",
+        "default_profile = \"workspce_roots",
+        "[profiles.demo.command]\nargs = [\"private-value\"",
+    ] {
+        let error = Config::from_toml_reported(source).expect_err("invalid configuration");
+        let report = error.report();
+        assert!(report.suggestion.is_none(), "{error:?}");
+        assert!(!report.to_json().unwrap().contains("private-value"));
+        assert!(!report.render_human().contains("private_token_identifier"));
+    }
+}
