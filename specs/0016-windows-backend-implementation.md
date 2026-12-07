@@ -15,6 +15,15 @@ Codex baseline. Cageforge does not provide or silently select an unelevated
 restricted-token fallback. Missing, stale, or ineffective setup is a typed
 failure before command launch.
 
+The runner loads the dedicated account profile and starts the command suspended.
+It verifies the AppContainer SID on the child token before resuming it. The
+installation namespace and effective filesystem policy determine the package
+identity. Runner protocol version 3 requires the package identity in the spawn request.
+Creating a protected path during filesystem preparation preserves that identity when
+the effective rule stays the same. Concurrent commands with the same policy
+share a registration until the last runner releases it. Each approved root
+grants the corresponding package the access permitted by its filesystem rule.
+
 The crate is an independent implementation. It contains no Codex protocol,
 telemetry, PTY, product configuration, or copied source files.
 
@@ -302,16 +311,19 @@ transport failure; it is never parsed as an unbounded JSON document.
 Restricted launches use a primary token derived from the selected dedicated
 sandbox account. The token:
 
-- disables maximum privileges, applies the LUA restriction, and enables
-  `WRITE_RESTRICTED`;
+- disables maximum privileges and applies the LUA restriction;
 - retains only `SeChangeNotifyPrivilege` when Windows requires traversal;
-- includes the capability SIDs required by this request, the dedicated token
-  user SID, `Everyone`, and the launch-unique logon SID needed by the private
-  desktop;
+- for Direct networking with OS-managed IPC, uses the verified AppContainer
+  package SID for policy-specific file grants and denials. The base token has
+  an empty restricting-SID list so Schannel can initialize outbound credentials.
+  It omits `WRITE_RESTRICTED` so the child can use its private desktop;
+- for offline and proxy-routed launches, enforces the additional restricting
+  SIDs with `WRITE_RESTRICTED`. Under OS-managed IPC the set includes the
+  request capability SIDs, dedicated user, logon SID, and `Everyone`;
 - includes one random network-route restricting SID when proxy routing is
   active;
-- keeps the user, `Everyone`, logon, and request capability SIDs as the
-  complete default object DACL, excluding the route SID; and
+- uses the logon and request capability SIDs in the default object DACL, adding
+  `Everyone` for OS-managed IPC and excluding the route SID; and
 - cannot inherit an administrator token or the real user's identity.
 
 The runner reads the completed token back before process creation. Token user,
@@ -353,7 +365,12 @@ boundary. The authenticated runner creates the launch-unique desktop in its
 own sandbox-account logon session after constructing the restricted token. It
 uses a cryptographically random name and a protected descriptor that grants
 full desktop access only to SYSTEM, Administrators, the runner account, and
-that launch logon SID; it reads the descriptor back before process creation.
+that launch logon SID.
+The child AppContainer receives a capability derived from the random desktop
+name for that launch. Its desktop ACE grants read-object, write-object, and
+create-window access. Concurrent commands sharing a filesystem policy receive
+distinct desktop capabilities. The runner reads back the protected desktop
+descriptor before launch.
 The retained `STARTUPINFOEXW::lpDesktop` value is the NUL-terminated
 `Winsta0\\<random-name>` Windows string for that exact desktop; it remains
 allocated through `CreateProcessAsUserW`.
@@ -1089,9 +1106,13 @@ launch-logon restricting SIDs, route SIDs excluded from the default object DACL,
 Object assignment through `PROC_THREAD_ATTRIBUTE_JOB_LIST`, and complete tree
 termination on startup failure, timeout, explicit kill, or owner drop.
 
+The frozen Codex runner starts its dedicated account with zero logon flags.
+Cageforge loads that account profile for AppContainer registration and keeps
+the explicitly composed child environment.
+
 Write-restricted token behavior was rechecked against the frozen command runner
 after native evidence showed that a full restricted read check blocks the child
-before `main` while it connects to the session `ApiPort`. Cageforge retains
+before `main` while it connects to the session `ApiPort`. For offline and proxy-routed launches Cageforge retains
 `WRITE_RESTRICTED`, the dedicated token-user SID, `Everyone`, capability SIDs,
 and logon SID in the token contract; the per-launch route SID remains outside
 the default DACL. Cageforge intentionally adds runner-side owner-PID and token

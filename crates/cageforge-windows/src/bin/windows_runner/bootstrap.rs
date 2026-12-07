@@ -205,7 +205,7 @@ impl SuspendedRunner {
                 username.as_ptr(),
                 domain.as_ptr(),
                 password.as_ptr(),
-                0,
+                windows_sys::Win32::System::Threading::LOGON_WITH_PROFILE,
                 application.as_ptr(),
                 command_line.as_mut_ptr(),
                 CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,

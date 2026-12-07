@@ -2,6 +2,9 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "support/package_reads.rs"]
+mod package_reads;
+
 use std::ffi::c_void;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -239,6 +242,34 @@ fn fixture_command(path: &Path) -> CommandSpec {
         .expect("sandbox fixture command")
         .with_args(["--exact", "sandbox_process_fixture", "--nocapture"])
         .expect("sandbox fixture arguments")
+}
+
+fn with_test_backend(timeout: Duration, check: impl FnOnce(&WindowsBackend, &Path)) {
+    let _guard = setup_test_lock();
+    let temp = tempfile::tempdir().unwrap();
+    let config = WindowsSetupConfig::new()
+        .with_state_directory(temp.path().join("state"))
+        .unwrap()
+        .with_setup_helper_path(PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-setup")))
+        .unwrap()
+        .with_command_runner_path(PathBuf::from(env!(
+            "CARGO_BIN_EXE_cageforge-windows-command-runner"
+        )))
+        .unwrap();
+    let setup = WindowsSetup::new(config);
+    let _cleanup = SetupCleanup {
+        setup: &setup,
+        armed: true,
+    };
+    setup.install().unwrap();
+    let backend = WindowsBackend::new(
+        WindowsBackendConfig::new()
+            .with_setup(setup.config().clone())
+            .with_default_timeout(timeout)
+            .unwrap(),
+    )
+    .unwrap();
+    check(&backend, temp.path());
 }
 
 fn setup_test_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -543,6 +574,141 @@ fn access_fixture_command(path: &Path) -> CommandSpec {
     CommandSpec::new(path).expect("denied-read fixture command")
 }
 
+#[test]
+fn approved_network_direct_http() {
+    check_fresh_http_route(
+        NetworkPolicy::unrestricted(),
+        "direct-http",
+        Ipv4Addr::LOCALHOST,
+    );
+}
+
+#[test]
+fn approved_network_direct_http_on_guest_interface() {
+    check_fresh_http_route(
+        NetworkPolicy::unrestricted(),
+        "direct-http",
+        non_loopback_interface(),
+    );
+}
+
+#[test]
+fn approved_network_http_proxy() {
+    check_fresh_http_route(allowed_loopback_policy(), "http-proxy", Ipv4Addr::LOCALHOST);
+}
+
+#[test]
+fn approved_network_socks5() {
+    check_fresh_http_route(allowed_loopback_policy(), "socks5", Ipv4Addr::LOCALHOST);
+}
+
+fn allowed_loopback_policy() -> NetworkPolicy {
+    NetworkPolicy::enabled()
+        .with_domain_mode(DomainMode::Restricted)
+        .with_unix_socket_mode(UnixSocketMode::Enabled)
+        .with_domain("127.0.0.1", DomainAccess::Allow)
+        .expect("allow the loopback fixture")
+}
+
+fn check_fresh_http_route(policy: NetworkPolicy, mode: &str, interface: Ipv4Addr) {
+    with_network_fixture(|backend, workspace, fixture| {
+        check_allowed_http_route(backend, workspace, fixture, policy, mode, interface);
+    });
+}
+
+#[test]
+fn direct_internet_capability_matches_network_policy() {
+    with_network_fixture(|backend, workspace, fixture| {
+        for (policy, mode) in [
+            (NetworkPolicy::disabled(), "internet-client-absent"),
+            (allowed_loopback_policy(), "internet-client-absent"),
+            (NetworkPolicy::unrestricted(), "internet-client-present"),
+        ] {
+            run_network_probe(
+                backend,
+                workspace,
+                fixture,
+                policy,
+                mode,
+                SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            );
+        }
+    });
+}
+
+#[test]
+fn direct_network_supports_schannel_client_credentials() {
+    with_network_fixture(|backend, workspace, fixture| {
+        run_network_probe(
+            backend,
+            workspace,
+            fixture,
+            NetworkPolicy::unrestricted(),
+            "direct-schannel",
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        );
+    });
+}
+
+#[test]
+fn disabled_network_blocks_icmp_loopback_echo() {
+    with_network_fixture(|backend, workspace, fixture| {
+        verify_test_host_icmp_echo(fixture);
+        run_network_probe(
+            backend,
+            workspace,
+            fixture,
+            NetworkPolicy::disabled(),
+            "direct-icmp-denied",
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        );
+    });
+}
+
+fn with_network_fixture(check: impl FnOnce(&WindowsBackend, &Path, &Path)) {
+    with_test_backend(NATIVE_NETWORK_PROBE_TIMEOUT, |backend, directory| {
+        let workspace = directory.join("workspace");
+        fs::create_dir(&workspace).expect("create network fixture workspace");
+        let fixture = workspace.join("network-fixture.exe");
+        fs::copy(
+            env!("CARGO_BIN_EXE_cageforge-windows-test-fixture"),
+            &fixture,
+        )
+        .expect("copy network fixture into the workspace");
+        check(backend, &workspace, &fixture);
+    });
+}
+
+fn check_allowed_http_route(
+    backend: &WindowsBackend,
+    workspace: &Path,
+    fixture: &Path,
+    policy: NetworkPolicy,
+    mode: &str,
+    interface: Ipv4Addr,
+) {
+    let (target, server) = start_http_server_at(SocketAddr::from((interface, 0)));
+    let mut child = spawn_network_probe(backend, workspace, fixture, policy, mode, target);
+    let client_result = probe_result(&mut child, mode);
+    let server_result = server.join().expect("HTTP fixture thread panicked");
+    assert!(
+        client_result.is_ok() && server_result.is_ok(),
+        "{mode} to {target} failed: client={client_result:?}, server={server_result:?}"
+    );
+}
+
+fn verify_test_host_icmp_echo(fixture: &Path) {
+    let output = Command::new(fixture)
+        .env(SANDBOX_FIXTURE_MODE, "direct-icmp-control")
+        .output()
+        .expect("run ICMP control outside the Cageforge sandbox");
+    assert!(
+        output.status.success(),
+        "host ICMP echo control failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 fn network_environment(mode: &str, target: SocketAddr) -> EnvironmentSpec {
     EnvironmentSpec::inherit_core()
         .with_var(SANDBOX_FIXTURE_MODE, mode)
@@ -714,10 +880,6 @@ fn unrelated_named_event(unique_name: &str) -> (String, OwnedHandle) {
     })
 }
 
-fn start_http_server() -> (SocketAddr, thread::JoinHandle<io::Result<()>>) {
-    start_http_server_at(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
-}
-
 fn start_udp_server() -> (SocketAddr, thread::JoinHandle<io::Result<bool>>) {
     let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("UDP listener");
     socket
@@ -795,7 +957,7 @@ fn start_http_server_at(address: SocketAddr) -> (SocketAddr, thread::JoinHandle<
     (address, server)
 }
 
-fn start_non_loopback_tcp_target() -> TcpListener {
+fn non_loopback_interface() -> Ipv4Addr {
     let route_probe =
         UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).expect("bind non-loopback route probe");
     route_probe
@@ -804,13 +966,12 @@ fn start_non_loopback_tcp_target() -> TcpListener {
     let local_address = route_probe
         .local_addr()
         .expect("read non-loopback route address");
-    let local_ip = match local_address.ip() {
+    match local_address.ip() {
         std::net::IpAddr::V4(address) if !address.is_loopback() && !address.is_unspecified() => {
             address
         }
         address => panic!("route probe selected unusable non-loopback address {address}"),
-    };
-    TcpListener::bind((local_ip, 0)).expect("bind non-loopback denied target listener")
+    }
 }
 
 fn start_counting_http_server(
@@ -1469,6 +1630,15 @@ fn elevated_setup_rejects_a_reparse_state_root_before_touching_its_target() {
 
 #[test]
 fn restricted_command_can_start_a_native_runtime_program() {
+    check_concurrent_native_commands(NetworkPolicy::disabled());
+}
+
+#[test]
+fn direct_commands_can_start_concurrently() {
+    check_concurrent_native_commands(NetworkPolicy::unrestricted());
+}
+
+fn check_concurrent_native_commands(network: NetworkPolicy) {
     let _setup_test_guard = setup_test_lock();
     let temporary = tempfile::tempdir().expect("temporary directory");
     let state_base_directory = temporary.path().join("state");
@@ -1506,7 +1676,7 @@ fn restricted_command_can_start_a_native_runtime_program() {
             FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
             FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
         ]),
-        NetworkPolicy::disabled()
+        network
             .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
             .expect("explicit OS policy"),
     );
@@ -1546,13 +1716,17 @@ fn restricted_command_can_start_a_native_runtime_program() {
         details.state_directory()
     );
     let backend: Arc<dyn cageforge_backend_api::DynSandbox> = Arc::new(backend);
+    const WORKERS: usize = 20;
+    let start = std::sync::Barrier::new(WORKERS);
     thread::scope(|scope| {
-        let workers: Vec<_> = (0..2)
+        let workers: Vec<_> = (0..WORKERS)
             .map(|_| {
                 let backend = Arc::clone(&backend);
                 let request = BackendRequest::new(&request, &effective);
                 let context = &context;
+                let start = &start;
                 scope.spawn(move || {
+                    start.wait();
                     let mut child = backend.launch(request, context).expect("dynamic launch");
                     assert!(child.wait().expect("dynamic wait").success());
                 })
@@ -1568,6 +1742,15 @@ fn restricted_command_can_start_a_native_runtime_program() {
 
 #[test]
 fn explicit_read_file_root_supports_launch_and_exact_acl_cleanup() {
+    check_read_file_root_and_cleanup(NetworkPolicy::disabled());
+}
+
+#[test]
+fn direct_file_grants_preserve_read_isolation_and_cleanup() {
+    check_read_file_root_and_cleanup(NetworkPolicy::unrestricted());
+}
+
+fn check_read_file_root_and_cleanup(network: NetworkPolicy) {
     let _setup_test_guard = setup_test_lock();
     let temporary = tempfile::tempdir().expect("temporary state");
     let config = WindowsSetupConfig::new()
@@ -1696,7 +1879,8 @@ fn explicit_read_file_root_supports_launch_and_exact_acl_cleanup() {
         let (request, effective, context) = request_with_filesystem_environment(
             workspace.path(),
             filesystem,
-            NetworkPolicy::disabled()
+            network
+                .clone()
                 .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
                 .expect("Windows policy for file test"),
             command,
@@ -1715,12 +1899,14 @@ fn explicit_read_file_root_supports_launch_and_exact_acl_cleanup() {
             .expect("stdout")
             .read_to_string(&mut stdout)
             .expect("read stdout");
-        let mut stderr = String::new();
+        // System cmd.exe can write localized diagnostics in the active OEM code page.
+        let mut stderr = Vec::new();
         child
             .stderr()
             .expect("stderr")
-            .read_to_string(&mut stderr)
+            .read_to_end(&mut stderr)
             .expect("read stderr");
+        let stderr = String::from_utf8_lossy(&stderr);
         assert_eq!(
             status.success(),
             expected_success,
@@ -2228,7 +2414,8 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         "disabled Windows sandbox IPv6 loopback network",
     );
 
-    let disabled_non_loopback_target = start_non_loopback_tcp_target();
+    let disabled_non_loopback_target = TcpListener::bind((non_loopback_interface(), 0))
+        .expect("bind non-loopback denied target listener");
     let disabled_non_loopback_address = disabled_non_loopback_target
         .local_addr()
         .expect("disabled non-loopback target address");
@@ -2280,6 +2467,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         "disabled Windows sandbox reached the direct DNS port"
     );
 
+    verify_test_host_icmp_echo(&access_fixture);
     for mode in [
         "direct-icmp-denied",
         "direct-smb-denied",
@@ -2303,56 +2491,30 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         assert_no_connection(&target, mode);
     }
 
-    let (direct_target, direct_server) = start_http_server();
-    run_network_probe(
+    check_allowed_http_route(
         &backend,
         workspace.path(),
         &access_fixture,
         NetworkPolicy::unrestricted(),
         "direct-http",
-        direct_target,
+        Ipv4Addr::LOCALHOST,
     );
-    direct_server
-        .join()
-        .expect("direct HTTP fixture thread")
-        .expect("direct Windows sandbox network");
-
-    let allowed_network = NetworkPolicy::enabled()
-        .with_domain_mode(DomainMode::Restricted)
-        .with_unix_socket_mode(UnixSocketMode::Enabled)
-        .with_domain("127.0.0.1", DomainAccess::Allow)
-        .expect("allowed loopback policy");
-    let (routed_target, routed_server) = start_http_server();
-    run_network_probe(
+    check_allowed_http_route(
         &backend,
         workspace.path(),
         &access_fixture,
-        allowed_network,
+        allowed_loopback_policy(),
         "http-proxy",
-        routed_target,
+        Ipv4Addr::LOCALHOST,
     );
-    routed_server
-        .join()
-        .expect("routed HTTP fixture thread")
-        .expect("exactly allowed routed target");
-
-    let (socks_target, socks_server) = start_http_server();
-    run_network_probe(
+    check_allowed_http_route(
         &backend,
         workspace.path(),
         &access_fixture,
-        NetworkPolicy::enabled()
-            .with_domain_mode(DomainMode::Restricted)
-            .with_unix_socket_mode(UnixSocketMode::Enabled)
-            .with_domain("127.0.0.1", DomainAccess::Allow)
-            .expect("allowed SOCKS loopback policy"),
+        allowed_loopback_policy(),
         "socks5",
-        socks_target,
+        Ipv4Addr::LOCALHOST,
     );
-    socks_server
-        .join()
-        .expect("routed SOCKS fixture thread")
-        .expect("exactly allowed SOCKS target");
 
     let denied_target =
         TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("denied routed target listener");

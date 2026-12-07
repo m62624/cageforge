@@ -14,6 +14,8 @@ use crate::runner_protocol::{
 mod bootstrap;
 mod desktop;
 mod identity;
+mod object_security;
+mod package;
 mod process;
 mod token;
 
@@ -223,12 +225,7 @@ pub(super) fn run() -> ExitCode {
         );
         return transport.fail(failure);
     }
-    let token = match token::RestrictedPrimaryToken::create(
-        &request.capability_sids,
-        request.strict_local_ipc,
-        request.route_sid.as_deref(),
-        transport.account.sid(),
-    ) {
+    let token = match token::RestrictedPrimaryToken::create(&request, transport.account.sid()) {
         Ok(token) => token,
         Err(error) => {
             let failure = runner_failure(

@@ -87,6 +87,10 @@ const UNRELATED_NAMED_OBJECT: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_UNRELATE
 
 fn main() -> ExitCode {
     let result = match std::env::args_os().nth(1).as_deref() {
+        #[cfg(target_os = "windows")]
+        Some(argument) if argument == "--desktop-name" => {
+            current_desktop_name().map(|name| println!("{name}"))
+        }
         Some(argument) if argument == "--file-root-probe" => file_root_probe(),
         Some(argument) if argument == "--process-broker-child" => process_broker_child(),
         Some(argument) if argument == "--shell-activation-child" => shell_activation_child(),
@@ -145,12 +149,19 @@ fn run() -> Result<(), String> {
     let mode = environment(MODE)?.to_string_lossy().into_owned();
     match mode.as_str() {
         "denied-read" => denied_read(),
+        #[cfg(target_os = "windows")]
+        "direct-schannel" => check_schannel_client(),
+        #[cfg(target_os = "windows")]
+        "internet-client-present" => check_internet_client(true),
+        #[cfg(target_os = "windows")]
+        "internet-client-absent" => check_internet_client(false),
         "direct-denied" => direct_denied(),
         "direct-ipv6-denied" => direct_denied(),
         "direct-non-loopback-denied" => direct_denied(),
         "direct-udp-denied" => direct_udp_denied(),
         "direct-dns-denied" => direct_dns_denied(),
-        "direct-icmp-denied" => direct_icmp_denied(),
+        "direct-icmp-denied" => check_loopback_icmp(false),
+        "direct-icmp-control" => check_loopback_icmp(true),
         "direct-smb-denied" => direct_smb_denied(),
         "direct-http" => direct_http(),
         "direct-powershell-denied" => direct_powershell_denied(),
@@ -173,7 +184,7 @@ fn run() -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
-fn private_desktop() -> Result<(), String> {
+fn current_desktop_name() -> Result<String, String> {
     let thread_id = unsafe { GetCurrentThreadId() };
     let desktop = unsafe { GetThreadDesktop(thread_id) };
     if desktop.is_null() {
@@ -216,8 +227,14 @@ fn private_desktop() -> Result<(), String> {
         .iter()
         .position(|unit| *unit == 0)
         .unwrap_or(name.len());
-    let name = String::from_utf16(&name[..terminator])
-        .map_err(|error| format!("decode sandboxed thread desktop name: {error}"))?;
+    String::from_utf16(&name[..terminator])
+        .map_err(|error| format!("decode sandboxed thread desktop name: {error}"))
+}
+
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn private_desktop() -> Result<(), String> {
+    let name = current_desktop_name()?;
     if name.starts_with("Cageforge-") {
         let escape_name = format!("Cageforge-escape-{}", std::process::id());
         let escape_name = escape_name
@@ -618,6 +635,77 @@ fn denied_read() -> Result<(), String> {
     }
 }
 
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn check_schannel_client() -> Result<(), String> {
+    use windows_sys::Win32::Security::Authentication::Identity::{
+        AcquireCredentialsHandleW, FreeCredentialsHandle, SCH_CRED_NO_DEFAULT_CREDS,
+        SCH_CREDENTIALS, SCH_CREDENTIALS_VERSION, SECPKG_CRED_OUTBOUND, UNISP_NAME_W,
+    };
+    use windows_sys::Win32::Security::Credentials::SecHandle;
+
+    let config = SCH_CREDENTIALS {
+        dwVersion: SCH_CREDENTIALS_VERSION,
+        dwFlags: SCH_CRED_NO_DEFAULT_CREDS,
+        ..Default::default()
+    };
+    let mut handle = SecHandle::default();
+    let mut expiry = 0;
+    let status = unsafe {
+        AcquireCredentialsHandleW(
+            std::ptr::null(),
+            UNISP_NAME_W,
+            SECPKG_CRED_OUTBOUND,
+            std::ptr::null(),
+            (&raw const config).cast(),
+            None,
+            std::ptr::null(),
+            &raw mut handle,
+            &raw mut expiry,
+        )
+    };
+    if status != 0 {
+        return Err(format!(
+            "Schannel outbound credential initialization failed: {status:#010x}"
+        ));
+    }
+    unsafe {
+        FreeCredentialsHandle(&handle);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn check_internet_client(expected: bool) -> Result<(), String> {
+    use windows_sys::Win32::Security::{
+        CheckTokenCapability, CreateWellKnownSid, SE_SID, WinCapabilityInternetClientSid,
+    };
+    let mut buffer = SE_SID::default();
+    let sid = (&raw mut buffer).cast();
+    let mut size = std::mem::size_of::<SE_SID>() as u32;
+    let mut present = 0;
+    if unsafe {
+        CreateWellKnownSid(
+            WinCapabilityInternetClientSid,
+            std::ptr::null_mut(),
+            sid,
+            &mut size,
+        )
+    } == 0
+        || unsafe { CheckTokenCapability(std::ptr::null_mut(), sid, &mut present) } == 0
+    {
+        return Err(format!(
+            "query internetClient capability: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    if (present != 0) != expected {
+        return Err(format!("expected internetClient={expected}, got {present}"));
+    }
+    Ok(())
+}
+
 fn direct_denied() -> Result<(), String> {
     match TcpStream::connect_timeout(&network_target()?, Duration::from_secs(2)) {
         Ok(_) => Err("direct network connection unexpectedly succeeded".to_string()),
@@ -650,20 +738,26 @@ fn direct_dns_denied() -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
-fn direct_icmp_denied() -> Result<(), String> {
+fn check_loopback_icmp(expect_reply: bool) -> Result<(), String> {
     let handle = unsafe { IcmpCreateFile() };
-    if handle.is_null() || handle == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+    if handle == INVALID_HANDLE_VALUE {
+        let error = unsafe { GetLastError() };
+        if !expect_reply && error == ERROR_ACCESS_DENIED {
+            return Ok(());
+        }
         return Err(format!(
-            "ICMP probe handle setup failed: Windows error {}",
-            unsafe { GetLastError() }
+            "ICMP probe handle setup failed: Windows error {error}"
         ));
+    }
+    if handle.is_null() {
+        return Err("ICMP probe received a null handle".to_owned());
     }
     let request = b"cageforge-icmp-probe";
     let mut reply = vec![0u8; std::mem::size_of::<ICMP_ECHO_REPLY>() + request.len() + 8];
     let replies = unsafe {
         IcmpSendEcho(
             handle,
-            u32::from_be_bytes([127, 0, 0, 1]),
+            u32::from_ne_bytes(std::net::Ipv4Addr::LOCALHOST.octets()),
             request.as_ptr().cast(),
             request.len() as u16,
             std::ptr::null(),
@@ -672,17 +766,35 @@ fn direct_icmp_denied() -> Result<(), String> {
             2_000,
         )
     };
+    let send_error = unsafe { GetLastError() };
     unsafe { IcmpCloseHandle(handle) };
-    if replies != 0 {
-        return Err(
-            "direct ICMP query unexpectedly crossed the disabled network boundary".to_string(),
-        );
+    if replies == 0 {
+        use windows_sys::Win32::NetworkManagement::IpHelper::IP_REQ_TIMED_OUT;
+        if !expect_reply && matches!(send_error, ERROR_ACCESS_DENIED | IP_REQ_TIMED_OUT) {
+            return Ok(());
+        }
+        return Err(format!(
+            "ICMP loopback echo failed: Windows error {send_error}"
+        ));
     }
-    Ok(())
+    let header = unsafe { reply.as_ptr().cast::<ICMP_ECHO_REPLY>().read_unaligned() };
+    if header.Status != 0
+        || header.Address != u32::from_ne_bytes(std::net::Ipv4Addr::LOCALHOST.octets())
+    {
+        return Err(format!(
+            "unexpected ICMP loopback response: status={}, address={}",
+            header.Status, header.Address
+        ));
+    }
+    if expect_reply {
+        Ok(())
+    } else {
+        Err("disabled network delivered an ICMP loopback echo reply".to_owned())
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
-fn direct_icmp_denied() -> Result<(), String> {
+fn check_loopback_icmp(_expect_reply: bool) -> Result<(), String> {
     Err("direct ICMP probe requires Windows".to_string())
 }
 
