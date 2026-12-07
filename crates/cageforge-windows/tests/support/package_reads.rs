@@ -35,6 +35,58 @@ use windows_sys::Win32::System::Threading::{
 
 #[test]
 fn concurrent_commands_read_only_their_approved_resources() {
+    with_backend(check_reader_lifetimes);
+}
+
+#[test]
+fn native_applications_initialize_on_launch_unique_desktops() {
+    with_backend(|backend, directory| {
+        let work = directory.join("desktop-work");
+        fs::create_dir(&work).unwrap();
+        let exe = work.join("desktop-name.exe");
+        fs::copy(env!("CARGO_BIN_EXE_cageforge-windows-test-fixture"), &exe).unwrap();
+        let filesystem = FilesystemPolicy::restricted([
+            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+        ]);
+        let command = CommandSpec::new(exe)
+            .unwrap()
+            .with_args(["--desktop-name"])
+            .unwrap();
+        let network = NetworkPolicy::disabled()
+            .with_windows_named_pipe_mode(WindowsNamedPipeMode::OsPolicy)
+            .unwrap();
+        let (request, effective, context) = request_with_filesystem_environment(
+            &work,
+            filesystem,
+            network,
+            command,
+            EnvironmentSpec::inherit_core(),
+        );
+        let request = request.with_stdio(StdioSpec::captured());
+        let launch = || {
+            let prepared = backend
+                .prepare(BackendRequest::new(&request, &effective), &context)
+                .unwrap();
+            let mut child = backend.spawn(prepared).unwrap();
+            let status = child.wait().expect("native desktop probe timed out");
+            assert!(
+                status.success(),
+                "native desktop probe exited with {status}"
+            );
+            let mut name = String::new();
+            child.stdout().unwrap().read_to_string(&mut name).unwrap();
+            assert!(
+                name.starts_with("Cageforge-"),
+                "unexpected desktop {name:?}"
+            );
+            name
+        };
+        assert_ne!(launch(), launch(), "two launches reused a private desktop");
+    });
+}
+
+fn with_backend(check: impl FnOnce(&WindowsBackend, &Path)) {
     let _guard = setup_test_lock();
     let temp = tempfile::tempdir().unwrap();
     let config = WindowsSetupConfig::new()
@@ -59,33 +111,50 @@ fn concurrent_commands_read_only_their_approved_resources() {
             .unwrap(),
     )
     .unwrap();
-    let work = temp.path().join("work");
-    fs::create_dir(&work).unwrap();
+    check(&backend, temp.path());
+}
+
+fn check_reader_lifetimes(backend: &WindowsBackend, directory: &Path) {
     let files = ["alpha", "beta"].map(|marker| {
-        let dir = temp.path().join(marker);
+        let dir = directory.join(marker);
         fs::create_dir(&dir).unwrap();
         let file = dir.join("marker.txt");
         fs::write(&file, format!("{marker}\r\n")).unwrap();
         file
     });
-    let alpha = waiting_reader(&backend, &work, &files[0]);
-    let beta = waiting_reader(&backend, &work, &files[1]);
-    let peer = waiting_reader(&backend, &work, &files[1]);
-    for (child, own) in [(&alpha, 0), (&beta, 1), (&peer, 1)] {
-        for (index, file) in files.iter().enumerate() {
-            assert_eq!(
-                permits_read(child.id(), file),
-                index == own,
-                "child {}: {file:?}",
-                child.id()
-            );
+    for original_exits_first in [true, false] {
+        let work = directory.join(if original_exits_first {
+            "owner-first"
+        } else {
+            "peer-first"
+        });
+        fs::create_dir(&work).unwrap();
+        let beta = waiting_reader(backend, &work, &files[1]);
+        assert!(work.join(".git/.cageforge-materialized-path").is_file());
+        let peer = waiting_reader(backend, &work, &files[1]);
+        let alpha = waiting_reader(backend, &work, &files[0]);
+        for (child, own) in [(&alpha, 0), (&beta, 1), (&peer, 1)] {
+            for (index, file) in files.iter().enumerate() {
+                assert_eq!(
+                    permits_read(child.id(), file),
+                    index == own,
+                    "child {}: {file:?}",
+                    child.id()
+                );
+            }
         }
+        let (first, remaining) = if original_exits_first {
+            (beta, peer)
+        } else {
+            (peer, beta)
+        };
+        finish_reader(first, "beta");
+        assert!(permits_read(remaining.id(), &files[1]));
+        assert!(!permits_read(remaining.id(), &files[0]));
+        finish_reader(remaining, "beta");
+        assert!(!permits_read(alpha.id(), &files[1]));
+        finish_reader(alpha, "alpha");
     }
-    finish_reader(beta, "beta");
-    assert!(permits_read(peer.id(), &files[1]));
-    finish_reader(peer, "beta");
-    assert!(!permits_read(alpha.id(), &files[1]));
-    finish_reader(alpha, "alpha");
 }
 
 fn waiting_reader(backend: &WindowsBackend, work: &Path, file: &Path) -> WindowsChild {

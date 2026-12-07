@@ -1549,13 +1549,17 @@ fn restricted_command_can_start_a_native_runtime_program() {
         details.state_directory()
     );
     let backend: Arc<dyn cageforge_backend_api::DynSandbox> = Arc::new(backend);
+    const WORKERS: usize = 20;
+    let start = std::sync::Barrier::new(WORKERS);
     thread::scope(|scope| {
-        let workers: Vec<_> = (0..2)
+        let workers: Vec<_> = (0..WORKERS)
             .map(|_| {
                 let backend = Arc::clone(&backend);
                 let request = BackendRequest::new(&request, &effective);
                 let context = &context;
+                let start = &start;
                 scope.spawn(move || {
+                    start.wait();
                     let mut child = backend.launch(request, context).expect("dynamic launch");
                     assert!(child.wait().expect("dynamic wait").success());
                 })

@@ -87,6 +87,9 @@ const UNRELATED_NAMED_OBJECT: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_UNRELATE
 
 fn main() -> ExitCode {
     let result = match std::env::args_os().nth(1).as_deref() {
+        Some(argument) if argument == "--desktop-name" => {
+            current_desktop_name().map(|name| println!("{name}"))
+        }
         Some(argument) if argument == "--file-root-probe" => file_root_probe(),
         Some(argument) if argument == "--process-broker-child" => process_broker_child(),
         Some(argument) if argument == "--shell-activation-child" => shell_activation_child(),
@@ -173,7 +176,7 @@ fn run() -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
-fn private_desktop() -> Result<(), String> {
+fn current_desktop_name() -> Result<String, String> {
     let thread_id = unsafe { GetCurrentThreadId() };
     let desktop = unsafe { GetThreadDesktop(thread_id) };
     if desktop.is_null() {
@@ -216,8 +219,14 @@ fn private_desktop() -> Result<(), String> {
         .iter()
         .position(|unit| *unit == 0)
         .unwrap_or(name.len());
-    let name = String::from_utf16(&name[..terminator])
-        .map_err(|error| format!("decode sandboxed thread desktop name: {error}"))?;
+    String::from_utf16(&name[..terminator])
+        .map_err(|error| format!("decode sandboxed thread desktop name: {error}"))
+}
+
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn private_desktop() -> Result<(), String> {
+    let name = current_desktop_name()?;
     if name.starts_with("Cageforge-") {
         let escape_name = format!("Cageforge-escape-{}", std::process::id());
         let escape_name = escape_name
