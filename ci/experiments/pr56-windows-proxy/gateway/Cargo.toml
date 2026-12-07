@@ -1,0 +1,13 @@
+[package]
+name = "pr56-gateway-check"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cageforge-network-proxy.path = "../src/crates/cageforge-network-proxy"
+cageforge-policy.path = "../src/crates/cageforge-policy"
+cageforge-policy-compose.path = "../src/crates/cageforge-policy-compose"
+cageforge-command.path = "../src/crates/cageforge-command"
+tokio = { version = "=1.53.1", features = ["rt", "macros", "net", "time", "io-util"] }
+
+[workspace]

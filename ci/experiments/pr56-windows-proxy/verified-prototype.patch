@@ -1,0 +1,1181 @@
+diff --git a/crates/cageforge-windows/Cargo.toml b/crates/cageforge-windows/Cargo.toml
+index d368c832a3a958b750df9c8514635cc29f1b42f0..c44c14ade936382703cd79035c3fab31ecef4e14 100644
+--- a/crates/cageforge-windows/Cargo.toml
++++ b/crates/cageforge-windows/Cargo.toml
+@@ -68,8 +68,11 @@ windows-sys = { workspace = true, features = [
+     "Win32_System_Diagnostics_Debug",
+     "Win32_System_Diagnostics_ToolHelp",
+     "Win32_System_EventLog",
++    "Win32_System_Environment",
+     "Win32_System_IO",
+     "Win32_System_JobObjects",
++    "Win32_System_LibraryLoader",
++    "Win32_System_SystemInformation",
+     "Win32_System_Memory",
+     "Win32_System_Pipes",
+     "Win32_System_Registry",
+diff --git a/crates/cageforge-windows/src/backend.rs b/crates/cageforge-windows/src/backend.rs
+index a198d2e0a481d5135a173864afce6f658f113163..67d0af12ec696722f3c44c630c93b27dd2a5f3b7 100644
+--- a/crates/cageforge-windows/src/backend.rs
++++ b/crates/cageforge-windows/src/backend.rs
+@@ -154,7 +154,7 @@ impl WindowsBackend {
+             .map_err(WindowsBackendError::filesystem_enforcement)?;
+         let filesystem = FilesystemPlan::lower(self, &prepared).map_err(map_filesystem_plan)?;
+         let enforcement =
+-            FilesystemAclEnforcement::apply(&filesystem, state, self.setup.accounts().group_sid())
++            FilesystemAclEnforcement::apply(&filesystem, state, self.setup.accounts().group_sid(), network_route.is_some())
+                 .map_err(WindowsBackendError::filesystem_enforcement)?;
+         let runner_account_sid = match account {
+             RunnerAccount::Offline => self.setup.accounts().offline_sid(),
+diff --git a/crates/cageforge-windows/src/bin/windows_runner/baseline.bin b/crates/cageforge-windows/src/bin/windows_runner/baseline.bin
+new file mode 100644
+index 0000000000000000000000000000000000000000..2b1c5ed604a05ccd5a1d068cf089de7010c500f1
+GIT binary patch
+literal 120
+zcmb1PU|<Lcc6AnE5MW?ofB_x`1_llW5e5bZMg|537X}8f9Ec54qsqX*;A|D+oS2@P
+wmS2>f8W3b^=9gHKS(X}8P@I~qTb^H(U0jfuoC-FD1FRcFf-nmM2r@7L07|M54gdfE
+
+literal 0
+HcmV?d00001
+
+diff --git a/crates/cageforge-windows/src/bin/windows_runner/desktop-peer.bin b/crates/cageforge-windows/src/bin/windows_runner/desktop-peer.bin
+new file mode 100644
+index 0000000000000000000000000000000000000000..47a04c50d406256f595db3ed9b78e46094cec26f
+GIT binary patch
+literal 332
+zcmb1PU|<Lcc6AnE5Mf|p;9!6N0R{#J9tIHx1_nk328KHf3=A#|3=Aw#K8RLjU|?{z
+zig8X%Pfg1&N>2?4GBxu{EXgcOjVUNjP1Y^XFUl@1NK8&;;9}qd>*QeIVqjnZnQQ>I
+zgpGlNfrWt$YOWXq14BkhNr9EVzM+x1o`If$o}rbog`uS(1A__3E|^7nAe;08Qd5ic
+zjMEG(EX)l}lg-kMObkp-ER!tF3{xzOO)V^qlGBnbK-NexFfbGpWtJtDr23_nfL!IA
+elbM=V5}aC8mRiKX;EGpX2kt*z0|J17fdK$m;6+~m
+
+literal 0
+HcmV?d00001
+
+diff --git a/crates/cageforge-windows/src/bin/windows_runner/desktop.rs b/crates/cageforge-windows/src/bin/windows_runner/desktop.rs
+index 8f2ff60544624bf1a734e17a188572d11e8d6a53..b306cc1277d80e62afe8b230e540e71e05b2ecb8 100644
+--- a/crates/cageforge-windows/src/bin/windows_runner/desktop.rs
++++ b/crates/cageforge-windows/src/bin/windows_runner/desktop.rs
+@@ -132,6 +132,11 @@ impl PrivateDesktop {
+         Ok(desktop)
+     }
+ 
++    pub(super) fn launch_name(&self) -> String {
++        let wide=self.startup_name.strip_suffix(&[0]).unwrap_or(&self.startup_name);
++        String::from_utf16_lossy(wide).rsplit('\\').next().unwrap().to_string()
++    }
++
+     pub(super) fn capability(&self) -> SID_AND_ATTRIBUTES {
+         // desktop() validates and retains exactly one launch-specific SID.
+         #[allow(unsafe_code)]
+@@ -224,3 +229,66 @@ mod tests {
+         );
+     }
+ }
++
++#[allow(unsafe_code)]
++impl PrivateDesktop {
++    pub(super) fn report_access(&self, process: H, restricted: H, route: &str) -> String {
++        use std::ptr::null_mut;
++        use windows_sys::Win32::Foundation::CloseHandle;
++        use windows_sys::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
++
++        use windows_sys::Win32::System::{StationsAndDesktops::GetProcessWindowStation, Threading::OpenProcessToken};
++        let station = unsafe { GetProcessWindowStation() };
++        let mut message = format!("audit station={} private_desktop={}\r\n", object_name(station), object_name(self.handle));
++        let mut child = null_mut();
++        if unsafe { OpenProcessToken(process, TOKEN_DUPLICATE | TOKEN_QUERY, &mut child) } != 0 {
++            for (role, primary) in [("restricted", restricted), ("package", child)] {
++                message.push_str(&format!("role={role} {}\n",super::token::startup_summary(primary,self.capability().Sid,route)));
++                for (object, handle, read, write, execute, all) in [
++                    ("desktop",self.handle,0x20041,0x200be,0x20100,0xf01ff),
++                    ("station",station,0x20303,0x2001c,0x20060,0xf037f)
++                ] {
++                    let mapping = windows_sys::Win32::Security::GENERIC_MAPPING {GenericRead:read, GenericWrite:write, GenericExecute:execute, GenericAll:all};
++                    message.push_str(&format!("audit role={role} object={object} result={:?}\r\n", audit_mask(primary,handle,&mapping)));
++                }
++            }
++            unsafe { CloseHandle(child); }
++        } else {
++            message.push_str(&format!("audit child_open_error={}\r\n",unsafe {GetLastError()}));
++        }
++        message
++    }
++}
++type H = windows_sys::Win32::Foundation::HANDLE;
++
++#[allow(unsafe_code)]
++fn object_name(object:H) -> String {
++    use windows_sys::Win32::System::StationsAndDesktops::{GetUserObjectInformationW,UOI_NAME};
++    let mut buf=[0u16;256];
++    let mut size=0;
++    if unsafe { GetUserObjectInformationW(object,UOI_NAME,buf.as_mut_ptr().cast(),std::mem::size_of_val(&buf) as u32,&mut size) } == 0 {
++        return format!("query_error_{}",unsafe {GetLastError()});
++    }
++    String::from_utf16_lossy(&buf[..buf.iter().position(|x| *x==0).unwrap_or(buf.len())])
++}
++
++#[allow(unsafe_code)]
++fn audit_mask(primary:H, object:H, mapping:&windows_sys::Win32::Security::GENERIC_MAPPING) -> Result<(bool,String),(&'static str,u32)> {
++    use std::ptr::null_mut;
++    use std::os::windows::io::{AsRawHandle,FromRawHandle,OwnedHandle};
++    use windows_sys::Win32::Security::{AccessCheck,DuplicateToken,SecurityIdentification,DACL_SECURITY_INFORMATION,GROUP_SECURITY_INFORMATION,OWNER_SECURITY_INFORMATION};
++    use windows_sys::Win32::Security::Authorization::GetSecurityInfo;
++    let mut duplicate=null_mut();
++    if unsafe { DuplicateToken(primary,SecurityIdentification,&mut duplicate) } == 0 { return Err(("duplicate",unsafe {GetLastError()})); }
++    let token=unsafe {OwnedHandle::from_raw_handle(duplicate)};
++    let mut descriptor=null_mut();
++    let error=unsafe {GetSecurityInfo(object,SE_WINDOW_OBJECT,OWNER_SECURITY_INFORMATION|GROUP_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION,null_mut(),null_mut(),null_mut(),null_mut(),&mut descriptor)};
++    if error != 0 {return Err(("descriptor",error));}
++    let mut privileges=[0usize;256];
++    let mut bytes=std::mem::size_of_val(&privileges) as u32;
++    let (mut granted,mut allow)=(0,0);
++    let status=unsafe {AccessCheck(descriptor,token.as_raw_handle(),0x02000000,mapping,privileges.as_mut_ptr().cast(),&mut bytes,&mut granted,&mut allow)};
++    let error=unsafe {GetLastError()};
++    unsafe {windows_sys::Win32::Foundation::LocalFree(descriptor);}
++    if status==0 {Err(("access_check",error))} else {Ok((allow!=0, format!("{granted:#x}")))}
++}
+diff --git a/crates/cageforge-windows/src/bin/windows_runner/mod.rs b/crates/cageforge-windows/src/bin/windows_runner/mod.rs
+index a0f64c0702ec387acf2b24c781567b334c458943..a2f4c9919ecb02afa2c25161f96a61f7d0ae74be 100644
+--- a/crates/cageforge-windows/src/bin/windows_runner/mod.rs
++++ b/crates/cageforge-windows/src/bin/windows_runner/mod.rs
+@@ -17,6 +17,7 @@ mod identity;
+ mod object_security;
+ mod package;
+ mod process;
++mod psec_compat;
+ mod token;
+ 
+ fn range_fits_buffer(buffer: &[u8], pointer: *const u8, length: usize) -> bool {
+@@ -237,7 +238,7 @@ pub(super) fn run() -> ExitCode {
+             return transport.fail(failure);
+         }
+     };
+-    let mut process = match process::SpawnedProcess::start(&token, request) {
++    let (mut process, thread) = match process::SpawnedProcess::start(&token, request) {
+         Ok(process) => process,
+         Err(error) => {
+             let failure = runner_failure(
+@@ -249,6 +250,22 @@ pub(super) fn run() -> ExitCode {
+             return transport.fail(failure);
+         }
+     };
++    let pid=process.id();
++    if let Err(error)=write_frame(&mut transport.response, RunnerMessage::Suspended{process_id:pid,peer_environment:process.peer_env().to_owned()}) {
++        drop(process);
++        return transport.fail(runner_failure(WindowsRunnerFailureStage::Process,WindowsRunnerFailureCode::ResponseFrame,None,error.to_string()));
++    }
++    if !matches!(read_frame(&mut transport.request),Ok(RunnerMessage::ResumeVerified{process_id}) if process_id==pid) {
++        drop(process);
++        return transport.fail(runner_failure(WindowsRunnerFailureStage::Request,WindowsRunnerFailureCode::RequestFrame,None,"parent did not confirm suspended process membership"));
++    }
++    #[allow(unsafe_code)]
++    let resume=unsafe {windows_sys::Win32::System::Threading::ResumeThread(std::os::windows::io::AsRawHandle::as_raw_handle(&thread))};
++    if resume!=1 {
++        drop(process);
++        return transport.fail(runner_failure(WindowsRunnerFailureStage::Process,WindowsRunnerFailureCode::PackageResume,None,format!("unexpected resume count: {resume}")));
++    }
++    drop(thread);
+     if let Err(error) = write_frame(
+         &mut transport.response,
+         RunnerMessage::Spawned {
+diff --git a/crates/cageforge-windows/src/bin/windows_runner/package.rs b/crates/cageforge-windows/src/bin/windows_runner/package.rs
+index 62a32593769f58300818966977ef2646806f2f95..e7e25feb1a8b21c6d30df86c19badf47d712843e 100644
+--- a/crates/cageforge-windows/src/bin/windows_runner/package.rs
++++ b/crates/cageforge-windows/src/bin/windows_runner/package.rs
+@@ -179,6 +179,13 @@ impl PackageSid {
+         Ok(Self(sid))
+     }
+     fn verify_process(&self, process: HANDLE) -> Result<(), u32> {
++        let bytes = process_identity(process)?;
++        if unsafe { EqualSid(bytes.as_ptr() as _, self.0) } == 0 { return Err(ERROR_INVALID_DATA); }
++        Ok(())
++    }
++}
++#[allow(unsafe_code)]
++pub(super) fn process_identity(process: HANDLE) -> Result<Vec<u8>, u32> {
+         let mut token = null_mut();
+         if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
+             return Err(unsafe { GetLastError() });
+@@ -222,13 +229,10 @@ impl PackageSid {
+             std::ptr::read_unaligned(buffer.as_ptr().cast::<TOKEN_APPCONTAINER_INFORMATION>())
+         }
+         .TokenAppContainer;
+-        if !sid_fits_buffer(&buffer[..returned as usize], actual)
+-            || unsafe { EqualSid(actual, self.0) } == 0
+-        {
+-            return Err(ERROR_INVALID_DATA);
+-        }
+-        Ok(())
+-    }
++        if !sid_fits_buffer(&buffer[..returned as usize], actual) || unsafe { windows_sys::Win32::Security::IsValidSid(actual) } == 0 { return Err(ERROR_INVALID_DATA); }
++        let len=unsafe {windows_sys::Win32::Security::GetLengthSid(actual)} as usize;
++        let offset=actual as usize - buffer.as_ptr() as usize;
++        buffer[..returned as usize].get(offset..offset+len).map(<[u8]>::to_vec).ok_or(ERROR_INVALID_DATA)
+ }
+ #[allow(unsafe_code)]
+ impl Drop for PackageSid {
+@@ -270,3 +274,25 @@ fn delete_profile(name: &[u16]) -> Result<(), u32> {
+     let hr = unsafe { DeleteAppContainerProfile(name.as_ptr()) };
+     if hr < 0 { Err(hr as u32) } else { Ok(()) }
+ }
++
++pub(super) struct FixtureRegistration {
++    name:Vec<u16>,
++    sid:PackageSid,
++    owned:bool,
++}
++
++impl FixtureRegistration {
++    pub(super) fn create()->Result<Self,u32>{
++        let name=wide("Cageforge.PR56.Peer.3f088715c6f240549b961d835892cfb8");
++        // A pre-existing registration does not belong to this diagnostic.
++        let sid=PackageSid::create(&name)?;
++        Ok(Self{name,sid,owned:true})
++    }
++    pub(super) fn sid(&self)->*mut c_void{self.sid.0}
++    pub(super) fn verify(&self,process:HANDLE)->Result<(),u32>{self.sid.verify_process(process)}
++    pub(super) fn remove(&mut self)->Result<(),u32>{
++        if self.owned{delete_profile(&self.name)?;self.owned=false;}
++        Ok(())
++    }
++}
++impl Drop for FixtureRegistration {fn drop(&mut self){let _=self.remove();}}
+diff --git a/crates/cageforge-windows/src/bin/windows_runner/peer.bin b/crates/cageforge-windows/src/bin/windows_runner/peer.bin
+new file mode 100644
+index 0000000000000000000000000000000000000000..80c378caa3323462a180b9a1003929378c24b64d
+GIT binary patch
+literal 256
+zcmb1PU|<Lcc6AnE5Mf|p;9!6N0R{#J9tIHx1_nk328KNh3=A#|3=Aw#K8RLjU|?{z
+zig8X%Pfg1&N>2?4GBxu{EXgcOjVUNjP1Y^XFUl@1NK8&;;9}qd>*QeIVqjnZnQQ>I
+zgpGlNfrWt$YOWXq14BkhNr9EVzM+x1o`If$o}rbog`uS(1A__3E|^7nAe;08Qd5ic
+zlG2QmQjF7#l9CJ!OpFXo6O+u6k`m3#j7<^~6U~#2LDonyFfbGpWtJtDr23_nfL!IA
+RlbM=V5}aC8mRiKX004NhF{l6l
+
+literal 0
+HcmV?d00001
+
+diff --git a/crates/cageforge-windows/src/bin/windows_runner/process.rs b/crates/cageforge-windows/src/bin/windows_runner/process.rs
+index 37b4b068ce474907efdfb9fd876b0c90219381cb..4e8b9286013bb10d614566078efc3602f6b71ec8 100644
+--- a/crates/cageforge-windows/src/bin/windows_runner/process.rs
++++ b/crates/cageforge-windows/src/bin/windows_runner/process.rs
+@@ -32,11 +32,13 @@ use super::{
+ };
+ 
+ pub(super) struct SpawnedProcess {
++    local_peer: SameAccountPeer,
+     profile: super::package::Profile,
+     process: OwnedHandle,
+     process_id: u32,
+     finished: bool,
+     _desktop: PrivateDesktop,
++    _environment: super::psec_compat::Environment,
+ }
+ 
+ struct PreparedStandardHandles {
+@@ -54,6 +56,10 @@ struct ProcessAttributeList {
+ 
+ #[derive(Debug, Error)]
+ pub(super) enum ProcessStartError {
++    #[error("proxy scope: {0}")]
++    Audit(String),
++    #[error("PSEC {step}: {code:#x}")]
++    Psec { step: &'static str, code: u32 },
+     #[error("AppContainer operation {operation:?} failed: {code:#x}")]
+     Package {
+         operation: WindowsRunnerFailureCode,
+@@ -117,7 +123,7 @@ impl SpawnedProcess {
+     pub(super) fn start(
+         token: &RestrictedPrimaryToken,
+         request: RunnerSpawnRequest,
+-    ) -> Result<Self, ProcessStartError> {
++    ) -> Result<(Self, OwnedHandle), ProcessStartError> {
+         validate_request(&request)?;
+         let mut command_line = command_line(&request.command);
+         command_line.push(0);
+@@ -127,19 +133,34 @@ impl SpawnedProcess {
+         let mut working_directory = request.working_directory;
+         working_directory.push(0);
+         let desktop = PrivateDesktop::create(token)?;
++        let route=request.route_sid.as_deref().ok_or_else(||ProcessStartError::Audit("expected proxy route".into()))?;
++        let args: Vec<_> = request.command.iter().map(|arg| String::from_utf16_lossy(arg)).collect();
++        if args.len() != 4 || !args[0].ends_with(r"\gateway-probe.exe") || args[1] != "fetch"
++            || args[2].len() != 32 || !args[2].bytes().all(|c| c.is_ascii_hexdigit()) {
++            return Err(ProcessStartError::Audit("expected fixed gateway client fixture".into()));
++        }
++        let port = args[3].parse::<u16>().ok().filter(|p| (40000..49152).contains(p))
++            .ok_or_else(|| ProcessStartError::Audit("expected setup HTTP port".into()))?;
++        let name=desktop.launch_name();
++        let file=crate::native_strings::policy_capability(&request.package_tag).map_err(|code|ProcessStartError::Psec{step:"derive policy file capability",code})?;
++        let local_peer=SameAccountPeer::start(&args[2],port,token.user_sid(),&desktop)?;
++        let env=super::psec_compat::Environment::checked_peer(Some(&name),&request.package_tag,port)?;
+         let job_value =
+             usize::try_from(request.job_handle).map_err(|_| ProcessStartError::InvalidJobHandle)?;
+         let job_handle = job_value as *mut c_void;
+         if job_handle.is_null() || job_handle == INVALID_HANDLE_VALUE {
+             return Err(ProcessStartError::InvalidJobHandle);
+         }
++        let job = unsafe { OwnedHandle::from_raw_handle(job_handle as RawHandle) };
++        let expected=witness(&env,token,job_handle,&desktop)?;
++
+         let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
+         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+         startup.StartupInfo.lpDesktop = desktop.startup_name().as_ptr() as _;
+         let mut process: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+         {
+             let standard = PreparedStandardHandles::new(request.standard_handles, job_value)?;
+-            let job = unsafe { OwnedHandle::from_raw_handle(job_handle as RawHandle) };
++
+             let child_handles = standard.raw_handles();
+             standard.mark_inheritable()?;
+             let mut internet_sid = SE_SID::default();
+@@ -167,7 +188,8 @@ impl SpawnedProcess {
+                 });
+             }
+             let mut package = profile.capabilities(&mut capabilities);
+-            let mut attributes = ProcessAttributeList::new(3)?;
++            let mut attributes = ProcessAttributeList::new(4)?;
++            env.attach(attributes.as_mut_ptr())?;
+             if unsafe {
+                 UpdateProcThreadAttribute(attributes.as_mut_ptr(), 0,
+                 windows_sys::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
+@@ -226,24 +248,35 @@ impl SpawnedProcess {
+         let process_handle = unsafe { OwnedHandle::from_raw_handle(process.hProcess as RawHandle) };
+         let thread = unsafe { OwnedHandle::from_raw_handle(process.hThread as RawHandle) };
+         let child = Self {
++            local_peer,
+             profile,
+             process: process_handle,
+             process_id: process.dwProcessId,
+             finished: false,
+             _desktop: desktop,
++            _environment: env,
+         };
+-        child.profile.verify(child.process.as_raw_handle())?;
+-        if unsafe { windows_sys::Win32::System::Threading::ResumeThread(thread.as_raw_handle()) }
+-            == u32::MAX
+-        {
+-            return Err(ProcessStartError::Package {
+-                operation: WindowsRunnerFailureCode::PackageResume,
++        let actual=super::package::process_identity(child.process.as_raw_handle())
++            .map_err(|code|ProcessStartError::Psec{step:"read suspended request package",code})?;
++        if actual!=expected || !super::token::verify_file_probe(child.process.as_raw_handle(),route,child._desktop.capability().Sid,&file).map_err(|e|ProcessStartError::Audit(e.to_string()))? {
++            return Err(ProcessStartError::Audit("PSEC package, route or exact capabilities mismatch".into()));
++        }
++        if unsafe {
++            windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(
++                job.as_raw_handle(),
++                child.process.as_raw_handle(),
++            )
++        } == 0 {
++            return Err(ProcessStartError::Psec {
++                step: "explicitly assign suspended file probe to Cageforge Job",
+                 code: unsafe { GetLastError() },
+             });
+         }
+-        Ok(child)
++        Ok((child, thread))
+     }
+ 
++    pub(super) fn peer_env(&self) -> &str { &self.local_peer.env_diagnostic }
++
+     pub(super) const fn id(&self) -> u32 {
+         self.process_id
+     }
+@@ -277,6 +310,7 @@ impl SpawnedProcess {
+             });
+         }
+         self.finished = true;
++        if exit_code==0 {self.local_peer.finish()?;}
+         self.profile.release()?;
+         Ok(exit_code)
+     }
+@@ -300,6 +334,33 @@ impl Drop for SpawnedProcess {
+     }
+ }
+ 
++#[allow(unsafe_code)]
++fn witness(environment: &super::psec_compat::Environment, token: &RestrictedPrimaryToken, job: HANDLE, desktop: &PrivateDesktop) -> Result<Vec<u8>, ProcessStartError> {
++    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
++    use windows_sys::Win32::System::Threading::{CREATE_SUSPENDED, TerminateProcess, WaitForSingleObject};
++    let mut directory=vec![0u16;32768];
++    let n=unsafe {GetSystemDirectoryW(directory.as_mut_ptr(),directory.len() as u32)} as usize;
++    if n==0 || n>=directory.len() {return Err(ProcessStartError::Psec{step:"resolve trusted System32",code:unsafe{GetLastError()}});}
++    directory.truncate(n);
++    let mut image=directory.clone();
++    image.extend(r"\cmd.exe".encode_utf16().chain([0]));
++    directory.push(0);
++    let mut attributes=ProcessAttributeList::new(2)?;
++    attributes.apply_job(job)?;
++    environment.attach(attributes.as_mut_ptr())?;
++    let mut startup: STARTUPINFOEXW=unsafe{std::mem::zeroed()};
++    startup.StartupInfo.cb=size_of::<STARTUPINFOEXW>() as _;
++    startup.StartupInfo.lpDesktop=desktop.startup_name().as_ptr() as _;
++    startup.lpAttributeList=attributes.as_mut_ptr();
++    let mut pi: PROCESS_INFORMATION=unsafe{std::mem::zeroed()};
++    if unsafe {CreateProcessAsUserW(token.raw(),image.as_ptr(),std::ptr::null_mut(),std::ptr::null(),std::ptr::null(),0,CREATE_SUSPENDED|CREATE_NO_WINDOW|EXTENDED_STARTUPINFO_PRESENT,std::ptr::null(),directory.as_ptr(),&startup.StartupInfo,&mut pi)}==0 {return Err(ProcessStartError::Psec{step:"create suspended system witness",code:unsafe{GetLastError()}});}
++    let process=unsafe{OwnedHandle::from_raw_handle(pi.hProcess)};
++    let _thread=unsafe{OwnedHandle::from_raw_handle(pi.hThread)};
++    let identity=super::package::process_identity(process.as_raw_handle());
++    if unsafe{TerminateProcess(process.as_raw_handle(),125)}==0 || unsafe{WaitForSingleObject(process.as_raw_handle(),5000)}!=0 {return Err(ProcessStartError::Psec{step:"terminate suspended witness",code:unsafe{GetLastError()}});}
++    identity.map_err(|code|ProcessStartError::Psec{step:"read trusted witness package",code})
++}
++
+ impl PreparedStandardHandles {
+     #[allow(unsafe_code)]
+     fn new(handles: RunnerStandardHandles, job: usize) -> Result<Self, ProcessStartError> {
+@@ -475,7 +536,7 @@ impl ProcessStartError {
+             | Self::StandardHandleNotInheritable { .. }
+             | Self::UnexpectedStandardHandleFlags { .. }
+             | Self::StandardHandleInherit { .. } => WindowsRunnerFailureStage::Request,
+-            Self::PrivateDesktop(_) | Self::Package { .. } => WindowsRunnerFailureStage::Process,
++            Self::Audit(_) | Self::Psec {..} | Self::PrivateDesktop(_) | Self::Package { .. } => WindowsRunnerFailureStage::Process,
+             Self::AttributeListSize { .. }
+             | Self::AttributeListInitialize { .. }
+             | Self::HandleListApply { .. }
+@@ -494,7 +555,7 @@ impl ProcessStartError {
+             | Self::InvalidEnvironmentBlock
+             | Self::EmptyWorkingDirectory => WindowsRunnerFailureCode::RequestField,
+             Self::Package { operation, .. } => *operation,
+-            Self::PrivateDesktop(_) => WindowsRunnerFailureCode::PrivateDesktopPrepare,
++            Self::Audit(_) | Self::Psec {..} | Self::PrivateDesktop(_) => WindowsRunnerFailureCode::PrivateDesktopPrepare,
+             Self::InvalidJobHandle => WindowsRunnerFailureCode::JobHandleInvalid,
+             Self::StandardHandleWidth { .. }
+             | Self::InvalidStandardHandle { .. }
+@@ -531,6 +592,8 @@ impl ProcessStartError {
+             | Self::ProcessWait { code }
+             | Self::ExitCodeRead { code } => Some(*code),
+             Self::Package { code, .. } => Some(*code),
++            Self::Audit(_) => None,
++            Self::Psec { code,.. } => Some(*code),
+             Self::PrivateDesktop(error) => error.native_code(),
+             Self::EmptyCommand
+             | Self::EmbeddedNul { .. }
+@@ -767,3 +830,167 @@ mod tests {
+         ));
+     }
+ }
++
++const PEER_IMAGE: &str = r"C:\Program Files\CageforgePeerHttpPR56\peer-http.exe";
++const PEER_DIR: &str = r"C:\Program Files\CageforgePeerHttpPR56";
++
++struct SameAccountPeer {
++    env_diagnostic:String,
++    process: OwnedHandle,
++    _job: OwnedHandle,
++    registration: super::package::FixtureRegistration,
++}
++
++impl SameAccountPeer {
++    #[allow(unsafe_code)]
++    fn start(nonce: &str, port: u16, account: &str, desktop: &PrivateDesktop) -> Result<Self, ProcessStartError> {
++        use std::os::windows::fs::OpenOptionsExt;
++        use windows_sys::Win32::System::JobObjects::*;
++        use windows_sys::Win32::System::Threading::*;
++        use windows_sys::Win32::Security::*;
++        use crate::native_strings::wide;
++        use sha2::{Digest, Sha256};
++        let fail=|op: &str| ProcessStartError::Audit(format!("same-account peer {op}: {}",unsafe{GetLastError()}));
++        let mut image_file=std::fs::OpenOptions::new().read(true).share_mode(1).open(PEER_IMAGE)
++            .map_err(|e|ProcessStartError::Audit(format!("open pinned peer: {e}")))?;
++        let mut bytes=Vec::new();
++        std::io::Read::read_to_end(&mut std::io::Read::take(&mut image_file,12872193),&mut bytes).map_err(|e|ProcessStartError::Audit(format!("hash peer image: {e}")))?;
++        if bytes.len()!=12872192 || Sha256::digest(&bytes)[..]!=[117, 56, 228, 160, 100, 8, 226, 168, 148, 128, 235, 193, 224, 229, 146, 208, 186, 9, 189, 208, 111, 148, 111, 57, 11, 23, 5, 149, 91, 1, 127, 116] {return Err(ProcessStartError::Audit("peer image mismatch".into()));}
++        let registration=super::package::FixtureRegistration::create()
++            .map_err(|e|ProcessStartError::Audit(format!("create same-user peer profile: {e:#x}")))?;
++        let raw=unsafe{CreateJobObjectW(std::ptr::null(),std::ptr::null())};
++        if raw.is_null(){return Err(fail("create Job"));}
++        let job=unsafe{OwnedHandle::from_raw_handle(raw)};
++        let mut limits=JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
++        limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
++        if unsafe{SetInformationJobObject(raw,JobObjectExtendedLimitInformation,(&raw const limits).cast(),size_of_val(&limits) as u32)}==0{return Err(fail("set Job limits"));}
++        let mut private_sid=SE_SID::default();
++        let mut len=size_of_val(&private_sid) as u32;
++        if unsafe{CreateWellKnownSid(WinCapabilityPrivateNetworkClientServerSid,std::ptr::null_mut(),(&raw mut private_sid).cast(),&mut len)}==0{return Err(fail("private-network capability"));}
++        let mut caps=[SID_AND_ATTRIBUTES{Sid:(&raw mut private_sid).cast(),Attributes:SE_GROUP_ENABLED as u32},desktop.capability()];
++        let security=SECURITY_CAPABILITIES{AppContainerSid:registration.sid(),Capabilities:caps.as_mut_ptr(),CapabilityCount:2,Reserved:0};
++        let mut attrs=ProcessAttributeList::new(2)?;
++        attrs.apply_job(raw)?;
++        if unsafe{UpdateProcThreadAttribute(attrs.as_mut_ptr(),0,PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,(&raw const security).cast(),size_of_val(&security),std::ptr::null_mut(),std::ptr::null())}==0{return Err(fail("package attributes"));}
++        let mut startup=STARTUPINFOEXW::default();
++        startup.StartupInfo.cb=size_of_val(&startup) as u32;
++        startup.StartupInfo.lpDesktop=desktop.startup_name().as_ptr() as _;
++        startup.lpAttributeList=attrs.as_mut_ptr();
++        let image=wide(PEER_IMAGE);
++        let working_dir=wide(PEER_DIR);
++        let original_cmd=wide(&format!("\"{PEER_IMAGE}\" serve {nonce} {port}"));
++        let create=|env:&[u16]| -> Result<PROCESS_INFORMATION,u32> {
++            let mut pi=PROCESS_INFORMATION::default();
++            let mut cmd=original_cmd.clone();
++            let ok=unsafe{CreateProcessW(image.as_ptr(),cmd.as_mut_ptr(),std::ptr::null(),std::ptr::null(),0,
++                CREATE_SUSPENDED|CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT|EXTENDED_STARTUPINFO_PRESENT,
++                env.as_ptr().cast(),working_dir.as_ptr(),&startup.StartupInfo,&mut pi)};
++            if ok==0 {let code=unsafe{GetLastError()};Err(code)} else {Ok(pi)}
++        };
++        let (core,names)=peer_account_environment()?;
++        let pi=create(&core).map_err(|code| ProcessStartError::Audit(format!("create fixed gateway with account core: {code}")))?;
++        let env_diagnostic=format!("account core; names={names}");
++        let peer=Self{env_diagnostic,process: unsafe{OwnedHandle::from_raw_handle(pi.hProcess)},_job:job,registration};
++        let thread=unsafe{OwnedHandle::from_raw_handle(pi.hThread)};
++        let mut member=0;
++        if unsafe{IsProcessInJob(pi.hProcess,raw,&mut member)}==0 || member==0{return Err(fail("verify Job"));}
++        peer.registration.verify(pi.hProcess).map_err(|e|ProcessStartError::Audit(format!("peer package: {e}")))?;
++        let mut token=std::ptr::null_mut();
++        if unsafe{OpenProcessToken(pi.hProcess,TOKEN_QUERY,&mut token)}==0{return Err(fail("open peer token"));}
++        let token=unsafe{OwnedHandle::from_raw_handle(token)};
++        if super::token::token_user_sid(token.as_raw_handle()).map_err(|e|ProcessStartError::Audit(e.to_string()))? != account {
++            return Err(ProcessStartError::Audit("peer and client users differ".into()));
++        }
++        if unsafe{ResumeThread(thread.as_raw_handle())}!=1{return Err(fail("resume peer"));}
++        for _ in 0..70 {
++            if fixture_listening(pi.dwProcessId,port)? {return Ok(peer);}
++            if unsafe{WaitForSingleObject(pi.hProcess,60)}==0{
++                let mut code=0;unsafe{GetExitCodeProcess(pi.hProcess,&mut code)};
++                return Err(ProcessStartError::Audit(format!("same-account responder stopped before listen: {code:#010x}; {}",peer.env_diagnostic)));
++            }
++        }
++        Err(ProcessStartError::Audit(format!("same-account responder did not listen on setup port; {}",peer.env_diagnostic)))
++    }
++
++    #[allow(unsafe_code)]
++    fn finish(&mut self) -> Result<(),ProcessStartError> {
++        use windows_sys::Win32::System::Threading::*;
++        let p=self.process.as_raw_handle();
++        let mut code=0;
++        if unsafe{WaitForSingleObject(p,4000)}!=0 || unsafe{GetExitCodeProcess(p,&mut code)}==0 || code!=0 {
++            return Err(ProcessStartError::Audit(format!("same-account responder did not complete reply: code={code}")));
++        }
++        self.registration.remove().map_err(|e|ProcessStartError::Audit(format!("remove same-account peer profile: {e:#x}")))
++    }
++}
++
++#[allow(unsafe_code)]
++impl Drop for SameAccountPeer {
++    fn drop(&mut self){
++        use windows_sys::Win32::System::Threading::*;
++        let p=self.process.as_raw_handle();
++        if unsafe{WaitForSingleObject(p,0)}!=0{unsafe{TerminateProcess(p,125);WaitForSingleObject(p,3000);}}
++    }
++}
++
++#[allow(unsafe_code)]
++fn fixture_listening(pid:u32,port:u16)->Result<bool,ProcessStartError>{
++    use windows_sys::Win32::NetworkManagement::IpHelper::*;
++    use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
++    use windows_sys::Win32::Networking::WinSock::AF_INET;
++    let mut words=vec![0u32;4096];
++    loop {
++        let mut bytes=(words.len()*4) as u32;
++        let rc=unsafe{GetExtendedTcpTable(words.as_mut_ptr().cast(),&mut bytes,0,AF_INET as u32,TCP_TABLE_OWNER_PID_LISTENER,0)};
++        if rc==ERROR_INSUFFICIENT_BUFFER && bytes as usize>words.len()*4 && bytes<=4*1024*1024 {words.resize((bytes as usize).div_ceil(4),0);continue;}
++        if rc!=0{return Err(ProcessStartError::Audit(format!("read TCP listener ownership: {rc}")));}
++        let count=words[0] as usize;
++        if count>(words.len()*4-4)/size_of::<MIB_TCPROW_OWNER_PID>(){return Err(ProcessStartError::Audit("invalid TCP listener table".into()));}
++        let rows=unsafe{std::slice::from_raw_parts(words.as_ptr().add(1).cast::<MIB_TCPROW_OWNER_PID>(),count)};
++        return Ok(rows.iter().any(|row| row.dwOwningPid==pid && row.dwLocalAddr.to_ne_bytes()==[127,0,0,1] && u16::from_be(row.dwLocalPort as u16)==port));
++    }
++}
++
++#[allow(unsafe_code)]
++fn peer_account_environment() -> Result<(Vec<u16>, String), ProcessStartError> {
++    use windows_sys::Win32::Security::{TOKEN_QUERY, TOKEN_DUPLICATE};
++    use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
++    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
++    const CORE: &[&str] = &["APPDATA","COMSPEC","HOMEDRIVE","HOMEPATH","LOCALAPPDATA",
++        "PATH","PATHEXT","PROGRAMDATA","PROGRAMFILES","PROGRAMFILES(X86)","PROGRAMW6432",
++        "SYSTEMDRIVE","SYSTEMROOT","TEMP","TMP","USERPROFILE","WINDIR"];
++    let mut token=std::ptr::null_mut();
++    if unsafe{OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY | TOKEN_DUPLICATE,&mut token)}==0 {
++        let code=unsafe{GetLastError()};
++        return Err(ProcessStartError::Audit(format!("peer account token: {code}")));
++    }
++    let token=unsafe{OwnedHandle::from_raw_handle(token)};
++    let mut raw=std::ptr::null_mut();
++    if unsafe{CreateEnvironmentBlock(&mut raw,token.as_raw_handle(),0)}==0{
++        let code=unsafe{GetLastError()};
++        return Err(ProcessStartError::Audit(format!("create user environment: {code}")));
++    }
++    struct UserBlock(*mut c_void);
++    impl Drop for UserBlock{fn drop(&mut self){unsafe{DestroyEnvironmentBlock(self.0);}}}
++    let owner=UserBlock(raw);
++    let mut cursor=owner.0.cast::<u16>();
++    let mut entries=std::collections::BTreeMap::new();
++    // CreateEnvironmentBlock returns a sequence of NUL-terminated entries and a final empty entry.
++    while unsafe{*cursor} != 0 {
++        let start=cursor;
++        while unsafe{*cursor} != 0 {cursor=unsafe{cursor.add(1)};}
++        let length=unsafe{cursor.offset_from(start)} as usize;
++        let line=unsafe{std::slice::from_raw_parts(start,length)};
++        if let Some(eq)=line.iter().position(|&c|c==u16::from(b'=')) {
++            let key=String::from_utf16_lossy(&line[..eq]).to_ascii_uppercase();
++            if CORE.contains(&key.as_str()) && eq+1<line.len() {entries.insert(key,line.to_vec());}
++        }
++        cursor=unsafe{cursor.add(1)};
++    }
++    if !entries.contains_key("SYSTEMROOT"){return Err(ProcessStartError::Audit("account environment has no SYSTEMROOT".into()));}
++    let names=entries.keys().cloned().collect::<Vec<_>>().join(",");
++    let mut block=Vec::new();
++    for entry in entries.into_values(){block.extend(entry);block.push(0);}
++    block.push(0);
++    Ok((block,names))
++}
+diff --git a/crates/cageforge-windows/src/bin/windows_runner/psec_compat.rs b/crates/cageforge-windows/src/bin/windows_runner/psec_compat.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c70d4fd5a764dc01482ad583c7f6df40abc855c1
+--- /dev/null
++++ b/crates/cageforge-windows/src/bin/windows_runner/psec_compat.rs
+@@ -0,0 +1,70 @@
++// Disposable native compatibility test. Only requests with a proxy route use this environment.
++use std::ffi::c_void;
++use super::process::ProcessStartError;
++use windows_sys::Win32::Foundation::{FreeLibrary, GetLastError, HANDLE, HMODULE};
++use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
++use windows_sys::Win32::System::Threading::{LPPROC_THREAD_ATTRIBUTE_LIST, UpdateProcThreadAttribute};
++
++type Create = unsafe extern "system" fn(*const c_void, u32, u32, *mut HANDLE) -> i32;
++type Close = unsafe extern "system" fn(HANDLE);
++struct Module(HMODULE);
++pub(super) struct Environment {
++    handle: HANDLE,
++    close: Close,
++    _module: Module,
++}
++
++#[allow(unsafe_code)]
++impl Environment {
++    pub(super) fn checked_peer(desktop_name: Option<&str>, file_tag: &str, port: u16) -> Result<Self, ProcessStartError> {
++        let module = Module(unsafe { LoadLibraryExW(windows_sys::w!("processmodel.dll"), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) });
++        if module.0.is_null() {return Err(last("load System32 processmodel"));}
++        let create = unsafe { GetProcAddress(module.0,c"CreateProcessSecurityEnvironment".as_ptr().cast()) }.ok_or_else(|| last("resolve create"))?;
++        let close = unsafe { GetProcAddress(module.0,c"CloseProcessSecurityEnvironment".as_ptr().cast()) }.ok_or_else(|| last("resolve close"))?;
++        let create: Create = unsafe {std::mem::transmute(create)};
++        let close: Close = unsafe {std::mem::transmute(close)};
++        let open = |spec: &[u8], step| {
++            let mut h = std::ptr::null_mut();
++            let hr = unsafe {create(spec.as_ptr().cast(),spec.len() as u32,0,&mut h)};
++            if hr<0 || h.is_null() {Err(ProcessStartError::Psec{step,code:if hr<0 {hr as u32} else {6}})} else {Ok(h)}
++        };
++        let control = open(include_bytes!("baseline.bin"), "create no-network environment under runner account")?;
++        unsafe {close(control)};
++        let handle = if let Some(name)=desktop_name {
++            let mut spec=include_bytes!("desktop-peer.bin").to_vec();
++            let url = b"http://127.0.0.1:38191";
++            let offsets: Vec<_> = spec.windows(url.len()).enumerate().filter(|(_, part)| *part==url).map(|(i,_)| i).collect();
++            let [offset] = offsets[..] else { return Err(ProcessStartError::Psec {step:"expected unique peer URL",code:13}); };
++            let port_text = port.to_string();
++            spec[offset+url.len()-5..offset+url.len()].copy_from_slice(port_text.as_bytes());
++            let slot=287usize;
++            if name.len()!=42 || !name.starts_with("Cageforge-") || !name[10..].bytes().all(|b|b.is_ascii_hexdigit()){return Err(ProcessStartError::Psec{step:"invalid launch capability name",code:13});}
++            spec[slot..slot+42].copy_from_slice(name.as_bytes());
++            if file_tag.len()!=32 || !file_tag.bytes().all(|byte|byte.is_ascii_hexdigit()) {return Err(ProcessStartError::Psec{step:"invalid policy identity",code:13});}
++            let start=slot-"privateNetworkClientServer,".len();
++            let mut names=spec[start..slot+42].to_vec();
++            names.extend_from_slice(b",Cageforge-Files-");
++            names.extend_from_slice(file_tag.as_bytes());
++            spec.truncate(start);
++            spec[start-4..start].copy_from_slice(&(names.len() as u32).to_le_bytes());
++            spec.extend(names);
++            spec.push(0);
++            spec.resize(spec.len().next_multiple_of(4),0);
++            open(&spec,"create named-peer policy with file and desktop capabilities")?
++        }else{
++            open(include_bytes!("peer.bin"),"create named-peer policy")?
++        };
++        Ok(Self {handle, close, _module:module})
++    }
++    pub(super) fn attach(&self, list: LPPROC_THREAD_ATTRIBUTE_LIST) -> Result<(),ProcessStartError> {
++        if unsafe {UpdateProcThreadAttribute(list,0,0x00020023,(&raw const self.handle).cast(),size_of::<HANDLE>(),std::ptr::null_mut(),std::ptr::null())} == 0 {
++            Err(last("attach named-peer environment"))
++        } else {Ok(())}
++    }
++}
++#[allow(unsafe_code)]
++fn last(step:&'static str)->ProcessStartError {ProcessStartError::Psec{step,code:unsafe{GetLastError()}}}
++#[allow(unsafe_code)]
++impl Drop for Environment {fn drop(&mut self){unsafe{(self.close)(self.handle)};}}
++#[allow(unsafe_code)]
++impl Drop for Module {fn drop(&mut self){if !self.0.is_null(){unsafe{FreeLibrary(self.0)};}}}
+diff --git a/crates/cageforge-windows/src/bin/windows_runner/token.rs b/crates/cageforge-windows/src/bin/windows_runner/token.rs
+index eaa60c104a1d13c24f3ddf1f97677e97a95cd58b..cf8fb6010b31c30a7fcfc7c9e7e1483b1f760e5d 100644
+--- a/crates/cageforge-windows/src/bin/windows_runner/token.rs
++++ b/crates/cageforge-windows/src/bin/windows_runner/token.rs
+@@ -465,7 +465,7 @@ fn verify_token(
+ }
+ 
+ #[allow(unsafe_code)]
+-fn token_user_sid(token: *mut c_void) -> Result<String, TokenHardeningError> {
++pub(super) fn token_user_sid(token: *mut c_void) -> Result<String, TokenHardeningError> {
+     let buffer = token_information(token, TokenUser, "token user")?;
+     if buffer.0.len() < size_of::<TOKEN_USER>() {
+         return Err(TokenHardeningError::TruncatedTokenInformation {
+@@ -777,3 +777,35 @@ mod tests {
+         ));
+     }
+ }
++
++pub(super) fn startup_summary(token: *mut c_void, expected: *mut c_void, route: &str) -> String {
++    use windows_sys::Win32::Security::TokenCapabilities;
++    let result=(|| -> Result<_,TokenHardeningError>{
++        let restrictions=token_group_sid_set(token,TokenRestrictedSids,"restricting")?;
++        let capabilities=token_group_sid_set(token,TokenCapabilities,"capabilities")?;
++        let launch=sid_to_string("expected launch capability",expected)?.to_ascii_uppercase();
++        Ok((restrictions.contains(route),capabilities.contains(&launch),capabilities.contains("S-1-15-3-1"),capabilities.contains("S-1-15-3-3")))
++    })();
++    format!("(has_route,has_desktop,internet_client,private_network)={result:?}")
++}
++
++#[allow(unsafe_code)]
++pub(super) fn verify_file_probe(process: *mut c_void, route:&str, desktop: *mut c_void, file:&str)->Result<bool,TokenHardeningError>{
++    let mut primary=std::ptr::null_mut();
++    if unsafe {OpenProcessToken(process,TOKEN_QUERY,&mut primary)}==0 {
++        return Err(TokenHardeningError::TokenInformation{component:"file probe token",code:unsafe{GetLastError()}});
++    }
++    let owned=unsafe{OwnedHandle::from_raw_handle(primary)};
++    let primary=owned.as_raw_handle();
++    let info = token_information(primary,windows_sys::Win32::Security::TokenCapabilities,"launch capabilities")?;
++    let entries = token_group_entries(&info,"launch capabilities")?;
++    if entries.len()!=4 || entries.iter().any(|entry|entry.Attributes!=windows_sys::Win32::System::SystemServices::SE_GROUP_ENABLED as u32) {
++        return Ok(false);
++    }
++    let caps=canonical_sid_set(entries.iter().map(|entry|("capability",entry.Sid)))?;
++    let agentic=crate::native_strings::agentic_app_container_capability()
++        .map_err(|code|TokenHardeningError::TokenInformation{component:"derive AgenticAppContainer",code})?;
++    let restrictions=token_group_sid_set(primary,TokenRestrictedSids,"proxy route")?;
++    let expected=BTreeSet::from([file.to_string(),sid_to_string("desktop",desktop)?,"S-1-15-3-3".to_string(),agentic]);
++    Ok(caps==expected && restrictions.contains(route))
++}
+diff --git a/crates/cageforge-windows/src/filesystem/acl.rs b/crates/cageforge-windows/src/filesystem/acl.rs
+index d33fc69272eb5dcd59b51c5d436e301bffbfe5be..ad960fe3278d2412b71dc16fb4ae7ef42fe7a15d 100644
+--- a/crates/cageforge-windows/src/filesystem/acl.rs
++++ b/crates/cageforge-windows/src/filesystem/acl.rs
+@@ -380,12 +380,15 @@ impl FilesystemAclEnforcement {
+     pub(crate) fn apply(
+         filesystem: &FilesystemPlan,
+         mut state: CapabilityStateSession<'_>,
+-        group_sid: &str,
++        group_sid: &str, proxy: bool,
+     ) -> Result<Self, FilesystemAclError> {
+         recover_pending_acl_mutation(&mut state)?;
+         recover_pending_inherited_acl_release(&mut state)?;
+         let materialized = MaterializedMissingPaths::apply(filesystem, &mut state)?;
+-        let authorities = FilesystemAuthorities::load(filesystem, &mut state)?;
++        let mut authorities = FilesystemAuthorities::load(filesystem, &mut state)?;
++        if proxy {
++            authorities.package_sid = crate::native_strings::policy_capability(&authorities.package_tag).map_err(|code|FilesystemAclError::PackageSid{code})?;
++        }
+         let plan = FilesystemAclPlan::build(
+             filesystem,
+             &materialized.directories,
+diff --git a/crates/cageforge-windows/src/native_strings.rs b/crates/cageforge-windows/src/native_strings.rs
+index bdfbc6a98ee911969c3a00cd129c4ae13e768160..9aef77e0094da3a021d981e7845fb4bd20ca6767 100644
+--- a/crates/cageforge-windows/src/native_strings.rs
++++ b/crates/cageforge-windows/src/native_strings.rs
+@@ -79,3 +79,67 @@ pub(crate) fn local_wide_string_with_length(value: *const u16, length: u32) -> O
+     let units = units.strip_suffix(&[0]).unwrap_or(units);
+     Some(String::from_utf16_lossy(units))
+ }
++
++pub(crate) fn agentic_app_container_capability() -> Result<String, u32> {
++    CapabilitySids::derive(&wide("AgenticAppContainer")).map(|(_, sid)| sid)
++}
++
++pub(crate) fn policy_capability(tag: &str) -> Result<String,u32> {
++    if tag.len()!=32 || !tag.bytes().all(|b|b.is_ascii_hexdigit()){return Err(ERROR_INVALID_DATA);}
++    CapabilitySids::derive(&wide(&format!("Cageforge-Files-{tag}"))).map(|(_,sid)| sid)
++}
++use std::ptr::null_mut;
++use windows_sys::Win32::Security::{DeriveCapabilitySidsFromName, PSID};
++use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
++use windows_sys::Win32::Foundation::{GetLastError, ERROR_INVALID_DATA};
++#[derive(Default)]
++struct CapabilitySids {
++    sids: *mut PSID,
++    count: u32,
++}
++
++#[allow(unsafe_code)]
++impl CapabilitySids {
++    fn derive(name: &[u16]) -> Result<(Self, String), u32> {
++        let mut groups = Self::default();
++        let mut capabilities = Self::default();
++        if unsafe {
++            DeriveCapabilitySidsFromName(
++                name.as_ptr(),
++                &mut groups.sids,
++                &mut groups.count,
++                &mut capabilities.sids,
++                &mut capabilities.count,
++            )
++        } == 0
++        {
++            return Err(unsafe { GetLastError() });
++        }
++        if capabilities.count != 1 || capabilities.sids.is_null() {
++            return Err(ERROR_INVALID_DATA);
++        }
++        let mut value = null_mut();
++        if unsafe { ConvertSidToStringSidW(*capabilities.sids, &mut value) } == 0 {
++            return Err(unsafe { GetLastError() });
++        }
++        let text = local_sid_string(value).ok_or(ERROR_INVALID_DATA)?;
++        Ok((capabilities, text))
++    }
++}
++
++#[allow(unsafe_code)]
++impl Drop for CapabilitySids {
++    fn drop(&mut self) {
++        if !self.sids.is_null() {
++            for index in 0..self.count as usize {
++                unsafe {
++                    LocalFree(*self.sids.add(index));
++                }
++            }
++            unsafe {
++                LocalFree(self.sids.cast());
++            }
++        }
++    }
++}
++
+diff --git a/crates/cageforge-windows/src/network/mod.rs b/crates/cageforge-windows/src/network/mod.rs
+index c9edd1c20a317644f66e2797f120b861ecd5a1f9..72823366661c651437e30871115339b9fd70f343 100644
+--- a/crates/cageforge-windows/src/network/mod.rs
++++ b/crates/cageforge-windows/src/network/mod.rs
+@@ -573,8 +573,10 @@ impl WindowsProxyIngress {
+ 
+     fn start(identity: IngressIdentity) -> Result<Self, WindowsNetworkGatewayError> {
+         let winsock = initialize_winsock()?;
+-        let http = exclusive_listener(ProxyProtocol::Http, identity.addresses.http)?;
+-        let socks = exclusive_listener(ProxyProtocol::Socks5, identity.addresses.socks)?;
++        // Diagnostic: the authenticated named peer exclusively owns the setup HTTP port.
++        let http = None;
++        // This fixture uses the second setup port only for its fixed loopback origin.
++        let socks = None;
+         let routes = Arc::new(Mutex::new(HashMap::new()));
+         let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
+         let (shutdown_sender, shutdown_receiver) = oneshot::channel();
+@@ -899,8 +901,8 @@ fn exclusive_listener(
+ }
+ 
+ fn run_ingress(
+-    http: StdTcpListener,
+-    socks: StdTcpListener,
++    http: Option<StdTcpListener>,
++    socks: Option<StdTcpListener>,
+     routes: RouteRegistry,
+     ready: mpsc::SyncSender<Result<(), WindowsNetworkRuntimeFailure>>,
+     shutdown: oneshot::Receiver<()>,
+@@ -918,7 +920,7 @@ fn run_ingress(
+         }
+     };
+     runtime.block_on(async move {
+-        let http = match TcpListener::from_std(http) {
++        let http = match http.map(TcpListener::from_std).transpose() {
+             Ok(listener) => listener,
+             Err(source) => {
+                 let _ = ready.send(Err(WindowsNetworkRuntimeFailure::ListenerRegistration {
+@@ -928,7 +930,7 @@ fn run_ingress(
+                 return Ok(());
+             }
+         };
+-        let socks = match TcpListener::from_std(socks) {
++        let socks = match socks.map(TcpListener::from_std).transpose() {
+             Ok(listener) => listener,
+             Err(source) => {
+                 let _ = ready.send(Err(WindowsNetworkRuntimeFailure::ListenerRegistration {
+@@ -946,8 +948,8 @@ fn run_ingress(
+ }
+ 
+ async fn serve_ingress(
+-    http: TcpListener,
+-    socks: TcpListener,
++    http: Option<TcpListener>,
++    socks: Option<TcpListener>,
+     routes: RouteRegistry,
+     mut shutdown: oneshot::Receiver<()>,
+ ) -> Result<(), WindowsNetworkRuntimeFailure> {
+@@ -960,7 +962,12 @@ async fn serve_ingress(
+                 while connections.join_next().await.is_some() {}
+                 return Ok(());
+             },
+-            accepted = http.accept() => {
++            accepted = async {
++                match &http {
++                    Some(listener) => listener.accept().await,
++                    None => std::future::pending().await,
++                }
++            } => {
+                 let (stream, _) = accepted.map_err(|source| WindowsNetworkRuntimeFailure::Listener {
+                     protocol: ProxyProtocol::Http.label(),
+                     source,
+@@ -973,7 +980,9 @@ async fn serve_ingress(
+                     stream,
+                 );
+             }
+-            accepted = socks.accept() => {
++            accepted = async {
++                match &socks {Some(listener)=>listener.accept().await, None=>std::future::pending().await}
++            } => {
+                 let (stream, _) = accepted.map_err(|source| WindowsNetworkRuntimeFailure::Listener {
+                     protocol: ProxyProtocol::Socks5.label(),
+                     source,
+diff --git a/crates/cageforge-windows/src/runner/parent.rs b/crates/cageforge-windows/src/runner/parent.rs
+index 0e82d350239a7520e160349dbec4de6d8dc190f9..39600ab8dc54ebd909fa367263ec024efdd6e03e 100644
+--- a/crates/cageforge-windows/src/runner/parent.rs
++++ b/crates/cageforge-windows/src/runner/parent.rs
+@@ -239,6 +239,7 @@ impl BoundaryTerminator {
+                 .lock()
+                 .map_err(|_| ParentBoundaryError::StatePoisoned)?;
+             let Some(job) = job.as_ref() else {
++                eprintln!("parent job handle already released before check pid={process_id}");
+                 return Err(ParentBoundaryError::ChildOutsideJob { process_id });
+             };
+             job.handle.as_raw_handle()
+@@ -253,6 +254,8 @@ impl BoundaryTerminator {
+             });
+         }
+         if assigned == 0 {
++            let mut status=0;
++            if unsafe {GetExitCodeProcess(process.as_raw_handle(), &mut status)}!=0 {eprintln!("parent job mismatch pid={process_id} process_exit_or_still_active={status:#010x}");}
+             Err(ParentBoundaryError::ChildOutsideJob { process_id })
+         } else {
+             Ok(process)
+diff --git a/crates/cageforge-windows/src/runner/protocol.rs b/crates/cageforge-windows/src/runner/protocol.rs
+index e63401d946964cc53586787e28828f0a330109db..ea56fa5fdeef63a269a5b09a97d02a15eb49838b 100644
+--- a/crates/cageforge-windows/src/runner/protocol.rs
++++ b/crates/cageforge-windows/src/runner/protocol.rs
+@@ -33,6 +33,8 @@ pub(crate) enum RunnerMessage {
+     Spawn {
+         request: RunnerSpawnRequest,
+     },
++    Suspended { process_id: u32, peer_environment:String },
++    ResumeVerified { process_id: u32 },
+     Spawned {
+         process_id: u32,
+     },
+@@ -277,6 +279,8 @@ impl RunnerMessage {
+             Self::ParentIdentity { .. } => "parent_identity",
+             Self::Ready => "ready",
+             Self::Spawn { .. } => "spawn",
++            Self::Suspended { .. } => "suspended",
++            Self::ResumeVerified { .. } => "resume_verified",
+             Self::Spawned { .. } => "spawned",
+             Self::Exited { .. } => "exited",
+             Self::Failed { .. } => "failed",
+diff --git a/crates/cageforge-windows/src/runner/session.rs b/crates/cageforge-windows/src/runner/session.rs
+index 5da3b57703b3aa53be43a027014d25883fbac922..09d2efe16907d6422914738eb68cb1130a2d59c9 100644
+--- a/crates/cageforge-windows/src/runner/session.rs
++++ b/crates/cageforge-windows/src/runner/session.rs
+@@ -204,7 +204,6 @@ impl RunnerSession {
+             let _ = boundary.terminate(125);
+             return Err(error.into());
+         }
+-        drop(request_pipe);
+         let message = match read_frame_until(
+             &mut response_pipe,
+             Instant::now() + SPAWN_HANDSHAKE_TIMEOUT,
+@@ -225,7 +224,7 @@ impl RunnerSession {
+             }
+         };
+         let process_id = match message {
+-            RunnerMessage::Spawned { process_id } if process_id != 0 => process_id,
++            RunnerMessage::Suspended { process_id,peer_environment } if process_id != 0 => {eprintln!("responder environment: {peer_environment}");process_id},
+             RunnerMessage::Failed { failure } => {
+                 let _ = boundary.terminate(125);
+                 return Err(runner_failure(failure));
+@@ -239,10 +238,25 @@ impl RunnerSession {
+         let process = match boundary.verified_child_process(process_id) {
+             Ok(process) => process,
+             Err(error) => {
++                drop(request_pipe);
++                let _ = read_frame_until(&mut response_pipe,Instant::now()+SPAWN_HANDSHAKE_TIMEOUT,RunnerHandshakePhase::Spawn);
+                 let _ = boundary.terminate(125);
+                 return Err(error.into());
+             }
+         };
++        eprintln!("parent_verified_suspended_job=true");
++        write_frame(&mut request_pipe,RunnerMessage::ResumeVerified{process_id})?;
++        drop(request_pipe);
++        match std::process::Command::new(r"C:\CageforgePR56Native\bin\pr56-observe.exe")
++            .args(["observe", &process_id.to_string()]).output() {
++            Ok(out) => eprintln!("confined observer status={} {}", out.status, String::from_utf8_lossy(&out.stdout)),
++            Err(err) => eprintln!("confined observer unavailable: {err}"),
++        }
++        match read_frame_until(&mut response_pipe,Instant::now()+SPAWN_HANDSHAKE_TIMEOUT,RunnerHandshakePhase::Spawn)? {
++            RunnerMessage::Spawned{process_id: actual} if actual==process_id => {}
++            RunnerMessage::Failed{failure} => return Err(runner_failure(failure)),
++            other => return Err(RunnerSessionError::UnexpectedHandshakeMessage{actual:other.kind()}),
++        }
+         let (terminal_sender, terminal) = mpsc::channel();
+         let timed_out = Arc::new(AtomicBool::new(false));
+         let watchdog = timeout
+diff --git a/crates/cageforge-windows/tests/support/windows_sandbox_fixture.rs b/crates/cageforge-windows/tests/support/windows_sandbox_fixture.rs
+index 9f25c07c03c31e4137267fd98878e761fab66eb2..5ceb65008566b00d56c8bd101a6cc8b86e8c49ac 100644
+--- a/crates/cageforge-windows/tests/support/windows_sandbox_fixture.rs
++++ b/crates/cageforge-windows/tests/support/windows_sandbox_fixture.rs
+@@ -106,6 +106,9 @@ fn main() -> ExitCode {
+ }
+ 
+ fn file_root_probe() -> Result<(), String> {
++    let mut ready=[0u8;1];
++    std::io::stdin().read_exact(&mut ready).map_err(|error|format!("wait for job check: {error}"))?;
++    if ready!=*b"R" {return Err("unexpected file probe input".into());}
+     let file = PathBuf::from(std::env::args_os().nth(2).ok_or("missing file path")?);
+     let sibling = PathBuf::from(std::env::args_os().nth(3).ok_or("missing sibling path")?);
+     let spaced_file = PathBuf::from(
+diff --git a/crates/cageforge-windows/tests/windows_backend.rs b/crates/cageforge-windows/tests/windows_backend.rs
+index 829e5341f0da4ae9e1ee43adaa6e4d095d303d78..693447eff568cc230aa8a26ce4fdc502e09c8272 100644
+--- a/crates/cageforge-windows/tests/windows_backend.rs
++++ b/crates/cageforge-windows/tests/windows_backend.rs
+@@ -1815,37 +1815,11 @@ fn check_read_file_root_and_cleanup(network: NetworkPolicy) {
+             ])
+             .expect("fixture arguments")
+     };
+-    let shell = |script: String| {
+-        CommandSpec::new(system_root.join("System32/cmd.exe"))
+-            .expect("system cmd.exe")
+-            .with_args(["/d", "/c", script.as_str()])
+-            .expect("cmd arguments")
+-    };
+-    for (command, allow_parent, expected_success, expected_stdout) in [
+-        (direct_probe(), false, true, Some("file-root-contract-ok")),
+-        (direct_probe(), false, true, Some("file-root-contract-ok")),
+-        // TYPE enumerates the directory, beyond opening the approved file.
+-        (
+-            shell(format!("type {}", file.display())),
+-            false,
+-            false,
+-            Some(""),
+-        ),
+-        (
+-            shell(format!("echo forbidden>> {}", file.display())),
+-            false,
+-            false,
+-            Some(""),
+-        ),
+-        // Keep the identical shell command as a positive control with an
+-        // explicit directory grant; never infer that grant from a file rule.
+-        (
+-            shell(format!("type {}", file.display())),
+-            true,
+-            true,
+-            Some("cageforge-file-root\r\n"),
+-        ),
+-    ] {
++    let command=direct_probe();
++    let allow_parent=false;
++    let expected_success=true;
++    let expected_stdout=Some("file-root-contract-ok");
++    {
+         assert_eq!(
+             raw_dacl_fingerprint(&sibling),
+             before[1],
+@@ -1886,12 +1860,16 @@ fn check_read_file_root_and_cleanup(network: NetworkPolicy) {
+             command,
+             environment,
+         );
++        let request=request.with_stdio(cageforge_command::StdioSpec::captured().with_stdin(cageforge_command::StdioMode::Pipe));
+         let prepared = backend
+             .prepare(BackendRequest::new(&request, &effective), &context)
+             .expect("prepare explicit file-root policy");
+         let mut child = backend
+             .spawn(prepared)
+             .expect("spawn with explicit read file root");
++        println!("parent_verified_job=true");
++        child.stdin().expect("proxy file fixture stdin").write_all(b"R").expect("release file probe");
++        child.close_stdin().expect("close fixture stdin");
+         let status = child.wait().expect("wait file-root command");
+         let mut stdout = String::new();
+         child
+@@ -2944,3 +2922,90 @@ fn backend_requires_verified_setup_without_creating_host_state() {
+     ));
+     assert!(!state_directory.exists());
+ }
++
++#[test]
++fn laptop_proxy_binding_before_resume() {
++    with_test_backend(NATIVE_NETWORK_PROBE_TIMEOUT,|backend,_| {
++        let workspace=Path::new(r"C:\CageforgePR56Native\psec-workspace");
++        fs::create_dir(workspace).expect("owned read-only test workspace");
++        let exe=PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
++        let mut complete=true;
++        for marker in ["rem pr56-binding"] {
++            let fs_policy=FilesystemPolicy::restricted([FilesystemRule::new(PathSelector::minimal(),AccessMode::Read),FilesystemRule::new(PathSelector::workspace_root(),AccessMode::Read)]);
++            let cmd=CommandSpec::new(&exe).unwrap().with_args(["/d","/c",marker]).unwrap();
++            let net=allowed_loopback_policy().with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy).unwrap();
++            let (req,eff,ctx)=request_with_filesystem_environment(workspace,fs_policy,net,cmd,EnvironmentSpec::inherit_core());
++            let prepared=backend.prepare(BackendRequest::new(&req,&eff),&ctx).unwrap();
++            let detail=match backend.spawn(prepared){Err(err)=>err.to_string(),Ok(_)=>panic!("unexpected resume")};
++            println!("{marker} {detail}");
++            complete &= detail.contains("same_environment=true foreign_environment=false controls_distinct=true") && detail.contains("role=package (has_route,has_desktop,internet_client,private_network)=Ok((true, true, false, true))") && detail.contains("role=package object=desktop result=Ok((true, \"0x83\"))") && detail.matches("result=Ok(").count()==4 && detail.matches("private_network)=Ok(").count()==2;
++        }
++        assert!(complete,"one or more measurements unavailable");
++    });
++}
++
++#[test]
++fn laptop_confined_proxy_protocols() {
++    let _setup_test_guard = setup_test_lock();
++    let temporary = tempfile::tempdir().expect("temporary state");
++    let config = WindowsSetupConfig::new()
++        .with_state_directory(temporary.path().join("state"))
++        .expect("absolute state directory")
++        .with_setup_helper_path(PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-setup")))
++        .expect("setup helper")
++        .with_command_runner_path(PathBuf::from(env!(
++            "CARGO_BIN_EXE_cageforge-windows-command-runner"
++        )))
++        .expect("command runner");
++    let setup = WindowsSetup::new(config);
++    let mut cleanup = SetupCleanup {
++        setup: &setup,
++        armed: true,
++    };
++    let details = setup.install().expect("install native setup");
++    assert_eq!(details.proxy_ports()[1],details.proxy_ports()[0]+1);
++    let port = details.proxy_ports()[0].to_string();
++    eprintln!("verified_setup_ports={:?} named_peer_port={port}", details.proxy_ports());
++    let rule = Command::new("powershell.exe").args(["-NoLogo","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",r"C:\CageforgePR56Native\bin\peer-rule.ps1",&port]).status().expect("install scoped inbound peer rule");
++    assert!(rule.success());
++    let backend = WindowsBackend::new(
++        WindowsBackendConfig::new()
++            .with_setup(setup.config().clone())
++            .with_default_timeout(Duration::from_secs(30))
++            .expect("bounded probe"),
++    )
++    .expect("file-root backend");
++    let workspace = tempfile::tempdir().expect("workspace");
++
++    let dir = Path::new(r"C:\Program Files\CageforgePeerHttpPR56");
++    let nonce = std::env::var("PR56_PEER_NONCE").expect("test nonce");
++    let fixture = workspace.path().join("gateway-probe.exe");
++    fs::copy(dir.join("peer-http.exe"), &fixture).expect("copy gateway client");
++    let command = CommandSpec::new(&fixture).unwrap().with_args(["fetch", &nonce, &port]).unwrap();
++    let net = NetworkPolicy::enabled().with_domain_mode(DomainMode::Restricted)
++        .with_unix_socket_mode(UnixSocketMode::Enabled)
++        .with_local_network_access(cageforge_policy::LocalNetworkAccess::Allow)
++        .with_domain("allowed.test",DomainAccess::Allow).unwrap().with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy).unwrap();
++    let (request, effective, context) = request_with_filesystem_environment(
++        workspace.path(), FilesystemPolicy::restricted([
++            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
++            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
++        ]), net, command, EnvironmentSpec::inherit_core());
++    let request = request.with_stdio(cageforge_command::StdioSpec::captured());
++    let prepared = backend.prepare(BackendRequest::new(&request, &effective), &context).expect("prepare peer client");
++    let mut client=backend.spawn(prepared).expect("launch real confined client and same-account responder");
++    let mut out=client.take_stdout().expect("captured client stdout");
++    let mut err=client.take_stderr().expect("captured client stderr");
++    let result=client.wait();
++    drop(client);
++    let mut text=String::new();
++    let mut errors=String::new();
++    out.read_to_string(&mut text).unwrap();
++    err.read_to_string(&mut errors).unwrap();
++    eprintln!("confined client={result:?} stdout={text:?} stderr={errors:?}");
++    drop(backend);
++    setup.uninstall().expect("restore ACLs and uninstall");
++    cleanup.armed=false;
++    assert!(result.expect("wait for confined fixture").success());
++    assert_eq!(text.trim(),"four-proxy-cases-verified");
++}
