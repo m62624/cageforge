@@ -168,7 +168,12 @@ impl WindowsBackend {
         }
         let timeout = timeout(&prepared, self)?;
         let stdio = prepared.stdio(self)?;
-        let route_sid = network_route.as_ref().map(|route| route.sid().to_string());
+        let proxy = network_route
+            .as_ref()
+            .map(|route| crate::runner::protocol::RunnerProxyRoute {
+                sid: route.sid().to_owned(),
+                port: route.addresses().http().port(),
+            });
         let capability_sids = enforcement.token_sids().to_vec();
         let request = PendingRunnerSpawnRequest {
             package_tag: enforcement.package_tag().to_owned(),
@@ -179,7 +184,7 @@ impl WindowsBackend {
             )?,
             environment_block: encode_environment(environment)?,
             capability_sids,
-            route_sid,
+            proxy,
             account,
         };
         let launch = RunnerLaunch::start(

@@ -16,7 +16,9 @@ mod desktop;
 mod identity;
 mod object_security;
 mod package;
+mod peer_policy;
 mod process;
+mod security_environment;
 mod token;
 
 fn range_fits_buffer(buffer: &[u8], pointer: *const u8, length: usize) -> bool {

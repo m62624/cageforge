@@ -57,10 +57,16 @@ pub(crate) struct RunnerSpawnRequest {
     pub(crate) environment_block: Vec<u16>,
     pub(crate) package_tag: String,
     pub(crate) capability_sids: Vec<String>,
-    pub(crate) route_sid: Option<String>,
+    pub(crate) proxy: Option<RunnerProxyRoute>,
     pub(crate) account: RunnerAccount,
     pub(crate) standard_handles: RunnerStandardHandles,
     pub(crate) job_handle: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct RunnerProxyRoute {
+    pub(crate) sid: String,
+    pub(crate) port: u16,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -374,7 +380,7 @@ pub(crate) fn read_frame(
 mod tests {
     use super::{
         MAX_RUNNER_FRAME_BYTES, RUNNER_PROTOCOL_VERSION, RunnerAccount, RunnerBootstrapStage,
-        RunnerFrame, RunnerMessage, RunnerSpawnRequest, RunnerStandardHandles,
+        RunnerFrame, RunnerMessage, RunnerProxyRoute, RunnerSpawnRequest, RunnerStandardHandles,
         WindowsRunnerFailure, WindowsRunnerFailureCode, WindowsRunnerFailureStage,
         WindowsRunnerProtocolError, read_frame, write_frame,
     };
@@ -411,7 +417,10 @@ mod tests {
             environment_block: "Path=value\0\0".encode_utf16().collect(),
             package_tag: "0".repeat(32),
             capability_sids: vec!["S-1-5-21-1-2-3-4".to_string()],
-            route_sid: Some("S-1-5-21-5-6-7-8".to_string()),
+            proxy: Some(RunnerProxyRoute {
+                sid: "S-1-5-21-5-6-7-8".into(),
+                port: 43102,
+            }),
             account: RunnerAccount::Offline,
             standard_handles: RunnerStandardHandles {
                 stdin: 0x1111,
@@ -432,7 +441,9 @@ mod tests {
         assert_eq!(request.standard_handles.stdin, 0x1111);
         assert_eq!(request.standard_handles.stdout, 0x2222);
         assert_eq!(request.standard_handles.stderr, 0x3333);
-        assert_eq!(request.route_sid.as_deref(), Some("S-1-5-21-5-6-7-8"));
+        let proxy = request.proxy.expect("proxy binding");
+        assert_eq!(proxy.sid, "S-1-5-21-5-6-7-8");
+        assert_eq!(proxy.port, 43102);
     }
 
     #[test]

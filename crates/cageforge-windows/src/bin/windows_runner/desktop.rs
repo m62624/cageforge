@@ -36,6 +36,7 @@ pub(super) struct PrivateDesktop {
     capabilities: NamedCapability,
     handle: HDESK,
     startup_name: Vec<u16>,
+    capability_name: String,
 }
 
 #[derive(Debug, Error)]
@@ -118,6 +119,7 @@ impl PrivateDesktop {
             capabilities,
             handle,
             startup_name: startup_desktop_name(&name),
+            capability_name: name,
         };
         if !descriptor
             .verify(desktop.handle, SE_WINDOW_OBJECT)
@@ -130,6 +132,10 @@ impl PrivateDesktop {
 
     pub(super) fn capability(&self) -> SID_AND_ATTRIBUTES {
         self.capabilities.entry()
+    }
+
+    pub(super) fn capability_name(&self) -> &str {
+        &self.capability_name
     }
 
     pub(super) fn startup_name(&self) -> &[u16] {

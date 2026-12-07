@@ -52,7 +52,7 @@ pub(crate) struct PendingRunnerSpawnRequest {
     pub(crate) environment_block: Vec<u16>,
     pub(crate) package_tag: String,
     pub(crate) capability_sids: Vec<String>,
-    pub(crate) route_sid: Option<String>,
+    pub(crate) proxy: Option<super::protocol::RunnerProxyRoute>,
     pub(crate) account: RunnerAccount,
 }
 
@@ -459,7 +459,7 @@ impl PendingRunnerSpawnRequest {
             environment_block: self.environment_block,
             package_tag: self.package_tag,
             capability_sids: self.capability_sids,
-            route_sid: self.route_sid,
+            proxy: self.proxy,
             account: self.account,
             standard_handles,
             job_handle,

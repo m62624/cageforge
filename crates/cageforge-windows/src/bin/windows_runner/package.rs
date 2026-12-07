@@ -17,7 +17,7 @@ use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
 };
 use windows_sys::Win32::Security::{
-    EqualSid, FreeSid, GetTokenInformation, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
+    FreeSid, GetLengthSid, GetTokenInformation, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
     TOKEN_APPCONTAINER_INFORMATION, TOKEN_QUERY, TokenAppContainerSid,
 };
 use windows_sys::Win32::System::Threading::{
@@ -179,56 +179,71 @@ impl PackageSid {
         Ok(Self(sid))
     }
     fn verify_process(&self, process: HANDLE) -> Result<(), u32> {
-        let mut token = null_mut();
-        if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
-            return Err(unsafe { GetLastError() });
-        }
-        let token = owned(token)?;
-        let mut required = 0;
-        let result = unsafe {
-            GetTokenInformation(
-                token.as_raw_handle(),
-                TokenAppContainerSid,
-                null_mut(),
-                0,
-                &mut required,
-            )
+        let sid = process_identity(process)?;
+        let expected = unsafe {
+            std::slice::from_raw_parts(self.0.cast::<u8>(), GetLengthSid(self.0) as usize)
         };
-        if result != 0
-            || unsafe { GetLastError() } != ERROR_INSUFFICIENT_BUFFER
-            || (required as usize) < size_of::<TOKEN_APPCONTAINER_INFORMATION>()
-        {
-            return Err(ERROR_INVALID_DATA);
-        }
-        let mut buffer = vec![0u8; required as usize];
-        let mut returned = 0;
-        if unsafe {
-            GetTokenInformation(
-                token.as_raw_handle(),
-                TokenAppContainerSid,
-                buffer.as_mut_ptr().cast(),
-                required,
-                &mut returned,
-            )
-        } == 0
-        {
-            return Err(unsafe { GetLastError() });
-        }
-        if returned > required || (returned as usize) < size_of::<TOKEN_APPCONTAINER_INFORMATION>()
-        {
-            return Err(ERROR_INVALID_DATA);
-        }
-        let actual = unsafe {
-            std::ptr::read_unaligned(buffer.as_ptr().cast::<TOKEN_APPCONTAINER_INFORMATION>())
-        }
-        .TokenAppContainer;
-        if !sid_fits_buffer(&buffer[..returned as usize], actual)
-            || unsafe { EqualSid(actual, self.0) } == 0
-        {
+        if sid != expected {
             return Err(ERROR_INVALID_DATA);
         }
         Ok(())
     }
+}
+#[allow(unsafe_code)]
+pub(super) fn process_identity(process: HANDLE) -> Result<Vec<u8>, u32> {
+    let mut token = null_mut();
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
+        return Err(unsafe { GetLastError() });
+    }
+    let token = owned(token)?;
+    let mut required = 0;
+    let result = unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenAppContainerSid,
+            null_mut(),
+            0,
+            &mut required,
+        )
+    };
+    if result != 0
+        || unsafe { GetLastError() } != ERROR_INSUFFICIENT_BUFFER
+        || (required as usize) < size_of::<TOKEN_APPCONTAINER_INFORMATION>()
+    {
+        return Err(ERROR_INVALID_DATA);
+    }
+    let mut buffer = vec![0u8; required as usize];
+    let mut returned = 0;
+    if unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenAppContainerSid,
+            buffer.as_mut_ptr().cast(),
+            required,
+            &mut returned,
+        )
+    } == 0
+    {
+        return Err(unsafe { GetLastError() });
+    }
+    if returned > required || (returned as usize) < size_of::<TOKEN_APPCONTAINER_INFORMATION>() {
+        return Err(ERROR_INVALID_DATA);
+    }
+    let actual = unsafe {
+        std::ptr::read_unaligned(buffer.as_ptr().cast::<TOKEN_APPCONTAINER_INFORMATION>())
+    }
+    .TokenAppContainer;
+    if !sid_fits_buffer(&buffer[..returned as usize], actual)
+        || unsafe { windows_sys::Win32::Security::IsValidSid(actual) } == 0
+    {
+        return Err(ERROR_INVALID_DATA);
+    }
+    let len = unsafe { windows_sys::Win32::Security::GetLengthSid(actual) } as usize;
+    let offset = actual as usize - buffer.as_ptr() as usize;
+    buffer[..returned as usize]
+        .get(offset..offset + len)
+        .map(<[u8]>::to_vec)
+        .ok_or(ERROR_INVALID_DATA)
 }
 #[allow(unsafe_code)]
 impl Drop for PackageSid {

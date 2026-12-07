@@ -123,7 +123,7 @@ impl RestrictedPrimaryToken {
         expected_user_sid: &str,
     ) -> Result<Self, TokenHardeningError> {
         let capability_sids = &request.capability_sids;
-        let route_sid = request.route_sid.as_deref();
+        let route_sid = request.proxy.as_ref().map(|route| route.sid.as_str());
         if capability_sids.is_empty() {
             return Err(TokenHardeningError::MissingCapabilitySid);
         }
@@ -720,6 +720,70 @@ fn verify_enabled_privileges(token: *mut c_void) -> Result<(), TokenHardeningErr
     } else {
         Err(TokenHardeningError::PrivilegeMismatch)
     }
+}
+
+#[allow(unsafe_code)]
+pub(super) fn verify_proxy_token(
+    base: &RestrictedPrimaryToken,
+    process: *mut c_void,
+    route: &str,
+    desktop: *mut c_void,
+    file: &str,
+) -> Result<(), TokenHardeningError> {
+    let mut primary = std::ptr::null_mut();
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut primary) } == 0 {
+        return Err(TokenHardeningError::TokenInformation {
+            component: "suspended proxy token",
+            code: unsafe { GetLastError() },
+        });
+    }
+    let owned = unsafe { OwnedHandle::from_raw_handle(primary) };
+    let primary = owned.as_raw_handle();
+    let info = token_information(
+        primary,
+        windows_sys::Win32::Security::TokenCapabilities,
+        "launch capabilities",
+    )?;
+    let entries = token_group_entries(&info, "launch capabilities")?;
+    if entries.len() != 4
+        || entries.iter().any(|entry| {
+            entry.Attributes != windows_sys::Win32::System::SystemServices::SE_GROUP_ENABLED as u32
+        })
+    {
+        return Err(TokenHardeningError::TokenInformation {
+            component: "proxy capability count or flags",
+            code: windows_sys::Win32::Foundation::ERROR_INVALID_DATA,
+        });
+    }
+    let caps = canonical_sid_set(entries.iter().map(|entry| ("capability", entry.Sid)))?;
+    let agentic = crate::named_capability::NamedCapability::derive("AgenticAppContainer")
+        .and_then(|cap| cap.sid_string())
+        .map_err(|code| TokenHardeningError::TokenInformation {
+            component: "derive AgenticAppContainer",
+            code,
+        })?;
+    let restrictions = token_group_sid_set(primary, TokenRestrictedSids, "proxy route")?;
+    let expected = BTreeSet::from([
+        file.to_string(),
+        sid_to_string("desktop", desktop)?,
+        "S-1-15-3-3".to_string(),
+        agentic,
+    ]);
+    let original =
+        token_group_sid_set(base.raw(), TokenRestrictedSids, "restricted primary token")?;
+    if caps != expected {
+        return Err(TokenHardeningError::TokenInformation {
+            component: "proxy capability identities",
+            code: windows_sys::Win32::Foundation::ERROR_INVALID_DATA,
+        });
+    }
+    if !restrictions.contains(route) || original != restrictions {
+        return Err(TokenHardeningError::RestrictingSidMismatch);
+    }
+    if token_user_sid(primary)? != base.user_sid() {
+        return Err(TokenHardeningError::TokenUserMismatch);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
