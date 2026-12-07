@@ -542,8 +542,9 @@ impl FilesystemAclPlan {
         group_sid: &str,
     ) -> Result<Self, FilesystemAclError> {
         let mut builder = AclPlanBuilder::new(filesystem, authorities, group_sid);
-        builder.collect_materialized_foundations(materialized_directories)?;
         builder.collect()?;
+        builder.collect_materialized_foundations(materialized_directories)?;
+        builder.expand_existing_descendants()?;
         builder.finish()
     }
 
@@ -656,7 +657,7 @@ impl<'plan> AclPlanBuilder<'plan> {
                 }
             }
         }
-        self.expand_existing_descendants()
+        Ok(())
     }
 
     fn collect_materialized_foundations(
@@ -679,14 +680,24 @@ impl<'plan> AclPlanBuilder<'plan> {
                 .authorities
                 .write_sid(root)
                 .ok_or_else(|| FilesystemAclError::MissingWriteAuthority { path: root.clone() })?;
+            let mut entries = vec![
+                AclEntry::allow(self.group_sid, WRITE_ALLOW_MASK),
+                AclEntry::allow(&self.authorities.read_base_sid, READ_ALLOW_MASK),
+                AclEntry::allow(write_sid, WRITE_ALLOW_MASK),
+            ];
+            // The package restriction already owns this subtree. Grant write only
+            // on intermediate directories between the write root and that boundary.
+            if !self.denies.values().any(|boundary| {
+                is_within(&boundary.path, root) && is_within(directory, &boundary.path)
+            }) {
+                entries.push(AclEntry::allow(
+                    &self.authorities.package_sid,
+                    WRITE_ALLOW_MASK,
+                ));
+            }
             self.insert_foundation(
                 directory,
-                vec![
-                    AclEntry::allow(self.group_sid, WRITE_ALLOW_MASK),
-                    AclEntry::allow(&self.authorities.package_sid, WRITE_ALLOW_MASK),
-                    AclEntry::allow(&self.authorities.read_base_sid, READ_ALLOW_MASK),
-                    AclEntry::allow(write_sid, WRITE_ALLOW_MASK),
-                ],
+                entries,
                 true,
                 vec![self.authorities.profile_guard_sid.clone()],
             );
