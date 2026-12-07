@@ -17,8 +17,8 @@ use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
 };
 use windows_sys::Win32::Security::{
-    EqualSid, FreeSid, GetTokenInformation, SECURITY_CAPABILITIES, TOKEN_APPCONTAINER_INFORMATION,
-    TOKEN_QUERY, TokenAppContainerSid,
+    EqualSid, FreeSid, GetTokenInformation, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
+    TOKEN_APPCONTAINER_INFORMATION, TOKEN_QUERY, TokenAppContainerSid,
 };
 use windows_sys::Win32::System::Threading::{
     CreateEventW, CreateMutexW, OpenEventW, OpenProcessToken, ReleaseMutex, WaitForSingleObject,
@@ -102,11 +102,11 @@ impl Profile {
             lease: Some(lease),
         })
     }
-    pub(super) fn capabilities(&self) -> SECURITY_CAPABILITIES {
+    pub(super) fn capabilities(&self, desktop: &mut SID_AND_ATTRIBUTES) -> SECURITY_CAPABILITIES {
         SECURITY_CAPABILITIES {
             AppContainerSid: self.sid.0,
-            Capabilities: null_mut(),
-            CapabilityCount: 0,
+            Capabilities: desktop,
+            CapabilityCount: 1,
             Reserved: 0,
         }
     }

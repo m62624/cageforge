@@ -137,7 +137,8 @@ impl SpawnedProcess {
             let job = unsafe { OwnedHandle::from_raw_handle(job_handle as RawHandle) };
             let child_handles = standard.raw_handles();
             standard.mark_inheritable()?;
-            let mut package = profile.capabilities();
+            let mut desktop_capability = desktop.capability();
+            let mut package = profile.capabilities(&mut desktop_capability);
             let mut attributes = ProcessAttributeList::new(3)?;
             if unsafe {
                 UpdateProcThreadAttribute(attributes.as_mut_ptr(), 0,

@@ -362,7 +362,12 @@ boundary. The authenticated runner creates the launch-unique desktop in its
 own sandbox-account logon session after constructing the restricted token. It
 uses a cryptographically random name and a protected descriptor that grants
 full desktop access only to SYSTEM, Administrators, the runner account, and
-that launch logon SID; it reads the descriptor back before process creation.
+that launch logon SID.
+The child AppContainer receives a capability derived from the random desktop
+name for that launch. Its desktop ACE grants read-object, write-object, and
+create-window access. Concurrent commands sharing a filesystem policy receive
+distinct desktop capabilities. The runner reads back the protected desktop
+descriptor before launch.
 The retained `STARTUPINFOEXW::lpDesktop` value is the NUL-terminated
 `Winsta0\\<random-name>` Windows string for that exact desktop; it remains
 allocated through `CreateProcessAsUserW`.
