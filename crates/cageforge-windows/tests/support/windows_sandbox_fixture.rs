@@ -149,6 +149,10 @@ fn run() -> Result<(), String> {
     let mode = environment(MODE)?.to_string_lossy().into_owned();
     match mode.as_str() {
         "denied-read" => denied_read(),
+        #[cfg(target_os = "windows")]
+        "internet-client-present" => check_internet_client(true),
+        #[cfg(target_os = "windows")]
+        "internet-client-absent" => check_internet_client(false),
         "direct-denied" => direct_denied(),
         "direct-ipv6-denied" => direct_denied(),
         "direct-non-loopback-denied" => direct_denied(),
@@ -627,6 +631,37 @@ fn denied_read() -> Result<(), String> {
             "read denied host device path {denied_read_device:?}: {error}"
         )),
     }
+}
+
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn check_internet_client(expected: bool) -> Result<(), String> {
+    use windows_sys::Win32::Security::{
+        CheckTokenCapability, CreateWellKnownSid, SE_SID, WinCapabilityInternetClientSid,
+    };
+    let mut buffer = SE_SID::default();
+    let sid = (&raw mut buffer).cast();
+    let mut size = std::mem::size_of::<SE_SID>() as u32;
+    let mut present = 0;
+    if unsafe {
+        CreateWellKnownSid(
+            WinCapabilityInternetClientSid,
+            std::ptr::null_mut(),
+            sid,
+            &mut size,
+        )
+    } == 0
+        || unsafe { CheckTokenCapability(std::ptr::null_mut(), sid, &mut present) } == 0
+    {
+        return Err(format!(
+            "query internetClient capability: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    if (present != 0) != expected {
+        return Err(format!("expected internetClient={expected}, got {present}"));
+    }
+    Ok(())
 }
 
 fn direct_denied() -> Result<(), String> {

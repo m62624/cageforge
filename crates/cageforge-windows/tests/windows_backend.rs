@@ -617,6 +617,26 @@ fn check_fresh_http_route(policy: NetworkPolicy, mode: &str, interface: Ipv4Addr
 }
 
 #[test]
+fn direct_internet_capability_matches_network_policy() {
+    with_network_fixture(|backend, workspace, fixture| {
+        for (policy, mode) in [
+            (NetworkPolicy::disabled(), "internet-client-absent"),
+            (allowed_loopback_policy(), "internet-client-absent"),
+            (NetworkPolicy::unrestricted(), "internet-client-present"),
+        ] {
+            run_network_probe(
+                backend,
+                workspace,
+                fixture,
+                policy,
+                mode,
+                SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            );
+        }
+    });
+}
+
+#[test]
 fn disabled_network_blocks_icmp_loopback_echo() {
     with_network_fixture(|backend, workspace, fixture| {
         verify_test_host_icmp_echo(fixture);

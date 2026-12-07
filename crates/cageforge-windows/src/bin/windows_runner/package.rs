@@ -102,11 +102,11 @@ impl Profile {
             lease: Some(lease),
         })
     }
-    pub(super) fn capabilities(&self, desktop: &mut SID_AND_ATTRIBUTES) -> SECURITY_CAPABILITIES {
+    pub(super) fn capabilities(&self, entries: &mut [SID_AND_ATTRIBUTES]) -> SECURITY_CAPABILITIES {
         SECURITY_CAPABILITIES {
             AppContainerSid: self.sid.0,
-            Capabilities: desktop,
-            CapabilityCount: 1,
+            Capabilities: entries.as_mut_ptr(),
+            CapabilityCount: entries.len() as u32,
             Reserved: 0,
         }
     }

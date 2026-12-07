@@ -9,6 +9,10 @@ use windows_sys::Win32::Foundation::{
     GetHandleInformation, GetLastError, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
     SetHandleInformation,
 };
+use windows_sys::Win32::Security::{
+    CreateWellKnownSid, SE_SID, SID_AND_ATTRIBUTES, WinCapabilityInternetClientSid,
+};
+use windows_sys::Win32::System::SystemServices::SE_GROUP_ENABLED;
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW,
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, InitializeProcThreadAttributeList,
@@ -18,7 +22,8 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use crate::runner_protocol::{
-    RunnerSpawnRequest, RunnerStandardHandles, WindowsRunnerFailureCode, WindowsRunnerFailureStage,
+    RunnerAccount, RunnerSpawnRequest, RunnerStandardHandles, WindowsRunnerFailureCode,
+    WindowsRunnerFailureStage,
 };
 
 use super::{
@@ -137,8 +142,31 @@ impl SpawnedProcess {
             let job = unsafe { OwnedHandle::from_raw_handle(job_handle as RawHandle) };
             let child_handles = standard.raw_handles();
             standard.mark_inheritable()?;
-            let mut desktop_capability = desktop.capability();
-            let mut package = profile.capabilities(&mut desktop_capability);
+            let mut internet_sid = SE_SID::default();
+            let mut capabilities = vec![desktop.capability()];
+            if request.account == RunnerAccount::Online {
+                let sid = (&raw mut internet_sid).cast();
+                let mut size = size_of::<SE_SID>() as u32;
+                if unsafe {
+                    CreateWellKnownSid(
+                        WinCapabilityInternetClientSid,
+                        std::ptr::null_mut(),
+                        sid,
+                        &mut size,
+                    )
+                } == 0
+                {
+                    return Err(ProcessStartError::Package {
+                        operation: WindowsRunnerFailureCode::PackageAttribute,
+                        code: unsafe { GetLastError() },
+                    });
+                }
+                capabilities.push(SID_AND_ATTRIBUTES {
+                    Sid: sid,
+                    Attributes: SE_GROUP_ENABLED as u32,
+                });
+            }
+            let mut package = profile.capabilities(&mut capabilities);
             let mut attributes = ProcessAttributeList::new(3)?;
             if unsafe {
                 UpdateProcThreadAttribute(attributes.as_mut_ptr(), 0,
