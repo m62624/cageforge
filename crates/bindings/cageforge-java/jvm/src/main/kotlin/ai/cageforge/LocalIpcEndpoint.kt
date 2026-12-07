@@ -15,11 +15,4 @@ sealed interface LocalIpcEndpoint {
         /** The absolute Unix socket pathname. */
         val path: String get() = value
     }
-
-    /** A Windows local named-pipe name. */
-    @ConsistentCopyVisibility
-    data class WindowsNamedPipe internal constructor(override val value: String) : LocalIpcEndpoint {
-        /** The validated `\\.\pipe\` namespace name. */
-        val name: String get() = value
-    }
 }

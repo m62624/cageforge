@@ -25,7 +25,7 @@ use crate::error::{
 };
 use crate::filesystem::acl::FilesystemAclEnforcement;
 use crate::filesystem::plan::{FilesystemPlan, FilesystemPlanError};
-use crate::local_ipc::WindowsLocalIpcEnforcement;
+use crate::local_ipc::recover_named_pipe_acls;
 use crate::network::{ProxyAddresses, WindowsProxyIngress, WindowsProxyRoute};
 use crate::process::{WindowsChild, recover_failed_session_start};
 use crate::runner::launch::RunnerLaunch;
@@ -80,7 +80,7 @@ impl WindowsBackend {
         capability_state
             .verify()
             .map_err(WindowsBackendError::filesystem_enforcement)?;
-        WindowsLocalIpcEnforcement::recover(&capability_state)
+        recover_named_pipe_acls(&capability_state)
             .map_err(WindowsBackendError::local_ipc_enforcement)?;
         let runner_resources =
             PinnedRunnerResources::open(&setup).map_err(crate::error::WindowsSetupError::from)?;
@@ -156,16 +156,6 @@ impl WindowsBackend {
         let enforcement =
             FilesystemAclEnforcement::apply(&filesystem, state, self.setup.accounts().group_sid())
                 .map_err(WindowsBackendError::filesystem_enforcement)?;
-        let runner_account_sid = match account {
-            RunnerAccount::Offline => self.setup.accounts().offline_sid(),
-            RunnerAccount::Online => self.setup.accounts().online_sid(),
-        };
-        let local_ipc = WindowsLocalIpcEnforcement::apply(
-            prepared.network_lowering(self)?,
-            &self.capability_state,
-            runner_account_sid,
-        )
-        .map_err(WindowsBackendError::local_ipc_enforcement)?;
         let command = prepared.command_spec(self)?;
         let environment = self.environment_input(sandbox.environment().base())?;
         let mut environment = prepared.apply_environment(self, environment)?;
@@ -175,11 +165,7 @@ impl WindowsBackend {
         let timeout = timeout(&prepared, self)?;
         let stdio = prepared.stdio(self)?;
         let route_sid = network_route.as_ref().map(|route| route.sid().to_string());
-        let mut capability_sids = enforcement.token_sids().to_vec();
-        let strict_local_ipc = local_ipc.is_some();
-        if let Some(local_ipc) = &local_ipc {
-            capability_sids.push(local_ipc.capability_sid().to_owned());
-        }
+        let capability_sids = enforcement.token_sids().to_vec();
         let request = PendingRunnerSpawnRequest {
             package_tag: enforcement.package_tag().to_owned(),
             command: encode_command(command.program(), command.args())?,
@@ -189,7 +175,6 @@ impl WindowsBackend {
             )?,
             environment_block: encode_environment(environment)?,
             capability_sids,
-            strict_local_ipc,
             route_sid,
             account,
         };
@@ -208,7 +193,6 @@ impl WindowsBackend {
                     failure.boundary,
                     network_route,
                     enforcement,
-                    local_ipc,
                     active_lease,
                 );
                 return Err(WindowsBackendError::runner_session(error));
@@ -219,7 +203,6 @@ impl WindowsBackend {
             active_lease,
             enforcement,
             network_route,
-            local_ipc,
         ))
     }
 
@@ -328,7 +311,15 @@ fn execution_mode<'request>(
 ) -> Result<WindowsExecutionMode, WindowsBackendError> {
     let sandbox = prepared.sandbox(backend)?;
     let _ = prepared.filesystem_lowering(backend)?;
-    let _ = prepared.network_lowering(backend)?;
+    if prepared
+        .network_lowering(backend)?
+        .layers()
+        .any(|layer| !layer.local_ipc().is_empty())
+    {
+        return Err(WindowsBackendError::UnsupportedCapability {
+            capability: BackendCapability::NetworkLocalIpcRules,
+        });
+    }
     let filesystem = sandbox.filesystem().requirements().mode();
     if sandbox.network().windows_named_pipe_mode() == cageforge_policy::WindowsNamedPipeMode::Strict
     {

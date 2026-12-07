@@ -167,14 +167,6 @@ impl CapabilityStateStore {
         }
     }
 
-    pub(crate) fn acquire_local_ipc_lease(
-        &self,
-    ) -> Result<CapabilityLocalIpcLease, CapabilityStateStoreError> {
-        let file = self.open_protected_file(&self.lock_path)?;
-        let lock = CapabilityLock::acquire_file(file, 2, true, false, "local-IPC ACL")?;
-        Ok(CapabilityLocalIpcLease { _lock: lock })
-    }
-
     pub(crate) fn try_acquire_local_ipc_lease(
         &self,
     ) -> Result<Option<CapabilityLocalIpcLease>, CapabilityStateStoreError> {
@@ -594,29 +586,12 @@ impl CapabilityStateSession<'_> {
         self.state.named_pipe_acl_objects()
     }
 
-    pub(crate) fn begin_named_pipe_acl(
-        &mut self,
-        object: NamedPipeAclObject,
-    ) -> Result<(), CapabilityStateStoreError> {
-        self.state.begin_named_pipe_acl(object)?;
-        self.persist()
-    }
-
     pub(crate) fn resolve_named_pipe_acl(
         &mut self,
         name: &str,
         actual: &PersistedDacl,
     ) -> Result<(), CapabilityStateStoreError> {
         self.state.resolve_named_pipe_acl(name, actual)?;
-        self.persist()
-    }
-
-    pub(crate) fn update_named_pipe_acl_current(
-        &mut self,
-        name: &str,
-        current: PersistedDacl,
-    ) -> Result<(), CapabilityStateStoreError> {
-        self.state.update_named_pipe_acl_current(name, current)?;
         self.persist()
     }
 

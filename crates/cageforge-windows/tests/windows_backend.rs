@@ -22,8 +22,8 @@ use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec};
 use cageforge_config::Config;
 use cageforge_permissions::PlatformId;
 use cageforge_policy::{
-    AccessMode, DomainAccess, DomainMode, FilesystemPolicy, FilesystemRule, LocalIpcEndpoint,
-    NetworkPolicy, PathResolutionContext, PathSelector, SandboxPolicy, UnixSocketMode,
+    AccessMode, DomainAccess, DomainMode, FilesystemPolicy, FilesystemRule, NetworkPolicy,
+    PathResolutionContext, PathSelector, SandboxPolicy, UnixSocketMode,
 };
 use cageforge_policy_compose::{CompositionRequest, PolicyCeiling, compose};
 use cageforge_windows::{
@@ -305,7 +305,12 @@ impl Drop for TestNamedPipeServer {
 }
 
 #[allow(unsafe_code)]
-fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
+fn start_test_named_pipe(
+    name: &str,
+    sddl: String,
+    pid: u32,
+    read_expected: bool,
+) -> Result<TestNamedPipeServer, String> {
     let wide_name = name
         .encode_utf16()
         .chain(std::iter::once(0))
@@ -315,6 +320,28 @@ fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
     let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
     let (stop_sender, stop_receiver) = mpsc::channel();
     let connected = thread::spawn(move || {
+        let wide_descriptor: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
+        let mut descriptor = std::ptr::null_mut();
+        if unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                wide_descriptor.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(format!(
+                "create test pipe descriptor: Windows error {}",
+                unsafe { GetLastError() }
+            ));
+        }
+        let descriptor = LocalSecurityDescriptor(descriptor);
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0,
+            bInheritHandle: 0,
+        };
         let create_instance = |first_instance: bool| -> Result<OwnedHandle, String> {
             let flags = PIPE_ACCESS_DUPLEX
                 | if first_instance {
@@ -331,7 +358,7 @@ fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
                     4096,
                     4096,
                     NAMED_PIPE_FIXTURE_DEFAULT_TIMEOUT_MS,
-                    std::ptr::null(),
+                    &attributes,
                 )
             };
             if raw_handle.is_null() || raw_handle == INVALID_HANDLE_VALUE {
@@ -359,6 +386,16 @@ fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
                     return Err(error);
                 }
             }
+        }
+        let access = package_reads::pipe_permissions(pid, &handles[0]);
+        eprintln!("test pipe {thread_name}: native DACL (read, write) = {access:?}");
+        if access != (read_expected, false) {
+            let message =
+                format!("test pipe DACL expected ({read_expected}, false), got {access:?}");
+            if let Some(sender) = ready_sender.take() {
+                let _ = sender.send(Err(message.clone()));
+            }
+            return Err(message);
         }
         if let Some(sender) = ready_sender.take() {
             let _ = sender.send(Ok(()));
@@ -419,6 +456,59 @@ fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
     }
 }
 
+#[allow(unsafe_code)]
+fn child_package_sid(pid: u32) -> String {
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{TOKEN_APPCONTAINER_INFORMATION, TokenAppContainerSid};
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    assert!(
+        !process.is_null(),
+        "open native pipe fixture process: {}",
+        unsafe { GetLastError() }
+    );
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    let mut token = std::ptr::null_mut();
+    assert_ne!(
+        unsafe { OpenProcessToken(process.as_raw_handle(), TOKEN_QUERY, &mut token) },
+        0
+    );
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    let mut buffer = [0usize; 128];
+    let mut used = 0;
+    assert_ne!(
+        unsafe {
+            GetTokenInformation(
+                token.as_raw_handle(),
+                TokenAppContainerSid,
+                buffer.as_mut_ptr().cast(),
+                size_of_val(&buffer) as u32,
+                &mut used,
+            )
+        },
+        0
+    );
+    assert!(used as usize >= size_of::<TOKEN_APPCONTAINER_INFORMATION>());
+    let info = unsafe { &*buffer.as_ptr().cast::<TOKEN_APPCONTAINER_INFORMATION>() };
+    assert!(
+        !info.TokenAppContainer.is_null(),
+        "fixture must have a package SID"
+    );
+    let mut wide = std::ptr::null_mut();
+    assert_ne!(
+        unsafe { ConvertSidToStringSidW(info.TokenAppContainer, &mut wide) },
+        0
+    );
+    let length =
+        unsafe { windows_sys::Win32::System::Memory::LocalSize(wide.cast()) } / size_of::<u16>();
+    let buffer = unsafe { std::slice::from_raw_parts(wide, length) };
+    let text = buffer
+        .split(|unit| *unit == 0)
+        .next()
+        .map(String::from_utf16);
+    unsafe { LocalFree(wide.cast()) };
+    text.unwrap().unwrap()
+}
+
 #[test]
 fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
     let _setup_test_guard = setup_test_lock();
@@ -438,7 +528,7 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
         setup: &setup,
         armed: true,
     };
-    setup.install().expect("install native Windows setup");
+    let installed = setup.install().expect("install native Windows setup");
     let backend_config = WindowsBackendConfig::new()
         .with_setup(setup.config().clone())
         .with_default_timeout(END_TO_END_PROBE_TIMEOUT)
@@ -454,8 +544,6 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
     let suffix = &suffix[..16];
     let allowed_name = format!(r"\\.\pipe\cageforge-{suffix}-allowed");
     let denied_name = format!(r"\\.\pipe\cageforge-{suffix}-denied");
-    let allowed_server = start_test_named_pipe(&allowed_name).expect("start allowed named pipe");
-    let denied_server = start_test_named_pipe(&denied_name).expect("start denied named pipe");
     let loopback_target = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("loopback target");
     let loopback_address = loopback_target
         .local_addr()
@@ -477,19 +565,6 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
         .expect("denied pipe environment")
         .with_var(SANDBOX_FIXTURE_NETWORK_TARGET, loopback_address.to_string())
         .expect("loopback target environment");
-    let network = NetworkPolicy::disabled()
-        .with_local_ipc(
-            LocalIpcEndpoint::windows_named_pipe(allowed_name.clone())
-                .expect("valid approved named pipe"),
-            DomainAccess::Allow,
-        )
-        .expect("named-pipe policy");
-    let (command, effective, context) = request_with_full_filesystem_environment(
-        &workspace,
-        network.clone(),
-        access_fixture_command(&fixture),
-        environment.clone(),
-    );
     let assert_strict = |outcome| {
         assert!(matches!(
             outcome,
@@ -498,22 +573,24 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
             })
         ))
     };
-    assert_strict(
-        backend
-            .prepare(BackendRequest::new(&command, &effective), &context)
-            .map(|_| ()),
-    );
-    let (command, effective, context) = request_with_full_filesystem_environment(
-        &workspace,
+    for network in [
         NetworkPolicy::disabled(),
-        access_fixture_command(&fixture),
-        environment.clone(),
-    );
-    assert_strict(
-        backend
-            .prepare(BackendRequest::new(&command, &effective), &context)
-            .map(|_| ()),
-    );
+        NetworkPolicy::disabled()
+            .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::Strict)
+            .expect("explicit strict mode"),
+    ] {
+        let (command, effective, context) = request_with_full_filesystem_environment(
+            &workspace,
+            network,
+            access_fixture_command(&fixture),
+            environment.clone(),
+        );
+        assert_strict(
+            backend
+                .prepare(BackendRequest::new(&command, &effective), &context)
+                .map(|_| ()),
+        );
+    }
     let (command, effective, context) = request_with_full_filesystem_environment(
         &workspace,
         NetworkPolicy::disabled()
@@ -522,10 +599,30 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
         access_fixture_command(&fixture),
         environment,
     );
+    let command = command.with_stdio(
+        cageforge_command::StdioSpec::captured().with_stdin(cageforge_command::StdioMode::Pipe),
+    );
     let prepared = backend
         .prepare(BackendRequest::new(&command, &effective), &context)
         .expect("prepare explicitly approved Windows policy");
     let mut child = backend.spawn(prepared).expect("spawn named-pipe probe");
+    let package = child_package_sid(child.id());
+    let owner = installed.owner_sid();
+    let account = installed.accounts().offline_sid();
+    // Only the test server owns these objects. Both DACLs admit the server owner;
+    // the readable pipe additionally admits this sandbox account and package.
+    let server_acl = format!("D:P(A;;GA;;;SY)(A;;GA;;;{owner})");
+    let read_acl = format!("{server_acl}(A;;FR;;;{account})(A;;FR;;;{package})");
+    let allowed_server = start_test_named_pipe(&allowed_name, read_acl, child.id(), true)
+        .expect("start read-granted pipe");
+    let denied_server = start_test_named_pipe(&denied_name, server_acl, child.id(), false)
+        .expect("start owner-only pipe");
+    child
+        .stdin()
+        .expect("pipe fixture stdin")
+        .write_all(b"R")
+        .expect("release pipe fixture");
+    child.close_stdin().expect("close fixture input");
     let status = match child.wait() {
         Ok(status) => status,
         Err(error) => {

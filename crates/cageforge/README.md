@@ -33,9 +33,8 @@ available through the optional `network-runtime` feature.
 For the complete TOML flow and separate runnable profiles for each operating
 system, see the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md).
 
-Linux and macOS profiles can request Unix sockets by absolute path. The Rust
-model also represents Windows named pipes, but the current Windows backend
-rejects strict isolation before starting the command, even for an empty list.
+Linux and macOS profiles can request Unix sockets by absolute path. Windows
+commands default to strict pipe isolation and the backend refuses them before launch.
 The owner can select `windows_named_pipe_mode = "os_policy"` to use the
 sandbox token and each pipe's existing Windows permissions. See the
 [Windows pipe modes](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/README.md#windows-named-pipes).

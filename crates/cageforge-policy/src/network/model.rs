@@ -23,7 +23,7 @@ pub struct NetworkPolicy {
 /// Local named-pipe boundary requested for Windows native commands.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WindowsNamedPipeMode {
-    /// Require exact endpoint isolation, including denial for an empty list.
+    /// Require isolation from user-created local named pipes for the command and its descendants.
     #[default]
     Strict,
     /// Rely on the sandbox token and existing Windows pipe permissions.

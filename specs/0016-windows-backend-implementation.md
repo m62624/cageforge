@@ -888,12 +888,11 @@ authorization immediately before connect. Firewall and route attribution are
 native ingress boundaries, not replacements for portable policy checks.
 
 Windows native commands follow [the Windows command policy](0023-local-ipc-capability.md#windows-command-policy).
-The backend must return unsupported before spawn for strict pipe isolation
-until it enforces empty and exact allowlists for arbitrary programs and their
-descendants. It must not advertise `NetworkWindowsNamedPipeRules` based on
-access to a selected pipe alone. Explicit `os_policy` leaves user-created pipe
-access to Windows. Private authenticated runner and standard-stream transports
-retain their existing security requirements.
+The backend rejects strict pipe isolation before spawn with
+`UnsupportedCapability(NetworkWindowsNamedPipeRules)`. An owner may select
+`os_policy` to use the sandbox token and each pipe's existing permissions.
+Launching a command in this mode leaves pipe ACLs intact. Private authenticated
+runner channels and standard streams retain their transport-specific controls.
 
 ## 8. Environment and standard streams
 
@@ -971,7 +970,7 @@ Windows-native black-box tests must cover at least:
 - private-desktop GUI and shell-activation escapes fail;
 - unrelated handles and named objects do not cross the boundary;
 - timeout, kill, drop, and parent death terminate the complete process tree;
-- strict requests fail before spawn for empty and populated lists. An explicit OS-policy test checks a child and its descendant against test-owned pipe permissions and independently verifies the network restriction;
+- default and explicitly strict requests fail before spawn. An explicit OS-policy test checks a child and its descendant against test-owned pipe permissions and independently verifies the network restriction;
 - a requested Windows named-pipe capability cannot be replaced by a POSIX
   socket or unrestricted loopback fallback; and
 - simultaneous backends keep identities, ACL state, routes, and jobs separate;

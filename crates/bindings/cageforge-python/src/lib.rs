@@ -251,7 +251,7 @@ pub struct PermissionRequest {
 #[gen_stub_pyclass]
 #[pyclass(frozen, get_all, module = "cageforge._cageforge")]
 pub struct LocalIpcEndpoint {
-    /// Stable endpoint kind: `unix_socket` or `windows_named_pipe`.
+    /// Unix socket endpoint kind (`unix_socket`).
     pub kind: String,
     /// Validated native endpoint value without the transport prefix.
     pub value: String,
@@ -1605,14 +1605,6 @@ impl PermissionRequest {
                     .map(|value| LocalIpcEndpoint {
                         kind: "unix_socket".to_owned(),
                         value: value.to_owned(),
-                    })
-                    .or_else(|| {
-                        endpoint
-                            .strip_prefix("pipe:")
-                            .map(|value| LocalIpcEndpoint {
-                                kind: "windows_named_pipe".to_owned(),
-                                value: value.to_owned(),
-                            })
                     })
             })
             .collect())

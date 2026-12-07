@@ -358,7 +358,7 @@ class LocalIpcEndpoint:
     @property
     def kind(self) -> builtins.str:
         r"""
-        Stable endpoint kind: `unix_socket` or `windows_named_pipe`.
+        Unix socket endpoint kind (`unix_socket`).
         """
     @property
     def value(self) -> builtins.str:

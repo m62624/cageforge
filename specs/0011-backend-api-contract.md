@@ -84,8 +84,7 @@ change backend safety:
 - deny-glob support, including explicit and unbounded scan-depth semantics,
   and missing-path behavior;
 - network domain rules, resolved-address authorization, local-address
-  restrictions, typed local-IPC endpoints (`UnixSocket(AbsolutePath)` and
-  `WindowsNamedPipe(NamedPipeName)`), pathname Unix-socket isolation, and
+  restrictions, OS-managed Windows named pipes, pathname Unix-socket isolation, and
   separate per-path allow/explicit-deny rules;
 - external enforcement declarations;
 - environment bases, filters, and overrides; and

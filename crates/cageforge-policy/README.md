@@ -83,7 +83,7 @@ construct an unchecked selector by writing a public enum payload.
 | `ResolvedNetworkTarget` | Keeps one normalized host and its exact resolved socket addresses together for a safe connection check. |
 | `ConnectionAuthorization` and `AuthorizedSocketAddr` | Returns the exact checked address that a network backend may use. |
 | `DomainRule`, `UnixSocketRule`, and `LocalIpcRule` | Adds validated network destinations and platform-neutral local-IPC endpoints. |
-| `LocalIpcEndpoint`, `AbsolutePath`, and `NamedPipeName` | Distinguishes Unix sockets from Windows named pipes without converting one transport into another. |
+| `LocalIpcEndpoint` and `AbsolutePath` | Identify Unix sockets by their validated absolute path. |
 | `PolicyError` | Reports invalid paths, patterns, domains, contexts, and policy combinations. |
 
 `PolicyError` is a dedicated library error enum. Callers can match path,
@@ -102,10 +102,7 @@ let policy = NetworkPolicy::disabled()
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-`LocalIpcEndpoint::windows_named_pipe("\\\\.\\pipe\\tool-service")` is the
-typed form of a strict Windows endpoint request. The current Windows backend
-refuses to launch a command requiring exact pipe isolation. The owner can
-separately select `WindowsNamedPipeMode::OsPolicy` with no endpoint list.
+Windows commands default to `WindowsNamedPipeMode::Strict`. The backend refuses these commands before spawn. An owner can select `WindowsNamedPipeMode::OsPolicy` to use the permissions Windows grants the process on each pipe.
 
 The built-in `SandboxPolicy::read_only`, `SandboxPolicy::workspace`, and
 `SandboxPolicy::full_access` constructors are Cageforge presets. They are not

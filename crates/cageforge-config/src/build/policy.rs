@@ -335,13 +335,6 @@ fn build_network(
                 RawWindowsNamedPipeMode::Strict => WindowsNamedPipeMode::Strict,
                 RawWindowsNamedPipeMode::OsPolicy => WindowsNamedPipeMode::OsPolicy,
             };
-            if mode == WindowsNamedPipeMode::OsPolicy && local_ipc.named_pipes.is_some() {
-                return Err(invalid_value(
-                    profile,
-                    "local_ipc.windows_named_pipe_mode",
-                    "os_policy conflicts with an explicit named_pipes list, including an empty list",
-                ));
-            }
             policy = policy
                 .with_windows_named_pipe_mode(mode)
                 .map_err(|source| ConfigError::Policy {
@@ -354,24 +347,6 @@ fn build_network(
             policy = policy
                 .with_local_ipc(
                     LocalIpcEndpoint::unix_socket(path.clone()).map_err(|source| {
-                        ConfigError::Policy {
-                            profile: profile.to_owned(),
-                            source,
-                            context: None,
-                        }
-                    })?,
-                    DomainAccess::Allow,
-                )
-                .map_err(|source| ConfigError::Policy {
-                    profile: profile.to_owned(),
-                    source,
-                    context: None,
-                })?;
-        }
-        for name in local_ipc.named_pipes.iter().flatten() {
-            policy = policy
-                .with_local_ipc(
-                    LocalIpcEndpoint::windows_named_pipe(name.clone()).map_err(|source| {
                         ConfigError::Policy {
                             profile: profile.to_owned(),
                             source,

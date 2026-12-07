@@ -373,7 +373,7 @@ for them.
 ## Windows named pipes
 
 The default `strict` mode requests isolation for the program and its descendants.
-Without an explicit pipe list, the Windows backend returns
+The Windows backend returns
 `windows_unsupported_capability` before launch when strict isolation is
 required. TOML profiles for Windows reject the `named_pipes` field earlier,
 during profile resolution, including an empty list.
@@ -386,9 +386,8 @@ windows_named_pipe_mode = "os_policy"
 ```
 
 Windows checks the sandbox token, the pipe's security descriptor and the
-access requested. A child may open an unlisted pipe if those checks pass.
-Combining this mode with an explicit pipe list is invalid. A mandatory strict
-ceiling also prevents delegation. Disabling TCP leaves local pipe permissions
+access requested. A child may open any pipe allowed by those checks.
+A mandatory strict ceiling prevents delegation. Disabling TCP leaves local pipe permissions
 in effect. Standard streams and Cageforge's authenticated runner pipes have
 separate contracts. See the [Windows command policy](../../specs/0023-local-ipc-capability.md#windows-command-policy).
 

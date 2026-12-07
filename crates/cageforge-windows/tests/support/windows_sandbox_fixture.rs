@@ -49,8 +49,6 @@ use windows_sys::Win32::Storage::FileSystem::{
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::System::JobObjects::IsProcessInJob;
 #[cfg(target_os = "windows")]
-use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
-#[cfg(target_os = "windows")]
 use windows_sys::Win32::System::StationsAndDesktops::{
     CloseDesktop, CreateDesktopW, DESKTOP_CREATEWINDOW, GetThreadDesktop,
     GetUserObjectInformationW, UOI_NAME,
@@ -508,6 +506,17 @@ fn named_pipe_probe() -> Result<(), String> {
     let _allowed_handle = open_named_pipe(&allowed, FILE_GENERIC_READ).map_err(|code| {
         format!("approved named pipe {allowed:?} was denied: Windows error {code}")
     })?;
+    for (name, access) in [(&allowed, FILE_GENERIC_WRITE), (&denied, FILE_GENERIC_READ)] {
+        match open_named_pipe(name, access) {
+            Err(ERROR_ACCESS_DENIED) => {}
+            Err(code) => {
+                return Err(format!(
+                    "open {name:?} with {access:#x}: expected access denied, got {code}"
+                ));
+            }
+            Ok(_) => return Err(format!("unexpected grant on {name:?} for {access:#x}")),
+        }
+    }
     match open_named_pipe(&denied, FILE_GENERIC_WRITE) {
         Ok(_) => Err(format!("unapproved named pipe {denied:?} was accessible")),
         Err(ERROR_ACCESS_DENIED) => std::io::stdout()
@@ -527,9 +536,8 @@ fn open_named_pipe(name: &OsString, access: u32) -> Result<OwnedHandle, u32> {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect::<Vec<_>>();
-    if unsafe { WaitNamedPipeW(wide.as_ptr(), 1_000) } == 0 {
-        return Err(unsafe { GetLastError() });
-    }
+    // The server has signalled readiness and reserved instances for both probes.
+    // Exercise the requested CreateFileW access directly.
     let handle = unsafe {
         CreateFileW(
             wide.as_ptr(),
@@ -550,6 +558,13 @@ fn open_named_pipe(name: &OsString, access: u32) -> Result<OwnedHandle, u32> {
 
 #[cfg(target_os = "windows")]
 fn named_pipe_descendant_probe() -> Result<(), String> {
+    let mut ready = [0u8; 1];
+    std::io::stdin()
+        .read_exact(&mut ready)
+        .map_err(|error| format!("wait for pipes: {error}"))?;
+    if ready != *b"R" {
+        return Err("unexpected pipe fixture input".into());
+    }
     named_pipe_probe()?;
     let executable = std::env::current_exe()
         .map_err(|error| format!("resolve named-pipe descendant fixture: {error}"))?;

@@ -180,6 +180,34 @@ fn finish_reader(mut child: WindowsChild, marker: &str) {
 
 #[allow(unsafe_code)]
 fn permits_read(pid: u32, file: &Path) -> bool {
+    let token = identification_token(pid);
+    let wide = file
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
+    let mut sd = null_mut();
+    assert_eq!(
+        unsafe {
+            GetNamedSecurityInfoW(
+                wide.as_ptr(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                &mut sd,
+            )
+        },
+        0
+    );
+    let descriptor = super::LocalSecurityDescriptor(sd);
+    descriptor_permits(&descriptor, &token, FILE_GENERIC_READ)
+}
+
+#[allow(unsafe_code)]
+fn identification_token(pid: u32) -> OwnedHandle {
     fn own(handle: HANDLE) -> OwnedHandle {
         assert!(!handle.is_null(), "open handle: {}", unsafe {
             GetLastError()
@@ -204,19 +232,19 @@ fn permits_read(pid: u32, file: &Path) -> bool {
         unsafe { DuplicateToken(primary.as_raw_handle(), SecurityIdentification, &mut token) },
         0
     );
-    let token = own(token);
-    let wide = file
-        .as_os_str()
-        .encode_wide()
-        .chain(Some(0))
-        .collect::<Vec<_>>();
+    own(token)
+}
+
+#[allow(unsafe_code)]
+pub(super) fn pipe_permissions(pid: u32, handle: &OwnedHandle) -> (bool, bool) {
+    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
     let mut sd = null_mut();
     assert_eq!(
         unsafe {
-            GetNamedSecurityInfoW(
-                wide.as_ptr(),
-                SE_FILE_OBJECT,
-                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION,
+            GetSecurityInfo(
+                handle.as_raw_handle(),
+                SE_KERNEL_OBJECT,
+                OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
                 null_mut(),
                 null_mut(),
                 null_mut(),
@@ -224,9 +252,23 @@ fn permits_read(pid: u32, file: &Path) -> bool {
                 &mut sd,
             )
         },
-        0
+        0,
+        "read test pipe DACL"
     );
     let descriptor = super::LocalSecurityDescriptor(sd);
+    let token = identification_token(pid);
+    (
+        descriptor_permits(&descriptor, &token, FILE_GENERIC_READ),
+        descriptor_permits(&descriptor, &token, FILE_GENERIC_WRITE),
+    )
+}
+
+#[allow(unsafe_code)]
+fn descriptor_permits(
+    descriptor: &super::LocalSecurityDescriptor,
+    token: &OwnedHandle,
+    access: u32,
+) -> bool {
     let mapping = GENERIC_MAPPING {
         GenericRead: FILE_GENERIC_READ,
         GenericWrite: FILE_GENERIC_WRITE,
@@ -242,7 +284,7 @@ fn permits_read(pid: u32, file: &Path) -> bool {
             AccessCheck(
                 descriptor.0,
                 token.as_raw_handle(),
-                FILE_GENERIC_READ,
+                access,
                 &mapping,
                 privileges.as_mut_ptr().cast(),
                 &mut size,
