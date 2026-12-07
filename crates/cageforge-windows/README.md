@@ -461,6 +461,13 @@ The report is also available through the `cageforge` facade and CLI.
 
 Use `cageforge-cli --diagnostic-trace run` with your usual profile and command.
 Add `--diagnostic-format json` before `run` to read the same observations as JSON.
+To keep these observations separate from the program's output, select a new
+diagnostic file:
+
+```powershell
+cageforge-cli --diagnostic-trace --diagnostic-format json --diagnostic-file trace.json run --config sandbox.toml -- tool > output.txt 2> errors.txt
+```
+
 The host needs read access to the Windows Security log. Cageforge checks the
 audit settings and leaves them unchanged.
 

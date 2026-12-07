@@ -174,7 +174,7 @@ $ cageforge-cli --diagnostic-trace --diagnostic-format json run --config sandbox
 The first two examples intentionally use an invalid page size to display the
 same typed error in both formats. The schema examples demonstrate tracing
 without starting a workload. `--diagnostic-trace` after `--` is a child
-argument, not a Cageforge option. Both flags are listed by `--help`.
+argument, not a Cageforge option. The global presentation flags are listed by `--help`.
 Invalid CLI arguments are reported in both formats without echoing raw
 argument values; the message distinguishes the parser's error kind.
 
@@ -184,8 +184,39 @@ schema fields, the report preserves the assignment separator; the human
 report includes a `Did you mean ...?` help line and JSON includes the optional
 `suggestion` field. Suggestions never apply changes.
 
+### Separate diagnostics and terminal colors
+
+Use an explicit diagnostic file to separate Cageforge reports from the
+workload's two inherited output streams. The same redirection works in Bash
+and PowerShell:
+
+```console
+$ cageforge-cli --diagnostic-trace --diagnostic-format json --diagnostic-file trace.json run --config sandbox.toml -- tool > output.txt 2> errors.txt
+$ cageforge-cli --diagnostic-trace --diagnostic-file trace.txt run --config sandbox.toml -- tool
+$ cageforge-cli --color never --diagnostic-trace schema
+```
+
+`trace.json` contains the CLI's structured diagnostic record, `output.txt`
+receives child stdout, and `errors.txt` receives child stderr. The file must be
+a new path; existing files are not overwritten. It is created when there is
+a report or trace to write. If the file cannot be written, Cageforge warns on
+stderr without changing the command's result. Interactive approval questions
+and native helper messages retain their existing terminal/stream routing.
+With redirected stderr, preflight approval still requires an available
+trusted approval (for example, an existing grant).
+
+`--color auto` (the default) colors human messages on supported terminals,
+honors `NO_COLOR`, and disables styling on redirected streams. Use
+`--color always` to force human terminal styling or `--color never` to
+disable it. Cyan denotes information and started stages, yellow warnings and
+approval questions, red errors, and green completed operations. A nonzero
+workload exit remains a child result, not a Cageforge error. Diagnostic files,
+JSON reports, schema output and tabular grant lists are always uncolored.
+The workload chooses its own output and colors; Cageforge does not capture,
+decorate, or buffer its inherited standard streams.
+
 The opt-in `--diagnostic-trace` adds bounded lifecycle observations to a failure
-report, or a separate trace record on standard error on success. The public
+report, or a separate trace record on success (on stderr by default). The public
 prepare, spawn and wait steps are observed separately. It preserves
 standard output and the original exit status, including the full 32-bit
 Windows status. On Windows a completed run can report audited file-handle denials (Security
