@@ -16,6 +16,14 @@ dist plan --output-format=json | jq --exit-status '
     ]
 ' >/dev/null || { echo "unexpected cargo-dist macOS release matrix" >&2; exit 1; }
 
+dist plan --output-format=json | jq --exit-status '
+    [.ci.github.artifacts_matrix.include[] as $job | $job.targets[] |
+        select(endswith("-pc-windows-msvc")) | [., $job.runner, $job.host]] | sort == [
+        ["aarch64-pc-windows-msvc", "windows-11-arm", "aarch64-pc-windows-msvc"],
+        ["x86_64-pc-windows-msvc", "windows-2025", "x86_64-pc-windows-msvc"]
+    ]
+' >/dev/null || { echo "unexpected cargo-dist Windows release matrix" >&2; exit 1; }
+
 # The wheel audit is a heredoc script. The '-' is significant: without it,
 # Python treats the first wheel archive as the script and never runs the audit.
 grep -F -- 'python - "${wheels[@]}" "${{ matrix.resource }}" <<'"'"'PY'"'"'' "$python_workflow" >/dev/null

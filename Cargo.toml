@@ -50,7 +50,8 @@ install-updater = false
 [workspace.metadata.dist.github-custom-runners]
 aarch64-apple-darwin = { runner = "macos-26", host = "aarch64-apple-darwin" }
 x86_64-apple-darwin = { runner = "macos-26-intel", host = "x86_64-apple-darwin" }
-aarch64-pc-windows-msvc = "windows-2025"
+aarch64-pc-windows-msvc = { runner = "windows-11-arm", host = "aarch64-pc-windows-msvc" }
+x86_64-pc-windows-msvc = { runner = "windows-2025", host = "x86_64-pc-windows-msvc" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
