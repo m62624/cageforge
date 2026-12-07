@@ -165,6 +165,8 @@ fn run() -> Result<(), String> {
         "direct-powershell-denied" => direct_powershell_denied(),
         "direct-winhttp-denied" => direct_winhttp_denied(),
         "direct-wininet-denied" => direct_wininet_denied(),
+        #[cfg(target_os = "windows")]
+        "curl-proxy-sequence" => curl_proxy_sequence(),
         "http-proxy" => http_proxy(false),
         "http-proxy-denied" => http_proxy(true),
         "socks5" => socks5(false),
@@ -1072,6 +1074,55 @@ fn direct_http() -> Result<(), String> {
     let mut stream = connect(target)?;
     send_http_request(&mut stream, target)?;
     require_success_response(&mut stream)
+}
+
+#[cfg(target_os = "windows")]
+fn curl_proxy_sequence() -> Result<(), String> {
+    let port = network_target()?.port();
+    let curl = std::path::PathBuf::from(environment("SystemRoot")?).join("System32/curl.exe");
+    for (host, allowed) in [("denied.invalid", false), ("127.0.0.1", true)] {
+        for (scheme, variable) in [("http", "HTTP_PROXY"), ("socks5h", "ALL_PROXY")] {
+            let proxy = proxy_endpoint(variable)?;
+            let mut cmd = Command::new(&curl);
+            cmd.args([
+                "--disable",
+                "--silent",
+                "--show-error",
+                "--http1.1",
+                "--max-time",
+                "5",
+                "--noproxy",
+                "",
+            ]);
+            cmd.args(["--proxy", &format!("{scheme}://{proxy}")]);
+            if scheme == "http" {
+                cmd.args(["--proxytunnel", "--write-out", "%{http_connect}"]);
+            }
+            let output = cmd
+                .arg(format!("http://{host}:{port}/"))
+                .output()
+                .map_err(|error| format!("start curl for {scheme} {host}: {error}"))?;
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let valid = match (scheme, allowed) {
+                ("http", true) => output.status.success() && output.stdout == b"ok200",
+                ("http", false) => !output.status.success() && output.stdout == b"403",
+                (_, true) => output.status.success() && output.stdout == b"ok",
+                (_, false) => {
+                    matches!(output.status.code(), Some(7 | 97))
+                        && output.stdout.is_empty()
+                        && stderr.contains("(2)")
+                }
+            };
+            if !valid {
+                return Err(format!(
+                    "curl {scheme} {host}: status={}, stdout={:?}, stderr={stderr}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stdout)
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn http_proxy(expect_denial: bool) -> Result<(), String> {

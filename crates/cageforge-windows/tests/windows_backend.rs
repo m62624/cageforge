@@ -700,6 +700,30 @@ fn approved_network_socks5() {
 }
 
 #[test]
+fn system_curl_receives_denials_then_reaches_allowed_origin_on_the_same_route() {
+    with_network_fixture(|backend, workspace, fixture| {
+        let (done, complete) = mpsc::channel();
+        let (target, server) =
+            start_counting_http_server(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), complete);
+        let policy = allowed_loopback_policy()
+            .with_local_network_access(cageforge_policy::LocalNetworkAccess::Allow);
+        let mut child = spawn_network_probe(
+            backend,
+            workspace,
+            fixture,
+            policy,
+            "curl-proxy-sequence",
+            target,
+        );
+        let client = probe_result(&mut child, "curl-proxy-sequence");
+        drop(done);
+        let received = server.join().expect("origin worker");
+        client.expect("four consecutive proxy requests");
+        assert_eq!(received.expect("origin response count"), 2);
+    });
+}
+
+#[test]
 fn denied_network_http_proxy() {
     with_network_fixture(|backend, workspace, fixture| {
         check_denied_proxy_route(backend, workspace, fixture, "http-proxy-denied");
