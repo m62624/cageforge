@@ -18,7 +18,7 @@ use cageforge_network_proxy::{
 };
 use cageforge_policy_compose::EffectiveNetworkPolicy;
 use thiserror::Error;
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::task::JoinSet;
@@ -33,7 +33,6 @@ use crate::network::attribution::{
     WindowsNetworkAttributionError, restricting_sids_for_tcp_connection,
 };
 
-const AUTHENTICATED_BRIDGE_BUFFER_BYTES: usize = 64 * 1024;
 const MAX_PRE_ATTRIBUTION_CONNECTIONS: usize = 256;
 const MAX_ROUTE_SID_ATTEMPTS: usize = 64;
 const WINSOCK_VERSION_2_2: u16 = 0x0202;
@@ -61,7 +60,6 @@ struct RouteServices {
     gateway: NetworkGateway<SystemResolver>,
     ingress_key: GatewayIngressKey,
     handshake_timeout: Duration,
-    relay_idle_timeout: Duration,
 }
 
 struct WinsockSession;
@@ -335,12 +333,6 @@ enum WindowsNetworkIngressError {
         #[source]
         source: GatewayError,
     },
-    #[error("Windows proxy {direction} relay failed: {source}")]
-    Relay {
-        direction: &'static str,
-        #[source]
-        source: io::Error,
-    },
     #[error("Windows proxy attribution worker panicked or was cancelled")]
     AttributionWorker,
 }
@@ -468,14 +460,12 @@ impl WindowsProxyIngress {
         self.check_health()
             .map_err(|source| WindowsNetworkGatewayError::ExistingRuntime { source })?;
         let handshake_timeout = config.handshake_timeout();
-        let relay_idle_timeout = config.relay_idle_timeout();
         let gateway = NetworkGateway::with_system_resolver(policy, config)
             .map_err(|source| WindowsNetworkGatewayError::GatewayInitialization { source })?;
         let services = Arc::new(RouteServices {
             ingress_key: gateway.ingress_key(),
             gateway,
             handshake_timeout,
-            relay_idle_timeout,
         });
         let mut routes = self
             .routes
@@ -1106,53 +1096,21 @@ async fn serve_authenticated_route(
     stream: TcpStream,
     route: Arc<RouteServices>,
 ) -> Result<(), WindowsNetworkIngressError> {
-    let (mut trusted_bridge, gateway_stream) = tokio::io::duplex(AUTHENTICATED_BRIDGE_BUFFER_BYTES);
+    // Only the gateway reader sees this prefix. The client supplies protocol bytes
+    // after attribution and receives protocol responses directly on the same socket.
+    let mut proof = Vec::new();
     route
         .ingress_key
-        .authenticate(&mut trusted_bridge)
+        .authenticate(&mut proof)
         .await
         .map_err(|source| WindowsNetworkIngressError::GatewayAuthentication { source })?;
-    let (client_reader, client_writer) = tokio::io::split(stream);
-    let (trusted_reader, trusted_writer) = tokio::io::split(trusted_bridge);
-    let gateway = route.gateway.serve_connection(gateway_stream);
-    let to_gateway = relay_direction("client-to-gateway", client_reader, trusted_writer);
-    let to_client = relay_direction("gateway-to-client", trusted_reader, client_writer);
-    tokio::pin!(gateway, to_gateway, to_client);
-    tokio::select! {
-        result = &mut gateway => result.map_err(|source| WindowsNetworkIngressError::Gateway { source })?,
-        result = &mut to_client => return result,
-        result = &mut to_gateway => {
-            result?;
-            tokio::select! {
-                result = &mut gateway => result.map_err(|source| WindowsNetworkIngressError::Gateway { source })?,
-                result = &mut to_client => return result,
-            }
-        }
-    }
-    timeout(route.relay_idle_timeout, &mut to_client)
+    let (reader, writer) = stream.into_split();
+    let authenticated = tokio::io::join(std::io::Cursor::new(proof).chain(reader), writer);
+    route
+        .gateway
+        .serve_connection(authenticated)
         .await
-        .map_err(|_| WindowsNetworkIngressError::ProtocolTimeout {
-            protocol: "gateway response relay",
-        })??;
-    Ok(())
-}
-
-async fn relay_direction<R, W>(
-    direction: &'static str,
-    mut reader: R,
-    mut writer: W,
-) -> Result<(), WindowsNetworkIngressError>
-where
-    R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
-{
-    tokio::io::copy(&mut reader, &mut writer)
-        .await
-        .map_err(|source| WindowsNetworkIngressError::Relay { direction, source })?;
-    writer
-        .shutdown()
-        .await
-        .map_err(|source| WindowsNetworkIngressError::Relay { direction, source })
+        .map_err(|source| WindowsNetworkIngressError::Gateway { source })
 }
 
 fn random_route_sid() -> Result<String, WindowsNetworkGatewayError> {
@@ -1200,7 +1158,7 @@ mod tests {
     use cageforge_policy::NetworkPolicy;
     use cageforge_policy_compose::{CompositionRequest, PolicyCeiling, compose};
     use pretty_assertions::assert_eq;
-    use tokio::io::AsyncWriteExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::sync::Semaphore;
     use tokio::time::timeout;
@@ -1227,7 +1185,7 @@ mod tests {
 
     #[test]
     fn route_selection_requires_exactly_one_registered_sid() {
-        let route = route_services();
+        let route = route_services(NetworkPolicy::unrestricted());
         let routes = Arc::new(Mutex::new(HashMap::from([
             ("S-1-5-21-1-2-3-4".to_string(), Arc::clone(&route)),
             ("S-1-5-21-5-6-7-8".to_string(), Arc::clone(&route)),
@@ -1256,7 +1214,7 @@ mod tests {
 
     #[test]
     fn poisoned_route_registry_is_not_recovered_during_cleanup() {
-        let route = route_services();
+        let route = route_services(NetworkPolicy::unrestricted());
         let sid = "S-1-5-21-1-2-3-4";
         let routes = Arc::new(Mutex::new(HashMap::from([(
             sid.to_string(),
@@ -1530,20 +1488,74 @@ mod tests {
         assert_eq!(admission.available_permits(), 1);
     }
 
-    fn route_services() -> Arc<RouteServices> {
-        let policy = effective_network();
+    #[tokio::test]
+    async fn http_client_disconnect_preserves_next_socks_policy_reply() {
+        let policy = NetworkPolicy::enabled()
+            .with_domain_mode(cageforge_policy::DomainMode::Restricted)
+            .with_domain("allowed.test", cageforge_policy::DomainAccess::Allow)
+            .expect("fixture policy");
+        let route = route_services(policy);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for index in 0..2 {
+                let (socket, _) = listener.accept().await.unwrap();
+                let result = super::serve_authenticated_route(socket, Arc::clone(&route)).await;
+                if index == 1 {
+                    assert!(
+                        matches!(
+                            result,
+                            Err(WindowsNetworkIngressError::Gateway {
+                                source: cageforge_network_proxy::GatewayError::PolicyDenied { .. },
+                            })
+                        ),
+                        "{result:?}"
+                    );
+                }
+            }
+        });
+        timeout(Duration::from_secs(10), async {
+            let mut http = TcpStream::connect(address).await.unwrap();
+            http.write_all(b"CONNECT denied.test:80 HTTP/1.1\r\nHost: denied.test:80\r\n\r\n")
+                .await
+                .unwrap();
+            let mut status = [0; 12];
+            http.read_exact(&mut status).await.unwrap();
+            assert_eq!(&status, b"HTTP/1.1 403");
+            drop(http);
+
+            let mut socks = TcpStream::connect(address).await.unwrap();
+            socks.write_all(&[5, 1, 0]).await.unwrap();
+            let mut greeting = [0; 2];
+            socks.read_exact(&mut greeting).await.unwrap();
+            assert_eq!(greeting, [5, 0]);
+            socks
+                .write_all(b"\x05\x01\x00\x03\x0bdenied.test\x00\x50")
+                .await
+                .unwrap();
+            let mut reply = [0; 10];
+            socks.read_exact(&mut reply).await.unwrap();
+            assert_eq!(reply, [5, 2, 0, 1, 0, 0, 0, 0, 0, 0]);
+            server.await.unwrap();
+        })
+        .await
+        .expect("HTTP and SOCKS denials must complete");
+    }
+
+    fn route_services(policy: NetworkPolicy) -> Arc<RouteServices> {
+        let policy = effective_network(policy);
         let gateway =
             NetworkGateway::with_system_resolver(policy, GatewayConfig::new()).expect("gateway");
         Arc::new(RouteServices {
             ingress_key: gateway.ingress_key(),
             gateway,
             handshake_timeout: std::time::Duration::from_secs(1),
-            relay_idle_timeout: std::time::Duration::from_secs(1),
         })
     }
 
-    fn effective_network() -> cageforge_policy_compose::EffectiveNetworkPolicy {
-        let policy = NetworkPolicy::unrestricted();
+    fn effective_network(
+        policy: NetworkPolicy,
+    ) -> cageforge_policy_compose::EffectiveNetworkPolicy {
         let requested = cageforge_policy::SandboxPolicy::new(
             cageforge_policy::FilesystemPolicy::unrestricted(),
             policy.clone(),
