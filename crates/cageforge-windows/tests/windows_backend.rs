@@ -642,6 +642,23 @@ fn check_allowed_http_route(
     );
 }
 
+#[allow(unsafe_code)]
+fn verify_icmp_handle_available_to_test_host() {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{IcmpCloseHandle, IcmpCreateFile};
+
+    let handle = unsafe { IcmpCreateFile() };
+    assert!(
+        !handle.is_null() && handle != INVALID_HANDLE_VALUE,
+        "ICMP handle unavailable to the test host: {}",
+        unsafe { GetLastError() }
+    );
+    assert_ne!(
+        unsafe { IcmpCloseHandle(handle) },
+        0,
+        "close host ICMP handle"
+    );
+}
+
 fn network_environment(mode: &str, target: SocketAddr) -> EnvironmentSpec {
     EnvironmentSpec::inherit_core()
         .with_var(SANDBOX_FIXTURE_MODE, mode)
@@ -2381,6 +2398,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         "disabled Windows sandbox reached the direct DNS port"
     );
 
+    verify_icmp_handle_available_to_test_host();
     for mode in [
         "direct-icmp-denied",
         "direct-smb-denied",

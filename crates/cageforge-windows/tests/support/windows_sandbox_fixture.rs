@@ -662,11 +662,17 @@ fn direct_dns_denied() -> Result<(), String> {
 #[allow(unsafe_code)]
 fn direct_icmp_denied() -> Result<(), String> {
     let handle = unsafe { IcmpCreateFile() };
-    if handle.is_null() || handle == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+    if handle == INVALID_HANDLE_VALUE {
+        let error = unsafe { GetLastError() };
+        if error == ERROR_ACCESS_DENIED {
+            return Ok(());
+        }
         return Err(format!(
-            "ICMP probe handle setup failed: Windows error {}",
-            unsafe { GetLastError() }
+            "ICMP probe handle setup failed: Windows error {error}"
         ));
+    }
+    if handle.is_null() {
+        return Err("ICMP probe received a null handle".to_owned());
     }
     let request = b"cageforge-icmp-probe";
     let mut reply = vec![0u8; std::mem::size_of::<ICMP_ECHO_REPLY>() + request.len() + 8];
