@@ -66,6 +66,8 @@ const WRITE_DENY_MASK: u32 = FILE_GENERIC_WRITE
     | FILE_DELETE_CHILD
     | WRITE_DAC
     | WRITE_OWNER;
+// Generic write includes SYNCHRONIZE and READ_CONTROL, which readers also request.
+const PACKAGE_WRITE_DENY_MASK: u32 = WRITE_DENY_MASK & !FILE_GENERIC_READ;
 const SUBTREE_INHERITANCE: u32 = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
 const MATERIALIZATION_MARKER_NAME: &str = ".cageforge-materialized-path";
 pub(crate) struct FilesystemAclEnforcement {
@@ -627,16 +629,10 @@ impl<'plan> AclPlanBuilder<'plan> {
                     );
                 }
                 FilesystemPlanAccess::ReadOnly => {
-                    self.insert_deny(
-                        path,
-                        AclEntry::deny(&self.authorities.profile_guard_sid, WRITE_DENY_MASK),
-                    );
+                    self.insert_deny(path, WRITE_DENY_MASK, PACKAGE_WRITE_DENY_MASK);
                 }
                 FilesystemPlanAccess::Deny => {
-                    self.insert_deny(
-                        path,
-                        AclEntry::deny(&self.authorities.profile_guard_sid, FILE_ALL_ACCESS),
-                    );
+                    self.insert_deny(path, FILE_ALL_ACCESS, FILE_ALL_ACCESS);
                 }
             }
         }
@@ -644,16 +640,18 @@ impl<'plan> AclPlanBuilder<'plan> {
             match target.kind() {
                 MissingFilesystemTargetKind::SkippedScope => {}
                 MissingFilesystemTargetKind::ReadOnly => {
-                    self.insert_deny(
-                        target.path(),
-                        AclEntry::deny(&self.authorities.profile_guard_sid, WRITE_DENY_MASK),
-                    );
+                    self.insert_deny(target.path(), WRITE_DENY_MASK, PACKAGE_WRITE_DENY_MASK);
                 }
                 MissingFilesystemTargetKind::Protected => {
-                    self.insert_deny(
-                        target.path(),
-                        AclEntry::deny(&self.authorities.profile_guard_sid, FILE_ALL_ACCESS),
-                    );
+                    // The package SID survives materialization. Its restriction must
+                    // match the same path on the next launch. The creation guard
+                    // still protects the new directory and its journal marker.
+                    let package_mask = if target.is_protected_read_only() {
+                        PACKAGE_WRITE_DENY_MASK
+                    } else {
+                        FILE_ALL_ACCESS
+                    };
+                    self.insert_deny(target.path(), FILE_ALL_ACCESS, package_mask);
                 }
             }
         }
@@ -722,13 +720,8 @@ impl<'plan> AclPlanBuilder<'plan> {
         );
     }
 
-    fn insert_deny(&mut self, path: &Path, entry: AclEntry) {
-        // Generic write includes SYNCHRONIZE and READ_CONTROL, which readers also request.
-        let package_mask = if entry.mask == WRITE_DENY_MASK {
-            entry.mask & !FILE_GENERIC_READ
-        } else {
-            entry.mask
-        };
+    fn insert_deny(&mut self, path: &Path, guard_mask: u32, package_mask: u32) {
+        let guard_deny = AclEntry::deny(&self.authorities.profile_guard_sid, guard_mask);
         let package_deny = AclEntry::deny(&self.authorities.package_sid, package_mask);
         let inherited_write_sids = self.inherited_write_sids(path);
         let exclusions = self
@@ -740,7 +733,7 @@ impl<'plan> AclPlanBuilder<'plan> {
         merge_pending(
             &mut self.denies,
             path,
-            vec![entry, package_deny],
+            vec![guard_deny, package_deny],
             true,
             inherited_write_sids,
             exclusions,

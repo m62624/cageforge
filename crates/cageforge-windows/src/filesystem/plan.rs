@@ -196,6 +196,10 @@ impl MissingFilesystemTarget {
         self.anchor.as_ref()
     }
 
+    pub(crate) fn is_protected_read_only(&self) -> bool {
+        self.protected_access == Some(FilesystemPlanAccess::ReadOnly)
+    }
+
     pub(crate) const fn kind(&self) -> MissingFilesystemTargetKind {
         self.kind
     }
