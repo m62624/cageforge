@@ -154,7 +154,8 @@ fn run() -> Result<(), String> {
         "direct-non-loopback-denied" => direct_denied(),
         "direct-udp-denied" => direct_udp_denied(),
         "direct-dns-denied" => direct_dns_denied(),
-        "direct-icmp-denied" => direct_icmp_denied(),
+        "direct-icmp-denied" => check_loopback_icmp(false),
+        "direct-icmp-control" => check_loopback_icmp(true),
         "direct-smb-denied" => direct_smb_denied(),
         "direct-http" => direct_http(),
         "direct-powershell-denied" => direct_powershell_denied(),
@@ -660,11 +661,11 @@ fn direct_dns_denied() -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
-fn direct_icmp_denied() -> Result<(), String> {
+fn check_loopback_icmp(expect_reply: bool) -> Result<(), String> {
     let handle = unsafe { IcmpCreateFile() };
     if handle == INVALID_HANDLE_VALUE {
         let error = unsafe { GetLastError() };
-        if error == ERROR_ACCESS_DENIED {
+        if !expect_reply && error == ERROR_ACCESS_DENIED {
             return Ok(());
         }
         return Err(format!(
@@ -679,7 +680,7 @@ fn direct_icmp_denied() -> Result<(), String> {
     let replies = unsafe {
         IcmpSendEcho(
             handle,
-            u32::from_be_bytes([127, 0, 0, 1]),
+            u32::from_ne_bytes(std::net::Ipv4Addr::LOCALHOST.octets()),
             request.as_ptr().cast(),
             request.len() as u16,
             std::ptr::null(),
@@ -688,17 +689,35 @@ fn direct_icmp_denied() -> Result<(), String> {
             2_000,
         )
     };
+    let send_error = unsafe { GetLastError() };
     unsafe { IcmpCloseHandle(handle) };
-    if replies != 0 {
-        return Err(
-            "direct ICMP query unexpectedly crossed the disabled network boundary".to_string(),
-        );
+    if replies == 0 {
+        use windows_sys::Win32::NetworkManagement::IpHelper::IP_REQ_TIMED_OUT;
+        if !expect_reply && matches!(send_error, ERROR_ACCESS_DENIED | IP_REQ_TIMED_OUT) {
+            return Ok(());
+        }
+        return Err(format!(
+            "ICMP loopback echo failed: Windows error {send_error}"
+        ));
     }
-    Ok(())
+    let header = unsafe { reply.as_ptr().cast::<ICMP_ECHO_REPLY>().read_unaligned() };
+    if header.Status != 0
+        || header.Address != u32::from_ne_bytes(std::net::Ipv4Addr::LOCALHOST.octets())
+    {
+        return Err(format!(
+            "unexpected ICMP loopback response: status={}, address={}",
+            header.Status, header.Address
+        ));
+    }
+    if expect_reply {
+        Ok(())
+    } else {
+        Err("disabled network delivered an ICMP loopback echo reply".to_owned())
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
-fn direct_icmp_denied() -> Result<(), String> {
+fn check_loopback_icmp(_expect_reply: bool) -> Result<(), String> {
     Err("direct ICMP probe requires Windows".to_string())
 }
 

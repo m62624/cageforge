@@ -611,6 +611,27 @@ fn allowed_loopback_policy() -> NetworkPolicy {
 }
 
 fn check_fresh_http_route(policy: NetworkPolicy, mode: &str, interface: Ipv4Addr) {
+    with_network_fixture(|backend, workspace, fixture| {
+        check_allowed_http_route(backend, workspace, fixture, policy, mode, interface);
+    });
+}
+
+#[test]
+fn disabled_network_blocks_icmp_loopback_echo() {
+    with_network_fixture(|backend, workspace, fixture| {
+        verify_test_host_icmp_echo(fixture);
+        run_network_probe(
+            backend,
+            workspace,
+            fixture,
+            NetworkPolicy::disabled(),
+            "direct-icmp-denied",
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        );
+    });
+}
+
+fn with_network_fixture(check: impl FnOnce(&WindowsBackend, &Path, &Path)) {
     with_test_backend(NATIVE_NETWORK_PROBE_TIMEOUT, |backend, directory| {
         let workspace = directory.join("workspace");
         fs::create_dir(&workspace).expect("create network fixture workspace");
@@ -620,7 +641,7 @@ fn check_fresh_http_route(policy: NetworkPolicy, mode: &str, interface: Ipv4Addr
             &fixture,
         )
         .expect("copy network fixture into the workspace");
-        check_allowed_http_route(backend, &workspace, &fixture, policy, mode, interface);
+        check(backend, &workspace, &fixture);
     });
 }
 
@@ -642,20 +663,15 @@ fn check_allowed_http_route(
     );
 }
 
-#[allow(unsafe_code)]
-fn verify_icmp_handle_available_to_test_host() {
-    use windows_sys::Win32::NetworkManagement::IpHelper::{IcmpCloseHandle, IcmpCreateFile};
-
-    let handle = unsafe { IcmpCreateFile() };
+fn verify_test_host_icmp_echo(fixture: &Path) {
+    let output = Command::new(fixture)
+        .env(SANDBOX_FIXTURE_MODE, "direct-icmp-control")
+        .output()
+        .expect("run ICMP control outside the Cageforge sandbox");
     assert!(
-        !handle.is_null() && handle != INVALID_HANDLE_VALUE,
-        "ICMP handle unavailable to the test host: {}",
-        unsafe { GetLastError() }
-    );
-    assert_ne!(
-        unsafe { IcmpCloseHandle(handle) },
-        0,
-        "close host ICMP handle"
+        output.status.success(),
+        "host ICMP echo control failed: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 
@@ -2398,7 +2414,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         "disabled Windows sandbox reached the direct DNS port"
     );
 
-    verify_icmp_handle_available_to_test_host();
+    verify_test_host_icmp_echo(&access_fixture);
     for mode in [
         "direct-icmp-denied",
         "direct-smb-denied",
