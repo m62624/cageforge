@@ -242,6 +242,7 @@ dependencies = [
 name = "cageforge-cli"
 version = "0.9.0"
 dependencies = [
+ "anstream",
  "cageforge",
  "cageforge-network-proxy",
  "clap",
