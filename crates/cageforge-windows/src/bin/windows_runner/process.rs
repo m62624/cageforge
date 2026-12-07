@@ -288,26 +288,14 @@ impl SpawnedProcess {
                     &file,
                 )
                 .map_err(ProcessStartError::ProxyToken)?;
-                let mut assigned = 0;
+                // The runner owns an assign-only handle. The parent verifies membership
+                // using its own Job handle before it authorizes the suspended thread to run.
                 if unsafe {
-                    windows_sys::Win32::System::JobObjects::IsProcessInJob(
-                        raw,
+                    windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(
                         job.as_raw_handle(),
-                        &mut assigned,
+                        raw,
                     )
                 } == 0
-                {
-                    return Err(fail("query suspended client Job", unsafe {
-                        GetLastError()
-                    }));
-                }
-                if assigned == 0
-                    && unsafe {
-                        windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(
-                            job.as_raw_handle(),
-                            raw,
-                        )
-                    } == 0
                 {
                     return Err(fail("assign suspended client Job", unsafe {
                         GetLastError()
