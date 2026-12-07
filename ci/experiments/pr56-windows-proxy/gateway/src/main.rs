@@ -93,7 +93,7 @@ async fn serve(nonce: &str, ingress: SocketAddr, mut requests: std::fs::File, mu
         }
         Ok(())
     });
-    for (index, expected_resolutions) in [0, 0, 1, 2].into_iter().enumerate() {
+    for (index, expected_resolutions) in [0, 0, 0, 1, 2].into_iter().enumerate() {
         let (socket, remote) = listener.accept().await.map_err(|_| 18u8)?;
         let local = socket.local_addr().map_err(|_| 19u8)?;
         let ticket = [index as u16 + 1, local.port(), remote.port()];
@@ -101,7 +101,13 @@ async fn serve(nonce: &str, ingress: SocketAddr, mut requests: std::fs::File, mu
         std::io::Write::write_all(&mut requests, &packet).map_err(|_| 60u8)?;
         let mut answer = [0u8; 7];
         std::io::Read::read_exact(&mut replies, &mut answer).map_err(|_| 60u8)?;
-        if answer[..6] != packet || answer[6] != 1 { return Err(61); }
+        if answer[..6] != packet { return Err(61); }
+        if answer[6] == 0 {
+            if index != 0 || calls.load(Ordering::SeqCst) != 0 { return Err(62); }
+            drop(socket);
+            continue;
+        }
+        if answer[6] != 1 || index == 0 { return Err(63); }
         // The authentication frame is private to the gateway. The ensuing bytes
         // come directly from the accepted client only after the parent approves it.
         let (mut proof_writer, proof_reader) = tokio::io::duplex(256);
@@ -112,12 +118,12 @@ async fn serve(nonce: &str, ingress: SocketAddr, mut requests: std::fs::File, mu
         let output = ObservedReply { socket: tx, prefix: Arc::clone(&prefix) };
         let stream = tokio::io::join(proof_reader.chain(rx), output);
         let dispatch = gateway.serve_connection(stream).await;
-        if index == 1 && prefix.lock().map_err(|_| 51u8)?.as_slice() != [5, 0, 5, 2, 0, 1, 0, 0, 0, 0, 0, 0] {
+        if index == 2 && prefix.lock().map_err(|_| 51u8)?.as_slice() != [5, 0, 5, 2, 0, 1, 0, 0, 0, 0, 0, 0] {
             return Err(51);
         }
         match (index, dispatch) {
-            (1, Err(cageforge_network_proxy::GatewayError::PolicyDenied { .. })) => {}
-            (1, _) => return Err(24),
+            (2, Err(cageforge_network_proxy::GatewayError::PolicyDenied { .. })) => {}
+            (2, _) => return Err(24),
             (_, Ok(())) => {}
             (_, Err(_)) => return Err(24),
         }
@@ -132,6 +138,14 @@ async fn serve(nonce: &str, ingress: SocketAddr, mut requests: std::fs::File, mu
 async fn fetch(nonce: &str, ingress: SocketAddr) -> Check<()> {
     let curl = std::path::Path::new(r"C:\Windows\System32\curl.exe");
     let origin_port = ingress.port()+1;
+    // Even the allowed origin must be unreachable when this socket fails route attribution.
+    let wrong_route = std::process::Command::new(curl)
+        .args(["--disable", "--silent", "--show-error", "--noproxy", "", "--max-time", "4",
+               "--proxy", &format!("http://{ingress}"), "--proxytunnel",
+               &format!("http://{ALLOWED}:{origin_port}/{nonce}")])
+        .output().map_err(|_| 63u8)?;
+    eprintln!("allowed domain with other route: curl exit={:?}", wrong_route.status.code());
+    if wrong_route.status.success() || !wrong_route.stdout.is_empty() { return Err(64); }
     for host in [DENIED, ALLOWED] {
         for protocol in ["http", "socks5h"] {
             let mut cmd = std::process::Command::new(curl);
@@ -178,6 +192,6 @@ async fn main() -> std::process::ExitCode {
     })
     .await
     .unwrap_or(Err(97));
-    if args[1]=="fetch" && result.is_ok() { println!("four-curl-routes-verified"); }
+    if args[1]=="fetch" && result.is_ok() { println!("route-mismatch-and-four-curl-cases-verified"); }
     std::process::ExitCode::from(result.err().unwrap_or(0))
 }

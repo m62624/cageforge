@@ -12,7 +12,7 @@ $ownsDir = $false
 $ownsRule = $false
 $ownsPeer = $false
 
-$log="C:\PR56NetOutput\proxy-route-stream-$([guid]::NewGuid().ToString('N')).log"
+$log="C:\PR56NetOutput\proxy-route-mismatch-$([guid]::NewGuid().ToString('N')).log"
 function Note($value){Add-Content -LiteralPath $log -Value $value -Encoding UTF8}
 try{
     Note 'confined system curl; private peer-to-parent route check before gateway admission: CONNECT and SOCKS5 deny before resolution; verify allowed bytes from fixed loopback origin; both use same-account named gateway'
@@ -44,7 +44,7 @@ try{
     $si=[Diagnostics.ProcessStartInfo]::new()
     $si.FileName="$stage\bin\windows_backend.exe"
     $si.WorkingDirectory="$stage\bin"
-    $si.Arguments='--exact laptop_proxy_policy_on_accepted_socket --test-threads=1 --nocapture'
+    $si.Arguments='--exact laptop_proxy_policy_and_route_mismatch --test-threads=1 --nocapture'
     $si.UseShellExecute=$false
     $si.RedirectStandardOutput=$true
     $si.RedirectStandardError=$true

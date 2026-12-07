@@ -274,7 +274,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/crates/cageforge-windows/src/bin/windows_runner/process.rs b/crates/cageforge-windows/src/bin/windows_runner/process.rs
-index 37b4b06..8674c2f 100644
+index 37b4b06..cf52051 100644
 --- a/crates/cageforge-windows/src/bin/windows_runner/process.rs
 +++ b/crates/cageforge-windows/src/bin/windows_runner/process.rs
 @@ -32,11 +32,13 @@ use super::{
@@ -402,7 +402,7 @@ index 37b4b06..8674c2f 100644
 +        use windows_sys::Win32::System::{Pipes::PeekNamedPipe, Threading::WaitForSingleObject};
 +        let end = std::time::Instant::now() + std::time::Duration::from_secs(18);
 +        let fail = |detail: String| ProcessStartError::Audit(format!("route control: {detail}"));
-+        for sequence in 1..=4 {
++        for sequence in 1..=5 {
 +            let mut query = [0u8; 6];
 +            loop {
 +                let mut available = 0;
@@ -549,8 +549,8 @@ index 37b4b06..8674c2f 100644
 +        let mut image_file=std::fs::OpenOptions::new().read(true).share_mode(1).open(PEER_IMAGE)
 +            .map_err(|e|ProcessStartError::Audit(format!("open pinned peer: {e}")))?;
 +        let mut bytes=Vec::new();
-+        std::io::Read::read_to_end(&mut std::io::Read::take(&mut image_file,12794881),&mut bytes).map_err(|e|ProcessStartError::Audit(format!("hash peer image: {e}")))?;
-+        if bytes.len()!=12794880 || Sha256::digest(&bytes)[..]!=[57, 47, 95, 89, 239, 249, 57, 31, 126, 20, 9, 78, 234, 51, 26, 12, 199, 146, 81, 64, 24, 10, 119, 216, 227, 125, 68, 230, 211, 62, 95, 118] {return Err(ProcessStartError::Audit("peer image mismatch".into()));}
++        std::io::Read::read_to_end(&mut std::io::Read::take(&mut image_file,12797441),&mut bytes).map_err(|e|ProcessStartError::Audit(format!("hash peer image: {e}")))?;
++        if bytes.len()!=12797440 || Sha256::digest(&bytes)[..]!=[13, 122, 252, 189, 40, 163, 112, 221, 75, 37, 139, 233, 89, 85, 25, 126, 188, 36, 124, 145, 32, 17, 130, 17, 79, 202, 74, 192, 126, 51, 185, 54] {return Err(ProcessStartError::Audit("peer image mismatch".into()));}
 +        let registration=super::package::FixtureRegistration::create()
 +            .map_err(|e|ProcessStartError::Audit(format!("create same-user peer profile: {e:#x}")))?;
 +        let raw=unsafe{CreateJobObjectW(std::ptr::null(),std::ptr::null())};
@@ -936,7 +936,7 @@ index bdfbc6a..9aef77e 100644
 +}
 +
 diff --git a/crates/cageforge-windows/src/network/mod.rs b/crates/cageforge-windows/src/network/mod.rs
-index c9edd1c..7282336 100644
+index c9edd1c..35b6f42 100644
 --- a/crates/cageforge-windows/src/network/mod.rs
 +++ b/crates/cageforge-windows/src/network/mod.rs
 @@ -573,8 +573,10 @@ impl WindowsProxyIngress {
@@ -1017,6 +1017,15 @@ index c9edd1c..7282336 100644
                  let (stream, _) = accepted.map_err(|source| WindowsNetworkRuntimeFailure::Listener {
                      protocol: ProxyProtocol::Socks5.label(),
                      source,
+@@ -1155,7 +1164,7 @@ where
+         .map_err(|source| WindowsNetworkIngressError::Relay { direction, source })
+ }
+ 
+-fn random_route_sid() -> Result<String, WindowsNetworkGatewayError> {
++pub(crate) fn random_route_sid() -> Result<String, WindowsNetworkGatewayError> {
+     let mut bytes = [0; 16];
+     getrandom::fill(&mut bytes)
+         .map_err(|source| WindowsNetworkGatewayError::RouteSidGeneration { source })?;
 diff --git a/crates/cageforge-windows/src/runner/parent.rs b/crates/cageforge-windows/src/runner/parent.rs
 index 0e82d35..39600ab 100644
 --- a/crates/cageforge-windows/src/runner/parent.rs
@@ -1068,7 +1077,7 @@ index e63401d..3478ab1 100644
              Self::Failed { .. } => "failed",
          }
 diff --git a/crates/cageforge-windows/src/runner/session.rs b/crates/cageforge-windows/src/runner/session.rs
-index 5da3b57..f0ae612 100644
+index 5da3b57..7515a71 100644
 --- a/crates/cageforge-windows/src/runner/session.rs
 +++ b/crates/cageforge-windows/src/runner/session.rs
 @@ -198,13 +198,14 @@ impl RunnerSession {
@@ -1096,7 +1105,7 @@ index 5da3b57..f0ae612 100644
              RunnerMessage::Failed { failure } => {
                  let _ = boundary.terminate(125);
                  return Err(runner_failure(failure));
-@@ -239,10 +240,47 @@ impl RunnerSession {
+@@ -239,10 +240,64 @@ impl RunnerSession {
          let process = match boundary.verified_child_process(process_id) {
              Ok(process) => process,
              Err(error) => {
@@ -1118,18 +1127,35 @@ index 5da3b57..f0ae612 100644
 +            RunnerMessage::Failed{failure} => return Err(runner_failure(failure)),
 +            other => return Err(RunnerSessionError::UnexpectedHandshakeMessage{actual:other.kind()}),
 +        }
++        // A separate fixture-generated SID models a different registered route.
++        let other_route = crate::network::random_route_sid().expect("independent test route SID");
++        let mut observed_mismatch = false;
 +        let mut sequence = 0u16;
 +        loop {
 +            let frame = read_frame_until(&mut response_pipe,Instant::now()+SPAWN_HANDSHAKE_TIMEOUT,RunnerHandshakePhase::Spawn)?;
 +            match frame {
-+                RunnerMessage::RouteQueriesDone => break,
-+                RunnerMessage::RouteQuery { ticket } if sequence < 4 && ticket[0] == sequence + 1 => {
++                RunnerMessage::RouteQueriesDone => {
++                    eprintln!("expected_base_sid_present_and_other_absent={observed_mismatch} connections={sequence}");
++                    if !observed_mismatch || sequence != 5 {
++                        return Err(RunnerSessionError::UnexpectedHandshakeMessage{actual:"route control incomplete"});
++                    }
++                    break;
++                }
++                RunnerMessage::RouteQuery { ticket } if sequence < 5 && ticket[0] == sequence + 1 => {
 +                    sequence += 1;
 +                    let [_, local, remote] = ticket;
 +                    let addr = |p| std::net::SocketAddr::from(([127,0,0,1],p));
 +                    let admitted = Some(local) == ingress_port && remote != 0 && expected_route.as_ref().is_some_and(|expected| {
 +                        match crate::network::attribution::restricting_sids_for_tcp_connection(addr(local),addr(remote)) {
-+                            Ok(sids) => sids.iter().any(|sid| sid.eq_ignore_ascii_case(expected)),
++                            Ok(sids) => {
++                                let candidate = if sequence == 1 { &other_route } else { expected };
++                                let matches = sids.iter().any(|sid| sid.eq_ignore_ascii_case(candidate));
++                                if sequence == 1 {
++                                    observed_mismatch = !matches && !other_route.eq_ignore_ascii_case(expected)
++                                        && sids.iter().any(|sid| sid.eq_ignore_ascii_case(expected));
++                                }
++                                matches
++                            },
 +                            Err(e) => {eprintln!("route lookup: {e}"); false}
 +                        }
 +                    });
@@ -1159,7 +1185,7 @@ index 9f25c07..5ceb650 100644
      let sibling = PathBuf::from(std::env::args_os().nth(3).ok_or("missing sibling path")?);
      let spaced_file = PathBuf::from(
 diff --git a/crates/cageforge-windows/tests/windows_backend.rs b/crates/cageforge-windows/tests/windows_backend.rs
-index 829e534..a4b20c8 100644
+index 829e534..27aacda 100644
 --- a/crates/cageforge-windows/tests/windows_backend.rs
 +++ b/crates/cageforge-windows/tests/windows_backend.rs
 @@ -1815,37 +1815,11 @@ fn check_read_file_root_and_cleanup(network: NetworkPolicy) {
@@ -1249,7 +1275,7 @@ index 829e534..a4b20c8 100644
 +}
 +
 +#[test]
-+fn laptop_proxy_policy_on_accepted_socket() {
++fn laptop_proxy_policy_and_route_mismatch() {
 +    let _setup_test_guard = setup_test_lock();
 +    let temporary = tempfile::tempdir().expect("temporary state");
 +    let config = WindowsSetupConfig::new()
@@ -1311,5 +1337,5 @@ index 829e534..a4b20c8 100644
 +    setup.uninstall().expect("restore ACLs and uninstall");
 +    cleanup.armed=false;
 +    assert!(result.expect("wait for confined fixture").success());
-+    assert_eq!(text.trim(),"four-curl-routes-verified");
++    assert_eq!(text.trim(),"route-mismatch-and-four-curl-cases-verified");
 +}
