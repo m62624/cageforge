@@ -153,9 +153,13 @@ impl WindowsBackend {
             .begin()
             .map_err(WindowsBackendError::filesystem_enforcement)?;
         let filesystem = FilesystemPlan::lower(self, &prepared).map_err(map_filesystem_plan)?;
-        let enforcement =
-            FilesystemAclEnforcement::apply(&filesystem, state, self.setup.accounts().group_sid())
-                .map_err(WindowsBackendError::filesystem_enforcement)?;
+        let enforcement = FilesystemAclEnforcement::apply(
+            &filesystem,
+            state,
+            self.setup.accounts().group_sid(),
+            network_route.is_some(),
+        )
+        .map_err(WindowsBackendError::filesystem_enforcement)?;
         let command = prepared.command_spec(self)?;
         let environment = self.environment_input(sandbox.environment().base())?;
         let mut environment = prepared.apply_environment(self, environment)?;

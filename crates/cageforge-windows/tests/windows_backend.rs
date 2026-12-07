@@ -1847,6 +1847,11 @@ fn direct_file_grants_preserve_read_isolation_and_cleanup() {
     check_read_file_root_and_cleanup(NetworkPolicy::unrestricted());
 }
 
+#[test]
+fn proxy_file_grants_preserve_read_isolation_and_cleanup() {
+    check_read_file_root_and_cleanup(allowed_loopback_policy());
+}
+
 fn check_read_file_root_and_cleanup(network: NetworkPolicy) {
     let _setup_test_guard = setup_test_lock();
     let temporary = tempfile::tempdir().expect("temporary state");

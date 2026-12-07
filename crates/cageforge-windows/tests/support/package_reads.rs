@@ -35,7 +35,16 @@ use windows_sys::Win32::System::Threading::{
 
 #[test]
 fn concurrent_commands_read_only_their_approved_resources() {
-    with_test_backend(END_TO_END_PROBE_TIMEOUT, check_reader_lifetimes);
+    with_test_backend(END_TO_END_PROBE_TIMEOUT, |backend, directory| {
+        check_reader_lifetimes(backend, directory, NetworkPolicy::disabled());
+    });
+}
+
+#[test]
+fn concurrent_proxy_commands_read_only_their_approved_resources() {
+    with_test_backend(END_TO_END_PROBE_TIMEOUT, |backend, directory| {
+        check_reader_lifetimes(backend, directory, super::allowed_loopback_policy());
+    });
 }
 
 #[test]
@@ -86,7 +95,10 @@ fn native_applications_initialize_on_launch_unique_desktops() {
     });
 }
 
-fn check_reader_lifetimes(backend: &WindowsBackend, directory: &Path) {
+fn check_reader_lifetimes(backend: &WindowsBackend, directory: &Path, network: NetworkPolicy) {
+    let network = network
+        .with_windows_named_pipe_mode(WindowsNamedPipeMode::OsPolicy)
+        .unwrap();
     let files = ["alpha", "beta"].map(|marker| {
         let dir = directory.join(marker);
         fs::create_dir(&dir).unwrap();
@@ -101,10 +113,10 @@ fn check_reader_lifetimes(backend: &WindowsBackend, directory: &Path) {
             "peer-first"
         });
         fs::create_dir(&work).unwrap();
-        let beta = waiting_reader(backend, &work, &files[1]);
+        let beta = waiting_reader(backend, &work, &files[1], &network);
         assert!(work.join(".git/.cageforge-materialized-path").is_file());
-        let peer = waiting_reader(backend, &work, &files[1]);
-        let alpha = waiting_reader(backend, &work, &files[0]);
+        let peer = waiting_reader(backend, &work, &files[1], &network);
+        let alpha = waiting_reader(backend, &work, &files[0], &network);
         for (child, own) in [(&alpha, 0), (&beta, 1), (&peer, 1)] {
             for (index, file) in files.iter().enumerate() {
                 assert_eq!(
@@ -129,7 +141,12 @@ fn check_reader_lifetimes(backend: &WindowsBackend, directory: &Path) {
     }
 }
 
-fn waiting_reader(backend: &WindowsBackend, work: &Path, file: &Path) -> WindowsChild {
+fn waiting_reader(
+    backend: &WindowsBackend,
+    work: &Path,
+    file: &Path,
+    network: &NetworkPolicy,
+) -> WindowsChild {
     let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
     let command = CommandSpec::new(system.join("System32/cmd.exe"))
         .unwrap()
@@ -153,13 +170,10 @@ fn waiting_reader(backend: &WindowsBackend, work: &Path, file: &Path) -> Windows
             AccessMode::Read,
         ),
     ]);
-    let network = NetworkPolicy::disabled()
-        .with_windows_named_pipe_mode(WindowsNamedPipeMode::OsPolicy)
-        .unwrap();
     let (request, effective, context) = request_with_filesystem_environment(
         work,
         filesystem,
-        network,
+        network.clone(),
         command,
         EnvironmentSpec::inherit_core(),
     );

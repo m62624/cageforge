@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::ptr::null_mut;
 use thiserror::Error;
-use windows_sys::Win32::Foundation::{ERROR_INVALID_DATA, GetLastError, LocalFree};
-use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, SE_WINDOW_OBJECT};
-use windows_sys::Win32::Security::{DeriveCapabilitySidsFromName, PSID, SID_AND_ATTRIBUTES};
+use windows_sys::Win32::Foundation::GetLastError;
+use windows_sys::Win32::Security::Authorization::SE_WINDOW_OBJECT;
+use windows_sys::Win32::Security::SID_AND_ATTRIBUTES;
 use windows_sys::Win32::System::StationsAndDesktops::{
     CloseDesktop, CreateDesktopW, DESKTOP_CREATEMENU, DESKTOP_CREATEWINDOW, DESKTOP_DELETE,
     DESKTOP_ENUMERATE, DESKTOP_HOOKCONTROL, DESKTOP_JOURNALPLAYBACK, DESKTOP_JOURNALRECORD,
     DESKTOP_READ_CONTROL, DESKTOP_READOBJECTS, DESKTOP_SWITCHDESKTOP, DESKTOP_WRITE_DAC,
     DESKTOP_WRITE_OWNER, DESKTOP_WRITEOBJECTS, HDESK,
 };
-use windows_sys::Win32::System::SystemServices::SE_GROUP_ENABLED;
 
-use crate::native_strings::{local_sid_string, wide as to_wide};
+use crate::named_capability::NamedCapability;
+use crate::native_strings::wide as to_wide;
 
 use super::{object_security::Descriptor, token::RestrictedPrimaryToken};
 
@@ -34,15 +33,9 @@ const PRIVATE_DESKTOP_ACCESS: u32 = DESKTOP_READOBJECTS
 const CHILD_DESKTOP_ACCESS: u32 = DESKTOP_READOBJECTS | DESKTOP_CREATEWINDOW | DESKTOP_WRITEOBJECTS;
 
 pub(super) struct PrivateDesktop {
-    capabilities: CapabilitySids,
+    capabilities: NamedCapability,
     handle: HDESK,
     startup_name: Vec<u16>,
-}
-
-#[derive(Default)]
-struct CapabilitySids {
-    sids: *mut PSID,
-    count: u32,
 }
 
 #[derive(Debug, Error)]
@@ -86,7 +79,10 @@ impl PrivateDesktop {
             .collect::<String>();
         let name = format!("Cageforge-{nonce}");
         let name_wide = to_wide(&name);
-        let (capabilities, capability_sid) = CapabilitySids::desktop(&name_wide)
+        let capabilities = NamedCapability::derive(&name)
+            .map_err(|code| PrivateDesktopError::Capability { code })?;
+        let capability_sid = capabilities
+            .sid_string()
             .map_err(|code| PrivateDesktopError::Capability { code })?;
         let capability_aces = token
             .capability_sids()
@@ -133,12 +129,7 @@ impl PrivateDesktop {
     }
 
     pub(super) fn capability(&self) -> SID_AND_ATTRIBUTES {
-        // desktop() validates and retains exactly one launch-specific SID.
-        #[allow(unsafe_code)]
-        SID_AND_ATTRIBUTES {
-            Sid: unsafe { *self.capabilities.sids },
-            Attributes: SE_GROUP_ENABLED as u32,
-        }
+        self.capabilities.entry()
     }
 
     pub(super) fn startup_name(&self) -> &[u16] {
@@ -154,51 +145,6 @@ impl PrivateDesktopError {
             | Self::Create { code }
             | Self::DescriptorReadBack { code } => Some(*code),
             Self::Random { .. } | Self::DescriptorMismatch => None,
-        }
-    }
-}
-
-#[allow(unsafe_code)]
-impl CapabilitySids {
-    fn desktop(name: &[u16]) -> Result<(Self, String), u32> {
-        let mut groups = Self::default();
-        let mut capabilities = Self::default();
-        if unsafe {
-            DeriveCapabilitySidsFromName(
-                name.as_ptr(),
-                &mut groups.sids,
-                &mut groups.count,
-                &mut capabilities.sids,
-                &mut capabilities.count,
-            )
-        } == 0
-        {
-            return Err(unsafe { GetLastError() });
-        }
-        if capabilities.count != 1 || capabilities.sids.is_null() {
-            return Err(ERROR_INVALID_DATA);
-        }
-        let mut value = null_mut();
-        if unsafe { ConvertSidToStringSidW(*capabilities.sids, &mut value) } == 0 {
-            return Err(unsafe { GetLastError() });
-        }
-        let text = local_sid_string(value).ok_or(ERROR_INVALID_DATA)?;
-        Ok((capabilities, text))
-    }
-}
-
-#[allow(unsafe_code)]
-impl Drop for CapabilitySids {
-    fn drop(&mut self) {
-        if !self.sids.is_null() {
-            for index in 0..self.count as usize {
-                unsafe {
-                    LocalFree(*self.sids.add(index));
-                }
-            }
-            unsafe {
-                LocalFree(self.sids.cast());
-            }
         }
     }
 }

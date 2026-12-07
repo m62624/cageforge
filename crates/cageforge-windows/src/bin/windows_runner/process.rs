@@ -144,6 +144,20 @@ impl SpawnedProcess {
             standard.mark_inheritable()?;
             let mut internet_sid = SE_SID::default();
             let mut capabilities = vec![desktop.capability()];
+            let file_capability = request
+                .route_sid
+                .as_ref()
+                .map(|_| {
+                    crate::named_capability::NamedCapability::for_files(&request.package_tag)
+                        .map_err(|code| ProcessStartError::Package {
+                            operation: WindowsRunnerFailureCode::PackageAttribute,
+                            code,
+                        })
+                })
+                .transpose()?;
+            if let Some(capability) = &file_capability {
+                capabilities.push(capability.entry());
+            }
             if request.account == RunnerAccount::Online {
                 let sid = (&raw mut internet_sid).cast();
                 let mut size = size_of::<SE_SID>() as u32;

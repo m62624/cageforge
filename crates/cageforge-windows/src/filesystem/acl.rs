@@ -67,7 +67,7 @@ const WRITE_DENY_MASK: u32 = FILE_GENERIC_WRITE
     | WRITE_DAC
     | WRITE_OWNER;
 // Generic write includes SYNCHRONIZE and READ_CONTROL, which readers also request.
-const PACKAGE_WRITE_DENY_MASK: u32 = WRITE_DENY_MASK & !FILE_GENERIC_READ;
+const FILE_POLICY_WRITE_DENY_MASK: u32 = WRITE_DENY_MASK & !FILE_GENERIC_READ;
 const SUBTREE_INHERITANCE: u32 = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
 const MATERIALIZATION_MARKER_NAME: &str = ".cageforge-materialized-path";
 pub(crate) struct FilesystemAclEnforcement {
@@ -77,7 +77,7 @@ pub(crate) struct FilesystemAclEnforcement {
 
 pub(crate) struct FilesystemAuthorities {
     package_tag: String,
-    package_sid: String,
+    file_access_sid: String,
     read_base_sid: String,
     profile_guard_sid: String,
     write_root_sids: BTreeMap<NativePathKey, String>,
@@ -215,8 +215,8 @@ enum AclRestoreOutcome {
 
 #[derive(Debug, Error)]
 pub(crate) enum FilesystemAclError {
-    #[error("failed to derive the filesystem policy AppContainer SID: {code:#x}")]
-    PackageSid { code: u32 },
+    #[error("failed to derive the filesystem policy SID: {code:#x}")]
+    FilePolicySid { code: u32 },
     #[error(transparent)]
     CapabilityState(#[from] CapabilityStateStoreError),
     #[error(transparent)]
@@ -381,11 +381,12 @@ impl FilesystemAclEnforcement {
         filesystem: &FilesystemPlan,
         mut state: CapabilityStateSession<'_>,
         group_sid: &str,
+        proxy_routed: bool,
     ) -> Result<Self, FilesystemAclError> {
         recover_pending_acl_mutation(&mut state)?;
         recover_pending_inherited_acl_release(&mut state)?;
         let materialized = MaterializedMissingPaths::apply(filesystem, &mut state)?;
-        let authorities = FilesystemAuthorities::load(filesystem, &mut state)?;
+        let authorities = FilesystemAuthorities::load(filesystem, &mut state, proxy_routed)?;
         let plan = FilesystemAclPlan::build(
             filesystem,
             &materialized.directories,
@@ -460,19 +461,20 @@ fn derive_package_sid(tag: &str) -> Result<String, FilesystemAclError> {
     let mut sid = std::ptr::null_mut();
     let hr = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid) };
     if hr < 0 {
-        return Err(FilesystemAclError::PackageSid { code: hr as u32 });
+        return Err(FilesystemAclError::FilePolicySid { code: hr as u32 });
     }
     let string = crate::win::sid_to_string(sid);
     unsafe {
         FreeSid(sid);
     }
-    string.map_err(|code| FilesystemAclError::PackageSid { code })
+    string.map_err(|code| FilesystemAclError::FilePolicySid { code })
 }
 
 impl FilesystemAuthorities {
     fn load(
         filesystem: &FilesystemPlan,
         state: &mut CapabilityStateSession<'_>,
+        proxy_routed: bool,
     ) -> Result<Self, FilesystemAclError> {
         let mut declarations = vec![(
             filesystem.profile_anchor().to_path_buf(),
@@ -510,14 +512,20 @@ impl FilesystemAuthorities {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
-        let package_sid = derive_package_sid(&package_tag)?;
+        let file_access_sid = if proxy_routed {
+            crate::named_capability::NamedCapability::for_files(&package_tag)
+                .and_then(|capability| capability.sid_string())
+                .map_err(|code| FilesystemAclError::FilePolicySid { code })?
+        } else {
+            derive_package_sid(&package_tag)?
+        };
         let mut token_sids = vec![read_base_sid.clone(), profile_guard_sid.clone()];
         token_sids.extend(write_root_sids.values().cloned());
         token_sids.sort_unstable();
         token_sids.dedup();
         Ok(Self {
             package_tag,
-            package_sid,
+            file_access_sid,
             read_base_sid,
             profile_guard_sid,
             write_root_sids,
@@ -604,7 +612,7 @@ impl<'plan> AclPlanBuilder<'plan> {
                 FilesystemPlanAccess::ReadRoot => {
                     let entries = vec![
                         AclEntry::allow(self.group_sid, READ_ALLOW_MASK),
-                        AclEntry::allow(&self.authorities.package_sid, READ_ALLOW_MASK),
+                        AclEntry::allow(&self.authorities.file_access_sid, READ_ALLOW_MASK),
                         AclEntry::allow(&self.authorities.read_base_sid, READ_ALLOW_MASK),
                     ];
                     self.insert_foundation(path, entries, true, self.inherited_write_sids(path));
@@ -617,7 +625,7 @@ impl<'plan> AclPlanBuilder<'plan> {
                     })?;
                     let entries = vec![
                         AclEntry::allow(self.group_sid, WRITE_ALLOW_MASK),
-                        AclEntry::allow(&self.authorities.package_sid, WRITE_ALLOW_MASK),
+                        AclEntry::allow(&self.authorities.file_access_sid, WRITE_ALLOW_MASK),
                         AclEntry::allow(&self.authorities.read_base_sid, READ_ALLOW_MASK),
                         AclEntry::allow(write_sid, WRITE_ALLOW_MASK),
                     ];
@@ -629,7 +637,7 @@ impl<'plan> AclPlanBuilder<'plan> {
                     );
                 }
                 FilesystemPlanAccess::ReadOnly => {
-                    self.insert_deny(path, WRITE_DENY_MASK, PACKAGE_WRITE_DENY_MASK);
+                    self.insert_deny(path, WRITE_DENY_MASK, FILE_POLICY_WRITE_DENY_MASK);
                 }
                 FilesystemPlanAccess::Deny => {
                     self.insert_deny(path, FILE_ALL_ACCESS, FILE_ALL_ACCESS);
@@ -640,18 +648,18 @@ impl<'plan> AclPlanBuilder<'plan> {
             match target.kind() {
                 MissingFilesystemTargetKind::SkippedScope => {}
                 MissingFilesystemTargetKind::ReadOnly => {
-                    self.insert_deny(target.path(), WRITE_DENY_MASK, PACKAGE_WRITE_DENY_MASK);
+                    self.insert_deny(target.path(), WRITE_DENY_MASK, FILE_POLICY_WRITE_DENY_MASK);
                 }
                 MissingFilesystemTargetKind::Protected => {
-                    // The package SID survives materialization. Its restriction must
+                    // The file policy SID survives materialization. Its restriction must
                     // match the same path on the next launch. The creation guard
                     // still protects the new directory and its journal marker.
-                    let package_mask = if target.is_protected_read_only() {
-                        PACKAGE_WRITE_DENY_MASK
+                    let policy_mask = if target.is_protected_read_only() {
+                        FILE_POLICY_WRITE_DENY_MASK
                     } else {
                         FILE_ALL_ACCESS
                     };
-                    self.insert_deny(target.path(), FILE_ALL_ACCESS, package_mask);
+                    self.insert_deny(target.path(), FILE_ALL_ACCESS, policy_mask);
                 }
             }
         }
@@ -689,7 +697,7 @@ impl<'plan> AclPlanBuilder<'plan> {
                 is_within(&boundary.path, root) && is_within(directory, &boundary.path)
             }) {
                 entries.push(AclEntry::allow(
-                    &self.authorities.package_sid,
+                    &self.authorities.file_access_sid,
                     WRITE_ALLOW_MASK,
                 ));
             }
@@ -720,9 +728,9 @@ impl<'plan> AclPlanBuilder<'plan> {
         );
     }
 
-    fn insert_deny(&mut self, path: &Path, guard_mask: u32, package_mask: u32) {
+    fn insert_deny(&mut self, path: &Path, guard_mask: u32, policy_mask: u32) {
         let guard_deny = AclEntry::deny(&self.authorities.profile_guard_sid, guard_mask);
-        let package_deny = AclEntry::deny(&self.authorities.package_sid, package_mask);
+        let policy_deny = AclEntry::deny(&self.authorities.file_access_sid, policy_mask);
         let inherited_write_sids = self.inherited_write_sids(path);
         let exclusions = self
             .write_roots
@@ -733,7 +741,7 @@ impl<'plan> AclPlanBuilder<'plan> {
         merge_pending(
             &mut self.denies,
             path,
-            vec![guard_deny, package_deny],
+            vec![guard_deny, policy_deny],
             true,
             inherited_write_sids,
             exclusions,
