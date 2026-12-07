@@ -27,6 +27,7 @@ use super::{
 };
 
 pub(super) struct SpawnedProcess {
+    profile: super::package::Profile,
     process: OwnedHandle,
     process_id: u32,
     finished: bool,
@@ -48,6 +49,11 @@ struct ProcessAttributeList {
 
 #[derive(Debug, Error)]
 pub(super) enum ProcessStartError {
+    #[error("AppContainer operation {operation:?} failed: {code:#x}")]
+    Package {
+        operation: WindowsRunnerFailureCode,
+        code: u32,
+    },
     #[error("spawn request has no command")]
     EmptyCommand,
     #[error("spawn request {field} contains an embedded NUL")]
@@ -112,6 +118,7 @@ impl SpawnedProcess {
         command_line.push(0);
         let mut application = request.command[0].clone();
         application.push(0);
+        let profile = super::package::Profile::acquire(&request.package_tag, token.user_sid())?;
         let mut working_directory = request.working_directory;
         working_directory.push(0);
         let desktop = PrivateDesktop::create(token)?;
@@ -130,7 +137,19 @@ impl SpawnedProcess {
             let job = unsafe { OwnedHandle::from_raw_handle(job_handle as RawHandle) };
             let child_handles = standard.raw_handles();
             standard.mark_inheritable()?;
-            let mut attributes = ProcessAttributeList::new(2)?;
+            let mut package = profile.capabilities();
+            let mut attributes = ProcessAttributeList::new(3)?;
+            if unsafe {
+                UpdateProcThreadAttribute(attributes.as_mut_ptr(), 0,
+                windows_sys::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
+                (&raw mut package).cast(), size_of_val(&package), std::ptr::null_mut(), std::ptr::null())
+            } == 0
+            {
+                return Err(ProcessStartError::Package {
+                    operation: WindowsRunnerFailureCode::PackageAttribute,
+                    code: unsafe { GetLastError() },
+                });
+            }
             attributes.apply_job(job.as_raw_handle())?;
             attributes.apply_handles(child_handles)?;
             startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -146,7 +165,10 @@ impl SpawnedProcess {
                     std::ptr::null(),
                     std::ptr::null(),
                     1,
-                    CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                    CREATE_NO_WINDOW
+                        | CREATE_UNICODE_ENVIRONMENT
+                        | EXTENDED_STARTUPINFO_PRESENT
+                        | windows_sys::Win32::System::Threading::CREATE_SUSPENDED,
                     request.environment_block.as_ptr().cast(),
                     working_directory.as_ptr(),
                     &startup.StartupInfo,
@@ -173,13 +195,24 @@ impl SpawnedProcess {
             return Err(ProcessStartError::MissingProcessHandle);
         }
         let process_handle = unsafe { OwnedHandle::from_raw_handle(process.hProcess as RawHandle) };
-        let _thread = unsafe { OwnedHandle::from_raw_handle(process.hThread as RawHandle) };
-        Ok(Self {
+        let thread = unsafe { OwnedHandle::from_raw_handle(process.hThread as RawHandle) };
+        let child = Self {
+            profile,
             process: process_handle,
             process_id: process.dwProcessId,
             finished: false,
             _desktop: desktop,
-        })
+        };
+        child.profile.verify(child.process.as_raw_handle())?;
+        if unsafe { windows_sys::Win32::System::Threading::ResumeThread(thread.as_raw_handle()) }
+            == u32::MAX
+        {
+            return Err(ProcessStartError::Package {
+                operation: WindowsRunnerFailureCode::PackageResume,
+                code: unsafe { GetLastError() },
+            });
+        }
+        Ok(child)
     }
 
     pub(super) const fn id(&self) -> u32 {
@@ -215,6 +248,7 @@ impl SpawnedProcess {
             });
         }
         self.finished = true;
+        self.profile.release()?;
         Ok(exit_code)
     }
 }
@@ -412,7 +446,7 @@ impl ProcessStartError {
             | Self::StandardHandleNotInheritable { .. }
             | Self::UnexpectedStandardHandleFlags { .. }
             | Self::StandardHandleInherit { .. } => WindowsRunnerFailureStage::Request,
-            Self::PrivateDesktop(_) => WindowsRunnerFailureStage::Process,
+            Self::PrivateDesktop(_) | Self::Package { .. } => WindowsRunnerFailureStage::Process,
             Self::AttributeListSize { .. }
             | Self::AttributeListInitialize { .. }
             | Self::HandleListApply { .. }
@@ -430,6 +464,7 @@ impl ProcessStartError {
             | Self::EmbeddedNul { .. }
             | Self::InvalidEnvironmentBlock
             | Self::EmptyWorkingDirectory => WindowsRunnerFailureCode::RequestField,
+            Self::Package { operation, .. } => *operation,
             Self::PrivateDesktop(_) => WindowsRunnerFailureCode::PrivateDesktopPrepare,
             Self::InvalidJobHandle => WindowsRunnerFailureCode::JobHandleInvalid,
             Self::StandardHandleWidth { .. }
@@ -466,6 +501,7 @@ impl ProcessStartError {
             | Self::ProcessCreate { code }
             | Self::ProcessWait { code }
             | Self::ExitCodeRead { code } => Some(*code),
+            Self::Package { code, .. } => Some(*code),
             Self::PrivateDesktop(error) => error.native_code(),
             Self::EmptyCommand
             | Self::EmbeddedNul { .. }

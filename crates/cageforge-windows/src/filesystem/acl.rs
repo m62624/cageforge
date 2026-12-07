@@ -74,6 +74,8 @@ pub(crate) struct FilesystemAclEnforcement {
 }
 
 pub(crate) struct FilesystemAuthorities {
+    package_tag: String,
+    package_sid: String,
     read_base_sid: String,
     profile_guard_sid: String,
     write_root_sids: BTreeMap<NativePathKey, String>,
@@ -211,6 +213,8 @@ enum AclRestoreOutcome {
 
 #[derive(Debug, Error)]
 pub(crate) enum FilesystemAclError {
+    #[error("failed to derive the filesystem policy AppContainer SID: {code:#x}")]
+    PackageSid { code: u32 },
     #[error(transparent)]
     CapabilityState(#[from] CapabilityStateStoreError),
     #[error(transparent)]
@@ -400,6 +404,10 @@ impl FilesystemAclEnforcement {
         self.authorities.token_sids()
     }
 
+    pub(crate) fn package_tag(&self) -> &str {
+        &self.authorities.package_tag
+    }
+
     pub(crate) fn release(self) {
         let Self {
             authorities,
@@ -438,6 +446,27 @@ impl FilesystemAclEnforcement {
     }
 }
 
+#[allow(unsafe_code)]
+fn derive_package_sid(tag: &str) -> Result<String, FilesystemAclError> {
+    use windows_sys::Win32::Security::{
+        FreeSid, Isolation::DeriveAppContainerSidFromAppContainerName,
+    };
+    let name = format!("Cageforge.{tag}")
+        .encode_utf16()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
+    let mut sid = std::ptr::null_mut();
+    let hr = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid) };
+    if hr < 0 {
+        return Err(FilesystemAclError::PackageSid { code: hr as u32 });
+    }
+    let string = crate::win::sid_to_string(sid);
+    unsafe {
+        FreeSid(sid);
+    }
+    string.map_err(|code| FilesystemAclError::PackageSid { code })
+}
+
 impl FilesystemAuthorities {
     fn load(
         filesystem: &FilesystemPlan,
@@ -469,11 +498,24 @@ impl FilesystemAuthorities {
             write_root_sids.insert(NativePathKey::new(&path), sid);
         }
         let read_base_sid = state.read_base_sid()?;
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(b"cageforge-windows-package-v1\0");
+        hash.update(read_base_sid.as_bytes());
+        hash.update([0]);
+        hash.update(filesystem.package_policy_sha256().as_bytes());
+        let package_tag: String = hash.finalize()[..16]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let package_sid = derive_package_sid(&package_tag)?;
         let mut token_sids = vec![read_base_sid.clone(), profile_guard_sid.clone()];
         token_sids.extend(write_root_sids.values().cloned());
         token_sids.sort_unstable();
         token_sids.dedup();
         Ok(Self {
+            package_tag,
+            package_sid,
             read_base_sid,
             profile_guard_sid,
             write_root_sids,
@@ -559,6 +601,7 @@ impl<'plan> AclPlanBuilder<'plan> {
                 FilesystemPlanAccess::ReadRoot => {
                     let entries = vec![
                         AclEntry::allow(self.group_sid, READ_ALLOW_MASK),
+                        AclEntry::allow(&self.authorities.package_sid, READ_ALLOW_MASK),
                         AclEntry::allow(&self.authorities.read_base_sid, READ_ALLOW_MASK),
                     ];
                     self.insert_foundation(path, entries, true, self.inherited_write_sids(path));
@@ -571,6 +614,7 @@ impl<'plan> AclPlanBuilder<'plan> {
                     })?;
                     let entries = vec![
                         AclEntry::allow(self.group_sid, WRITE_ALLOW_MASK),
+                        AclEntry::allow(&self.authorities.package_sid, WRITE_ALLOW_MASK),
                         AclEntry::allow(&self.authorities.read_base_sid, READ_ALLOW_MASK),
                         AclEntry::allow(write_sid, WRITE_ALLOW_MASK),
                     ];
@@ -639,6 +683,7 @@ impl<'plan> AclPlanBuilder<'plan> {
                 directory,
                 vec![
                     AclEntry::allow(self.group_sid, WRITE_ALLOW_MASK),
+                    AclEntry::allow(&self.authorities.package_sid, WRITE_ALLOW_MASK),
                     AclEntry::allow(&self.authorities.read_base_sid, READ_ALLOW_MASK),
                     AclEntry::allow(write_sid, WRITE_ALLOW_MASK),
                 ],
@@ -667,6 +712,13 @@ impl<'plan> AclPlanBuilder<'plan> {
     }
 
     fn insert_deny(&mut self, path: &Path, entry: AclEntry) {
+        // Generic write includes SYNCHRONIZE and READ_CONTROL, which readers also request.
+        let package_mask = if entry.mask == WRITE_DENY_MASK {
+            entry.mask & !FILE_GENERIC_READ
+        } else {
+            entry.mask
+        };
+        let package_deny = AclEntry::deny(&self.authorities.package_sid, package_mask);
         let inherited_write_sids = self.inherited_write_sids(path);
         let exclusions = self
             .write_roots
@@ -677,7 +729,7 @@ impl<'plan> AclPlanBuilder<'plan> {
         merge_pending(
             &mut self.denies,
             path,
-            vec![entry],
+            vec![entry, package_deny],
             true,
             inherited_write_sids,
             exclusions,

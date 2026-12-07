@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub(crate) const RUNNER_PROTOCOL_VERSION: u32 = 2;
+pub(crate) const RUNNER_PROTOCOL_VERSION: u32 = 3;
 pub(crate) const MAX_RUNNER_FRAME_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -49,6 +49,7 @@ pub(crate) struct RunnerSpawnRequest {
     pub(crate) command: Vec<Vec<u16>>,
     pub(crate) working_directory: Vec<u16>,
     pub(crate) environment_block: Vec<u16>,
+    pub(crate) package_tag: String,
     pub(crate) capability_sids: Vec<String>,
     pub(crate) strict_local_ipc: bool,
     pub(crate) route_sid: Option<String>,
@@ -162,6 +163,16 @@ pub enum WindowsRunnerFailureCode {
     StandardStreamPrepare,
     /// `CreateProcessAsUserW` rejected the prepared process.
     ProcessStart,
+    /// The per-policy AppContainer registration could not be acquired.
+    PackageProfile,
+    /// The startup attribute list rejected the AppContainer identity.
+    PackageAttribute,
+    /// The suspended child did not have the requested package identity.
+    PackageIdentity,
+    /// The verified child could not be resumed.
+    PackageResume,
+    /// Releasing the last reference to the AppContainer registration failed.
+    PackageRelease,
     /// Waiting for the user process failed.
     ProcessWait,
     /// Reading the user-process exit code failed.
@@ -391,6 +402,7 @@ mod tests {
             command: vec![vec![0xd800], "argument".encode_utf16().collect()],
             working_directory: r"C:\workspace".encode_utf16().collect(),
             environment_block: "Path=value\0\0".encode_utf16().collect(),
+            package_tag: "0".repeat(32),
             capability_sids: vec!["S-1-5-21-1-2-3-4".to_string()],
             strict_local_ipc: false,
             route_sid: Some("S-1-5-21-5-6-7-8".to_string()),

@@ -15,6 +15,15 @@ Codex baseline. Cageforge does not provide or silently select an unelevated
 restricted-token fallback. Missing, stale, or ineffective setup is a typed
 failure before command launch.
 
+The runner loads the dedicated account profile and starts the command suspended.
+It verifies the AppContainer SID on the child token before resuming it. The
+installation namespace and effective filesystem policy determine the package
+identity. Runner protocol version 3 requires the package identity in the spawn request.
+Creating a protected path during filesystem preparation preserves that identity when
+the effective rule stays the same. Concurrent commands with the same policy
+share a registration until the last runner releases it. Each approved root
+grants the corresponding package the access permitted by its filesystem rule.
+
 The crate is an independent implementation. It contains no Codex protocol,
 telemetry, PTY, product configuration, or copied source files.
 
@@ -1088,6 +1097,10 @@ launch-logon restricting SIDs, route SIDs excluded from the default object DACL,
 `CreateProcessAsUserW`, an explicit handle list, a private desktop, atomic Job
 Object assignment through `PROC_THREAD_ATTRIBUTE_JOB_LIST`, and complete tree
 termination on startup failure, timeout, explicit kill, or owner drop.
+
+The frozen Codex runner starts its dedicated account with zero logon flags.
+Cageforge loads that account profile for AppContainer registration and keeps
+the explicitly composed child environment.
 
 Write-restricted token behavior was rechecked against the frozen command runner
 after native evidence showed that a full restricted read check blocks the child

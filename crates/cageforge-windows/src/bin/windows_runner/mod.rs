@@ -14,6 +14,8 @@ use crate::runner_protocol::{
 mod bootstrap;
 mod desktop;
 mod identity;
+mod object_security;
+mod package;
 mod process;
 mod token;
 

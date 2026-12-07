@@ -24,6 +24,7 @@ use crate::filesystem::path::{ValidatedPath, ValidatedPathError};
 
 pub(crate) struct FilesystemPlan {
     profile_sha256: String,
+    package_policy_sha256: String,
     targets: Vec<FilesystemPlanTarget>,
     missing: Vec<MissingFilesystemTarget>,
     profile_anchor: PathBuf,
@@ -36,6 +37,7 @@ pub(crate) struct FilesystemPlanTarget {
 }
 
 pub(crate) struct MissingFilesystemTarget {
+    protected_access: Option<FilesystemPlanAccess>,
     path: PathBuf,
     anchor: Option<ValidatedPath>,
     kind: MissingFilesystemTargetKind,
@@ -156,6 +158,10 @@ impl FilesystemPlan {
 
     pub(crate) fn profile_sha256(&self) -> &str {
         &self.profile_sha256
+    }
+
+    pub(crate) fn package_policy_sha256(&self) -> &str {
+        &self.package_policy_sha256
     }
 
     pub(crate) fn profile_anchor(&self) -> &Path {
@@ -282,7 +288,7 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
                 if source.kind() == std::io::ErrorKind::NotFound
                     && missing == MissingPathBehavior::Skip =>
             {
-                self.insert_missing(path, MissingFilesystemTargetKind::SkippedScope, None)?;
+                self.insert_missing(path, MissingFilesystemTargetKind::SkippedScope, None, None)?;
                 Ok(false)
             }
             Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
@@ -323,6 +329,7 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
                             &path,
                             MissingFilesystemTargetKind::ReadOnly,
                             Some(write_root),
+                            None,
                         )?;
                     }
                     Err(source) => {
@@ -417,6 +424,7 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
         path: &Path,
         kind: MissingFilesystemTargetKind,
         required_root: Option<&Path>,
+        protected_access: Option<FilesystemPlanAccess>,
     ) -> Result<(), FilesystemPlanError> {
         let anchor = match kind {
             MissingFilesystemTargetKind::SkippedScope => None,
@@ -428,6 +436,7 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
         self.missing
             .entry(key)
             .or_insert_with(|| MissingFilesystemTarget {
+                protected_access,
                 path: path.to_path_buf(),
                 anchor,
                 kind,
@@ -461,7 +470,7 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
             for protected in protected_paths {
                 let path = root.join(&protected);
                 let policy_path = policy_root.join(protected);
-                match self
+                let protected_access = match self
                     .prepared
                     .filesystem_access_for_path(self.backend, &policy_path)?
                 {
@@ -473,8 +482,9 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
                     FilesystemDecision::ExternallyEnforced => {
                         return Err(FilesystemPlanError::ExternalPath { path: policy_path });
                     }
-                    FilesystemDecision::Read | FilesystemDecision::Deny => {}
-                }
+                    FilesystemDecision::Read => FilesystemPlanAccess::ReadOnly,
+                    FilesystemDecision::Deny => FilesystemPlanAccess::Deny,
+                };
                 match fs::symlink_metadata(&path) {
                     Ok(_) => self.insert_existing_with_policy_path(
                         &path,
@@ -489,6 +499,7 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
                             &path,
                             MissingFilesystemTargetKind::Protected,
                             Some(root),
+                            Some(protected_access),
                         )?;
                     }
                     Err(source) => {
@@ -512,9 +523,11 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
             .map(|target| target.path.final_path().to_path_buf())
             .ok_or(FilesystemPlanError::MissingReadablePlatformBase)?;
         let missing = self.missing.into_values().collect::<Vec<_>>();
-        let profile_sha256 = profile_digest(&targets, &missing);
+        let profile_sha256 = profile_digest(&targets, &missing, false);
+        let package_policy_sha256 = profile_digest(&targets, &missing, true);
         Ok(FilesystemPlan {
             profile_sha256,
+            package_policy_sha256,
             targets,
             missing,
             profile_anchor,
@@ -707,7 +720,11 @@ fn scan_glob(
     Ok(matches.into_values().collect())
 }
 
-fn profile_digest(targets: &[FilesystemPlanTarget], missing: &[MissingFilesystemTarget]) -> String {
+fn profile_digest(
+    targets: &[FilesystemPlanTarget],
+    missing: &[MissingFilesystemTarget],
+    for_package: bool,
+) -> String {
     let mut records = Vec::new();
     for target in targets {
         records.push((
@@ -717,7 +734,7 @@ fn profile_digest(targets: &[FilesystemPlanTarget], missing: &[MissingFilesystem
         ));
         if target.origins.read_only {
             records.push((
-                4,
+                if for_package { 10 } else { 4 },
                 canonical_path_units(target.path.final_path()),
                 Vec::new(),
             ));
@@ -738,6 +755,14 @@ fn profile_digest(targets: &[FilesystemPlanTarget], missing: &[MissingFilesystem
         }
     }
     for target in missing {
+        // Package identity follows the declared protected path and its effective access.
+        // The native ACL journal separately retains its missing-path anchor and creation state.
+        if for_package && let Some(access) = target.protected_access {
+            let path = canonical_path_units(&target.path);
+            records.push((access_digest_tag(access), path.clone(), Vec::new()));
+            records.push((6, path, Vec::new()));
+            continue;
+        }
         records.push((
             missing_digest_tag(target.kind),
             canonical_path_units(&target.path),
@@ -751,7 +776,11 @@ fn profile_digest(targets: &[FilesystemPlanTarget], missing: &[MissingFilesystem
     records.sort();
     records.dedup();
     let mut digest = Sha256::new();
-    digest.update(b"cageforge-windows-filesystem-profile-v1\0");
+    if for_package {
+        digest.update(b"cageforge-windows-appcontainer-policy-v1\0");
+    } else {
+        digest.update(b"cageforge-windows-filesystem-profile-v1\0");
+    }
     for (kind, path, anchor) in records {
         digest.update([kind]);
         update_units(&mut digest, &path);
@@ -947,6 +976,50 @@ mod tests {
         let second = plan(&workspace, &minimal, second.clone(), second);
 
         assert_eq!(first.profile_sha256(), second.profile_sha256());
+    }
+
+    #[test]
+    fn package_identity_preserves_protected_policy_across_materialization() {
+        let temporary = tempfile::tempdir().unwrap();
+        let minimal = temporary.path().join("minimal");
+        let workspace = temporary.path().join("workspace");
+        let path = workspace.join(".profile-guard");
+        std::fs::create_dir(&minimal).unwrap();
+        std::fs::create_dir(&workspace).unwrap();
+        let rules = [
+            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(absolute(&workspace), AccessMode::Write),
+        ];
+        let base = FilesystemPolicy::restricted(rules.clone());
+        let protected = base
+            .clone()
+            .with_additional_protected_relative_path(".profile-guard")
+            .unwrap();
+        let lower =
+            |policy: &FilesystemPolicy| plan(&workspace, &minimal, policy.clone(), policy.clone());
+        let absent = lower(&protected);
+        assert_ne!(
+            absent.package_policy_sha256(),
+            lower(&base).package_policy_sha256()
+        );
+        std::fs::create_dir(&path).unwrap();
+        let present = lower(&protected);
+        assert_eq!(
+            absent.package_policy_sha256(),
+            present.package_policy_sha256()
+        );
+        assert_ne!(absent.profile_sha256(), present.profile_sha256());
+        let denied = FilesystemPolicy::restricted(
+            rules
+                .into_iter()
+                .chain([FilesystemRule::new(absolute(&path), AccessMode::Deny)]),
+        )
+        .with_additional_protected_relative_path(".profile-guard")
+        .unwrap();
+        assert_ne!(
+            present.package_policy_sha256(),
+            lower(&denied).package_policy_sha256()
+        );
     }
 
     #[test]

@@ -181,6 +181,7 @@ impl WindowsBackend {
             capability_sids.push(local_ipc.capability_sid().to_owned());
         }
         let request = PendingRunnerSpawnRequest {
+            package_tag: enforcement.package_tag().to_owned(),
             command: encode_command(command.program(), command.args())?,
             working_directory: encode_field(
                 "working directory",

@@ -2,6 +2,9 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "support/package_reads.rs"]
+mod package_reads;
+
 use std::ffi::c_void;
 use std::fs;
 use std::io::{self, Read, Write};
