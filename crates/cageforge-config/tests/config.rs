@@ -1753,6 +1753,8 @@ fn exposes_json_schema_and_structured_diagnostics() {
         serde_json::from_str(&schema).expect("schema is valid JSON");
     assert_eq!(schema_json["type"], "object");
     let schema_text = schema_json.to_string();
+    assert!(!schema_text.contains("\"named_pipes\""));
+    assert!(schema_text.contains("\"windows_named_pipe_mode\""));
     assert!(schema_text.contains("workspace_roots"));
     assert!(schema_text.contains("root"));
     assert!(schema_text.contains("description"));

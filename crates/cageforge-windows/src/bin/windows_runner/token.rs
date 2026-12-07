@@ -123,7 +123,6 @@ impl RestrictedPrimaryToken {
         expected_user_sid: &str,
     ) -> Result<Self, TokenHardeningError> {
         let capability_sids = &request.capability_sids;
-        let strict_local_ipc = request.strict_local_ipc;
         let route_sid = request.route_sid.as_deref();
         if capability_sids.is_empty() {
             return Err(TokenHardeningError::MissingCapabilitySid);
@@ -146,21 +145,19 @@ impl RestrictedPrimaryToken {
         let everyone = LocalSid::parse("Everyone", EVERYONE_SID)?;
 
         // Direct uses the verified AppContainer package for filesystem access.
-        // Keep the restricting identities for offline, routed, and strict IPC launches.
+        // Keep the restricting identities for offline and proxy-routed launches.
         let mut restricting = Vec::new();
-        if request.account != RunnerAccount::Online || route.is_some() || strict_local_ipc {
+        if request.account != RunnerAccount::Online || route.is_some() {
             let entry = |sid| SID_AND_ATTRIBUTES {
                 Sid: sid,
                 Attributes: 0,
             };
             restricting.extend(capabilities.iter().map(|sid| entry(sid.0)));
-            restricting.push(entry(if strict_local_ipc { logon.0 } else { user.0 }));
+            restricting.push(entry(user.0));
             if let Some(route) = &route {
                 restricting.push(entry(route.0));
             }
-            if !strict_local_ipc {
-                restricting.extend([entry(logon.0), entry(everyone.0)]);
-            }
+            restricting.extend([entry(logon.0), entry(everyone.0)]);
         }
         let expected_restricting = canonical_sid_set(
             restricting
@@ -172,20 +169,12 @@ impl RestrictedPrimaryToken {
         }
 
         let handle = create_restricted_token(base.as_raw_handle() as _, &restricting)?;
-        let default_dacl_sids = if strict_local_ipc {
-            capabilities
-                .iter()
-                .map(|sid| sid.0)
-                .chain(std::iter::once(logon.0))
-                .collect::<Vec<_>>()
-        } else {
-            capabilities
-                .iter()
-                .map(|sid| sid.0)
-                .chain(std::iter::once(logon.0))
-                .chain(std::iter::once(everyone.0))
-                .collect::<Vec<_>>()
-        };
+        let default_dacl_sids = capabilities
+            .iter()
+            .map(|sid| sid.0)
+            .chain(std::iter::once(logon.0))
+            .chain(std::iter::once(everyone.0))
+            .collect::<Vec<_>>();
         set_default_dacl(handle.as_raw_handle() as _, &default_dacl_sids)?;
         enable_change_notify(handle.as_raw_handle() as _)?;
         verify_token(

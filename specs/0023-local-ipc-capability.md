@@ -14,17 +14,8 @@ or fail-closed semantics.
 
 ## Purpose
 
-`LocalIpcEndpoint` is Cageforge's platform-neutral description of one local
-IPC endpoint. It keeps the high-level policy and permission model identical
-while allowing each native backend to use its own endpoint primitive.
-
-The public endpoint variants are:
-
-- `UnixSocket(AbsolutePath)` on Linux and macOS;
-- `WindowsNamedPipe(NamedPipeName)` on Windows.
-
-A Windows named pipe is never represented as a Unix path and is never silently
-converted into TCP loopback.
+`LocalIpcEndpoint::UnixSocket(AbsolutePath)` identifies a pathname socket on
+Linux and macOS. Windows profiles select a named-pipe mode for the entire command.
 
 ## Configuration
 
@@ -57,14 +48,14 @@ The canonical values are `strict` and `os_policy`. Omitting the setting selects
 
 | Mode | Required behavior for the program and its descendants |
 | --- | --- |
-| `strict` | An empty list denies all user-created local named pipes. A nonempty list permits only the reviewed endpoints. Enforce this for read, write and duplex access from the first instruction of untrusted code. The Windows backend returns a typed unsupported error before spawn whenever it cannot enforce this contract for an arbitrary executable. |
+| `strict` | Requires isolation from all user-created local named pipes. Enforce this for read, write and duplex access from the first instruction of untrusted code. The Windows backend returns a typed unsupported error before spawn whenever it cannot enforce this contract for an arbitrary executable. |
 | `os_policy` | Windows evaluates local named-pipe access using the sandbox process token and the pipe's existing security descriptor. A program may open an unlisted local pipe when Windows permits it. Opening a particular pipe is never guaranteed. Cageforge grants no extra Windows rights and does not edit pipe ACLs for this mode. |
 
 When resolving a TOML profile for Windows, reject an explicit
 `local_ipc.named_pipes` field after inheritance and overlay selection,
 including an empty list. Report the unsupported field and the two mode
 choices. Other targets can load the same document and resolve their own
-overlays. The typed Rust policy model can still express strict endpoints.
+overlays. The Rust API exposes the mode as the only Windows pipe setting.
 
 Use the Windows platform overlay in an owner-controlled profile:
 
@@ -76,8 +67,7 @@ windows_named_pipe_mode = "os_policy"
 Use `os_policy` only on an explicit owner request allowed by all mandatory
 ceilings. A mandatory strict boundary wins. Refuse a conflicting request
 before spawn. A guest, template or retry cannot relax a mandatory policy.
-Combining `os_policy` with an explicit pipe allowlist or deny rule is invalid:
-an exact endpoint promise cannot be represented in that mode. Reject unknown
+Reject unknown
 values. Selecting a Windows overlay leaves Unix-socket policy on other OSes
 intact. An explicitly selected Windows mode on a non-Windows native request is
 unsupported. Keep network, filesystem, process tree, approval, standard
@@ -111,8 +101,7 @@ own classifications. No confirmation dialog or diagnostic grants authority.
 ## Validation
 
 The policy layer rejects empty values, NULs, relative or parent-traversing Unix
-paths, remote named-pipe namespaces, malformed pipe names, duplicate endpoints,
-and names exceeding the backend-supported bound. Invalid values fail before
+paths, and duplicate Unix endpoints. Invalid values fail before
 composition or process creation.
 
 ## Native enforcement
@@ -129,7 +118,7 @@ The Windows backend must reject strict arbitrary-command launches until its nati
 Rust, Python, and Java expose the same endpoint kinds, endpoint values,
 configuration behavior, and structured error categories. Python exposes frozen
 `LocalIpcEndpoint` values with a `kind` and validated `value`; Kotlin exposes
-the corresponding sealed `UnixSocket` and `WindowsNamedPipe` types. The
+the corresponding sealed `UnixSocket` type. The
 ordinary network-capability list remains available for generic network rules,
 but LocalIpc consumers do not need to parse transport-prefixed strings.
 FFI boundaries must not return raw error strings, cross-language panics, or
@@ -138,13 +127,11 @@ generated/updated with the corresponding binding changes.
 
 ## Verification
 
-Verify the default, explicit strict mode, empty and exact lists, pre-spawn refusal,
+Verify the default, explicit strict mode, rejection of the removed list field, pre-spawn refusal,
 absence of retry, incompatible rules and owner-ceiling precedence. In an
 explicit OS-policy launch, compare the child and a descendant against native
 Windows access to test-owned permitted and denied pipes. Check all other
-requested restrictions independently. A future strict backend must prove
-allowed and unlisted sibling outcomes for read, write and duplex from
-arbitrary native code and its descendants. Verify diagnostic parity for Rust,
+requested restrictions independently. Verify diagnostic parity for Rust,
 the CLI (human and JSON), Python and Java/Kotlin. Retain Unix-socket coverage.
 
 Every checked-in TOML example is loaded through the Rust configuration API.

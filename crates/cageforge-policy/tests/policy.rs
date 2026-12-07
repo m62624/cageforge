@@ -17,29 +17,6 @@ use std::path::Path;
 fn local_ipc_endpoints_validate_and_preserve_their_platform_kind() {
     let unix = LocalIpcEndpoint::unix_socket("/run/service.sock").expect("absolute socket");
     assert_eq!(unix.unix_path(), Some(Path::new("/run/service.sock")));
-    assert!(unix.named_pipe().is_none());
-
-    let pipe = LocalIpcEndpoint::windows_named_pipe(r"\\.\pipe\service").expect("local named pipe");
-    assert_eq!(pipe.named_pipe(), Some(r"\\.\pipe\service"));
-    assert!(pipe.unix_path().is_none());
-
-    let upper = LocalIpcEndpoint::windows_named_pipe(r"\\.\PIPE\SERVICE").expect("pipe case");
-    assert_eq!(upper, pipe);
-}
-
-#[test]
-fn local_ipc_rejects_remote_and_ambiguous_named_pipe_names() {
-    for name in [
-        r"\\server\pipe\service",
-        r"service",
-        r"\\.\pipe\service\child",
-        r"\\.\pipe\",
-    ] {
-        assert!(matches!(
-            LocalIpcEndpoint::windows_named_pipe(name),
-            Err(PolicyError::InvalidLocalIpcEndpoint { .. })
-        ));
-    }
 }
 
 #[test]
@@ -58,18 +35,15 @@ fn typed_local_ipc_rules_are_exposed_and_normalized() {
 #[test]
 fn windows_named_pipes_do_not_implicitly_enable_networking() {
     let policy = NetworkPolicy::disabled()
-        .with_local_ipc(
-            LocalIpcEndpoint::windows_named_pipe(r"\\.\pipe\service").expect("pipe"),
-            DomainAccess::Allow,
-        )
-        .expect("named-pipe rule");
+        .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
+        .expect("OS policy");
     assert_eq!(policy.mode(), NetworkMode::Disabled);
     assert_eq!(policy.unix_socket_mode(), UnixSocketMode::Disabled);
 }
 
 #[test]
 fn typed_local_ipc_rules_reject_duplicate_endpoints() {
-    let endpoint = LocalIpcEndpoint::windows_named_pipe(r"\\.\pipe\service").expect("pipe");
+    let endpoint = LocalIpcEndpoint::unix_socket("/tmp/service.sock").expect("socket");
     let policy = NetworkPolicy::enabled()
         .with_local_ipc(endpoint.clone(), DomainAccess::Allow)
         .expect("first rule");

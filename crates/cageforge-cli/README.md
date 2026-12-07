@@ -377,6 +377,6 @@ Native commands use strict IPC isolation by default. The Windows backend returns
 windows_named_pipe_mode = "os_policy"
 ```
 
-Select this profile only for commands permitted to contact other local applications. An exact pipe list or mandatory strict ceiling prevents this opt-in. Filesystem, network and process policies apply independently.
+Select this profile only for commands permitted to contact other local applications. A mandatory strict ceiling prevents this opt-in. Filesystem, network and process policies apply independently.
 
 Use `cageforge-cli --diagnostic-format json run --config sandbox.toml --profile tool -- PROGRAM` to receive structured runtime diagnostics on stderr. Human-readable diagnostics are the default.

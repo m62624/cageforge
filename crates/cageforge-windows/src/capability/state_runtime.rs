@@ -327,23 +327,6 @@ impl CapabilityState {
         &self.named_pipe_acls
     }
 
-    pub(crate) fn begin_named_pipe_acl(
-        &mut self,
-        object: NamedPipeAclObject,
-    ) -> Result<(), CapabilityStateError> {
-        if self
-            .named_pipe_acls
-            .iter()
-            .any(|existing| existing.name.eq_ignore_ascii_case(&object.name))
-        {
-            return Err(CapabilityStateError::DuplicateNamedPipe);
-        }
-        self.named_pipe_acls.push(object);
-        self.named_pipe_acls
-            .sort_by(|left, right| left.name.cmp(&right.name));
-        self.validate()
-    }
-
     pub(crate) fn resolve_named_pipe_acl(
         &mut self,
         name: &str,
@@ -361,22 +344,6 @@ impl CapabilityState {
         }
         self.named_pipe_acls
             .retain(|object| !object.name.eq_ignore_ascii_case(name));
-        self.validate()
-    }
-
-    pub(crate) fn update_named_pipe_acl_current(
-        &mut self,
-        name: &str,
-        current: PersistedDacl,
-    ) -> Result<(), CapabilityStateError> {
-        let Some(object) = self
-            .named_pipe_acls
-            .iter_mut()
-            .find(|object| object.name.eq_ignore_ascii_case(name))
-        else {
-            return Err(CapabilityStateError::InvalidNamedPipeAcl);
-        };
-        object.current = current;
         self.validate()
     }
 

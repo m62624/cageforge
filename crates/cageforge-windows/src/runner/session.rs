@@ -52,7 +52,6 @@ pub(crate) struct PendingRunnerSpawnRequest {
     pub(crate) environment_block: Vec<u16>,
     pub(crate) package_tag: String,
     pub(crate) capability_sids: Vec<String>,
-    pub(crate) strict_local_ipc: bool,
     pub(crate) route_sid: Option<String>,
     pub(crate) account: RunnerAccount,
 }
@@ -440,7 +439,6 @@ impl PendingRunnerSpawnRequest {
             environment_block: self.environment_block,
             package_tag: self.package_tag,
             capability_sids: self.capability_sids,
-            strict_local_ipc: self.strict_local_ipc,
             route_sid: self.route_sid,
             account: self.account,
             standard_handles,

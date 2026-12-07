@@ -40,7 +40,7 @@ pub use filesystem::FilesystemPolicy;
 pub use filesystem::FilesystemRule;
 pub use filesystem::FilesystemTarget;
 pub use filesystem::MissingPathBehavior;
-pub use local_ipc::{AbsolutePath, LocalIpcEndpoint, NamedPipeName};
+pub use local_ipc::{AbsolutePath, LocalIpcEndpoint};
 pub use network::DomainAccess;
 pub use network::DomainMode;
 pub use network::DomainRule;

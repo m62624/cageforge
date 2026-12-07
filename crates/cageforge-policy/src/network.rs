@@ -374,16 +374,6 @@ impl NetworkPolicy {
         mut self,
         mode: WindowsNamedPipeMode,
     ) -> Result<Self, PolicyError> {
-        if mode == WindowsNamedPipeMode::OsPolicy
-            && self
-                .local_ipc
-                .iter()
-                .any(|rule| rule.endpoint().named_pipe().is_some())
-        {
-            return Err(PolicyError::InvalidRule {
-                message: "os_policy conflicts with explicit Windows named-pipe rules".into(),
-            });
-        }
         self.windows_named_pipe_mode = mode;
         Ok(self)
     }
@@ -399,13 +389,6 @@ impl NetworkPolicy {
                 message: "local-IPC rules cannot be added to an external policy".to_owned(),
             });
         }
-        if self.windows_named_pipe_mode == WindowsNamedPipeMode::OsPolicy
-            && endpoint.named_pipe().is_some()
-        {
-            return Err(PolicyError::InvalidRule {
-                message: "os_policy conflicts with explicit Windows named-pipe rules".into(),
-            });
-        }
         if self
             .local_ipc
             .iter()
@@ -414,7 +397,6 @@ impl NetworkPolicy {
             let endpoint_value = endpoint
                 .unix_path()
                 .map(|path| format!("unix:{}", path.display()))
-                .or_else(|| endpoint.named_pipe().map(|name| format!("pipe:{name}")))
                 .unwrap_or_else(|| "local-ipc".to_owned());
             return Err(PolicyError::InvalidLocalIpcEndpoint {
                 endpoint: endpoint_value,
@@ -425,9 +407,7 @@ impl NetworkPolicy {
         if let Some(path) = endpoint.unix_path() {
             // Unix sockets are lowered through the network namespace on
             // POSIX backends, so a typed Unix endpoint opts into the network
-            // boundary when no explicit mode was supplied. Windows named
-            // pipes are kernel objects rather than network sockets and must
-            // remain compatible with NetworkMode::Disabled.
+            // boundary when no explicit mode was supplied.
             if self.mode == NetworkMode::Disabled {
                 self.mode = NetworkMode::Enabled;
             }
