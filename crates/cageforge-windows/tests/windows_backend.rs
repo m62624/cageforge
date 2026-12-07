@@ -637,6 +637,20 @@ fn direct_internet_capability_matches_network_policy() {
 }
 
 #[test]
+fn direct_network_supports_schannel_client_credentials() {
+    with_network_fixture(|backend, workspace, fixture| {
+        run_network_probe(
+            backend,
+            workspace,
+            fixture,
+            NetworkPolicy::unrestricted(),
+            "direct-schannel",
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        );
+    });
+}
+
+#[test]
 fn disabled_network_blocks_icmp_loopback_echo() {
     with_network_fixture(|backend, workspace, fixture| {
         verify_test_host_icmp_echo(fixture);
@@ -1616,6 +1630,15 @@ fn elevated_setup_rejects_a_reparse_state_root_before_touching_its_target() {
 
 #[test]
 fn restricted_command_can_start_a_native_runtime_program() {
+    check_concurrent_native_commands(NetworkPolicy::disabled());
+}
+
+#[test]
+fn direct_commands_can_start_concurrently() {
+    check_concurrent_native_commands(NetworkPolicy::unrestricted());
+}
+
+fn check_concurrent_native_commands(network: NetworkPolicy) {
     let _setup_test_guard = setup_test_lock();
     let temporary = tempfile::tempdir().expect("temporary directory");
     let state_base_directory = temporary.path().join("state");
@@ -1653,7 +1676,7 @@ fn restricted_command_can_start_a_native_runtime_program() {
             FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
             FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
         ]),
-        NetworkPolicy::disabled()
+        network
             .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
             .expect("explicit OS policy"),
     );
@@ -1719,6 +1742,15 @@ fn restricted_command_can_start_a_native_runtime_program() {
 
 #[test]
 fn explicit_read_file_root_supports_launch_and_exact_acl_cleanup() {
+    check_read_file_root_and_cleanup(NetworkPolicy::disabled());
+}
+
+#[test]
+fn direct_file_grants_preserve_read_isolation_and_cleanup() {
+    check_read_file_root_and_cleanup(NetworkPolicy::unrestricted());
+}
+
+fn check_read_file_root_and_cleanup(network: NetworkPolicy) {
     let _setup_test_guard = setup_test_lock();
     let temporary = tempfile::tempdir().expect("temporary state");
     let config = WindowsSetupConfig::new()
@@ -1847,7 +1879,8 @@ fn explicit_read_file_root_supports_launch_and_exact_acl_cleanup() {
         let (request, effective, context) = request_with_filesystem_environment(
             workspace.path(),
             filesystem,
-            NetworkPolicy::disabled()
+            network
+                .clone()
                 .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
                 .expect("Windows policy for file test"),
             command,

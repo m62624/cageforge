@@ -150,6 +150,8 @@ fn run() -> Result<(), String> {
     match mode.as_str() {
         "denied-read" => denied_read(),
         #[cfg(target_os = "windows")]
+        "direct-schannel" => check_schannel_client(),
+        #[cfg(target_os = "windows")]
         "internet-client-present" => check_internet_client(true),
         #[cfg(target_os = "windows")]
         "internet-client-absent" => check_internet_client(false),
@@ -631,6 +633,46 @@ fn denied_read() -> Result<(), String> {
             "read denied host device path {denied_read_device:?}: {error}"
         )),
     }
+}
+
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn check_schannel_client() -> Result<(), String> {
+    use windows_sys::Win32::Security::Authentication::Identity::{
+        AcquireCredentialsHandleW, FreeCredentialsHandle, SCH_CRED_NO_DEFAULT_CREDS,
+        SCH_CREDENTIALS, SCH_CREDENTIALS_VERSION, SECPKG_CRED_OUTBOUND, UNISP_NAME_W,
+    };
+    use windows_sys::Win32::Security::Credentials::SecHandle;
+
+    let config = SCH_CREDENTIALS {
+        dwVersion: SCH_CREDENTIALS_VERSION,
+        dwFlags: SCH_CRED_NO_DEFAULT_CREDS,
+        ..Default::default()
+    };
+    let mut handle = SecHandle::default();
+    let mut expiry = 0;
+    let status = unsafe {
+        AcquireCredentialsHandleW(
+            std::ptr::null(),
+            UNISP_NAME_W,
+            SECPKG_CRED_OUTBOUND,
+            std::ptr::null(),
+            (&raw const config).cast(),
+            None,
+            std::ptr::null(),
+            &raw mut handle,
+            &raw mut expiry,
+        )
+    };
+    if status != 0 {
+        return Err(format!(
+            "Schannel outbound credential initialization failed: {status:#010x}"
+        ));
+    }
+    unsafe {
+        FreeCredentialsHandle(&handle);
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
