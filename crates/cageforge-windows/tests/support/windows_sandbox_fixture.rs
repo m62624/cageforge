@@ -57,8 +57,7 @@ use windows_sys::Win32::System::StationsAndDesktops::{
 use windows_sys::Win32::System::Threading::{
     CREATE_PROCESS_LOGON_FLAGS, CREATE_SUSPENDED, CreateProcessWithTokenW, EVENT_MODIFY_STATE,
     GetCurrentProcess, GetCurrentThreadId, GetExitCodeProcess, OpenEventW, OpenProcessToken,
-    PROCESS_INFORMATION, ResumeThread, STARTUPINFOW, SetEvent, TerminateProcess,
-    WaitForSingleObject,
+    PROCESS_INFORMATION, ResumeThread, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
 };
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
@@ -78,8 +77,6 @@ const NAMED_PIPE_DENIED: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_NAMED_PIPE_DE
 // slow Windows/WFP handshake is reported by the sandbox boundary instead of
 // being converted into a misleading empty EOF.
 const FIXTURE_IO_TIMEOUT: Duration = Duration::from_secs(30);
-#[cfg(target_os = "windows")]
-const UNRELATED_HANDLE: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_UNRELATED_HANDLE";
 #[cfg(target_os = "windows")]
 const UNRELATED_NAMED_OBJECT: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_UNRELATED_NAMED_OBJECT";
 
@@ -163,13 +160,7 @@ fn run() -> Result<(), String> {
         "direct-smb-denied" => direct_smb_denied(),
         "direct-http" => direct_http(),
         "gated-direct-http" => {
-            let mut signal = [0; 1];
-            std::io::stdin()
-                .read_exact(&mut signal)
-                .map_err(|e| e.to_string())?;
-            if signal != [1] {
-                return Err("unexpected release signal".into());
-            }
+            wait_for_release()?;
             direct_http()
         }
         "direct-powershell-denied" => direct_powershell_denied(),
@@ -199,7 +190,7 @@ fn run() -> Result<(), String> {
         "private-desktop" => private_desktop(),
         "process-broker" => process_broker(),
         "shell-activation" => shell_activation(),
-        "unrelated-handle" => signal_unrelated_handle(),
+        "unrelated-handle" => wait_for_release(),
         "unrelated-named-object" => signal_unrelated_named_object(),
         "named-pipe" => named_pipe_probe(),
         "named-pipe-descendant" => named_pipe_descendant_probe(),
@@ -474,28 +465,15 @@ fn shell_activation() -> Result<(), String> {
     Err("shell-activation probe requires Windows".to_string())
 }
 
-#[cfg(target_os = "windows")]
-#[allow(unsafe_code)]
-fn signal_unrelated_handle() -> Result<(), String> {
-    let raw_handle = environment(UNRELATED_HANDLE)?
-        .to_string_lossy()
-        .parse::<isize>()
-        .map_err(|error| format!("parse unrelated parent handle: {error}"))?;
-    if raw_handle == 0 {
-        return Err("unrelated parent handle was null".to_string());
+fn wait_for_release() -> Result<(), String> {
+    let mut signal = [0; 1];
+    std::io::stdin()
+        .read_exact(&mut signal)
+        .map_err(|e| e.to_string())?;
+    if signal != [1] {
+        return Err("unexpected release signal".into());
     }
-    // HANDLE values are process-local. A numeric value that is invalid in the
-    // sandbox can coincidentally identify one of its own handles, so the
-    // child-side result is not evidence that the parent's Event crossed the
-    // boundary. The parent verifies the only authoritative property: its
-    // original Event remains unsignaled before, during, and after this probe.
-    let _ = unsafe { SetEvent(raw_handle as *mut _) };
     Ok(())
-}
-
-#[cfg(not(target_os = "windows"))]
-fn signal_unrelated_handle() -> Result<(), String> {
-    Err("unrelated-handle probe requires Windows".to_string())
 }
 
 #[cfg(target_os = "windows")]

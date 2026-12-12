@@ -78,7 +78,6 @@ const SANDBOX_FIXTURE_NAMED_PIPE_ALLOWED: &str =
     "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_NAMED_PIPE_ALLOWED";
 const SANDBOX_FIXTURE_NAMED_PIPE_DENIED: &str =
     "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_NAMED_PIPE_DENIED";
-const SANDBOX_FIXTURE_UNRELATED_HANDLE: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_UNRELATED_HANDLE";
 const SANDBOX_FIXTURE_UNRELATED_NAMED_OBJECT: &str =
     "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_UNRELATED_NAMED_OBJECT";
 const PARENT_DEATH_MODE: &str = "CAGEFORGE_WINDOWS_PARENT_DEATH_MODE";
@@ -889,19 +888,64 @@ fn start_access_probe(
 }
 
 #[allow(unsafe_code)]
-fn unrelated_inheritable_event() -> OwnedHandle {
-    let inheritable = SECURITY_ATTRIBUTES {
-        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: std::ptr::null_mut(),
-        bInheritHandle: 1,
+fn check_unrelated_handle_exclusion(
+    backend: &WindowsBackend,
+    workspace: &Path,
+    fixture: &Path,
+    sentinel: &Path,
+) {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Foundation::{
+        ERROR_SHARING_VIOLATION, HANDLE_FLAG_INHERIT, SetHandleInformation,
     };
-    let event = unsafe { CreateEventW(&inheritable, 1, 0, std::ptr::null()) };
-    assert!(
-        !event.is_null(),
-        "create unrelated inheritable parent Event: Windows error {}",
-        unsafe { GetLastError() }
+
+    // Windows keeps exclusive sharing in effect until the final copy of this
+    // file handle closes, including any copy inherited into another process.
+    let exclusive = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .share_mode(0)
+        .open(sentinel)
+        .expect("create exclusive parent file");
+    assert_ne!(
+        unsafe {
+            SetHandleInformation(
+                exclusive.as_raw_handle() as _,
+                HANDLE_FLAG_INHERIT,
+                HANDLE_FLAG_INHERIT,
+            )
+        },
+        0
     );
-    unsafe { OwnedHandle::from_raw_handle(event as RawHandle) }
+    assert_eq!(
+        fs::File::open(sentinel).unwrap_err().raw_os_error(),
+        Some(ERROR_SHARING_VIOLATION as i32)
+    );
+    let environment = EnvironmentSpec::inherit_core()
+        .with_var(SANDBOX_FIXTURE_MODE, "unrelated-handle")
+        .expect("handle fixture mode");
+    let (command, effective, context) = restricted_request_with_environment(
+        workspace,
+        access_fixture_command(fixture),
+        environment,
+    );
+    let command = command.with_stdio(
+        cageforge_command::StdioSpec::captured().with_stdin(cageforge_command::StdioMode::Pipe),
+    );
+    let prepared = backend
+        .prepare(BackendRequest::new(&command, &effective), &context)
+        .expect("prepare handle probe");
+    let mut child = backend.spawn(prepared).expect("spawn handle probe");
+    drop(exclusive);
+    let _reopened = fs::File::open(sentinel)
+        .expect("the live sandbox or runner retained an unrelated parent handle");
+    assert!(child.try_wait().expect("poll handle probe").is_none());
+    child
+        .stdin()
+        .expect("fixture input")
+        .write_all(&[1])
+        .expect("release handle probe");
+    wait_for_network_probe(&mut child, "unrelated-handle");
 }
 
 #[allow(unsafe_code)]
@@ -1715,6 +1759,7 @@ fn check_concurrent_native_commands(network: NetworkPolicy) {
         .expect("absolute setup helper")
         .with_command_runner_path(runner)
         .expect("absolute command runner");
+    let workspace = tempfile::tempdir().expect("workspace");
     let setup = WindowsSetup::new(config);
     let cleanup = SetupCleanup {
         setup: &setup,
@@ -1728,7 +1773,6 @@ fn check_concurrent_native_commands(network: NetworkPolicy) {
             .expect("bounded timeout"),
     )
     .expect("native runtime backend");
-    let workspace = tempfile::tempdir().expect("workspace");
     let minimal_runtime = workspace.path().join(".cageforge-test-runtime");
     fs::create_dir_all(&minimal_runtime).expect("minimal runtime fixture directory");
     let system_root = PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot"));
@@ -1821,6 +1865,8 @@ fn check_read_file_root_and_cleanup(network: NetworkPolicy) {
             "CARGO_BIN_EXE_cageforge-windows-command-runner"
         )))
         .expect("command runner");
+    let workspace = tempfile::tempdir().expect("workspace");
+    let resources = tempfile::tempdir().expect("external resources");
     let setup = WindowsSetup::new(config);
     let mut cleanup = SetupCleanup {
         setup: &setup,
@@ -1834,9 +1880,7 @@ fn check_read_file_root_and_cleanup(network: NetworkPolicy) {
             .expect("bounded probe"),
     )
     .expect("file-root backend");
-    let workspace = tempfile::tempdir().expect("workspace");
     // Keep the file outside the writable workspace and grant only this leaf.
-    let resources = tempfile::tempdir().expect("external resources");
     let file = resources.path().join("single-resource.jar");
     let spaced_file = resources.path().join("single resource.jar");
     let sibling = resources.path().join("unrelated.txt");
@@ -2011,6 +2055,7 @@ fn runnable_windows_profile_launches_through_the_native_backend_api() {
         .expect("absolute setup helper")
         .with_command_runner_path(runner)
         .expect("absolute command runner");
+    let workspace = tempfile::tempdir().expect("runnable workspace");
     let setup = WindowsSetup::new(setup_config);
     let _cleanup = SetupCleanup {
         setup: &setup,
@@ -2024,7 +2069,6 @@ fn runnable_windows_profile_launches_through_the_native_backend_api() {
             .expect("bounded timeout"),
     )
     .expect("native Windows backend");
-    let workspace = tempfile::tempdir().expect("runnable workspace");
     let system_root = PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot"));
     let minimal_runtime = system_root.join("System32");
     let context = PathResolutionContext::new()
@@ -2093,6 +2137,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         .expect("absolute setup helper")
         .with_command_runner_path(runner)
         .expect("absolute command runner");
+    let workspace = tempfile::tempdir().expect("sandbox workspace");
     let setup = WindowsSetup::new(config);
     let mut cleanup = SetupCleanup {
         setup: &setup,
@@ -2248,7 +2293,6 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         .is_err(),
         "a verified backend did not pin its runner manifest against replacement"
     );
-    let workspace = tempfile::tempdir().expect("sandbox workspace");
     let fixture = workspace.path().join("cageforge-windows-fixture.exe");
     fs::copy(
         std::env::current_exe().expect("integration-test fixture executable"),
@@ -2397,29 +2441,12 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         );
     }
 
-    let parent_event = unrelated_inheritable_event();
-    assert_unrelated_event_is_unsignaled(&parent_event, "before the sandbox launch");
-    let mut parent_event_child = start_access_probe(
+    check_unrelated_handle_exclusion(
         &backend,
         workspace.path(),
         &access_fixture,
-        "unrelated-handle",
-        EnvironmentSpec::inherit_core()
-            .with_var(SANDBOX_FIXTURE_MODE, "unrelated-handle")
-            .expect("unrelated-handle fixture mode")
-            .with_var(
-                SANDBOX_FIXTURE_UNRELATED_HANDLE,
-                (parent_event.as_raw_handle() as isize).to_string(),
-            )
-            .expect("unrelated parent Event fixture handle"),
+        &temporary.path().join("parent-handle-sentinel"),
     );
-    assert_unrelated_event_is_unsignaled(&parent_event, "immediately after child spawn");
-    if let Err(error) = probe_result(&mut parent_event_child, "unrelated-handle") {
-        panic!("{error}");
-    }
-    assert_unrelated_event_is_unsignaled(&parent_event, "after child completion");
-    drop(parent_event_child);
-    assert_unrelated_event_is_unsignaled(&parent_event, "after child cleanup");
 
     let named_event_seed = workspace
         .path()

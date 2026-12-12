@@ -396,6 +396,10 @@ prohibit cross-job and host-desktop interaction. The desktop, token, process,
 thread, pipe, and job handles use owned RAII wrappers and are never inherited
 unless explicitly present in the process handle list.
 
+The one-shot bootstrap keeps its report pipe connected until the parent has
+authenticated the client PID and consumed the result frame. This ordering
+applies to success and failure reports during concurrent launches.
+
 An ordinary Cageforge application needs no per-launch Windows privilege or
 post-install account-right configuration. A clean current-user bootstrap is
 created with `CreateProcessW`, ordinary `STARTUPINFOW`, and

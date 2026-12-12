@@ -205,6 +205,8 @@ impl BootstrapProcess {
             }
             return Err(BootstrapError::InvalidProcessInformation);
         }
+        // Only the process handle is needed to supervise the bootstrap.
+        drop(unsafe { OwnedHandle::from_raw_handle(process.hThread as RawHandle) });
         Ok(Self {
             process: unsafe { OwnedHandle::from_raw_handle(process.hProcess as RawHandle) },
             process_id: process.dwProcessId,

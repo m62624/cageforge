@@ -313,7 +313,7 @@ fn run_inner(arguments: impl Iterator<Item = std::ffi::OsString>) -> Result<(), 
         let logon_sid = runner.logon_sid()?;
         let (process_handle, thread_handle) =
             runner.duplicate_into_parent(arguments.parent_process_id)?;
-        write_frame(
+        write_bootstrap_report(
             &mut report,
             RunnerMessage::BootstrapRunner {
                 process_id: runner.process_id,
@@ -329,7 +329,7 @@ fn run_inner(arguments: impl Iterator<Item = std::ffi::OsString>) -> Result<(), 
     match result {
         Ok(()) => Ok(()),
         Err(error) => {
-            write_frame(
+            write_bootstrap_report(
                 &mut report,
                 RunnerMessage::Failed {
                     failure: error.typed_failure(),
@@ -341,6 +341,17 @@ fn run_inner(arguments: impl Iterator<Item = std::ffi::OsString>) -> Result<(), 
             Err(BootstrapRunError::Reported)
         }
     }
+}
+
+// Keep the one-shot client connected until the parent has authenticated its PID
+// and consumed the frame. File::flush alone does not drain a Windows pipe.
+fn write_bootstrap_report(
+    pipe: &mut File,
+    message: RunnerMessage,
+) -> Result<(), crate::runner_protocol::WindowsRunnerProtocolError> {
+    write_frame(pipe, message)?;
+    pipe.sync_all()
+        .map_err(|source| crate::runner_protocol::WindowsRunnerProtocolError::Write { source })
 }
 
 impl BootstrapFailure {
