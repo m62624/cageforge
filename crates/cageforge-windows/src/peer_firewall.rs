@@ -2,7 +2,9 @@
 
 //! Setup and read-back of the loopback rule for the installed proxy receiver.
 
+use std::fs::File;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{VARIANT_FALSE, VARIANT_TRUE};
@@ -21,6 +23,7 @@ use crate::firewall_contract::{
 pub(crate) struct PeerRule<'a> {
     pub(crate) name: String,
     program: PathBuf,
+    _pinned_program: File,
     port: String,
     offline_sid: &'a str,
     package_sid: String,
@@ -33,6 +36,8 @@ pub(crate) enum PeerRuleError {
         operation: &'static str,
         source: windows::core::Error,
     },
+    #[error("cannot resolve the installed proxy receiver for Windows Firewall: {0}")]
+    Program(#[from] crate::setup_pinned_file::SetupPinnedFileError),
     #[error("cannot derive proxy peer package SID: {0:#x}")]
     Package(u32),
     #[error("expected one nonzero proxy port")]
@@ -59,10 +64,18 @@ impl<'a> PeerRule<'a> {
             return Err(PeerRuleError::Port);
         }
         let package_sid = package_sid(&proxy_peer_profile(offline_sid, port))?;
+        let pinned = crate::setup_pinned_file::open_for_readback(&program, true)?;
+        let handle = pinned.as_raw_handle() as _;
+        let final_path = crate::setup_pinned_file::final_path_for_open_handle(&program, handle)?;
+        // Firewall requires a long DOS path. Verify its ordinary spelling against
+        // the same handle before using it for either installation or read-back.
+        let program = cageforge_path::normalize_lexical_path(&final_path).into_owned();
+        crate::setup_pinned_file::verify_open_path(&program, handle, false)?;
         Ok(Self {
             name: format!("{}.proxy-peer", firewall_policy_id(owner_sid)),
             offline_sid,
             program,
+            _pinned_program: pinned,
             port: port.to_string(),
             package_sid,
         })
@@ -267,89 +280,18 @@ fn package_sid(name: &str) -> Result<String, PeerRuleError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::NetworkManagement::WindowsFirewall::{INetFwPolicy2, NetFwPolicy2};
-    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 
     #[test]
-    #[ignore = "requires an elevated disposable Windows runner"]
-    #[allow(unsafe_code)]
-    fn compare_disabled_receiver_rules() {
+    fn firewall_uses_the_same_long_program_name_for_both_path_spellings() {
         let directory = tempfile::tempdir().unwrap();
-        let program = directory
-            .path()
-            .join("cageforge-windows-command-runner.exe");
-        std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
-        let canonical = std::fs::canonicalize(&program).unwrap();
-        let long_program = canonical.to_str().unwrap().strip_prefix(r"\\?\").unwrap();
-        let account = std::env::var("CAGEFORGE_TEST_ACCOUNT_SID").unwrap();
-        let package = package_sid(&proxy_peer_profile(&account, 49001)).unwrap();
-        let user = BSTR::from(format!("O:LSD:(A;;CC;;;{account})"));
-        unsafe {
-            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
-            let policy: INetFwPolicy2 =
-                CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER).unwrap();
-            let rules = policy.Rules().unwrap();
-            for (path_label, path) in [
-                ("temp", program.as_path()),
-                ("long", Path::new(long_program)),
-            ] {
-                for (label, app, pkg, principal) in [
-                    ("network", false, false, false),
-                    ("exe", true, false, false),
-                    ("package", false, true, false),
-                    ("user", false, false, true),
-                    ("exe-package", true, true, false),
-                    ("exe-user", true, false, true),
-                    ("package-user", false, true, true),
-                    ("all", true, true, true),
-                ] {
-                    let name = BSTR::from(format!(
-                        "Cageforge.Diagnostic.{}.{}.{}",
-                        std::process::id(),
-                        path_label,
-                        label
-                    ));
-                    let rule: INetFwRule3 =
-                        CoCreateInstance(&NetFwRule, None, CLSCTX_INPROC_SERVER).unwrap();
-                    rule.SetName(&name).unwrap();
-                    rule.SetDirection(NET_FW_RULE_DIR_IN).unwrap();
-                    rule.SetAction(NET_FW_ACTION_ALLOW).unwrap();
-                    rule.SetProtocol(NET_FW_IP_PROTOCOL_TCP.0).unwrap();
-                    rule.SetLocalAddresses(&BSTR::from("127.0.0.1")).unwrap();
-                    rule.SetRemoteAddresses(&BSTR::from("127.0.0.1")).unwrap();
-                    rule.SetLocalPorts(&BSTR::from("49001")).unwrap();
-                    rule.SetRemotePorts(&BSTR::from("*")).unwrap();
-                    if app {
-                        rule.SetApplicationName(&BSTR::from_wide(
-                            &path.as_os_str().encode_wide().collect::<Vec<_>>(),
-                        ))
-                        .unwrap();
-                    }
-                    if pkg {
-                        rule.SetLocalAppPackageId(&BSTR::from(package.as_str()))
-                            .unwrap();
-                    }
-                    if principal {
-                        rule.SetLocalUserAuthorizedList(&user).unwrap();
-                    }
-                    rule.SetProfiles(NET_FW_PROFILE2_ALL.0).unwrap();
-                    rule.SetEdgeTraversal(VARIANT_FALSE).unwrap();
-                    rule.SetEnabled(VARIANT_FALSE).unwrap();
-                    match rules.Add(&rule.cast::<INetFwRule>().unwrap()) {
-                        Ok(()) => {
-                            let enabled =
-                                rules.Item(&name).and_then(|installed| installed.Enabled());
-                            rules.Remove(&name).unwrap();
-                            assert_eq!(enabled.unwrap(), VARIANT_FALSE);
-                            println!("FIREWALL-PROBE {path_label}/{label}: accepted");
-                        }
-                        Err(error) => println!("FIREWALL-PROBE {path_label}/{label}: {error}"),
-                    }
-                }
-            }
-            drop(rules);
-            drop(policy);
-            CoUninitialize();
+        let path = directory.path().join("proxy receiver regression.exe");
+        std::fs::write(&path, b"fixture").unwrap();
+        let final_path = std::fs::canonicalize(&path).unwrap();
+        let expected = cageforge_path::normalize_lexical_path(&final_path);
+        assert_ne!(expected.as_os_str(), final_path.as_os_str());
+        for supplied in [path, final_path.clone()] {
+            let rule = PeerRule::new("S-1-5-18", "S-1-5-19", &[49001], supplied).unwrap();
+            assert_eq!(rule.program.as_os_str(), expected.as_os_str());
         }
     }
 }
