@@ -1318,7 +1318,6 @@ jobs:
           $ErrorActionPreference = 'Continue'
           $reportDirectory = Join-Path $PWD 'test-reports'
           New-Item -ItemType Directory -Force -Path $reportDirectory | Out-Null
-          Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
           $featureArgs = switch ($env:FEATURE_MODE) {
             'no-default-features' { '--no-default-features' }
             'bundled-helpers' { '--features'; 'bundled-helpers' }
@@ -1336,10 +1335,10 @@ jobs:
           if (!$psec.Count -or !$server.Count -or $names -notcontains $negative) { throw 'Incomplete Windows test inventory' }
           if ($env:WINDOWS_SUITE -eq 'psec') {
             $expected = $psec.Count
-            $arguments += @('--test', 'windows_backend', '--', 'psec::', '--show-output')
+            $arguments += @('--test', 'windows_backend', '--', 'psec::')
           } else {
             $expected = $server.Count
-            $arguments += @('--', '--skip', 'psec::', '--skip', $negative, '--show-output')
+            $arguments += @('--', '--skip', 'psec::', '--skip', $negative)
           }
           & cargo @arguments 2>&1 | Tee-Object -FilePath $logPath
           $exitCode = $LASTEXITCODE
@@ -1374,7 +1373,6 @@ jobs:
           $filtered = $names.Count - $expected
           $summary = "test result: ok. $expected passed; 0 failed; 0 ignored; 0 measured; $filtered filtered out;"
           ConvertTo-Json -InputObject @($report) -Depth 8 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $reportDirectory 'report.json')
-          Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
           if ($exitCode -ne 0 -or !$output.Contains($summary)) { exit 1 }
       - name: Check Windows ARM64 target surfaces
         if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'

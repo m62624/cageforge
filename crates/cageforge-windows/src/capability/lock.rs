@@ -4,7 +4,6 @@
 
 use std::fs::File;
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
-use std::time::Instant;
 
 use thiserror::Error;
 use windows_sys::Win32::Foundation::{
@@ -19,14 +18,12 @@ use windows_sys::Win32::System::IO::{
     CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED,
 };
 
-const TIMINGS: &str = "cageforge_windows::capability::timing";
 // This bounds the entire queue of durable ACL transactions, including other hosts.
 const MUTATION_QUEUE_TIMEOUT_MS: u32 = 120_000;
 
 pub(crate) struct CapabilityLock {
     file: File,
     offset: u32,
-    timing: Option<(Instant, Instant)>,
 }
 
 #[derive(Debug, Error)]
@@ -75,11 +72,7 @@ impl CapabilityLock {
                 code: unsafe { GetLastError() },
             });
         }
-        Ok(Self {
-            file,
-            offset,
-            timing: None,
-        })
+        Ok(Self { file, offset })
     }
 
     #[allow(unsafe_code)]
@@ -109,7 +102,6 @@ impl CapabilityLock {
         let queued = unsafe { File::from_raw_handle(handle) };
         let mut operation = OVERLAPPED::default();
         operation.Anonymous.Anonymous.Offset = offset;
-        let requested = log::log_enabled!(target: TIMINGS, log::Level::Debug).then(Instant::now);
         if unsafe { LockFileEx(handle, flags, 0, 1, 0, &mut operation) } == 0 {
             let code = unsafe { GetLastError() };
             if code != ERROR_IO_PENDING {
@@ -139,7 +131,6 @@ impl CapabilityLock {
         Ok(Self {
             file: queued,
             offset,
-            timing: requested.map(|start| (start, Instant::now())),
         })
     }
 }
@@ -155,10 +146,6 @@ impl Drop for CapabilityLock {
         {
             let mut transferred = 0;
             unsafe { GetOverlappedResult(handle, &operation, &mut transferred, 1) };
-        }
-        if let Some((requested, acquired)) = self.timing {
-            log::debug!(target: TIMINGS, "queue_us={} held_us={}",
-                acquired.duration_since(requested).as_micros(), acquired.elapsed().as_micros());
         }
     }
 }

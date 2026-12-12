@@ -39,7 +39,6 @@ cageforge-path.workspace = true
 cageforge-policy.workspace = true
 cageforge-policy-compose.workspace = true
 getrandom = { workspace = true, features = ["std"] }
-log = "0.4.33"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

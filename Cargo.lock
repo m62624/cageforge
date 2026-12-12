@@ -434,7 +434,6 @@ dependencies = [
  "cageforge-policy-compose",
  "flatbuffers",
  "getrandom 0.4.3",
- "log",
  "pretty_assertions",
  "serde",
  "serde_json",
