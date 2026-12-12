@@ -35,6 +35,7 @@ struct RuntimeState {
 }
 
 struct ChildState {
+    warnings: Vec<cageforge::LaunchWarning>,
     child: Mutex<Box<dyn cageforge::SandboxChild<Error = cageforge::SandboxExecutionError> + Send>>,
     stdin: Mutex<Option<Box<dyn Write + Send>>>,
     stdout: Mutex<Option<Box<dyn Read + Send>>>,
@@ -1403,6 +1404,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunch<'caller>(
         let stdout = child.take_stdout();
         let stderr = child.take_stderr();
         Ok(Box::into_raw(Box::new(ChildState {
+            warnings: child.warnings().to_vec(),
             child: Mutex::new(child),
             stdin: Mutex::new(stdin),
             stdout: Mutex::new(stdout),
@@ -1457,6 +1459,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunchEscalated<'cal
                 )
             })?;
         Ok(Box::into_raw(Box::new(ChildState {
+            warnings: child.warnings().to_vec(),
             stdin: Mutex::new(child.take_stdin()),
             stdout: Mutex::new(child.take_stdout()),
             stderr: Mutex::new(child.take_stderr()),
@@ -1486,6 +1489,25 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeClosedProcessError<'
             ProcessAccessError::ProcessClosed.diagnostic_report(),
         ))
     });
+}
+
+/// Returns the ordered code and message pairs for the launch.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWarnings<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    process: jlong,
+) -> jobjectArray {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |env| {
+        let child = child_ref(process).map_err(process_adapter_error)?;
+        java_string_array(
+            env,
+            child
+                .warnings
+                .iter()
+                .flat_map(|warning| [warning.code.to_owned(), warning.message.to_owned()]),
+        )
+    })
 }
 
 /// Returns the native child identifier.

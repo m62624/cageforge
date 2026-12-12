@@ -16,8 +16,8 @@ use std::{
 
 use cageforge_backend_api::{
     BackendCapabilities, BackendContractError, BackendIdentity, BackendRequest,
-    DiagnosticTraceRecorder, DynSandbox, PreparedBackendRequest, Sandbox, SandboxBackend,
-    SandboxChild, SandboxExecutionError, TraceOperation, TraceOutcome,
+    DiagnosticTraceRecorder, DynSandbox, LaunchWarning, PreparedBackendRequest, Sandbox,
+    SandboxBackend, SandboxChild, SandboxExecutionError, TraceOperation, TraceOutcome,
 };
 use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec};
 use cageforge_policy::{PathResolutionContext, SandboxPolicy};
@@ -78,7 +78,12 @@ impl Sandbox for Backend {
         context: &PathResolutionContext,
     ) -> Result<PreparedBackendRequest<'a, Self>, Self::Error> {
         self.state.prepare_attempts.fetch_add(1, Ordering::SeqCst);
-        Ok(request.prepare_for(self, context)?)
+        Ok(request
+            .prepare_for(self, context)?
+            .with_warning(LaunchWarning {
+                code: "fixture_warning",
+                message: "Prepared by the test backend.",
+            }))
     }
 
     fn spawn<'a>(
@@ -197,13 +202,35 @@ fn backend(request: BackendRequest<'_>) -> Backend {
 }
 
 #[test]
+fn warnings_are_observed_before_spawn_and_retained_on_the_child() {
+    let (command, effective, context) = inputs("warned");
+    let request = BackendRequest::new(&command, &effective);
+    let backend = backend(request);
+    let mut observed = Vec::new();
+    let child = backend
+        .launch_with_warnings(request, &context, None, &mut |warning| {
+            assert_eq!(backend.state.spawn_attempts.load(Ordering::SeqCst), 0);
+            observed.push(*warning);
+        })
+        .expect("launch");
+    assert_eq!(observed.len(), 1);
+    assert_eq!(observed[0].code, "fixture_warning");
+    assert_eq!(child.warnings(), observed);
+}
+
+#[test]
 fn dynamic_launch_rejects_unsupported_capabilities_before_spawn() {
     let (command, effective, context) = inputs("rejected");
     let request = BackendRequest::new(&command, &effective);
     let mut backend = backend(request);
     backend.capabilities = BackendCapabilities::new();
     let dynamic: &dyn DynSandbox = &backend;
-    let error = dynamic.launch(request, &context).err().expect("rejection");
+    let error = dynamic
+        .launch_with_warnings(request, &context, None, &mut |_| {
+            panic!("rejected preparation emitted a warning")
+        })
+        .err()
+        .expect("rejection");
     assert!(matches!(error, SandboxExecutionError::Prepare { .. }));
     assert!(matches!(
         error

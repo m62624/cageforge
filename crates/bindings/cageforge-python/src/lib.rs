@@ -177,6 +177,7 @@ struct LifecycleState {
 }
 
 struct ChildState {
+    warnings: Vec<cageforge::LaunchWarning>,
     child: Mutex<Box<dyn cageforge::SandboxChild<Error = cageforge::SandboxExecutionError> + Send>>,
     stdin: Mutex<Option<Box<dyn Write + Send>>>,
     stdout: Mutex<Option<Box<dyn Read + Send>>>,
@@ -223,6 +224,16 @@ pub struct RuntimeContext {
     pub current_directory: PathBuf,
     /// Optional absolute replacement for the platform minimal path.
     pub minimal_path: Option<PathBuf>,
+}
+
+/// An advisory from preparation of this launch.
+#[gen_stub_pyclass]
+#[pyclass(frozen, get_all, module = "cageforge._cageforge")]
+pub struct LaunchWarning {
+    /// Stable machine-readable identifier.
+    pub code: String,
+    /// Short user-facing explanation.
+    pub message: String,
 }
 
 /// The result of a completed sandbox process.
@@ -1387,6 +1398,7 @@ impl Cageforge {
                 .launch(backend_request, &runtime.context)
                 .map_err(|error| launch_diagnostic_error(&source, &request, &error))?;
             Ok::<_, PyErr>(ChildState {
+                warnings: child.warnings().to_vec(),
                 stdin: Mutex::new(child.take_stdin()),
                 stdout: Mutex::new(child.take_stdout()),
                 stderr: Mutex::new(child.take_stderr()),
@@ -1488,6 +1500,7 @@ impl Cageforge {
                 .launch(backend_request, &context)
                 .map_err(|error| launch_diagnostic_error(&source, &request, &error))?;
             Ok::<_, PyErr>(ChildState {
+                warnings: child.warnings().to_vec(),
                 stdin: Mutex::new(child.take_stdin()),
                 stdout: Mutex::new(child.take_stdout()),
                 stderr: Mutex::new(child.take_stderr()),
@@ -1974,6 +1987,19 @@ impl RevokeResult {
 #[gen_stub_pymethods]
 #[pymethods]
 impl SandboxProcess {
+    /// Advisories for this launch in reporting order.
+    #[getter]
+    fn warnings(&self) -> Vec<LaunchWarning> {
+        self.state
+            .warnings
+            .iter()
+            .map(|warning| LaunchWarning {
+                code: warning.code.to_owned(),
+                message: warning.message.to_owned(),
+            })
+            .collect()
+    }
+
     /// Returns the native process identifier.
     fn id(&self, py: Python<'_>) -> PyResult<u32> {
         let state = Arc::clone(&self.state);
@@ -2461,6 +2487,7 @@ fn _cageforge(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Cageforge>()?;
     module.add_class::<RuntimeContext>()?;
     module.add_class::<SandboxProcess>()?;
+    module.add_class::<LaunchWarning>()?;
     module.add_class::<ProcessResult>()?;
     module.add_class::<WindowsSetup>()?;
     module.add_class::<PermissionRequest>()?;

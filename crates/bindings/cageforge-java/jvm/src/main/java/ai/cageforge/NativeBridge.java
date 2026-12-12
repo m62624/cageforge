@@ -105,6 +105,8 @@ final class NativeBridge {
 
     static native void nativeClosedProcessError();
 
+    static native String[] nativeWarnings(long process);
+
     static native int nativeId(long process);
 
     static native boolean nativeHasStdin(long process);

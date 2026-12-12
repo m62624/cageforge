@@ -61,7 +61,7 @@ pub use trace::{
 
 pub use model::{
     BackendCapabilities, BackendCapability, BackendContractError, BackendIdentity, BackendRequest,
-    PreparedBackendRequest, SandboxBackend,
+    LaunchWarning, PreparedBackendRequest, SandboxBackend,
 };
 
 impl BackendCapabilities {
@@ -216,6 +216,7 @@ impl<'a> BackendRequest<'a> {
             }
         }
         Ok(PreparedBackendRequest {
+            warnings: Vec::new(),
             request: self,
             path_context,
             working_directory,
@@ -253,6 +254,7 @@ impl Eq for BackendIdentity {}
 impl<'a, B: SandboxBackend> Clone for PreparedBackendRequest<'a, B> {
     fn clone(&self) -> Self {
         Self {
+            warnings: self.warnings.clone(),
             request: self.request,
             path_context: self.path_context.clone(),
             working_directory: self.working_directory.clone(),
@@ -267,6 +269,7 @@ impl<'a, B: SandboxBackend> fmt::Debug for PreparedBackendRequest<'a, B> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("PreparedBackendRequest")
+            .field("warnings", &self.warnings)
             .field("request", &self.request)
             .field("path_context", &self.path_context)
             .field("working_directory", &self.working_directory)
@@ -276,6 +279,17 @@ impl<'a, B: SandboxBackend> fmt::Debug for PreparedBackendRequest<'a, B> {
 }
 
 impl<'a, B: SandboxBackend> PreparedBackendRequest<'a, B> {
+    /// Adds an advisory after the backend has validated the requested policy.
+    pub fn with_warning(mut self, warning: LaunchWarning) -> Self {
+        self.warnings.push(warning);
+        self
+    }
+
+    /// Advisories for this specific prepared launch, in reporting order.
+    pub fn warnings(&self) -> &[LaunchWarning] {
+        &self.warnings
+    }
+
     fn ensure_backend(&self, backend: &B) -> Result<(), BackendContractError> {
         if self.backend_identity != *backend.identity() {
             Err(BackendContractError::BackendIdentityMismatch)

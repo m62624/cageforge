@@ -309,6 +309,9 @@ public final class Main {
             }
             try (Cageforge runtime = openRuntime(toml, context, argv.get(0));
                  SandboxProcess process = runtime.launch(argv)) {
+                if (!process.getWarnings().isEmpty()) {
+                    throw new AssertionError("unexpected launch warnings for the offline profile");
+                }
                 String stdout = new String(
                         process.getStdout().readAllBytes(), StandardCharsets.UTF_8);
                 if (!stdout.contains(SMOKE_OUTPUT)) {

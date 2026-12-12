@@ -404,7 +404,7 @@ the caller's current identity.
 
 For domain, local-address, or resolved-target restrictions, the backend creates
 one random route SID and registers one gateway policy for that launch. The
-fixed IPv4 loopback ingress requires exclusive port ownership, attributes the
+fixed IPv4 loopback ingress shares one port between HTTP and SOCKS5, attributes the
 connection by the reversed TCP four-tuple, checks the process creation identity
 and token, and selects exactly one route. The route then enters the independent
 Cageforge HTTP or SOCKS5 gateway, which rechecks the exact resolved destination
@@ -413,8 +413,8 @@ credential.
 
 Ingress shutdown has a bounded cleanup wait. If the shared ingress thread does
 not confirm exit within that interval, a recovery owner retains the thread,
-Winsock session, and retiring ports until the thread exits; another setup cannot
-reuse those ports while the old ingress may still be alive.
+Winsock session, and exclusive port reservation until the thread exits. A new
+setup can then reuse the port.
 
 ## Process lifecycle and errors
 

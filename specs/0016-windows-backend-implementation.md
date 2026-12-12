@@ -1,6 +1,6 @@
 # Specification 0016: Windows Backend Implementation
 
-Status: implemented; native verification complete for the reviewed revision
+Status: implemented
 
 ## 1. Purpose
 
@@ -16,13 +16,12 @@ restricted-token fallback. Missing, stale, or ineffective setup is a typed
 failure before command launch.
 
 The runner loads the dedicated account profile and starts the command suspended.
-It verifies the AppContainer SID on the child token before resuming it. The
-installation namespace and effective filesystem policy determine the package
-identity. Runner protocol version 3 requires the package identity in the spawn request.
-Creating a protected path during filesystem preparation preserves that identity when
-the effective rule stays the same. Concurrent commands with the same policy
-share a registration until the last runner releases it. Each approved root
-grants the corresponding package the access permitted by its filesystem rule.
+The installation namespace and effective filesystem policy determine a stable
+policy tag. In Disabled mode its AppContainer package SID scopes file access.
+Direct and proxy-routed commands use a named file capability derived from the
+same tag. The runner verifies the suspended child's identity before resume.
+Concurrent commands with different file policies receive different file
+principals even when they use the same network mode.
 
 The crate is an independent implementation. It contains no Codex protocol,
 telemetry, PTY, product configuration, or copied source files.
@@ -92,12 +91,15 @@ creates two ordinary local users scoped to the signed-in host identity:
 - an online user for unrestricted direct networking.
 
 Preparing a Direct or proxy-routed request requires the native process security
-environment (PSEC) API. Direct additionally requires host loopback support.
+environment (PSEC) API. Direct requires PSEC 1.1 or later in the version 1
+family and the ingress support flag for host loopback.
 If the system module, required exports or Direct capability are unavailable,
 preparation returns a typed unsupported error before allocating a route or
 applying command-specific filesystem grants. Disabled networking has no PSEC
-prerequisite. The runner validates the API again when creating the environment.
-
+prerequisite and emits no PSEC warning. The error code is
+`windows_psec_unavailable`. A caller may explicitly request
+`network.mode = "disabled"` for an offline command. The runner validates
+the API again when creating a network environment.
 
 The account names are deterministic functions of the real user's SID and use a
 Cageforge prefix, so installations for different real users do not reset one
@@ -321,8 +323,8 @@ sandbox account. The token:
 
 - disables maximum privileges and applies the LUA restriction;
 - retains only `SeChangeNotifyPrivilege` when Windows requires traversal;
-- for Direct networking with OS-managed IPC, uses the verified AppContainer
-  package SID for policy-specific file grants and denials. The base token has
+- for Direct networking with OS-managed IPC, uses the verified PSEC file capability
+  for policy-specific file grants and denials. The base token has
   an empty restricting-SID list so Schannel can initialize outbound credentials.
   It omits `WRITE_RESTRICTED` so the child can use its private desktop;
 - for offline and proxy-routed launches, enforces the additional restricting
@@ -343,8 +345,8 @@ authorizes writes. OS-policy mode does not use a token read restriction as proof
 route/default-DACL overlap, or Windows-canonicalized ACL difference fails
 before the child starts.
 
-Every restricted process is assigned atomically at creation to a fresh Job
-Object configured with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and every
+Every launch requests Job assignment at creation and requires verified membership
+before resuming the child. The parent configures a fresh Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and every
 `JOB_OBJECT_UILIMIT_*` isolation flag. The parent reads both classes back
 exactly before launching the runner. These UI limits prevent the child from
 using USER handles owned outside its job, installing cross-job hooks, sending
@@ -359,8 +361,9 @@ The parent creates and retains that fresh Job Object before launching the
 runner. Only after the runner process is created suspended does the parent
 duplicate a handle granting only `JOB_OBJECT_ASSIGN_PROCESS` into that exact
 process; no pre-existing parent handle is exposed. The runner uses the limited
-copy only for `PROC_THREAD_ATTRIBUTE_JOB_LIST` and closes it after child
-creation. The initialized process-attribute owner retains the backing Job and
+copy for `PROC_THREAD_ATTRIBUTE_JOB_LIST`. On the PSEC path it also calls
+`AssignProcessToJobObject` on the suspended child. The parent verifies Job
+membership before authorizing resume. The initialized process-attribute owner retains the backing Job and
 explicit child-handle arrays until `CreateProcessAsUserW` returns; no attribute
 points to a temporary stack value whose lifetime ends before process creation.
 `WindowsChild` retains the original handle with termination rights and can
@@ -824,11 +827,11 @@ Offline setup must prove all of the following:
   profile, and an empty or unknown current-profile mask fails closed;
 - non-loopback outbound traffic is blocked for every active firewall profile;
 - UDP loopback is blocked;
-- TCP loopback is blocked except for the configured Cageforge ingress ports;
+- TCP loopback is blocked except for the configured Cageforge ingress port;
 - the Cageforge WFP provider adds a user-scoped default-deny filter at each
   IPv4 and IPv6 `ALE_AUTH_CONNECT` layer. A higher-weight soft permit exists
-  only for TCP connections to `127.0.0.1` on the two read-back verified
-  Cageforge ingress ports. IPv6 has no permit because ingress attribution is
+  only for TCP connections to `127.0.0.1` on the single verified
+  Cageforge ingress port. IPv6 has no permit because ingress attribution is
   IPv4-only. Thus an offline process cannot use another loopback service or an
   external service that happens to use an ingress port;
 - ICMP resource assignment, DNS ports 53 and 853, and SMB ports 139 and 445
@@ -842,7 +845,8 @@ The HTTP and SOCKS5 proxy URLs use different schemes and the same setup port.
 Commands launched for the same offline account and port name the same receiver
 AppContainer. Its inbound firewall rule requires that package SID, the offline
 account, the installed runner executable, and the exact IPv4 loopback address
-at both ends. Setup verifies those scopes and removes the rule on uninstall.
+at both ends. The executable filter uses the verified long path, including
+when Windows supplies a short temporary-directory alias. Setup verifies those scopes and removes the rule on uninstall.
 The offline-account runner launches the receiver suspended in a dedicated
 owner-controlled Job. The owner checks Job membership and the runner checks
 the receiver's package SID before it resumes. The receiver binds the setup
@@ -878,15 +882,15 @@ before the portable gateway acquires its own per-route connection permit.
 The process-wide ingress is shared only while at least one routed child retains
 its route. When the last route is released, the owning ingress sends an explicit
 shutdown signal and performs a bounded join. It aborts any unfinished admission
-tasks and releases both fixed listener sockets before another setup may reuse
-those ports. If the join deadline expires, a recovery owner retains the ingress
-thread, Winsock session, and retiring ports until the thread exits; a replacement
-setup cannot reuse those ports while the old ingress may still accept traffic.
+tasks and releases the fixed listener before another setup may reuse
+its port. If the join deadline expires, a recovery owner retains the ingress
+thread, Winsock session, and retiring port until the thread exits. A replacement
+setup cannot reuse that port while the old ingress may still accept traffic.
 The registry retains only a weak reference, so a dropped backend cannot keep a
 confirmed-stopped ingress runtime alive across uninstall or reinstall.
 
 The Cageforge ingress strengthens the frozen implementation by requiring
-`SO_EXCLUSIVEADDRUSE` before binding each fixed setup port, bounding owner-table
+`SO_EXCLUSIVEADDRUSE` before binding the fixed setup port, bounding owner-table
 resize retries and token buffers, binding the attributed process creation time
 to the TCP context timestamp before rechecking the complete owner row and
 restricted token, and generating route SIDs from operating-system
@@ -894,13 +898,18 @@ cryptographic randomness with a bounded collision loop. These are native
 enforcement details; the public API remains the generalized effective network
 policy and gateway configuration used by other Cageforge backends.
 
-Setup derives each owner's two persisted ingress ports deterministically from
-its state root, but constrains them to the registered user-port range below
+Setup derives the owner's single ingress port from its state root and persists it
+in the registered user-port range below
 Windows' default dynamic client-port range (`49152..=65535`). This avoids
 collisions with OS-reserved ephemeral ports. If an exact selected port is
 already unavailable, ingress startup returns a typed bind error; it does not
 silently switch to an ephemeral port that would no longer match the verified
 firewall/WFP allowlist.
+
+A destination rule such as `localhost:8080` is enforced by the gateway at the
+requested destination port for both HTTP and SOCKS5. This destination port is
+independent of the shared proxy listener port. See the
+[domain rule semantics](0006-policy-model.md) for lists and inclusive ranges.
 
 The gateway still performs one DNS snapshot and exact `SocketAddr`
 authorization immediately before connect. Firewall and route attribution are
@@ -999,7 +1008,7 @@ Windows-native black-box tests must cover at least:
   process start failure separately.
 
 Tests that require administrator provisioning run only in the dedicated
-Windows native CI job on an ephemeral runner. They must not use repository
+Windows native CI jobs on ephemeral runners. They must not use repository
 secrets and must clean Cageforge-created users, rules, WFP objects, ACL state,
 and processes even after a failed assertion.
 
@@ -1009,18 +1018,19 @@ The common-component lane runs independently on Linux, macOS, and Windows and
 must not compile or test an OS sandbox crate. It checks every feature
 combination exposed by the platform-independent crates on each target.
 
-The separate Windows sandbox lane performs formatting and Clippy, all
+The Windows sandbox matrix performs formatting and Clippy, all
 `cageforge-windows` feature combinations, native tests, setup-helper tests,
 command-runner tests, the target-specific TOML API checks, and a
-machine-readable test report. It runs on an explicit Windows Server 2025
-runner. `main` always runs this lane. Pull requests
-run it for shared dependencies, Windows crate changes, workflow changes, a
+machine-readable test report. The Windows Server 2025 job covers the native scenarios independent
+of PSEC and requires early refusal and cleanup when PSEC is unavailable. The
+Windows 11 ARM64 job covers the PSEC-dependent Direct and proxy scenarios.
+It first requires a successful Direct HTTP connection to localhost. The matrix
+always runs on `main`. Pull requests run it for shared dependencies, Windows crate changes, workflow changes, a
 manual `sandbox-windows` label, or manual workflow dispatch.
 
-The native security job runs on an ephemeral Windows runner and provisions
-only the runner VM. It receives read-only repository permissions, does not run
-with repository secrets, and is superseded when a newer commit reaches the same
-PR or branch.
+Each native security job provisions only its ephemeral runner VM. It receives
+read-only repository permissions and runs without repository secrets. A newer
+commit on the same PR or branch supersedes the run.
 
 ## 12. Frozen Codex correspondence
 

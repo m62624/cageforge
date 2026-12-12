@@ -299,6 +299,7 @@ def test_on_demand_escalation_relaunches_with_a_new_grant(tmp_path: Path) -> Non
         try:
             process = runtime.launch_escalated(escalation, grant)
             try:
+                assert process.warnings == []
                 assert process.wait().exit_code == 0
             finally:
                 process.close()
@@ -386,6 +387,7 @@ def test_native_profile_launch_and_streams(tmp_path: Path) -> None:
     try:
         process = runtime.launch(argv)
         try:
+            assert process.warnings == []
             result = process.wait()
             assert result.exit_code == 0
             assert process.has_stdout()
