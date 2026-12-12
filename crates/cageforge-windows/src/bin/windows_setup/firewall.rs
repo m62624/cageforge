@@ -139,7 +139,7 @@ pub(super) fn install_and_verify(
     .and_then(|rule| rule.install(&rules))
     .map_err(|source| {
         let code = match &source {
-            crate::peer_firewall::PeerRuleError::Api(error) => Some(error.code().0 as u32),
+            crate::peer_firewall::PeerRuleError::Api { source, .. } => Some(source.code().0 as u32),
             crate::peer_firewall::PeerRuleError::Package(code) => Some(*code),
             _ => None,
         };
