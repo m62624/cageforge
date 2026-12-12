@@ -677,6 +677,7 @@ jobs:
         env:
           NATIVE_CACHE: ${{ runner.temp }}/cageforge-java-native-cache
           CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP: ${{ matrix.target == 'Windows' && '1' || '' }}
+          CAGEFORGE_TEST_EXPECT_NO_PSEC: ${{ matrix.target == 'Windows' && '1' || '' }}
         run: |
           set -euo pipefail
           smoke_log="$RUNNER_TEMP/cageforge-java-smoke.log"
@@ -815,6 +816,7 @@ jobs:
         env:
           CAGEFORGE_PYTHON_NATIVE_SMOKE: ${{ matrix.target != 'Linux' && '1' || '' }}
           CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP: ${{ matrix.target == 'Windows' && '1' || '' }}
+          CAGEFORGE_TEST_EXPECT_NO_PSEC: ${{ matrix.target == 'Windows' && '1' || '' }}
         run: |
           cargo run --locked --quiet --bin stub_gen --no-default-features --features "${{ matrix.feature }}"
           git diff --exit-code -- python/cageforge/_cageforge.pyi

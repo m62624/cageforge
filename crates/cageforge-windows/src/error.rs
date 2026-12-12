@@ -22,6 +22,9 @@ use crate::runner::stdio::WindowsStandardStreamError;
 use crate::setup::pinned::file::SetupPinnedFileError;
 use crate::setup::protocol::{SetupFailureCode, SetupStage};
 
+pub(crate) const PSEC_HINT: &str =
+    r#"If the command can run offline, use network.mode = "disabled"."#;
+
 pub(crate) const PIPE_HINT: &str = r#"If owner policy permits, explicitly set windows_named_pipe_mode = "os_policy" in the owner-controlled Windows profile."#;
 
 fn unsupported_capability_message(capability: BackendCapability) -> String {
@@ -800,9 +803,7 @@ pub enum WindowsSetupError {
 #[derive(Debug, Error)]
 pub enum WindowsBackendError {
     /// The host cannot supply the native process security environment for this route.
-    #[error(
-        "Windows networking requires native PSEC support: {operation} failed (Windows code {native_code})"
-    )]
+    #[error("This Windows host does not support the requested network mode. {PSEC_HINT}")]
     PsecUnavailable {
         /// Native availability check that failed.
         operation: &'static str,

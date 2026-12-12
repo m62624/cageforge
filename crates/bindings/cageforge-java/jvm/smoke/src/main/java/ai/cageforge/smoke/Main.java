@@ -275,6 +275,22 @@ public final class Main {
                     }
                 }
             }
+            if (windows && "1".equals(System.getenv("CAGEFORGE_TEST_EXPECT_NO_PSEC"))) {
+                String networkToml = toml.replace("mode = \"disabled\"",
+                        "mode = \"enabled\"\nunix_socket_mode = \"enabled\"");
+                try (Cageforge runtime = openRuntime(networkToml, context, argv.get(0));
+                     SandboxProcess unexpected = runtime.launch(argv)) {
+                    throw new AssertionError("network launch on a host without PSEC");
+                } catch (CageforgeLaunchException failure) {
+                    if (!"windows_psec_unavailable".equals(failure.getCode())
+                            || !"unsupported".equals(failure.getCategory())
+                            || failure.getHint() == null || !failure.getHint().contains("network.mode")
+                            || failure.getDiagnosticJson() == null
+                            || !failure.getDiagnosticJson().contains("windows_psec_unavailable")) {
+                        throw new AssertionError("unexpected Windows networking diagnostic", failure);
+                    }
+                }
+            }
             try (Cageforge warmupRuntime = openRuntime(toml, context, argv.get(0))) {
                 runCommand(warmupRuntime, argv);
             }

@@ -198,6 +198,8 @@ except CageforgeConfigurationError as error:
 complete versioned Rust report with the same stable code and known facts as
 the CLI. Existing exception classes and configuration/source attributes are
 unchanged. Inspect structured fields rather than parsing exception text.
+On Windows, a Direct or proxy launch on a host without the required PSEC support raises `CageforgeLaunchError` with `code == "windows_psec_unavailable"`. The `hint` explains that an offline command can use a profile with `network.mode = "disabled"`.
+
 Closed process handles, unavailable streams and typed stream I/O failures
 also carry the shared process-access report. Stream payloads are not included.
 Native owner-directory verification failures also expose a report, without

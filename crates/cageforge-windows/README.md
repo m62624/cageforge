@@ -27,6 +27,8 @@ below.
 For copyable TOML profiles and the Linux/macOS/Windows meaning of the symbolic
 `minimal` target, see the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md).
 
+On Windows, Direct and proxy-routed commands require the native process security environment (PSEC) capabilities for their route. An updated Windows 11 24H2 or later can provide these capabilities. Cageforge checks the running host during preparation. When support is unavailable, it returns `WindowsBackendError::PsecUnavailable` before starting the command. Profiles with `network.mode = "disabled"` can run without PSEC.
+
 ## Sandbox model
 
 Each `spawn` creates one sandbox boundary around one command and its complete

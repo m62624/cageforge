@@ -354,6 +354,24 @@ def test_strict_windows_pipe_policy_refuses_launch(tmp_path: Path) -> None:
         runtime.close()
 
 
+@pytest.mark.skipif(os.environ.get("CAGEFORGE_TEST_EXPECT_NO_PSEC") != "1", reason="host without PSEC")
+def test_unavailable_windows_network_reports_offline_option(tmp_path: Path) -> None:
+    ensure_windows_setup()
+    context = runtime_context(tmp_path)
+    argv = smoke_argv()
+    toml = toml_for_argv(argv).replace(
+        'mode = "disabled"', 'mode = "enabled"\nunix_socket_mode = "enabled"'
+    )
+    with Cageforge.from_toml(toml, context=context, grant=smoke_grant(toml, context)) as runtime:
+        with pytest.raises(CageforgeLaunchError) as failure:
+            runtime.launch(argv)
+        assert failure.value.code == "windows_psec_unavailable"
+        assert failure.value.category == "unsupported"
+        assert failure.value.hint and 'network.mode = "disabled"' in failure.value.hint
+        assert failure.value.diagnostic_json
+        assert json.loads(failure.value.diagnostic_json)["stage"] == "prepare"
+
+
 def test_native_profile_launch_and_streams(tmp_path: Path) -> None:
     require_linux_guest()
     ensure_windows_setup()

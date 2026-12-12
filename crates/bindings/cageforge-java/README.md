@@ -218,6 +218,8 @@ try {
 }
 ```
 
+On Windows, a Direct or proxy launch on a host without the required PSEC support throws `CageforgeLaunchException` with `code == "windows_psec_unavailable"` (`getCode()` in Java). Its `hint` explains that an offline command can use a profile with `network.mode = "disabled"`.
+
 A closed process handle retains its existing exception class and includes
 the shared process-access report; native stream I/O failures use the same
 report schema without exposing stream data. Native owner-directory

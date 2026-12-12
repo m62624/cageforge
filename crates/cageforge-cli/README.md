@@ -120,6 +120,8 @@ resources. Later `cageforge-cli run` invocations only verify that setup and do
 not request UAC for every command. If setup is missing or stale, `run` prints a
 warning and then returns the typed Windows setup error.
 
+A Windows command requesting Direct or proxy networking can fail before launch with `windows_psec_unavailable`. Use a Windows build with the required PSEC capabilities, or choose a profile with `network.mode = "disabled"` when the command can work offline.
+
 To remove Cageforge-owned Windows setup objects after all sandbox processes
 have stopped:
 
