@@ -88,8 +88,13 @@ pub(super) fn verify(
     details: &WindowsSetupDetails,
     setup_marker: fs::File,
 ) -> Result<(), WindowsSetupVerificationError> {
-    verify_ports(details.proxy_ports())?;
     let state = details.state_directory();
+    let [active_port, _] = crate::firewall_contract::proxy_port_pair_for_state_directory(state);
+    if details.proxy_ports() != [active_port] {
+        return Err(WindowsSetupVerificationError::InvalidProxyPorts {
+            ports: details.proxy_ports().to_vec(),
+        });
+    }
     let bin_directory = state.join("bin");
     let credentials_path = state.join("credentials.json.dpapi");
     let capability_lock_path = state.join(crate::capability::state::CAPABILITY_LOCK_NAME);
@@ -157,19 +162,6 @@ pub(crate) fn open_verified_credentials(
         }
     })?;
     Ok(file)
-}
-
-fn verify_ports(ports: &[u16]) -> Result<(), WindowsSetupVerificationError> {
-    let mut canonical = ports.to_vec();
-    canonical.sort_unstable();
-    canonical.dedup();
-    if canonical.len() == 2 && canonical.iter().all(|port| *port != 0) {
-        Ok(())
-    } else {
-        Err(WindowsSetupVerificationError::InvalidProxyPorts {
-            ports: ports.to_vec(),
-        })
-    }
 }
 
 fn verify_resource_digest(

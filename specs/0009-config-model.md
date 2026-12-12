@@ -119,7 +119,7 @@ modes are `inherit`, `null`, and `pipe`; timeout modes are
 `backend-default`, `limit`, and `disabled`.
 
 Domain patterns are passed through `cageforge-policy` host normalization:
-matching is case-insensitive, trailing dots and host ports are ignored,
+matching is case-insensitive, trailing dots are removed, exact ports and inclusive port ranges are preserved,
 bracketed IPv6 literals are unwrapped, IP literals are canonicalized, and
 `globset`-compatible wildcards, classes, ranges, and negative classes are
 validated before resolution.

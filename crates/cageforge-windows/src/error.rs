@@ -22,6 +22,9 @@ use crate::runner::stdio::WindowsStandardStreamError;
 use crate::setup::pinned::file::SetupPinnedFileError;
 use crate::setup::protocol::{SetupFailureCode, SetupStage};
 
+pub(crate) const PSEC_HINT: &str =
+    r#"If the command can run offline, use network.mode = "disabled"."#;
+
 pub(crate) const PIPE_HINT: &str = r#"If owner policy permits, explicitly set windows_named_pipe_mode = "os_policy" in the owner-controlled Windows profile."#;
 
 fn unsupported_capability_message(capability: BackendCapability) -> String {
@@ -201,7 +204,7 @@ pub enum WindowsSetupVerificationError {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },
-    /// The marker does not contain exactly two usable ingress ports.
+    /// The marker does not contain exactly one usable ingress port.
     #[error("Windows setup marker has invalid proxy ingress ports: {ports:?}")]
     InvalidProxyPorts {
         /// Rejected marker ports.
@@ -799,6 +802,14 @@ pub enum WindowsSetupError {
 /// Windows backend preparation, lowering, setup, and process failure.
 #[derive(Debug, Error)]
 pub enum WindowsBackendError {
+    /// The host cannot supply the native process security environment for this route.
+    #[error("This Windows host does not support the requested network mode. {PSEC_HINT}")]
+    PsecUnavailable {
+        /// Native availability check that failed.
+        operation: &'static str,
+        /// Windows error returned by the check.
+        native_code: u32,
+    },
     /// Portable capability or backend-identity validation failed.
     #[error(transparent)]
     BackendContract(#[from] BackendContractError),

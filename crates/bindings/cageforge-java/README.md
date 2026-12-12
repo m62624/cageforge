@@ -92,9 +92,7 @@ When `permissionRequest` is called with custom identity or digest arguments,
 pass that same `PermissionRequest` to `fromToml` or `fromTomlFile`; the runtime
 then authorizes the grant against the exact identity that was approved.
 
-`PermissionRequest.localIpc` returns typed `LocalIpcEndpoint` values:
-`LocalIpcEndpoint.UnixSocket` for Linux/macOS and
-`LocalIpcEndpoint.WindowsNamedPipe` for Windows. A Windows TOML profile containing
+`PermissionRequest.localIpc` returns Unix socket paths as `LocalIpcEndpoint.UnixSocket` values. A Windows TOML profile containing
 `named_pipes` raises `CageforgeConfigurationException` during resolution.
 See [Windows named pipes](#windows-named-pipes) for the supported mode choices.
 
@@ -220,6 +218,8 @@ try {
 }
 ```
 
+On Windows, a Direct or proxy launch on a host without the required PSEC support throws `CageforgeLaunchException` with `code == "windows_psec_unavailable"` (`getCode()` in Java). Its `hint` explains that an offline command can use a profile with `network.mode = "disabled"`.
+
 A closed process handle retains its existing exception class and includes
 the shared process-access report; native stream I/O failures use the same
 report schema without exposing stream data. Native owner-directory
@@ -290,4 +290,4 @@ Native commands use strict IPC isolation by default. The Windows backend returns
 windows_named_pipe_mode = "os_policy"
 ```
 
-Select this profile only for commands permitted to contact other local applications. An exact pipe list or mandatory strict ceiling prevents this opt-in. Filesystem, network and process policies apply independently.
+Select this profile only for commands permitted to contact other local applications. A mandatory strict ceiling prevents this opt-in. Filesystem, network and process policies apply independently.

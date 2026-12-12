@@ -12,12 +12,21 @@ import java.util.concurrent.locks.Condition
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
+/** An advisory from preparation of this launch. */
+data class LaunchWarning(val code: String, val message: String)
+
 /** Process and complete descendant-boundary lifecycle for one sandbox launch. */
 class SandboxProcess private constructor(private var handle: Long) : Closeable {
     private val lifecycleLock = ReentrantLock()
     private val noActiveOperations: Condition = lifecycleLock.newCondition()
     private var activeOperations = 0
     private var closing = false
+
+    /** Advisories for this launch in reporting order. */
+    val warnings: List<LaunchWarning> =
+        NativeBridge.nativeWarnings(handle).asList().chunked(2) { (code, message) ->
+            LaunchWarning(code, message)
+        }
 
     val id: Int
         get() = withHandle { NativeBridge.nativeId(it) }

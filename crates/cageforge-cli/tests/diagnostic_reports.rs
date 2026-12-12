@@ -576,6 +576,30 @@ fn windows_named_pipe_owner_guidance_is_preserved_in_shared_report() {
     snapshot("windows_named_pipe_owner_guidance", &report);
 }
 
+#[cfg(target_os = "windows")]
+#[test]
+fn missing_windows_network_support_has_one_actionable_report() {
+    let error = cageforge::WindowsBackendError::PsecUnavailable {
+        operation: "load processmodel.dll",
+        native_code: 126,
+    };
+    let report = error.diagnostic_report();
+    assert_eq!(report.code, "windows_psec_unavailable");
+    assert_eq!(report.category, Category::Unsupported);
+    assert_eq!(report.stage, Stage::Prepare);
+    assert_eq!(report.operation.as_deref(), Some("load processmodel.dll"));
+    assert!(
+        report
+            .hint
+            .as_deref()
+            .unwrap()
+            .contains(r#"network.mode = "disabled""#)
+    );
+    assert_registered_report(&serde_json::to_value(&report).unwrap(), false);
+    assert_eq!(cageforge::native_diagnostic_report(&error), report);
+    assert_eq!(CliError::Windows(error).diagnostic_report(), report);
+}
+
 #[test]
 fn macos_and_windows_report_contract_snapshots() {
     for (name, report) in macos_contracts().into_iter().chain(windows_contracts()) {

@@ -120,6 +120,8 @@ resources. Later `cageforge-cli run` invocations only verify that setup and do
 not request UAC for every command. If setup is missing or stale, `run` prints a
 warning and then returns the typed Windows setup error.
 
+A Windows command requesting Direct or proxy networking can fail before launch with `windows_psec_unavailable`. Use a Windows build with the required PSEC capabilities, or choose a profile with `network.mode = "disabled"` when the command can work offline.
+
 To remove Cageforge-owned Windows setup objects after all sandbox processes
 have stopped:
 
@@ -208,7 +210,7 @@ trusted approval (for example, an existing grant).
 `--color auto` (the default) colors human messages on supported terminals,
 honors `NO_COLOR`, and disables styling on redirected streams. Use
 `--color always` to force human terminal styling or `--color never` to
-disable it. Cyan denotes information and started stages, yellow warnings and
+disable it. Cyan denotes information and started stages, orange warnings and
 approval questions, red errors, and green completed operations. A nonzero
 workload exit remains a child result, not a Cageforge error. Diagnostic files,
 JSON reports, schema output and tabular grant lists are always uncolored.
@@ -377,6 +379,6 @@ Native commands use strict IPC isolation by default. The Windows backend returns
 windows_named_pipe_mode = "os_policy"
 ```
 
-Select this profile only for commands permitted to contact other local applications. An exact pipe list or mandatory strict ceiling prevents this opt-in. Filesystem, network and process policies apply independently.
+Select this profile only for commands permitted to contact other local applications. A mandatory strict ceiling prevents this opt-in. Filesystem, network and process policies apply independently.
 
 Use `cageforge-cli --diagnostic-format json run --config sandbox.toml --profile tool -- PROGRAM` to receive structured runtime diagnostics on stderr. Human-readable diagnostics are the default.

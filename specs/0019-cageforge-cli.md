@@ -52,6 +52,10 @@ error attaches the trace to its report. The selected file is created only when
 there is diagnostic output, never overwrites an existing file, and remains
 plain text or JSON regardless of the color setting. A diagnostic-file failure
 is reported as a warning on stderr and does not change the command result.
+After successful native preparation, the CLI reports each launch warning once
+before spawning the command. Human output uses a colored `warning:` label when
+color is enabled. JSON output includes `severity`, `code`, and `message`.
+Warnings follow the configured diagnostic destination.
 Interactive preflight questions stay on stderr and require terminal stdin and
 stderr; system prompts and native helper messages keep their existing routing.
 The flags do not change native policy, child standard streams, or the original

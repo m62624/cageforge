@@ -123,6 +123,7 @@ may have a known file path without a source excerpt or native error number.
 | macos_process_timed_out | timeout | wait |
 | macos_boundary_termination_unconfirmed | cleanup | cleanup |
 | macos_unsupported_capability | unsupported | prepare |
+| windows_psec_unavailable | unsupported | prepare |
 | windows_unsupported_capability | unsupported | prepare |
 | windows_runner_launch | launch | spawn |
 | windows_runner_setup_failed | setup | spawn |

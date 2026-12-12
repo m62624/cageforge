@@ -101,6 +101,25 @@ impl Presentation {
         }
     }
 
+    #[cfg(all(
+        feature = "config",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    pub(crate) fn launch_warning(&mut self, warning: &cageforge::LaunchWarning) {
+        let text = match self.options.format {
+            DiagnosticFormat::Human => format!(
+                "{} {}",
+                MessageStyle::Warning.paint("warning:"),
+                warning.message
+            ),
+            DiagnosticFormat::Json => serde_json::json!({
+                "severity": "warning", "code": warning.code, "message": warning.message
+            })
+            .to_string(),
+        };
+        self.diagnostic(&text);
+    }
+
     // Interactive prompts stay on the terminal even with a diagnostic file.
     #[cfg(feature = "config")]
     pub(crate) fn terminal_stderr(&self) -> AutoStream<io::Stderr> {
@@ -240,10 +259,10 @@ impl PresentationOptions {
 impl MessageStyle {
     pub(crate) fn paint(self, label: &str) -> String {
         let code = match self {
-            Self::Info => 36,
-            Self::Warning => 33,
-            Self::Error => 31,
-            Self::Success => 32,
+            Self::Info => "36",
+            Self::Warning => "38;5;214",
+            Self::Error => "31",
+            Self::Success => "32",
         };
         format!("\x1b[{code}m{label}\x1b[0m")
     }
@@ -283,4 +302,42 @@ fn styled_trace(trace: &DiagnosticTrace) -> String {
         }
     }
     styled
+}
+
+#[cfg(all(
+    test,
+    feature = "config",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launch_warning_respects_the_selected_diagnostic_format() {
+        let warning = cageforge::LaunchWarning {
+            code: "fixture_warning",
+            message: "Prepared with a warning.",
+        };
+        let directory = tempfile::tempdir().unwrap();
+        for format in [DiagnosticFormat::Human, DiagnosticFormat::Json] {
+            let path = directory.path().join(format!("{format:?}"));
+            let mut presentation = Presentation::new(PresentationOptions {
+                format,
+                color: ColorMode::Always,
+                file: Some(path.clone()),
+                trace: false,
+            });
+            presentation.launch_warning(&warning);
+            let text = std::fs::read_to_string(path).unwrap();
+            match format {
+                DiagnosticFormat::Human => {
+                    assert_eq!(text.trim_end(), "warning: Prepared with a warning.")
+                }
+                DiagnosticFormat::Json => assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+                    serde_json::json!({"severity":"warning", "code":warning.code, "message":warning.message})
+                ),
+            }
+        }
+    }
 }

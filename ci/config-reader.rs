@@ -19,11 +19,25 @@ fn main() -> ExitCode {
     }
     if config == "--connect" {
         let recover = args.next().as_deref() == Some("optional");
+        let host = args
+            .next()
+            .expect("test address")
+            .parse::<std::net::Ipv4Addr>()
+            .unwrap();
         for port in args {
             let port: u16 = port.parse().expect("test port");
-            let error = std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
-                .expect_err("offline sandbox blocked the local connection");
-            assert_eq!(error.raw_os_error(), Some(10013), "unexpected socket error");
+            let error = std::net::TcpStream::connect_timeout(
+                &(host, port).into(),
+                std::time::Duration::from_secs(3),
+            )
+            .expect_err("sandbox connection unexpectedly succeeded");
+            assert!(
+                matches!(
+                    error.kind(),
+                    ErrorKind::PermissionDenied | ErrorKind::TimedOut
+                ),
+                "unexpected connection error: {error}"
+            );
         }
         eprintln!("connect denied");
         return if recover {

@@ -24,6 +24,12 @@ impl ManagedAccountNames {
     }
 }
 
+/// One named receiver serves all proxy routes of this offline account and port.
+pub(crate) fn proxy_peer_profile(offline_sid: &str, port: u16) -> String {
+    let key = owner_key(offline_sid);
+    format!("Cageforge.Proxy.{}.{port}", &key[..32])
+}
+
 #[cfg(test)]
 mod tests {
     use super::ManagedAccountNames;

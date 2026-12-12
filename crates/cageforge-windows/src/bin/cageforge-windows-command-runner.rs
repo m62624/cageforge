@@ -11,11 +11,17 @@ mod account_identity;
 #[path = "../acl_contract.rs"]
 mod acl_contract;
 #[cfg(target_os = "windows")]
+#[path = "../named_capability.rs"]
+mod named_capability;
+#[cfg(target_os = "windows")]
 #[path = "../native_strings.rs"]
 mod native_strings;
 #[cfg(target_os = "windows")]
 #[path = "../owner_identity.rs"]
 mod owner_identity;
+#[cfg(target_os = "windows")]
+#[path = "../psec.rs"]
+mod psec;
 #[cfg(target_os = "windows")]
 #[path = "../runner/manifest.rs"]
 mod runner_manifest;

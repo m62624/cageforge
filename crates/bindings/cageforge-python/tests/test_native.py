@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -143,19 +145,24 @@ def smoke_grant(toml: str, context: RuntimeContext) -> PermissionGrant:
     return PermissionApprover().approve(request)
 
 
-def long_running_argv() -> list[str]:
-    if sys.platform == "win32":
-        return [
-            r"C:\Windows\System32\cmd.exe",
-            "/d",
-            "/c",
-            "ping",
-            "127.0.0.1",
-            "-n",
-            "30",
-            ">nul",
-        ]
-    return ["/bin/sh", "-c", "sleep 30"]
+@pytest.fixture(scope="session")
+def windows_process_fixture(tmp_path_factory: pytest.TempPathFactory) -> Path | None:
+    if sys.platform != "win32":
+        return None
+    binary = tmp_path_factory.mktemp("binding-process") / "binding-process.exe"
+    subprocess.run(
+        ["rustc", "--edition=2024", ROOT / "ci/binding-process-fixture.rs", "-o", binary],
+        check=True,
+    )
+    return binary
+
+
+@pytest.fixture
+def sleep_command(tmp_path: Path, windows_process_fixture: Path | None) -> list[str]:
+    if windows_process_fixture is None:
+        return ["/bin/sleep"]
+    binary = shutil.copyfile(windows_process_fixture, tmp_path / windows_process_fixture.name)
+    return [str(binary), "sleep"]
 
 
 def test_persistent_grant_store_uses_the_explicit_path(tmp_path: Path) -> None:
@@ -299,6 +306,7 @@ def test_on_demand_escalation_relaunches_with_a_new_grant(tmp_path: Path) -> Non
         try:
             process = runtime.launch_escalated(escalation, grant)
             try:
+                assert process.warnings == []
                 assert process.wait().exit_code == 0
             finally:
                 process.close()
@@ -354,6 +362,24 @@ def test_strict_windows_pipe_policy_refuses_launch(tmp_path: Path) -> None:
         runtime.close()
 
 
+@pytest.mark.skipif(os.environ.get("CAGEFORGE_TEST_EXPECT_NO_PSEC") != "1", reason="host without PSEC")
+def test_unavailable_windows_network_reports_offline_option(tmp_path: Path) -> None:
+    ensure_windows_setup()
+    context = runtime_context(tmp_path)
+    argv = smoke_argv()
+    toml = toml_for_argv(argv).replace(
+        'mode = "disabled"', 'mode = "enabled"\nunix_socket_mode = "enabled"'
+    )
+    with Cageforge.from_toml(toml, context=context, grant=smoke_grant(toml, context)) as runtime:
+        with pytest.raises(CageforgeLaunchError) as failure:
+            runtime.launch(argv)
+        assert failure.value.code == "windows_psec_unavailable"
+        assert failure.value.category == "unsupported"
+        assert failure.value.hint and 'network.mode = "disabled"' in failure.value.hint
+        assert failure.value.diagnostic_json
+        assert json.loads(failure.value.diagnostic_json)["stage"] == "prepare"
+
+
 def test_native_profile_launch_and_streams(tmp_path: Path) -> None:
     require_linux_guest()
     ensure_windows_setup()
@@ -368,6 +394,7 @@ def test_native_profile_launch_and_streams(tmp_path: Path) -> None:
     try:
         process = runtime.launch(argv)
         try:
+            assert process.warnings == []
             result = process.wait()
             assert result.exit_code == 0
             assert process.has_stdout()
@@ -414,62 +441,52 @@ def test_native_nonzero_exit_is_an_ordinary_process_result(tmp_path: Path) -> No
         runtime.close()
 
 
-def test_wait_releases_the_gil(tmp_path: Path) -> None:
+def test_wait_releases_the_gil(tmp_path: Path, sleep_command: list[str]) -> None:
     require_linux_guest()
     ensure_windows_setup()
     context = runtime_context(tmp_path)
-    argv = (
-        [
-            r"C:\Windows\System32\cmd.exe",
-            "/d",
-            "/c",
-            "ping",
-            "127.0.0.1",
-            "-n",
-            "3",
-            ">nul",
-        ]
-        if sys.platform == "win32"
-        else ["/bin/sh", "-c", "sleep 1"]
-    )
+    argv = [*sleep_command, "2"]
     toml = toml_for_argv(argv)
     runtime = Cageforge.from_toml(
         toml, context=context, grant=smoke_grant(toml, context)
     )
     try:
         process = runtime.launch(argv)
+        started = threading.Event()
         completed = threading.Event()
         wait_result: list[int | None] = []
 
         def waiter() -> None:
             try:
+                started.set()
                 wait_result.append(process.wait().exit_code)
             finally:
                 completed.set()
 
         thread = threading.Thread(target=waiter)
         thread.start()
+        assert started.wait(timeout=5)
         counter = 0
         deadline = time.monotonic() + 0.25
         while time.monotonic() < deadline:
             counter += 1
-        assert counter > 1_000
+        assert counter > 1_000 and not completed.is_set()
         thread.join(timeout=5)
         if not completed.is_set():
             process.kill()
             thread.join(timeout=5)
         assert completed.is_set()
-        assert wait_result and wait_result[0] in (0, None)
+        assert wait_result == [0]
         process.close()
     finally:
         runtime.close()
 
 
-def test_blocking_stream_io_is_released_by_kill(tmp_path: Path) -> None:
+def test_blocking_stream_io_is_released_by_kill(tmp_path: Path, sleep_command: list[str]) -> None:
     require_linux_guest()
     ensure_windows_setup()
     context = runtime_context(tmp_path)
-    argv = long_running_argv()
+    argv = [*sleep_command, "30"]
     toml = (
         toml_for_argv(argv)
         + """
@@ -514,11 +531,11 @@ stderr = "pipe"
         runtime.close()
 
 
-def test_async_wait_cancellation_terminates_the_process(tmp_path: Path) -> None:
+def test_async_wait_cancellation_terminates_the_process(tmp_path: Path, sleep_command: list[str]) -> None:
     require_linux_guest()
     ensure_windows_setup()
     context = runtime_context(tmp_path)
-    argv = long_running_argv()
+    argv = [*sleep_command, "30"]
     toml = toml_for_argv(argv)
     runtime = Cageforge.from_toml(
         toml, context=context, grant=smoke_grant(toml, context)

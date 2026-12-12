@@ -34,3 +34,18 @@ application {
         .orElse(emptyList())
         .get()
 }
+
+if (System.getProperty("os.name").startsWith("Windows")) {
+    val source = layout.projectDirectory.file("../../../../../ci/binding-process-fixture.rs")
+    val binary = layout.buildDirectory.file("fixtures/binding-process.exe")
+    val compileFixture by tasks.registering(Exec::class) {
+        inputs.file(source)
+        outputs.file(binary)
+        doFirst { binary.get().asFile.parentFile.mkdirs() }
+        commandLine("rustc", "--edition=2024", source.asFile, "-o", binary.get().asFile)
+    }
+    tasks.named<JavaExec>("run") {
+        dependsOn(compileFixture)
+        args(binary.get().asFile.absolutePath)
+    }
+}

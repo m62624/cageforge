@@ -69,7 +69,6 @@ pub(crate) struct ProfileMerger {
     domain_rules: HashMap<String, usize>,
     unix_sockets: HashMap<PlatformPathKey, usize>,
     local_ipc_unix_sockets: HashMap<PlatformPathKey, usize>,
-    local_ipc_named_pipes: HashMap<String, usize>,
     executable_roots: HashMap<PlatformPathKey, usize>,
     environment_filters: HashMap<EnvironmentFilterKey, String>,
     environment_overrides: BTreeMap<EnvironmentNameKey, (String, Option<String>)>,
@@ -86,7 +85,6 @@ impl ProfileMerger {
             domain_rules: HashMap::new(),
             unix_sockets: HashMap::new(),
             local_ipc_unix_sockets: HashMap::new(),
-            local_ipc_named_pipes: HashMap::new(),
             executable_roots: HashMap::new(),
             environment_filters: HashMap::new(),
             environment_overrides: BTreeMap::new(),
@@ -199,18 +197,9 @@ impl ProfileMerger {
                 merged.unix_sockets.push(path.clone());
             }
         }
-        let Some(names) = &child.named_pipes else {
-            return;
-        };
-        let merged_names = merged.named_pipes.get_or_insert_with(Vec::new);
-        for name in names {
-            let key = name.to_ascii_lowercase();
-            if let Some(&index) = self.local_ipc_named_pipes.get(&key) {
-                merged_names[index] = name.clone();
-            } else {
-                self.local_ipc_named_pipes.insert(key, merged_names.len());
-                merged_names.push(name.clone());
-            }
+        // Presence, including an empty list, is rejected when this overlay is selected.
+        if child.named_pipes.is_some() {
+            merged.named_pipes = Some(Vec::new());
         }
     }
 
@@ -301,7 +290,6 @@ impl ProfileMerger {
                 self.domain_rules.clear();
                 self.unix_sockets.clear();
                 self.local_ipc_unix_sockets.clear();
-                self.local_ipc_named_pipes.clear();
             }
             merged.mode = Some(mode);
         }
@@ -452,7 +440,7 @@ fn glob_key(
     }
 }
 
-pub(crate) fn domain_rule_key(pattern: &str) -> String {
+fn domain_rule_key(pattern: &str) -> String {
     DomainRule::new(pattern, DomainAccess::Allow).map_or_else(
         |_| pattern.trim().trim_end_matches('.').to_ascii_lowercase(),
         |rule| rule.pattern().to_owned(),

@@ -16,9 +16,16 @@ use crate::{GatewayError, NetworkResolver};
 
 impl<R: NetworkResolver> GatewayInner<R> {
     pub(crate) async fn connect(&self, authority: &Authority) -> Result<TcpStream, GatewayError> {
+        let host = authority.host();
+        let port = authority.port();
+        let endpoint = if host.contains(':') {
+            format!("[{host}]:{port}")
+        } else {
+            format!("{host}:{port}")
+        };
         match self
             .policy
-            .decision_for_domain(authority.host())
+            .decision_for_domain(&endpoint)
             .map_err(|source| GatewayError::PolicyEvaluation { source })?
         {
             NetworkDecision::Allow => {}
@@ -36,7 +43,7 @@ impl<R: NetworkResolver> GatewayInner<R> {
             }
         }
         let addresses = self.resolve(authority).await?;
-        let target = ResolvedNetworkTarget::new(authority.host(), addresses)
+        let target = ResolvedNetworkTarget::new(endpoint, addresses)
             .map_err(|source| GatewayError::InvalidResolvedTarget { source })?;
         if target.addresses().is_empty() {
             return Err(GatewayError::EmptyDnsResult {

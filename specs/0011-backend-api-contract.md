@@ -84,8 +84,7 @@ change backend safety:
 - deny-glob support, including explicit and unbounded scan-depth semantics,
   and missing-path behavior;
 - network domain rules, resolved-address authorization, local-address
-  restrictions, typed local-IPC endpoints (`UnixSocket(AbsolutePath)` and
-  `WindowsNamedPipe(NamedPipeName)`), pathname Unix-socket isolation, and
+  restrictions, OS-managed Windows named pipes, pathname Unix-socket isolation, and
   separate per-path allow/explicit-deny rules;
 - external enforcement declarations;
 - environment bases, filters, and overrides; and
@@ -178,6 +177,17 @@ this backend. A POSIX socket request on Windows also fails preparation. See the 
 Preparation must not perform filesystem, DNS, or socket I/O. Native backends
 perform those operations only after successful preparation and must follow
 `specs/0012-native-backend-safety-contract.md`.
+
+## Preparation warnings
+
+A native backend may attach ordered `LaunchWarning` values to an accepted
+prepared request. Each warning carries a stable code and a short message.
+`DynSandbox::launch_with_warnings` delivers each warning once, after preparation
+succeeds and before spawn. A successfully launched dynamic child retains the same
+warnings. An unenforceable request returns an error before spawn.
+The CLI renders warnings through the selected diagnostic output. Python and
+Kotlin expose them through `SandboxProcess.warnings` on ordinary and escalated
+launches.
 
 ## Native backend responsibilities
 

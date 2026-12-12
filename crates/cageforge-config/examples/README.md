@@ -96,13 +96,13 @@ Suggested reading order:
 3. `workspace-development.toml` for a command plus filesystem declarations.
 4. `profile-inheritance.toml` for parent/child overrides.
 5. `environment-order.toml` for environment filtering stages.
-6. `network-gateway.toml` for proxy runtime limits and inheritance.
+6. [network-gateway.toml](network-gateway.toml) for proxy limits and the `local-tools` profile with individual ports, an inclusive range, and a denied port.
 7. `permission-preflight.toml` for persistent approval and host-selected store paths.
 8. `permission-session.toml` for in-memory session approval.
 9. `permission-inheritance.toml` for approval-field merge and platform overlay.
 10. The matching platform fixture for native path spelling.
 
 Domain entries accept host-like inputs such as `Example.com:443` and
-`[2001:db8::1]:443`; the resolved policy stores their normalized host form.
+`[2001:db8::1]:443`; the resolved policy retains their destination ports.
 Working-directory values may be relative, but parent traversal such as
 `../outside` is rejected by `cageforge-command`.

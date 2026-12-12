@@ -257,6 +257,7 @@ pub(super) fn install_and_verify(
     offline_account: &str,
     offline_sid: &str,
     proxy_ports: &[u16],
+    retired_port: u16,
     progress: &mut dyn FnMut(SetupStage, &str),
 ) -> NativeSetupResult<String> {
     progress(SetupStage::Wfp, "opening WFP engine");
@@ -269,6 +270,7 @@ pub(super) fn install_and_verify(
     ensure_sublayer(&engine)?;
     progress(SetupStage::Wfp, "building WFP user condition");
     let user = UserCondition::new(offline_account)?;
+    delete_proxy_filter(&engine, owner_sid, retired_port)?;
     let specs = filter_specs(owner_sid, proxy_ports);
     for spec in &specs {
         progress(SetupStage::Wfp, &format!("installing filter {}", spec.name));
@@ -309,17 +311,22 @@ pub(super) fn remove_proxy_filters(owner_sid: &str, proxy_ports: &[u16]) -> Nati
     let engine = Engine::open()?;
     let mut transaction = engine.begin_transaction()?;
     for port in proxy_ports {
-        let label = format!("proxy-v4-{port}");
-        let key = derived_guid(owner_sid, &label);
-        let status = unsafe { FwpmFilterDeleteByKey0(engine.handle, &key) };
-        wfp_status_or(
-            status,
-            &[FWP_E_FILTER_NOT_FOUND as u32, FWP_E_NOT_FOUND as u32],
-            SetupFailureCode::Cleanup,
-            format!("failed to remove stale WFP proxy filter for port {port}"),
-        )?;
+        delete_proxy_filter(&engine, owner_sid, *port)?;
     }
     transaction.commit()
+}
+
+#[allow(unsafe_code)]
+fn delete_proxy_filter(engine: &Engine, owner_sid: &str, port: u16) -> NativeSetupResult<()> {
+    let label = format!("proxy-v4-{port}");
+    let key = derived_guid(owner_sid, &label);
+    let status = unsafe { FwpmFilterDeleteByKey0(engine.handle, &key) };
+    wfp_status_or(
+        status,
+        &[FWP_E_FILTER_NOT_FOUND as u32, FWP_E_NOT_FOUND as u32],
+        SetupFailureCode::Cleanup,
+        format!("failed to remove stale WFP proxy filter for port {port}"),
+    )
 }
 
 #[allow(unsafe_code)]

@@ -189,6 +189,12 @@ The complete API is documented on
 
 ## Structured diagnostics and lifecycle observations
 
+A native backend can attach ordered `LaunchWarning { code, message }` values
+to a successfully prepared request. `DynSandbox::launch_with_warnings`
+delivers them before spawning the command. The returned child's `warnings()`
+retains them for inspection. A policy the backend cannot enforce returns a
+preparation error. Python and Kotlin expose the warnings as `process.warnings`.
+
 `PathResolutionError`, command, policy and composition errors implement
 `BackendDiagnostic` for portable input-validation reports.
 

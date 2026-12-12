@@ -47,6 +47,9 @@ mod net_api_strings;
 #[path = "../owner_identity.rs"]
 mod owner_identity;
 #[cfg(target_os = "windows")]
+#[path = "../peer_firewall.rs"]
+mod peer_firewall;
+#[cfg(target_os = "windows")]
 #[path = "../runner/manifest.rs"]
 mod runner_manifest;
 #[cfg(target_os = "windows")]

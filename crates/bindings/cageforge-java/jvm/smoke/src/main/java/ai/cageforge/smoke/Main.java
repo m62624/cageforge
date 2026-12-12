@@ -36,9 +36,6 @@ public final class Main {
     private static final String WINDOWS_SYSTEM_ROOT = "SystemRoot";
     private static final String WINDOWS_SYSTEM32 = "System32";
     private static final String WINDOWS_CMD = "cmd.exe";
-    private static final String WINDOWS_POWERSHELL = "WindowsPowerShell";
-    private static final String WINDOWS_POWERSHELL_VERSION = "v1.0";
-    private static final String POWERSHELL = "powershell.exe";
     private static final int WAIT_TIMEOUT_SECONDS = 15;
 
     private Main() {}
@@ -235,6 +232,7 @@ public final class Main {
         }
         boolean cleanupWindowsSetup = false;
         Path approvedInput = null;
+        Path processFixture = currentDirectory.resolve("binding-process.exe");
         try {
             if (windows) {
                 WindowsSetupState initialSetup = WindowsSetup.status();
@@ -275,6 +273,22 @@ public final class Main {
                     }
                 }
             }
+            if (windows && "1".equals(System.getenv("CAGEFORGE_TEST_EXPECT_NO_PSEC"))) {
+                String networkToml = toml.replace("mode = \"disabled\"",
+                        "mode = \"enabled\"\nunix_socket_mode = \"enabled\"");
+                try (Cageforge runtime = openRuntime(networkToml, context, argv.get(0));
+                     SandboxProcess unexpected = runtime.launch(argv)) {
+                    throw new AssertionError("network launch on a host without PSEC");
+                } catch (CageforgeLaunchException failure) {
+                    if (!"windows_psec_unavailable".equals(failure.getCode())
+                            || !"unsupported".equals(failure.getCategory())
+                            || failure.getHint() == null || !failure.getHint().contains("network.mode")
+                            || failure.getDiagnosticJson() == null
+                            || !failure.getDiagnosticJson().contains("windows_psec_unavailable")) {
+                        throw new AssertionError("unexpected Windows networking diagnostic", failure);
+                    }
+                }
+            }
             try (Cageforge warmupRuntime = openRuntime(toml, context, argv.get(0))) {
                 runCommand(warmupRuntime, argv);
             }
@@ -293,6 +307,9 @@ public final class Main {
             }
             try (Cageforge runtime = openRuntime(toml, context, argv.get(0));
                  SandboxProcess process = runtime.launch(argv)) {
+                if (!process.getWarnings().isEmpty()) {
+                    throw new AssertionError("unexpected launch warnings for the offline profile");
+                }
                 String stdout = new String(
                         process.getStdout().readAllBytes(), StandardCharsets.UTF_8);
                 if (!stdout.contains(SMOKE_OUTPUT)) {
@@ -338,12 +355,11 @@ public final class Main {
                 }
                 System.out.println("dynamic-escalation=ok");
             }
+            if (windows) {
+                Files.copy(Path.of(args[0]), processFixture);
+            }
             List<String> longRunningArgv = windows
-                    ? List.of(
-                            windowsSystemPath(WINDOWS_POWERSHELL,
-                                    WINDOWS_POWERSHELL_VERSION, POWERSHELL).toString(),
-                            "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-                            "Start-Sleep -Seconds 30")
+                    ? List.of(processFixture.toString(), "sleep", "30")
                     : List.of(Path.of("/bin/sh").toString(), "-c", "sleep 30");
             System.out.println("stage=java-process-facade");
             try (Cageforge runtime = openRuntime(toml, context, argv.get(0))) {
@@ -503,15 +519,16 @@ public final class Main {
                     stderr = "null"
                     """;
             List<String> eofArgv = windows
-                    ? List.of(command.toString(), "/d", "/c", "more > nul")
+                    ? List.of(processFixture.toString(), "stdin-eof")
                     : List.of(Path.of("/bin/sh").toString(), "-c", "cat >/dev/null");
             try (Cageforge runtime = openRuntime(eofToml, context, eofArgv.get(0));
                  SandboxProcess process = runtime.launch(eofArgv)) {
                 process.getStdin().write("eof".getBytes(StandardCharsets.UTF_8));
                 process.getStdin().close();
-                if (!Integer.valueOf(0).equals(process.waitForAsync().get(WAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                        .getExitCode())) {
-                    throw new CageforgeException("stdin EOF command failed");
+                Integer eofStatus = process.waitForAsync().get(WAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                        .getExitCode();
+                if (!Integer.valueOf(0).equals(eofStatus)) {
+                    throw new CageforgeException("stdin EOF command exited with " + eofStatus);
                 }
                 System.out.println("stdin-eof=ok");
             }
@@ -545,6 +562,7 @@ public final class Main {
             } finally {
                 // WindowsSetup restores ACLs for every declared path before the
                 // temporary path is removed. Unix backends have no such journal.
+                Files.deleteIfExists(processFixture);
                 if (approvedInput != null) {
                     Files.deleteIfExists(approvedInput);
                 }

@@ -78,12 +78,22 @@ pub struct BackendCapabilities {
 /// }
 /// ```
 pub struct PreparedBackendRequest<'a, B: SandboxBackend> {
+    pub(super) warnings: Vec<LaunchWarning>,
     pub(super) request: BackendRequest<'a>,
     pub(super) path_context: EffectivePathContext,
     pub(super) working_directory: PathBuf,
     pub(super) capabilities: BackendCapabilities,
     pub(super) backend_identity: BackendIdentity,
     pub(super) backend: PhantomData<fn() -> B>,
+}
+
+/// Information about how the backend will satisfy an accepted request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaunchWarning {
+    /// Stable machine-readable identifier.
+    pub code: &'static str,
+    /// Short user-facing explanation.
+    pub message: &'static str,
 }
 
 /// Identity of one backend enforcement instance.

@@ -150,6 +150,7 @@ fn install(
         &accounts.offline_name,
         &accounts.offline_sid,
         &request.proxy_ports,
+        crate::firewall_contract::proxy_port_pair_for_state_directory(&request.state_directory)[1],
         progress,
     )?;
     progress(SetupStage::Marker, "committing verified setup marker");
@@ -536,7 +537,10 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
     };
     require_completed_filesystem_cleanup(request)?;
     firewall::remove(&request.owner_sid)?;
-    wfp::remove(&request.owner_sid, &request.proxy_ports)?;
+    wfp::remove(
+        &request.owner_sid,
+        &crate::firewall_contract::proxy_port_pair_for_state_directory(&request.state_directory),
+    )?;
     accounts::remove(request)?;
     for path in [
         request.state_directory.join("setup.json"),

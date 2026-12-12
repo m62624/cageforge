@@ -376,8 +376,9 @@ impl WindowsSetup {
         let runner_path = runner.final_path().to_path_buf();
         let helper_sha256 = file_digest(&helper, &helper_path)?;
         let runner_sha256 = file_digest(&runner, &runner_path)?;
-        let proxy_ports =
-            crate::firewall_contract::proxy_ports_for_state_directory(&state_directory);
+        let proxy_ports = vec![
+            crate::firewall_contract::proxy_port_pair_for_state_directory(&state_directory)[0],
+        ];
         let request = SetupRequest {
             version: SETUP_PROTOCOL_VERSION,
             operation,
@@ -751,7 +752,7 @@ mod tests {
     #[test]
     fn proxy_ports_stay_outside_the_windows_dynamic_range() {
         let temporary = tempfile::tempdir().expect("temporary directory");
-        let ports = crate::firewall_contract::proxy_ports_for_state_directory(temporary.path());
+        let ports = crate::firewall_contract::proxy_port_pair_for_state_directory(temporary.path());
 
         assert_eq!(ports.len(), 2);
         assert!(ports.iter().all(|port| (40_000..49_152).contains(port)));

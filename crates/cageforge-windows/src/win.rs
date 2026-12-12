@@ -401,7 +401,7 @@ fn parse_token_user(buffer: &[usize], byte_length: usize) -> io::Result<TOKEN_US
 }
 
 #[allow(unsafe_code)]
-fn sid_to_string(sid: *mut c_void) -> Result<String, u32> {
+pub(crate) fn sid_to_string(sid: *mut c_void) -> Result<String, u32> {
     let mut value = std::ptr::null_mut();
     if unsafe { ConvertSidToStringSidW(sid, &mut value) } == 0 {
         return Err(unsafe { GetLastError() });

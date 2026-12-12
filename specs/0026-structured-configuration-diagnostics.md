@@ -156,7 +156,7 @@ message semantics. A separate file therefore isolates CLI-owned diagnostic
 records, not arbitrary helper output or terminal prompts.
 
 Human terminal styling distinguishes informational headers and started stages
-(cyan), warnings and approval questions (yellow), errors (red), and successful
+(cyan), warnings and approval questions (orange), errors (red), and successful
 operations (green); details use the default color. A nonzero workload exit
 or signal is a child result rather than a Cageforge failure. Auto colors only
 supported terminals and honors `NO_COLOR`; always explicitly forces color

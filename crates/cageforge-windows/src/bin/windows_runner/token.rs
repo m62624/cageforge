@@ -25,7 +25,9 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-use crate::runner_protocol::{WindowsRunnerFailureCode, WindowsRunnerFailureStage};
+use crate::runner_protocol::{
+    RunnerAccount, RunnerSpawnRequest, WindowsRunnerFailureCode, WindowsRunnerFailureStage,
+};
 
 use super::{range_fits_buffer, sid_fits_buffer};
 use crate::native_strings::local_sid_string;
@@ -53,6 +55,14 @@ pub(super) enum TokenHardeningError {
     BaseTokenOpen { code: u32 },
     #[error("failed to read {component} from a Windows token: Windows error {code}")]
     TokenInformation { component: &'static str, code: u32 },
+    #[error(
+        "network capability mismatch: expected {expected:?} with flags {enabled:#x}, observed (SID, flags) {observed:?}"
+    )]
+    NetworkCapabilityMismatch {
+        expected: BTreeSet<String>,
+        enabled: u32,
+        observed: Vec<(String, u32)>,
+    },
     #[error("Windows returned a truncated {component} token record")]
     TruncatedTokenInformation { component: &'static str },
     #[error("Windows returned an invalid SID in {component}")]
@@ -117,11 +127,11 @@ impl Drop for LocalAcl {
 
 impl RestrictedPrimaryToken {
     pub(super) fn create(
-        capability_sids: &[String],
-        strict_local_ipc: bool,
-        route_sid: Option<&str>,
+        request: &RunnerSpawnRequest,
         expected_user_sid: &str,
     ) -> Result<Self, TokenHardeningError> {
+        let capability_sids = &request.capability_sids;
+        let route_sid = request.proxy.as_ref().map(|route| route.sid.as_str());
         if capability_sids.is_empty() {
             return Err(TokenHardeningError::MissingCapabilitySid);
         }
@@ -142,45 +152,20 @@ impl RestrictedPrimaryToken {
         let logon = LocalSid::parse("logon", &logon_sid)?;
         let everyone = LocalSid::parse("Everyone", EVERYONE_SID)?;
 
-        let mut restricting = capabilities
-            .iter()
-            .map(|sid| SID_AND_ATTRIBUTES {
-                Sid: sid.0,
+        // Direct uses the verified AppContainer package for filesystem access.
+        // Keep the restricting identities for offline and proxy-routed launches.
+        let mut restricting = Vec::new();
+        if request.account != RunnerAccount::Online || route.is_some() {
+            let entry = |sid| SID_AND_ATTRIBUTES {
+                Sid: sid,
                 Attributes: 0,
-            })
-            .collect::<Vec<_>>();
-        if !strict_local_ipc {
-            restricting.push(SID_AND_ATTRIBUTES {
-                Sid: user.0,
-                Attributes: 0,
-            });
-        }
-        // Windows session objects such as CSRSS's ApiPort require the
-        // authenticated logon SID for write-restricted startup. Keep that
-        // session identity in the restricted set, while leaving the
-        // launch-unique capability SID as the additional requirement for
-        // approved named pipes.
-        if strict_local_ipc {
-            restricting.push(SID_AND_ATTRIBUTES {
-                Sid: logon.0,
-                Attributes: 0,
-            });
-        }
-        if let Some(route) = &route {
-            restricting.push(SID_AND_ATTRIBUTES {
-                Sid: route.0,
-                Attributes: 0,
-            });
-        }
-        if !strict_local_ipc {
-            restricting.push(SID_AND_ATTRIBUTES {
-                Sid: logon.0,
-                Attributes: 0,
-            });
-            restricting.push(SID_AND_ATTRIBUTES {
-                Sid: everyone.0,
-                Attributes: 0,
-            });
+            };
+            restricting.extend(capabilities.iter().map(|sid| entry(sid.0)));
+            restricting.push(entry(user.0));
+            if let Some(route) = &route {
+                restricting.push(entry(route.0));
+            }
+            restricting.extend([entry(logon.0), entry(everyone.0)]);
         }
         let expected_restricting = canonical_sid_set(
             restricting
@@ -192,20 +177,12 @@ impl RestrictedPrimaryToken {
         }
 
         let handle = create_restricted_token(base.as_raw_handle() as _, &restricting)?;
-        let default_dacl_sids = if strict_local_ipc {
-            capabilities
-                .iter()
-                .map(|sid| sid.0)
-                .chain(std::iter::once(logon.0))
-                .collect::<Vec<_>>()
-        } else {
-            capabilities
-                .iter()
-                .map(|sid| sid.0)
-                .chain(std::iter::once(logon.0))
-                .chain(std::iter::once(everyone.0))
-                .collect::<Vec<_>>()
-        };
+        let default_dacl_sids = capabilities
+            .iter()
+            .map(|sid| sid.0)
+            .chain(std::iter::once(logon.0))
+            .chain(std::iter::once(everyone.0))
+            .collect::<Vec<_>>();
         set_default_dacl(handle.as_raw_handle() as _, &default_dacl_sids)?;
         enable_change_notify(handle.as_raw_handle() as _)?;
         verify_token(
@@ -221,7 +198,7 @@ impl RestrictedPrimaryToken {
         )?;
         Ok(Self {
             handle,
-            capability_sids: capability_sids.to_vec(),
+            capability_sids: capability_sids.clone(),
             user_sid: actual_user_sid,
             logon_sid,
         })
@@ -286,6 +263,7 @@ impl TokenHardeningError {
             | Self::ChangeNotifyEnable { .. }
             | Self::PrivilegeMismatch => WindowsRunnerFailureCode::TokenPrivilege,
             Self::TokenInformation { .. }
+            | Self::NetworkCapabilityMismatch { .. }
             | Self::TruncatedTokenInformation { .. }
             | Self::TokenUserMismatch
             | Self::RestrictingSidMismatch => WindowsRunnerFailureCode::RestrictedTokenCreate,
@@ -303,6 +281,9 @@ impl TokenHardeningError {
             | Self::DefaultDaclSet { code }
             | Self::ChangeNotifyLookup { code }
             | Self::ChangeNotifyEnable { code } => Some(*code),
+            Self::NetworkCapabilityMismatch { .. } => {
+                Some(windows_sys::Win32::Foundation::ERROR_INVALID_DATA)
+            }
             Self::TruncatedTokenInformation { .. }
             | Self::InvalidTokenSid { .. }
             | Self::MissingLogonSid
@@ -324,7 +305,7 @@ impl TokenHardeningError {
 }
 
 #[allow(unsafe_code)]
-fn open_base_token() -> Result<OwnedHandle, TokenHardeningError> {
+pub(super) fn open_base_token() -> Result<OwnedHandle, TokenHardeningError> {
     let access = TOKEN_DUPLICATE
         | TOKEN_QUERY
         | TOKEN_ASSIGN_PRIMARY
@@ -350,17 +331,24 @@ fn create_restricted_token(
             actual: restricting.len(),
         }
     })?;
+    let mut flags = DISABLE_MAX_PRIVILEGE | LUA_TOKEN;
+    let entries = if restricting.is_empty() {
+        std::ptr::null()
+    } else {
+        flags |= WRITE_RESTRICTED;
+        restricting.as_ptr()
+    };
     let mut token = std::ptr::null_mut();
     if unsafe {
         CreateRestrictedToken(
             base,
-            DISABLE_MAX_PRIVILEGE | LUA_TOKEN | WRITE_RESTRICTED,
+            flags,
             0,
             std::ptr::null(),
             0,
             std::ptr::null(),
             count,
-            restricting.as_ptr(),
+            entries,
             &mut token,
         )
     } == 0
@@ -494,7 +482,7 @@ fn token_user_sid(token: *mut c_void) -> Result<String, TokenHardeningError> {
     sid_to_string("token user", user.User.Sid)
 }
 
-fn token_logon_sid(token: *mut c_void) -> Result<String, TokenHardeningError> {
+pub(super) fn token_logon_sid(token: *mut c_void) -> Result<String, TokenHardeningError> {
     let buffer = token_information(token, windows_sys::Win32::Security::TokenGroups, "groups")?;
     let groups = token_group_entries(&buffer, "groups")?;
     let mut logon = groups
@@ -744,6 +732,77 @@ fn verify_enabled_privileges(token: *mut c_void) -> Result<(), TokenHardeningErr
     } else {
         Err(TokenHardeningError::PrivilegeMismatch)
     }
+}
+
+#[allow(unsafe_code)]
+pub(super) fn verify_network_token(
+    base: &RestrictedPrimaryToken,
+    process: *mut c_void,
+    route: Option<&str>,
+    desktop: *mut c_void,
+    file: &str,
+) -> Result<(), TokenHardeningError> {
+    let mut primary = std::ptr::null_mut();
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut primary) } == 0 {
+        return Err(TokenHardeningError::TokenInformation {
+            component: "suspended network token",
+            code: unsafe { GetLastError() },
+        });
+    }
+    let owned = unsafe { OwnedHandle::from_raw_handle(primary) };
+    let primary = owned.as_raw_handle();
+    let info = token_information(
+        primary,
+        windows_sys::Win32::Security::TokenCapabilities,
+        "launch capabilities",
+    )?;
+    let entries = token_group_entries(&info, "launch capabilities")?;
+    let named_sid = |name: &'static str| {
+        crate::named_capability::NamedCapability::derive(name)
+            .and_then(|cap| cap.sid_string())
+            .map_err(|code| TokenHardeningError::TokenInformation {
+                component: name,
+                code,
+            })
+    };
+    let restrictions = token_group_sid_set(primary, TokenRestrictedSids, "network client")?;
+    let mut expected = BTreeSet::from([
+        file.to_string(),
+        sid_to_string("desktop", desktop)?,
+        named_sid("AgenticAppContainer")?,
+    ]);
+    if route.is_some() {
+        expected.insert("S-1-15-3-3".to_string());
+    } else {
+        // PSEC adds networkLoopback for the unrestricted Direct host-loopback policy.
+        expected.insert("S-1-15-3-1".to_string());
+        expected.insert(named_sid("networkLoopback")?);
+    }
+    let original =
+        token_group_sid_set(base.raw(), TokenRestrictedSids, "restricted primary token")?;
+    let enabled = windows_sys::Win32::System::SystemServices::SE_GROUP_ENABLED as u32;
+    let caps = canonical_sid_set(entries.iter().map(|entry| ("capability", entry.Sid)))?;
+    if entries.len() != expected.len()
+        || caps != expected
+        || entries.iter().any(|entry| entry.Attributes != enabled)
+    {
+        let observed = entries
+            .iter()
+            .map(|entry| Ok((sid_to_string("capability", entry.Sid)?, entry.Attributes)))
+            .collect::<Result<Vec<_>, TokenHardeningError>>()?;
+        return Err(TokenHardeningError::NetworkCapabilityMismatch {
+            expected,
+            enabled,
+            observed,
+        });
+    }
+    if route.is_some_and(|sid| !restrictions.contains(sid)) || original != restrictions {
+        return Err(TokenHardeningError::RestrictingSidMismatch);
+    }
+    if token_user_sid(primary)? != base.user_sid() {
+        return Err(TokenHardeningError::TokenUserMismatch);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

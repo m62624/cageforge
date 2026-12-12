@@ -33,6 +33,7 @@ __all__ = [
     "GrantPage",
     "GrantPageCursor",
     "GrantSummary",
+    "LaunchWarning",
     "LocalIpcEndpoint",
     "OwnerDirectoryPolicy",
     "PermissionApprover",
@@ -351,6 +352,22 @@ class GrantSummary:
         """
 
 @typing.final
+class LaunchWarning:
+    r"""
+    An advisory from preparation of this launch.
+    """
+    @property
+    def code(self) -> builtins.str:
+        r"""
+        Stable machine-readable identifier.
+        """
+    @property
+    def message(self) -> builtins.str:
+        r"""
+        Short user-facing explanation.
+        """
+
+@typing.final
 class LocalIpcEndpoint:
     r"""
     One typed local-IPC endpoint requested by a preflight plan.
@@ -358,7 +375,7 @@ class LocalIpcEndpoint:
     @property
     def kind(self) -> builtins.str:
         r"""
-        Stable endpoint kind: `unix_socket` or `windows_named_pipe`.
+        Unix socket endpoint kind (`unix_socket`).
         """
     @property
     def value(self) -> builtins.str:
@@ -575,6 +592,11 @@ class SandboxProcess:
     r"""
     A launched sandbox process and its detached standard streams.
     """
+    @property
+    def warnings(self) -> builtins.list[LaunchWarning]:
+        r"""
+        Advisories for this launch in reporting order.
+        """
     def id(self) -> builtins.int:
         r"""
         Returns the native process identifier.

@@ -32,3 +32,15 @@ description = "Restricted network with a shorter DNS deadline"
 [profiles.restricted-network.network.gateway]
 dns_timeout_ms = 750
 relay_byte_limit = "unlimited"
+
+# Select this profile for a local service on 8080 and a pool on 9000 through 9010.
+# Both range endpoints are included. Port 9005 is reserved for administration.
+[profiles.local-tools.network]
+mode = "enabled"
+domain_mode = "restricted"
+domains = [
+  { pattern = "localhost:8080", access = "allow" },
+  { pattern = "localhost:9000-9010", access = "allow" },
+  { pattern = "localhost:9005", access = "deny" },
+]
+# A rule with just "localhost" would allow every port on that host.

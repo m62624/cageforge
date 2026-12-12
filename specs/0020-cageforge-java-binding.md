@@ -96,6 +96,9 @@ host:
      The methods are linkable from every JVM target but fail with a typed
      `UnsupportedPlatformException` before native loading on non-Windows hosts.
 
+`SandboxProcess.warnings` exposes the ordered preparation warnings for a
+successful launch, each with a stable `code` and a human-readable `message`.
+
 The binding must keep these invariants from the Rust facade:
 
 1. TOML is parsed and resolved by `cageforge-config`; Java strings are not a
