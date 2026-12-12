@@ -14,11 +14,12 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use crate::runner::pipe::{ParentRunnerPipe, ParentRunnerPipeError, RunnerPipeNames};
-use crate::runner::protocol::{RunnerMessage, WindowsRunnerProtocolError, read_frame};
+use crate::runner::protocol::{
+    BOOTSTRAP_MODE, RunnerMessage, WindowsRunnerProtocolError, read_frame,
+};
 
 const BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(15);
 const BOOTSTRAP_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
-const BOOTSTRAP_MODE: &str = "--cageforge-bootstrap";
 
 pub(crate) struct BootstrapResult {
     pub(crate) process: OwnedHandle,

@@ -13,6 +13,8 @@ is the project-level reference for the sandbox API. Platform-specific
 configuration files and the meaning of `minimal` are covered in the shared
 [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md).
 
+For programs that need paths beyond `minimal`, see [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
+
 ## Install
 
 The published Maven coordinate is:

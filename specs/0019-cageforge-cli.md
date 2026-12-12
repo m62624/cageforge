@@ -1,14 +1,13 @@
 # Specification 0019: Cageforge CLI
 
-Status: proposed; implementation begins on the dedicated CLI branch
+Status: implementation contract
 
 ## Purpose
 
 `cageforge-cli` is a small executable adapter over the public `cageforge`
 facade. It lets a user run one explicitly named program through the native
-sandbox without writing a new launcher. It is useful for untrusted tools,
-agents, plugins, build scripts, mod loaders, and ordinary applications whose
-filesystem and network permissions can be stated in advance.
+sandbox without writing a new launcher. The caller specifies the filesystem and network
+permissions the command requires.
 
 The CLI is not another sandbox implementation. It must not duplicate policy
 evaluation, path handling, native setup, process ownership, or network
@@ -64,17 +63,15 @@ exit status. The shared report and observability contract is
 
 ## Backend selection and features
 
-The crate has no default configuration feature. Its native backend is selected
-automatically from the compilation target:
+The CLI enables `config` by default. The compilation target selects the native backend.
 
 | Feature | Native backend | Target |
 |---|---|---|
 | `linux-bundled-bubblewrap` | Linux plus verified embedded Bubblewrap | Linux |
 | `config` | TOML profile loading | all targets |
 
-`linux-bundled-bubblewrap` enables only the embedded Linux resource. A build
-without `config` can still expose non-profile CLI commands with a typed
-configuration error, and it never launches an unsandboxed fallback.
+`linux-bundled-bubblewrap` enables both `config` and the embedded Linux resource.
+With `--no-default-features`, profile-based execution requires explicitly enabling one of these features.
 
 The CLI uses the platform-native backend selected for its target. A Windows
 build does not compile Linux or macOS enforcement, and a Linux build does not
@@ -138,9 +135,8 @@ resource quota.
 
 Programs that need kernel drivers, raw devices, mount/namespace administration,
 host IPC, unrestricted filesystem access, or permissions outside the profile
-may fail by design. Ordinary command-line programs, Cargo and its descendants,
-GUI applications where the native desktop permits them, plugins, and mod
-loaders can run when their declared dependencies fit the selected OS policy.
+may fail by design. A program and its descendants can run when their dependencies fit the selected
+OS policy. Graphical programs also require a compatible native desktop.
 
 ## Release and CI
 

@@ -15,6 +15,8 @@ See the shared [configuration guide](https://github.com/m62624/cageforge/blob/ma
 for the complete Linux/macOS/Windows profile shape, including the resources a
 first restricted launch must declare separately from local IPC.
 
+For programs that need paths beyond `minimal`, see [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
+
 ## Install
 
 ```bash
@@ -146,12 +148,10 @@ uses the Python process directory and lets the native adapter provide the
 platform's default minimal paths. Passing a path in `RuntimeContext` does not
 grant access unless the selected profile contains the corresponding rule.
 
-The `minimal` selector is symbolic. Linux adapters supply the executable and
-loader paths needed by the selected backend, macOS supplies its system runtime
-paths, and Windows supplies the system root and `System32` paths. Use the
-separate files under
-[`cageforge-config/examples/runnable/`](https://github.com/m62624/cageforge/tree/main/crates/cageforge-config/examples/runnable/)
-when the command or path syntax is OS-specific.
+The [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#the-minimal-selector)
+lists the default `minimal` paths on each platform and explains how to select
+the runtime path for a nonstandard Windows installation.
+
 The macOS `runtime.executable_roots` overlay is passed through the same
 preflight request; its filesystem capabilities expose `map-executable`
 separately from `read`.

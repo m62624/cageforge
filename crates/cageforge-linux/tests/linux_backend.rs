@@ -2,6 +2,9 @@
 
 #![cfg(target_os = "linux")]
 
+#[path = "support/concurrent_file_grants.rs"]
+mod concurrent_file_grants;
+
 use std::fs;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -2657,6 +2660,78 @@ fn socks_proxy_reaches_only_an_exactly_authorized_loopback_target() {
     let server_result = server.join().expect("HTTP server");
     assert_eq!(status.code(), Some(0));
     server_result.expect("HTTP server I/O");
+}
+
+#[test]
+fn localhost_port_rule_applies_to_http_and_socks5() {
+    let workspace = TempDir::new().expect("port-scope workspace");
+    let denied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("live unlisted port");
+    denied.set_nonblocking(true).expect("nonblocking listener");
+    let denied_port = denied
+        .local_addr()
+        .expect("unlisted address")
+        .port()
+        .to_string();
+    let backend = backend();
+    for protocol in ["http", "socks5"] {
+        let (allowed, server) = start_http_server();
+        let network = NetworkPolicy::enabled()
+            .with_domain_mode(DomainMode::Restricted)
+            .with_domain(format!("localhost:{}", allowed.port()), DomainAccess::Allow)
+            .expect("single allowed port");
+        let command = CommandSpec::new("/bin/sh").expect("shell").with_args([
+            "-c",
+            r#"
+                set -eu
+                case "$1" in
+                    http) proxy=$HTTP_PROXY ;;
+                    socks5) proxy=$ALL_PROXY ;;
+                esac
+                fetch() {
+                    /usr/bin/curl -q --noproxy '' --proxy "$proxy" --silent --show-error --max-time 5 "$@"
+                }
+                allowed=$(fetch -w '/%{http_code}' "http://localhost:$2/")
+                [ "$allowed" = 'ok/200' ]
+                if [ "$1" = http ]; then
+                    status=$(fetch -o /dev/null -w '%{http_code}' "http://localhost:$3/")
+                    [ "$status" = 403 ]
+                else
+                    status=0
+                    fetch "http://localhost:$3/" || status=$?
+                    [ "$status" = 97 ]
+                fi
+            "#,
+            "port-scope", protocol, &allowed.port().to_string(), &denied_port,
+        ]).expect("curl arguments");
+        let (command, policy, context) = request(
+            workspace.path(),
+            SandboxPolicy::new(FilesystemPolicy::unrestricted(), network),
+            command,
+        );
+        let prepared = backend
+            .prepare(BackendRequest::new(&command, &policy), &context)
+            .expect("prepare proxy client");
+        let mut child = backend.spawn(prepared).expect("launch proxy client");
+        let status = child.wait().expect("client exit");
+        let mut stderr = String::new();
+        child
+            .stderr()
+            .expect("client stderr")
+            .read_to_string(&mut stderr)
+            .expect("read stderr");
+        assert!(status.success(), "{protocol} client: {status}: {stderr}");
+        server
+            .join()
+            .expect("allowed server")
+            .expect("allowed request");
+        assert_eq!(
+            denied
+                .accept()
+                .expect_err("unlisted port received a connection")
+                .kind(),
+            io::ErrorKind::WouldBlock
+        );
+    }
 }
 
 #[test]

@@ -809,6 +809,8 @@ fn quote_argument(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+
     use super::{BootstrapCredentialReadError, BootstrapFailure, sid_fits_buffer};
 
     #[test]
@@ -825,17 +827,19 @@ mod tests {
     fn bootstrap_credential_read_preserves_native_diagnostic() {
         let error = BootstrapFailure::CredentialRead {
             operation: "read pinned credential record",
-            source: BootstrapCredentialReadError::Io(std::io::Error::from_raw_os_error(5)),
+            source: BootstrapCredentialReadError::Io(std::io::Error::from_raw_os_error(
+                ERROR_ACCESS_DENIED as i32,
+            )),
         };
 
         let failure = error.typed_failure();
 
-        assert_eq!(failure.native_code, Some(5));
+        assert_eq!(failure.native_code, Some(ERROR_ACCESS_DENIED));
         assert!(failure.detail.contains("read pinned credential record"));
         assert!(
-            failure
-                .detail
-                .contains(&std::io::Error::from_raw_os_error(5).to_string())
+            failure.detail.contains(
+                &std::io::Error::from_raw_os_error(ERROR_ACCESS_DENIED as i32).to_string()
+            )
         );
     }
 

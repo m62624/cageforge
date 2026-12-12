@@ -69,12 +69,11 @@ repository. The external checkout is updated manually before review.
 ## Bundled third-party source
 
 The bundled Bubblewrap source is taken directly from the upstream project, not
-from the Codex repository. The v0.12.0 update includes the upstream safe path
-resolution implementation and is retained byte-for-byte in the vendor area.
+from the Codex repository. The vendored build inputs match the tagged upstream sources byte for byte.
 
 | Component | Repository | Tag | Commit | License |
 | --- | --- | --- | --- | --- |
-| Bubblewrap | <https://github.com/containers/bubblewrap> | `v0.12.0` | `014a04330642e5c870418beb621532cb896e0002` | LGPL-2.1-or-later |
+| Bubblewrap | <https://github.com/containers/bubblewrap> | [v0.13.1](https://github.com/containers/bubblewrap/releases/tag/v0.13.1) | [`362936aea0d5c6e70f7af75d2d44b5a914cb4ba2`](https://github.com/containers/bubblewrap/commit/362936aea0d5c6e70f7af75d2d44b5a914cb4ba2) | LGPL-2.1-or-later |
 
 The current Cageforge crates are candidates for future upstream review, not
 source imports. Their APIs and implementations were written independently in

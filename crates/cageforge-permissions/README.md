@@ -2,7 +2,7 @@
 
 This crate is a supporting component of the
 [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust
-sandbox for AI agents and untrusted code.
+sandbox for running untrusted commands.
 
 # cageforge-permissions
 
@@ -11,6 +11,8 @@ used by Cageforge hosts and language bindings. It turns a concrete launch
 request into an auditable capability description, lets a trusted approver
 create an opaque grant, and persists approved grants in a versioned host-owned
 store.
+
+For programs that need paths beyond `minimal`, see [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
 
 ## Add the crate
 

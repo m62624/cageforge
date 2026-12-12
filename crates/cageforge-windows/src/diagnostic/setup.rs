@@ -15,6 +15,18 @@ use crate::{
 
 use super::{windows_report, windows_with_io_fact};
 
+const PREPARE_SETUP_REQUEST: &str = "prepare_setup_request";
+const READ_SETUP: &str = "read_setup";
+const READ_SETUP_RESULT: &str = "read_setup_result";
+const REQUEST_SETUP_APPROVAL: &str = "request_setup_approval";
+const RESOLVE_ACCOUNT: &str = "resolve_account";
+const RUN_SETUP_HELPER: &str = "run_setup_helper";
+const UNINSTALL_SETUP: &str = "uninstall_setup";
+const VALIDATE_BACKEND_CONFIG: &str = "validate_backend_config";
+const VERIFY_ACCOUNT: &str = "verify_account";
+const VERIFY_SETUP: &str = "verify_setup";
+const WAIT_SETUP_HELPER: &str = "wait_setup_helper";
+
 impl BackendDiagnostic for WindowsSetupError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
         match self {
@@ -34,77 +46,77 @@ impl BackendDiagnostic for WindowsSetupError {
                 "windows_setup_current_user_sid",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_setup",
+                VERIFY_SETUP,
                 "The current Windows user identity could not be read.",
             ),
             Self::Missing { .. } => windows_report(
                 "windows_setup_missing",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_setup",
+                VERIFY_SETUP,
                 "The required Windows setup is missing.",
             ),
             Self::StateRead { .. } => windows_report(
                 "windows_setup_state_read",
                 Category::Setup,
                 Stage::Prepare,
-                "read_setup",
+                READ_SETUP,
                 "The Windows setup state could not be read.",
             ),
             Self::StatePathUnsafe { .. } => windows_report(
                 "windows_setup_state_path_unsafe",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_setup",
+                VERIFY_SETUP,
                 "The Windows setup state failed path validation.",
             ),
             Self::StateDecode { .. } => windows_report(
                 "windows_setup_state_decode",
                 Category::Setup,
                 Stage::Prepare,
-                "read_setup",
+                READ_SETUP,
                 "The Windows setup state could not be decoded.",
             ),
             Self::VersionMismatch { .. } => windows_report(
                 "windows_setup_version_mismatch",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_setup",
+                VERIFY_SETUP,
                 "The Windows setup state version is incompatible with this build.",
             ),
             Self::OwnerMismatch { .. } => windows_report(
                 "windows_setup_owner_mismatch",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_setup",
+                VERIFY_SETUP,
                 "The Windows setup belongs to a different owner.",
             ),
             Self::AccountIdentityMismatch { .. } => windows_report(
                 "windows_setup_account_identity_mismatch",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_setup",
+                VERIFY_SETUP,
                 "The Windows setup account identity could not be verified.",
             ),
             Self::Verification { .. } => windows_report(
                 "windows_setup_verification",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_setup",
+                VERIFY_SETUP,
                 "A mandatory Windows setup verification failed.",
             ),
             Self::AccountLookup { .. } => windows_report(
                 "windows_setup_account_lookup",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_setup",
+                VERIFY_SETUP,
                 "A required Windows setup account could not be resolved.",
             ),
             Self::AccountVerification { .. } => windows_report(
                 "windows_setup_account_verification",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_setup",
+                VERIFY_SETUP,
                 "A required Windows setup account failed verification.",
             ),
             Self::CurrentExecutable { .. } => windows_report(
@@ -146,42 +158,42 @@ impl BackendDiagnostic for WindowsSetupError {
                 "windows_setup_request_temporary_directory",
                 Category::Setup,
                 Stage::Prepare,
-                "prepare_setup_request",
+                PREPARE_SETUP_REQUEST,
                 "A setup request resource could not be created.",
             ),
             Self::RequestSerialize { .. } => windows_report(
                 "windows_setup_request_serialize",
                 Category::Internal,
                 Stage::Prepare,
-                "prepare_setup_request",
+                PREPARE_SETUP_REQUEST,
                 "The setup request could not be encoded.",
             ),
             Self::RequestTooLarge { .. } => windows_report(
                 "windows_setup_request_too_large",
                 Category::Limit,
                 Stage::Prepare,
-                "prepare_setup_request",
+                PREPARE_SETUP_REQUEST,
                 "The setup request exceeded the supported size limit.",
             ),
             Self::RequestWrite { .. } => windows_report(
                 "windows_setup_request_write",
                 Category::Setup,
                 Stage::Prepare,
-                "prepare_setup_request",
+                PREPARE_SETUP_REQUEST,
                 "The setup request could not be written.",
             ),
             Self::HelperLaunch { .. } => windows_report(
                 "windows_setup_helper_launch",
                 Category::Setup,
                 Stage::Unknown,
-                "run_setup_helper",
+                RUN_SETUP_HELPER,
                 "The Windows setup helper could not complete its operation.",
             ),
             Self::HelperResponseMissing { exit_code, .. } => windows_report(
                 "windows_setup_helper_response_missing",
                 Category::Setup,
                 Stage::Wait,
-                "read_setup_result",
+                READ_SETUP_RESULT,
                 "The Windows setup helper did not report a result.",
             )
             .with_native_fact(Some(NativeDiagnosticFact::ProcessExit { code: *exit_code })),
@@ -189,35 +201,35 @@ impl BackendDiagnostic for WindowsSetupError {
                 "windows_setup_response_read",
                 Category::Setup,
                 Stage::Wait,
-                "read_setup_result",
+                READ_SETUP_RESULT,
                 "The Windows setup result could not be read.",
             ),
             Self::ResponseTooLarge { .. } => windows_report(
                 "windows_setup_response_too_large",
                 Category::Limit,
                 Stage::Wait,
-                "read_setup_result",
+                READ_SETUP_RESULT,
                 "The Windows setup result exceeded the supported size limit.",
             ),
             Self::ResponseDecode { .. } => windows_report(
                 "windows_setup_response_decode",
                 Category::Setup,
                 Stage::Wait,
-                "read_setup_result",
+                READ_SETUP_RESULT,
                 "The Windows setup result could not be decoded.",
             ),
             Self::ResponseVersionMismatch { .. } => windows_report(
                 "windows_setup_response_version_mismatch",
                 Category::Setup,
                 Stage::Wait,
-                "read_setup_result",
+                READ_SETUP_RESULT,
                 "The Windows setup result version is incompatible with this build.",
             ),
             Self::HelperExitMismatch { exit_code, .. } => windows_report(
                 "windows_setup_helper_exit_mismatch",
                 Category::Setup,
                 Stage::Wait,
-                "read_setup_result",
+                READ_SETUP_RESULT,
                 "The Windows setup helper exit code disagreed with its reported result.",
             )
             .with_native_fact(Some(NativeDiagnosticFact::ProcessExit { code: *exit_code })),
@@ -225,7 +237,7 @@ impl BackendDiagnostic for WindowsSetupError {
                 "windows_setup_elevation_canceled",
                 Category::Permission,
                 Stage::Authorize,
-                "request_setup_approval",
+                REQUEST_SETUP_APPROVAL,
                 "The Windows setup approval was canceled by the user.",
             )
             .with_decision_source(DiagnosticDecisionSource::Owner),
@@ -233,14 +245,14 @@ impl BackendDiagnostic for WindowsSetupError {
                 "windows_setup_active_sandboxes",
                 Category::Cleanup,
                 Stage::Cleanup,
-                "uninstall_setup",
+                UNINSTALL_SETUP,
                 "The Windows setup cannot be removed while workloads are active.",
             ),
             Self::OwnerSetupConflict { .. } => windows_report(
                 "windows_setup_owner_setup_conflict",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_setup",
+                VERIFY_SETUP,
                 "The Windows setup is already associated with another state directory.",
             ),
             Self::SetupLifecycleActive { .. } => windows_report(
@@ -254,14 +266,14 @@ impl BackendDiagnostic for WindowsSetupError {
                 "windows_setup_uninstall_coordination",
                 Category::Cleanup,
                 Stage::Cleanup,
-                "uninstall_setup",
+                UNINSTALL_SETUP,
                 "The Windows setup removal could not be coordinated.",
             ),
             Self::UninstallFilesystemCleanup { .. } => windows_report(
                 "windows_setup_uninstall_filesystem_cleanup",
                 Category::Cleanup,
                 Stage::Cleanup,
-                "uninstall_setup",
+                UNINSTALL_SETUP,
                 "The Windows setup filesystem cleanup could not be completed.",
             ),
             Self::HelperFailed {
@@ -282,7 +294,7 @@ impl BackendDiagnostic for WindowsSetupError {
                     | WindowsSetupStage::Wfp
                     | WindowsSetupStage::Marker => (Category::Setup, Stage::Prepare),
                 };
-                windows_report("windows_setup_helper_failed", category, phase, "run_setup_helper", "The Windows setup helper reported a failure. The native status namespace and exact authorization cause are not established.")
+                windows_report("windows_setup_helper_failed", category, phase, RUN_SETUP_HELPER, "The Windows setup helper reported a failure. The native status namespace and exact authorization cause are not established.")
                     .with_native_fact(native_code.map(|code| NativeDiagnosticFact::Unclassified { code }))
             }
         }
@@ -322,63 +334,63 @@ impl BackendDiagnostic for WindowsElevationError {
                 "windows_elevation_current_process_token",
                 Category::Setup,
                 Stage::Prepare,
-                "request_setup_approval",
+                REQUEST_SETUP_APPROVAL,
                 "The Windows setup approval context could not be read.",
             ),
             Self::TokenElevation { .. } => windows_report(
                 "windows_elevation_token_elevation",
                 Category::Setup,
                 Stage::Prepare,
-                "request_setup_approval",
+                REQUEST_SETUP_APPROVAL,
                 "The Windows setup approval state could not be read.",
             ),
             Self::TokenElevationRecordTruncated { .. } => windows_report(
                 "windows_elevation_token_elevation_record_truncated",
                 Category::Setup,
                 Stage::Prepare,
-                "request_setup_approval",
+                REQUEST_SETUP_APPROVAL,
                 "The Windows setup approval record was incomplete.",
             ),
             Self::ShellExecute { .. } => windows_report(
                 "windows_elevation_shell_execute",
                 Category::Setup,
                 Stage::Spawn,
-                "run_setup_helper",
+                RUN_SETUP_HELPER,
                 "Windows could not start the setup helper.",
             ),
             Self::DirectLaunch { .. } => windows_report(
                 "windows_elevation_direct_launch",
                 Category::Setup,
                 Stage::Unknown,
-                "run_setup_helper",
+                RUN_SETUP_HELPER,
                 "The Windows setup helper could not complete its operation.",
             ),
             Self::MissingProcessHandle { .. } => windows_report(
                 "windows_elevation_missing_process_handle",
                 Category::Setup,
                 Stage::Spawn,
-                "run_setup_helper",
+                RUN_SETUP_HELPER,
                 "Windows did not return a setup helper process handle.",
             ),
             Self::Wait { .. } => windows_report(
                 "windows_elevation_wait",
                 Category::Setup,
                 Stage::Wait,
-                "wait_setup_helper",
+                WAIT_SETUP_HELPER,
                 "Waiting for the Windows setup helper failed.",
             ),
             Self::UnexpectedWaitResult { .. } => windows_report(
                 "windows_elevation_unexpected_wait_result",
                 Category::Setup,
                 Stage::Wait,
-                "wait_setup_helper",
+                WAIT_SETUP_HELPER,
                 "The Windows setup helper returned an unexpected wait result.",
             ),
             Self::ExitCode { .. } => windows_report(
                 "windows_elevation_exit_code",
                 Category::Setup,
                 Stage::Wait,
-                "wait_setup_helper",
+                WAIT_SETUP_HELPER,
                 "The Windows setup helper exit code could not be read.",
             ),
         }
@@ -396,28 +408,28 @@ impl BackendDiagnostic for WindowsBackendConfigError {
                 "windows_config_zero_default_timeout",
                 Category::Configuration,
                 Stage::ConfigLoad,
-                "validate_backend_config",
+                VALIDATE_BACKEND_CONFIG,
                 "The default workload timeout must be nonzero.",
             ),
             Self::RelativeStateDirectory { .. } => windows_report(
                 "windows_config_relative_state_directory",
                 Category::Configuration,
                 Stage::ConfigLoad,
-                "validate_backend_config",
+                VALIDATE_BACKEND_CONFIG,
                 "The Windows setup state directory must be absolute.",
             ),
             Self::RelativeSetupHelper { .. } => windows_report(
                 "windows_config_relative_setup_helper",
                 Category::Configuration,
                 Stage::ConfigLoad,
-                "validate_backend_config",
+                VALIDATE_BACKEND_CONFIG,
                 "The Windows setup helper path must be absolute.",
             ),
             Self::RelativeCommandRunner { .. } => windows_report(
                 "windows_config_relative_command_runner",
                 Category::Configuration,
                 Stage::ConfigLoad,
-                "validate_backend_config",
+                VALIDATE_BACKEND_CONFIG,
                 "The Windows command runner path must be absolute.",
             ),
         }
@@ -431,7 +443,7 @@ impl BackendDiagnostic for WindowsAccountLookupError {
                 "windows_account_lookup_sid_size_query",
                 Category::Setup,
                 Stage::Prepare,
-                "resolve_account",
+                RESOLVE_ACCOUNT,
                 "A Windows setup account could not be resolved.",
             )
             .with_decision_source(DiagnosticDecisionSource::Os)
@@ -443,7 +455,7 @@ impl BackendDiagnostic for WindowsAccountLookupError {
                 "windows_account_lookup_sid_read",
                 Category::Setup,
                 Stage::Prepare,
-                "resolve_account",
+                RESOLVE_ACCOUNT,
                 "A Windows setup account could not be resolved.",
             )
             .with_decision_source(DiagnosticDecisionSource::Os)
@@ -455,7 +467,7 @@ impl BackendDiagnostic for WindowsAccountLookupError {
                 "windows_account_lookup_sid_format",
                 Category::Setup,
                 Stage::Prepare,
-                "resolve_account",
+                RESOLVE_ACCOUNT,
                 "A Windows setup account identity could not be represented.",
             )
             .with_decision_source(DiagnosticDecisionSource::Os)
@@ -474,7 +486,7 @@ impl BackendDiagnostic for WindowsAccountVerificationError {
                 "windows_account_verify_user_record_read",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_account",
+                VERIFY_ACCOUNT,
                 "A Windows setup account could not be inspected.",
             )
             .with_decision_source(DiagnosticDecisionSource::Os)
@@ -483,28 +495,28 @@ impl BackendDiagnostic for WindowsAccountVerificationError {
                 "windows_account_verify_not_regular_user",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_account",
+                VERIFY_ACCOUNT,
                 "A Windows setup account did not have the required user classification.",
             ),
             Self::Disabled { .. } => windows_report(
                 "windows_account_verify_disabled",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_account",
+                VERIFY_ACCOUNT,
                 "A Windows setup account is disabled.",
             ),
             Self::Locked { .. } => windows_report(
                 "windows_account_verify_locked",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_account",
+                VERIFY_ACCOUNT,
                 "A Windows setup account is locked.",
             ),
             Self::GroupEnumeration { code, .. } => windows_report(
                 "windows_account_verify_group_enumeration",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_account",
+                VERIFY_ACCOUNT,
                 "A Windows setup account could not be inspected.",
             )
             .with_decision_source(DiagnosticDecisionSource::Os)
@@ -513,35 +525,35 @@ impl BackendDiagnostic for WindowsAccountVerificationError {
                 "windows_account_verify_invalid_group_entry",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_account",
+                VERIFY_ACCOUNT,
                 "A Windows setup account group record was invalid.",
             ),
             Self::GroupSidLookup { .. } => windows_report(
                 "windows_account_verify_group_sid_lookup",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_account",
+                VERIFY_ACCOUNT,
                 "A Windows setup account group could not be resolved.",
             ),
             Self::MissingManagedGroup { .. } => windows_report(
                 "windows_account_verify_missing_managed_group",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_account",
+                VERIFY_ACCOUNT,
                 "A mandatory Windows setup account membership is missing.",
             ),
             Self::PrivilegedGroupMembership { .. } => windows_report(
                 "windows_account_verify_privileged_group_membership",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_account",
+                VERIFY_ACCOUNT,
                 "A Windows setup account failed membership verification.",
             ),
             Self::UnexpectedGroupMembership { .. } => windows_report(
                 "windows_account_verify_unexpected_group_membership",
                 Category::Setup,
                 Stage::Prepare,
-                "verify_account",
+                VERIFY_ACCOUNT,
                 "A Windows setup account failed membership verification.",
             ),
         }

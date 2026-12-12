@@ -195,7 +195,9 @@ impl RunnerLaunch {
         let names = RunnerPipeNames::generate()?;
         let job = ParentJob::new()?;
         let _credentials = open_verified_credentials(setup)?;
-        let credential_path = setup.state_directory().join("credentials.json.dpapi");
+        let credential_path = setup
+            .state_directory()
+            .join(crate::setup::protocol::CREDENTIALS_FILE);
         let report_name = RunnerPipeNames::bootstrap_report()?;
         let report = ParentRunnerPipe::create(
             &report_name,
@@ -597,6 +599,8 @@ fn descriptor_string(descriptor: PSECURITY_DESCRIPTOR) -> Result<String, RunnerL
 
 #[cfg(test)]
 mod tests {
+    use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+
     use super::{RunnerBootstrapStatus, decode_runner_bootstrap_status};
     use crate::runner::protocol::RunnerBootstrapStage;
 
@@ -606,7 +610,7 @@ mod tests {
             decode_runner_bootstrap_status(0xcf7f_0005),
             Some(RunnerBootstrapStatus {
                 stage: RunnerBootstrapStage::RequestPipe,
-                native_code: Some(5),
+                native_code: Some(ERROR_ACCESS_DENIED),
             })
         );
         assert_eq!(decode_runner_bootstrap_status(0xcf7a_0005), None);

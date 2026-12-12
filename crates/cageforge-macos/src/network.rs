@@ -143,7 +143,7 @@ impl GatewayRuntime {
         let gateway = NetworkGateway::with_system_resolver(policy, config)
             .map_err(|source| MacosNetworkError::Gateway { source })?;
         let ingress_key = gateway.ingress_key();
-        let listener = TcpListener::bind(("127.0.0.1", 0))
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
             .map_err(|source| MacosNetworkError::Listener { source })?;
         listener
             .set_nonblocking(true)
@@ -505,7 +505,8 @@ mod tests {
             Ok(())
         });
         let (shutdown, _receiver) = oneshot::channel();
-        let reservation = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("reservation");
+        let reservation =
+            std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).expect("reservation");
         let port = reservation
             .local_addr()
             .expect("reservation address")

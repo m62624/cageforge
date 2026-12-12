@@ -17,99 +17,124 @@ use crate::error::{
 };
 use crate::{MacosBackendConfigError, MacosHelperError, MacosHelperOperation, MacosHelperStage};
 
+const CLEANUP_BOUNDARY: &str = "cleanup_boundary";
+const CREATE_PROCESS: &str = "create_process";
+const INITIALIZE_GATEWAY: &str = "initialize_gateway";
+const PLATFORM: &str = "macos";
+const MACOS_INVALID_EXECUTABLE_ROOT: &str = "macos_invalid_executable_root";
+const MACOS_NATIVE_ERROR: &str = "macos_native_error";
+const MACOS_PROGRAM_REQUIRES_EXECUTABLE_ROOT: &str = "macos_program_requires_executable_root";
+const MACOS_PROGRAM_REQUIRES_READ: &str = "macos_program_requires_read";
+const MANAGE_HELPER: &str = "manage_helper";
+const MANAGE_PROCESS: &str = "manage_process";
+const MANAGE_TIMEOUT: &str = "manage_timeout";
+const PREPARE_FILESYSTEM: &str = "prepare_filesystem";
+const PREPARE_NETWORK: &str = "prepare_network";
+const PREPARE_POLICY: &str = "prepare_policy";
+const PREPARE_TIMEOUT: &str = "prepare_timeout";
+const RUN_GATEWAY: &str = "run_gateway";
+const RUNTIME_EXECUTABLE_ROOTS: &str = "runtime.executable_roots";
+const VALIDATE_BACKEND_CONFIG: &str = "validate_backend_config";
+const VALIDATE_EXECUTABLE: &str = "validate_executable";
+const VALIDATE_EXECUTABLE_ROOT: &str = "validate_executable_root";
+const VALIDATE_FILESYSTEM: &str = "validate_filesystem";
+const VALIDATE_HELPER: &str = "validate_helper";
+const VALIDATE_LAUNCHER: &str = "validate_launcher";
+const WAIT_PROCESS: &str = "wait_process";
+
 impl BackendDiagnostic for MacosFilesystemError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
         match self {
             Self::ExecutableRootMissing { .. } => BackendDiagnosticMetadata::new(
-                "macos_invalid_executable_root",
-                Some("runtime.executable_roots"),
+                MACOS_INVALID_EXECUTABLE_ROOT,
+                Some(RUNTIME_EXECUTABLE_ROOTS),
             )
             .with_classification(
                 "macos_executable_root_missing",
                 Category::Configuration,
                 Stage::Prepare,
                 "The configured executable root does not exist.",
-                Some("macos"),
+                Some(PLATFORM),
             )
-            .with_operation("validate_executable_root"),
+            .with_operation(VALIDATE_EXECUTABLE_ROOT),
             Self::ExecutableRootNotDirectory { .. } => BackendDiagnosticMetadata::new(
-                "macos_invalid_executable_root",
-                Some("runtime.executable_roots"),
+                MACOS_INVALID_EXECUTABLE_ROOT,
+                Some(RUNTIME_EXECUTABLE_ROOTS),
             )
             .with_classification(
                 "macos_executable_root_not_directory",
                 Category::Configuration,
                 Stage::Prepare,
                 "The configured executable root is not a directory.",
-                Some("macos"),
+                Some(PLATFORM),
             )
-            .with_operation("validate_executable_root"),
+            .with_operation(VALIDATE_EXECUTABLE_ROOT),
             Self::ExecutableRootNotReadable { .. } => BackendDiagnosticMetadata::new(
-                "macos_invalid_executable_root",
-                Some("runtime.executable_roots"),
+                MACOS_INVALID_EXECUTABLE_ROOT,
+                Some(RUNTIME_EXECUTABLE_ROOTS),
             )
             .with_classification(
                 "macos_executable_root_read_denied",
                 Category::PolicyDenied,
                 Stage::Prepare,
                 "The effective filesystem policy does not permit reading the configured executable root.",
-                Some("macos"),
+                Some(PLATFORM),
             )
-            .with_operation("validate_executable_root")
+            .with_operation(VALIDATE_EXECUTABLE_ROOT)
             .with_decision_source(DiagnosticDecisionSource::CageforgePolicy),
             Self::InvalidExecutableRoot { .. } => BackendDiagnosticMetadata::new(
-                "macos_invalid_executable_root",
-                Some("runtime.executable_roots"),
+                MACOS_INVALID_EXECUTABLE_ROOT,
+                Some(RUNTIME_EXECUTABLE_ROOTS),
             )
             .with_classification(
-                "macos_invalid_executable_root",
+                MACOS_INVALID_EXECUTABLE_ROOT,
                 Category::Configuration,
                 Stage::Prepare,
                 "The configured executable root is invalid or unavailable.",
-                Some("macos"),
+                Some(PLATFORM),
             ),
             Self::ProgramRequiresExecutableRoot { .. } => BackendDiagnosticMetadata::new(
-                "macos_program_requires_executable_root",
-                Some("runtime.executable_roots"),
+                MACOS_PROGRAM_REQUIRES_EXECUTABLE_ROOT,
+                Some(RUNTIME_EXECUTABLE_ROOTS),
             )
             .with_classification(
-                "macos_program_requires_executable_root",
+                MACOS_PROGRAM_REQUIRES_EXECUTABLE_ROOT,
                 Category::PolicyDenied,
                 Stage::Prepare,
                 "The executable was rejected by the effective executable-root policy.",
-                Some("macos"),
+                Some(PLATFORM),
             )
-            .with_operation("validate_executable")
+            .with_operation(VALIDATE_EXECUTABLE)
             .with_decision_source(DiagnosticDecisionSource::CageforgePolicy),
             Self::ProgramRequiresRead { .. } => BackendDiagnosticMetadata::new(
-                "macos_program_requires_read",
+                MACOS_PROGRAM_REQUIRES_READ,
                 Some("command.program"),
             )
             .with_classification(
-                "macos_program_requires_read",
+                MACOS_PROGRAM_REQUIRES_READ,
                 Category::PolicyDenied,
                 Stage::Prepare,
                 "The effective filesystem policy does not permit reading the executable.",
-                Some("macos"),
+                Some(PLATFORM),
             )
-            .with_operation("validate_executable")
+            .with_operation(VALIDATE_EXECUTABLE)
             .with_decision_source(DiagnosticDecisionSource::CageforgePolicy),
-            Self::BackendContract { .. } => BackendDiagnosticMetadata::new("macos_native_error", None),
-            Self::ExternalOwnership { .. } => macos_report("macos_filesystem_external_ownership", Category::Unsupported, Stage::Prepare, "prepare_filesystem", "The requested filesystem ownership is not supported by this backend."),
-            Self::RequiredPathMissing { .. } => macos_report("macos_filesystem_required_path_missing", Category::Configuration, Stage::Prepare, "prepare_filesystem", "A required filesystem resource is unavailable."),
+            Self::BackendContract { .. } => BackendDiagnosticMetadata::new(MACOS_NATIVE_ERROR, None),
+            Self::ExternalOwnership { .. } => macos_report("macos_filesystem_external_ownership", Category::Unsupported, Stage::Prepare, PREPARE_FILESYSTEM, "The requested filesystem ownership is not supported by this backend."),
+            Self::RequiredPathMissing { .. } => macos_report("macos_filesystem_required_path_missing", Category::Configuration, Stage::Prepare, PREPARE_FILESYSTEM, "A required filesystem resource is unavailable."),
             Self::Metadata { .. } => macos_report("macos_filesystem_metadata", Category::Setup, Stage::Prepare, "inspect_filesystem", "A required filesystem resource could not be inspected."),
-            Self::Symlink { .. } => macos_report("macos_filesystem_symlink", Category::Configuration, Stage::Prepare, "validate_filesystem", "A filesystem resource failed validation."),
-            Self::ReadOnlyOutsideRoot { .. } => macos_report("macos_filesystem_read_only_outside_root", Category::Configuration, Stage::Prepare, "validate_filesystem", "A read-only resource is outside its configured root."),
-            Self::InvalidScope { .. } => macos_report("macos_filesystem_invalid_scope", Category::Configuration, Stage::Prepare, "validate_filesystem", "A configured filesystem scope is invalid."),
-            Self::GlobRootNotUtf8 { .. } => macos_report("macos_filesystem_glob_root_not_utf8", Category::Unsupported, Stage::Prepare, "prepare_filesystem", "A filesystem pattern root could not be represented."),
-            Self::GlobCanonicalPathNotUtf8 { .. } => macos_report("macos_filesystem_glob_canonical_path_not_utf8", Category::Unsupported, Stage::Prepare, "prepare_filesystem", "A filesystem pattern target could not be represented."),
-            Self::NonDenyGlob { .. } => macos_report("macos_filesystem_non_deny_glob", Category::Unsupported, Stage::Prepare, "prepare_filesystem", "The requested filesystem pattern mode is not supported."),
+            Self::Symlink { .. } => macos_report("macos_filesystem_symlink", Category::Configuration, Stage::Prepare, VALIDATE_FILESYSTEM, "A filesystem resource failed validation."),
+            Self::ReadOnlyOutsideRoot { .. } => macos_report("macos_filesystem_read_only_outside_root", Category::Configuration, Stage::Prepare, VALIDATE_FILESYSTEM, "A read-only resource is outside its configured root."),
+            Self::InvalidScope { .. } => macos_report("macos_filesystem_invalid_scope", Category::Configuration, Stage::Prepare, VALIDATE_FILESYSTEM, "A configured filesystem scope is invalid."),
+            Self::GlobRootNotUtf8 { .. } => macos_report("macos_filesystem_glob_root_not_utf8", Category::Unsupported, Stage::Prepare, PREPARE_FILESYSTEM, "A filesystem pattern root could not be represented."),
+            Self::GlobCanonicalPathNotUtf8 { .. } => macos_report("macos_filesystem_glob_canonical_path_not_utf8", Category::Unsupported, Stage::Prepare, PREPARE_FILESYSTEM, "A filesystem pattern target could not be represented."),
+            Self::NonDenyGlob { .. } => macos_report("macos_filesystem_non_deny_glob", Category::Unsupported, Stage::Prepare, PREPARE_FILESYSTEM, "The requested filesystem pattern mode is not supported."),
         }
     }
     fn diagnostic_report(&self) -> DiagnosticReport {
         if let Self::BackendContract(error) = self {
             let mut report = error.diagnostic_report();
-            report.platform = Some("macos".to_owned());
+            report.platform = Some(PLATFORM.to_owned());
             return report;
         }
         let mut report = macos_with_io_fact(self.diagnostic_metadata().diagnostic_report(), self);
@@ -134,10 +159,10 @@ impl BackendDiagnostic for MacosBackendError {
         match self {
             Self::Filesystem(error) => error.diagnostic_metadata(),
             Self::ProcessStart { source } => {
-                let metadata = BackendDiagnosticMetadata::new("macos_native_error", None)
+                let metadata = BackendDiagnosticMetadata::new(MACOS_NATIVE_ERROR, None)
                     .with_classification("macos_process_start", Category::Launch, Stage::Spawn,
-                        "The macOS execution process could not be started. The requested object and exact authorization cause are not established.", Some("macos"))
-                    .with_operation("create_process");
+                        "The macOS execution process could not be started. The requested object and exact authorization cause are not established.", Some(PLATFORM))
+                    .with_operation(CREATE_PROCESS);
                 if let Some(code) = source.raw_os_error() {
                     metadata
                         .with_decision_source(DiagnosticDecisionSource::Os)
@@ -147,10 +172,10 @@ impl BackendDiagnostic for MacosBackendError {
                 }
             }
             Self::ProcessWait { source } => {
-                let metadata = BackendDiagnosticMetadata::new("macos_native_error", None)
+                let metadata = BackendDiagnosticMetadata::new(MACOS_NATIVE_ERROR, None)
                     .with_classification("macos_process_wait", Category::Runtime, Stage::Wait,
-                        "The macOS backend could not obtain the workload outcome. The exact cause is not established.", Some("macos"))
-                    .with_operation("wait_process");
+                        "The macOS backend could not obtain the workload outcome. The exact cause is not established.", Some(PLATFORM))
+                    .with_operation(WAIT_PROCESS);
                 if let Some(code) = source.raw_os_error() {
                     metadata
                         .with_decision_source(DiagnosticDecisionSource::Os)
@@ -160,35 +185,35 @@ impl BackendDiagnostic for MacosBackendError {
                 }
             }
             Self::ProcessTimedOut { .. } => {
-                BackendDiagnosticMetadata::new("macos_native_error", None).with_classification(
+                BackendDiagnosticMetadata::new(MACOS_NATIVE_ERROR, None).with_classification(
                     "macos_process_timed_out",
                     Category::Timeout,
                     Stage::Wait,
                     "The workload exceeded its deadline.",
-                    Some("macos"),
+                    Some(PLATFORM),
                 )
             }
             Self::BoundaryTerminationUnconfirmed { .. } => {
-                BackendDiagnosticMetadata::new("macos_native_error", None).with_classification(
+                BackendDiagnosticMetadata::new(MACOS_NATIVE_ERROR, None).with_classification(
                     "macos_boundary_termination_unconfirmed",
                     Category::Cleanup,
                     Stage::Cleanup,
                     "The macOS boundary could not confirm termination or complete cleanup.",
-                    Some("macos"),
+                    Some(PLATFORM),
                 )
             }
             Self::UnsupportedCapability { capability } => {
-                BackendDiagnosticMetadata::new("macos_native_error", None)
+                BackendDiagnosticMetadata::new(MACOS_NATIVE_ERROR, None)
                     .with_classification(
                         "macos_unsupported_capability",
                         Category::Unsupported,
                         Stage::Prepare,
                         "The macOS backend cannot enforce a required capability.",
-                        Some("macos"),
+                        Some(PLATFORM),
                     )
                     .with_capability(*capability)
             }
-            Self::Contract { .. } => BackendDiagnosticMetadata::new("macos_native_error", None),
+            Self::Contract { .. } => BackendDiagnosticMetadata::new(MACOS_NATIVE_ERROR, None),
             Self::Helper(error) => error.diagnostic_metadata(),
             Self::Network(error) => error.diagnostic_metadata(),
             Self::SeatbeltProfile(error) => error.diagnostic_metadata(),
@@ -203,14 +228,14 @@ impl BackendDiagnostic for MacosBackendError {
                 "macos_boundary_owned_by_recovery",
                 Category::Cleanup,
                 Stage::Cleanup,
-                "cleanup_boundary",
+                CLEANUP_BOUNDARY,
                 "The workload boundary is no longer controllable through this handle.",
             ),
             Self::TimeoutWatchdogSetup { .. } => macos_report(
                 "macos_timeout_watchdog_setup",
                 Category::Setup,
                 Stage::Prepare,
-                "prepare_timeout",
+                PREPARE_TIMEOUT,
                 "The workload timeout could not be prepared.",
             ),
             Self::TimeoutWatchdogPanicked { .. } => macos_report(
@@ -224,42 +249,42 @@ impl BackendDiagnostic for MacosBackendError {
                 "macos_timeout_watchdog_lock_poisoned",
                 Category::Internal,
                 Stage::Unknown,
-                "manage_timeout",
+                MANAGE_TIMEOUT,
                 "The workload timeout operation could not be synchronized.",
             ),
             Self::TimeoutOutOfRange { .. } => macos_report(
                 "macos_timeout_out_of_range",
                 Category::Unsupported,
                 Stage::Prepare,
-                "prepare_timeout",
+                PREPARE_TIMEOUT,
                 "The requested workload timeout cannot be represented.",
             ),
             Self::ProcessGroup { .. } => macos_report(
                 "macos_process_group",
                 Category::Runtime,
                 Stage::Unknown,
-                "manage_process",
+                MANAGE_PROCESS,
                 "A workload process operation failed.",
             ),
             Self::VersionedProcessSignallingUnavailable { .. } => macos_report(
                 "macos_versioned_process_signalling_unavailable",
                 Category::Unsupported,
                 Stage::Cleanup,
-                "cleanup_boundary",
+                CLEANUP_BOUNDARY,
                 "A required process cleanup operation is unavailable on this host.",
             ),
             Self::ProcessGroupPidOutOfRange { .. } => macos_report(
                 "macos_process_group_pid_out_of_range",
                 Category::Unsupported,
                 Stage::Unknown,
-                "manage_process",
+                MANAGE_PROCESS,
                 "A workload process identifier cannot be represented.",
             ),
             Self::ProcessGroupIdInvalid { .. } => macos_report(
                 "macos_process_group_id_invalid",
                 Category::Internal,
                 Stage::Unknown,
-                "manage_process",
+                MANAGE_PROCESS,
                 "A workload process identifier was invalid.",
             ),
             Self::EnvironmentPreparation { .. } => macos_report(
@@ -280,14 +305,14 @@ impl BackendDiagnostic for MacosBackendError {
                 "macos_seatbelt_executable_symlink",
                 Category::Configuration,
                 Stage::Prepare,
-                "validate_launcher",
+                VALIDATE_LAUNCHER,
                 "The configured macOS launcher failed validation.",
             ),
             Self::SeatbeltExecutableNotRegular { .. } => macos_report(
                 "macos_seatbelt_executable_not_regular",
                 Category::Configuration,
                 Stage::Prepare,
-                "validate_launcher",
+                VALIDATE_LAUNCHER,
                 "The configured macOS launcher is not a regular file.",
             ),
         }
@@ -298,7 +323,7 @@ impl BackendDiagnostic for MacosBackendError {
             Self::Filesystem(error) => error.diagnostic_report(),
             Self::Contract(error) => {
                 let mut report = error.diagnostic_report();
-                report.platform = Some("macos".to_owned());
+                report.platform = Some(PLATFORM.to_owned());
                 report
             }
             Self::Helper(error) => error.diagnostic_report(),
@@ -317,83 +342,83 @@ impl BackendDiagnostic for MacosNetworkError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
         match self {
             Self::BackendContract { .. } => {
-                BackendDiagnosticMetadata::new("macos_native_error", None)
+                BackendDiagnosticMetadata::new(MACOS_NATIVE_ERROR, None)
             }
             Self::ExternalOwnership { .. } => macos_report(
                 "macos_network_external_ownership",
                 Category::Unsupported,
                 Stage::Prepare,
-                "prepare_network",
+                PREPARE_NETWORK,
                 "The requested network ownership is not supported by this backend.",
             ),
             Self::UnixSocketPolicy { .. } => macos_report(
                 "macos_network_unix_socket_policy",
                 Category::Unsupported,
                 Stage::Prepare,
-                "prepare_network",
+                PREPARE_NETWORK,
                 "The requested local socket policy cannot be represented.",
             ),
             Self::Gateway { .. } => macos_report(
                 "macos_network_gateway",
                 Category::Setup,
                 Stage::Prepare,
-                "initialize_gateway",
+                INITIALIZE_GATEWAY,
                 "The network gateway could not be initialized.",
             ),
             Self::Listener { .. } => macos_report(
                 "macos_network_listener",
                 Category::Setup,
                 Stage::Prepare,
-                "initialize_gateway",
+                INITIALIZE_GATEWAY,
                 "A network gateway resource could not be initialized.",
             ),
             Self::RuntimeConstruction { .. } => macos_report(
                 "macos_network_runtime_construction",
                 Category::Setup,
                 Stage::Prepare,
-                "initialize_gateway",
+                INITIALIZE_GATEWAY,
                 "The network gateway runtime could not be initialized.",
             ),
             Self::ListenerRegistration { .. } => macos_report(
                 "macos_network_listener_registration",
                 Category::Setup,
                 Stage::Prepare,
-                "initialize_gateway",
+                INITIALIZE_GATEWAY,
                 "A network gateway resource could not be registered.",
             ),
             Self::ThreadSpawn { .. } => macos_report(
                 "macos_network_thread_spawn",
                 Category::Setup,
                 Stage::Prepare,
-                "initialize_gateway",
+                INITIALIZE_GATEWAY,
                 "The network gateway worker could not be started.",
             ),
             Self::RuntimeListener { .. } => macos_report(
                 "macos_network_runtime_listener",
                 Category::Runtime,
                 Stage::Run,
-                "run_gateway",
+                RUN_GATEWAY,
                 "A network gateway operation failed during execution.",
             ),
             Self::StartupChannelClosed { .. } => macos_report(
                 "macos_network_startup_channel_closed",
                 Category::Setup,
                 Stage::Prepare,
-                "initialize_gateway",
+                INITIALIZE_GATEWAY,
                 "The network gateway did not report readiness.",
             ),
             Self::StartupTimeout { .. } => macos_report(
                 "macos_network_startup_timeout",
                 Category::Timeout,
                 Stage::Prepare,
-                "initialize_gateway",
+                INITIALIZE_GATEWAY,
                 "The network gateway startup exceeded its deadline.",
             ),
             Self::RuntimeStopped { .. } => macos_report(
                 "macos_network_runtime_stopped",
                 Category::Runtime,
                 Stage::Run,
-                "run_gateway",
+                RUN_GATEWAY,
                 "The network gateway stopped unexpectedly.",
             ),
             Self::RuntimeShutdownTimeout { .. } => macos_report(
@@ -407,7 +432,7 @@ impl BackendDiagnostic for MacosNetworkError {
                 "macos_network_runtime_panicked",
                 Category::Internal,
                 Stage::Run,
-                "run_gateway",
+                RUN_GATEWAY,
                 "The network gateway worker failed.",
             ),
         }
@@ -416,7 +441,7 @@ impl BackendDiagnostic for MacosNetworkError {
     fn diagnostic_report(&self) -> DiagnosticReport {
         if let Self::BackendContract(error) = self {
             let mut report = error.diagnostic_report();
-            report.platform = Some("macos".to_owned());
+            report.platform = Some(PLATFORM.to_owned());
             return report;
         }
         macos_with_io_fact(self.diagnostic_metadata().diagnostic_report(), self)
@@ -430,42 +455,42 @@ impl BackendDiagnostic for SeatbeltProfileError {
                 "macos_seatbelt_path_metadata",
                 Category::Setup,
                 Stage::Prepare,
-                "prepare_filesystem",
+                PREPARE_FILESYSTEM,
                 "A required filesystem resource could not be inspected.",
             ),
             Self::SymlinkedRoot { .. } => macos_report(
                 "macos_seatbelt_symlinked_root",
                 Category::Configuration,
                 Stage::Prepare,
-                "validate_filesystem",
+                VALIDATE_FILESYSTEM,
                 "A filesystem root failed validation.",
             ),
             Self::PathContainsNul { .. } => macos_report(
                 "macos_seatbelt_path_contains_nul",
                 Category::Configuration,
                 Stage::Prepare,
-                "validate_filesystem",
+                VALIDATE_FILESYSTEM,
                 "A configured path cannot be represented.",
             ),
             Self::GlobContainsNul { .. } => macos_report(
                 "macos_seatbelt_glob_contains_nul",
                 Category::Configuration,
                 Stage::Prepare,
-                "validate_filesystem",
+                VALIDATE_FILESYSTEM,
                 "A configured filesystem pattern cannot be represented.",
             ),
             Self::InvalidDefinitionName { .. } => macos_report(
                 "macos_seatbelt_invalid_definition_name",
                 Category::Internal,
                 Stage::Prepare,
-                "prepare_policy",
+                PREPARE_POLICY,
                 "The generated native policy could not be validated.",
             ),
             Self::InvalidFragment { .. } => macos_report(
                 "macos_seatbelt_invalid_fragment",
                 Category::Internal,
                 Stage::Prepare,
-                "prepare_policy",
+                PREPARE_POLICY,
                 "The generated native policy could not be validated.",
             ),
         }
@@ -483,21 +508,21 @@ impl BackendDiagnostic for MacosBackendConfigError {
                 "macos_config_helper_not_absolute",
                 Category::Configuration,
                 Stage::ConfigLoad,
-                "validate_backend_config",
+                VALIDATE_BACKEND_CONFIG,
                 "The helper executable path must be absolute.",
             ),
             Self::ZeroDefaultTimeout { .. } => macos_report(
                 "macos_config_zero_default_timeout",
                 Category::Configuration,
                 Stage::ConfigLoad,
-                "validate_backend_config",
+                VALIDATE_BACKEND_CONFIG,
                 "The default workload timeout must be nonzero.",
             ),
             Self::SeatbeltExecutableNotAbsolute { .. } => macos_report(
                 "macos_config_seatbelt_executable_not_absolute",
                 Category::Configuration,
                 Stage::ConfigLoad,
-                "validate_backend_config",
+                VALIDATE_BACKEND_CONFIG,
                 "The configured macOS launcher path must be absolute.",
             ),
         }
@@ -515,7 +540,7 @@ impl BackendDiagnostic for MacosHelperError {
                 "macos_helper_storage",
                 Category::Runtime,
                 Stage::Unknown,
-                "manage_helper",
+                MANAGE_HELPER,
                 "A required macOS helper resource could not be managed.",
             ),
             Self::Io { operation, .. } => {
@@ -532,14 +557,14 @@ impl BackendDiagnostic for MacosHelperError {
                 "macos_helper_protocol",
                 Category::Runtime,
                 Stage::Unknown,
-                "manage_helper",
+                MANAGE_HELPER,
                 "A macOS helper control operation did not complete.",
             ),
             Self::Field(_) => macos_report(
                 "macos_helper_field",
                 Category::Runtime,
                 Stage::Unknown,
-                "manage_helper",
+                MANAGE_HELPER,
                 "A macOS helper control value was invalid.",
             ),
             Self::Coalition(_) => macos_report(
@@ -554,7 +579,7 @@ impl BackendDiagnostic for MacosHelperError {
                 "macos_helper_path",
                 Category::Configuration,
                 Stage::Prepare,
-                "validate_helper",
+                VALIDATE_HELPER,
                 "The configured helper executable failed validation.",
             ),
             Self::Launchctl { operation, .. } => {
@@ -581,7 +606,7 @@ impl BackendDiagnostic for MacosHelperError {
                 "macos_helper_unexpected_response",
                 Category::Runtime,
                 Stage::Unknown,
-                "manage_helper",
+                MANAGE_HELPER,
                 "The macOS helper returned an unexpected result.",
             ),
             Self::Remote {
@@ -589,19 +614,17 @@ impl BackendDiagnostic for MacosHelperError {
             } => {
                 let (category, phase, operation) = match stage {
                     MacosHelperStage::Authentication | MacosHelperStage::Protocol => {
-                        (Category::Runtime, Stage::Unknown, "manage_helper")
+                        (Category::Runtime, Stage::Unknown, MANAGE_HELPER)
                     }
                     MacosHelperStage::ProcessStart => {
-                        (Category::Launch, Stage::Spawn, "create_process")
+                        (Category::Launch, Stage::Spawn, CREATE_PROCESS)
                     }
-                    MacosHelperStage::ProcessWait => {
-                        (Category::Runtime, Stage::Wait, "wait_process")
-                    }
+                    MacosHelperStage::ProcessWait => (Category::Runtime, Stage::Wait, WAIT_PROCESS),
                     MacosHelperStage::CoalitionCleanup => {
-                        (Category::Cleanup, Stage::Cleanup, "cleanup_boundary")
+                        (Category::Cleanup, Stage::Cleanup, CLEANUP_BOUNDARY)
                     }
                     MacosHelperStage::Deadline => {
-                        (Category::Unsupported, Stage::Unknown, "manage_timeout")
+                        (Category::Unsupported, Stage::Unknown, MANAGE_TIMEOUT)
                     }
                 };
                 let metadata = macos_report(
@@ -625,7 +648,7 @@ impl BackendDiagnostic for MacosHelperError {
                 "macos_helper_recovery_owned",
                 Category::Cleanup,
                 Stage::Cleanup,
-                "cleanup_boundary",
+                CLEANUP_BOUNDARY,
                 "The workload boundary is no longer controllable through this handle.",
             ),
         }
@@ -641,19 +664,19 @@ impl BackendDiagnostic for MacosHelperError {
 
 fn helper_operation(operation: &MacosHelperOperation) -> (Category, Stage, &'static str) {
     match operation {
-        MacosHelperOperation::Configuration => (Category::Setup, Stage::Prepare, "validate_helper"),
+        MacosHelperOperation::Configuration => (Category::Setup, Stage::Prepare, VALIDATE_HELPER),
         MacosHelperOperation::Identity | MacosHelperOperation::Bootstrap => {
             (Category::Setup, Stage::Prepare, "prepare_helper")
         }
         MacosHelperOperation::Bootout | MacosHelperOperation::Cleanup => {
-            (Category::Cleanup, Stage::Cleanup, "cleanup_boundary")
+            (Category::Cleanup, Stage::Cleanup, CLEANUP_BOUNDARY)
         }
-        MacosHelperOperation::Transport => (Category::Runtime, Stage::Unknown, "manage_helper"),
+        MacosHelperOperation::Transport => (Category::Runtime, Stage::Unknown, MANAGE_HELPER),
         MacosHelperOperation::StandardStreams => {
             (Category::Stream, Stage::Prepare, "prepare_stream")
         }
-        MacosHelperOperation::ProcessStart => (Category::Launch, Stage::Spawn, "create_process"),
-        MacosHelperOperation::ProcessWait => (Category::Runtime, Stage::Wait, "wait_process"),
+        MacosHelperOperation::ProcessStart => (Category::Launch, Stage::Spawn, CREATE_PROCESS),
+        MacosHelperOperation::ProcessWait => (Category::Runtime, Stage::Wait, WAIT_PROCESS),
     }
 }
 
@@ -664,8 +687,8 @@ fn macos_report(
     operation: &'static str,
     summary: &'static str,
 ) -> BackendDiagnosticMetadata {
-    BackendDiagnosticMetadata::new("macos_native_error", None)
-        .with_classification(code, category, stage, summary, Some("macos"))
+    BackendDiagnosticMetadata::new(MACOS_NATIVE_ERROR, None)
+        .with_classification(code, category, stage, summary, Some(PLATFORM))
         .with_operation(operation)
         .with_decision_source(DiagnosticDecisionSource::Unknown)
 }

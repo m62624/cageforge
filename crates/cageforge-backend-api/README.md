@@ -1,10 +1,10 @@
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for AI agents and untrusted code.
+This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for running untrusted commands.
 
 # cageforge-backend-api
 
-Read the shared [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md) for TOML profiles, symbolic paths, local IPC, and first-launch resource rules.
+Read the shared [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md) for TOML profiles, local IPC, and [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
 
 `cageforge-backend-api` is the contract layer between Cageforge's portable
 execution values and a native Linux, macOS, or Windows backend. It defines the
@@ -155,8 +155,8 @@ The crate owns:
 
 The native backend owns:
 
-- translating the effective contract to Landlock, bubblewrap, Seatbelt,
-  Windows ACL/token, or another OS mechanism;
+- enforcing the effective contract with native mechanisms such as Bubblewrap,
+  Seatbelt, Windows access tokens and ACLs;
 - symlink, junction, reparse-point, mount, and TOCTOU-safe enforcement;
 - DNS resolution and exact `SocketAddr` connection authorization;
 - platform-specific core environment selection; and

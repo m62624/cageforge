@@ -616,14 +616,17 @@ fn probe_namespaces(path: &Path) -> Result<(), LinuxBackendError> {
 }
 
 fn probe_namespace(path: &Path, namespace: LinuxNamespace) -> Result<(), LinuxBackendError> {
-    let mut args = vec!["--die-with-parent", "--unshare-user"];
+    let mut args = vec![
+        BubblewrapFlag::DieWithParent.as_str(),
+        BubblewrapFlag::UnshareUser.as_str(),
+    ];
     match namespace {
         LinuxNamespace::User => {}
-        LinuxNamespace::Pid => args.extend(["--unshare-pid", "--as-pid-1"]),
-        LinuxNamespace::Ipc => args.push("--unshare-ipc"),
-        LinuxNamespace::Network => args.push("--unshare-net"),
+        LinuxNamespace::Pid => args.extend([BubblewrapFlag::UnsharePid.as_str(), "--as-pid-1"]),
+        LinuxNamespace::Ipc => args.push(BubblewrapFlag::UnshareIpc.as_str()),
+        LinuxNamespace::Network => args.push(BubblewrapFlag::UnshareNetwork.as_str()),
     }
-    args.extend(["--ro-bind", "/", "/", "/bin/true"]);
+    args.extend([BubblewrapFlag::ReadOnlyBind.as_str(), "/", "/", "/bin/true"]);
     let output = run_probe(path, &args, PROBE_TIMEOUT)
         .map_err(|error| probe_error(namespace.probe_stage(), error))?;
     if output.status.success() {
@@ -640,11 +643,11 @@ fn probe_capability_drop(path: &Path) -> Result<(), LinuxBackendError> {
     let output = run_probe(
         path,
         &[
-            "--die-with-parent",
-            "--unshare-user",
-            "--cap-drop",
+            BubblewrapFlag::DieWithParent.as_str(),
+            BubblewrapFlag::UnshareUser.as_str(),
+            BubblewrapFlag::CapabilityDrop.as_str(),
             "ALL",
-            "--ro-bind",
+            BubblewrapFlag::ReadOnlyBind.as_str(),
             "/",
             "/",
             "/bin/true",
@@ -665,10 +668,10 @@ fn probe_nested_user_namespace_isolation(path: &Path) -> Result<(), LinuxBackend
     let output = run_probe(
         path,
         &[
-            "--die-with-parent",
-            "--unshare-user",
-            "--disable-userns",
-            "--ro-bind",
+            BubblewrapFlag::DieWithParent.as_str(),
+            BubblewrapFlag::UnshareUser.as_str(),
+            BubblewrapFlag::DisableUserNamespace.as_str(),
+            BubblewrapFlag::ReadOnlyBind.as_str(),
             "/",
             "/",
             "/bin/true",
@@ -689,14 +692,14 @@ fn probe_proc_mount(path: &Path) -> Result<(), LinuxBackendError> {
     let output = run_probe(
         path,
         &[
-            "--die-with-parent",
-            "--unshare-user",
-            "--unshare-pid",
+            BubblewrapFlag::DieWithParent.as_str(),
+            BubblewrapFlag::UnshareUser.as_str(),
+            BubblewrapFlag::UnsharePid.as_str(),
             "--as-pid-1",
-            "--ro-bind",
+            BubblewrapFlag::ReadOnlyBind.as_str(),
             "/",
             "/",
-            "--proc",
+            BubblewrapFlag::Proc.as_str(),
             "/proc",
             "/bin/true",
         ],
@@ -839,18 +842,18 @@ pub(crate) fn namespace_args(
     network_isolated: bool,
 ) -> Vec<OsString> {
     let mut args = vec![
-        "--die-with-parent".into(),
-        "--new-session".into(),
-        "--unshare-user".into(),
-        "--unshare-pid".into(),
-        "--unshare-ipc".into(),
+        BubblewrapFlag::DieWithParent.as_str().into(),
+        BubblewrapFlag::NewSession.as_str().into(),
+        BubblewrapFlag::UnshareUser.as_str().into(),
+        BubblewrapFlag::UnsharePid.as_str().into(),
+        BubblewrapFlag::UnshareIpc.as_str().into(),
         "--as-pid-1".into(),
-        "--cap-drop".into(),
+        BubblewrapFlag::CapabilityDrop.as_str().into(),
         "ALL".into(),
-        "--disable-userns".into(),
+        BubblewrapFlag::DisableUserNamespace.as_str().into(),
     ];
     if network_isolated {
-        args.push("--unshare-net".into());
+        args.push(BubblewrapFlag::UnshareNetwork.as_str().into());
     }
     args
 }

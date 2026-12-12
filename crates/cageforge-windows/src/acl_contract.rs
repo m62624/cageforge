@@ -4,6 +4,9 @@
 
 use std::ffi::c_void;
 
+pub(crate) const LOCAL_SYSTEM_SID: &str = "S-1-5-18";
+pub(crate) const BUILTIN_ADMINISTRATORS_SID: &str = "S-1-5-32-544";
+
 pub(crate) const SID_HEADER_BYTES: usize = 8;
 
 /// Return the complete byte length encoded by a SID subauthority count.

@@ -815,7 +815,9 @@ fn protected_descriptor_matches(
         return false;
     }
     let expected_owner_sid = match descriptor_kind {
-        ProtectedDescriptor::SharedStateDirectory => "S-1-5-32-544",
+        ProtectedDescriptor::SharedStateDirectory => {
+            crate::acl_contract::BUILTIN_ADMINISTRATORS_SID
+        }
         ProtectedDescriptor::OwnerOnly { .. }
         | ProtectedDescriptor::RunnerDirectory { .. }
         | ProtectedDescriptor::RunnerExecutable { .. }
@@ -844,11 +846,23 @@ fn protected_descriptor_matches(
     {
         return false;
     }
-    let principals = ["S-1-5-18", "S-1-5-32-544", owner_sid];
+    let principals = [
+        crate::acl_contract::LOCAL_SYSTEM_SID,
+        crate::acl_contract::BUILTIN_ADMINISTRATORS_SID,
+        owner_sid,
+    ];
     let mut expected_aces = match descriptor_kind {
         ProtectedDescriptor::SharedStateDirectory => vec![
-            ("S-1-5-18".to_string(), 0, FILE_ALL_ACCESS),
-            ("S-1-5-32-544".to_string(), 0, FILE_ALL_ACCESS),
+            (
+                crate::acl_contract::LOCAL_SYSTEM_SID.to_string(),
+                0,
+                FILE_ALL_ACCESS,
+            ),
+            (
+                crate::acl_contract::BUILTIN_ADMINISTRATORS_SID.to_string(),
+                0,
+                FILE_ALL_ACCESS,
+            ),
             (
                 "S-1-5-11".to_string(),
                 0,

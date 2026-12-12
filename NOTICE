@@ -13,7 +13,7 @@ includes copied or substantially adapted Codex files, the applicable
 copyright, license, and file-level provenance notices will be added for those
 exact files.
 
-The Linux distribution includes the original Bubblewrap `v0.12.0` source and
+The Linux distribution includes the original Bubblewrap `v0.13.1` source and
 may produce a bundled `bwrap` executable from it. Bubblewrap is licensed under
 the LGPL-2.1-or-later; its original source, copyright headers, `COPYING`, and
 provenance record are retained under

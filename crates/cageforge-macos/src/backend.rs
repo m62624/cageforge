@@ -277,30 +277,27 @@ impl SandboxBackend for MacosBackend {
 }
 
 fn apply_proxy_environment(environment: &mut BTreeMap<OsString, OsString>, port: u16) {
-    const PROXY_NAMES: [&str; 8] = [
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "ALL_PROXY",
-        "http_proxy",
-        "https_proxy",
-        "all_proxy",
-        "NO_PROXY",
-        "no_proxy",
-    ];
+    const HTTP_NAMES: [&str; 4] = ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"];
+    const SOCKS_NAMES: [&str; 2] = ["ALL_PROXY", "all_proxy"];
+    const BYPASS_NAMES: [&str; 2] = ["NO_PROXY", "no_proxy"];
     environment.retain(|name, _| {
-        !PROXY_NAMES.iter().any(|proxy_name| {
-            cageforge_command::EnvironmentNameKey::new(name)
-                == cageforge_command::EnvironmentNameKey::new(OsStr::new(proxy_name))
-        })
+        let key = cageforge_command::EnvironmentNameKey::new(name);
+        !HTTP_NAMES
+            .into_iter()
+            .chain(SOCKS_NAMES)
+            .chain(BYPASS_NAMES)
+            .any(|managed| key == cageforge_command::EnvironmentNameKey::new(OsStr::new(managed)))
     });
-    let http = OsString::from(format!("http://127.0.0.1:{port}"));
-    let socks = OsString::from(format!("socks5h://127.0.0.1:{port}"));
-    for name in ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"] {
+    let endpoint = std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, port);
+    let http = OsString::from(format!("http://{endpoint}"));
+    let socks = OsString::from(format!("socks5h://{endpoint}"));
+    for name in HTTP_NAMES {
         environment.insert(OsString::from(name), http.clone());
     }
-    for name in ["ALL_PROXY", "all_proxy"] {
+    for name in SOCKS_NAMES {
         environment.insert(OsString::from(name), socks.clone());
     }
-    environment.insert(OsString::from("NO_PROXY"), OsString::new());
-    environment.insert(OsString::from("no_proxy"), OsString::new());
+    for name in BYPASS_NAMES {
+        environment.insert(OsString::from(name), OsString::new());
+    }
 }

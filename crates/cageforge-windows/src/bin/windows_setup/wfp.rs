@@ -756,18 +756,22 @@ fn filter_specs(owner_sid: &str, proxy_ports: &[u16]) -> Vec<FilterSpec> {
 
 fn base_filter_description(label: &str) -> &'static str {
     match label {
-        "icmp-connect-v4" => "Block ICMP connect v4",
-        "icmp-connect-v6" => "Block ICMP connect v6",
-        "icmp-assign-v4" => "Block ICMP resource assignment v4",
-        "icmp-assign-v6" => "Block ICMP resource assignment v6",
-        "dns-53-v4" => "Block DNS port 53 v4",
-        "dns-53-v6" => "Block DNS port 53 v6",
-        "dns-853-v4" => "Block DNS over TLS v4",
-        "dns-853-v6" => "Block DNS over TLS v6",
-        "smb-445-v4" => "Block SMB port 445 v4",
-        "smb-445-v6" => "Block SMB port 445 v6",
-        "smb-139-v4" => "Block NetBIOS SMB port 139 v4",
-        "smb-139-v6" => "Block NetBIOS SMB port 139 v6",
+        crate::firewall_contract::filter_labels::ICMP_CONNECT_V4 => "Block ICMP connect v4",
+        crate::firewall_contract::filter_labels::ICMP_CONNECT_V6 => "Block ICMP connect v6",
+        crate::firewall_contract::filter_labels::ICMP_ASSIGN_V4 => {
+            "Block ICMP resource assignment v4"
+        }
+        crate::firewall_contract::filter_labels::ICMP_ASSIGN_V6 => {
+            "Block ICMP resource assignment v6"
+        }
+        crate::firewall_contract::filter_labels::DNS_53_V4 => "Block DNS port 53 v4",
+        crate::firewall_contract::filter_labels::DNS_53_V6 => "Block DNS port 53 v6",
+        crate::firewall_contract::filter_labels::DNS_853_V4 => "Block DNS over TLS v4",
+        crate::firewall_contract::filter_labels::DNS_853_V6 => "Block DNS over TLS v6",
+        crate::firewall_contract::filter_labels::SMB_445_V4 => "Block SMB port 445 v4",
+        crate::firewall_contract::filter_labels::SMB_445_V6 => "Block SMB port 445 v6",
+        crate::firewall_contract::filter_labels::SMB_139_V4 => "Block NetBIOS SMB port 139 v4",
+        crate::firewall_contract::filter_labels::SMB_139_V6 => "Block NetBIOS SMB port 139 v6",
         _ => "Cageforge offline identity filter",
     }
 }

@@ -4,10 +4,8 @@ Status: accepted; portable implementation complete
 
 ## Purpose
 
-`cageforge-policy` is the first implementation crate in the workspace. It is
-a platform-independent Rust library that describes and resolves filesystem and
-network boundaries for a sandbox. It is not a process launcher and does not
-know which agent harness or operating-system backend will consume the policy.
+`cageforge-policy` describes and resolves filesystem and network boundaries
+for a sandbox. Native backends enforce the resulting policy.
 
 The model is Cageforge's own API. It does not reproduce Codex configuration
 names, aliases, legacy compatibility behavior, `PermissionProfile`, or
@@ -40,7 +38,7 @@ PTY, telemetry, or a platform sandbox API.
 
 ## Public model
 
-The first crate exposes:
+The public policy types include:
 
 - `AccessMode`: `Read`, `Write`, and `Deny`;
 - `PathSelector`: native absolute paths, workspace-relative paths, and
@@ -53,9 +51,8 @@ The first crate exposes:
   `MissingPathBehavior`, and `FilesystemPolicy`;
 - `DomainRule`, `DomainAccess`, `DomainMode`, `UnixSocketRule`,
   `UnixSocketMode`, `NetworkMode`, `LocalNetworkAccess`, and `NetworkPolicy`;
-- `LocalIpcEndpoint`, whose variants distinguish a validated absolute
-  `UnixSocket` from a validated Windows `NamedPipe` without converting one
-  transport into another;
+- `LocalIpcEndpoint::UnixSocket(AbsolutePath)` for pathname sockets on Linux and macOS;
+- `WindowsNamedPipeMode` for command-wide pipe policy on Windows;
 - `SandboxPolicy`, which combines filesystem and network policy.
 
 The crate provides built-in constructors named `read_only`, `workspace`, and

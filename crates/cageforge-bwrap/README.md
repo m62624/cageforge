@@ -1,18 +1,18 @@
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for AI agents and untrusted code.
+This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for running untrusted commands.
 
 # cageforge-bwrap
 
-Read the shared [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md) for TOML profiles, symbolic paths, local IPC, and first-launch resource rules.
+Read the shared [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md) for TOML profiles, local IPC, and [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
 
 `cageforge-bwrap` builds the official upstream Bubblewrap executable used as
 the bundled Linux resource for Cageforge and provides the reviewed
 architecture-specific bytes to `cageforge-linux`. It keeps the Bubblewrap
 implementation separate from Cageforge's Apache-2.0 Rust crates.
 
-The source snapshot is Bubblewrap `0.12.0` at commit
-`014a04330642e5c870418beb621532cb896e0002`. Its original LGPL-2.1-or-later
+The source snapshot is Bubblewrap `0.13.1` at commit
+`362936aea0d5c6e70f7af75d2d44b5a914cb4ba2`. Its original LGPL-2.1-or-later
 notices are retained under `vendor/bubblewrap/`. The standalone license text
 is also available at `licenses/bubblewrap-COPYING` in this crate.
 

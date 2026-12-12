@@ -176,7 +176,6 @@ may have a known file path without a source excerpt or native error number.
 | macos_config_helper_not_absolute | configuration | config_load |
 | macos_config_zero_default_timeout | configuration | config_load |
 | macos_config_seatbelt_executable_not_absolute | configuration | config_load |
-| windows_setup_failed | setup | prepare |
 | windows_filesystem_shape | unsupported | prepare |
 | windows_network_combination | unsupported | prepare |
 | windows_filesystem_external_ownership | unsupported | prepare |
@@ -331,8 +330,6 @@ or advice is inferred from the fallback code itself.
 | cli_windows_system_root_not_absolute | setup | prepare |
 
 The Windows setup and backend-configuration owners provide detailed codes.
-The previous generic `windows_setup_failed` fallback is superseded by the
-owner report; the original Rust error and legacy native metadata remain intact.
 
 ## Portable backend contract
 

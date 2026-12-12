@@ -2,11 +2,11 @@
 
 #![cfg(target_os = "linux")]
 
-#[cfg(feature = "build-from-source")]
+#[cfg(any(feature = "build-from-source", feature = "embedded"))]
 use std::fs;
-#[cfg(feature = "build-from-source")]
+#[cfg(any(feature = "build-from-source", feature = "embedded"))]
 use std::process::Command;
-#[cfg(feature = "build-from-source")]
+#[cfg(any(feature = "build-from-source", feature = "embedded"))]
 use tempfile::tempdir;
 
 #[cfg(feature = "build-from-source")]
@@ -22,18 +22,7 @@ fn builder_stages_original_bwrap_binary() {
         .expect("run bwrap builder");
     assert!(output.status.success(), "bwrap staging failed: {output:?}");
 
-    let version = Command::new(&binary)
-        .arg("--version")
-        .output()
-        .expect("run staged bwrap");
-    assert!(
-        version.status.success(),
-        "bwrap --version failed: {version:?}"
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&version.stdout).trim(),
-        "bubblewrap 0.12.0"
-    );
+    assert_upstream_version(&binary);
     assert!(
         fs::metadata(binary)
             .expect("staged bwrap metadata")
@@ -44,7 +33,9 @@ fn builder_stages_original_bwrap_binary() {
 
 #[cfg(all(feature = "embedded", target_os = "linux"))]
 #[test]
-fn embedded_bubblewrap_matches_its_architecture_specific_digest() {
+fn embedded_bubblewrap_matches_its_digest_and_version() {
+    use std::os::unix::fs::PermissionsExt;
+
     use sha2::{Digest, Sha256};
 
     let digest = Sha256::digest(cageforge_bwrap::bundled_bubblewrap());
@@ -55,4 +46,25 @@ fn embedded_bubblewrap_matches_its_architecture_specific_digest() {
 
     assert_eq!(actual, cageforge_bwrap::bundled_bubblewrap_sha256());
     assert_eq!(&cageforge_bwrap::bundled_bubblewrap()[..4], b"\x7fELF");
+    let directory = tempdir().expect("temporary staging directory");
+    let binary = directory.path().join("bwrap");
+    fs::write(&binary, cageforge_bwrap::bundled_bubblewrap()).expect("stage embedded bwrap");
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).expect("make bwrap executable");
+    assert_upstream_version(&binary);
+}
+
+#[cfg(any(feature = "build-from-source", feature = "embedded"))]
+fn assert_upstream_version(binary: &std::path::Path) {
+    let version = Command::new(binary)
+        .arg("--version")
+        .output()
+        .expect("run staged bwrap");
+    assert!(
+        version.status.success(),
+        "bwrap --version failed: {version:?}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&version.stdout).trim(),
+        "bubblewrap 0.13.1"
+    );
 }

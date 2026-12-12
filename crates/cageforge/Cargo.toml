@@ -5,7 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Cross-platform Rust sandbox for AI agents and untrusted code"
+description = "Cross-platform Rust sandbox for running untrusted commands"
 repository.workspace = true
 readme = "README.md"
 

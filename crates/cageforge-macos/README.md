@@ -1,6 +1,6 @@
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for AI agents and untrusted code.
+This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for running untrusted commands.
 
 The sandbox isolates processes using the host operating system's native
 enforcement mechanisms. Its guarantees depend on a correct host OS, correct
@@ -10,7 +10,7 @@ native enforcement, and a correct Cageforge implementation.
 
 `cageforge-macos` is the macOS-native backend for Cageforge's library API. It
 provides an OS-enforced Seatbelt sandbox for applications that need to run
-potentially untrusted commands, agents, plugins, build scripts, and mods. A
+potentially untrusted commands. A
 caller gives it a validated command, a composed effective policy, and the
 runtime paths needed to resolve that policy; the backend returns a
 backend-bound prepared request or a typed error before the command starts.
@@ -117,14 +117,20 @@ the policy to `root`.
 The runnable example is
 [`runnable/macos/smoke.toml`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/macos/smoke.toml).
 
-For a native runtime outside the fixed system baseline, readable files and
-executable mapping are separate. Add a read rule for the runtime directory and
-declare the same directory under `platforms.macos.runtime.executable_roots`;
-the backend then emits a narrow Seatbelt `file-map-executable` allowlist. The
-complete runnable example is
-[`runnable/macos/runtime-executable.toml`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/macos/runtime-executable.toml),
-and the full validation rules are in the
-[configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#macos-executable-runtime-roots).
+For a third-party runtime outside the system baseline, grant read access and executable mapping to its installation directory.
+
+```toml
+[profiles.tool.platforms.macos.filesystem]
+rules = [
+  { target = "absolute", path = "/opt/example-tool/runtime", access = "read" },
+]
+
+[profiles.tool.platforms.macos.runtime]
+executable_roots = ["/opt/example-tool/runtime"]
+```
+
+Replace the example path and profile name with the ones used by your command. See the [platform configuration example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#macos-native-runtime). See also the
+[runnable runtime profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/macos/runtime-executable.toml).
 
 Compose the portable values first, provide the runtime paths used by symbolic
 selectors, then prepare and spawn through the same backend instance:

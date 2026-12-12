@@ -1,6 +1,6 @@
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for AI agents and untrusted code.
+This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for running untrusted commands.
 
 The sandbox isolates processes using the host operating system's native
 enforcement mechanisms. Its guarantees depend on a correct host OS, correct
@@ -10,7 +10,7 @@ native enforcement, and a correct Cageforge implementation.
 
 `cageforge-linux` is the Linux-native backend for Cageforge's library API. It
 provides an OS-enforced sandbox for applications that need to run potentially
-untrusted commands, agents, plugins, build scripts, and mods. A caller gives it
+untrusted commands. A caller gives it
 a validated command, a composed effective policy, and the runtime paths needed
 to resolve that policy; the backend returns a backend-bound prepared request or
 a typed error before the command starts. The backend lowers the complete
@@ -206,6 +206,17 @@ fresh root, so a command's executable and ELF loader must be visible through
 `minimal` or the broader `root` selector. The CLI supplies `/usr`, `/bin`,
 `/lib`, and `/lib64` for `minimal`; a direct backend caller must add the paths
 to its `PathResolutionContext`.
+
+For a tool that reads a configuration file outside the system runtime, add the file to its Linux profile overlay.
+
+```toml
+[profiles.tool.platforms.linux.filesystem]
+rules = [
+  { target = "absolute", path = "/etc/example-tool/tool.conf", access = "read" },
+]
+```
+
+Replace the example path and profile name with the ones used by your command. See the [platform configuration example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#linux-configuration-file).
 
 The runnable example is
 [`runnable/linux/smoke.toml`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/linux/smoke.toml).

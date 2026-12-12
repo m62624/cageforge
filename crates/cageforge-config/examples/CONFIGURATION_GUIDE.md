@@ -115,18 +115,16 @@ rules = [
 ]
 ```
 
-The meaning on each platform is:
+The CLI, Python and JVM adapters supply the following defaults.
 
-| Platform | Paths supplied by the built-in adapters | Why `minimal` matters |
-|---|---|---|
-| Linux | `/usr`, `/bin`, `/lib`, and `/lib64` | Bubblewrap starts from a fresh root. Without `minimal` or readable `root`, the executable or its ELF loader is absent. |
-| macOS | `/usr` by default; Seatbelt also has an explicit standard-runtime baseline | A simple system command can use the fixed baseline, but `minimal` keeps the platform-runtime dependency explicit and portable. It does not grant the workspace or arbitrary host paths. |
-| Windows | The absolute `SystemRoot` value plus `SystemRoot\\System32` | `minimal` is the narrow platform-runtime read base for system executables. The native backend validates this protected OS directory for read/execute access but does not try to rewrite its DACL; ACL mutation remains limited to application-owned policy roots. |
+| Platform | Default `minimal` paths | Additional runtime requirements |
+| --- | --- | --- |
+| Linux | `/usr`, `/bin`, `/lib`, `/lib64` | Grant other dependencies explicitly, for example a runtime installed under `/opt` or `/nix/store`, or a configuration or certificate file under `/etc`. |
+| macOS | `/usr` | A fixed Seatbelt baseline covers system libraries and frameworks. See [macOS executable runtime roots](#macos-executable-runtime-roots) for third-party native runtimes. |
+| Windows | The CLI uses `%SystemRoot%\System32`. Python and JVM append `Windows\System32` to their selected root. | For a nonstandard Windows installation, pass the actual System32 path as the binding's `RuntimeContext` minimal path. Grant the installation directory of a separate application explicitly. |
 
-The CLI and JVM binding populate these paths automatically. A direct Rust
-backend caller must provide the paths for the target OS explicitly. This is a
-Linux example; use `/usr` plus the Seatbelt runtime paths on macOS, and the
-drive-qualified system root plus `Windows\\System32` on Windows:
+Direct Rust callers supply the paths in `PathResolutionContext`. For example,
+a Linux host can supply the CLI defaults:
 
 ```rust,no_run
 let context = PathResolutionContext::new()
@@ -137,8 +135,66 @@ let context = PathResolutionContext::new()
     .with_minimal_path(PathBuf::from("/lib64"))?;
 ```
 
-Use `root` only when the command needs the entire supplied system root. It is
-broader than `minimal`; neither selector is inferred from the TOML text.
+A `root` rule covers the root supplied by the host. On Unix the adapters
+use `/`. On Windows the CLI uses the root of the current working directory.
+Python and JVM normally use the parent of `%SystemRoot%`, falling back to the
+working-directory root when needed. For a missing library or data file, a rule
+for its specific path keeps the rest of that volume outside the grant.
+
+## Additional files and runtime directories
+
+Start with the [smoke profile](README.md) for your OS. Keep its `minimal`
+read rule, workspace rules and local IPC settings. Add the relevant overlay
+below, replacing `tool` with your profile name and the example path with an
+existing path your command needs. If the overlay already has a `rules` array,
+append the entry there. A read rule can name a single file or a directory
+and its contents. A read rule leaves network and write permissions unchanged.
+
+The [complete policy example](additional-runtime-paths.toml) combines all three
+overlays in one file. Each platform selects its own paths.
+
+### Linux configuration file
+
+A tool installed under `/usr` can still need a configuration file under
+`/etc`. Grant just that file. The same syntax accepts a specific certificate
+bundle or a runtime directory outside the standard loader paths.
+
+```toml
+[profiles.tool.platforms.linux.filesystem]
+rules = [
+  { target = "absolute", path = "/etc/example-tool/tool.conf", access = "read" },
+]
+```
+
+### macOS native runtime
+
+For a third-party executable or native library outside the system baseline,
+grant read access and declare the directory where native code may be mapped.
+For a data file, use only the read rule.
+
+```toml
+[profiles.tool.platforms.macos.filesystem]
+rules = [
+  { target = "absolute", path = "/opt/example-tool/runtime", access = "read" },
+]
+
+[profiles.tool.platforms.macos.runtime]
+executable_roots = ["/opt/example-tool/runtime"]
+```
+
+### Windows application directory
+
+A tool installed outside System32 can need its own executable and adjacent
+DLLs. This rule grants read access to that installation. If the tool also
+reads a settings file under `ProgramData`, add a rule for that file using its
+actual absolute path.
+
+```toml
+[profiles.tool.platforms.windows.filesystem]
+rules = [
+  { target = "absolute", path = 'C:\Apps\ExampleTool', access = "read" },
+]
+```
 
 ## macOS executable runtime roots
 
@@ -172,8 +228,7 @@ selected platform overlay enters the runtime context. This declaration is
 macOS-specific, and Linux or Windows native backends reject an executable-root
 context instead of ignoring or widening it.
 
-This follows the same platform-default principle reviewed in the local Codex
-baseline: Linux adds standard executable and loader roots when minimal
+Linux adds standard executable and loader roots when minimal
 defaults are requested, macOS adds its standard runtime/framework rules, and
 Windows carries platform defaults as an explicit native input. On Windows,
 `%SystemRoot%\\System32` is an existing OS-readable platform root, not a

@@ -1,5 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
+pub(crate) mod filter_labels {
+    pub(crate) const ICMP_CONNECT_V4: &str = "icmp-connect-v4";
+    pub(crate) const ICMP_CONNECT_V6: &str = "icmp-connect-v6";
+    pub(crate) const ICMP_ASSIGN_V4: &str = "icmp-assign-v4";
+    pub(crate) const ICMP_ASSIGN_V6: &str = "icmp-assign-v6";
+    pub(crate) const DNS_53_V4: &str = "dns-53-v4";
+    pub(crate) const DNS_53_V6: &str = "dns-53-v6";
+    pub(crate) const DNS_853_V4: &str = "dns-853-v4";
+    pub(crate) const DNS_853_V6: &str = "dns-853-v6";
+    pub(crate) const SMB_445_V4: &str = "smb-445-v4";
+    pub(crate) const SMB_445_V6: &str = "smb-445-v6";
+    pub(crate) const SMB_139_V4: &str = "smb-139-v4";
+    pub(crate) const SMB_139_V6: &str = "smb-139-v6";
+}
+
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 
@@ -169,62 +184,62 @@ impl WfpLayer {
 
 pub(crate) const WFP_BASE_FILTERS: [WfpBaseFilter; 12] = [
     WfpBaseFilter {
-        label: "icmp-connect-v4",
+        label: filter_labels::ICMP_CONNECT_V4,
         layer: WfpLayer::AuthConnectV4,
         condition: WfpBaseCondition::Protocol(IPPROTO_ICMP as u8),
     },
     WfpBaseFilter {
-        label: "icmp-connect-v6",
+        label: filter_labels::ICMP_CONNECT_V6,
         layer: WfpLayer::AuthConnectV6,
         condition: WfpBaseCondition::Protocol(IPPROTO_ICMPV6 as u8),
     },
     WfpBaseFilter {
-        label: "icmp-assign-v4",
+        label: filter_labels::ICMP_ASSIGN_V4,
         layer: WfpLayer::ResourceAssignmentV4,
         condition: WfpBaseCondition::Protocol(IPPROTO_ICMP as u8),
     },
     WfpBaseFilter {
-        label: "icmp-assign-v6",
+        label: filter_labels::ICMP_ASSIGN_V6,
         layer: WfpLayer::ResourceAssignmentV6,
         condition: WfpBaseCondition::Protocol(IPPROTO_ICMPV6 as u8),
     },
     WfpBaseFilter {
-        label: "dns-53-v4",
+        label: filter_labels::DNS_53_V4,
         layer: WfpLayer::AuthConnectV4,
         condition: WfpBaseCondition::RemotePort(53),
     },
     WfpBaseFilter {
-        label: "dns-53-v6",
+        label: filter_labels::DNS_53_V6,
         layer: WfpLayer::AuthConnectV6,
         condition: WfpBaseCondition::RemotePort(53),
     },
     WfpBaseFilter {
-        label: "dns-853-v4",
+        label: filter_labels::DNS_853_V4,
         layer: WfpLayer::AuthConnectV4,
         condition: WfpBaseCondition::RemotePort(853),
     },
     WfpBaseFilter {
-        label: "dns-853-v6",
+        label: filter_labels::DNS_853_V6,
         layer: WfpLayer::AuthConnectV6,
         condition: WfpBaseCondition::RemotePort(853),
     },
     WfpBaseFilter {
-        label: "smb-445-v4",
+        label: filter_labels::SMB_445_V4,
         layer: WfpLayer::AuthConnectV4,
         condition: WfpBaseCondition::RemotePort(445),
     },
     WfpBaseFilter {
-        label: "smb-445-v6",
+        label: filter_labels::SMB_445_V6,
         layer: WfpLayer::AuthConnectV6,
         condition: WfpBaseCondition::RemotePort(445),
     },
     WfpBaseFilter {
-        label: "smb-139-v4",
+        label: filter_labels::SMB_139_V4,
         layer: WfpLayer::AuthConnectV4,
         condition: WfpBaseCondition::RemotePort(139),
     },
     WfpBaseFilter {
-        label: "smb-139-v6",
+        label: filter_labels::SMB_139_V6,
         layer: WfpLayer::AuthConnectV6,
         condition: WfpBaseCondition::RemotePort(139),
     },

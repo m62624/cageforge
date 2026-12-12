@@ -22,8 +22,8 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use crate::runner_protocol::{
-    RunnerAccount, RunnerSpawnRequest, RunnerStandardHandles, WindowsRunnerFailureCode,
-    WindowsRunnerFailureStage,
+    RunnerAccount, RunnerSpawnRequest, RunnerStandardHandles, STDERR_NAME, STDIN_NAME, STDOUT_NAME,
+    WindowsRunnerFailureCode, WindowsRunnerFailureStage,
 };
 
 use super::{
@@ -462,13 +462,17 @@ fn reference_package(
 impl PreparedStandardHandles {
     #[allow(unsafe_code)]
     fn new(handles: RunnerStandardHandles, job: usize) -> Result<Self, ProcessStartError> {
-        let stdin = standard_handle_value("stdin", handles.stdin)?;
-        let stdout = standard_handle_value("stdout", handles.stdout)?;
-        let stderr = standard_handle_value("stderr", handles.stderr)?;
-        reject_duplicate("stdin", stdin, "stdout", stdout)?;
-        reject_duplicate("stdin", stdin, "stderr", stderr)?;
-        reject_duplicate("stdout", stdout, "stderr", stderr)?;
-        for (stream, handle) in [("stdin", stdin), ("stdout", stdout), ("stderr", stderr)] {
+        let stdin = standard_handle_value(STDIN_NAME, handles.stdin)?;
+        let stdout = standard_handle_value(STDOUT_NAME, handles.stdout)?;
+        let stderr = standard_handle_value(STDERR_NAME, handles.stderr)?;
+        reject_duplicate(STDIN_NAME, stdin, STDOUT_NAME, stdout)?;
+        reject_duplicate(STDIN_NAME, stdin, STDERR_NAME, stderr)?;
+        reject_duplicate(STDOUT_NAME, stdout, STDERR_NAME, stderr)?;
+        for (stream, handle) in [
+            (STDIN_NAME, stdin),
+            (STDOUT_NAME, stdout),
+            (STDERR_NAME, stderr),
+        ] {
             if handle as usize == job {
                 return Err(ProcessStartError::StandardHandleMatchesJob { stream });
             }
@@ -492,9 +496,9 @@ impl PreparedStandardHandles {
     #[allow(unsafe_code)]
     fn mark_inheritable(&self) -> Result<(), ProcessStartError> {
         for (stream, handle) in [
-            ("stdin", self.stdin.as_raw_handle()),
-            ("stdout", self.stdout.as_raw_handle()),
-            ("stderr", self.stderr.as_raw_handle()),
+            (STDIN_NAME, self.stdin.as_raw_handle()),
+            (STDOUT_NAME, self.stdout.as_raw_handle()),
+            (STDERR_NAME, self.stderr.as_raw_handle()),
         ] {
             if unsafe {
                 SetHandleInformation(handle as _, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)

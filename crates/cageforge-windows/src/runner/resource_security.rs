@@ -210,8 +210,14 @@ fn descriptor_matches(
         RunnerResourceKind::Manifest => FILE_GENERIC_READ,
     };
     let mut expected = [
-        ("S-1-5-18".to_string(), FILE_ALL_ACCESS),
-        ("S-1-5-32-544".to_string(), FILE_ALL_ACCESS),
+        (
+            crate::acl_contract::LOCAL_SYSTEM_SID.to_string(),
+            FILE_ALL_ACCESS,
+        ),
+        (
+            crate::acl_contract::BUILTIN_ADMINISTRATORS_SID.to_string(),
+            FILE_ALL_ACCESS,
+        ),
         (owner_sid.to_string(), FILE_ALL_ACCESS),
         (group_sid.to_string(), group_mask),
     ];

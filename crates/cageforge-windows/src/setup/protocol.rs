@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
+pub(crate) const SETUP_BIN_DIR: &str = "bin";
+pub(crate) const SETUP_MARKER_FILE: &str = "setup.json";
+pub(crate) const CREDENTIALS_FILE: &str = "credentials.json.dpapi";
+pub(crate) const REQUEST_ARG: &str = "--request";
+pub(crate) const RESPONSE_ARG: &str = "--response";
+
 #[cfg(target_os = "windows")]
 mod windows {
     //! Versioned messages exchanged with the elevated setup helper.

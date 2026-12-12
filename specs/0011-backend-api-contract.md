@@ -171,8 +171,8 @@ code.
 `NetworkWindowsNamedPipeRules` requires strict endpoint isolation for a command
 and its descendants. The native Windows backend advertises
 `NetworkWindowsNamedPipeOsPolicy` for explicit delegation to Windows access
-checks. Strict requests, including an empty list, must fail preparation on
-this backend. A POSIX socket request on Windows also fails preparation. See the [Windows command policy](0023-local-ipc-capability.md#windows-command-policy).
+checks. Strict requests fail preparation. An explicit pipe list, including an empty
+list, fails earlier during Windows profile resolution. A POSIX socket request on Windows also fails preparation. See the [Windows command policy](0023-local-ipc-capability.md#windows-command-policy).
 
 Preparation must not perform filesystem, DNS, or socket I/O. Native backends
 perform those operations only after successful preparation and must follow

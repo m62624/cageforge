@@ -105,7 +105,9 @@ impl Profile {
             match PackageSid::create(&name) {
                 // The last runner may have been killed before it could release
                 // its profile. No live lease exists for this account and policy.
-                Err(0x800700b7) => {
+                Err(hr)
+                    if hr == windows::core::HRESULT::from_win32(ERROR_ALREADY_EXISTS).0 as u32 =>
+                {
                     delete_profile(&name)?;
                     PackageSid::create(&name)?
                 }
