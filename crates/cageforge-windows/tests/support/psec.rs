@@ -203,6 +203,16 @@ fn proxy_commands_share_the_receiver_profile_during_concurrent_launches() {
 }
 
 #[test]
+fn twenty_direct_file_policies_remain_distinct() {
+    package_reads::check_twenty_readers(NetworkPolicy::unrestricted());
+}
+
+#[test]
+fn twenty_proxy_file_policies_remain_distinct() {
+    package_reads::check_twenty_readers(allowed_loopback_policy());
+}
+
+#[test]
 fn direct_file_grants_preserve_read_isolation_and_cleanup() {
     check_read_file_root_and_cleanup(NetworkPolicy::unrestricted());
 }
@@ -278,10 +288,10 @@ fn proxy_routes_remain_scoped_across_parallel_backends_and_release_ingress() {
         );
         assert_no_connection(&bypass_target, "proxy-routed Windows sandbox direct bypass");
 
-        let parallel_workspace = tempfile::tempdir().expect("parallel sandbox workspace");
-        let parallel_fixture = parallel_workspace
-            .path()
-            .join("cageforge-windows-access-fixture.exe");
+        // Keep both managed workspaces available through setup.uninstall().
+        let parallel_workspace = workspace.with_file_name("parallel-workspace");
+        fs::create_dir(&parallel_workspace).expect("parallel sandbox workspace");
+        let parallel_fixture = parallel_workspace.join("cageforge-windows-access-fixture.exe");
         fs::copy(access_fixture, &parallel_fixture)
             .expect("copy parallel network fixture into its writable workspace");
         let parallel_backend = WindowsBackend::new(
@@ -314,7 +324,7 @@ fn proxy_routes_remain_scoped_across_parallel_backends_and_release_ingress() {
         );
         let mut second_parallel_child = spawn_network_probe(
             &parallel_backend,
-            parallel_workspace.path(),
+            &parallel_workspace,
             &parallel_fixture,
             second_parallel_policy,
             "http-proxy-denied",

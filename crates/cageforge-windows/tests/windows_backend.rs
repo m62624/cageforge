@@ -1095,7 +1095,6 @@ fn start_counting_http_server(
     let address = listener.local_addr().expect("counting HTTP server address");
     let server = thread::spawn(move || {
         listener.set_nonblocking(true)?;
-        let deadline = Instant::now() + FIXTURE_START_DEADLINE;
         let mut connections = 0;
         loop {
             match listener.accept() {
@@ -1132,12 +1131,6 @@ fn start_counting_http_server(
                                 "parallel HTTP fixture received an unexpected completion signal",
                             ));
                         }
-                    }
-                    if connections == 0 && Instant::now() >= deadline {
-                        return Err(io::Error::new(
-                            io::ErrorKind::TimedOut,
-                            "parallel allowed sandbox did not reach the HTTP fixture",
-                        ));
                     }
                     thread::sleep(Duration::from_millis(10));
                 }

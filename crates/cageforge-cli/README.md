@@ -210,7 +210,7 @@ trusted approval (for example, an existing grant).
 `--color auto` (the default) colors human messages on supported terminals,
 honors `NO_COLOR`, and disables styling on redirected streams. Use
 `--color always` to force human terminal styling or `--color never` to
-disable it. Cyan denotes information and started stages, yellow warnings and
+disable it. Cyan denotes information and started stages, orange warnings and
 approval questions, red errors, and green completed operations. A nonzero
 workload exit remains a child result, not a Cageforge error. Diagnostic files,
 JSON reports, schema output and tabular grant lists are always uncolored.

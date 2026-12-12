@@ -40,6 +40,204 @@ fn concurrent_commands_read_only_their_approved_resources() {
     });
 }
 
+const GRANT_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+const PEER_DIRECTORY: &str = "CAGEFORGE_TEST_PEER_GRANT_DIRECTORY";
+
+#[test]
+fn twenty_concurrent_file_policies_remain_distinct() {
+    check_twenty_readers(NetworkPolicy::disabled());
+}
+
+pub(super) fn check_twenty_readers(network: NetworkPolicy) {
+    const COUNT: usize = 20;
+    with_test_backend(GRANT_TEST_TIMEOUT, |backend, directory| {
+        let files = grant_fixture(directory, COUNT);
+        let start = std::sync::Barrier::new(COUNT);
+        let mut children = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..COUNT)
+                .map(|index| {
+                    let (start, files, network) = (&start, &files, &network);
+                    scope.spawn(move || {
+                        start.wait();
+                        grant_reader(backend, directory, files, index, network.clone())
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|worker| worker.join().expect("launch file reader"))
+                .collect::<Vec<_>>()
+        });
+        for (index, child) in children.iter_mut().enumerate() {
+            check_live_grant(child, index);
+        }
+        for child in children {
+            finish_grant(child);
+        }
+    });
+}
+
+#[test]
+fn independent_hosts_keep_the_surviving_file_policy() {
+    if let Some(directory) = std::env::var_os(PEER_DIRECTORY) {
+        let directory = PathBuf::from(directory);
+        let config = super::WindowsSetupConfig::new()
+            .with_state_directory(directory.join("state"))
+            .unwrap()
+            .with_setup_helper_path(PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-setup")))
+            .unwrap()
+            .with_command_runner_path(PathBuf::from(env!(
+                "CARGO_BIN_EXE_cageforge-windows-command-runner"
+            )))
+            .unwrap();
+        let backend = WindowsBackend::new(
+            super::WindowsBackendConfig::new()
+                .with_setup(config)
+                .with_default_timeout(GRANT_TEST_TIMEOUT)
+                .unwrap(),
+        )
+        .unwrap();
+        let mut child = grant_reader(
+            &backend,
+            &directory,
+            &grant_paths(&directory, 2),
+            1,
+            NetworkPolicy::disabled(),
+        );
+        check_live_grant(&mut child, 1);
+        fs::write(directory.join("peer-ready"), b"ready").unwrap();
+        let mut release = [0];
+        std::io::Read::read_exact(&mut std::io::stdin(), &mut release)
+            .expect("host release signal");
+        assert_eq!(release, [1]);
+        finish_grant(child);
+        return;
+    }
+
+    with_test_backend(GRANT_TEST_TIMEOUT, |backend, directory| {
+        let files = grant_fixture(directory, 2);
+        let mut survivor = grant_reader(backend, directory, &files, 0, NetworkPolicy::disabled());
+        check_live_grant(&mut survivor, 0);
+        let mut peer = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "package_reads::independent_hosts_keep_the_surviving_file_policy",
+                "--nocapture",
+            ])
+            .env(PEER_DIRECTORY, directory)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("start independent Cageforge host");
+        let deadline = std::time::Instant::now() + GRANT_TEST_TIMEOUT;
+        while !directory.join("peer-ready").is_file() {
+            assert!(
+                peer.try_wait().unwrap().is_none(),
+                "peer exited before checking its grant"
+            );
+            assert!(
+                std::time::Instant::now() < deadline,
+                "peer did not become ready"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        check_live_grant(&mut survivor, 0);
+        std::io::Write::write_all(peer.stdin.as_mut().unwrap(), &[1]).unwrap();
+        let result = peer.wait_with_output().unwrap();
+        assert!(result.status.success(), "independent host: {result:?}");
+        check_live_grant(&mut survivor, 0);
+        finish_grant(survivor);
+    });
+}
+
+fn grant_paths(directory: &Path, count: usize) -> Vec<PathBuf> {
+    (0..count)
+        .map(|index| directory.join(format!("grant-{index}.txt")))
+        .collect()
+}
+
+fn grant_fixture(directory: &Path, count: usize) -> Vec<PathBuf> {
+    let work = directory.join("grant-work");
+    fs::create_dir(&work).unwrap();
+    fs::copy(
+        env!("CARGO_BIN_EXE_cageforge-windows-test-fixture"),
+        work.join("reader.exe"),
+    )
+    .unwrap();
+    let files = grant_paths(directory, count);
+    for (index, file) in files.iter().enumerate() {
+        fs::write(file, index.to_string()).unwrap();
+    }
+    files
+}
+
+fn grant_reader(
+    backend: &WindowsBackend,
+    directory: &Path,
+    files: &[PathBuf],
+    own: usize,
+    network: NetworkPolicy,
+) -> WindowsChild {
+    let work = directory.join("grant-work");
+    let command = CommandSpec::new(work.join("reader.exe"))
+        .unwrap()
+        .with_args(
+            [
+                std::ffi::OsString::from("--parallel-file-grants"),
+                own.to_string().into(),
+            ]
+            .into_iter()
+            .chain(files.iter().map(|p| p.as_os_str().to_owned())),
+        )
+        .unwrap();
+    let filesystem = FilesystemPolicy::restricted([
+        FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+        FilesystemRule::new(
+            PathSelector::absolute(files[own].clone()).unwrap(),
+            AccessMode::Read,
+        ),
+    ]);
+    let network = network
+        .with_windows_named_pipe_mode(WindowsNamedPipeMode::OsPolicy)
+        .unwrap();
+    let (request, effective, context) = request_with_filesystem_environment(
+        &work,
+        filesystem,
+        network,
+        command,
+        EnvironmentSpec::inherit_core(),
+    );
+    let request = request.with_stdio(StdioSpec::captured().with_stdin(StdioMode::Pipe));
+    backend
+        .spawn(
+            backend
+                .prepare(BackendRequest::new(&request, &effective), &context)
+                .unwrap(),
+        )
+        .unwrap()
+}
+
+fn check_live_grant(child: &mut WindowsChild, own: usize) {
+    child
+        .stdin()
+        .unwrap()
+        .write_all(&[1])
+        .expect("signal file reader");
+    let mut ack = [0];
+    if let Err(err) = child.stdout().unwrap().read_exact(&mut ack) {
+        let mut detail = String::new();
+        child.stderr().unwrap().read_to_string(&mut detail).unwrap();
+        panic!("file reader {own} failed: {err}: {detail}");
+    }
+    assert_eq!(ack, [1], "reader {own}");
+}
+
+fn finish_grant(mut child: WindowsChild) {
+    child.close_stdin().unwrap();
+    assert!(child.wait().expect("file reader finished").success());
+}
+
 #[test]
 fn native_applications_initialize_on_launch_unique_desktops() {
     with_test_backend(END_TO_END_PROBE_TIMEOUT, |backend, directory| {

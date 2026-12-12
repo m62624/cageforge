@@ -1261,6 +1261,11 @@ jobs:
             runner: windows-11-arm
             suite: psec
     runs-on: ${{ matrix.runner }}
+    env:
+      # Three feature builds and their staged Windows helpers share the runner disk.
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
     defaults:
       run:
         shell: bash

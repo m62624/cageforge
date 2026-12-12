@@ -86,6 +86,7 @@ fn main() -> ExitCode {
         Some(argument) if argument == "--desktop-name" => {
             current_desktop_name().map(|name| println!("{name}"))
         }
+        Some(argument) if argument == "--parallel-file-grants" => parallel_file_grants(),
         Some(argument) if argument == "--file-root-probe" => file_root_probe(),
         Some(argument) if argument == "--process-broker-child" => process_broker_child(),
         Some(argument) if argument == "--shell-activation-child" => shell_activation_child(),
@@ -98,6 +99,42 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+// The host keeps every grant active until each child acknowledges its own row.
+fn parallel_file_grants() -> Result<(), String> {
+    let mut args = std::env::args_os().skip(2);
+    let own: usize = args
+        .next()
+        .and_then(|s| s.into_string().ok())
+        .and_then(|s| s.parse().ok())
+        .ok_or("missing reader index")?;
+    let files: Vec<PathBuf> = args.map(PathBuf::from).collect();
+    let file = files.get(own).ok_or("reader index out of bounds")?;
+    let mut signal = [0; 1];
+    let mut input = std::io::stdin().lock();
+    while input.read(&mut signal).map_err(|err| err.to_string())? != 0 {
+        if signal != [1] {
+            return Err("invalid grant check signal".into());
+        }
+        for (index, path) in files.iter().enumerate() {
+            match std::fs::read_to_string(path) {
+                Ok(contents) if index == own && contents == own.to_string() => {}
+                Err(err) if index != own && err.kind() == std::io::ErrorKind::PermissionDenied => {}
+                other => return Err(format!("reader {own}, file {index}: {other:?}")),
+            }
+        }
+        match std::fs::OpenOptions::new().write(true).open(file) {
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {}
+            other => return Err(format!("reader {own}, write to read-only file: {other:?}")),
+        }
+        let mut output = std::io::stdout().lock();
+        output
+            .write_all(&[1])
+            .and_then(|()| output.flush())
+            .map_err(|err| err.to_string())?;
+    }
+    Ok(())
 }
 
 fn file_root_probe() -> Result<(), String> {

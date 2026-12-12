@@ -285,7 +285,7 @@ def check_stream_presentation(workspace, service, profile):
                 assert b"\x1b[36mstarted\x1b[0m" in trace
                 assert b"\x1b[32mcompleted\x1b[0m" in trace
                 # A nonzero child status is a result, not a Cageforge failure.
-                assert b"\x1b[33mcompleted\x1b[0m" in trace
+                assert b"\x1b[38;5;214mcompleted\x1b[0m" in trace, trace
             if fmt == "json":
                 record = json.loads(trace)
                 assert record["kind"] == "diagnostic_trace"
