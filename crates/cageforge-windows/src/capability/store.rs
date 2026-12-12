@@ -283,6 +283,10 @@ impl CapabilityStateStore {
         &self,
         path: &Path,
     ) -> Result<CapabilityState, CapabilityStateStoreError> {
+        Ok(CapabilityState::decode(&self.read_protected_bytes(path)?)?)
+    }
+
+    fn read_protected_bytes(&self, path: &Path) -> Result<Vec<u8>, CapabilityStateStoreError> {
         let mut file =
             crate::setup::verification::paths::verify_protected_dacl(path, &self.owner_sid, false)?;
         let mut bytes = Vec::new();
@@ -291,7 +295,7 @@ impl CapabilityStateStore {
                 path: path.to_path_buf(),
                 source,
             })?;
-        Ok(CapabilityState::decode(&bytes)?)
+        Ok(bytes)
     }
 
     fn read_locked(&self) -> Result<CapabilityState, CapabilityStateStoreError> {
@@ -339,7 +343,9 @@ impl CapabilityStateStore {
                 source,
             });
         }
-        if self.read_protected_state(&self.state_path)? != *state {
+        // encode() validated this image. An exact readback verifies the entire
+        // replacement without decoding and validating the same journal again.
+        if self.read_protected_bytes(&self.state_path)? != encoded {
             return Err(CapabilityStateStoreError::ReadBackMismatch);
         }
         remove_stale_replacement(&backup_path)
@@ -498,20 +504,17 @@ impl CapabilityStateSession<'_> {
             }
         }
         let previous_count = self.state.entries.len();
-        for (root, role) in &authorities {
-            self.state
-                .ensure_authority(profile_sha256, role.clone(), root.clone())?;
+        let mut capabilities = Vec::with_capacity(authorities.len());
+        for (root, role) in authorities {
+            capabilities.push(
+                self.state
+                    .ensure_authority(profile_sha256, role, root)?
+                    .to_owned(),
+            );
         }
         // Existing authorities were verified when the locked session opened.
         if self.state.entries.len() != previous_count {
             self.persist()?;
-        }
-        let mut capabilities = Vec::with_capacity(authorities.len());
-        for (root, role) in &authorities {
-            let Some(sid) = self.state.authority_sid(profile_sha256, role, root) else {
-                return Err(CapabilityStateStoreError::ReadBackMismatch);
-            };
-            capabilities.push(sid.to_string());
         }
         Ok(capabilities)
     }

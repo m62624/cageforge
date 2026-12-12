@@ -65,8 +65,6 @@ pub(crate) enum CapabilityStateTransitionError {
     State(#[from] CapabilityStateError),
     #[error("capability-SID state repeats one SID across separate authority entries")]
     DuplicateSid,
-    #[error("capability-SID state repeats one profile/access/root authority identity")]
-    DuplicateAuthority,
     #[error("an ACL mutation journal is already pending for {path:?}")]
     PendingAclMutation { path: PathBuf },
     #[error("no ACL mutation journal is pending")]
@@ -121,13 +119,13 @@ impl CapabilityState {
         validate_profile_identity(profile_sha256)?;
         validate_root(&path)?;
         let key = authority_key(profile_sha256, &role, &path);
-        if let Some(index) = self
+        let index = match self
             .entries
-            .iter()
-            .position(|entry| entry_key(entry) == key)
+            .binary_search_by(|entry| entry_key(entry).cmp(&key))
         {
-            return Ok(&self.entries[index].sid);
-        }
+            Ok(index) => return Ok(&self.entries[index].sid),
+            Err(index) => index,
+        };
         let sid = random_authority_sid(&self.namespace_sid)?;
         if self
             .entries
@@ -136,31 +134,16 @@ impl CapabilityState {
         {
             return Err(CapabilityStateTransitionError::DuplicateSid);
         }
-        self.entries.push(FilesystemCapability {
-            profile_sha256: profile_sha256.to_string(),
-            role,
-            path,
-            sid,
-        });
-        self.entries.sort_by_key(entry_key);
-        self.entries
-            .iter()
-            .find(|entry| entry_key(entry) == key)
-            .map(|entry| entry.sid.as_str())
-            .ok_or(CapabilityStateTransitionError::DuplicateAuthority)
-    }
-
-    pub(crate) fn authority_sid(
-        &self,
-        profile_sha256: &str,
-        role: &CapabilityRole,
-        path: &Path,
-    ) -> Option<&str> {
-        let key = authority_key(profile_sha256, role, path);
-        self.entries
-            .iter()
-            .find(|entry| entry_key(entry) == key)
-            .map(|entry| entry.sid.as_str())
+        self.entries.insert(
+            index,
+            FilesystemCapability {
+                profile_sha256: profile_sha256.to_string(),
+                role,
+                path,
+                sid,
+            },
+        );
+        Ok(&self.entries[index].sid)
     }
 
     pub(crate) fn read_base_sid(&self) -> Result<String, CapabilityStateTransitionError> {
