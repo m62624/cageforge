@@ -17,9 +17,9 @@ const SOURCES: &[&str] = &[
 #[cfg(feature = "build-from-source")]
 const HEADERS: &[&str] = &["bind-mount.h", "network.h", "utils.h"];
 #[cfg(feature = "build-from-source")]
-const UPSTREAM_VERSION: &str = "0.12.0";
+const UPSTREAM_VERSION: &str = "0.13.1";
 #[cfg(feature = "build-from-source")]
-const UPSTREAM_COMMIT: &str = "014a04330642e5c870418beb621532cb896e0002";
+const UPSTREAM_COMMIT: &str = "362936aea0d5c6e70f7af75d2d44b5a914cb4ba2";
 
 fn main() {
     #[cfg(feature = "build-from-source")]
@@ -92,7 +92,7 @@ fn build_bwrap(source_dir: &Path) -> Result<(), String> {
     let config_h = out_dir.join("config.h");
     std::fs::write(
         &config_h,
-        "#pragma once\n#define PACKAGE_STRING \"bubblewrap 0.12.0\"\n",
+        format!("#pragma once\n#define PACKAGE_STRING \"bubblewrap {UPSTREAM_VERSION}\"\n"),
     )
     .map_err(|error| format!("failed to write {}: {error}", config_h.display()))?;
 

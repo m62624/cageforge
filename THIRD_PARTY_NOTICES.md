@@ -19,4 +19,4 @@ The current repository includes the original LGPL-2.1 text at
 `COPYING`, `LICENSE`, copyright headers, README, and provenance record.
 
 Bubblewrap upstream:
-<https://github.com/containers/bubblewrap/tree/v0.12.0>
+<https://github.com/containers/bubblewrap/tree/v0.13.1>

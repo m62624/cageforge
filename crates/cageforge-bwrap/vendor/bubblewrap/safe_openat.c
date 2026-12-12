@@ -21,6 +21,7 @@
 
 #include "utils.h"
 #include <sys/syscall.h>
+#include <limits.h>
 #include <unistd.h>
 #include <errno.h>
 #include <stdint.h>
@@ -89,7 +90,7 @@ syscall_openat2 (int dirfd, const char *path, uint64_t flags, uint64_t mode, uin
 
 #define consume_slashes(t) \
   ({                       \
-    typeof (t) _s = (t);   \
+    __typeof__ (t) _s = (t);   \
     while (*_s == '/')     \
       _s++;                \
     _s;                    \

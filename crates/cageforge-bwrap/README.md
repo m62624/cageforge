@@ -11,8 +11,8 @@ the bundled Linux resource for Cageforge and provides the reviewed
 architecture-specific bytes to `cageforge-linux`. It keeps the Bubblewrap
 implementation separate from Cageforge's Apache-2.0 Rust crates.
 
-The source snapshot is Bubblewrap `0.12.0` at commit
-`014a04330642e5c870418beb621532cb896e0002`. Its original LGPL-2.1-or-later
+The source snapshot is Bubblewrap `0.13.1` at commit
+`362936aea0d5c6e70f7af75d2d44b5a914cb4ba2`. Its original LGPL-2.1-or-later
 notices are retained under `vendor/bubblewrap/`. The standalone license text
 is also available at `licenses/bubblewrap-COPYING` in this crate.
 

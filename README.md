@@ -65,7 +65,7 @@ when profiles should come from TOML.
 
 On Linux, `linux-bundled-bubblewrap` is an optional alternative when the
 application should carry its Bubblewrap resource. It includes Cageforge's
-pinned Bubblewrap `v0.12.0` resource; the embedded version is fixed at build
+pinned Bubblewrap `v0.13.1` resource; the embedded version is fixed at build
 time.
 
 `native_sandbox()` chooses the backend for the current OS, returning

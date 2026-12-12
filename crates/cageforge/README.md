@@ -40,7 +40,7 @@ sandbox token and each pipe's existing Windows permissions. See the
 
 On Linux, `linux-bundled-bubblewrap` is an optional alternative when you do
 not want to build or provide Bubblewrap separately. It includes Cageforge's
-verified, fixed Bubblewrap `v0.12.0` resource; the embedded version is not
+verified, fixed Bubblewrap `v0.13.1` resource; the embedded version is not
 selected dynamically.
 
 The feature surface is small and intentional:

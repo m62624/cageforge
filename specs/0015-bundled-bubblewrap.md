@@ -13,8 +13,8 @@ resource but does not compile third-party C source itself.
 
 The source is taken directly from the official Bubblewrap project at:
 
-- tag: `v0.12.0`;
-- commit: `014a04330642e5c870418beb621532cb896e0002`;
+- tag: [v0.13.1](https://github.com/containers/bubblewrap/releases/tag/v0.13.1);
+- commit: [`362936aea0d5c6e70f7af75d2d44b5a914cb4ba2`](https://github.com/containers/bubblewrap/commit/362936aea0d5c6e70f7af75d2d44b5a914cb4ba2);
 - license: LGPL-2.1-or-later.
 
 The source files, copyright headers, `COPYING`, `LICENSE`, `COPYING.LIB`, README, and
@@ -58,6 +58,11 @@ cargo run -p cageforge-bwrap -- --output <resource-dir>/bwrap
 It creates an executable `bwrap` and a sibling `bwrap.sha256` manifest. The
 resource must be built separately for every Linux target architecture. A
 downstream application using the embedded feature does not run this command.
+
+The bundled build uses the upstream default for `assume_kernel`. It uses
+`mount_setattr` when supported and includes the upstream fallback for older
+kernels. Building the binary requires Linux headers that define
+`__NR_pivot_root`. Applications using an embedded binary do not compile it.
 
 ## Runtime selection
 
