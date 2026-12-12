@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -143,20 +145,24 @@ def smoke_grant(toml: str, context: RuntimeContext) -> PermissionGrant:
     return PermissionApprover().approve(request)
 
 
-def sleep_argv(seconds: int) -> list[str]:
-    if sys.platform == "win32":
-        powershell = (
-            Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        )
-        return [
-            str(powershell),
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            f"Start-Sleep -Seconds {seconds}",
-        ]
-    return ["/bin/sh", "-c", f"sleep {seconds}"]
+@pytest.fixture(scope="session")
+def windows_process_fixture(tmp_path_factory: pytest.TempPathFactory) -> Path | None:
+    if sys.platform != "win32":
+        return None
+    binary = tmp_path_factory.mktemp("binding-process") / "binding-process.exe"
+    subprocess.run(
+        ["rustc", "--edition=2024", ROOT / "ci/binding-process-fixture.rs", "-o", binary],
+        check=True,
+    )
+    return binary
+
+
+@pytest.fixture
+def sleep_command(tmp_path: Path, windows_process_fixture: Path | None) -> list[str]:
+    if windows_process_fixture is None:
+        return ["/bin/sleep"]
+    binary = shutil.copyfile(windows_process_fixture, tmp_path / windows_process_fixture.name)
+    return [str(binary), "sleep"]
 
 
 def test_persistent_grant_store_uses_the_explicit_path(tmp_path: Path) -> None:
@@ -435,49 +441,52 @@ def test_native_nonzero_exit_is_an_ordinary_process_result(tmp_path: Path) -> No
         runtime.close()
 
 
-def test_wait_releases_the_gil(tmp_path: Path) -> None:
+def test_wait_releases_the_gil(tmp_path: Path, sleep_command: list[str]) -> None:
     require_linux_guest()
     ensure_windows_setup()
     context = runtime_context(tmp_path)
-    argv = sleep_argv(1)
+    argv = [*sleep_command, "2"]
     toml = toml_for_argv(argv)
     runtime = Cageforge.from_toml(
         toml, context=context, grant=smoke_grant(toml, context)
     )
     try:
         process = runtime.launch(argv)
+        started = threading.Event()
         completed = threading.Event()
         wait_result: list[int | None] = []
 
         def waiter() -> None:
             try:
+                started.set()
                 wait_result.append(process.wait().exit_code)
             finally:
                 completed.set()
 
         thread = threading.Thread(target=waiter)
         thread.start()
+        assert started.wait(timeout=5)
         counter = 0
         deadline = time.monotonic() + 0.25
         while time.monotonic() < deadline:
             counter += 1
-        assert counter > 1_000
+        assert counter > 1_000 and not completed.is_set()
         thread.join(timeout=5)
         if not completed.is_set():
             process.kill()
             thread.join(timeout=5)
         assert completed.is_set()
-        assert wait_result and wait_result[0] in (0, None)
+        assert wait_result == [0]
         process.close()
     finally:
         runtime.close()
 
 
-def test_blocking_stream_io_is_released_by_kill(tmp_path: Path) -> None:
+def test_blocking_stream_io_is_released_by_kill(tmp_path: Path, sleep_command: list[str]) -> None:
     require_linux_guest()
     ensure_windows_setup()
     context = runtime_context(tmp_path)
-    argv = sleep_argv(30)
+    argv = [*sleep_command, "30"]
     toml = (
         toml_for_argv(argv)
         + """
@@ -522,11 +531,11 @@ stderr = "pipe"
         runtime.close()
 
 
-def test_async_wait_cancellation_terminates_the_process(tmp_path: Path) -> None:
+def test_async_wait_cancellation_terminates_the_process(tmp_path: Path, sleep_command: list[str]) -> None:
     require_linux_guest()
     ensure_windows_setup()
     context = runtime_context(tmp_path)
-    argv = sleep_argv(30)
+    argv = [*sleep_command, "30"]
     toml = toml_for_argv(argv)
     runtime = Cageforge.from_toml(
         toml, context=context, grant=smoke_grant(toml, context)

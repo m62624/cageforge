@@ -36,9 +36,6 @@ public final class Main {
     private static final String WINDOWS_SYSTEM_ROOT = "SystemRoot";
     private static final String WINDOWS_SYSTEM32 = "System32";
     private static final String WINDOWS_CMD = "cmd.exe";
-    private static final String WINDOWS_POWERSHELL = "WindowsPowerShell";
-    private static final String WINDOWS_POWERSHELL_VERSION = "v1.0";
-    private static final String POWERSHELL = "powershell.exe";
     private static final int WAIT_TIMEOUT_SECONDS = 15;
 
     private Main() {}
@@ -235,6 +232,7 @@ public final class Main {
         }
         boolean cleanupWindowsSetup = false;
         Path approvedInput = null;
+        Path processFixture = currentDirectory.resolve("binding-process.exe");
         try {
             if (windows) {
                 WindowsSetupState initialSetup = WindowsSetup.status();
@@ -357,12 +355,11 @@ public final class Main {
                 }
                 System.out.println("dynamic-escalation=ok");
             }
+            if (windows) {
+                Files.copy(Path.of(args[0]), processFixture);
+            }
             List<String> longRunningArgv = windows
-                    ? List.of(
-                            windowsSystemPath(WINDOWS_POWERSHELL,
-                                    WINDOWS_POWERSHELL_VERSION, POWERSHELL).toString(),
-                            "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-                            "Start-Sleep -Seconds 30")
+                    ? List.of(processFixture.toString(), "sleep", "30")
                     : List.of(Path.of("/bin/sh").toString(), "-c", "sleep 30");
             System.out.println("stage=java-process-facade");
             try (Cageforge runtime = openRuntime(toml, context, argv.get(0))) {
@@ -522,10 +519,7 @@ public final class Main {
                     stderr = "null"
                     """;
             List<String> eofArgv = windows
-                    ? List.of(windowsSystemPath(WINDOWS_POWERSHELL,
-                            WINDOWS_POWERSHELL_VERSION, POWERSHELL).toString(),
-                            "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-                            "if ([Console]::In.ReadToEnd() -ceq 'eof') { exit 0 } else { exit 7 }")
+                    ? List.of(processFixture.toString(), "stdin-eof")
                     : List.of(Path.of("/bin/sh").toString(), "-c", "cat >/dev/null");
             try (Cageforge runtime = openRuntime(eofToml, context, eofArgv.get(0));
                  SandboxProcess process = runtime.launch(eofArgv)) {
@@ -568,6 +562,7 @@ public final class Main {
             } finally {
                 // WindowsSetup restores ACLs for every declared path before the
                 // temporary path is removed. Unix backends have no such journal.
+                Files.deleteIfExists(processFixture);
                 if (approvedInput != null) {
                     Files.deleteIfExists(approvedInput);
                 }
