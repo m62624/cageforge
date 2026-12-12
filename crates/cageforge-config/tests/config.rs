@@ -308,8 +308,8 @@ fn platform_example_exercises_every_config_field() {
     assert_eq!(network.unix_socket_mode(), UnixSocketMode::Disabled);
     assert_eq!(network.local_network_access(), LocalNetworkAccess::Deny);
     assert_eq!(network.domains().len(), 4);
-    assert_eq!(network.domains()[1].pattern(), "api.example.com");
-    assert_eq!(network.domains()[2].pattern(), "2001:db8::1");
+    assert_eq!(network.domains()[1].pattern(), "api.example.com:443");
+    assert_eq!(network.domains()[2].pattern(), "[2001:db8::1]:443");
     #[cfg(unix)]
     assert_eq!(network.unix_sockets().len(), 1);
     #[cfg(windows)]
@@ -527,7 +527,51 @@ mode = "disabled"
 }
 
 #[test]
-fn inherited_domain_rules_merge_after_host_normalization() {
+fn local_tools_example_allows_the_listed_ports_except_the_reserved_port() {
+    let config = Config::from_toml(include_str!("../examples/network-gateway.toml")).unwrap();
+    let profile = config.resolve("local-tools").unwrap();
+    let network = profile.policy().network();
+    for port in [8080, 9000, 9004, 9006, 9010] {
+        assert_eq!(
+            network
+                .decision_for_domain(&format!("localhost:{port}"))
+                .unwrap(),
+            cageforge_policy::NetworkDecision::Allow
+        );
+    }
+    for port in [8081, 8999, 9005, 9011] {
+        assert_eq!(
+            network
+                .decision_for_domain(&format!("localhost:{port}"))
+                .unwrap(),
+            cageforge_policy::NetworkDecision::Deny
+        );
+    }
+}
+
+#[test]
+fn rejects_invalid_domain_patterns_when_loading_toml() {
+    for pattern in ["", "localhost:9010-9000"] {
+        let source = format!(
+            r#"
+[profiles.tools.network]
+mode = "enabled"
+domain_mode = "restricted"
+domains = [{{ pattern = "{pattern}", access = "allow" }}]
+"#
+        );
+        assert!(
+            matches!(
+                Config::from_toml(&source),
+                Err(ConfigError::InvalidValue { field, .. }) if field == "network.domains"
+            ),
+            "invalid pattern {pattern:?} should fail at configuration load"
+        );
+    }
+}
+
+#[test]
+fn inherited_domain_rules_keep_distinct_ports() {
     let config = Config::from_toml(
         r#"
 [profiles.base.network]
@@ -546,13 +590,13 @@ domains = [{ pattern = "EXAMPLE.COM:8443", access = "allow" }]
 
     let resolved = config.resolve("child").expect("child should resolve");
     let network = resolved.policy().network();
-    assert_eq!(network.domains().len(), 1);
-    assert_eq!(network.domains()[0].pattern(), "example.com");
-    assert_eq!(network.domains()[0].access(), DomainAccess::Allow);
+    assert_eq!(network.domains().len(), 2);
     assert_eq!(
-        network
-            .decision_for_domain("example.com:443")
-            .expect("domain should be evaluated"),
+        network.decision_for_domain("example.com:443").unwrap(),
+        cageforge_policy::NetworkDecision::Deny
+    );
+    assert_eq!(
+        network.decision_for_domain("example.com:8443").unwrap(),
         cageforge_policy::NetworkDecision::Allow
     );
 }
@@ -1182,7 +1226,7 @@ default_profile = "safe"
 [profiles.safe.network]
 mode = "enabled"
 domains = [
-  { pattern = "EXAMPLE.COM.", access = "deny" },
+  { pattern = "EXAMPLE.COM.:0443", access = "deny" },
   { pattern = "example.com:443", access = "allow" },
 ]
 "#,
@@ -1604,10 +1648,6 @@ fn rejects_remaining_policy_and_command_builder_errors() {
         (
             "[profiles.p.network]\nmode = \"enabled\"\nunix_sockets = [{ path = \"PLACEHOLDER\", access = \"unknown\" }]\n",
             "unknown socket access",
-        ),
-        (
-            "[profiles.p.network]\nmode = \"enabled\"\ndomains = [{ pattern = \"\", access = \"allow\" }]\n",
-            "empty domain",
         ),
         ("[profiles.p.command]\n", "missing command program"),
         (

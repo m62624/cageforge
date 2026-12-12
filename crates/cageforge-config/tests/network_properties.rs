@@ -47,13 +47,13 @@ fn domain_case(kind: u8, base: &str) -> (String, String, String) {
     match kind {
         0 => (
             format!("{base}:443").to_uppercase(),
-            format!("{base}:8443").to_uppercase(),
-            base.to_owned(),
+            format!("{base}:443").to_uppercase(),
+            format!("{base}:443"),
         ),
         1 => (
             "[2001:db8::1]:443".to_owned(),
-            "[2001:DB8::1]:8443".to_owned(),
-            "2001:db8::1".to_owned(),
+            "[2001:DB8::1]:443".to_owned(),
+            "[2001:db8::1]:443".to_owned(),
         ),
         2 => (format!("{base}."), format!("{base}."), base.to_owned()),
         3 => (

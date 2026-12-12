@@ -54,6 +54,7 @@ pub struct DomainRule {
     pub(super) pattern: String,
     pub(super) access: DomainAccess,
     pub(super) matcher: DomainMatcher,
+    pub(super) ports: Option<std::ops::RangeInclusive<u16>>,
 }
 
 /// A Unix socket path and its access decision.

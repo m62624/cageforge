@@ -198,15 +198,26 @@ permits loopback, private, or link-local destinations. Stdio modes are
 `inherit`, `null`, and `pipe`. Timeout modes are `backend-default`, `limit`, and
 `disabled`.
 
-Domain patterns use the policy crate's host normalization: matching is
-case-insensitive, trailing dots and host ports are ignored, and bracketed
-IPv6 literals are accepted. Missing, non-numeric, and out-of-range ports are
-rejected. `*`, `?`, character classes such as `[a-c]`,
-negative classes such as `[!x]`, and ranges can be used for host globs,
-including mid-label patterns such as `region*.example.com`. For example,
-`Example.com:443` and `example.com:8443` address the same canonical host rule,
-so a child profile overrides an inherited rule even when it spells a port
-differently.
+A domain rule can cover every port on a host (`localhost`), one port
+(`localhost:8080`), or an inclusive range (`localhost:9000-9010`).
+List multiple rules for disjoint ports. With `domain_mode = "restricted"`,
+other destinations are denied, and an overlapping deny rule wins.
+
+```toml
+[profiles.tools.network]
+mode = "enabled"
+domain_mode = "restricted"
+domains = [
+  { pattern = "localhost:8080", access = "allow" },
+  { pattern = "localhost:9000-9010", access = "allow" },
+  { pattern = "localhost:9005", access = "deny" },
+]
+```
+
+Rule identity preserves the port interval across profile inheritance. Host
+case and trailing dots are normalized. Bracket IPv6 literals when adding a
+port, for example `[::1]:8080`. Host globs support wildcards and character
+classes, including patterns such as `region*.example.com:443`.
 
 Unknown TOML fields, unknown profiles, invalid profile names, inheritance
 cycles, missing command programs, invalid paths, NUL values, contradictory

@@ -775,6 +775,42 @@ fn system_curl_receives_denials_then_reaches_allowed_origin_on_the_same_route() 
 }
 
 #[test]
+fn localhost_port_rule_scopes_http_and_socks_to_the_allowed_origin() {
+    with_network_fixture(|backend, workspace, fixture| {
+        let (done, complete) = mpsc::channel();
+        let (target, server) =
+            start_counting_http_server((Ipv4Addr::LOCALHOST, 0).into(), complete);
+        let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("second live HTTP port");
+        let address = other.local_addr().unwrap();
+        let control = TcpStream::connect(address).expect("second port reachable from host");
+        drop(other.accept().unwrap());
+        drop(control);
+        let network = restricted_proxy_policy()
+            .with_domain(format!("localhost:{}", target.port()), DomainAccess::Allow)
+            .unwrap();
+        let command = access_fixture_command(fixture)
+            .with_args([address.port().to_string()])
+            .unwrap();
+        let (req, effective, context) = request_with_environment(
+            workspace,
+            network,
+            command,
+            network_environment("curl-proxy-ports", target),
+        );
+        let prep = backend
+            .prepare(BackendRequest::new(&req, &effective), &context)
+            .expect("prepare port-scoped network probe");
+        let mut child = backend.spawn(prep).expect("spawn port-scoped curl");
+        let client = probe_result(&mut child, "curl-proxy-ports");
+        drop(done);
+        let hits = server.join().expect("HTTP worker");
+        assert_no_connection(&other, "unlisted localhost port");
+        client.expect("HTTP and SOCKS each deny one port and allow the other");
+        assert_eq!(hits.expect("HTTP requests received"), 2);
+    });
+}
+
+#[test]
 fn denied_network_http_proxy() {
     with_network_fixture(|backend, workspace, fixture| {
         check_denied_proxy_route(backend, workspace, fixture, "http-proxy-denied");
@@ -796,19 +832,21 @@ fn check_denied_proxy_route(
 ) {
     let target = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind denied proxy target");
     let address = target.local_addr().expect("denied proxy target address");
-    let policy = NetworkPolicy::enabled()
-        .with_domain_mode(DomainMode::Restricted)
-        .with_unix_socket_mode(UnixSocketMode::Enabled);
+    let policy = restricted_proxy_policy();
     let mut child = spawn_network_probe(backend, workspace, fixture, policy, mode, address);
     let result = probe_result(&mut child, mode);
     assert_no_connection(&target, mode);
     result.unwrap_or_else(|error| panic!("{error}"));
 }
 
-fn allowed_loopback_policy() -> NetworkPolicy {
+fn restricted_proxy_policy() -> NetworkPolicy {
     NetworkPolicy::enabled()
         .with_domain_mode(DomainMode::Restricted)
         .with_unix_socket_mode(UnixSocketMode::Enabled)
+}
+
+fn allowed_loopback_policy() -> NetworkPolicy {
+    restricted_proxy_policy()
         .with_domain("127.0.0.1", DomainAccess::Allow)
         .expect("allow the loopback fixture")
 }

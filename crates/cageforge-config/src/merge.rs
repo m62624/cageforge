@@ -440,7 +440,7 @@ fn glob_key(
     }
 }
 
-pub(crate) fn domain_rule_key(pattern: &str) -> String {
+fn domain_rule_key(pattern: &str) -> String {
     DomainRule::new(pattern, DomainAccess::Allow).map_or_else(
         |_| pattern.trim().trim_end_matches('.').to_ascii_lowercase(),
         |rule| rule.pattern().to_owned(),

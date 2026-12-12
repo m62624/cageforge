@@ -176,7 +176,22 @@ fn run() -> Result<(), String> {
         "direct-winhttp-denied" => direct_winhttp_denied(),
         "direct-wininet-denied" => direct_wininet_denied(),
         #[cfg(target_os = "windows")]
-        "curl-proxy-sequence" => curl_proxy_sequence(),
+        "curl-proxy-sequence" => {
+            let port = network_target()?.port();
+            curl_proxy_sequence([("denied.invalid", port, false), ("127.0.0.1", port, true)])
+        }
+        #[cfg(target_os = "windows")]
+        "curl-proxy-ports" => {
+            let denied = std::env::args()
+                .nth(1)
+                .ok_or("missing denied port")?
+                .parse::<u16>()
+                .map_err(|e| e.to_string())?;
+            curl_proxy_sequence([
+                ("localhost", denied, false),
+                ("localhost", network_target()?.port(), true),
+            ])
+        }
         "http-proxy" => http_proxy(false),
         "http-proxy-denied" => http_proxy(true),
         "socks5" => socks5(false),
@@ -1087,10 +1102,9 @@ fn direct_http() -> Result<(), String> {
 }
 
 #[cfg(target_os = "windows")]
-fn curl_proxy_sequence() -> Result<(), String> {
-    let port = network_target()?.port();
+fn curl_proxy_sequence(cases: [(&str, u16, bool); 2]) -> Result<(), String> {
     let curl = std::path::PathBuf::from(environment("SystemRoot")?).join("System32/curl.exe");
-    for (host, allowed) in [("denied.invalid", false), ("127.0.0.1", true)] {
+    for (host, port, allowed) in cases {
         for (scheme, variable) in [("http", "HTTP_PROXY"), ("socks5h", "ALL_PROXY")] {
             let proxy = proxy_endpoint(variable)?;
             let mut cmd = Command::new(&curl);
@@ -1125,7 +1139,7 @@ fn curl_proxy_sequence() -> Result<(), String> {
             };
             if !valid {
                 return Err(format!(
-                    "curl {scheme} {host}: status={}, stdout={:?}, stderr={stderr}",
+                    "curl {scheme} {host}:{port}: status={}, stdout={:?}, stderr={stderr}",
                     output.status,
                     String::from_utf8_lossy(&output.stdout)
                 ));

@@ -1042,9 +1042,9 @@ fn filesystem_policy_normalizes_duplicate_rules_conservatively() {
 fn network_policy_normalizes_duplicate_rules_conservatively() {
     let socket = native_path("/run/cageforge.sock");
     let policy = NetworkPolicy::enabled()
-        .with_domain("EXAMPLE.COM:443", DomainAccess::Allow)
+        .with_domain("EXAMPLE.COM:0443", DomainAccess::Allow)
         .expect("allow domain")
-        .with_domain("example.com", DomainAccess::Deny)
+        .with_domain("example.com:443", DomainAccess::Deny)
         .expect("deny domain")
         .with_unix_socket(socket.clone(), DomainAccess::Allow)
         .expect("allow socket")
@@ -1234,24 +1234,72 @@ fn domain_rules_normalize_ports_brackets_and_ip_literals() {
         .with_domain("[2001:DB8::1]:443", DomainAccess::Allow)
         .expect("bracketed IPv6 host with port");
 
-    assert_eq!(
-        policy.domains()[0].pattern(),
-        "example.com",
-        "ports are not part of domain identity"
-    );
-    assert_eq!(policy.domains()[1].pattern(), "2001:db8::1");
-    assert_eq!(
+    assert_eq!(policy.domains()[0].pattern(), "example.com:443");
+    assert_eq!(policy.domains()[1].pattern(), "[2001:db8::1]:443");
+    for endpoint in ["example.com:443", "[2001:db8::1]:443"] {
+        assert_eq!(
+            policy.decision_for_domain(endpoint).unwrap(),
+            NetworkDecision::Allow
+        );
+    }
+    for endpoint in ["example.com", "example.com:8443", "[2001:db8::1]:9443"] {
+        assert_eq!(
+            policy.decision_for_domain(endpoint).unwrap(),
+            NetworkDecision::Deny
+        );
+    }
+}
+
+#[test]
+fn port_rules_authorize_only_the_selected_socket_and_deny_overlaps() {
+    let policy = NetworkPolicy::enabled()
+        .with_domain_mode(DomainMode::Restricted)
+        .with_domain("localhost:8080", DomainAccess::Allow)
+        .unwrap()
+        .with_domain("LOCALHOST.:09000-09003", DomainAccess::Allow)
+        .unwrap()
+        .with_domain("localhost:9001-9002", DomainAccess::Deny)
+        .unwrap()
+        .normalized()
+        .unwrap();
+    assert_eq!(policy.domains()[1].pattern(), "localhost:9000-9003");
+    let ip = "127.0.0.1".parse::<IpAddr>().unwrap();
+    let ports = [8079, 8080, 8081, 8999, 9000, 9001, 9002, 9003, 9004];
+    let target =
+        ResolvedNetworkTarget::new("localhost", ports.map(|port| SocketAddr::new(ip, port)))
+            .unwrap();
+    let all_ports = NetworkPolicy::enabled()
+        .with_domain_mode(DomainMode::Restricted)
+        .with_domain("localhost", DomainAccess::Allow)
+        .unwrap();
+    for address in target.addresses() {
+        assert_eq!(
+            matches!(
+                policy.authorize_connection(&target, *address).unwrap(),
+                ConnectionAuthorization::Allowed(_)
+            ),
+            [8080, 9000, 9003].contains(&address.port())
+        );
+        assert!(matches!(
+            all_ports.authorize_connection(&target, *address).unwrap(),
+            ConnectionAuthorization::Allowed(_)
+        ));
+    }
+    assert!(ResolvedNetworkTarget::new("localhost:8080", [SocketAddr::new(ip, 8081)]).is_err());
+    let poisoned = ResolvedNetworkTarget::new(
+        "localhost:8080",
+        [
+            SocketAddr::new(ip, 8080),
+            "192.168.1.1:8080".parse().unwrap(),
+        ],
+    )
+    .unwrap();
+    assert!(matches!(
         policy
-            .decision_for_domain("example.com:8443")
-            .expect("host lookup"),
-        NetworkDecision::Allow
-    );
-    assert_eq!(
-        policy
-            .decision_for_domain("[2001:DB8::1]:9443")
-            .expect("IPv6 lookup"),
-        NetworkDecision::Allow
-    );
+            .authorize_connection(&poisoned, SocketAddr::new(ip, 8080))
+            .unwrap(),
+        ConnectionAuthorization::Denied
+    ));
 }
 
 #[test]
@@ -1405,6 +1453,10 @@ fn malformed_domains_and_non_absolute_sockets_are_rejected() {
         "example.com:",
         "example.com:garbage",
         "example.com:65536",
+        "localhost:8080-",
+        "localhost:9000-8000",
+        "localhost:1-65536",
+        "localhost:80,81",
     ] {
         assert!(matches!(
             NetworkPolicy::enabled().with_domain(pattern, DomainAccess::Allow),

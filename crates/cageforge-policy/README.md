@@ -199,11 +199,11 @@ cannot silently apply the wrong interpretation.
 ## Network model
 
 `NetworkPolicy` separates enforcement ownership from the default behavior for
-domains and Unix socket paths. Domain inputs are normalized like the upstream
-host boundary: case is folded, trailing dots are removed, host ports are
-ignored, bracketed IPv6 literals are unwrapped, and IPv4/IPv6 literals are
-canonicalized. Malformed host/port forms, including missing, non-numeric, or
-out-of-range ports, are rejected. Domain glob matchers are compiled once when
+domains and Unix socket paths. Host matching folds case and removes trailing dots. A bare host
+covers all ports. Use `localhost:8080` for one port, `localhost:9000-9010`
+for an inclusive range, and multiple rules for a list. Bracket IPv6 literals
+when specifying ports. The canonical pattern retains its port qualifier.
+Domain glob matchers are compiled once when
 the rule is created, so repeated policy queries do not recompile patterns.
 `*.example.com` matches subdomains but not the apex, while
 `**.example.com` matches the apex and its subdomains. Domain patterns also
