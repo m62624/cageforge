@@ -1262,6 +1262,11 @@ jobs:
       - name: Install Windows ARM64 target
         run: rustup target add aarch64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
+      - name: Compare disabled proxy receiver rules
+        shell: pwsh
+        run: |
+          $env:CAGEFORGE_TEST_ACCOUNT_SID = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          cargo test --locked -p cageforge-windows --lib peer_firewall::tests::compare_disabled_receiver_rules -- --exact --ignored --nocapture
       - name: Lint Windows backend in every feature mode
         run: |
           set -euo pipefail

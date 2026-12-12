@@ -263,3 +263,93 @@ fn package_sid(name: &str) -> Result<String, PeerRuleError> {
     unsafe { FreeSid(sid) };
     text
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::NetworkManagement::WindowsFirewall::{INetFwPolicy2, NetFwPolicy2};
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+
+    #[test]
+    #[ignore = "requires an elevated disposable Windows runner"]
+    #[allow(unsafe_code)]
+    fn compare_disabled_receiver_rules() {
+        let directory = tempfile::tempdir().unwrap();
+        let program = directory
+            .path()
+            .join("cageforge-windows-command-runner.exe");
+        std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        let canonical = std::fs::canonicalize(&program).unwrap();
+        let long_program = canonical.to_str().unwrap().strip_prefix(r"\\?\").unwrap();
+        let account = std::env::var("CAGEFORGE_TEST_ACCOUNT_SID").unwrap();
+        let package = package_sid(&proxy_peer_profile(&account, 49001)).unwrap();
+        let user = BSTR::from(format!("O:LSD:(A;;CC;;;{account})"));
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+            let policy: INetFwPolicy2 =
+                CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER).unwrap();
+            let rules = policy.Rules().unwrap();
+            for (path_label, path) in [
+                ("temp", program.as_path()),
+                ("long", Path::new(long_program)),
+            ] {
+                for (label, app, pkg, principal) in [
+                    ("network", false, false, false),
+                    ("exe", true, false, false),
+                    ("package", false, true, false),
+                    ("user", false, false, true),
+                    ("exe-package", true, true, false),
+                    ("exe-user", true, false, true),
+                    ("package-user", false, true, true),
+                    ("all", true, true, true),
+                ] {
+                    let name = BSTR::from(format!(
+                        "Cageforge.Diagnostic.{}.{}.{}",
+                        std::process::id(),
+                        path_label,
+                        label
+                    ));
+                    let rule: INetFwRule3 =
+                        CoCreateInstance(&NetFwRule, None, CLSCTX_INPROC_SERVER).unwrap();
+                    rule.SetName(&name).unwrap();
+                    rule.SetDirection(NET_FW_RULE_DIR_IN).unwrap();
+                    rule.SetAction(NET_FW_ACTION_ALLOW).unwrap();
+                    rule.SetProtocol(NET_FW_IP_PROTOCOL_TCP.0).unwrap();
+                    rule.SetLocalAddresses(&BSTR::from("127.0.0.1")).unwrap();
+                    rule.SetRemoteAddresses(&BSTR::from("127.0.0.1")).unwrap();
+                    rule.SetLocalPorts(&BSTR::from("49001")).unwrap();
+                    rule.SetRemotePorts(&BSTR::from("*")).unwrap();
+                    if app {
+                        rule.SetApplicationName(&BSTR::from_wide(
+                            &path.as_os_str().encode_wide().collect::<Vec<_>>(),
+                        ))
+                        .unwrap();
+                    }
+                    if pkg {
+                        rule.SetLocalAppPackageId(&BSTR::from(package.as_str()))
+                            .unwrap();
+                    }
+                    if principal {
+                        rule.SetLocalUserAuthorizedList(&user).unwrap();
+                    }
+                    rule.SetProfiles(NET_FW_PROFILE2_ALL.0).unwrap();
+                    rule.SetEdgeTraversal(VARIANT_FALSE).unwrap();
+                    rule.SetEnabled(VARIANT_FALSE).unwrap();
+                    match rules.Add(&rule.cast::<INetFwRule>().unwrap()) {
+                        Ok(()) => {
+                            let enabled =
+                                rules.Item(&name).and_then(|installed| installed.Enabled());
+                            rules.Remove(&name).unwrap();
+                            assert_eq!(enabled.unwrap(), VARIANT_FALSE);
+                            println!("FIREWALL-PROBE {path_label}/{label}: accepted");
+                        }
+                        Err(error) => println!("FIREWALL-PROBE {path_label}/{label}: {error}"),
+                    }
+                }
+            }
+            drop(rules);
+            drop(policy);
+            CoUninitialize();
+        }
+    }
+}
