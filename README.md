@@ -9,9 +9,8 @@
 
 ## What Cageforge is
 
-Cageforge is a reusable Rust toolkit for running potentially untrusted
-commands, agents, plugins, build scripts, and mods inside an OS-enforced
-process boundary. It describes and validates command, filesystem, environment,
+Cageforge is a reusable Rust toolkit for running potentially untrusted commands in
+OS-isolated processes. It describes and validates command, filesystem, environment,
 and network intent, narrows that intent with an optional safety ceiling, and
 hands the result to a native Linux, macOS, or Windows backend.
 

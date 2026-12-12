@@ -1,12 +1,11 @@
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for AI agents and untrusted code.
+This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for running untrusted commands.
 
 # cageforge-cli
 
 `cageforge-cli` runs an explicitly selected program inside the native Cageforge
-sandbox for the current operating system. It is a thin wrapper for untrusted
-tools, agents, plugins, build scripts, mod loaders, and ordinary applications.
+sandbox for the current operating system.
 
 The user lists the required access in a TOML profile: for example, read-only
 system runtime paths, one writable application directory, selected environment

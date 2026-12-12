@@ -10,10 +10,8 @@ re-exports the portable Cageforge model crates, exposes one common execution
 trait over the native backends, and selects the target operating system's
 implementation automatically.
 
-The facade is a library for agent harnesses, build tools, developer tools,
-plugin hosts, and mod systems. It is not a system-wide command interceptor.
-An application launches a command through the facade; that command and every
-descendant it creates remain inside the same native sandbox boundary.
+An application explicitly selects a command and launches it through the facade.
+The command and its descendants run inside the same native sandbox boundary.
 
 ## Package and migration
 

@@ -14,9 +14,8 @@ JNI implementation and must keep `publish = false`. It depends on the public
 distribution is a JVM artifact named `cageforge-java`; Maven consumers never
 need the internal Cargo package.
 
-The binding is not a harness- or product-specific protocol. It is a general-
-purpose adapter over the existing Cageforge facade and may be used by desktop
-applications, agent hosts, build tools, and plugin hosts.
+JVM applications use the binding to launch and manage sandboxed commands
+through the Cageforge facade.
 
 ## Native bridge and distribution
 

@@ -7,7 +7,7 @@ Status: accepted; portable implementation complete
 `cageforge-policy` is the first implementation crate in the workspace. It is
 a platform-independent Rust library that describes and resolves filesystem and
 network boundaries for a sandbox. It is not a process launcher and does not
-know which agent harness or operating-system backend will consume the policy.
+know which application or operating-system backend will consume the policy.
 
 The model is Cageforge's own API. It does not reproduce Codex configuration
 names, aliases, legacy compatibility behavior, `PermissionProfile`, or

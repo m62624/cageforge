@@ -2,9 +2,8 @@
 
 # cageforge
 
-`cageforge` is a cross-platform Rust sandbox for AI agents and other untrusted
-code. It provides one execution API for Linux, macOS, and Windows, with
-portable types for commands, policies, environment handling, and backend
+`cageforge` is a cross-platform Rust sandbox for running untrusted commands.
+It provides one execution API for Linux, macOS, and Windows, with portable types for commands, policies, environment handling, and backend
 capabilities. The crate also offers a host-selected dynamic interface when an
 application should select its backend at runtime.
 

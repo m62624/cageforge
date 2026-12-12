@@ -6,9 +6,8 @@ Status: proposed; implementation begins on the dedicated CLI branch
 
 `cageforge-cli` is a small executable adapter over the public `cageforge`
 facade. It lets a user run one explicitly named program through the native
-sandbox without writing a new launcher. It is useful for untrusted tools,
-agents, plugins, build scripts, mod loaders, and ordinary applications whose
-filesystem and network permissions can be stated in advance.
+sandbox without writing a new launcher. The caller specifies the filesystem and network
+permissions the command requires.
 
 The CLI is not another sandbox implementation. It must not duplicate policy
 evaluation, path handling, native setup, process ownership, or network
@@ -138,9 +137,8 @@ resource quota.
 
 Programs that need kernel drivers, raw devices, mount/namespace administration,
 host IPC, unrestricted filesystem access, or permissions outside the profile
-may fail by design. Ordinary command-line programs, Cargo and its descendants,
-GUI applications where the native desktop permits them, plugins, and mod
-loaders can run when their declared dependencies fit the selected OS policy.
+may fail by design. A program and its descendants can run when their dependencies fit the selected
+OS policy. Graphical programs also require a compatible native desktop.
 
 ## Release and CI
 

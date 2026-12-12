@@ -469,8 +469,8 @@ as UID 0. Upstream Bubblewrap intentionally inherits the caller's effective
 capabilities by default when its real UID is zero; creating another user
 namespace does not by itself clear those capabilities. The frozen Codex
 Bubblewrap plans do not pass an explicit capability-drop option. Cageforge
-intentionally strengthens that behavior because arbitrary plugin, agent, game,
-or build commands have no portable capability grant and must receive zeroed
+intentionally strengthens that behavior because sandboxed commands have no portable
+capability grant and must receive zeroed
 effective, permitted, inheritable, bounding, and ambient sets. Compatibility
 validation checks both the option and a native capability-drop probe;
 `CapabilityDropUnavailable { message }` identifies a runtime denial without

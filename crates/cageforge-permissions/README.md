@@ -2,7 +2,7 @@
 
 This crate is a supporting component of the
 [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust
-sandbox for AI agents and untrusted code.
+sandbox for running untrusted commands.
 
 # cageforge-permissions
 

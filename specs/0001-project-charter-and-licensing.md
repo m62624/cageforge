@@ -5,8 +5,7 @@ Status: draft
 ## 1. Purpose
 
 Cageforge is an independent Rust workspace for reusable process sandboxing.
-It is intended for agent harnesses, build systems, developer tools, and other
-programs that need to execute untrusted or semi-trusted commands with explicit
+Applications use it to execute untrusted or semi-trusted commands with explicit
 filesystem, process, and network restrictions.
 
 Cageforge must provide a small, platform-neutral public API with native

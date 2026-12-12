@@ -1,6 +1,6 @@
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for AI agents and untrusted code.
+This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for running untrusted commands.
 
 The sandbox isolates processes using the host operating system's native
 enforcement mechanisms. Its guarantees depend on a correct host OS, correct
@@ -10,7 +10,7 @@ native enforcement, and a correct Cageforge implementation.
 
 `cageforge-macos` is the macOS-native backend for Cageforge's library API. It
 provides an OS-enforced Seatbelt sandbox for applications that need to run
-potentially untrusted commands, agents, plugins, build scripts, and mods. A
+potentially untrusted commands. A
 caller gives it a validated command, a composed effective policy, and the
 runtime paths needed to resolve that policy; the backend returns a
 backend-bound prepared request or a typed error before the command starts.
