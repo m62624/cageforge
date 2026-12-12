@@ -4,12 +4,14 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 import json
+import os
 import socket
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Barrier
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = Path(sys.argv[1]).resolve(strict=True)
@@ -112,7 +114,6 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
 def connection_failure_auditing():
     """Temporarily enable only the failure bit on the disposable Windows CI host."""
     import ctypes
-    import os
     import uuid
     from ctypes import wintypes
 
@@ -154,19 +155,44 @@ def connection_failure_auditing():
             assert not failure_enabled()
 
 
+@contextmanager
+def blocked_audit_endpoint(service, address, ports):
+    # Put the audit probe on the outbound path. A loopback packet can instead
+    # be dropped at the receiver, which does not produce an outbound 5157.
+    env = dict(os.environ, CF_RULE=f"cageforge-test-{uuid4()}", CF_PROGRAM=str(service),
+               CF_ADDRESS=address, CF_PORTS=",".join(map(str, ports)))
+
+    def firewall(command):
+        subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command",
+                        "$ErrorActionPreference = 'Stop'; " + command],
+                       env=env, check=True, timeout=30)
+
+    firewall("New-NetFirewallRule -Name $env:CF_RULE -DisplayName $env:CF_RULE "
+             "-Direction Outbound -Action Block -Profile Any -Program $env:CF_PROGRAM "
+             "-Protocol TCP -RemoteAddress $env:CF_ADDRESS -RemotePort ($env:CF_PORTS -split ',') | Out-Null")
+    try:
+        yield
+    finally:
+        firewall("Remove-NetFirewallRule -Name $env:CF_RULE")
+
+
 def check_network_denials(workspace, service, profile):
-    def run(ports, mode, fmt):
-        command = [CLI, "--diagnostic-trace", "--diagnostic-format", fmt, "run",
-                   "--config", profile, "--approve", "--", service, "--connect", mode, *map(str, ports)]
+    def run(address, ports, mode, fmt=None):
+        options = ["--diagnostic-trace", "--diagnostic-format", fmt] if fmt else []
+        command = [CLI, *options, "run",
+                   "--config", profile, "--approve", "--", service, "--connect", mode, address, *map(str, ports)]
         result = subprocess.run(command, cwd=workspace, capture_output=True, timeout=60)
         assert result.returncode == int(mode == "required"), (mode, result.stderr)
         assert not result.stdout
         authored = b"connect denied\n"
         assert result.stderr.startswith(authored), result.stderr
+        if not fmt:
+            assert result.stderr == authored
+            return
         trace = result.stderr[len(authored):].decode()
         if fmt == "human":
             for port in ports:
-                assert f"TCP to 127.0.0.1:{port}, blocked by WFP filter " in trace, trace
+                assert f"TCP to {address}:{port}, blocked by WFP filter " in trace, trace
             return
         record = json.loads(trace)
         audit = record["windows_network_audit"]
@@ -177,7 +203,7 @@ def check_network_denials(workspace, service, profile):
         for event in events:
             assert event["attribution"] == "observation" and event["outcome"] == "failed"
             block = event["windows_security_5157"]
-            assert block["protocol"] == 6 and block["destination_address"] == "127.0.0.1"
+            assert block["protocol"] == 6 and block["destination_address"] == address
             assert block["filter_id"] > 0
             observed.add(block["destination_port"])
         assert observed == set(ports), (ports, observed, record)
@@ -191,12 +217,18 @@ def check_network_denials(workspace, service, profile):
             listener.bind(("127.0.0.1", 0))
             listener.listen()
             ports.append(listener.getsockname()[1])
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            tasks = [pool.submit(run, ports[:2], "required", "json"),
-                     pool.submit(run, ports[2:], "optional", "json")]
-            for task in tasks:
-                task.result()
-        run(ports[:2], "optional", "human")
+        # Keep the real offline loopback assertion independent of the audit fixture.
+        run("127.0.0.1", ports, "required")
+        # TEST-NET-1 is reserved for documentation. The program-specific outbound
+        # block supplies a known audit stimulus without requiring a remote server.
+        address = "192.0.2.1"
+        with blocked_audit_endpoint(service, address, ports):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                tasks = [pool.submit(run, address, ports[:2], "required", "json"),
+                         pool.submit(run, address, ports[2:], "optional", "json")]
+                for task in tasks:
+                    task.result()
+            run(address, ports[:2], "optional", "human")
     print("windows: Security 5157 observed for both destinations per process, including recovered denials")
 
 
