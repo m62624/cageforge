@@ -4,7 +4,7 @@ This crate is a supporting component of the [`cageforge`](https://crates.io/crat
 
 # cageforge-backend-api
 
-Read the shared [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md) for TOML profiles, symbolic paths, local IPC, and first-launch resource rules.
+Read the shared [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md) for TOML profiles, local IPC, and [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
 
 `cageforge-backend-api` is the contract layer between Cageforge's portable
 execution values and a native Linux, macOS, or Windows backend. It defines the

@@ -4,7 +4,7 @@ This crate is a supporting component of the [`cageforge`](https://crates.io/crat
 
 # cageforge-path
 
-Read the shared [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md) for TOML profiles, symbolic paths, local IPC, and first-launch resource rules.
+Read the shared [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md) for TOML profiles, local IPC, and [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
 
 `cageforge-path` centralizes the small set of path comparisons that must agree
 across Cageforge crates. It treats path components case-sensitively on POSIX

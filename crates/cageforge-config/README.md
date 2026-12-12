@@ -17,6 +17,8 @@ The schema is Cageforge's own schema. Profile values can be passed directly to
 an execution layer, or narrowed first with `cageforge-policy-compose` and a
 `PolicyCeiling`.
 
+For programs that need paths beyond `minimal`, see [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
+
 ## When to use it
 
 Use this crate when users or operators need named TOML profiles, inheritance,

@@ -164,6 +164,17 @@ DACL. ACL mutation is reserved for application-owned workspace and other
 policy roots. Windows has a `tmpdir` scope; it does not have the POSIX
 `slash-tmp` scope.
 
+For an application installed outside System32, grant read access to its installation directory in the Windows overlay.
+
+```toml
+[profiles.tool.platforms.windows.filesystem]
+rules = [
+  { target = "absolute", path = 'C:\Apps\ExampleTool', access = "read" },
+]
+```
+
+Replace the example path and profile name with the ones used by your command. See the [platform configuration example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#windows-application-directory).
+
 The runnable example is
 [`runnable/windows/smoke.toml`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/smoke.toml).
 
@@ -175,7 +186,10 @@ use std::path::PathBuf;
 
 use cageforge_backend_api::BackendRequest;
 use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec};
-use cageforge_policy::{PathResolutionContext, SandboxPolicy};
+use cageforge_policy::{
+    AccessMode, FilesystemPolicy, FilesystemRule, NetworkPolicy, PathResolutionContext,
+    PathSelector, SandboxPolicy, WindowsNamedPipeMode,
+};
 use cageforge_policy_compose::{compose, CompositionRequest, PolicyCeiling};
 use cageforge_windows::{WindowsBackend, WindowsBackendConfig, WindowsSetup, WindowsSetupConfig};
 
@@ -186,21 +200,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let workspace = std::env::current_dir()?;
     let environment = EnvironmentSpec::inherit_core();
-    let requested = SandboxPolicy::workspace();
-    let ceiling = PolicyCeiling::new(SandboxPolicy::workspace(), environment.clone())
+    let requested = SandboxPolicy::new(
+        FilesystemPolicy::restricted([
+            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+        ]),
+        NetworkPolicy::disabled(),
+    )
+    .with_windows_named_pipe_mode(WindowsNamedPipeMode::OsPolicy)?;
+    let ceiling = PolicyCeiling::new(requested.clone(), environment.clone())
         .with_workspace_roots([workspace.clone()])?;
     let effective = compose(
         CompositionRequest::new(&requested, &environment, &ceiling)
             .with_workspace_roots([workspace.clone()])?,
     )?;
 
-    let command = CommandRequest::new(CommandSpec::new("cmd.exe")?)
-        .with_working_directory(workspace.clone())?
-        .with_environment(environment);
+    let system32 = PathBuf::from(std::env::var("SystemRoot")?).join("System32");
+    let command = CommandRequest::new(
+        CommandSpec::new(system32.join("cmd.exe"))?.with_args(["/d", "/c", "echo", "hello"])?,
+    )
+    .with_working_directory(workspace.clone())?
+    .with_environment(environment);
     let context = PathResolutionContext::new()
-        .with_root(PathBuf::from(r"C:\"))?
         .with_workspace_root(workspace.clone())?
-        .with_minimal_path(PathBuf::from(r"C:\Windows\System32"))?
+        .with_minimal_path(system32)?
         .with_current_directory(workspace)?;
 
     let backend = WindowsBackend::new(
@@ -347,7 +370,7 @@ launch.
 | Capability and profile SIDs | Restricted filesystem | Gives each complete effective filesystem profile its own deny authority and gives each writable root a separate allow authority. |
 | Native ACL enforcement | Restricted filesystem | Applies read, write, deny, read-only, protected-path, missing-path, and inherited-DACL rules without widening on a path race. |
 | Transactional missing-path materialization | Missing protected or read-only paths | Creates only Cageforge-owned components with their final descriptor, records a random marker, and removes them only after exact identity and descriptor checks. |
-| Restricted primary token | Every restricted launch | Drops maximum privileges, applies LUA and write-restricted token behavior, and retains only the required traversal privilege plus checked capability SIDs. |
+| Restricted primary token | Every restricted launch | Drops maximum privileges and verifies the sandbox identity and capability SIDs. Disabled and proxy modes apply write-restricted token checks. Direct mode uses the verified PSEC file capability. |
 | Per-launch route SID | Proxy-routed networking | Adds one cryptographically random restricting SID to that launch's token, but never to the token default DACL or another launch. |
 | Private desktop | Every restricted launch | Creates a launch-unique desktop in the sandbox logon session with a verified DACL; the child receives no host desktop or window-station handle. |
 | Job Object boundary | Every restricted launch | Assigns the child atomically at creation, enables kill-on-close and all configured UI restrictions, and disallows breakaway. |

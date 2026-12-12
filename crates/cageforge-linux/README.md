@@ -207,6 +207,17 @@ fresh root, so a command's executable and ELF loader must be visible through
 `/lib`, and `/lib64` for `minimal`; a direct backend caller must add the paths
 to its `PathResolutionContext`.
 
+For a tool that reads a configuration file outside the system runtime, add the file to its Linux profile overlay.
+
+```toml
+[profiles.tool.platforms.linux.filesystem]
+rules = [
+  { target = "absolute", path = "/etc/example-tool/tool.conf", access = "read" },
+]
+```
+
+Replace the example path and profile name with the ones used by your command. See the [platform configuration example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#linux-configuration-file).
+
 The runnable example is
 [`runnable/linux/smoke.toml`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/linux/smoke.toml).
 

@@ -9,19 +9,12 @@
 
 ## What Cageforge is
 
-Cageforge is a reusable Rust toolkit for running potentially untrusted commands in
-OS-isolated processes. It describes and validates command, filesystem, environment,
-and network intent, narrows that intent with an optional safety ceiling, and
-hands the result to a native Linux, macOS, or Windows backend.
+Cageforge runs a program and its descendants in a native Linux, macOS, or
+Windows sandbox. A policy specifies which files the program can read or
+write, which network connections it can make, and which environment it receives.
 
-Use the project as a Rust library when you are integrating sandboxed execution
-into an application. Install `cageforge-cli` when you want a ready-to-use
-terminal command that reads a profile and launches one explicitly selected
-program through the same library and native backend.
-
-The sandbox isolates processes using the host operating system's native
-enforcement mechanisms. Its guarantees depend on a correct host OS, correct
-native enforcement, and a correct Cageforge implementation.
+Use the CLI to run a command from a TOML profile. Applications can use the
+same sandbox through Rust, Python, or Java/Kotlin.
 
 ## Choose your platform
 
@@ -44,6 +37,24 @@ cageforge-cli --diagnostic-trace run --config crates/cageforge-config/examples/r
 On Linux or macOS use the matching profile from the table. Review the preflight
 request when prompted. The [configuration guide](crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
 explains how to adapt the profile for your command.
+
+The smoke profiles give a system command read access to `minimal` and write
+access to the workspace. They disable networking. The CLI expands `minimal`
+to the following runtime paths.
+
+| Host | What a `minimal` read rule covers in the CLI |
+| --- | --- |
+| Linux | `/usr`, `/bin`, `/lib`, and `/lib64`. |
+| macOS | `/usr`. Seatbelt also supplies a fixed baseline for system libraries and frameworks. |
+| Windows | `%SystemRoot%\System32`. The smoke profile explicitly lets Windows check local named-pipe permissions. |
+
+For a program installed elsewhere, grant read access to its installation and
+required dependencies. On macOS, a third-party native runtime can also require
+[`runtime.executable_roots`](crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#macos-executable-runtime-roots).
+Use `root` only when access across the configured filesystem root is intended.
+It can expose unrelated files on the same volume.
+
+See [how to grant an extra file or runtime directory on your OS](crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
 
 For application integration, use the [Rust facade](crates/cageforge/README.md),
 [Python package](crates/bindings/cageforge-python/README.md), or

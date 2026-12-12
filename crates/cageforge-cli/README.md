@@ -17,6 +17,8 @@ The [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/c
 contains one runnable profile for Linux, macOS, and Windows and explains the
 platform-specific `minimal` runtime scope.
 
+For programs that need paths beyond `minimal`, see [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
+
 ## Install the CLI
 
 Release binaries are built for Linux, macOS, and Windows on x86_64 and ARM64

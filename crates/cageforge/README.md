@@ -56,80 +56,47 @@ the Linux Bubblewrap resource is packaged; it is not a backend selector.
 
 ## Unified execution API
 
-`native_sandbox()` selects the native backend for the current operating system
-target operating system. It returns `Box<dyn DynSandbox>`, so an application
+`native_sandbox()` selects the native backend for the compilation target. It returns `Box<dyn DynSandbox>`, so an application
 can launch commands through one API without naming a Linux, Windows, or macOS
 backend type. The static `Sandbox` API is available when the application needs
 direct access to a concrete backend and its native configuration.
 
-```rust,ignore
-use std::{path::PathBuf, process::ExitStatus, time::Duration};
-
+```rust,no_run
+use std::process::ExitStatus;
 use cageforge::{
-    compose, native_sandbox, BackendRequest, CommandRequest, CommandSpec,
-    CompositionRequest, EnvironmentSpec, PathResolutionContext, PolicyCeiling,
-    SandboxPolicy,
+    native_sandbox, BackendRequest, CommandRequest, EffectiveSandbox, PathResolutionContext,
 };
 
-fn run_build() -> Result<ExitStatus, Box<dyn std::error::Error>> {
-    let workspace = std::env::current_dir()?;
-
-    // Keep the command environment explicit: inherit the runtime's core
-    // variables and add only the setting this build needs.
-    let environment = EnvironmentSpec::inherit_core()
-        .with_var("CARGO_TERM_COLOR", "always")?;
-
-    // The requested policy allows edits in the workspace, temporary files,
-    // and read-only access to the rest of the runtime filesystem. Network
-    // access remains disabled by this preset.
-    let requested = SandboxPolicy::workspace();
-    let ceiling = PolicyCeiling::new(SandboxPolicy::workspace(), environment.clone())
-        .with_workspace_roots([workspace.clone()])?;
-    let effective = compose(
-        CompositionRequest::new(&requested, &environment, &ceiling)
-            .with_workspace_roots([workspace.clone()])?,
-    )?;
-
-    let command = CommandRequest::new(
-        CommandSpec::new("cargo")?.with_args(["build", "--release"] )?,
-    )
-    .with_working_directory(workspace.clone())?
-    .with_environment(environment)
-    .with_timeout(Duration::from_secs(15 * 60));
-
-    // Special policy selectors are resolved from runtime paths supplied by
-    // the caller. These values keep the example portable across OS families.
-    let (system_root, minimal_path) = if cfg!(target_os = "windows") {
-        let system_root = PathBuf::from(std::env::var_os("SystemRoot").ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::NotFound, "SystemRoot is not set")
-        })?);
-        (system_root.clone(), system_root.join("System32"))
-    } else {
-        (PathBuf::from("/"), PathBuf::from("/usr"))
-    };
-    let mut context = PathResolutionContext::new()
-        .with_root(system_root)?
-        .with_workspace_root(workspace.clone())?
-        .with_minimal_path(minimal_path)?
-        .with_tmpdir(std::env::temp_dir())?
-        .with_current_directory(workspace)?;
-    if !cfg!(target_os = "windows") {
-        context = context.with_slash_tmp(PathBuf::from("/tmp"))?;
-    }
-
-    // The host-selected backend enforces the same request on Linux, macOS,
-    // and Windows; no platform backend type is needed here.
-    let mut child = native_sandbox()?.launch(BackendRequest::new(&command, &effective), &context)?;
+fn run_command(
+    command: &CommandRequest,
+    policy: &EffectiveSandbox,
+    context: &PathResolutionContext,
+) -> Result<ExitStatus, Box<dyn std::error::Error>> {
+    let sandbox = native_sandbox()?;
+    let mut child = sandbox.launch(BackendRequest::new(command, policy), context)?;
     Ok(child.wait()?)
 }
 ```
 
-`run_build` creates the command, environment, policy, and runtime context with
-portable builders, then lets `native_sandbox()` select the host backend. The
-backend checks capabilities, prepares the complete effective policy, and
-starts one command tree. Unsupported requests return an error before launch.
-The child exposes standard streams, `try_wait`, `wait`, and `kill`; dropping it
-uses the native backend's termination and recovery lifecycle.
+The host supplies a command, a composed policy and its runtime paths.
+The [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#the-minimal-selector)
+explains the platform defaults used by the CLI and bindings.
+The backend checks the effective policy before starting the command.
+The child exposes standard streams, `try_wait`, `wait`, and `kill`.
+
+<details>
+<summary>When does a command need files beyond minimal?</summary>
+
+A tool may start from the system runtime and still need a configuration file,
+a third-party library or its own installation directory. Add a read rule for
+the required path in the host policy. A macOS native runtime outside the
+system baseline also needs an executable root.
+
+- [Linux: grant a configuration file](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#linux-configuration-file)
+- [macOS: allow a native runtime directory](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#macos-native-runtime)
+- [Windows: grant an application and its adjacent DLLs](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#windows-application-directory)
+
+</details>
 
 The static flow is also available when an application needs concrete backend
 configuration: create the matching backend, compose the policy, call
@@ -163,7 +130,7 @@ capabilities; only a trusted `GrantAuthority` can produce the opaque grant
 that authorizes it. The grant is checked before native launch and is combined
 with the existing policy ceiling:
 
-```rust,ignore
+```rust,no_run
 use cageforge::{
     native_sandbox, sha256_digest, BackendRequest, CommandRequest, EffectiveSandbox,
     GrantAuthority, PathResolutionContext, PreflightPlan, SandboxPolicy,

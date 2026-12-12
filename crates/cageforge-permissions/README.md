@@ -12,6 +12,8 @@ request into an auditable capability description, lets a trusted approver
 create an opaque grant, and persists approved grants in a versioned host-owned
 store.
 
+For programs that need paths beyond `minimal`, see [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
+
 ## Add the crate
 
 ```toml
