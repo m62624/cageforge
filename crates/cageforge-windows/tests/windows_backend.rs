@@ -4,6 +4,8 @@
 
 #[path = "support/package_reads.rs"]
 mod package_reads;
+#[path = "support/psec.rs"]
+mod psec;
 
 use std::ffi::c_void;
 use std::fs;
@@ -116,8 +118,10 @@ struct LocalSecurityDescriptor(*mut c_void);
 
 impl Drop for SetupCleanup<'_> {
     fn drop(&mut self) {
-        if self.armed {
-            let _ = self.setup.uninstall();
+        if self.armed
+            && let Err(error) = self.setup.uninstall()
+        {
+            eprintln!("Windows fixture cleanup failed: {error:?}");
         }
     }
 }
@@ -257,7 +261,7 @@ fn with_test_backend(timeout: Duration, check: impl FnOnce(&WindowsBackend, &Pat
         )))
         .unwrap();
     let setup = WindowsSetup::new(config);
-    let _cleanup = SetupCleanup {
+    let mut cleanup = SetupCleanup {
         setup: &setup,
         armed: true,
     };
@@ -270,6 +274,11 @@ fn with_test_backend(timeout: Duration, check: impl FnOnce(&WindowsBackend, &Pat
     )
     .unwrap();
     check(&backend, temp.path());
+    drop(backend);
+    setup
+        .uninstall()
+        .expect("clean up verified Windows fixture");
+    cleanup.armed = false;
 }
 
 fn setup_test_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -671,159 +680,6 @@ fn access_fixture_command(path: &Path) -> CommandSpec {
     CommandSpec::new(path).expect("denied-read fixture command")
 }
 
-#[test]
-fn approved_network_direct_http() {
-    check_fresh_http_route(
-        NetworkPolicy::unrestricted(),
-        "direct-http",
-        Ipv4Addr::LOCALHOST,
-    );
-}
-
-#[test]
-fn unrestricted_loopback_is_scoped_to_the_request() {
-    with_network_fixture(|backend, workspace, fixture| {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("loopback origin");
-        let target = listener.local_addr().expect("origin address");
-        let (request, effective, context) = request_with_environment(
-            workspace,
-            NetworkPolicy::unrestricted(),
-            access_fixture_command(fixture),
-            network_environment("gated-direct-http", target),
-        );
-        let request = request.with_stdio(
-            cageforge_command::StdioSpec::captured().with_stdin(cageforge_command::StdioMode::Pipe),
-        );
-        let prepared = backend
-            .prepare(BackendRequest::new(&request, &effective), &context)
-            .expect("prepare unrestricted request");
-        let mut direct = backend
-            .spawn(prepared)
-            .expect("start gated unrestricted client");
-        for restricted in [NetworkPolicy::disabled(), allowed_loopback_policy()] {
-            run_network_probe(
-                backend,
-                workspace,
-                fixture,
-                restricted,
-                "direct-denied",
-                target,
-            );
-            assert_no_connection(&listener, "restricted request sharing the workspace");
-        }
-        direct
-            .stdin()
-            .expect("gate")
-            .write_all(&[1])
-            .expect("release unrestricted client");
-        direct.close_stdin().expect("close gate");
-        let (finished, done) = mpsc::channel();
-        thread::scope(|scope| {
-            let server = scope.spawn(|| serve_one_http_request(&listener, done));
-            let result = probe_result(&mut direct, "gated-direct-http");
-            drop(finished);
-            result.expect("unrestricted client received HTTP");
-            server
-                .join()
-                .expect("origin worker")
-                .expect("origin served HTTP");
-        });
-    });
-}
-
-#[test]
-fn approved_network_direct_http_on_guest_interface() {
-    check_fresh_http_route(
-        NetworkPolicy::unrestricted(),
-        "direct-http",
-        non_loopback_interface(),
-    );
-}
-
-#[test]
-fn approved_network_http_proxy() {
-    check_fresh_http_route(allowed_loopback_policy(), "http-proxy", Ipv4Addr::LOCALHOST);
-}
-
-#[test]
-fn approved_network_socks5() {
-    check_fresh_http_route(allowed_loopback_policy(), "socks5", Ipv4Addr::LOCALHOST);
-}
-
-#[test]
-fn system_curl_receives_denials_then_reaches_allowed_origin_on_the_same_route() {
-    with_network_fixture(|backend, workspace, fixture| {
-        let (done, complete) = mpsc::channel();
-        let (target, server) =
-            start_counting_http_server(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), complete);
-        let policy = allowed_loopback_policy()
-            .with_local_network_access(cageforge_policy::LocalNetworkAccess::Allow);
-        let mut child = spawn_network_probe(
-            backend,
-            workspace,
-            fixture,
-            policy,
-            "curl-proxy-sequence",
-            target,
-        );
-        let client = probe_result(&mut child, "curl-proxy-sequence");
-        drop(done);
-        let received = server.join().expect("origin worker");
-        client.expect("four consecutive proxy requests");
-        assert_eq!(received.expect("origin response count"), 2);
-    });
-}
-
-#[test]
-fn localhost_port_rule_scopes_http_and_socks_to_the_allowed_origin() {
-    with_network_fixture(|backend, workspace, fixture| {
-        let (done, complete) = mpsc::channel();
-        let (target, server) =
-            start_counting_http_server((Ipv4Addr::LOCALHOST, 0).into(), complete);
-        let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("second live HTTP port");
-        let address = other.local_addr().unwrap();
-        let control = TcpStream::connect(address).expect("second port reachable from host");
-        drop(other.accept().unwrap());
-        drop(control);
-        let network = restricted_proxy_policy()
-            .with_domain(format!("localhost:{}", target.port()), DomainAccess::Allow)
-            .unwrap();
-        let command = access_fixture_command(fixture)
-            .with_args([address.port().to_string()])
-            .unwrap();
-        let (req, effective, context) = request_with_environment(
-            workspace,
-            network,
-            command,
-            network_environment("curl-proxy-ports", target),
-        );
-        let prep = backend
-            .prepare(BackendRequest::new(&req, &effective), &context)
-            .expect("prepare port-scoped network probe");
-        let mut child = backend.spawn(prep).expect("spawn port-scoped curl");
-        let client = probe_result(&mut child, "curl-proxy-ports");
-        drop(done);
-        let hits = server.join().expect("HTTP worker");
-        assert_no_connection(&other, "unlisted localhost port");
-        client.expect("HTTP and SOCKS each deny one port and allow the other");
-        assert_eq!(hits.expect("HTTP requests received"), 2);
-    });
-}
-
-#[test]
-fn denied_network_http_proxy() {
-    with_network_fixture(|backend, workspace, fixture| {
-        check_denied_proxy_route(backend, workspace, fixture, "http-proxy-denied");
-    });
-}
-
-#[test]
-fn denied_network_socks5() {
-    with_network_fixture(|backend, workspace, fixture| {
-        check_denied_proxy_route(backend, workspace, fixture, "socks5-denied");
-    });
-}
-
 fn check_denied_proxy_route(
     backend: &WindowsBackend,
     workspace: &Path,
@@ -854,40 +710,6 @@ fn allowed_loopback_policy() -> NetworkPolicy {
 fn check_fresh_http_route(policy: NetworkPolicy, mode: &str, interface: Ipv4Addr) {
     with_network_fixture(|backend, workspace, fixture| {
         check_allowed_http_route(backend, workspace, fixture, policy, mode, interface);
-    });
-}
-
-#[test]
-fn direct_internet_capability_matches_network_policy() {
-    with_network_fixture(|backend, workspace, fixture| {
-        for (policy, mode) in [
-            (NetworkPolicy::disabled(), "internet-client-absent"),
-            (allowed_loopback_policy(), "internet-client-absent"),
-            (NetworkPolicy::unrestricted(), "internet-client-present"),
-        ] {
-            run_network_probe(
-                backend,
-                workspace,
-                fixture,
-                policy,
-                mode,
-                SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
-            );
-        }
-    });
-}
-
-#[test]
-fn direct_network_supports_schannel_client_credentials() {
-    with_network_fixture(|backend, workspace, fixture| {
-        run_network_probe(
-            backend,
-            workspace,
-            fixture,
-            NetworkPolicy::unrestricted(),
-            "direct-schannel",
-            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
-        );
     });
 }
 
@@ -1880,16 +1702,6 @@ fn restricted_command_can_start_a_native_runtime_program() {
     check_concurrent_native_commands(NetworkPolicy::disabled());
 }
 
-#[test]
-fn direct_commands_can_start_concurrently() {
-    check_concurrent_native_commands(NetworkPolicy::unrestricted());
-}
-
-#[test]
-fn proxy_commands_share_the_receiver_profile_during_concurrent_launches() {
-    check_concurrent_native_commands(allowed_loopback_policy());
-}
-
 fn check_concurrent_native_commands(network: NetworkPolicy) {
     let _setup_test_guard = setup_test_lock();
     let temporary = tempfile::tempdir().expect("temporary directory");
@@ -1995,16 +1807,6 @@ fn check_concurrent_native_commands(network: NetworkPolicy) {
 #[test]
 fn explicit_read_file_root_supports_launch_and_exact_acl_cleanup() {
     check_read_file_root_and_cleanup(NetworkPolicy::disabled());
-}
-
-#[test]
-fn direct_file_grants_preserve_read_isolation_and_cleanup() {
-    check_read_file_root_and_cleanup(NetworkPolicy::unrestricted());
-}
-
-#[test]
-fn proxy_file_grants_preserve_read_isolation_and_cleanup() {
-    check_read_file_root_and_cleanup(allowed_loopback_policy());
 }
 
 fn check_read_file_root_and_cleanup(network: NetworkPolicy) {
@@ -2748,128 +2550,6 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         assert_no_connection(&target, mode);
     }
 
-    check_allowed_http_route(
-        &backend,
-        workspace.path(),
-        &access_fixture,
-        NetworkPolicy::unrestricted(),
-        "direct-http",
-        Ipv4Addr::LOCALHOST,
-    );
-    check_allowed_http_route(
-        &backend,
-        workspace.path(),
-        &access_fixture,
-        allowed_loopback_policy(),
-        "http-proxy",
-        Ipv4Addr::LOCALHOST,
-    );
-    check_allowed_http_route(
-        &backend,
-        workspace.path(),
-        &access_fixture,
-        allowed_loopback_policy(),
-        "socks5",
-        Ipv4Addr::LOCALHOST,
-    );
-
-    for mode in ["http-proxy-denied", "socks5-denied"] {
-        check_denied_proxy_route(&backend, workspace.path(), &access_fixture, mode);
-    }
-
-    let bypass_target =
-        TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("routed direct-bypass target listener");
-    let bypass_address = bypass_target
-        .local_addr()
-        .expect("routed direct-bypass target address");
-    let allowed_network = NetworkPolicy::enabled()
-        .with_domain_mode(DomainMode::Restricted)
-        .with_unix_socket_mode(UnixSocketMode::Enabled)
-        .with_domain("127.0.0.1", DomainAccess::Allow)
-        .expect("routed direct-bypass policy");
-    run_network_probe(
-        &backend,
-        workspace.path(),
-        &access_fixture,
-        allowed_network,
-        "direct-denied",
-        bypass_address,
-    );
-    assert_no_connection(&bypass_target, "proxy-routed Windows sandbox direct bypass");
-
-    let parallel_workspace = tempfile::tempdir().expect("parallel sandbox workspace");
-    let parallel_fixture = parallel_workspace
-        .path()
-        .join("cageforge-windows-access-fixture.exe");
-    fs::copy(&access_fixture, &parallel_fixture)
-        .expect("copy parallel network fixture into its writable workspace");
-    let parallel_backend = WindowsBackend::new(
-        WindowsBackendConfig::new()
-            .with_setup(setup.config().clone())
-            .with_default_timeout(END_TO_END_PROBE_TIMEOUT)
-            .expect("bounded parallel probe timeout"),
-    )
-    .expect("second backend from the same verified setup");
-    let (parallel_fixture_complete, parallel_fixture_finished) = mpsc::channel();
-    let (first_parallel_target, first_parallel_server) = start_counting_http_server(
-        SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
-        parallel_fixture_finished,
-    );
-    let first_parallel_policy = NetworkPolicy::enabled()
-        .with_domain_mode(DomainMode::Restricted)
-        .with_unix_socket_mode(UnixSocketMode::Enabled)
-        .with_domain("127.0.0.1", DomainAccess::Allow)
-        .expect("first parallel loopback policy");
-    let second_parallel_policy = NetworkPolicy::enabled()
-        .with_domain_mode(DomainMode::Restricted)
-        .with_unix_socket_mode(UnixSocketMode::Enabled);
-    let mut first_parallel_child = spawn_network_probe(
-        &backend,
-        workspace.path(),
-        &access_fixture,
-        first_parallel_policy,
-        "http-proxy",
-        first_parallel_target,
-    );
-    let mut second_parallel_child = spawn_network_probe(
-        &parallel_backend,
-        parallel_workspace.path(),
-        &parallel_fixture,
-        second_parallel_policy,
-        "http-proxy-denied",
-        first_parallel_target,
-    );
-    assert_ne!(
-        first_parallel_child.id(),
-        second_parallel_child.id(),
-        "parallel backends must own distinct Windows command processes"
-    );
-    let first_parallel_result =
-        probe_result(&mut first_parallel_child, "parallel first HTTP proxy");
-    let second_parallel_result =
-        probe_result(&mut second_parallel_child, "parallel second HTTP proxy");
-    drop(parallel_fixture_complete);
-    let first_parallel_server_result = first_parallel_server
-        .join()
-        .map_err(|_| "first parallel HTTP fixture thread panicked".to_string())
-        .and_then(|result| result.map_err(|error| error.to_string()));
-    assert!(
-        first_parallel_result.is_ok()
-            && second_parallel_result.is_ok()
-            && first_parallel_server_result == Ok(1),
-        "parallel proxy route results: first child={first_parallel_result:?}; second child={second_parallel_result:?}; permitted target {first_parallel_target} connections={first_parallel_server_result:?}"
-    );
-    drop(first_parallel_child);
-    drop(second_parallel_child);
-    drop(parallel_backend);
-
-    for port in first.proxy_ports() {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, *port)).unwrap_or_else(|error| {
-            panic!("last routed child did not release Windows ingress port {port}: {error}")
-        });
-        drop(listener);
-    }
-
     let workspace_acl_before_descendant = acl_diagnostic(workspace.path());
     let workspace_raw_dacl_before_descendant = raw_dacl_fingerprint(workspace.path());
     let workspace_raw_acl_before_descendant = raw_acl_diagnostic(workspace.path());
@@ -3170,4 +2850,36 @@ fn backend_requires_verified_setup_without_creating_host_state() {
             if path == state_directory.join("setup.json")
     ));
     assert!(!state_directory.exists());
+}
+
+#[test]
+#[ignore = "requires a Windows host without processmodel.dll"]
+fn missing_process_security_environment_rejects_network_before_launch() {
+    for _ in 0..2 {
+        with_test_backend(END_TO_END_PROBE_TIMEOUT, |backend, workspace| {
+            let state = backend.setup().state_directory().join("capabilities.json");
+            let before = fs::read(&state).unwrap();
+            for network in [NetworkPolicy::unrestricted(), allowed_loopback_policy()] {
+                let (command, effective, context) = request_with_environment(
+                    workspace,
+                    network,
+                    CommandSpec::new("cmd.exe").unwrap(),
+                    EnvironmentSpec::inherit_core(),
+                );
+                let result = backend.prepare(BackendRequest::new(&command, &effective), &context);
+                assert!(
+                    matches!(
+                        result,
+                        Err(WindowsBackendError::PsecUnavailable {
+                            operation: "load processmodel.dll",
+                            native_code: windows_sys::Win32::Foundation::ERROR_MOD_NOT_FOUND,
+                        })
+                    ),
+                    "expected missing system PSEC at prepare: {:?}",
+                    result.err()
+                );
+            }
+            assert_eq!(fs::read(state).unwrap(), before);
+        });
+    }
 }

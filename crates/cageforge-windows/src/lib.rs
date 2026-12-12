@@ -30,6 +30,7 @@ mod network;
 mod owner_identity;
 mod peer_firewall;
 mod process;
+mod psec;
 mod runner;
 mod setup;
 mod win;

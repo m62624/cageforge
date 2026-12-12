@@ -91,6 +91,14 @@ creates two ordinary local users scoped to the signed-in host identity:
 - an offline user for disabled or proxy-routed networking;
 - an online user for unrestricted direct networking.
 
+Preparing a Direct or proxy-routed request requires the native process security
+environment (PSEC) API. Direct additionally requires host loopback support.
+If the system module, required exports or Direct capability are unavailable,
+preparation returns a typed unsupported error before allocating a route or
+applying command-specific filesystem grants. Disabled networking has no PSEC
+prerequisite. The runner validates the API again when creating the environment.
+
+
 The account names are deterministic functions of the real user's SID and use a
 Cageforge prefix, so installations for different real users do not reset one
 another's passwords. Both users belong to one Cageforge-managed local group and

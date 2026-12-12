@@ -124,7 +124,17 @@ impl WindowsBackend {
                 },
                 other => WindowsBackendError::from(other),
             })?;
-        let _ = execution_mode(&prepared, self)?;
+        let mode = execution_mode(&prepared, self)?;
+        if mode != WindowsExecutionMode::Disabled {
+            crate::psec::SystemModule::load(mode == WindowsExecutionMode::Direct)
+                .and_then(|module| module.entry_points().map(|_| ()))
+                .map_err(
+                    |(operation, native_code)| WindowsBackendError::PsecUnavailable {
+                        operation,
+                        native_code,
+                    },
+                )?;
+        }
         Ok(prepared)
     }
 

@@ -799,6 +799,16 @@ pub enum WindowsSetupError {
 /// Windows backend preparation, lowering, setup, and process failure.
 #[derive(Debug, Error)]
 pub enum WindowsBackendError {
+    /// The host cannot supply the native process security environment for this route.
+    #[error(
+        "Windows networking requires native PSEC support: {operation} failed (Windows code {native_code})"
+    )]
+    PsecUnavailable {
+        /// Native availability check that failed.
+        operation: &'static str,
+        /// Windows error returned by the check.
+        native_code: u32,
+    },
     /// Portable capability or backend-identity validation failed.
     #[error(transparent)]
     BackendContract(#[from] BackendContractError),
