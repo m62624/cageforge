@@ -3,7 +3,7 @@
 //! Per-launch unprivileged launchd service and authenticated process owner.
 
 use std::{
-    ffi::CString,
+    ffi::{CStr, CString},
     fs::{self, File},
     io,
     os::fd::{AsRawFd, OwnedFd},
@@ -36,6 +36,10 @@ use crate::network::GatewayRuntime;
 pub(crate) const HELPER_NAME: &str = "cageforge-macos-helper";
 /// Internal binary dispatch argument for applications embedding the macOS helper.
 pub const MACOS_HELPER_ARGUMENT: &str = "--cageforge-macos-helper";
+const STDIN_KEY: &CStr = c"stdin";
+const STDOUT_KEY: &CStr = c"stdout";
+const STDERR_KEY: &CStr = c"stderr";
+
 const LAUNCHCTL: &str = "/bin/launchctl";
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
@@ -212,7 +216,7 @@ impl Session {
         let mut request =
             transport::Request::new().map_err(|source| fail(Operation::Transport, source))?;
         request.set_data(c"payload", &payload)?;
-        for (key, file) in [c"stdin", c"stdout", c"stderr"]
+        for (key, file) in [STDIN_KEY, STDOUT_KEY, STDERR_KEY]
             .into_iter()
             .zip(&child_streams)
         {
@@ -517,13 +521,13 @@ impl HelperBoundary {
     fn launch(&mut self, launch: Launch, message: &Message) -> Result<u32, LaunchError> {
         let (mut command, timeout) = launch.into_command()?;
         let stdin = message
-            .take_fd(c"stdin")
+            .take_fd(STDIN_KEY)
             .map_err(|source| fail(Operation::StandardStreams, source))?;
         let stdout = message
-            .take_fd(c"stdout")
+            .take_fd(STDOUT_KEY)
             .map_err(|source| fail(Operation::StandardStreams, source))?;
         let stderr = message
-            .take_fd(c"stderr")
+            .take_fd(STDERR_KEY)
             .map_err(|source| fail(Operation::StandardStreams, source))?;
         self.reservation = match message.number(c"has-reservation")? {
             0 => None,

@@ -30,7 +30,9 @@ use crate::bwrap::{
 };
 use crate::config::LinuxBackendConfig;
 use crate::environment_transport::write_environment;
-use crate::error::{LinuxBackendError, NetworkCombinationError, NetworkLoweringError};
+use crate::error::{
+    BubblewrapFlag, LinuxBackendError, NetworkCombinationError, NetworkLoweringError,
+};
 use crate::filesystem::FilesystemPlan;
 use crate::filesystem::protected_create::ProtectedCreateMonitor;
 use crate::helper_protocol::{
@@ -251,13 +253,13 @@ impl LinuxBackend {
         args.append(&mut filesystem.args);
         match self.config.proc_mount() {
             crate::config::ProcMountPolicy::Required => {
-                args.extend(["--proc".into(), "/proc".into()]);
+                args.extend([BubblewrapFlag::Proc.as_str().into(), "/proc".into()]);
             }
             crate::config::ProcMountPolicy::Disabled => {
                 args.extend([
-                    "--tmpfs".into(),
+                    BubblewrapFlag::Tmpfs.as_str().into(),
                     "/proc".into(),
-                    "--remount-ro".into(),
+                    BubblewrapFlag::RemountReadOnly.as_str().into(),
                     "/proc".into(),
                 ]);
             }
@@ -265,10 +267,10 @@ impl LinuxBackend {
         if sandbox.filesystem().requirements().mode()
             == cageforge_policy::FilesystemMode::Restricted
         {
-            args.extend(["--remount-ro".into(), "/".into()]);
+            args.extend([BubblewrapFlag::RemountReadOnly.as_str().into(), "/".into()]);
         }
         args.extend([
-            "--chdir".into(),
+            BubblewrapFlag::ChangeDirectory.as_str().into(),
             prepared.working_directory(self)?.as_os_str().into(),
         ]);
         Ok(LinuxLaunchPlan { args, filesystem })

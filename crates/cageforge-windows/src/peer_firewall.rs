@@ -20,6 +20,8 @@ use crate::firewall_contract::{
     address_sets_match, firewall_policy_id, local_user_scope_matches, port_sets_match,
 };
 
+const LOOPBACK_ADDRESS: &str = "127.0.0.1";
+
 pub(crate) struct PeerRule<'a> {
     pub(crate) name: String,
     program: PathBuf,
@@ -95,9 +97,9 @@ impl<'a> PeerRule<'a> {
                 .map_err(api_error("SetAction"))?;
             rule.SetProtocol(NET_FW_IP_PROTOCOL_TCP.0)
                 .map_err(api_error("SetProtocol"))?;
-            rule.SetLocalAddresses(&BSTR::from("127.0.0.1"))
+            rule.SetLocalAddresses(&BSTR::from(LOOPBACK_ADDRESS))
                 .map_err(api_error("SetLocalAddresses"))?;
-            rule.SetRemoteAddresses(&BSTR::from("127.0.0.1"))
+            rule.SetRemoteAddresses(&BSTR::from(LOOPBACK_ADDRESS))
                 .map_err(api_error("SetRemoteAddresses"))?;
             rule.SetLocalPorts(&BSTR::from(self.port.as_str()))
                 .map_err(api_error("SetLocalPorts"))?;
@@ -171,7 +173,7 @@ impl<'a> PeerRule<'a> {
                             .LocalAddresses()
                             .map_err(api_error("get_LocalAddresses"))?
                             .to_string(),
-                        "127.0.0.1",
+                        LOOPBACK_ADDRESS,
                     ),
                 ),
                 (
@@ -181,7 +183,7 @@ impl<'a> PeerRule<'a> {
                             .RemoteAddresses()
                             .map_err(api_error("get_RemoteAddresses"))?
                             .to_string(),
-                        "127.0.0.1",
+                        LOOPBACK_ADDRESS,
                     ),
                 ),
                 (

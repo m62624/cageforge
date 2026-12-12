@@ -7,6 +7,11 @@ use std::io::{self, Read, Write};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub(crate) const BOOTSTRAP_MODE: &str = "--cageforge-bootstrap";
+pub(crate) const STDIN_NAME: &str = "stdin";
+pub(crate) const STDOUT_NAME: &str = "stdout";
+pub(crate) const STDERR_NAME: &str = "stderr";
+
 pub(crate) const RUNNER_PROTOCOL_VERSION: u32 = 3;
 pub(crate) const MAX_RUNNER_FRAME_BYTES: usize = 8 * 1024 * 1024;
 
@@ -407,6 +412,8 @@ pub(crate) fn read_frame(
 
 #[cfg(test)]
 mod tests {
+    use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+
     use super::{
         MAX_RUNNER_FRAME_BYTES, RUNNER_PROTOCOL_VERSION, RunnerAccount, RunnerBootstrapStage,
         RunnerFrame, RunnerMessage, RunnerProxyRoute, RunnerSpawnRequest, RunnerStandardHandles,
@@ -537,7 +544,7 @@ mod tests {
                 failure: WindowsRunnerFailure {
                     stage: WindowsRunnerFailureStage::Process,
                     code: WindowsRunnerFailureCode::BootstrapRunnerStart,
-                    native_code: Some(5),
+                    native_code: Some(ERROR_ACCESS_DENIED),
                     detail: "runner creation was denied".to_string(),
                 },
             },
@@ -549,7 +556,7 @@ mod tests {
             RunnerMessage::Failed { failure }
                 if failure.stage() == WindowsRunnerFailureStage::Process
                     && failure.code() == WindowsRunnerFailureCode::BootstrapRunnerStart
-                    && failure.native_code() == Some(5)
+                    && failure.native_code() == Some(ERROR_ACCESS_DENIED)
                     && failure.detail() == "runner creation was denied"
         ));
     }

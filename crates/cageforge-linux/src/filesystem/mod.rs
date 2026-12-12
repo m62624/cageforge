@@ -24,10 +24,16 @@ use cageforge_policy_compose::{EffectiveFilesystemLayer, EffectiveSandbox};
 use self::synthetic::{SetupLock, SyntheticMountTarget};
 use crate::backend::{IN_SANDBOX_HELPER_PATH, LinuxBackend};
 use crate::error::{
-    FilesystemLoweringError, FilesystemMetadataOperation, LinuxBackendError,
+    BubblewrapFlag, FilesystemLoweringError, FilesystemMetadataOperation, LinuxBackendError,
     PolicyLoweringExpectation,
 };
 use crate::network::IN_SANDBOX_GATEWAY_SOCKET;
+
+const FD_FLAGS: [&str; 3] = [
+    BubblewrapFlag::BindFd.as_str(),
+    BubblewrapFlag::ReadOnlyBindFd.as_str(),
+    BubblewrapFlag::ReadOnlyBindData.as_str(),
+];
 
 const PRIVATE_RUNTIME_ROOT: &str = "/dev/.cageforge-runtime";
 
@@ -69,10 +75,10 @@ impl FilesystemPlan {
         descriptors: &BTreeMap<RawFd, RawFd>,
     ) -> Result<(), LinuxBackendError> {
         for index in 1..args.len() {
-            if !matches!(
-                args[index - 1].to_str(),
-                Some("--bind-fd" | "--ro-bind-fd" | "--ro-bind-data")
-            ) {
+            if !args[index - 1]
+                .to_str()
+                .is_some_and(|flag| FD_FLAGS.contains(&flag))
+            {
                 continue;
             }
             let descriptor = args[index]
@@ -220,7 +226,7 @@ pub(crate) fn lower<'a>(
     let mut synthetic_targets = Vec::new();
     materialize_missing_masks(&writable_roots, &mut mounts, &mut synthetic_targets)?;
 
-    let mut args = vec!["--tmpfs".into(), "/".into()];
+    let mut args = vec![BubblewrapFlag::Tmpfs.as_str().into(), "/".into()];
     let mut preserved_files = Vec::new();
     let mut virtual_mount_parent_dirs = BTreeSet::new();
     if let Some(mount) = mounts.get(Path::new("/")).copied() {
@@ -681,20 +687,24 @@ fn reject_reserved_runtime_paths(
 }
 
 fn append_dev(args: &mut Vec<OsString>, restore_shared_memory: bool) {
-    args.extend(["--dev".into(), "/dev".into()]);
+    args.extend([BubblewrapFlag::Devices.as_str().into(), "/dev".into()]);
     if restore_shared_memory {
-        args.extend(["--bind-try".into(), "/dev/shm".into(), "/dev/shm".into()]);
+        args.extend([
+            BubblewrapFlag::BindTry.as_str().into(),
+            "/dev/shm".into(),
+            "/dev/shm".into(),
+        ]);
     }
 }
 
 fn append_shared_state_mask(args: &mut Vec<OsString>) {
     let state = synthetic::shared_state_root();
     args.extend([
-        "--perms".into(),
+        BubblewrapFlag::Permissions.as_str().into(),
         "000".into(),
-        "--tmpfs".into(),
+        BubblewrapFlag::Tmpfs.as_str().into(),
         state.as_os_str().into(),
-        "--remount-ro".into(),
+        BubblewrapFlag::RemountReadOnly.as_str().into(),
         state.into_os_string(),
     ]);
 }
@@ -705,7 +715,10 @@ fn append_private_runtime(
     gateway_mount: Option<&File>,
     preserved_files: &mut Vec<File>,
 ) -> Result<(), LinuxBackendError> {
-    args.extend(["--dir".into(), PRIVATE_RUNTIME_ROOT.into()]);
+    args.extend([
+        BubblewrapFlag::Directory.as_str().into(),
+        PRIVATE_RUNTIME_ROOT.into(),
+    ]);
     args.extend(["--chmod".into(), "0500".into(), PRIVATE_RUNTIME_ROOT.into()]);
     add_executable_snapshot(
         args,
@@ -720,7 +733,10 @@ fn append_private_runtime(
                 path: PathBuf::from(IN_SANDBOX_GATEWAY_SOCKET),
                 source: FilesystemLoweringError::GatewaySocketParentMissing,
             })?;
-        args.extend(["--dir".into(), gateway_directory.as_os_str().into()]);
+        args.extend([
+            BubblewrapFlag::Directory.as_str().into(),
+            gateway_directory.as_os_str().into(),
+        ]);
         let file = gateway_mount.try_clone().map_err(|source| {
             LinuxBackendError::FilesystemLoweringFailed {
                 path: PathBuf::from(IN_SANDBOX_GATEWAY_SOCKET),
@@ -728,7 +744,7 @@ fn append_private_runtime(
             }
         })?;
         args.extend([
-            "--ro-bind-fd".into(),
+            BubblewrapFlag::ReadOnlyBindFd.as_str().into(),
             file.as_raw_fd().to_string().into(),
             IN_SANDBOX_GATEWAY_SOCKET.into(),
         ]);
@@ -757,8 +773,8 @@ fn add_bind(
         // and will fail closed if the layout cannot be constructed safely.
         args.extend([
             match access {
-                AccessMode::Read => "--ro-bind".into(),
-                AccessMode::Write => "--bind".into(),
+                AccessMode::Read => BubblewrapFlag::ReadOnlyBind.as_str().into(),
+                AccessMode::Write => BubblewrapFlag::Bind.as_str().into(),
                 AccessMode::Deny => {
                     return Err(LinuxBackendError::FilesystemLoweringFailed {
                         path: path.to_path_buf(),
@@ -784,8 +800,8 @@ fn add_bind_fd(
     let descriptor = file.as_raw_fd();
     args.extend([
         match access {
-            AccessMode::Read => "--ro-bind-fd".into(),
-            AccessMode::Write => "--bind-fd".into(),
+            AccessMode::Read => BubblewrapFlag::ReadOnlyBindFd.as_str().into(),
+            AccessMode::Write => BubblewrapFlag::BindFd.as_str().into(),
             AccessMode::Deny => {
                 return Err(LinuxBackendError::FilesystemLoweringFailed {
                     path: destination.to_path_buf(),
@@ -814,9 +830,9 @@ fn add_executable_snapshot(
     })?;
     let descriptor = file.as_raw_fd();
     args.extend([
-        "--perms".into(),
+        BubblewrapFlag::Permissions.as_str().into(),
         "0500".into(),
-        "--ro-bind-data".into(),
+        BubblewrapFlag::ReadOnlyBindData.as_str().into(),
         descriptor.to_string().into(),
         destination.as_os_str().into(),
     ]);
@@ -905,19 +921,25 @@ fn add_mask(
     } else if metadata.is_dir() {
         let descendant_targets = descendant_mount_directories(path, ordered_mounts)?;
         args.extend([
-            "--perms".into(),
+            BubblewrapFlag::Permissions.as_str().into(),
             if descendant_targets.is_empty() {
                 "000".into()
             } else {
                 "111".into()
             },
-            "--tmpfs".into(),
+            BubblewrapFlag::Tmpfs.as_str().into(),
             path.as_os_str().into(),
         ]);
         for target in descendant_targets {
-            args.extend(["--dir".into(), target.into_os_string()]);
+            args.extend([
+                BubblewrapFlag::Directory.as_str().into(),
+                target.into_os_string(),
+            ]);
         }
-        args.extend(["--remount-ro".into(), path.as_os_str().into()]);
+        args.extend([
+            BubblewrapFlag::RemountReadOnly.as_str().into(),
+            path.as_os_str().into(),
+        ]);
     } else {
         add_empty_mask_file(args, path, "000", preserved_files)?;
     }
@@ -937,9 +959,9 @@ fn add_empty_mask_file(
         })?;
     let descriptor = file.as_raw_fd();
     args.extend([
-        "--perms".into(),
+        BubblewrapFlag::Permissions.as_str().into(),
         permissions.into(),
-        "--ro-bind-data".into(),
+        BubblewrapFlag::ReadOnlyBindData.as_str().into(),
         descriptor.to_string().into(),
         path.as_os_str().into(),
     ]);
@@ -965,7 +987,10 @@ fn append_missing_mount_parent_dirs(
     };
     let mut directory = first_missing.to_path_buf();
     if virtual_mount_parent_dirs.insert(directory.clone()) {
-        args.extend(["--dir".into(), directory.clone().into_os_string()]);
+        args.extend([
+            BubblewrapFlag::Directory.as_str().into(),
+            directory.clone().into_os_string(),
+        ]);
     }
     for component in relative_parent.components() {
         let std::path::Component::Normal(part) = component else {
@@ -973,7 +998,10 @@ fn append_missing_mount_parent_dirs(
         };
         directory.push(part);
         if virtual_mount_parent_dirs.insert(directory.clone()) {
-            args.extend(["--dir".into(), directory.clone().into_os_string()]);
+            args.extend([
+                BubblewrapFlag::Directory.as_str().into(),
+                directory.clone().into_os_string(),
+            ]);
         }
     }
 }

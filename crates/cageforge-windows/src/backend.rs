@@ -370,27 +370,20 @@ fn apply_proxy_environment(
     environment: &mut BTreeMap<OsString, OsString>,
     address: std::net::SocketAddrV4,
 ) {
-    const MANAGED_PROXY_NAMES: [&str; 8] = [
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "ALL_PROXY",
-        "NO_PROXY",
-        "http_proxy",
-        "https_proxy",
-        "all_proxy",
-        "no_proxy",
-    ];
-    for managed_name in MANAGED_PROXY_NAMES {
-        let managed_key = EnvironmentNameKey::new(OsStr::new(managed_name));
-        environment.retain(|name, _| EnvironmentNameKey::new(name) != managed_key);
-    }
+    const HTTP_PROXY: &str = "HTTP_PROXY";
+    const HTTPS_PROXY: &str = "HTTPS_PROXY";
+    const ALL_PROXY: &str = "ALL_PROXY";
+    const NO_PROXY: &str = "NO_PROXY";
+    let managed = [HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY]
+        .map(|name| EnvironmentNameKey::new(OsStr::new(name)));
+    environment.retain(|name, _| !managed.contains(&EnvironmentNameKey::new(name)));
 
     let http_proxy = OsString::from(format!("http://{address}"));
     let socks_proxy = OsString::from(format!("socks5h://{address}"));
-    environment.insert(OsString::from("HTTP_PROXY"), http_proxy.clone());
-    environment.insert(OsString::from("HTTPS_PROXY"), http_proxy);
-    environment.insert(OsString::from("ALL_PROXY"), socks_proxy);
-    environment.insert(OsString::from("NO_PROXY"), OsString::new());
+    environment.insert(OsString::from(HTTP_PROXY), http_proxy.clone());
+    environment.insert(OsString::from(HTTPS_PROXY), http_proxy);
+    environment.insert(OsString::from(ALL_PROXY), socks_proxy);
+    environment.insert(OsString::from(NO_PROXY), OsString::new());
 }
 
 fn timeout<'request>(

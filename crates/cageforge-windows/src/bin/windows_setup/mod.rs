@@ -99,7 +99,9 @@ fn install(
     prepare_capability_state(request)?;
     progress(SetupStage::Request, "verifying helper resources");
     let resources = resources::verify(request)?;
-    let marker_path = request.state_directory.join("setup.json");
+    let marker_path = request
+        .state_directory
+        .join(crate::setup_protocol::SETUP_MARKER_FILE);
     match fs::remove_file(&marker_path) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -202,7 +204,9 @@ fn write_marker(
             format!("failed to encode the completed setup marker: {error}"),
         )
     })?;
-    let path = request.state_directory.join("setup.json");
+    let path = request
+        .state_directory
+        .join(crate::setup_protocol::SETUP_MARKER_FILE);
     security::replace_owner_file(
         &path,
         &request.owner_sid,
@@ -233,7 +237,9 @@ fn prepare_capability_state(request: &SetupRequest) -> NativeSetupResult<()> {
         }
         return Ok(());
     }
-    let marker = request.state_directory.join("setup.json");
+    let marker = request
+        .state_directory
+        .join(crate::setup_protocol::SETUP_MARKER_FILE);
     if setup_path_exists(&marker)? {
         return Err(NativeSetupFailure::new(
             SetupStage::CapabilityState,
@@ -543,21 +549,28 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
     )?;
     accounts::remove(request)?;
     for path in [
-        request.state_directory.join("setup.json"),
+        request
+            .state_directory
+            .join(crate::setup_protocol::SETUP_MARKER_FILE),
         request
             .state_directory
             .join(crate::capability_state::CAPABILITY_STATE_NAME),
         request.state_directory.join("capabilities.json.next"),
         request.state_directory.join("capabilities.json.backup"),
-        request.state_directory.join("credentials.json.dpapi"),
-        request.state_directory.join("bin").join(SETUP_HELPER_NAME),
         request
             .state_directory
-            .join("bin")
+            .join(crate::setup_protocol::CREDENTIALS_FILE),
+        request
+            .state_directory
+            .join(crate::setup_protocol::SETUP_BIN_DIR)
+            .join(SETUP_HELPER_NAME),
+        request
+            .state_directory
+            .join(crate::setup_protocol::SETUP_BIN_DIR)
             .join(COMMAND_RUNNER_NAME),
         request
             .state_directory
-            .join("bin")
+            .join(crate::setup_protocol::SETUP_BIN_DIR)
             .join(crate::runner_manifest::RUNNER_MANIFEST_NAME),
     ] {
         match fs::remove_file(&path) {
@@ -577,7 +590,9 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
     drop(uninstall_guard);
     drop(pinned_lock);
     for directory in [
-        request.state_directory.join("bin"),
+        request
+            .state_directory
+            .join(crate::setup_protocol::SETUP_BIN_DIR),
         request.state_directory.clone(),
     ] {
         match fs::remove_dir(&directory) {

@@ -5,7 +5,7 @@
 pub(crate) const BUILTIN_USERS_SID: &str = "S-1-5-32-545";
 
 const PRIVILEGED_GROUP_SIDS: &[&str] = &[
-    "S-1-5-32-544",
+    crate::acl_contract::BUILTIN_ADMINISTRATORS_SID,
     "S-1-5-32-548",
     "S-1-5-32-549",
     "S-1-5-32-550",

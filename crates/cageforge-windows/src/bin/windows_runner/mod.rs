@@ -133,7 +133,7 @@ pub(super) fn run() -> ExitCode {
     if first == "--cageforge-proxy-peer" {
         return peer::run_receiver(raw_arguments);
     }
-    if first == "--cageforge-bootstrap" {
+    if first == crate::runner_protocol::BOOTSTRAP_MODE {
         return bootstrap::run(raw_arguments);
     }
     let arguments = match RunnerArguments::parse(first, raw_arguments) {

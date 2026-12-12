@@ -18,7 +18,7 @@ use windows_sys::Win32::System::Console::{
 use windows_sys::Win32::System::Pipes::CreatePipe;
 
 use crate::runner::parent::{BoundaryTerminator, RunnerHandleDuplicateError};
-use crate::runner::protocol::RunnerStandardHandles;
+use crate::runner::protocol::{RunnerStandardHandles, STDERR_NAME, STDIN_NAME, STDOUT_NAME};
 
 pub(crate) struct ParentStdio {
     handles: RunnerStandardHandles,
@@ -100,12 +100,12 @@ impl ParentStdio {
         boundary: &BoundaryTerminator,
     ) -> Result<Self, WindowsStandardStreamError> {
         let stdin = PreparedStream::input(spec.stdin())?;
-        let stdout = PreparedStream::output("stdout", STD_OUTPUT_HANDLE, spec.stdout())?;
-        let stderr = PreparedStream::output("stderr", STD_ERROR_HANDLE, spec.stderr())?;
+        let stdout = PreparedStream::output(STDOUT_NAME, STD_OUTPUT_HANDLE, spec.stdout())?;
+        let stderr = PreparedStream::output(STDERR_NAME, STD_ERROR_HANDLE, spec.stderr())?;
         let handles = RunnerStandardHandles {
-            stdin: duplicate_source(boundary, "stdin", &stdin.child_source)?,
-            stdout: duplicate_source(boundary, "stdout", &stdout.child_source)?,
-            stderr: duplicate_source(boundary, "stderr", &stderr.child_source)?,
+            stdin: duplicate_source(boundary, STDIN_NAME, &stdin.child_source)?,
+            stdout: duplicate_source(boundary, STDOUT_NAME, &stdout.child_source)?,
+            stderr: duplicate_source(boundary, STDERR_NAME, &stderr.child_source)?,
         };
         Ok(Self {
             handles,
@@ -131,18 +131,18 @@ impl PreparedStream {
     fn input(mode: StdioMode) -> Result<Self, WindowsStandardStreamError> {
         match mode {
             StdioMode::Pipe => {
-                let (read, write) = anonymous_pipe("stdin")?;
+                let (read, write) = anonymous_pipe(STDIN_NAME)?;
                 Ok(Self {
                     child_source: StandardSource::Owned(read),
                     parent_endpoint: Some(write),
                 })
             }
             StdioMode::Inherit => Ok(Self {
-                child_source: inherited_source("stdin", STD_INPUT_HANDLE)?,
+                child_source: inherited_source(STDIN_NAME, STD_INPUT_HANDLE)?,
                 parent_endpoint: None,
             }),
             StdioMode::Null => Ok(Self {
-                child_source: StandardSource::Owned(open_null("stdin", FILE_GENERIC_READ)?),
+                child_source: StandardSource::Owned(open_null(STDIN_NAME, FILE_GENERIC_READ)?),
                 parent_endpoint: None,
             }),
         }

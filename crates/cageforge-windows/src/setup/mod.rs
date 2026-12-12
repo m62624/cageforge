@@ -32,8 +32,6 @@ use crate::setup::state::{SETUP_STATE_VERSION, SetupMarker};
 
 /// Current on-disk Windows setup contract version.
 pub const WINDOWS_SETUP_VERSION: u32 = SETUP_STATE_VERSION;
-const MARKER_NAME: &str = "setup.json";
-const BIN_DIRNAME: &str = "bin";
 const RESOURCES_DIRNAME: &str = "cageforge-resources";
 
 /// Current state of elevated Windows provisioning.
@@ -221,7 +219,7 @@ impl WindowsSetup {
         let owner_sid = crate::win::current_user_sid()
             .map_err(|source| WindowsSetupError::CurrentUserSid { source })?;
         let state_directory = self.state_directory_for(&owner_sid)?;
-        let marker_path = state_directory.join(MARKER_NAME);
+        let marker_path = state_directory.join(protocol::SETUP_MARKER_FILE);
         match fs::symlink_metadata(&marker_path) {
             Err(source) if source.kind() == io::ErrorKind::NotFound => {
                 return Ok(WindowsSetupStatus::Missing { marker_path });
@@ -412,9 +410,9 @@ impl WindowsSetup {
         }
         let _request_file = write_pinned_setup_request(&request_path, &encoded)?;
         let arguments = [
-            "--request".to_string(),
+            protocol::REQUEST_ARG.to_string(),
             request_path.to_string_lossy().into_owned(),
-            "--response".to_string(),
+            protocol::RESPONSE_ARG.to_string(),
             response_path.to_string_lossy().into_owned(),
         ];
         let elevated = crate::win::current_process_is_elevated().map_err(|source| {
@@ -435,7 +433,8 @@ impl WindowsSetup {
         let exit_code = match launched {
             Ok(code) => code,
             Err(crate::error::WindowsElevationError::ShellExecute { source })
-                if source.raw_os_error() == Some(1223) =>
+                if source.raw_os_error()
+                    == Some(windows_sys::Win32::Foundation::ERROR_CANCELLED as i32) =>
             {
                 return Err(WindowsSetupError::ElevationCanceled);
             }
@@ -659,7 +658,7 @@ fn bundled_resource_path_for_exe(executable: &Path, name: &str) -> Option<PathBu
 
     if directory
         .file_name()
-        .is_some_and(|file_name| file_name == BIN_DIRNAME)
+        .is_some_and(|file_name| file_name == protocol::SETUP_BIN_DIR)
         && let Some(package_directory) = directory.parent()
     {
         let package_resource = package_directory.join(RESOURCES_DIRNAME).join(name);
@@ -822,7 +821,7 @@ mod tests {
     #[test]
     fn bundled_resource_lookup_checks_package_resources_for_bin_executables() {
         let temporary = tempfile::tempdir().expect("temporary directory");
-        let bin = temporary.path().join(super::BIN_DIRNAME);
+        let bin = temporary.path().join(super::protocol::SETUP_BIN_DIR);
         let resources = temporary.path().join(super::RESOURCES_DIRNAME);
         fs::create_dir_all(&bin).expect("bin directory");
         fs::create_dir_all(&resources).expect("resource directory");

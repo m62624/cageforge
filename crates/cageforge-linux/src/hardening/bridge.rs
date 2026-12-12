@@ -76,8 +76,9 @@ impl LocalGatewayBridge {
     }
 
     pub(super) fn configure_command(&self, command: &mut Command) {
-        let http = format!("http://127.0.0.1:{}", self.port);
-        let socks = format!("socks5h://127.0.0.1:{}", self.port);
+        let endpoint = std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, self.port);
+        let http = format!("http://{endpoint}");
+        let socks = format!("socks5h://{endpoint}");
         for key in HTTP_PROXY_ENV_KEYS {
             command.env(key, &http);
             command.env(key.to_ascii_lowercase(), &http);

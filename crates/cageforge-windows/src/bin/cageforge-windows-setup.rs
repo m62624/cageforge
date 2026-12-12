@@ -84,7 +84,10 @@ impl Arguments {
         let request = values.next().ok_or("missing request path")?;
         let response_flag = values.next().ok_or("missing --response")?;
         let response = values.next().ok_or("missing response path")?;
-        if request_flag != "--request" || response_flag != "--response" || values.next().is_some() {
+        if request_flag != crate::setup_protocol::REQUEST_ARG
+            || response_flag != crate::setup_protocol::RESPONSE_ARG
+            || values.next().is_some()
+        {
             return Err(
                 "expected --request <absolute-path> --response <absolute-path>".to_string(),
             );

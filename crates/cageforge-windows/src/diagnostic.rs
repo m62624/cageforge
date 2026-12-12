@@ -10,39 +10,49 @@ use cageforge_backend_api::{
 };
 
 use crate::error::WindowsBackendError;
+use crate::runner::protocol::{STDERR_NAME, STDIN_NAME, STDOUT_NAME};
 use crate::{
     WindowsFilesystemShapeError, WindowsNetworkCombinationError, WindowsRunnerFailureStage,
     WindowsStandardStreamError,
 };
 
+const MANAGE_PROCESS: &str = "manage_process";
+const PREPARE_FILESYSTEM: &str = "prepare_filesystem";
+const PREPARE_NETWORK: &str = "prepare_network";
+const PREPARE_STREAM: &str = "prepare_stream";
+const PLATFORM: &str = "windows";
+const WINDOWS_NATIVE_ERROR: &str = "windows_native_error";
+const WINDOWS_PSEC_UNAVAILABLE: &str = "windows_psec_unavailable";
+const WINDOWS_UNSUPPORTED_CAPABILITY: &str = "windows_unsupported_capability";
+
 impl BackendDiagnostic for WindowsBackendError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
         match self {
-            Self::PsecUnavailable { operation, native_code } => BackendDiagnosticMetadata::new("windows_psec_unavailable", Some("network"))
+            Self::PsecUnavailable { operation, native_code } => BackendDiagnosticMetadata::new(WINDOWS_PSEC_UNAVAILABLE, Some("network"))
                 .with_guidance("unsupported", crate::error::PSEC_HINT)
-                .with_classification("windows_psec_unavailable", Category::Unsupported, Stage::Prepare, "This Windows host does not support the requested network mode.", Some("windows"))
+                .with_classification(WINDOWS_PSEC_UNAVAILABLE, Category::Unsupported, Stage::Prepare, "This Windows host does not support the requested network mode.", Some(PLATFORM))
                 .with_operation(operation)
                 .with_native_fact(Some(NativeDiagnosticFact::Win32 { code: *native_code, api: None })),
             Self::UnsupportedCapability {
                 capability: cageforge_backend_api::BackendCapability::NetworkWindowsNamedPipeRules,
             } => BackendDiagnosticMetadata::new(
-                "windows_unsupported_capability", Some("local_ipc.windows_named_pipe_mode"),
+                WINDOWS_UNSUPPORTED_CAPABILITY, Some("local_ipc.windows_named_pipe_mode"),
             )
             .with_guidance("unsupported", crate::error::PIPE_HINT)
-            .with_classification("windows_unsupported_capability", Category::Unsupported, Stage::Prepare, "Strict Windows named-pipe isolation is unavailable for this command.", Some("windows"))
+            .with_classification(WINDOWS_UNSUPPORTED_CAPABILITY, Category::Unsupported, Stage::Prepare, "Strict Windows named-pipe isolation is unavailable for this command.", Some(PLATFORM))
             .with_capability(cageforge_backend_api::BackendCapability::NetworkWindowsNamedPipeRules),
             Self::UnsupportedCapability { capability } => {
-                BackendDiagnosticMetadata::new("windows_unsupported_capability", Some("capability"))
-                    .with_classification("windows_unsupported_capability", Category::Unsupported, Stage::Prepare, "The Windows backend cannot enforce a required capability.", Some("windows"))
+                BackendDiagnosticMetadata::new(WINDOWS_UNSUPPORTED_CAPABILITY, Some("capability"))
+                    .with_classification(WINDOWS_UNSUPPORTED_CAPABILITY, Category::Unsupported, Stage::Prepare, "The Windows backend cannot enforce a required capability.", Some(PLATFORM))
                     .with_capability(*capability)
             },
             Self::RunnerLaunch { .. } => {
-                BackendDiagnosticMetadata::new("windows_native_error", None)
-                    .with_classification("windows_runner_launch", Category::Launch, Stage::Spawn, "The Windows command runner could not be started. The exact authorization cause is not established.", Some("windows"))
+                BackendDiagnosticMetadata::new(WINDOWS_NATIVE_ERROR, None)
+                    .with_classification("windows_runner_launch", Category::Launch, Stage::Spawn, "The Windows command runner could not be started. The exact authorization cause is not established.", Some(PLATFORM))
             },
             Self::ProcessTimedOut { .. } => {
-                BackendDiagnosticMetadata::new("windows_native_error", None)
-                    .with_classification("windows_process_timed_out", Category::Timeout, Stage::Wait, "The workload exceeded its deadline.", Some("windows"))
+                BackendDiagnosticMetadata::new(WINDOWS_NATIVE_ERROR, None)
+                    .with_classification("windows_process_timed_out", Category::Timeout, Stage::Wait, "The workload exceeded its deadline.", Some(PLATFORM))
             },
             Self::RunnerFailure { stage, native_code, .. } => {
                 use WindowsRunnerFailureStage as RunnerStage;
@@ -64,8 +74,8 @@ impl BackendDiagnostic for WindowsBackendError {
                         "Windows could not complete workload termination. The exact cause is not established.",
                     ),
                 };
-                let metadata = BackendDiagnosticMetadata::new("windows_native_error", None)
-                    .with_classification(code, category, phase, summary, Some("windows"))
+                let metadata = BackendDiagnosticMetadata::new(WINDOWS_NATIVE_ERROR, None)
+                    .with_classification(code, category, phase, summary, Some(PLATFORM))
                     .with_operation(operation);
                 if let Some(code) = native_code {
                     metadata.with_decision_source(DiagnosticDecisionSource::Os)
@@ -74,31 +84,31 @@ impl BackendDiagnostic for WindowsBackendError {
                     metadata
                 }
             },
-            Self::BackendContract { .. } => BackendDiagnosticMetadata::new("windows_native_error", None),
+            Self::BackendContract { .. } => BackendDiagnosticMetadata::new(WINDOWS_NATIVE_ERROR, None),
             Self::Setup(error) => error.diagnostic_metadata(),
-            Self::FilesystemShape { .. } => windows_report("windows_filesystem_shape", Category::Unsupported, Stage::Prepare, "prepare_filesystem", "The requested filesystem shape is not supported by this backend."),
-            Self::NetworkCombination { .. } => windows_report("windows_network_combination", Category::Unsupported, Stage::Prepare, "prepare_network", "The requested network settings are not supported together."),
+            Self::FilesystemShape { .. } => windows_report("windows_filesystem_shape", Category::Unsupported, Stage::Prepare, PREPARE_FILESYSTEM, "The requested filesystem shape is not supported by this backend."),
+            Self::NetworkCombination { .. } => windows_report("windows_network_combination", Category::Unsupported, Stage::Prepare, PREPARE_NETWORK, "The requested network settings are not supported together."),
             Self::NetworkGateway { .. } => windows_report("windows_network_gateway", Category::Setup, Stage::Prepare, "initialize_gateway", "The network gateway could not be initialized."),
             Self::NetworkRuntime { .. } => windows_report("windows_network_runtime", Category::Runtime, Stage::Run, "run_gateway", "The network gateway failed during execution."),
             Self::LocalIpcEnforcement { .. } => windows_report("windows_local_ipc_enforcement", Category::Runtime, Stage::Unknown, "manage_local_ipc", "A local IPC resource could not be prepared or released."),
             Self::InvalidLoweringModes { .. } => windows_report("windows_invalid_lowering_modes", Category::Internal, Stage::Prepare, "prepare_policy", "The backend could not validate the prepared policy."),
             Self::EnvironmentPreparation { .. } => windows_report("windows_environment_preparation", Category::Composition, Stage::Prepare, "prepare_environment", "The workload environment could not be prepared."),
             Self::RequestEncoding { .. } => windows_report("windows_request_encoding", Category::Configuration, Stage::Prepare, "prepare_request", "A command request value cannot be represented."),
-            Self::FilesystemPlanning { .. } => windows_report("windows_filesystem_planning", Category::Composition, Stage::Prepare, "prepare_filesystem", "The requested filesystem policy could not be prepared safely."),
+            Self::FilesystemPlanning { .. } => windows_report("windows_filesystem_planning", Category::Composition, Stage::Prepare, PREPARE_FILESYSTEM, "The requested filesystem policy could not be prepared safely."),
             Self::FilesystemEnforcement { .. } => windows_report("windows_filesystem_enforcement", Category::Runtime, Stage::Unknown, "manage_filesystem", "A required filesystem operation failed."),
-            Self::RunnerProtocol { .. } => windows_report("windows_runner_protocol", Category::Runtime, Stage::Unknown, "manage_process", "The workload control operation did not complete."),
-            Self::StandardStream { .. } => windows_report("windows_standard_stream", Category::Stream, Stage::Prepare, "prepare_stream", "A required standard stream could not be prepared."),
-            Self::RunnerBoundary { .. } => windows_report("windows_runner_boundary", Category::Runtime, Stage::Unknown, "manage_process", "A required workload process operation failed."),
+            Self::RunnerProtocol { .. } => windows_report("windows_runner_protocol", Category::Runtime, Stage::Unknown, MANAGE_PROCESS, "The workload control operation did not complete."),
+            Self::StandardStream { .. } => windows_report("windows_standard_stream", Category::Stream, Stage::Prepare, PREPARE_STREAM, "A required standard stream could not be prepared."),
+            Self::RunnerBoundary { .. } => windows_report("windows_runner_boundary", Category::Runtime, Stage::Unknown, MANAGE_PROCESS, "A required workload process operation failed."),
             Self::RunnerDispatcherStart { .. } => windows_report("windows_runner_dispatcher_start", Category::Setup, Stage::Prepare, "prepare_process", "The workload lifecycle worker could not be started."),
             Self::TimeoutWatchdogStart { .. } => windows_report("windows_timeout_watchdog_start", Category::Setup, Stage::Prepare, "prepare_timeout", "The workload timeout could not be prepared."),
-            Self::RunnerLifecycle { .. } => windows_report("windows_runner_lifecycle", Category::Runtime, Stage::Unknown, "manage_process", "The workload lifecycle operation failed."),
+            Self::RunnerLifecycle { .. } => windows_report("windows_runner_lifecycle", Category::Runtime, Stage::Unknown, MANAGE_PROCESS, "The workload lifecycle operation failed."),
         }
     }
 
     fn diagnostic_report(&self) -> DiagnosticReport {
         if let Self::BackendContract(error) = self {
             let mut report = error.diagnostic_report();
-            report.platform = Some("windows".to_owned());
+            report.platform = Some(PLATFORM.to_owned());
             report
         } else if let Self::Setup(error) = self {
             error.diagnostic_report()
@@ -143,7 +153,7 @@ impl BackendDiagnostic for WindowsFilesystemShapeError {
             code,
             Category::Unsupported,
             Stage::Prepare,
-            "prepare_filesystem",
+            PREPARE_FILESYSTEM,
             summary,
         )
     }
@@ -173,7 +183,7 @@ impl BackendDiagnostic for WindowsNetworkCombinationError {
             code,
             Category::Unsupported,
             Stage::Prepare,
-            "prepare_network",
+            PREPARE_NETWORK,
             summary,
         )
     }
@@ -228,20 +238,20 @@ impl BackendDiagnostic for WindowsStandardStreamError {
         // The public error accepts a string. Only known stream names may be
         // exposed, never arbitrary caller-provided text.
         let field = match stream {
-            "stdin" => Some("stdio.stdin"),
-            "stdout" => Some("stdio.stdout"),
-            "stderr" => Some("stdio.stderr"),
+            STDIN_NAME => Some("stdio.stdin"),
+            STDOUT_NAME => Some("stdio.stdout"),
+            STDERR_NAME => Some("stdio.stderr"),
             _ => None,
         };
-        BackendDiagnosticMetadata::new("windows_native_error", field)
+        BackendDiagnosticMetadata::new(WINDOWS_NATIVE_ERROR, field)
             .with_classification(
                 code,
                 Category::Stream,
                 Stage::Prepare,
                 summary,
-                Some("windows"),
+                Some(PLATFORM),
             )
-            .with_operation("prepare_stream")
+            .with_operation(PREPARE_STREAM)
             .with_decision_source(if native.is_some() {
                 DiagnosticDecisionSource::Os
             } else {
@@ -258,8 +268,8 @@ fn windows_report(
     operation: &'static str,
     summary: &'static str,
 ) -> BackendDiagnosticMetadata {
-    BackendDiagnosticMetadata::new("windows_native_error", None)
-        .with_classification(code, category, stage, summary, Some("windows"))
+    BackendDiagnosticMetadata::new(WINDOWS_NATIVE_ERROR, None)
+        .with_classification(code, category, stage, summary, Some(PLATFORM))
         .with_operation(operation)
         .with_decision_source(DiagnosticDecisionSource::Unknown)
 }

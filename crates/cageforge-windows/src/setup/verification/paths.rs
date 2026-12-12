@@ -313,7 +313,11 @@ fn protected_descriptor_matches(
     {
         return false;
     }
-    let principals = ["S-1-5-18", "S-1-5-32-544", owner_sid];
+    let principals = [
+        crate::acl_contract::LOCAL_SYSTEM_SID,
+        crate::acl_contract::BUILTIN_ADMINISTRATORS_SID,
+        owner_sid,
+    ];
     let mut expected_aces = match descriptor_kind {
         ProtectedDescriptor::OwnerOnly { inherit: true } => {
             let inheritance = (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE) as u8;

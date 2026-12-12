@@ -29,7 +29,9 @@ impl PinnedRunnerResources {
     pub(crate) fn open(
         details: &WindowsSetupDetails,
     ) -> Result<Self, WindowsSetupVerificationError> {
-        let bin_directory = details.state_directory().join("bin");
+        let bin_directory = details
+            .state_directory()
+            .join(crate::setup::protocol::SETUP_BIN_DIR);
         let command_runner_path = bin_directory.join(COMMAND_RUNNER_NAME);
         let runner_manifest_path =
             bin_directory.join(crate::runner::manifest::RUNNER_MANIFEST_NAME);
@@ -95,8 +97,8 @@ pub(super) fn verify(
             ports: details.proxy_ports().to_vec(),
         });
     }
-    let bin_directory = state.join("bin");
-    let credentials_path = state.join("credentials.json.dpapi");
+    let bin_directory = state.join(crate::setup::protocol::SETUP_BIN_DIR);
+    let credentials_path = state.join(crate::setup::protocol::CREDENTIALS_FILE);
     let capability_lock_path = state.join(crate::capability::state::CAPABILITY_LOCK_NAME);
     let setup_helper_path = bin_directory.join(SETUP_HELPER_NAME);
     let _state_directory = paths::verify_protected_dacl(state, details.owner_sid(), true)?;
@@ -116,7 +118,7 @@ pub(super) fn verify(
         paths::verify_protected_dacl(&setup_helper_path, details.owner_sid(), false)?;
     let _setup_marker = paths::verify_open_protected_dacl(
         setup_marker,
-        &state.join("setup.json"),
+        &state.join(crate::setup::protocol::SETUP_MARKER_FILE),
         details.owner_sid(),
         false,
     )?;
@@ -152,7 +154,9 @@ fn verify_capability_state(
 pub(crate) fn open_verified_credentials(
     details: &WindowsSetupDetails,
 ) -> Result<fs::File, WindowsSetupVerificationError> {
-    let path = details.state_directory().join("credentials.json.dpapi");
+    let path = details
+        .state_directory()
+        .join(crate::setup::protocol::CREDENTIALS_FILE);
     let mut file = paths::verify_protected_dacl(&path, details.owner_sid(), false)?;
     credentials::verify(details, &path, &mut file)?;
     file.seek(SeekFrom::Start(0)).map_err(|source| {

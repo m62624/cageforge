@@ -14,8 +14,6 @@ use crate::setup_protocol::{SetupFailureCode, SetupRequest, SetupStage};
 
 use super::{NativeSetupFailure, NativeSetupResult, ProvisionedAccounts, security};
 
-const CREDENTIALS_NAME: &str = "credentials.json.dpapi";
-
 #[derive(Serialize)]
 struct ProtectedCredentials {
     version: u32,
@@ -44,7 +42,9 @@ pub(super) fn write_protected(
             format!("failed to encode protected sandbox credentials: {error}"),
         )
     })?;
-    let path = request.state_directory.join(CREDENTIALS_NAME);
+    let path = request
+        .state_directory
+        .join(crate::setup_protocol::CREDENTIALS_FILE);
     security::replace_owner_file(
         &path,
         &request.owner_sid,
