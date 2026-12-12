@@ -172,8 +172,7 @@ selected platform overlay enters the runtime context. This declaration is
 macOS-specific, and Linux or Windows native backends reject an executable-root
 context instead of ignoring or widening it.
 
-This follows the same platform-default principle reviewed in the local Codex
-baseline: Linux adds standard executable and loader roots when minimal
+Linux adds standard executable and loader roots when minimal
 defaults are requested, macOS adds its standard runtime/framework rules, and
 Windows carries platform defaults as an explicit native input. On Windows,
 `%SystemRoot%\\System32` is an existing OS-readable platform root, not a

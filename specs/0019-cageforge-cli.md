@@ -1,6 +1,6 @@
 # Specification 0019: Cageforge CLI
 
-Status: proposed; implementation begins on the dedicated CLI branch
+Status: implementation contract
 
 ## Purpose
 
@@ -63,17 +63,15 @@ exit status. The shared report and observability contract is
 
 ## Backend selection and features
 
-The crate has no default configuration feature. Its native backend is selected
-automatically from the compilation target:
+The CLI enables `config` by default. The compilation target selects the native backend.
 
 | Feature | Native backend | Target |
 |---|---|---|
 | `linux-bundled-bubblewrap` | Linux plus verified embedded Bubblewrap | Linux |
 | `config` | TOML profile loading | all targets |
 
-`linux-bundled-bubblewrap` enables only the embedded Linux resource. A build
-without `config` can still expose non-profile CLI commands with a typed
-configuration error, and it never launches an unsandboxed fallback.
+`linux-bundled-bubblewrap` enables both `config` and the embedded Linux resource.
+With `--no-default-features`, profile-based execution requires explicitly enabling one of these features.
 
 The CLI uses the platform-native backend selected for its target. A Windows
 build does not compile Linux or macOS enforcement, and a Linux build does not

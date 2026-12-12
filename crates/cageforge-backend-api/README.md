@@ -155,8 +155,8 @@ The crate owns:
 
 The native backend owns:
 
-- translating the effective contract to Landlock, bubblewrap, Seatbelt,
-  Windows ACL/token, or another OS mechanism;
+- enforcing the effective contract with native mechanisms such as Bubblewrap,
+  Seatbelt, Windows access tokens and ACLs;
 - symlink, junction, reparse-point, mount, and TOCTOU-safe enforcement;
 - DNS resolution and exact `SocketAddr` connection authorization;
 - platform-specific core environment selection; and

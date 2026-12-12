@@ -806,16 +806,13 @@ an already validated ordinary directory is excluded from descendant ACL scans:
 the backend neither follows it nor adopts the link itself as a proven ordinary
 descendant.
 
-The first implementation supports the elevated Codex filesystem shape: a
-restricted policy must provide readable platform or root scopes and may narrow
-them with exact denies and deny globs. A policy that requires a true
-default-deny read namespace without a readable Windows platform base is rejected
-with `UnsupportedFilesystemShape`; the backend must not advertise enforcement
-for that request. This is an operating-system contract difference from the
-Linux mount namespace, not a silent widening.
+A restricted Windows filesystem policy requires a readable platform or root
+scope. It can narrow that scope with exact denies and deny globs. When the
+base is missing, the backend returns
+`WindowsFilesystemShapeError::MissingReadablePlatformBase`. The diagnostic
+code is `windows_filesystem_base_unavailable`.
 
-Unrestricted filesystem execution is not advertised by the first Windows
-backend. Common preflight rejects `FilesystemUnrestricted` before native
+The Windows backend requires a restricted filesystem policy. Common preflight rejects `FilesystemUnrestricted` before native
 lowering, and the backend never falls back to launching the caller's current
 identity to satisfy it. This keeps every Windows launch on a verified managed
 account and an explicit filesystem boundary. Linux may advertise the same

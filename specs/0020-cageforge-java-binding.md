@@ -1,6 +1,6 @@
 # Specification 0020: Cageforge JVM Binding
 
-Status: draft; implementation in progress
+Status: implementation contract
 
 ## Purpose and package boundary
 

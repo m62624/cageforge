@@ -347,26 +347,13 @@ traffic must not advertise `NetworkDomainRules`,
 `NetworkLocalAddressRestrictions`, `NetworkResolvedTargets`,
 `NetworkLocalIpcRules`, or `NetworkLocalIpcDenyRules`.
 
-Linux errors must preserve the stage and security meaning of a failure. The
-minimum taxonomy is:
-
-- `UnsupportedPlatform`;
-- `UnsupportedCapability { capability }`;
-- `InvalidConfiguration`;
-- `BubblewrapUnavailable`;
-- `BubblewrapIncompatible { missing: Vec<BubblewrapFlag> }`;
-- `NamespaceUnavailable { namespace, message }`;
-- `CapabilityDropUnavailable { message }`;
-- `NestedUserNamespaceIsolationUnavailable { message }`;
-- `ProcMountUnavailable { message }`;
-- `UnsupportedSeccompArchitecture`;
-- `InvalidRuntimeContext`;
-- `FilesystemLoweringFailed`;
-- `NetworkLoweringFailed`;
-- `HardeningFailed`;
-- `ProcessSpawnFailed`;
-- `ProcessTimedOut`; and
-- `ChildTerminatedByPolicy`.
+`LinuxBackendError` distinguishes preparation, native setup, and process
+lifecycle failures. Missing Bubblewrap flags produce `BubblewrapIncompatible`.
+Filesystem and network lowering have separate typed errors. A helper failure
+after setup can produce `HardeningHelperRuntimeFailed`; child creation and
+timeout use `ProcessSpawnFailed` and `ProcessTimedOut`. The
+[diagnostic code reference](../crates/cageforge-backend-api/diagnostic-codes.md)
+lists the report codes and stages exposed to callers.
 
 Errors must retain the underlying OS error where one exists, but they must not
 expose a generic string in place of a typed security decision. Filesystem

@@ -66,14 +66,16 @@ kernels. Building the binary requires Linux headers that define
 
 ## Runtime selection
 
-`cageforge-linux` uses this order by default:
+By default, `cageforge-linux` selects a compatible system `bwrap` from
+`PATH`, excluding the current working directory. If it is missing or fails
+the flag or help compatibility check, the backend tries the bundled resource.
+Namespace and required proc-mount probe failures stop initialization.
 
-1. find a suitable system `bwrap` outside the current working directory;
-2. validate its required flags and namespace probes;
-3. if it is missing or incompatible, find `cageforge-resources/bwrap`;
-4. verify its executable mode and SHA-256 manifest;
-5. run the same capability and namespace probes;
-6. return a typed error if no safe executable is available.
+The bundled path comes from the configured resource directory or the sibling
+`cageforge-resources` directory. When no resource directory is available and
+`bundled-bubblewrap` is enabled, the backend materializes the embedded bytes
+in a private directory. It verifies the executable and SHA-256 manifest
+and probes the selected binary before accepting it.
 
 The hardening helper uses the application sibling first and the same resource
 directory second. An application may select an explicit resource directory or
@@ -96,8 +98,6 @@ explicit executable paths.
   setup failures remain fatal because the sandbox is an enforcement boundary.
 - The resource fallback cannot widen a policy: it only supplies the native
   process boundary used by the already-composed Cageforge request.
-- The binary is a release resource next to the application, not a file hidden
-  in a Cargo registry directory.
 - Embedding removes the build-time C compiler and target `libcap` sysroot
   requirement, but does not remove Bubblewrap's Linux runtime dependencies or
   kernel prerequisites. Those remain checked by the backend's typed probes.

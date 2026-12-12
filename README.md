@@ -313,15 +313,13 @@ The Linux, macOS, and Windows backends implement the model independently for
 their respective operating systems. Cageforge has its own public API and does
 not expose Codex product protocols or runtime integrations.
 
-The protection is layered:
-
 | Protection layer | What the sandbox enforces |
 | --- | --- |
 | Command boundary | One explicitly launched root command and its complete descendant process tree share the selected boundary. |
 | Filesystem | The effective policy grants only declared scopes and modes, with native checks for symlinks, mounts, reparse points, and TOCTOU-sensitive operations. |
 | Environment | The command receives the validated environment selected for the instance; it cannot use environment changes to widen native permissions. |
 | Network | Direct, disabled, and routed access are lowered by the selected backend, with authorization tied to the exact resolved destination where applicable. |
-| Local IPC | The portable policy distinguishes absolute Unix sockets from Windows named pipes; each backend must prove endpoint enforcement before advertising the capability. |
+| Local IPC | Linux and macOS accept Unix-socket path rules. Windows rejects strict pipe isolation before launch. An owner can select `os_policy` to delegate pipe access to Windows. |
 | Lifecycle | Timeouts and termination apply to the complete process tree, and native resources are released only after the boundary reaches a confirmed terminal state. |
 | Descriptors and handles | Only explicitly authorized standard streams and other transport handles cross the launch boundary. |
 | Native enforcement | Linux uses namespaces, mounts, seccomp, and Bubblewrap; Windows uses restricted tokens, ACLs, Job Objects, and firewall/WFP; macOS uses Seatbelt profiles and native process controls. |

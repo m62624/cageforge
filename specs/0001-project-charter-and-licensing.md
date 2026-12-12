@@ -9,9 +9,7 @@ Applications use it to execute untrusted or semi-trusted commands with explicit
 filesystem, process, and network restrictions.
 
 Cageforge must provide a small, platform-neutral public API with native
-implementations for Linux, macOS, and Windows. A harness should be able to
-depend on Cageforge without depending on an agent product, an LLM protocol,
-Codex-specific telemetry, or a particular process orchestration framework.
+implementations for Linux, macOS, and Windows. Applications can use the same policy model with each supported backend.
 
 ## 2. Relationship to OpenAI Codex
 
@@ -155,7 +153,7 @@ cageforge-policy      platform-independent policy values and invariants
 cageforge-config      TOML loading and named-profile resolution
 cageforge-command     command, environment, and working-directory requests
 cageforge-backend-api backend capability and execution contracts
-cageforge-linux       bubblewrap, namespaces, seccomp, and Landlock support
+cageforge-linux       Bubblewrap, namespaces, mounts, and seccomp
 cageforge-macos       Seatbelt policy generation and process launch
 cageforge-windows     restricted tokens, ACLs, WFP, and Windows process launch
 cageforge             ergonomic facade and backend selection
@@ -163,17 +161,15 @@ cageforge             ergonomic facade and backend selection
 
 `cageforge-policy` is deliberately smaller than the facade and contains only
 platform-independent policy semantics; it does not parse TOML or launch
-processes. The detailed first
-policy model is specified in `specs/0006-policy-model.md`.
+processes. See the [policy model](0006-policy-model.md).
 
 `cageforge` must not depend on Codex crates. The facade API must not expose
 Codex `PermissionProfile`, Codex network-proxy types, Codex PTY types, Codex
 telemetry, or Codex-specific error and protocol structures.
 
 Platform crates may depend on platform APIs and focused Rust dependencies, but
-they must keep product-specific concerns out of the sandbox boundary. Network
-proxying, PTY integration, telemetry, and harness-specific process lifecycle
-should be optional adapters owned by the caller or separate integration crates.
+they must keep product-specific concerns out of the sandbox boundary. The network gateway enforces routed access for the native backends. Applications
+own PTY integration, telemetry, and orchestration around the sandbox lifecycle.
 
 ## 8. Required policy model
 
@@ -211,30 +207,9 @@ Git dependencies are acceptable during development. A crates.io release must
 not rely on unpublished path-only or external Git dependencies; dependencies
 intended for publication must have a publishable version strategy.
 
-## 10. Initial decision
+## 10. Importing source
 
-The project will begin as a separate `cageforge` Git repository beside the
-Codex checkout. It will track upstream with Git, preserve provenance in
-documentation and file headers, and implement a new independent public API.
-The first implementation milestone is architecture and licensing scaffolding,
-not bulk source copying.
-
-## 11. First-commit policy
-
-The first commit must be made only after the licensing scaffold has been
-reviewed. Before that commit:
-
-- the complete official Apache-2.0 text must be present in `LICENSE`;
-- the applicable third-party license texts must be present under `licenses/`;
-- `NOTICE`, `THIRD_PARTY_NOTICES.md`, and `UPSTREAM.md` must describe the
-  intended provenance without claiming that unimported code is already
-  included;
-- the repository must contain no copied Codex or third-party implementation
-  files;
-- the project name and public API must remain independent from Codex and
-  OpenAI branding.
-
-Once source-derived files are imported, each import must be accompanied by an
+Each import must be accompanied by an
 upstream commit reference, a file-level modification notice where applicable,
 and a review of the exact licenses that apply to that import. The project
 must respect the original authors and licenses while remaining an independent
