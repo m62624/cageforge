@@ -497,11 +497,15 @@ impl CapabilityStateSession<'_> {
                 authorities.push((path, role));
             }
         }
+        let previous_count = self.state.entries.len();
         for (root, role) in &authorities {
             self.state
                 .ensure_authority(profile_sha256, role.clone(), root.clone())?;
         }
-        self.persist()?;
+        // Existing authorities were verified when the locked session opened.
+        if self.state.entries.len() != previous_count {
+            self.persist()?;
+        }
         let mut capabilities = Vec::with_capacity(authorities.len());
         for (root, role) in &authorities {
             let Some(sid) = self.state.authority_sid(profile_sha256, role, root) else {

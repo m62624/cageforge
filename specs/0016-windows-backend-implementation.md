@@ -197,7 +197,10 @@ Runtime and elevated setup open existing lock and state files with
 `FILE_FLAG_OPEN_REPARSE_POINT`, reject reparse points and final-handle path
 mismatches, retain the checked handle without delete sharing, and acquire range
 locks or read state through that pinned object rather than reopening its name.
-Mutation-lock acquisition is bounded and reports a typed timeout; WFP setup and
+Concurrent mutations queue on the pinned byte range across processes. The finite
+wait budget covers the queue of durable ACL transactions. On timeout the caller
+cancels and drains its lock request before reporting a typed error. Lifetime
+and uninstall exclusions still test their separate range immediately. WFP setup and
 verification likewise use a finite transaction wait bound rather than waiting
 indefinitely on another native transaction.
 Uninstall marks the pinned lock object for deletion by handle while it still

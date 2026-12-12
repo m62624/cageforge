@@ -3,24 +3,27 @@
 //! Shared protected range-lock primitive for runtime and elevated setup.
 
 use std::fs::File;
-use std::os::windows::io::AsRawHandle;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 
 use thiserror::Error;
-use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, GetLastError};
-use windows_sys::Win32::Storage::FileSystem::{
-    LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, UnlockFileEx,
+use windows_sys::Win32::Foundation::{
+    ERROR_IO_PENDING, GetLastError, INVALID_HANDLE_VALUE, WAIT_TIMEOUT,
 };
-use windows_sys::Win32::System::IO::OVERLAPPED;
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, ReOpenFile,
+    UnlockFileEx,
+};
+use windows_sys::Win32::System::IO::{
+    CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED,
+};
 
-const MUTATION_LOCK_WAIT_TIMEOUT: Duration = Duration::from_secs(15);
-const MUTATION_LOCK_POLL_INTERVAL: Duration = Duration::from_millis(10);
+// This bounds the entire queue of durable ACL transactions, including other hosts.
+const MUTATION_QUEUE_TIMEOUT_MS: u32 = 120_000;
 
 pub(crate) struct CapabilityLock {
     file: File,
     offset: u32,
-    locked: bool,
 }
 
 #[derive(Debug, Error)]
@@ -43,52 +46,134 @@ impl CapabilityLock {
         fail_immediately: bool,
         purpose: &'static str,
     ) -> Result<Self, CapabilityLockError> {
-        let mut flags = if exclusive {
+        let flags = if exclusive {
             LOCKFILE_EXCLUSIVE_LOCK
         } else {
             0
         };
-        // Every attempt must be non-blocking.  The waiting variant is
-        // implemented by the bounded poll loop below; allowing LockFileEx to
-        // block here would make MUTATION_LOCK_WAIT_TIMEOUT ineffective.
-        flags |= LOCKFILE_FAIL_IMMEDIATELY;
-        let deadline = Instant::now() + MUTATION_LOCK_WAIT_TIMEOUT;
-        loop {
-            let mut overlapped = OVERLAPPED::default();
-            overlapped.Anonymous.Anonymous.Offset = offset;
-            if unsafe { LockFileEx(file.as_raw_handle() as _, flags, 0, 1, 0, &mut overlapped) }
-                != 0
-            {
-                return Ok(Self {
-                    file,
-                    offset,
-                    locked: true,
-                });
-            }
+        if !fail_immediately {
+            return Self::acquire_queued(file, offset, flags, purpose, MUTATION_QUEUE_TIMEOUT_MS);
+        }
+        let mut operation = OVERLAPPED::default();
+        operation.Anonymous.Anonymous.Offset = offset;
+        if unsafe {
+            LockFileEx(
+                file.as_raw_handle(),
+                flags | LOCKFILE_FAIL_IMMEDIATELY,
+                0,
+                1,
+                0,
+                &mut operation,
+            )
+        } == 0
+        {
+            return Err(CapabilityLockError::Acquire {
+                purpose,
+                code: unsafe { GetLastError() },
+            });
+        }
+        Ok(Self { file, offset })
+    }
+
+    #[allow(unsafe_code)]
+    fn acquire_queued(
+        file: File,
+        offset: u32,
+        flags: u32,
+        purpose: &'static str,
+        timeout_ms: u32,
+    ) -> Result<Self, CapabilityLockError> {
+        // Reopen the pinned object by handle. The private handle has exactly one
+        // asynchronous operation, so its signalled state belongs to this request.
+        let handle = unsafe {
+            ReOpenFile(
+                file.as_raw_handle(),
+                FILE_GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OVERLAPPED,
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(CapabilityLockError::Acquire {
+                purpose,
+                code: unsafe { GetLastError() },
+            });
+        }
+        let queued = unsafe { File::from_raw_handle(handle) };
+        let mut operation = OVERLAPPED::default();
+        operation.Anonymous.Anonymous.Offset = offset;
+        if unsafe { LockFileEx(handle, flags, 0, 1, 0, &mut operation) } == 0 {
             let code = unsafe { GetLastError() };
-            if fail_immediately || code != ERROR_LOCK_VIOLATION {
+            if code != ERROR_IO_PENDING {
                 return Err(CapabilityLockError::Acquire { purpose, code });
             }
-            if Instant::now() >= deadline {
-                return Err(CapabilityLockError::Timeout {
-                    purpose,
-                    timeout_ms: MUTATION_LOCK_WAIT_TIMEOUT.as_millis(),
+            let mut transferred = 0;
+            if unsafe { GetOverlappedResultEx(handle, &operation, &mut transferred, timeout_ms, 0) }
+                == 0
+            {
+                let code = unsafe { GetLastError() };
+                // Cancellation can race acquisition. Drain before the OVERLAPPED
+                // leaves scope; closing this handle releases any late acquisition.
+                unsafe {
+                    CancelIoEx(handle, &operation);
+                    GetOverlappedResult(handle, &operation, &mut transferred, 1);
+                }
+                return Err(if code == WAIT_TIMEOUT {
+                    CapabilityLockError::Timeout {
+                        purpose,
+                        timeout_ms: timeout_ms.into(),
+                    }
+                } else {
+                    CapabilityLockError::Acquire { purpose, code }
                 });
             }
-            thread::sleep(MUTATION_LOCK_POLL_INTERVAL);
         }
+        Ok(Self {
+            file: queued,
+            offset,
+        })
     }
 }
 
 #[allow(unsafe_code)]
 impl Drop for CapabilityLock {
     fn drop(&mut self) {
-        if self.locked {
-            let mut overlapped = OVERLAPPED::default();
-            overlapped.Anonymous.Anonymous.Offset = self.offset;
-            unsafe {
-                UnlockFileEx(self.file.as_raw_handle() as _, 0, 1, 0, &mut overlapped);
-            }
+        let mut operation = OVERLAPPED::default();
+        operation.Anonymous.Anonymous.Offset = self.offset;
+        let handle = self.file.as_raw_handle();
+        if unsafe { UnlockFileEx(handle, 0, 1, 0, &mut operation) } == 0
+            && unsafe { GetLastError() } == ERROR_IO_PENDING
+        {
+            let mut transferred = 0;
+            unsafe { GetOverlappedResult(handle, &operation, &mut transferred, 1) };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancelled_waiter_leaves_the_owner_and_the_next_lock_intact() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("state.lock");
+        File::create(&path).unwrap();
+        let open = || File::open(&path).unwrap();
+        let take = || CapabilityLock::acquire_file(open(), 0, true, true, "fixture");
+        let holder = take().unwrap();
+        assert!(matches!(
+            CapabilityLock::acquire_queued(open(), 0, LOCKFILE_EXCLUSIVE_LOCK, "fixture", 20),
+            Err(CapabilityLockError::Timeout { timeout_ms: 20, .. })
+        ));
+        assert!(matches!(
+            take(),
+            Err(CapabilityLockError::Acquire {
+                code: windows_sys::Win32::Foundation::ERROR_LOCK_VIOLATION,
+                ..
+            })
+        ));
+        drop(holder);
+        let _next = take().unwrap();
     }
 }
