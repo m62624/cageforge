@@ -1247,12 +1247,14 @@ jobs:
           cargo build --locked -p cageforge-cli
           python3 ci/service-startup-trace.py target/debug/cageforge-cli
   native-windows:
-    name: "Windows sandbox (${{ matrix.host }})"
+    name: "Windows sandbox (${{ matrix.host }}, ${{ matrix.feature_mode }})"
     needs: changes
     if: ${{ needs.changes.outputs.windows_sandbox == 'true' }}
     strategy:
       fail-fast: false
       matrix:
+        suite: [server, psec]
+        feature_mode: [no-default-features, bundled-helpers, all-features]
         include:
           - host: Windows Server 2025
             runner: windows-2025
@@ -1262,7 +1264,7 @@ jobs:
             suite: psec
     runs-on: ${{ matrix.runner }}
     env:
-      # Three feature builds and their staged Windows helpers share the runner disk.
+      # Keep native helper builds small on hosted Windows machines.
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
@@ -1278,11 +1280,11 @@ jobs:
           components: clippy, rustfmt
           targets: aarch64-pc-windows-msvc
       - name: Install Windows ARM64 target
-        if: matrix.suite == 'server'
+        if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
         run: rustup target add aarch64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
       - name: Verify native PSEC Direct on localhost
-        if: matrix.suite == 'psec'
+        if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
         shell: pwsh
         run: |
           $case = 'psec::approved_network_direct_http'
@@ -1290,7 +1292,7 @@ jobs:
           $output
           if ($LASTEXITCODE -ne 0 -or $output -notcontains "test $case ... ok") { exit 1 }
       - name: Verify early refusal and cleanup without PSEC
-        if: matrix.suite == 'server'
+        if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
         shell: pwsh
         run: |
           $case = 'missing_process_security_environment_rejects_network_before_launch'
@@ -1298,7 +1300,7 @@ jobs:
           $output
           if ($LASTEXITCODE -ne 0 -or $output -notcontains "test $case ... ok") { exit 1 }
       - name: Lint Windows backend in every feature mode
-        if: matrix.suite == 'server'
+        if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
         run: |
           set -euo pipefail
           cargo fmt --package cageforge-windows -- --check
@@ -1307,119 +1309,100 @@ jobs:
           cargo clippy -p cageforge-windows --all-targets --all-features -- -D warnings
           cargo fmt --package cageforge -- --check
           cargo clippy -p cageforge --no-default-features --all-targets -- -D warnings
-      - name: Test Windows backend in every feature mode
+      - name: Test Windows backend
         shell: pwsh
         env:
           WINDOWS_SUITE: ${{ matrix.suite }}
+          FEATURE_MODE: ${{ matrix.feature_mode }}
         run: |
           $ErrorActionPreference = 'Continue'
           $reportDirectory = Join-Path $PWD 'test-reports'
           New-Item -ItemType Directory -Force -Path $reportDirectory | Out-Null
-          $modes = @(
-            [pscustomobject]@{
-              Name = 'no-default-features'
-              Arguments = @('--no-default-features')
-            },
-            [pscustomobject]@{
-              Name = 'bundled-helpers'
-              Arguments = @('--features', 'bundled-helpers')
-            },
-            [pscustomobject]@{
-              Name = 'all-features'
-              Arguments = @('--all-features')
-            }
-          )
-          $reports = @()
-          $failed = $false
-
-          foreach ($mode in $modes) {
-            $logPath = Join-Path $reportDirectory "$($mode.Name).log"
-            $arguments = @('test', '--locked', '-p', 'cageforge-windows') + $mode.Arguments
-            $list = & cargo @arguments --test windows_backend -- --list
-            if ($LASTEXITCODE -ne 0) { exit 1 }
-            $names = @($list | Where-Object { $_ -match ': test$' } | ForEach-Object { $_ -replace ': test$', '' })
-            $psec = @($names | Where-Object { $_.StartsWith('psec::') })
-            $negative = 'missing_process_security_environment_rejects_network_before_launch'
-            $server = @($names | Where-Object { $_ -notin $psec -and $_ -ne $negative })
-            if (!$psec.Count -or !$server.Count -or $names -notcontains $negative) { throw 'Incomplete Windows test inventory' }
-            if ($env:WINDOWS_SUITE -eq 'psec') {
-              $expected = $psec.Count
-              $arguments += @('--test', 'windows_backend', '--', 'psec::')
-            } else {
-              $expected = $server.Count
-              $arguments += @('--', '--skip', 'psec::', '--skip', $negative)
-            }
-            & cargo @arguments 2>&1 | Tee-Object -FilePath $logPath
-            $exitCode = $LASTEXITCODE
-            $output = if (Test-Path -LiteralPath $logPath) {
-              Get-Content -LiteralPath $logPath -Raw
-            } else {
-              ''
-            }
-            if ($output) {
-              Write-Output $output
-            }
-
-            $tests = [regex]::Matches(
-              $output,
-              '(?m)^test (?<name>.+?) \.\.\. (?<status>ok|FAILED|ignored)\r?$'
-            ) | ForEach-Object {
-              [ordered]@{
-                name = $_.Groups['name'].Value
-                status = $_.Groups['status'].Value
-              }
-            }
-            $summaries = [regex]::Matches(
-              $output,
-              '(?m)^test result: (?<summary>.+?)\r?$'
-            ) | ForEach-Object {
-              $_.Groups['summary'].Value
-            }
-            $reports += [ordered]@{
-              feature_mode = $mode.Name
-              exit_code = $exitCode
-              log_file = Split-Path -Leaf $logPath
-              tests = @($tests)
-              summaries = @($summaries)
-            }
-            $filtered = $names.Count - $expected
-            $summary = "test result: ok. $expected passed; 0 failed; 0 ignored; 0 measured; $filtered filtered out;"
-            if ($exitCode -ne 0 -or !$output.Contains($summary)) {
-              $failed = $true
-            }
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
+          $featureArgs = switch ($env:FEATURE_MODE) {
+            'no-default-features' { '--no-default-features' }
+            'bundled-helpers' { '--features'; 'bundled-helpers' }
+            'all-features' { '--all-features' }
+            default { throw "Unknown feature mode $env:FEATURE_MODE" }
+          }
+          $logPath = Join-Path $reportDirectory "$env:FEATURE_MODE.log"
+          $arguments = @('test', '--locked', '-p', 'cageforge-windows') + @($featureArgs)
+          $list = & cargo @arguments --test windows_backend -- --list
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $names = @($list | Where-Object { $_ -match ': test$' } | ForEach-Object { $_ -replace ': test$', '' })
+          $psec = @($names | Where-Object { $_.StartsWith('psec::') })
+          $negative = 'missing_process_security_environment_rejects_network_before_launch'
+          $server = @($names | Where-Object { $_ -notin $psec -and $_ -ne $negative })
+          if (!$psec.Count -or !$server.Count -or $names -notcontains $negative) { throw 'Incomplete Windows test inventory' }
+          if ($env:WINDOWS_SUITE -eq 'psec') {
+            $expected = $psec.Count
+            $arguments += @('--test', 'windows_backend', '--', 'psec::', '--show-output')
+          } else {
+            $expected = $server.Count
+            $arguments += @('--', '--skip', 'psec::', '--skip', $negative, '--show-output')
+          }
+          & cargo @arguments 2>&1 | Tee-Object -FilePath $logPath
+          $exitCode = $LASTEXITCODE
+          $output = if (Test-Path -LiteralPath $logPath) {
+            Get-Content -LiteralPath $logPath -Raw
+          } else {
+            ''
           }
 
-          $reports | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $reportDirectory 'report.json')
-          if ($failed) {
-            exit 1
+          $tests = [regex]::Matches(
+            $output,
+            '(?m)^test (?<name>.+?) \.\.\. (?<status>ok|FAILED|ignored)\r?$'
+          ) | ForEach-Object {
+            [ordered]@{
+              name = $_.Groups['name'].Value
+              status = $_.Groups['status'].Value
+            }
           }
+          $summaries = [regex]::Matches(
+            $output,
+            '(?m)^test result: (?<summary>.+?)\r?$'
+          ) | ForEach-Object {
+            $_.Groups['summary'].Value
+          }
+          $report = [ordered]@{
+            feature_mode = $env:FEATURE_MODE
+            exit_code = $exitCode
+            log_file = Split-Path -Leaf $logPath
+            tests = @($tests)
+            summaries = @($summaries)
+          }
+          $filtered = $names.Count - $expected
+          $summary = "test result: ok. $expected passed; 0 failed; 0 ignored; 0 measured; $filtered filtered out;"
+          ConvertTo-Json -InputObject @($report) -Depth 8 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $reportDirectory 'report.json')
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
+          if ($exitCode -ne 0 -or !$output.Contains($summary)) { exit 1 }
       - name: Check Windows ARM64 target surfaces
-        if: matrix.suite == 'server'
+        if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
         run: |
           set -euo pipefail
           cargo check -p cageforge-windows --target aarch64-pc-windows-msvc --lib --all-targets --no-default-features
           cargo check -p cageforge-windows --target aarch64-pc-windows-msvc --lib --all-targets --all-features
           cargo check -p cageforge --target aarch64-pc-windows-msvc --no-default-features
       - name: Check Windows backend documentation
-        if: matrix.suite == 'server'
+        if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc -p cageforge-windows --no-deps
       - name: Test and document the unified facade on Windows
-        if: matrix.suite == 'server'
+        if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
         run: |
           set -euo pipefail
           cargo test -p cageforge --no-default-features --all-targets
           cargo doc -p cageforge --no-default-features --no-deps
       - name: Lint and test the CLI on Windows
-        if: matrix.suite == 'server'
+        if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
         run: |
           set -euo pipefail
           cargo clippy -p cageforge-cli --no-default-features --features config --all-targets -- -D warnings
           cargo test -p cageforge-cli --no-default-features --features config --all-targets
           cargo doc -p cageforge-cli --no-default-features --features config --no-deps
       - name: Verify native service startup diagnostics
-        if: matrix.suite == 'server'
+        if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
         run: |
           cargo build --locked -p cageforge-windows --bins -p cageforge-cli
           target/debug/cageforge-cli.exe setup install
@@ -1428,7 +1411,7 @@ jobs:
         if: ${{ failure() && hashFiles('test-reports/**') != '' }}
         uses: actions/upload-artifact@v7
         with:
-          name: cageforge-windows-test-report-${{ matrix.suite }}
+          name: cageforge-windows-test-report-${{ matrix.suite }}-${{ matrix.feature_mode }}
           path: test-reports
           if-no-files-found: warn
 

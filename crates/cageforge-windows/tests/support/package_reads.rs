@@ -43,6 +43,29 @@ fn concurrent_commands_read_only_their_approved_resources() {
 const GRANT_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 const PEER_DIRECTORY: &str = "CAGEFORGE_TEST_PEER_GRANT_DIRECTORY";
 
+// Each measured worker emits one journal sample and its end-to-end launch time.
+thread_local! {
+    static TIMED_READER: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+struct GrantTimingLogger;
+
+impl log::Log for GrantTimingLogger {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.target() == "cageforge_windows::capability::timing" && TIMED_READER.get().is_some()
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata())
+            && let Some(index) = TIMED_READER.get()
+        {
+            println!("file-grant reader={index} {}", record.args());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
 #[test]
 fn twenty_concurrent_file_policies_remain_distinct() {
     check_twenty_readers(NetworkPolicy::disabled());
@@ -50,6 +73,11 @@ fn twenty_concurrent_file_policies_remain_distinct() {
 
 pub(super) fn check_twenty_readers(network: NetworkPolicy) {
     const COUNT: usize = 20;
+    static LOGGER: std::sync::Once = std::sync::Once::new();
+    LOGGER.call_once(|| {
+        log::set_logger(&GrantTimingLogger).unwrap();
+        log::set_max_level(log::LevelFilter::Debug);
+    });
     with_test_backend(GRANT_TEST_TIMEOUT, |backend, directory| {
         let files = grant_fixture(directory, COUNT);
         let start = std::sync::Barrier::new(COUNT);
@@ -58,8 +86,15 @@ pub(super) fn check_twenty_readers(network: NetworkPolicy) {
                 .map(|index| {
                     let (start, files, network) = (&start, &files, &network);
                     scope.spawn(move || {
+                        TIMED_READER.set(Some(index));
                         start.wait();
-                        grant_reader(backend, directory, files, index, network.clone())
+                        let started = std::time::Instant::now();
+                        let child = grant_reader(backend, directory, files, index, network.clone());
+                        println!(
+                            "file-grant reader={index} launch_us={}",
+                            started.elapsed().as_micros()
+                        );
+                        child
                     })
                 })
                 .collect();
