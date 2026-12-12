@@ -576,9 +576,6 @@ fn permission_set(
                 cageforge_policy::LocalIpcEndpoint::UnixSocket(path) => {
                     format!("unix:{}", path.as_path().display())
                 }
-                cageforge_policy::LocalIpcEndpoint::WindowsNamedPipe(name) => {
-                    format!("pipe:{}", name.as_str())
-                }
             };
             capabilities = capabilities.with_network(NetworkCapability::new(endpoint)?);
         }
@@ -659,6 +656,11 @@ fn expanded_policy(
 
     for capability in additional.network() {
         let endpoint = capability.endpoint();
+        if endpoint.starts_with("pipe:") {
+            return Err(PreflightError::UnsupportedEscalationCapability(
+                "Windows named-pipe endpoint",
+            ));
+        }
         if endpoint == WINDOWS_PIPE_OS_POLICY
             || endpoint.starts_with("network://")
             || endpoint.starts_with("unix://")
@@ -669,12 +671,6 @@ fn expanded_policy(
         }
         if let Some(path) = endpoint.strip_prefix("unix:") {
             let endpoint = LocalIpcEndpoint::unix_socket(path)
-                .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
-            network = network
-                .with_local_ipc(endpoint, DomainAccess::Allow)
-                .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
-        } else if let Some(name) = endpoint.strip_prefix("pipe:") {
-            let endpoint = LocalIpcEndpoint::windows_named_pipe(name)
                 .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
             network = network
                 .with_local_ipc(endpoint, DomainAccess::Allow)
@@ -877,9 +873,6 @@ fn narrow_network(
         let endpoint = match rule.endpoint() {
             cageforge_policy::LocalIpcEndpoint::UnixSocket(path) => {
                 format!("unix:{}", path.as_path().display())
-            }
-            cageforge_policy::LocalIpcEndpoint::WindowsNamedPipe(name) => {
-                format!("pipe:{}", name.as_str())
             }
         };
         if rule.access() == DomainAccess::Deny || network_approved(approved, &endpoint)? {

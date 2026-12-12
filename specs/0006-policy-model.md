@@ -115,12 +115,15 @@ dangerous request.
 - Unrestricted and externally enforced filesystem policies cannot carry local
   filesystem rules. Restriction-only builders reject those combinations at
   construction time.
-- Domain inputs use host-boundary normalization: matching is case-insensitive,
-  trailing dots and host ports are ignored, bracketed IPv6 literals are
-  unwrapped, and IPv4/IPv6 literals are canonicalized. Missing, non-numeric,
-  and out-of-range ports are rejected. Schemes, paths, whitespace, empty
-  labels, malformed bracketed hosts, and unsupported wildcard syntax are
-  rejected.
+- Host matching folds case and removes trailing dots. A bare host covers all
+  destination ports. A suffix selects one port (`localhost:8080`) or an
+  inclusive range (`localhost:9000-9010`). Use multiple rules for a list.
+  IPv6 uses brackets with a qualifier, for example `[::1]:443`. Ports are
+  unsigned 16-bit decimal numbers. Empty, reversed and out-of-range intervals
+  are invalid. The canonical rule identity includes the interval.
+- For an actual connection, domain matching and the exact-address check both
+  use the destination port. For a host-only policy query, a qualified allow
+  cannot grant access and a matching qualified deny takes precedence.
 - Domain patterns support `*`, `?`, character classes, ranges, and negative
   classes within labels, including mid-label patterns such as
   `region*.example.com`; the `*.` and `**.` prefixes retain their explicit
@@ -134,11 +137,10 @@ dangerous request.
 - Deny wins when multiple matching domain rules apply.
 - Domain and Unix-socket defaults are explicit: disabled, enabled, or
   restricted allowlist; backends never infer a default from rule presence.
-- Local IPC endpoint declarations are explicit and platform-specific after
-  overlay selection: Linux/macOS use absolute Unix-socket paths and Windows
-  uses the local `\\.\pipe\` named-pipe namespace. Endpoint validation rejects
-  NUL, parent traversal, remote namespaces, malformed names, and duplicates;
-  the effective endpoint set is immutable after preparation.
+- Linux and macOS support explicit absolute Unix-socket paths. On Windows,
+  `WindowsNamedPipeMode` selects the policy for all local named pipes. Windows
+  profile resolution rejects an explicit `named_pipes` field, including an empty
+  list. See the [local IPC contract](0023-local-ipc-capability.md).
 - Resolved domain targets use `LocalNetworkAccess::Deny` by default. Backends
   pass all DNS results to the typed resolved-target query; empty resolution and
   any non-public result are denied for ordinary hostnames even when the

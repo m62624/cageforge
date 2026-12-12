@@ -18,6 +18,11 @@ use crate::{
 impl BackendDiagnostic for WindowsBackendError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
         match self {
+            Self::PsecUnavailable { operation, native_code } => BackendDiagnosticMetadata::new("windows_psec_unavailable", Some("network"))
+                .with_guidance("unsupported", crate::error::PSEC_HINT)
+                .with_classification("windows_psec_unavailable", Category::Unsupported, Stage::Prepare, "This Windows host does not support the requested network mode.", Some("windows"))
+                .with_operation(operation)
+                .with_native_fact(Some(NativeDiagnosticFact::Win32 { code: *native_code, api: None })),
             Self::UnsupportedCapability {
                 capability: cageforge_backend_api::BackendCapability::NetworkWindowsNamedPipeRules,
             } => BackendDiagnosticMetadata::new(

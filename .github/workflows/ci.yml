@@ -51,7 +51,8 @@ concurrency:
 # Current native sandbox runners:
 #   Linux x64       — disposable QEMU/KVM guest on ubuntu-24.04
 #   Linux ARM64     — cross-build on ubuntu-24.04
-#   Windows x64     — windows-2025
+#   Windows x64     — windows-2025 (non-PSEC tests and unsupported-host contract)
+#   Windows ARM64   — windows-11-arm (PSEC Direct and proxy tests)
 #   macOS ARM64     — native Seatbelt on macos-latest
 #
 # Release candidate CLI build matrix:
@@ -676,6 +677,7 @@ jobs:
         env:
           NATIVE_CACHE: ${{ runner.temp }}/cageforge-java-native-cache
           CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP: ${{ matrix.target == 'Windows' && '1' || '' }}
+          CAGEFORGE_TEST_EXPECT_NO_PSEC: ${{ matrix.target == 'Windows' && '1' || '' }}
         run: |
           set -euo pipefail
           smoke_log="$RUNNER_TEMP/cageforge-java-smoke.log"
@@ -814,6 +816,7 @@ jobs:
         env:
           CAGEFORGE_PYTHON_NATIVE_SMOKE: ${{ matrix.target != 'Linux' && '1' || '' }}
           CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP: ${{ matrix.target == 'Windows' && '1' || '' }}
+          CAGEFORGE_TEST_EXPECT_NO_PSEC: ${{ matrix.target == 'Windows' && '1' || '' }}
         run: |
           cargo run --locked --quiet --bin stub_gen --no-default-features --features "${{ matrix.feature }}"
           git diff --exit-code -- python/cageforge/_cageforge.pyi
@@ -1244,10 +1247,20 @@ jobs:
           cargo build --locked -p cageforge-cli
           python3 ci/service-startup-trace.py target/debug/cageforge-cli
   native-windows:
-    name: "Windows sandbox (Windows Server 2025)"
+    name: "Windows sandbox (${{ matrix.host }})"
     needs: changes
     if: ${{ needs.changes.outputs.windows_sandbox == 'true' }}
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: Windows Server 2025
+            runner: windows-2025
+            suite: server
+          - host: Windows 11 ARM64 PSEC
+            runner: windows-11-arm
+            suite: psec
+    runs-on: ${{ matrix.runner }}
     defaults:
       run:
         shell: bash
@@ -1260,9 +1273,27 @@ jobs:
           components: clippy, rustfmt
           targets: aarch64-pc-windows-msvc
       - name: Install Windows ARM64 target
+        if: matrix.suite == 'server'
         run: rustup target add aarch64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
+      - name: Verify native PSEC Direct on localhost
+        if: matrix.suite == 'psec'
+        shell: pwsh
+        run: |
+          $case = 'psec::approved_network_direct_http'
+          $output = cargo test --locked -p cageforge-windows --test windows_backend -- --exact $case
+          $output
+          if ($LASTEXITCODE -ne 0 -or $output -notcontains "test $case ... ok") { exit 1 }
+      - name: Verify early refusal and cleanup without PSEC
+        if: matrix.suite == 'server'
+        shell: pwsh
+        run: |
+          $case = 'missing_process_security_environment_rejects_network_before_launch'
+          $output = cargo test --locked -p cageforge-windows --test windows_backend -- --exact $case --ignored
+          $output
+          if ($LASTEXITCODE -ne 0 -or $output -notcontains "test $case ... ok") { exit 1 }
       - name: Lint Windows backend in every feature mode
+        if: matrix.suite == 'server'
         run: |
           set -euo pipefail
           cargo fmt --package cageforge-windows -- --check
@@ -1273,6 +1304,8 @@ jobs:
           cargo clippy -p cageforge --no-default-features --all-targets -- -D warnings
       - name: Test Windows backend in every feature mode
         shell: pwsh
+        env:
+          WINDOWS_SUITE: ${{ matrix.suite }}
         run: |
           $ErrorActionPreference = 'Continue'
           $reportDirectory = Join-Path $PWD 'test-reports'
@@ -1296,7 +1329,21 @@ jobs:
 
           foreach ($mode in $modes) {
             $logPath = Join-Path $reportDirectory "$($mode.Name).log"
-            $arguments = @('test', '-p', 'cageforge-windows') + $mode.Arguments
+            $arguments = @('test', '--locked', '-p', 'cageforge-windows') + $mode.Arguments
+            $list = & cargo @arguments --test windows_backend -- --list
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+            $names = @($list | Where-Object { $_ -match ': test$' } | ForEach-Object { $_ -replace ': test$', '' })
+            $psec = @($names | Where-Object { $_.StartsWith('psec::') })
+            $negative = 'missing_process_security_environment_rejects_network_before_launch'
+            $server = @($names | Where-Object { $_ -notin $psec -and $_ -ne $negative })
+            if (!$psec.Count -or !$server.Count -or $names -notcontains $negative) { throw 'Incomplete Windows test inventory' }
+            if ($env:WINDOWS_SUITE -eq 'psec') {
+              $expected = $psec.Count
+              $arguments += @('--test', 'windows_backend', '--', 'psec::')
+            } else {
+              $expected = $server.Count
+              $arguments += @('--', '--skip', 'psec::', '--skip', $negative)
+            }
             & cargo @arguments 2>&1 | Tee-Object -FilePath $logPath
             $exitCode = $LASTEXITCODE
             $output = if (Test-Path -LiteralPath $logPath) {
@@ -1330,7 +1377,9 @@ jobs:
               tests = @($tests)
               summaries = @($summaries)
             }
-            if ($exitCode -ne 0) {
+            $filtered = $names.Count - $expected
+            $summary = "test result: ok. $expected passed; 0 failed; 0 ignored; 0 measured; $filtered filtered out;"
+            if ($exitCode -ne 0 -or !$output.Contains($summary)) {
               $failed = $true
             }
           }
@@ -1340,27 +1389,32 @@ jobs:
             exit 1
           }
       - name: Check Windows ARM64 target surfaces
+        if: matrix.suite == 'server'
         run: |
           set -euo pipefail
           cargo check -p cageforge-windows --target aarch64-pc-windows-msvc --lib --all-targets --no-default-features
           cargo check -p cageforge-windows --target aarch64-pc-windows-msvc --lib --all-targets --all-features
           cargo check -p cageforge --target aarch64-pc-windows-msvc --no-default-features
       - name: Check Windows backend documentation
+        if: matrix.suite == 'server'
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc -p cageforge-windows --no-deps
       - name: Test and document the unified facade on Windows
+        if: matrix.suite == 'server'
         run: |
           set -euo pipefail
           cargo test -p cageforge --no-default-features --all-targets
           cargo doc -p cageforge --no-default-features --no-deps
       - name: Lint and test the CLI on Windows
+        if: matrix.suite == 'server'
         run: |
           set -euo pipefail
           cargo clippy -p cageforge-cli --no-default-features --features config --all-targets -- -D warnings
           cargo test -p cageforge-cli --no-default-features --features config --all-targets
           cargo doc -p cageforge-cli --no-default-features --features config --no-deps
       - name: Verify native service startup diagnostics
+        if: matrix.suite == 'server'
         run: |
           cargo build --locked -p cageforge-windows --bins -p cageforge-cli
           target/debug/cageforge-cli.exe setup install
@@ -1369,7 +1423,7 @@ jobs:
         if: ${{ failure() && hashFiles('test-reports/**') != '' }}
         uses: actions/upload-artifact@v7
         with:
-          name: cageforge-windows-test-report
+          name: cageforge-windows-test-report-${{ matrix.suite }}
           path: test-reports
           if-no-files-found: warn
 

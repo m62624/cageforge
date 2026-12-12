@@ -139,11 +139,6 @@ pub(super) fn add_network_capabilities(
             .capabilities
             .insert(BackendCapability::NetworkWindowsNamedPipeOsPolicy);
     }
-    if requirements.windows_named_pipe_rules() {
-        required
-            .capabilities
-            .insert(BackendCapability::NetworkWindowsNamedPipeRules);
-    }
     if mode != NetworkMode::Enabled {
         return;
     }

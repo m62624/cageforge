@@ -27,6 +27,8 @@ below.
 For copyable TOML profiles and the Linux/macOS/Windows meaning of the symbolic
 `minimal` target, see the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md).
 
+On Windows, Direct and proxy-routed commands require the native process security environment (PSEC) capabilities for their route. An updated Windows 11 24H2 or later can provide these capabilities. Cageforge checks the running host during preparation. When support is unavailable, it returns `WindowsBackendError::PsecUnavailable` before starting the command. Profiles with `network.mode = "disabled"` can run without PSEC.
+
 ## Sandbox model
 
 Each `spawn` creates one sandbox boundary around one command and its complete
@@ -373,7 +375,7 @@ for them.
 ## Windows named pipes
 
 The default `strict` mode requests isolation for the program and its descendants.
-Without an explicit pipe list, the Windows backend returns
+The Windows backend returns
 `windows_unsupported_capability` before launch when strict isolation is
 required. TOML profiles for Windows reject the `named_pipes` field earlier,
 during profile resolution, including an empty list.
@@ -386,9 +388,8 @@ windows_named_pipe_mode = "os_policy"
 ```
 
 Windows checks the sandbox token, the pipe's security descriptor and the
-access requested. A child may open an unlisted pipe if those checks pass.
-Combining this mode with an explicit pipe list is invalid. A mandatory strict
-ceiling also prevents delegation. Disabling TCP leaves local pipe permissions
+access requested. A child may open any pipe allowed by those checks.
+A mandatory strict ceiling prevents delegation. Disabling TCP leaves local pipe permissions
 in effect. Standard streams and Cageforge's authenticated runner pipes have
 separate contracts. See the [Windows command policy](../../specs/0023-local-ipc-capability.md#windows-command-policy).
 
@@ -403,7 +404,7 @@ the caller's current identity.
 
 For domain, local-address, or resolved-target restrictions, the backend creates
 one random route SID and registers one gateway policy for that launch. The
-fixed IPv4 loopback ingress requires exclusive port ownership, attributes the
+fixed IPv4 loopback ingress shares one port between HTTP and SOCKS5, attributes the
 connection by the reversed TCP four-tuple, checks the process creation identity
 and token, and selects exactly one route. The route then enters the independent
 Cageforge HTTP or SOCKS5 gateway, which rechecks the exact resolved destination
@@ -412,8 +413,8 @@ credential.
 
 Ingress shutdown has a bounded cleanup wait. If the shared ingress thread does
 not confirm exit within that interval, a recovery owner retains the thread,
-Winsock session, and retiring ports until the thread exits; another setup cannot
-reuse those ports while the old ingress may still be alive.
+Winsock session, and exclusive port reservation until the thread exits. A new
+setup can then reuse the port.
 
 ## Process lifecycle and errors
 

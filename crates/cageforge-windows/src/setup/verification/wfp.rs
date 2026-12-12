@@ -140,6 +140,9 @@ pub(super) fn verify(details: &WindowsSetupDetails) -> Result<(), WindowsSetupVe
     let engine = Engine::open()?;
     verify_provider(&engine)?;
     verify_sublayer(&engine)?;
+    let [_, retired_port] =
+        crate::firewall_contract::proxy_port_pair_for_state_directory(details.state_directory());
+    verify_retired_port(&engine, details.owner_sid(), retired_port)?;
     for filter in filter_expectations(details.owner_sid(), details.proxy_ports()) {
         verify_filter(&engine, &filter, details.accounts().offline_sid())?;
     }
@@ -184,6 +187,29 @@ fn verify_sublayer(engine: &Engine) -> Result<(), WindowsSetupVerificationError>
     } else {
         Err(WindowsSetupVerificationError::WfpSublayer { code: 0 })
     }
+}
+
+#[allow(unsafe_code)]
+fn verify_retired_port(
+    engine: &Engine,
+    owner_sid: &str,
+    port: u16,
+) -> Result<(), WindowsSetupVerificationError> {
+    use windows_sys::Win32::Foundation::{FWP_E_FILTER_NOT_FOUND, FWP_E_NOT_FOUND};
+    let name = format!("proxy-v4-{port}");
+    let key = derived_guid(owner_sid, &name);
+    let mut filter = std::ptr::null_mut();
+    let status = unsafe { FwpmFilterGetByKey0(engine.0, &key, &mut filter) };
+    if status == FWP_E_FILTER_NOT_FOUND as u32 || status == FWP_E_NOT_FOUND as u32 {
+        return Ok(());
+    }
+    if status == 0 {
+        drop(WfpAllocation(filter));
+    }
+    Err(WindowsSetupVerificationError::WfpFilter {
+        name: format!("retired {name} must be absent"),
+        code: status,
+    })
 }
 
 #[allow(unsafe_code)]

@@ -9,6 +9,10 @@ use windows_sys::Win32::Foundation::{
     GetHandleInformation, GetLastError, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
     SetHandleInformation,
 };
+use windows_sys::Win32::Security::{
+    CreateWellKnownSid, SE_SID, SID_AND_ATTRIBUTES, WinCapabilityInternetClientSid,
+};
+use windows_sys::Win32::System::SystemServices::SE_GROUP_ENABLED;
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW,
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, InitializeProcThreadAttributeList,
@@ -18,7 +22,8 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use crate::runner_protocol::{
-    RunnerSpawnRequest, RunnerStandardHandles, WindowsRunnerFailureCode, WindowsRunnerFailureStage,
+    RunnerAccount, RunnerSpawnRequest, RunnerStandardHandles, WindowsRunnerFailureCode,
+    WindowsRunnerFailureStage,
 };
 
 use super::{
@@ -27,10 +32,13 @@ use super::{
 };
 
 pub(super) struct SpawnedProcess {
+    profile: super::package::Profile,
     process: OwnedHandle,
     process_id: u32,
     finished: bool,
     _desktop: PrivateDesktop,
+    _environment: Option<super::security_environment::Environment>,
+    _peer_profile: Option<super::package::Profile>,
 }
 
 struct PreparedStandardHandles {
@@ -39,7 +47,7 @@ struct PreparedStandardHandles {
     stderr: OwnedHandle,
 }
 
-struct ProcessAttributeList {
+pub(super) struct ProcessAttributeList {
     storage: Vec<usize>,
     handle_list: Vec<HANDLE>,
     job_list: Vec<HANDLE>,
@@ -48,6 +56,16 @@ struct ProcessAttributeList {
 
 #[derive(Debug, Error)]
 pub(super) enum ProcessStartError {
+    #[error("suspended network client token: {0}")]
+    NetworkToken(super::token::TokenHardeningError),
+    #[error("process security environment {step} failed: {code:#x}")]
+    SecurityEnvironment { step: &'static str, code: u32 },
+
+    #[error("AppContainer operation {operation:?} failed: {code:#x}")]
+    Package {
+        operation: WindowsRunnerFailureCode,
+        code: u32,
+    },
     #[error("spawn request has no command")]
     EmptyCommand,
     #[error("spawn request {field} contains an embedded NUL")]
@@ -103,15 +121,16 @@ pub(super) enum ProcessStartError {
 
 impl SpawnedProcess {
     #[allow(unsafe_code)]
-    pub(super) fn start(
+    pub(super) fn start_suspended(
         token: &RestrictedPrimaryToken,
         request: RunnerSpawnRequest,
-    ) -> Result<Self, ProcessStartError> {
+    ) -> Result<(Self, OwnedHandle), ProcessStartError> {
         validate_request(&request)?;
         let mut command_line = command_line(&request.command);
         command_line.push(0);
         let mut application = request.command[0].clone();
         application.push(0);
+        let profile = super::package::Profile::acquire(&request.package_tag, token.user_sid())?;
         let mut working_directory = request.working_directory;
         working_directory.push(0);
         let desktop = PrivateDesktop::create(token)?;
@@ -121,16 +140,79 @@ impl SpawnedProcess {
         if job_handle.is_null() || job_handle == INVALID_HANDLE_VALUE {
             return Err(ProcessStartError::InvalidJobHandle);
         }
+        let job = unsafe { OwnedHandle::from_raw_handle(job_handle as RawHandle) };
+        let mut peer_profile = None;
+        let environment = if let Some(route) = &request.proxy {
+            let (profile, peer_name) =
+                super::package::Profile::acquire_peer(route.port, token.user_sid())?;
+            peer_profile = Some(profile);
+            Some(super::security_environment::Environment::new(
+                &peer_name,
+                route.port,
+                desktop.capability_name(),
+                &request.package_tag,
+            )?)
+        } else if request.account == RunnerAccount::Online {
+            Some(super::security_environment::Environment::direct(
+                desktop.capability_name(),
+                &request.package_tag,
+            )?)
+        } else {
+            None
+        };
+        let expected_package = environment
+            .as_ref()
+            .map(|environment| reference_package(environment, token, job.as_raw_handle(), &desktop))
+            .transpose()?;
         let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
         startup.StartupInfo.lpDesktop = desktop.startup_name().as_ptr() as _;
         let mut process: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
         {
             let standard = PreparedStandardHandles::new(request.standard_handles, job_value)?;
-            let job = unsafe { OwnedHandle::from_raw_handle(job_handle as RawHandle) };
             let child_handles = standard.raw_handles();
             standard.mark_inheritable()?;
-            let mut attributes = ProcessAttributeList::new(2)?;
+            let mut internet_sid = SE_SID::default();
+            let mut capabilities = vec![desktop.capability()];
+            if request.account == RunnerAccount::Online {
+                let sid = (&raw mut internet_sid).cast();
+                let mut size = size_of::<SE_SID>() as u32;
+                if unsafe {
+                    CreateWellKnownSid(
+                        WinCapabilityInternetClientSid,
+                        std::ptr::null_mut(),
+                        sid,
+                        &mut size,
+                    )
+                } == 0
+                {
+                    return Err(ProcessStartError::Package {
+                        operation: WindowsRunnerFailureCode::PackageAttribute,
+                        code: unsafe { GetLastError() },
+                    });
+                }
+                capabilities.push(SID_AND_ATTRIBUTES {
+                    Sid: sid,
+                    Attributes: SE_GROUP_ENABLED as u32,
+                });
+            }
+            let mut package = profile.capabilities(&mut capabilities);
+            let mut attributes =
+                ProcessAttributeList::new(if environment.is_some() { 4 } else { 3 })?;
+            if let Some(environment) = &environment {
+                environment.attach(attributes.as_mut_ptr())?;
+            }
+            if unsafe {
+                UpdateProcThreadAttribute(attributes.as_mut_ptr(), 0,
+                windows_sys::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
+                (&raw mut package).cast(), size_of_val(&package), std::ptr::null_mut(), std::ptr::null())
+            } == 0
+            {
+                return Err(ProcessStartError::Package {
+                    operation: WindowsRunnerFailureCode::PackageAttribute,
+                    code: unsafe { GetLastError() },
+                });
+            }
             attributes.apply_job(job.as_raw_handle())?;
             attributes.apply_handles(child_handles)?;
             startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -146,7 +228,10 @@ impl SpawnedProcess {
                     std::ptr::null(),
                     std::ptr::null(),
                     1,
-                    CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                    CREATE_NO_WINDOW
+                        | CREATE_UNICODE_ENVIRONMENT
+                        | EXTENDED_STARTUPINFO_PRESENT
+                        | windows_sys::Win32::System::Threading::CREATE_SUSPENDED,
                     request.environment_block.as_ptr().cast(),
                     working_directory.as_ptr(),
                     &startup.StartupInfo,
@@ -173,13 +258,80 @@ impl SpawnedProcess {
             return Err(ProcessStartError::MissingProcessHandle);
         }
         let process_handle = unsafe { OwnedHandle::from_raw_handle(process.hProcess as RawHandle) };
-        let _thread = unsafe { OwnedHandle::from_raw_handle(process.hThread as RawHandle) };
-        Ok(Self {
+        let thread = unsafe { OwnedHandle::from_raw_handle(process.hThread as RawHandle) };
+        let child = Self {
+            profile,
             process: process_handle,
             process_id: process.dwProcessId,
             finished: false,
             _desktop: desktop,
-        })
+            _environment: environment,
+            _peer_profile: peer_profile,
+        };
+        match (&request.proxy, expected_package) {
+            (route, Some(expected)) => {
+                let fail = |step, code| ProcessStartError::SecurityEnvironment { step, code };
+                let raw = child.process.as_raw_handle();
+                let actual = super::package::process_identity(raw)
+                    .map_err(|code| fail("read client package SID", code))?;
+                let file =
+                    crate::named_capability::NamedCapability::for_files(&request.package_tag)
+                        .and_then(|cap| cap.sid_string())
+                        .map_err(|code| fail("derive policy file SID", code))?;
+                if actual != expected {
+                    return Err(fail(
+                        "unexpected suspended client package SID",
+                        windows_sys::Win32::Foundation::ERROR_INVALID_DATA,
+                    ));
+                }
+                super::token::verify_network_token(
+                    token,
+                    raw,
+                    route.as_ref().map(|route| route.sid.as_str()),
+                    child._desktop.capability().Sid,
+                    &file,
+                )
+                .map_err(ProcessStartError::NetworkToken)?;
+                // The runner owns an assign-only handle. The parent verifies membership
+                // using its own Job handle before it authorizes the suspended thread to run.
+                if unsafe {
+                    windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(
+                        job.as_raw_handle(),
+                        raw,
+                    )
+                } == 0
+                {
+                    return Err(fail("assign suspended client Job", unsafe {
+                        GetLastError()
+                    }));
+                }
+            }
+            (None, None) => child.profile.verify(child.process.as_raw_handle())?,
+            _ => {
+                return Err(ProcessStartError::SecurityEnvironment {
+                    step: "missing launch policy",
+                    code: windows_sys::Win32::Foundation::ERROR_INVALID_DATA,
+                });
+            }
+        }
+        Ok((child, thread))
+    }
+
+    #[allow(unsafe_code)]
+    pub(super) fn resume_verified(thread: OwnedHandle) -> Result<(), ProcessStartError> {
+        let previous =
+            unsafe { windows_sys::Win32::System::Threading::ResumeThread(thread.as_raw_handle()) };
+        match previous {
+            1 => Ok(()),
+            u32::MAX => Err(ProcessStartError::Package {
+                operation: WindowsRunnerFailureCode::PackageResume,
+                code: unsafe { GetLastError() },
+            }),
+            _ => Err(ProcessStartError::Package {
+                operation: WindowsRunnerFailureCode::PackageResume,
+                code: windows_sys::Win32::Foundation::ERROR_INVALID_STATE,
+            }),
+        }
     }
 
     pub(super) const fn id(&self) -> u32 {
@@ -215,6 +367,7 @@ impl SpawnedProcess {
             });
         }
         self.finished = true;
+        self.profile.release()?;
         Ok(exit_code)
     }
 }
@@ -235,6 +388,75 @@ impl Drop for SpawnedProcess {
             }
         }
     }
+}
+
+#[allow(unsafe_code)]
+fn reference_package(
+    environment: &super::security_environment::Environment,
+    token: &RestrictedPrimaryToken,
+    job: HANDLE,
+    desktop: &PrivateDesktop,
+) -> Result<Vec<u8>, ProcessStartError> {
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    use windows_sys::Win32::System::Threading::{
+        CREATE_SUSPENDED, TerminateProcess, WaitForSingleObject,
+    };
+    let mut directory = vec![0u16; 32768];
+    let n = unsafe { GetSystemDirectoryW(directory.as_mut_ptr(), directory.len() as u32) } as usize;
+    if n == 0 || n >= directory.len() {
+        return Err(ProcessStartError::SecurityEnvironment {
+            step: "resolve trusted System32",
+            code: unsafe { GetLastError() },
+        });
+    }
+    directory.truncate(n);
+    let mut image = directory.clone();
+    image.extend(r"\cmd.exe".encode_utf16().chain([0]));
+    directory.push(0);
+    let mut attributes = ProcessAttributeList::new(2)?;
+    attributes.apply_job(job)?;
+    environment.attach(attributes.as_mut_ptr())?;
+    let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
+    startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as _;
+    startup.StartupInfo.lpDesktop = desktop.startup_name().as_ptr() as _;
+    startup.lpAttributeList = attributes.as_mut_ptr();
+    let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe {
+        CreateProcessAsUserW(
+            token.raw(),
+            image.as_ptr(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+            std::ptr::null(),
+            directory.as_ptr(),
+            &startup.StartupInfo,
+            &mut pi,
+        )
+    } == 0
+    {
+        return Err(ProcessStartError::SecurityEnvironment {
+            step: "create suspended system witness",
+            code: unsafe { GetLastError() },
+        });
+    }
+    let process = unsafe { OwnedHandle::from_raw_handle(pi.hProcess) };
+    let _thread = unsafe { OwnedHandle::from_raw_handle(pi.hThread) };
+    let identity = super::package::process_identity(process.as_raw_handle());
+    if unsafe { TerminateProcess(process.as_raw_handle(), 125) } == 0
+        || unsafe { WaitForSingleObject(process.as_raw_handle(), 5000) } != 0
+    {
+        return Err(ProcessStartError::SecurityEnvironment {
+            step: "terminate suspended witness",
+            code: unsafe { GetLastError() },
+        });
+    }
+    identity.map_err(|code| ProcessStartError::SecurityEnvironment {
+        step: "read trusted witness package",
+        code,
+    })
 }
 
 impl PreparedStandardHandles {
@@ -290,7 +512,7 @@ impl PreparedStandardHandles {
 
 impl ProcessAttributeList {
     #[allow(unsafe_code)]
-    fn new(attribute_count: u32) -> Result<Self, ProcessStartError> {
+    pub(super) fn new(attribute_count: u32) -> Result<Self, ProcessStartError> {
         let mut bytes = 0usize;
         let first = unsafe {
             InitializeProcThreadAttributeList(std::ptr::null_mut(), attribute_count, 0, &mut bytes)
@@ -320,7 +542,10 @@ impl ProcessAttributeList {
     }
 
     #[allow(unsafe_code)]
-    fn apply_handles(&mut self, handles: [*mut c_void; 3]) -> Result<(), ProcessStartError> {
+    pub(super) fn apply_handles<const N: usize>(
+        &mut self,
+        handles: [*mut c_void; N],
+    ) -> Result<(), ProcessStartError> {
         let (handle_list, handle_list_bytes) = self.store_handles(&handles);
         if unsafe {
             UpdateProcThreadAttribute(
@@ -342,7 +567,7 @@ impl ProcessAttributeList {
     }
 
     #[allow(unsafe_code)]
-    fn apply_job(&mut self, job: *mut c_void) -> Result<(), ProcessStartError> {
+    pub(super) fn apply_job(&mut self, job: *mut c_void) -> Result<(), ProcessStartError> {
         let (job_list, job_list_bytes) = self.store_job(job);
         if unsafe {
             UpdateProcThreadAttribute(
@@ -363,8 +588,8 @@ impl ProcessAttributeList {
         Ok(())
     }
 
-    fn store_handles(&mut self, handles: &[*mut c_void; 3]) -> (*const c_void, usize) {
-        self.handle_list = Vec::from(*handles);
+    fn store_handles(&mut self, handles: &[*mut c_void]) -> (*const c_void, usize) {
+        self.handle_list = handles.to_vec();
         (
             self.handle_list.as_ptr().cast(),
             std::mem::size_of_val(self.handle_list.as_slice()),
@@ -379,7 +604,7 @@ impl ProcessAttributeList {
         )
     }
 
-    fn as_mut_ptr(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
+    pub(super) fn as_mut_ptr(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
         self.storage.as_mut_ptr().cast()
     }
 }
@@ -399,6 +624,8 @@ impl Drop for ProcessAttributeList {
 impl ProcessStartError {
     pub(super) const fn stage(&self) -> WindowsRunnerFailureStage {
         match self {
+            Self::NetworkToken(_) => WindowsRunnerFailureStage::Process,
+            Self::SecurityEnvironment { .. } => WindowsRunnerFailureStage::Process,
             Self::InvalidJobHandle | Self::JobListApply { .. } => WindowsRunnerFailureStage::Job,
             Self::EmptyCommand
             | Self::EmbeddedNul { .. }
@@ -412,7 +639,7 @@ impl ProcessStartError {
             | Self::StandardHandleNotInheritable { .. }
             | Self::UnexpectedStandardHandleFlags { .. }
             | Self::StandardHandleInherit { .. } => WindowsRunnerFailureStage::Request,
-            Self::PrivateDesktop(_) => WindowsRunnerFailureStage::Process,
+            Self::PrivateDesktop(_) | Self::Package { .. } => WindowsRunnerFailureStage::Process,
             Self::AttributeListSize { .. }
             | Self::AttributeListInitialize { .. }
             | Self::HandleListApply { .. }
@@ -426,10 +653,13 @@ impl ProcessStartError {
 
     pub(super) const fn failure_code(&self) -> WindowsRunnerFailureCode {
         match self {
+            Self::NetworkToken(error) => error.failure_code(),
+            Self::SecurityEnvironment { .. } => WindowsRunnerFailureCode::PackageAttribute,
             Self::EmptyCommand
             | Self::EmbeddedNul { .. }
             | Self::InvalidEnvironmentBlock
             | Self::EmptyWorkingDirectory => WindowsRunnerFailureCode::RequestField,
+            Self::Package { operation, .. } => *operation,
             Self::PrivateDesktop(_) => WindowsRunnerFailureCode::PrivateDesktopPrepare,
             Self::InvalidJobHandle => WindowsRunnerFailureCode::JobHandleInvalid,
             Self::StandardHandleWidth { .. }
@@ -457,6 +687,8 @@ impl ProcessStartError {
 
     pub(super) const fn native_code(&self) -> Option<u32> {
         match self {
+            Self::NetworkToken(error) => error.native_code(),
+            Self::SecurityEnvironment { code, .. } => Some(*code),
             Self::StandardHandleInspect { code, .. }
             | Self::StandardHandleInherit { code, .. }
             | Self::AttributeListSize { code }
@@ -466,6 +698,7 @@ impl ProcessStartError {
             | Self::ProcessCreate { code }
             | Self::ProcessWait { code }
             | Self::ExitCodeRead { code } => Some(*code),
+            Self::Package { code, .. } => Some(*code),
             Self::PrivateDesktop(error) => error.native_code(),
             Self::EmptyCommand
             | Self::EmbeddedNul { .. }

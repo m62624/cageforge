@@ -25,8 +25,8 @@ use crate::error::{
 };
 use crate::filesystem::acl::FilesystemAclEnforcement;
 use crate::filesystem::plan::{FilesystemPlan, FilesystemPlanError};
-use crate::local_ipc::WindowsLocalIpcEnforcement;
-use crate::network::{ProxyAddresses, WindowsProxyIngress, WindowsProxyRoute};
+use crate::local_ipc::recover_named_pipe_acls;
+use crate::network::{WindowsProxyIngress, WindowsProxyRoute};
 use crate::process::{WindowsChild, recover_failed_session_start};
 use crate::runner::launch::RunnerLaunch;
 use crate::runner::protocol::RunnerAccount;
@@ -80,7 +80,7 @@ impl WindowsBackend {
         capability_state
             .verify()
             .map_err(WindowsBackendError::filesystem_enforcement)?;
-        WindowsLocalIpcEnforcement::recover(&capability_state)
+        recover_named_pipe_acls(&capability_state)
             .map_err(WindowsBackendError::local_ipc_enforcement)?;
         let runner_resources =
             PinnedRunnerResources::open(&setup).map_err(crate::error::WindowsSetupError::from)?;
@@ -124,7 +124,17 @@ impl WindowsBackend {
                 },
                 other => WindowsBackendError::from(other),
             })?;
-        let _ = execution_mode(&prepared, self)?;
+        let mode = execution_mode(&prepared, self)?;
+        if mode != WindowsExecutionMode::Disabled {
+            crate::psec::SystemModule::load(mode == WindowsExecutionMode::Direct)
+                .and_then(|module| module.entry_points().map(|_| ()))
+                .map_err(
+                    |(operation, native_code)| WindowsBackendError::PsecUnavailable {
+                        operation,
+                        native_code,
+                    },
+                )?;
+        }
         Ok(prepared)
     }
 
@@ -153,34 +163,30 @@ impl WindowsBackend {
             .begin()
             .map_err(WindowsBackendError::filesystem_enforcement)?;
         let filesystem = FilesystemPlan::lower(self, &prepared).map_err(map_filesystem_plan)?;
-        let enforcement =
-            FilesystemAclEnforcement::apply(&filesystem, state, self.setup.accounts().group_sid())
-                .map_err(WindowsBackendError::filesystem_enforcement)?;
-        let runner_account_sid = match account {
-            RunnerAccount::Offline => self.setup.accounts().offline_sid(),
-            RunnerAccount::Online => self.setup.accounts().online_sid(),
-        };
-        let local_ipc = WindowsLocalIpcEnforcement::apply(
-            prepared.network_lowering(self)?,
-            &self.capability_state,
-            runner_account_sid,
+        let enforcement = FilesystemAclEnforcement::apply(
+            &filesystem,
+            state,
+            self.setup.accounts().group_sid(),
+            mode != WindowsExecutionMode::Disabled,
         )
-        .map_err(WindowsBackendError::local_ipc_enforcement)?;
+        .map_err(WindowsBackendError::filesystem_enforcement)?;
         let command = prepared.command_spec(self)?;
         let environment = self.environment_input(sandbox.environment().base())?;
         let mut environment = prepared.apply_environment(self, environment)?;
         if let Some(route) = &network_route {
-            apply_proxy_environment(&mut environment, route.addresses());
+            apply_proxy_environment(&mut environment, route.address());
         }
         let timeout = timeout(&prepared, self)?;
         let stdio = prepared.stdio(self)?;
-        let route_sid = network_route.as_ref().map(|route| route.sid().to_string());
-        let mut capability_sids = enforcement.token_sids().to_vec();
-        let strict_local_ipc = local_ipc.is_some();
-        if let Some(local_ipc) = &local_ipc {
-            capability_sids.push(local_ipc.capability_sid().to_owned());
-        }
+        let proxy = network_route
+            .as_ref()
+            .map(|route| crate::runner::protocol::RunnerProxyRoute {
+                sid: route.sid().to_owned(),
+                port: route.address().port(),
+            });
+        let capability_sids = enforcement.token_sids().to_vec();
         let request = PendingRunnerSpawnRequest {
+            package_tag: enforcement.package_tag().to_owned(),
             command: encode_command(command.program(), command.args())?,
             working_directory: encode_field(
                 "working directory",
@@ -188,8 +194,7 @@ impl WindowsBackend {
             )?,
             environment_block: encode_environment(environment)?,
             capability_sids,
-            strict_local_ipc,
-            route_sid,
+            proxy,
             account,
         };
         let launch = RunnerLaunch::start(
@@ -207,7 +212,6 @@ impl WindowsBackend {
                     failure.boundary,
                     network_route,
                     enforcement,
-                    local_ipc,
                     active_lease,
                 );
                 return Err(WindowsBackendError::runner_session(error));
@@ -218,7 +222,6 @@ impl WindowsBackend {
             active_lease,
             enforcement,
             network_route,
-            local_ipc,
         ))
     }
 
@@ -230,8 +233,7 @@ impl WindowsBackend {
         if mode != WindowsExecutionMode::ProxyRouted {
             return Ok(None);
         }
-        let ingress =
-            WindowsProxyIngress::shared(self.setup.owner_sid(), self.setup.proxy_ports())?;
+        let ingress = WindowsProxyIngress::for_setup(&self.setup, &self.runner_resources)?;
         let route = ingress.register_route(policy, self.config.network_gateway_config().clone())?;
         Ok(Some(route))
     }
@@ -327,7 +329,15 @@ fn execution_mode<'request>(
 ) -> Result<WindowsExecutionMode, WindowsBackendError> {
     let sandbox = prepared.sandbox(backend)?;
     let _ = prepared.filesystem_lowering(backend)?;
-    let _ = prepared.network_lowering(backend)?;
+    if prepared
+        .network_lowering(backend)?
+        .layers()
+        .any(|layer| !layer.local_ipc().is_empty())
+    {
+        return Err(WindowsBackendError::UnsupportedCapability {
+            capability: BackendCapability::NetworkLocalIpcRules,
+        });
+    }
     let filesystem = sandbox.filesystem().requirements().mode();
     if sandbox.network().windows_named_pipe_mode() == cageforge_policy::WindowsNamedPipeMode::Strict
     {
@@ -358,7 +368,7 @@ fn execution_mode<'request>(
 
 fn apply_proxy_environment(
     environment: &mut BTreeMap<OsString, OsString>,
-    addresses: ProxyAddresses,
+    address: std::net::SocketAddrV4,
 ) {
     const MANAGED_PROXY_NAMES: [&str; 8] = [
         "HTTP_PROXY",
@@ -375,8 +385,8 @@ fn apply_proxy_environment(
         environment.retain(|name, _| EnvironmentNameKey::new(name) != managed_key);
     }
 
-    let http_proxy = OsString::from(format!("http://{}", addresses.http()));
-    let socks_proxy = OsString::from(format!("socks5h://{}", addresses.socks()));
+    let http_proxy = OsString::from(format!("http://{address}"));
+    let socks_proxy = OsString::from(format!("socks5h://{address}"));
     environment.insert(OsString::from("HTTP_PROXY"), http_proxy.clone());
     environment.insert(OsString::from("HTTPS_PROXY"), http_proxy);
     environment.insert(OsString::from("ALL_PROXY"), socks_proxy);
@@ -486,7 +496,6 @@ mod tests {
         apply_proxy_environment, encode_environment, is_windows_core_environment_name,
         windows_capabilities,
     };
-    use crate::network::ProxyAddresses;
     use cageforge_backend_api::{BackendCapabilities, BackendCapability};
 
     #[test]
@@ -600,9 +609,9 @@ mod tests {
             ),
             (OsString::from("PATH"), OsString::from(r"C:\Tools")),
         ]);
-        let addresses = ProxyAddresses::from_setup_ports(&[31_280, 31_281]).expect("ports");
+        let address = std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 31_280);
 
-        apply_proxy_environment(&mut environment, addresses);
+        apply_proxy_environment(&mut environment, address);
 
         assert_eq!(
             environment.get(OsStr::new("HTTP_PROXY")),
@@ -614,7 +623,7 @@ mod tests {
         );
         assert_eq!(
             environment.get(OsStr::new("ALL_PROXY")),
-            Some(&OsString::from("socks5h://127.0.0.1:31281"))
+            Some(&OsString::from("socks5h://127.0.0.1:31280"))
         );
         assert_eq!(
             environment.get(OsStr::new("NO_PROXY")),

@@ -202,15 +202,14 @@ pub(super) fn validate_request_boundary(request: &SetupRequest) -> NativeSetupRe
             ),
         ));
     }
-    let mut ports = request.proxy_ports.clone();
-    ports.sort_unstable();
-    ports.dedup();
-    if ports.len() != 2 || ports.contains(&0) {
+    let [ingress, _] =
+        crate::firewall_contract::proxy_port_pair_for_state_directory(&request.state_directory);
+    if request.proxy_ports.as_slice() != [ingress] {
         return Err(NativeSetupFailure::new(
             SetupStage::Request,
             SetupFailureCode::InvalidStateDirectory,
             None,
-            "setup requires two distinct non-zero loopback proxy ports",
+            "setup requires the fixed loopback proxy port for this setup",
         ));
     }
     Ok(())

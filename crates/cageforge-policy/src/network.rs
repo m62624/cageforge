@@ -66,11 +66,18 @@ impl ResolvedNetworkTarget {
         domain: impl Into<String>,
         addresses: impl IntoIterator<Item = SocketAddr>,
     ) -> Result<Self, PolicyError> {
-        let domain = normalize_domain(&domain.into())?;
+        let (domain, port) = normalize_domain(&domain.into())?;
         let literal = parse_ip_literal(&domain);
         let mut seen = HashSet::new();
         let mut unique_addresses = Vec::new();
         for address in addresses {
+            if port.is_some_and(|port| address.port() != port) {
+                return Err(PolicyError::InvalidRule {
+                    message: format!(
+                        "resolved address {address} has a different port than the requested endpoint"
+                    ),
+                });
+            }
             if literal.is_some_and(|literal| literal != address.ip()) {
                 return Err(PolicyError::ResolvedAddressMismatch {
                     literal: domain,
@@ -119,18 +126,45 @@ impl Hash for DomainRule {
 }
 
 impl DomainRule {
-    /// Creates and validates a domain rule.
+    /// Creates a rule for a host pattern, optionally qualified by a port or
+    /// inclusive port range. Use multiple rules for disjoint ports or ranges.
     pub fn new(pattern: impl Into<String>, access: DomainAccess) -> Result<Self, PolicyError> {
-        let pattern = normalize_domain_pattern(&pattern.into())?;
-        let matcher = compile_domain_matcher(&pattern)?;
+        let input = pattern.into();
+        let (host, qualifier) = split_port(input.trim());
+        let host = normalize_domain_pattern(host)?;
+        let matcher = compile_domain_matcher(&host)?;
+        let ports = qualifier
+            .map(|value| {
+                parse_port_range(value).ok_or_else(|| PolicyError::InvalidDomainPattern {
+                    pattern: input.clone(),
+                })
+            })
+            .transpose()?;
+        let pattern = match &ports {
+            None => host,
+            Some(range) => {
+                let host = if host.contains(':') {
+                    format!("[{host}]")
+                } else {
+                    host
+                };
+                let (first, last) = (*range.start(), *range.end());
+                if first == last {
+                    format!("{host}:{first}")
+                } else {
+                    format!("{host}:{first}-{last}")
+                }
+            }
+        };
         Ok(Self {
             pattern,
             access,
             matcher,
+            ports,
         })
     }
 
-    /// Returns the normalized pattern.
+    /// Returns the canonical host pattern including its optional port or range.
     pub fn pattern(&self) -> &str {
         &self.pattern
     }
@@ -138,6 +172,13 @@ impl DomainRule {
     /// Returns the access decision.
     pub const fn access(&self) -> DomainAccess {
         self.access
+    }
+
+    fn applies_to_port(&self, port: Option<u16>) -> bool {
+        self.ports.as_ref().is_none_or(|range| match port {
+            Some(port) => range.contains(&port),
+            None => self.access == DomainAccess::Deny,
+        })
     }
 
     fn matches(&self, domain: &str) -> bool {
@@ -374,16 +415,6 @@ impl NetworkPolicy {
         mut self,
         mode: WindowsNamedPipeMode,
     ) -> Result<Self, PolicyError> {
-        if mode == WindowsNamedPipeMode::OsPolicy
-            && self
-                .local_ipc
-                .iter()
-                .any(|rule| rule.endpoint().named_pipe().is_some())
-        {
-            return Err(PolicyError::InvalidRule {
-                message: "os_policy conflicts with explicit Windows named-pipe rules".into(),
-            });
-        }
         self.windows_named_pipe_mode = mode;
         Ok(self)
     }
@@ -399,13 +430,6 @@ impl NetworkPolicy {
                 message: "local-IPC rules cannot be added to an external policy".to_owned(),
             });
         }
-        if self.windows_named_pipe_mode == WindowsNamedPipeMode::OsPolicy
-            && endpoint.named_pipe().is_some()
-        {
-            return Err(PolicyError::InvalidRule {
-                message: "os_policy conflicts with explicit Windows named-pipe rules".into(),
-            });
-        }
         if self
             .local_ipc
             .iter()
@@ -414,7 +438,6 @@ impl NetworkPolicy {
             let endpoint_value = endpoint
                 .unix_path()
                 .map(|path| format!("unix:{}", path.display()))
-                .or_else(|| endpoint.named_pipe().map(|name| format!("pipe:{name}")))
                 .unwrap_or_else(|| "local-ipc".to_owned());
             return Err(PolicyError::InvalidLocalIpcEndpoint {
                 endpoint: endpoint_value,
@@ -425,9 +448,7 @@ impl NetworkPolicy {
         if let Some(path) = endpoint.unix_path() {
             // Unix sockets are lowered through the network namespace on
             // POSIX backends, so a typed Unix endpoint opts into the network
-            // boundary when no explicit mode was supplied. Windows named
-            // pipes are kernel objects rather than network sockets and must
-            // remain compatible with NetworkMode::Disabled.
+            // boundary when no explicit mode was supplied.
             if self.mode == NetworkMode::Disabled {
                 self.mode = NetworkMode::Enabled;
             }
@@ -527,50 +548,42 @@ impl NetworkPolicy {
     /// Evaluates a domain against the complete network policy.
     ///
     /// Returns the policy result for a hostname without authorizing a socket
-    /// connection. Use a [`ResolvedNetworkTarget`] and the exact connected
+    /// connection. A query with no port cannot use a port-specific grant and
+    /// conservatively applies matching port-specific denials. Use a [`ResolvedNetworkTarget`] and the exact connected
     /// address methods for connection checks.
     pub fn decision_for_domain(&self, domain: &str) -> Result<NetworkDecision, PolicyError> {
-        let domain = normalize_domain(domain)?;
+        let (host, port) = normalize_domain(domain)?;
+        Ok(self.domain_decision(&host, port))
+    }
+
+    fn domain_decision(&self, domain: &str, port: Option<u16>) -> NetworkDecision {
         match self.mode {
-            NetworkMode::Disabled => Ok(NetworkDecision::Deny),
-            NetworkMode::External => Ok(NetworkDecision::ExternallyEnforced),
+            NetworkMode::Disabled => NetworkDecision::Deny,
+            NetworkMode::External => NetworkDecision::ExternallyEnforced,
             NetworkMode::Enabled => match self.domain_mode {
-                DomainMode::Disabled => Ok(NetworkDecision::Deny),
-                DomainMode::Enabled => Ok(
+                DomainMode::Disabled => NetworkDecision::Deny,
+                DomainMode::Enabled => {
                     if matches!(
-                        self.access_for_normalized_domain(&domain),
+                        self.access_for_normalized_domain(domain, port),
                         Some(DomainAccess::Deny)
                     ) {
                         NetworkDecision::Deny
                     } else {
                         NetworkDecision::Allow
-                    },
-                ),
-                DomainMode::Restricted => Ok(
+                    }
+                }
+                DomainMode::Restricted => {
                     if matches!(
-                        self.access_for_normalized_domain(&domain),
+                        self.access_for_normalized_domain(domain, port),
                         Some(DomainAccess::Allow)
                     ) {
                         NetworkDecision::Allow
                     } else {
                         NetworkDecision::Deny
-                    },
-                ),
+                    }
+                }
             },
         }
-    }
-
-    /// Evaluates a resolved target without performing DNS or network I/O.
-    ///
-    /// This is the safe policy-level entry point for a backend that has
-    /// already resolved a host. It checks every captured address and fails
-    /// closed for an empty address list.
-    fn decision_for_resolved_target(
-        &self,
-        target: &ResolvedNetworkTarget,
-    ) -> Result<NetworkDecision, PolicyError> {
-        let resolved_ips: Vec<_> = target.addresses().iter().map(SocketAddr::ip).collect();
-        self.decision_for_domain_with_resolved_ips(target.domain(), &resolved_ips)
     }
 
     /// Evaluates the exact address a backend is about to connect to.
@@ -583,7 +596,9 @@ impl NetworkPolicy {
         target: &ResolvedNetworkTarget,
         connected: SocketAddr,
     ) -> Result<NetworkDecision, PolicyError> {
-        let decision = self.decision_for_resolved_target(target)?;
+        let resolved_ips: Vec<_> = target.addresses().iter().map(SocketAddr::ip).collect();
+        let decision =
+            self.resolved_decision(target.domain(), Some(connected.port()), &resolved_ips)?;
         if !decision.is_allowed() {
             return Ok(decision);
         }
@@ -635,18 +650,27 @@ impl NetworkPolicy {
         domain: &str,
         resolved_ips: &[IpAddr],
     ) -> Result<NetworkDecision, PolicyError> {
-        let normalized_domain = normalize_domain(domain)?;
-        let decision = self.decision_for_domain(&normalized_domain)?;
+        let (host, port) = normalize_domain(domain)?;
+        self.resolved_decision(&host, port, resolved_ips)
+    }
+
+    fn resolved_decision(
+        &self,
+        normalized_domain: &str,
+        port: Option<u16>,
+        resolved_ips: &[IpAddr],
+    ) -> Result<NetworkDecision, PolicyError> {
+        let decision = self.domain_decision(normalized_domain, port);
         if !decision.is_allowed() {
             return Ok(decision);
         }
 
-        if let Some(literal) = parse_ip_literal(&normalized_domain) {
+        if let Some(literal) = parse_ip_literal(normalized_domain) {
             if resolved_ips.iter().any(|ip| *ip != literal) {
                 return Ok(NetworkDecision::Deny);
             }
             return Ok(
-                if self.has_exact_allow(&normalized_domain)
+                if self.has_exact_allow(normalized_domain, port)
                     || self.local_network_access == LocalNetworkAccess::Allow
                     || !is_non_public_ip(literal)
                 {
@@ -658,7 +682,7 @@ impl NetworkPolicy {
         }
 
         let explicit_localhost_allow =
-            normalized_domain == "localhost" && self.has_exact_allow(&normalized_domain);
+            normalized_domain == "localhost" && self.has_exact_allow(normalized_domain, port);
         if normalized_domain == "localhost"
             && self.local_network_access == LocalNetworkAccess::Deny
             && !explicit_localhost_allow
@@ -720,10 +744,14 @@ impl NetworkPolicy {
         Ok(decision)
     }
 
-    fn access_for_normalized_domain(&self, domain: &str) -> Option<DomainAccess> {
+    fn access_for_normalized_domain(
+        &self,
+        domain: &str,
+        port: Option<u16>,
+    ) -> Option<DomainAccess> {
         let mut result = None;
         for rule in &self.domains {
-            if rule.matches(domain) {
+            if rule.applies_to_port(port) && rule.matches(domain) {
                 result = Some(match (result, rule.access()) {
                     (Some(DomainAccess::Deny), _) | (_, DomainAccess::Deny) => DomainAccess::Deny,
                     _ => DomainAccess::Allow,
@@ -733,18 +761,25 @@ impl NetworkPolicy {
         result
     }
 
-    fn has_exact_allow(&self, domain: &str) -> bool {
+    fn has_exact_allow(&self, domain: &str, port: Option<u16>) -> bool {
         self.domains.iter().any(|rule| {
             rule.access() == DomainAccess::Allow
-                && !rule.pattern().contains('*')
-                && !rule.pattern().contains('?')
-                && rule.pattern() == domain
+                && rule.applies_to_port(port)
+                && match &rule.ports {
+                    None => rule.pattern() == domain,
+                    Some(_) => {
+                        let (host, _) = split_port(rule.pattern());
+                        host.strip_prefix('[')
+                            .and_then(|v| v.strip_suffix(']'))
+                            .unwrap_or(host)
+                            == domain
+                    }
+                }
         })
     }
 }
 
 fn normalize_domain_pattern(raw: &str) -> Result<String, PolicyError> {
-    let raw = raw.trim();
     let invalid_syntax = raw.is_empty()
         || raw.contains("://")
         || raw.contains('/')
@@ -781,54 +816,59 @@ fn normalize_domain_pattern(raw: &str) -> Result<String, PolicyError> {
     }
 }
 
-fn normalize_domain(raw: &str) -> Result<String, PolicyError> {
-    let normalized = normalize_domain_pattern(raw)?;
-    if !valid_concrete_host(&normalized) {
-        return Err(PolicyError::InvalidDomainPattern {
-            pattern: raw.to_string(),
-        });
+fn normalize_domain(raw: &str) -> Result<(String, Option<u16>), PolicyError> {
+    let (host, qualifier) = split_port(raw.trim());
+    let invalid = || PolicyError::InvalidDomainPattern {
+        pattern: raw.to_string(),
+    };
+    let port = qualifier
+        .map(|value| parse_port(value).ok_or_else(invalid))
+        .transpose()?;
+    let host = normalize_domain_pattern(host)?;
+    if !valid_concrete_host(&host) {
+        return Err(invalid());
     }
-    Ok(normalized)
+    Ok((host, port))
+}
+
+fn split_port(raw: &str) -> (&str, Option<&str>) {
+    if let Some((host, port)) = raw.rsplit_once("]:")
+        && host.starts_with('[')
+        && host.contains(':')
+    {
+        return (&raw[..host.len() + 1], Some(port));
+    }
+    if let Some((host, port)) = raw.split_once(':')
+        && !port.contains(':')
+    {
+        return (host, Some(port));
+    }
+    (raw, None)
+}
+
+fn parse_port(value: &str) -> Option<u16> {
+    if !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
+}
+
+fn parse_port_range(value: &str) -> Option<std::ops::RangeInclusive<u16>> {
+    let (first, last) = value.split_once('-').unwrap_or((value, value));
+    let (first, last) = (parse_port(first)?, parse_port(last)?);
+    (first <= last).then_some(first..=last)
 }
 
 fn normalize_host(host: &str) -> Option<String> {
-    let host = host.trim();
-    if host.starts_with('[') {
-        let bracketed = host.strip_prefix('[')?;
-        let end = bracketed.find(']')?;
-        let inner = &bracketed[..end];
-        let suffix = &bracketed[end + 1..];
-        if normalize_ip_literal(inner).is_some() {
-            if !suffix.is_empty() && !valid_port_suffix(suffix) {
-                return None;
-            }
-            return normalize_ip_literal(inner).map(|ip| normalize_dns_host_or_ip_literal(&ip));
-        }
+    if let Some(inner) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
+        && let Some(ip) = normalize_ip_literal(inner)
+    {
+        return Some(ip);
     }
-    match host.bytes().filter(|byte| *byte == b':').count() {
-        0 => Some(normalize_dns_host_or_ip_literal(host)),
-        1 => {
-            let (host, port) = host.split_once(':')?;
-            if !valid_port(port) {
-                return None;
-            }
-            Some(normalize_dns_host_or_ip_literal(host))
-        }
-        _ => normalize_ip_literal(host).map(|ip| normalize_dns_host_or_ip_literal(&ip)),
+    if host.contains(':') {
+        return normalize_ip_literal(host);
     }
-}
-
-fn valid_port_suffix(suffix: &str) -> bool {
-    let Some(port) = suffix.strip_prefix(':') else {
-        return false;
-    };
-    valid_port(port)
-}
-
-fn valid_port(port: &str) -> bool {
-    !port.is_empty()
-        && port.bytes().all(|byte| byte.is_ascii_digit())
-        && port.parse::<u16>().is_ok()
+    Some(normalize_dns_host_or_ip_literal(host))
 }
 
 fn normalize_dns_host_or_ip_literal(host: &str) -> String {
@@ -841,14 +881,18 @@ fn normalize_dns_host_or_ip_literal(host: &str) -> String {
 }
 
 fn normalize_ip_literal(host: &str) -> Option<String> {
-    if host.parse::<IpAddr>().is_ok() {
-        return Some(host.to_string());
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Some(ip.to_string());
     }
     for delimiter in ["%25", "%"] {
         if let Some((ip, scope)) = host.split_once(delimiter)
-            && ip.parse::<IpAddr>().is_ok()
+            && let Ok(address) = ip.parse::<std::net::Ipv6Addr>()
+            && !scope.is_empty()
+            && scope
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
         {
-            return Some(format!("{ip}%{scope}"));
+            return Some(format!("{address}%{scope}"));
         }
     }
     None

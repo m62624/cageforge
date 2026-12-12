@@ -553,6 +553,26 @@ async fn concurrent_connection_limit_is_shared_by_gateway_clones() {
     assert!(matches!(first.await.unwrap(), Err(GatewayError::Io { .. })));
 }
 
+#[tokio::test]
+async fn gateway_applies_the_port_ceiling_before_dns_and_at_connect() {
+    let (address, server) = http_server(1).await;
+    let port = address.port();
+    let other = if port == u16::MAX { port - 1 } else { port + 1 };
+    let resolver = StaticResolver::one("localhost", address);
+    let ceiling = NetworkPolicy::enabled()
+        .with_domain_mode(DomainMode::Restricted)
+        .with_domain(format!("localhost:{port}"), DomainAccess::Allow)
+        .unwrap();
+    let policy = effective_network(local_policy("localhost"), ceiling);
+    let gateway = NetworkGateway::new(policy, resolver.clone(), GatewayConfig::new()).unwrap();
+    let denied = raw_http_status(gateway.clone(), "localhost", other).await;
+    assert!(denied.starts_with("HTTP/1.1 403"), "{denied}");
+    assert_eq!(resolver.calls(), 0);
+    let allowed = raw_http_status(gateway, "localhost", port).await;
+    assert!(allowed.starts_with("HTTP/1.1 200"), "{allowed}");
+    assert_eq!(server.await.unwrap().len(), 1);
+}
+
 async fn raw_http_status<R>(gateway: NetworkGateway<R>, host: &str, port: u16) -> String
 where
     R: cageforge_network_proxy::NetworkResolver,

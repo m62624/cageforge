@@ -339,7 +339,7 @@ fn execute_run(
     };
     #[cfg(target_os = "windows")]
     warn_if_windows_setup_is_unavailable(presentation);
-    execute_native(invocation, trace)
+    execute_native(invocation, trace, presentation)
 }
 
 #[cfg(feature = "config")]
@@ -709,9 +709,11 @@ fn platform_minimal_root(current_directory: &Path) -> Result<PathBuf, CliError> 
 fn execute_native(
     invocation: Invocation,
     trace: Option<&mut DiagnosticTraceRecorder>,
+    presentation: &mut Presentation,
 ) -> Result<i32, CliError> {
     let source = invocation.source.clone();
-    execute_native_inner(invocation, trace).map_err(|error| enrich_native_error(source, error))
+    execute_native_inner(invocation, trace, presentation)
+        .map_err(|error| enrich_native_error(source, error))
 }
 
 #[cfg(all(
@@ -721,6 +723,7 @@ fn execute_native(
 fn execute_native_inner(
     invocation: Invocation,
     mut trace: Option<&mut DiagnosticTraceRecorder>,
+    presentation: &mut Presentation,
 ) -> Result<i32, CliError> {
     if let (Some(recorder), Some(backend)) = (trace.as_deref_mut(), TraceBackend::current()) {
         recorder.set_backend(backend);
@@ -734,10 +737,12 @@ fn execute_native_inner(
         cageforge::native_sandbox_with(config)
     })?;
     let request = cageforge::BackendRequest::new(&invocation.command, &invocation.effective);
-    let mut child = match trace.as_deref_mut() {
-        Some(recorder) => backend.launch_with_trace(request, &invocation.context, recorder),
-        None => backend.launch(request, &invocation.context),
-    }?;
+    let mut child = backend.launch_with_warnings(
+        request,
+        &invocation.context,
+        trace.as_deref_mut(),
+        &mut |warning| presentation.launch_warning(warning),
+    )?;
     if let Some(recorder) = trace.as_deref_mut() {
         recorder.record_inherited_workload_output();
     }
@@ -768,6 +773,7 @@ fn enrich_native_error(source: cageforge::ProfileSourceContext, error: CliError)
 fn execute_native(
     _invocation: Invocation,
     _trace: Option<&mut DiagnosticTraceRecorder>,
+    _presentation: &mut Presentation,
 ) -> Result<i32, CliError> {
     let Invocation {
         command,

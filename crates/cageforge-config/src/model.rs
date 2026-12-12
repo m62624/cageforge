@@ -256,7 +256,9 @@ pub(crate) struct RawLocalIpc {
     pub(crate) windows_named_pipe_mode: Option<RawWindowsNamedPipeMode>,
     #[serde(default)]
     pub(crate) unix_sockets: Vec<String>,
+    // Recognize the retired field for a targeted error after platform selection.
     #[serde(default)]
+    #[schemars(skip)]
     pub(crate) named_pipes: Option<Vec<String>>,
 }
 

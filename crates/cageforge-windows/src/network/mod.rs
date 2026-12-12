@@ -3,11 +3,16 @@
 //! Process-wide Windows proxy ingress and per-launch route isolation.
 
 pub(crate) mod attribution;
+mod peer;
 
 use std::collections::{HashMap, HashSet};
 use std::io;
+#[cfg(test)]
 use std::mem::size_of;
-use std::net::{Ipv4Addr, SocketAddrV4, TcpListener as StdTcpListener};
+#[cfg(test)]
+use std::net::TcpListener as StdTcpListener;
+use std::net::{Ipv4Addr, SocketAddrV4};
+#[cfg(test)]
 use std::os::windows::io::{FromRawSocket, RawSocket};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Weak, mpsc};
 use std::thread::JoinHandle;
@@ -18,22 +23,27 @@ use cageforge_network_proxy::{
 };
 use cageforge_policy_compose::EffectiveNetworkPolicy;
 use thiserror::Error;
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
+#[cfg(test)]
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
+use tokio::sync::oneshot;
+#[cfg(test)]
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+#[cfg(test)]
 use tokio::task::JoinSet;
 use tokio::time::timeout;
+#[cfg(test)]
 use windows_sys::Win32::Networking::WinSock::{
     AF_INET, IN_ADDR, IN_ADDR_0, INVALID_SOCKET, IPPROTO_TCP, SO_EXCLUSIVEADDRUSE, SOCK_STREAM,
-    SOCKADDR, SOCKADDR_IN, SOCKET, SOCKET_ERROR, SOL_SOCKET, SOMAXCONN, WSACleanup, WSADATA,
-    WSAGetLastError, WSAStartup, bind, closesocket, listen, setsockopt, socket,
+    SOCKADDR, SOCKADDR_IN, SOCKET, SOCKET_ERROR, SOL_SOCKET, SOMAXCONN, WSAGetLastError, bind,
+    closesocket, listen, setsockopt, socket,
 };
+use windows_sys::Win32::Networking::WinSock::{WSACleanup, WSADATA, WSAStartup};
 
-use crate::network::attribution::{
-    WindowsNetworkAttributionError, restricting_sids_for_tcp_connection,
-};
+use crate::network::attribution::WindowsNetworkAttributionError;
+#[cfg(test)]
+use crate::network::attribution::restricting_sids_for_tcp_connection;
 
-const AUTHENTICATED_BRIDGE_BUFFER_BYTES: usize = 64 * 1024;
 const MAX_PRE_ATTRIBUTION_CONNECTIONS: usize = 256;
 const MAX_ROUTE_SID_ATTEMPTS: usize = 64;
 const WINSOCK_VERSION_2_2: u16 = 0x0202;
@@ -61,29 +71,17 @@ struct RouteServices {
     gateway: NetworkGateway<SystemResolver>,
     ingress_key: GatewayIngressKey,
     handshake_timeout: Duration,
-    relay_idle_timeout: Duration,
 }
 
 struct WinsockSession;
 
+#[cfg(test)]
 struct RawSocketGuard(SOCKET);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct IngressIdentity {
     owner_sid: String,
-    addresses: ProxyAddresses,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct ProxyAddresses {
-    http: SocketAddrV4,
-    socks: SocketAddrV4,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ProxyProtocol {
-    Http,
-    Socks5,
+    address: SocketAddrV4,
 }
 
 type RouteRegistry = Arc<Mutex<HashMap<String, Arc<RouteServices>>>>;
@@ -97,15 +95,21 @@ struct SharedIngressRegistry {
 
 struct WindowsIngressRecovery {
     thread: Option<JoinHandle<Result<(), WindowsNetworkRuntimeFailure>>>,
-    ports: [u16; 2],
+    port: u16,
     winsock: Option<WinsockSession>,
 }
 
 /// Failure while constructing the shared Windows ingress or one isolated route.
 #[derive(Debug, Error)]
 pub enum WindowsNetworkGatewayError {
-    /// Setup did not provide exactly two distinct fixed ports.
-    #[error("Windows proxy ingress requires two distinct non-zero ports, found {ports:?}")]
+    /// The verified offline-account receiver could not be started.
+    #[error("failed to start the Windows proxy receiver: {source}")]
+    PeerStart {
+        /// Runner or receiver setup failure.
+        source: io::Error,
+    },
+    /// Setup did not provide exactly one fixed port.
+    #[error("Windows proxy ingress requires one non-zero port, found {ports:?}")]
     InvalidProxyPorts {
         /// Rejected setup ports.
         ports: Vec<u16>,
@@ -266,6 +270,12 @@ pub enum WindowsNetworkRuntimeError {
 /// A typed failure produced by the process-wide Windows ingress thread.
 #[derive(Debug, Error)]
 pub enum WindowsNetworkRuntimeFailure {
+    /// The private transport to the named receiver failed.
+    #[error("Windows proxy receiver channel failed: {source}")]
+    PeerChannel {
+        /// Native channel or protocol failure.
+        source: io::Error,
+    },
     /// Tokio could not construct the dedicated runtime.
     #[error("failed to construct the Windows proxy ingress runtime: {source}")]
     RuntimeConstruction {
@@ -301,6 +311,7 @@ pub enum WindowsNetworkRuntimeFailure {
 
 #[derive(Debug, Error)]
 enum WindowsNetworkIngressError {
+    #[cfg(test)]
     #[error("failed to read accepted Windows proxy {endpoint} address: {source}")]
     Address {
         endpoint: &'static str,
@@ -323,8 +334,8 @@ enum WindowsNetworkIngressError {
         #[source]
         source: io::Error,
     },
-    #[error("connection on the Windows {protocol} ingress used another proxy protocol")]
-    ProtocolMismatch { protocol: &'static str },
+    #[error("proxy client closed before sending a protocol byte")]
+    ClientDisconnected,
     #[error("failed to authenticate the private Windows gateway bridge: {source}")]
     GatewayAuthentication {
         #[source]
@@ -335,13 +346,8 @@ enum WindowsNetworkIngressError {
         #[source]
         source: GatewayError,
     },
-    #[error("Windows proxy {direction} relay failed: {source}")]
-    Relay {
-        direction: &'static str,
-        #[source]
-        source: io::Error,
-    },
     #[error("Windows proxy attribution worker panicked or was cancelled")]
+    #[cfg(test)]
     AttributionWorker,
 }
 
@@ -349,14 +355,40 @@ static SHARED_INGRESSES: LazyLock<(Mutex<SharedIngressRegistry>, Condvar)> =
     LazyLock::new(|| (Mutex::new(SharedIngressRegistry::default()), Condvar::new()));
 
 impl WindowsProxyIngress {
-    pub(crate) fn shared(
+    pub(crate) fn for_setup(
+        setup: &crate::setup::WindowsSetupDetails,
+        resources: &crate::setup::verification::PinnedRunnerResources,
+    ) -> Result<Arc<Self>, WindowsNetworkGatewayError> {
+        Self::shared_with(setup.owner_sid(), setup.proxy_ports(), |identity| {
+            let session = peer::Session::start(setup, resources, identity.address.port())
+                .map_err(|source| WindowsNetworkGatewayError::PeerStart { source })?;
+            Self::start_with(identity, move |routes, ready, shutdown| {
+                session.run(routes, ready, shutdown)
+            })
+        })
+    }
+
+    #[cfg(test)]
+    fn shared(owner_sid: &str, ports: &[u16]) -> Result<Arc<Self>, WindowsNetworkGatewayError> {
+        Self::shared_with(owner_sid, ports, |identity| {
+            let winsock = initialize_winsock()?;
+            let listener = exclusive_listener(identity.address)?;
+            Self::start_with(identity, move |routes, ready, shutdown| {
+                let _winsock = winsock;
+                run_ingress(listener, routes, ready, shutdown)
+            })
+        })
+    }
+
+    fn shared_with(
         owner_sid: &str,
         ports: &[u16],
+        start: impl FnOnce(IngressIdentity) -> Result<Self, WindowsNetworkGatewayError>,
     ) -> Result<Arc<Self>, WindowsNetworkGatewayError> {
-        let addresses = ProxyAddresses::from_setup_ports(ports)?;
+        let address = ingress_address(ports)?;
         let identity = IngressIdentity {
             owner_sid: owner_sid.to_string(),
-            addresses,
+            address,
         };
         loop {
             let existing = {
@@ -418,15 +450,10 @@ impl WindowsProxyIngress {
             if let Some(port) = shared
                 .ingresses
                 .keys()
-                .flat_map(|key| [key.addresses.http.port(), key.addresses.socks.port()])
+                .map(|key| key.address.port())
                 .chain(shared.retiring_ports.iter().copied())
-                .chain(
-                    shared
-                        .starting
-                        .iter()
-                        .flat_map(|key| [key.addresses.http.port(), key.addresses.socks.port()]),
-                )
-                .find(|port| *port == addresses.http.port() || *port == addresses.socks.port())
+                .chain(shared.starting.iter().map(|key| key.address.port()))
+                .find(|port| *port == address.port())
             {
                 return Err(WindowsNetworkGatewayError::PortOwnedByDifferentSetup { port });
             }
@@ -436,7 +463,7 @@ impl WindowsProxyIngress {
             // Native listener creation and readiness may perform blocking I/O
             // and join a failed startup thread; never do either under the
             // process-wide registry mutex.
-            let started = Self::start(identity.clone());
+            let started = start(identity.clone());
             let mut shared = match registry.lock() {
                 Ok(shared) => shared,
                 Err(_) => {
@@ -468,14 +495,12 @@ impl WindowsProxyIngress {
         self.check_health()
             .map_err(|source| WindowsNetworkGatewayError::ExistingRuntime { source })?;
         let handshake_timeout = config.handshake_timeout();
-        let relay_idle_timeout = config.relay_idle_timeout();
         let gateway = NetworkGateway::with_system_resolver(policy, config)
             .map_err(|source| WindowsNetworkGatewayError::GatewayInitialization { source })?;
         let services = Arc::new(RouteServices {
             ingress_key: gateway.ingress_key(),
             gateway,
             handshake_timeout,
-            relay_idle_timeout,
         });
         let mut routes = self
             .routes
@@ -498,8 +523,8 @@ impl WindowsProxyIngress {
         })
     }
 
-    pub(crate) fn addresses(&self) -> ProxyAddresses {
-        self.identity.addresses
+    pub(crate) fn address(&self) -> SocketAddrV4 {
+        self.identity.address
     }
 
     pub(crate) fn check_health(&self) -> Result<(), WindowsNetworkRuntimeError> {
@@ -571,10 +596,17 @@ impl WindowsProxyIngress {
         }
     }
 
-    fn start(identity: IngressIdentity) -> Result<Self, WindowsNetworkGatewayError> {
+    fn start_with(
+        identity: IngressIdentity,
+        run: impl FnOnce(
+            RouteRegistry,
+            mpsc::SyncSender<Result<(), WindowsNetworkRuntimeFailure>>,
+            oneshot::Receiver<()>,
+        ) -> Result<(), WindowsNetworkRuntimeFailure>
+        + Send
+        + 'static,
+    ) -> Result<Self, WindowsNetworkGatewayError> {
         let winsock = initialize_winsock()?;
-        let http = exclusive_listener(ProxyProtocol::Http, identity.addresses.http)?;
-        let socks = exclusive_listener(ProxyProtocol::Socks5, identity.addresses.socks)?;
         let routes = Arc::new(Mutex::new(HashMap::new()));
         let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
         let (shutdown_sender, shutdown_receiver) = oneshot::channel();
@@ -582,13 +614,10 @@ impl WindowsProxyIngress {
             .name(PROXY_INGRESS_THREAD_NAME.to_owned())
             .spawn({
                 let routes = Arc::clone(&routes);
-                move || run_ingress(http, socks, routes, ready_sender, shutdown_receiver)
+                move || run(routes, ready_sender, shutdown_receiver)
             })
             .map_err(|source| WindowsNetworkGatewayError::ThreadSpawn { source })?;
-        let ports = [
-            identity.addresses.http.port(),
-            identity.addresses.socks.port(),
-        ];
+        let port = identity.address.port();
         match ready_receiver.recv_timeout(INGRESS_STARTUP_WAIT_TIMEOUT) {
             Ok(Ok(())) => Ok(Self {
                 identity,
@@ -599,17 +628,17 @@ impl WindowsProxyIngress {
             }),
             Ok(Err(source)) => {
                 let _ = shutdown_sender.send(());
-                retain_ingress_thread(thread, ports, Some(winsock));
+                retain_ingress_thread(thread, port, Some(winsock));
                 Err(WindowsNetworkGatewayError::RuntimeStartup { source })
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 let _ = shutdown_sender.send(());
-                retain_ingress_thread(thread, ports, Some(winsock));
+                retain_ingress_thread(thread, port, Some(winsock));
                 Err(WindowsNetworkGatewayError::StartupChannelClosed)
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let _ = shutdown_sender.send(());
-                retain_ingress_thread(thread, ports, Some(winsock));
+                retain_ingress_thread(thread, port, Some(winsock));
                 Err(WindowsNetworkGatewayError::StartupWaitTimeout)
             }
         }
@@ -635,17 +664,14 @@ fn wait_for_starting_ingress<'registry>(
 
 impl Drop for WindowsProxyIngress {
     fn drop(&mut self) {
-        let ports = [
-            self.identity.addresses.http.port(),
-            self.identity.addresses.socks.port(),
-        ];
-        // Remove the weak entry and reserve both fixed ports only for this
+        let port = self.identity.address.port();
+        // Remove the weak entry and reserve the fixed port only for this
         // short critical section. The reservation prevents a replacement
         // ingress from racing the old listeners while the runtime is joined,
         // without holding the registry mutex during shutdown or I/O.
         if let Ok(mut registry) = SHARED_INGRESSES.0.lock() {
             registry.ingresses.remove(&self.identity);
-            registry.retiring_ports.extend(ports);
+            registry.retiring_ports.insert(port);
         }
         let shutdown_sender = match self.shutdown.get_mut() {
             Ok(sender) => sender.take(),
@@ -656,38 +682,32 @@ impl Drop for WindowsProxyIngress {
         }
         let _ = self.shutdown_with_timeout(INGRESS_SHUTDOWN_TIMEOUT);
         if let Some(thread) = self.take_thread() {
-            retain_ingress_thread(thread, ports, self.winsock.take());
+            retain_ingress_thread(thread, port, self.winsock.take());
         } else if let Ok(mut registry) = SHARED_INGRESSES.0.lock() {
-            remove_retiring_ports(&mut registry, ports);
+            registry.retiring_ports.remove(&port);
         }
     }
 }
 
 fn retain_ingress_thread(
     thread: JoinHandle<Result<(), WindowsNetworkRuntimeFailure>>,
-    ports: [u16; 2],
+    port: u16,
     winsock: Option<WinsockSession>,
 ) {
     // The ingress thread owns the listeners and may still accept connections.
     // Keep its Winsock session and reserved port names alive until the thread
     // has exited, otherwise a replacement could impersonate the old gateway.
     if let Ok(mut registry) = SHARED_INGRESSES.0.lock() {
-        registry.retiring_ports.extend(ports);
+        registry.retiring_ports.insert(port);
     }
     let recovery = WindowsIngressRecovery {
         thread: Some(thread),
-        ports,
+        port,
         winsock,
     };
     let _ = std::thread::Builder::new()
         .name(PROXY_INGRESS_RECOVERY_THREAD_NAME.to_owned())
         .spawn(move || recovery.join());
-}
-
-fn remove_retiring_ports(registry: &mut SharedIngressRegistry, ports: [u16; 2]) {
-    for port in ports {
-        registry.retiring_ports.remove(&port);
-    }
 }
 
 impl WindowsIngressRecovery {
@@ -696,7 +716,7 @@ impl WindowsIngressRecovery {
             let _ = thread.join();
         }
         if let Ok(mut registry) = SHARED_INGRESSES.0.lock() {
-            remove_retiring_ports(&mut registry, self.ports);
+            registry.retiring_ports.remove(&self.port);
         }
         self.winsock.take();
     }
@@ -718,8 +738,8 @@ impl WindowsProxyRoute {
         &self.sid
     }
 
-    pub(crate) fn addresses(&self) -> ProxyAddresses {
-        self.ingress.addresses()
+    pub(crate) fn address(&self) -> SocketAddrV4 {
+        self.ingress.address()
     }
 
     pub(crate) fn check_health(&self) -> Result<(), WindowsNetworkRuntimeError> {
@@ -753,34 +773,12 @@ fn remove_route_if_owned(
     }
 }
 
-impl ProxyAddresses {
-    pub(crate) fn from_setup_ports(ports: &[u16]) -> Result<Self, WindowsNetworkGatewayError> {
-        if ports.len() != 2 || ports[0] == 0 || ports[1] == 0 || ports[0] == ports[1] {
-            return Err(WindowsNetworkGatewayError::InvalidProxyPorts {
-                ports: ports.to_vec(),
-            });
-        }
-        Ok(Self {
-            http: SocketAddrV4::new(Ipv4Addr::LOCALHOST, ports[0]),
-            socks: SocketAddrV4::new(Ipv4Addr::LOCALHOST, ports[1]),
-        })
-    }
-
-    pub(crate) const fn http(self) -> SocketAddrV4 {
-        self.http
-    }
-
-    pub(crate) const fn socks(self) -> SocketAddrV4 {
-        self.socks
-    }
-}
-
-impl ProxyProtocol {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Http => "HTTP",
-            Self::Socks5 => "SOCKS5",
-        }
+fn ingress_address(ports: &[u16]) -> Result<SocketAddrV4, WindowsNetworkGatewayError> {
+    match ports {
+        [port] if *port != 0 => Ok(SocketAddrV4::new(Ipv4Addr::LOCALHOST, *port)),
+        _ => Err(WindowsNetworkGatewayError::InvalidProxyPorts {
+            ports: ports.to_vec(),
+        }),
     }
 }
 
@@ -794,6 +792,7 @@ impl Drop for WinsockSession {
 }
 
 #[allow(unsafe_code)]
+#[cfg(test)]
 impl Drop for RawSocketGuard {
     fn drop(&mut self) {
         if self.0 != INVALID_SOCKET {
@@ -804,6 +803,7 @@ impl Drop for RawSocketGuard {
     }
 }
 
+#[cfg(test)]
 impl RawSocketGuard {
     fn take(&mut self) -> SOCKET {
         std::mem::replace(&mut self.0, INVALID_SOCKET)
@@ -827,11 +827,9 @@ fn initialize_winsock() -> Result<WinsockSession, WindowsNetworkGatewayError> {
 }
 
 #[allow(unsafe_code)]
-fn exclusive_listener(
-    protocol: ProxyProtocol,
-    address: SocketAddrV4,
-) -> Result<StdTcpListener, WindowsNetworkGatewayError> {
-    let label = protocol.label();
+#[cfg(test)]
+fn exclusive_listener(address: SocketAddrV4) -> Result<StdTcpListener, WindowsNetworkGatewayError> {
+    let label = "HTTP/SOCKS5";
     let socket = unsafe { socket(AF_INET as i32, SOCK_STREAM, IPPROTO_TCP) };
     if socket == INVALID_SOCKET {
         return Err(WindowsNetworkGatewayError::ListenerSocket {
@@ -898,9 +896,9 @@ fn exclusive_listener(
     Ok(listener)
 }
 
+#[cfg(test)]
 fn run_ingress(
-    http: StdTcpListener,
-    socks: StdTcpListener,
+    listener: StdTcpListener,
     routes: RouteRegistry,
     ready: mpsc::SyncSender<Result<(), WindowsNetworkRuntimeFailure>>,
     shutdown: oneshot::Receiver<()>,
@@ -918,21 +916,11 @@ fn run_ingress(
         }
     };
     runtime.block_on(async move {
-        let http = match TcpListener::from_std(http) {
+        let listener = match TcpListener::from_std(listener) {
             Ok(listener) => listener,
             Err(source) => {
                 let _ = ready.send(Err(WindowsNetworkRuntimeFailure::ListenerRegistration {
-                    protocol: ProxyProtocol::Http.label(),
-                    source,
-                }));
-                return Ok(());
-            }
-        };
-        let socks = match TcpListener::from_std(socks) {
-            Ok(listener) => listener,
-            Err(source) => {
-                let _ = ready.send(Err(WindowsNetworkRuntimeFailure::ListenerRegistration {
-                    protocol: ProxyProtocol::Socks5.label(),
+                    protocol: "HTTP/SOCKS5",
                     source,
                 }));
                 return Ok(());
@@ -941,13 +929,13 @@ fn run_ingress(
         ready
             .send(Ok(()))
             .map_err(|_| WindowsNetworkRuntimeFailure::StartupReceiverClosed)?;
-        serve_ingress(http, socks, routes, shutdown).await
+        serve_ingress(listener, routes, shutdown).await
     })
 }
 
+#[cfg(test)]
 async fn serve_ingress(
-    http: TcpListener,
-    socks: TcpListener,
+    listener: TcpListener,
     routes: RouteRegistry,
     mut shutdown: oneshot::Receiver<()>,
 ) -> Result<(), WindowsNetworkRuntimeFailure> {
@@ -960,29 +948,15 @@ async fn serve_ingress(
                 while connections.join_next().await.is_some() {}
                 return Ok(());
             },
-            accepted = http.accept() => {
+            accepted = listener.accept() => {
                 let (stream, _) = accepted.map_err(|source| WindowsNetworkRuntimeFailure::Listener {
-                    protocol: ProxyProtocol::Http.label(),
+                    protocol: "HTTP/SOCKS5",
                     source,
                 })?;
                 spawn_connection(
                     &mut connections,
                     Arc::clone(&pre_attribution),
                     Arc::clone(&routes),
-                    ProxyProtocol::Http,
-                    stream,
-                );
-            }
-            accepted = socks.accept() => {
-                let (stream, _) = accepted.map_err(|source| WindowsNetworkRuntimeFailure::Listener {
-                    protocol: ProxyProtocol::Socks5.label(),
-                    source,
-                })?;
-                spawn_connection(
-                    &mut connections,
-                    Arc::clone(&pre_attribution),
-                    Arc::clone(&routes),
-                    ProxyProtocol::Socks5,
                     stream,
                 );
             }
@@ -995,24 +969,24 @@ async fn serve_ingress(
     }
 }
 
+#[cfg(test)]
 fn spawn_connection(
     connections: &mut JoinSet<()>,
     pre_attribution: Arc<Semaphore>,
     routes: RouteRegistry,
-    protocol: ProxyProtocol,
     stream: TcpStream,
 ) {
     let Ok(permit) = pre_attribution.try_acquire_owned() else {
         return;
     };
     connections.spawn(async move {
-        let _ = serve_connection(stream, protocol, routes, permit).await;
+        let _ = serve_connection(stream, routes, permit).await;
     });
 }
 
+#[cfg(test)]
 async fn serve_connection(
     stream: TcpStream,
-    protocol: ProxyProtocol,
     routes: RouteRegistry,
     pre_attribution_permit: OwnedSemaphorePermit,
 ) -> Result<(), WindowsNetworkIngressError> {
@@ -1028,16 +1002,30 @@ async fn serve_connection(
             endpoint: "peer",
             source,
         })?;
+    serve_attributed_stream(stream, local, peer, routes, pre_attribution_permit).await
+}
+
+#[cfg(test)]
+async fn serve_attributed_stream<S>(
+    stream: S,
+    local: std::net::SocketAddr,
+    peer: std::net::SocketAddr,
+    routes: RouteRegistry,
+    pre_attribution_permit: OwnedSemaphorePermit,
+) -> Result<(), WindowsNetworkIngressError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+{
     let restricting_sids =
         tokio::task::spawn_blocking(move || restricting_sids_for_tcp_connection(local, peer))
             .await
             .map_err(|_| WindowsNetworkIngressError::AttributionWorker)??;
     let route = registered_route_for_sids(&routes, &restricting_sids)?;
-    verify_protocol_while_admitted(
-        &stream,
-        protocol,
+    let mut stream = tokio::io::BufReader::with_capacity(1, stream);
+    wait_for_protocol_while_admitted(
+        &mut stream,
         route.handshake_timeout,
-        pre_attribution_permit,
+        &pre_attribution_permit,
     )
     .await?;
     serve_authenticated_route(stream, route).await
@@ -1063,96 +1051,48 @@ fn registered_route_for_sids(
     }
 }
 
-async fn verify_protocol(
-    stream: &TcpStream,
-    protocol: ProxyProtocol,
+async fn wait_for_protocol_while_admitted<S: tokio::io::AsyncBufRead + Unpin>(
+    stream: &mut S,
     handshake_timeout: Duration,
+    _pre_attribution_permit: &tokio::sync::OwnedSemaphorePermit,
 ) -> Result<(), WindowsNetworkIngressError> {
-    let mut first = [0];
-    let read = timeout(handshake_timeout, stream.peek(&mut first))
+    use tokio::io::AsyncBufReadExt;
+    let bytes = timeout(handshake_timeout, stream.fill_buf())
         .await
         .map_err(|_| WindowsNetworkIngressError::ProtocolTimeout {
-            protocol: protocol.label(),
+            protocol: "HTTP/SOCKS5",
         })?
         .map_err(|source| WindowsNetworkIngressError::ProtocolRead {
-            protocol: protocol.label(),
+            protocol: "HTTP/SOCKS5",
             source,
         })?;
-    let matches = match protocol {
-        ProxyProtocol::Http => read != 0 && first[0] != 0x05,
-        ProxyProtocol::Socks5 => read != 0 && first[0] == 0x05,
-    };
-    if matches {
-        Ok(())
-    } else {
-        Err(WindowsNetworkIngressError::ProtocolMismatch {
-            protocol: protocol.label(),
-        })
+    if bytes.is_empty() {
+        return Err(WindowsNetworkIngressError::ClientDisconnected);
     }
-}
-
-async fn verify_protocol_while_admitted(
-    stream: &TcpStream,
-    protocol: ProxyProtocol,
-    handshake_timeout: Duration,
-    pre_attribution_permit: OwnedSemaphorePermit,
-) -> Result<(), WindowsNetworkIngressError> {
-    let result = verify_protocol(stream, protocol, handshake_timeout).await;
-    drop(pre_attribution_permit);
-    result
-}
-
-async fn serve_authenticated_route(
-    stream: TcpStream,
-    route: Arc<RouteServices>,
-) -> Result<(), WindowsNetworkIngressError> {
-    let (mut trusted_bridge, gateway_stream) = tokio::io::duplex(AUTHENTICATED_BRIDGE_BUFFER_BYTES);
-    route
-        .ingress_key
-        .authenticate(&mut trusted_bridge)
-        .await
-        .map_err(|source| WindowsNetworkIngressError::GatewayAuthentication { source })?;
-    let (client_reader, client_writer) = tokio::io::split(stream);
-    let (trusted_reader, trusted_writer) = tokio::io::split(trusted_bridge);
-    let gateway = route.gateway.serve_connection(gateway_stream);
-    let to_gateway = relay_direction("client-to-gateway", client_reader, trusted_writer);
-    let to_client = relay_direction("gateway-to-client", trusted_reader, client_writer);
-    tokio::pin!(gateway, to_gateway, to_client);
-    tokio::select! {
-        result = &mut gateway => result.map_err(|source| WindowsNetworkIngressError::Gateway { source })?,
-        result = &mut to_client => return result,
-        result = &mut to_gateway => {
-            result?;
-            tokio::select! {
-                result = &mut gateway => result.map_err(|source| WindowsNetworkIngressError::Gateway { source })?,
-                result = &mut to_client => return result,
-            }
-        }
-    }
-    timeout(route.relay_idle_timeout, &mut to_client)
-        .await
-        .map_err(|_| WindowsNetworkIngressError::ProtocolTimeout {
-            protocol: "gateway response relay",
-        })??;
     Ok(())
 }
 
-async fn relay_direction<R, W>(
-    direction: &'static str,
-    mut reader: R,
-    mut writer: W,
+async fn serve_authenticated_route<S>(
+    stream: S,
+    route: Arc<RouteServices>,
 ) -> Result<(), WindowsNetworkIngressError>
 where
-    R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
 {
-    tokio::io::copy(&mut reader, &mut writer)
+    // The trusted ingress supplies this prefix after it has identified the route.
+    let mut proof = Vec::new();
+    route
+        .ingress_key
+        .authenticate(&mut proof)
         .await
-        .map_err(|source| WindowsNetworkIngressError::Relay { direction, source })?;
-    writer
-        .shutdown()
+        .map_err(|source| WindowsNetworkIngressError::GatewayAuthentication { source })?;
+    let (reader, writer) = tokio::io::split(stream);
+    let authenticated = tokio::io::join(std::io::Cursor::new(proof).chain(reader), writer);
+    route
+        .gateway
+        .serve_connection(authenticated)
         .await
-        .map_err(|source| WindowsNetworkIngressError::Relay { direction, source })
+        .map_err(|source| WindowsNetworkIngressError::Gateway { source })
 }
 
 fn random_route_sid() -> Result<String, WindowsNetworkGatewayError> {
@@ -1200,34 +1140,36 @@ mod tests {
     use cageforge_policy::NetworkPolicy;
     use cageforge_policy_compose::{CompositionRequest, PolicyCeiling, compose};
     use pretty_assertions::assert_eq;
-    use tokio::io::AsyncWriteExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::sync::Semaphore;
     use tokio::time::timeout;
 
     use super::{
-        IngressIdentity, ProxyAddresses, ProxyProtocol, RouteServices, SHARED_INGRESSES,
-        SharedIngressRegistry, WindowsNetworkGatewayError, WindowsNetworkIngressError,
-        WindowsNetworkRuntimeError, WindowsProxyIngress, exclusive_listener, initialize_winsock,
+        IngressIdentity, RouteServices, SHARED_INGRESSES, SharedIngressRegistry,
+        WindowsNetworkGatewayError, WindowsNetworkIngressError, WindowsNetworkRuntimeError,
+        WindowsProxyIngress, exclusive_listener, ingress_address, initialize_winsock,
         random_route_sid, registered_route_for_sids, remove_route_if_owned,
-        verify_protocol_while_admitted, wait_for_starting_ingress,
+        wait_for_protocol_while_admitted, wait_for_starting_ingress,
     };
 
     #[test]
-    fn setup_ports_have_fixed_protocol_roles() {
-        let addresses = ProxyAddresses::from_setup_ports(&[49_152, 49_153]).expect("ports");
-
-        assert_eq!(addresses.http().port(), 49_152);
-        assert_eq!(addresses.socks().port(), 49_153);
-        assert!(matches!(
-            ProxyAddresses::from_setup_ports(&[49_152, 49_152]),
-            Err(WindowsNetworkGatewayError::InvalidProxyPorts { .. })
-        ));
+    fn setup_requires_one_loopback_ingress_port() {
+        assert_eq!(
+            ingress_address(&[49152]).unwrap(),
+            std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, 49152)
+        );
+        for invalid in [&[][..], &[0], &[49152, 49153]] {
+            assert!(matches!(
+                ingress_address(invalid),
+                Err(WindowsNetworkGatewayError::InvalidProxyPorts { .. })
+            ));
+        }
     }
 
     #[test]
     fn route_selection_requires_exactly_one_registered_sid() {
-        let route = route_services();
+        let route = route_services(NetworkPolicy::unrestricted());
         let routes = Arc::new(Mutex::new(HashMap::from([
             ("S-1-5-21-1-2-3-4".to_string(), Arc::clone(&route)),
             ("S-1-5-21-5-6-7-8".to_string(), Arc::clone(&route)),
@@ -1256,7 +1198,7 @@ mod tests {
 
     #[test]
     fn poisoned_route_registry_is_not_recovered_during_cleanup() {
-        let route = route_services();
+        let route = route_services(NetworkPolicy::unrestricted());
         let sid = "S-1-5-21-1-2-3-4";
         let routes = Arc::new(Mutex::new(HashMap::from([(
             sid.to_string(),
@@ -1281,22 +1223,13 @@ mod tests {
     #[test]
     fn ingress_replacement_waits_for_old_listeners_to_close() {
         let winsock = initialize_winsock().expect("Winsock for test ingress");
-        let first = exclusive_listener(
-            ProxyProtocol::Http,
-            std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
-        )
-        .expect("first test ingress listener");
+        let first = exclusive_listener(std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
+            .expect("first test ingress listener");
         let first_port = first.local_addr().expect("first listener address").port();
-        let second = exclusive_listener(
-            ProxyProtocol::Socks5,
-            std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
-        )
-        .expect("second test ingress listener");
-        let second_port = second.local_addr().expect("second listener address").port();
-        let ports = [first_port, second_port];
+        let ports = [first_port];
         let identity = IngressIdentity {
-            owner_sid: format!("test-owner-{first_port}-{second_port}"),
-            addresses: ProxyAddresses::from_setup_ports(&ports).expect("test ingress ports"),
+            owner_sid: format!("test-owner-{first_port}"),
+            address: ingress_address(&ports).expect("test ingress ports"),
         };
         let replacement_identity = format!("{}-replacement", identity.owner_sid);
         let (shutdown_sender, shutdown_receiver) = tokio::sync::oneshot::channel();
@@ -1307,7 +1240,6 @@ mod tests {
             shutdown_seen_sender.send(()).expect("shutdown observer");
             release_receiver.recv().expect("release old listeners");
             drop(first);
-            drop(second);
             Ok(())
         });
         let ingress = Arc::new(WindowsProxyIngress {
@@ -1364,12 +1296,11 @@ mod tests {
             release_receiver.recv().expect("release test ingress");
             Ok(())
         });
-        let addresses =
-            ProxyAddresses::from_setup_ports(&[49_154, 49_155]).expect("test ingress ports");
+        let address = ingress_address(&[49_154]).expect("test ingress ports");
         let ingress = WindowsProxyIngress {
             identity: IngressIdentity {
                 owner_sid: "bounded-shutdown-test".to_string(),
-                addresses,
+                address,
             },
             routes: Arc::new(Mutex::new(HashMap::new())),
             thread: Mutex::new(Some(thread)),
@@ -1408,29 +1339,15 @@ mod tests {
     #[test]
     fn concurrent_shared_calls_coalesce_one_ingress() {
         let _winsock = initialize_winsock().expect("Winsock for concurrent ingress test");
-        let http = exclusive_listener(
-            ProxyProtocol::Http,
-            std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
-        )
-        .expect("reserve concurrent HTTP test port");
+        let http = exclusive_listener(std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
+            .expect("reserve concurrent HTTP test port");
         let http_port = http
             .local_addr()
             .expect("concurrent HTTP test address")
             .port();
-        let socks = exclusive_listener(
-            ProxyProtocol::Socks5,
-            std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
-        )
-        .expect("reserve concurrent SOCKS5 test port");
-        let socks_port = socks
-            .local_addr()
-            .expect("concurrent SOCKS5 test address")
-            .port();
         drop(http);
-        drop(socks);
-
-        let ports = [http_port, socks_port];
-        let owner = format!("concurrent-ingress-test-{http_port}-{socks_port}");
+        let ports = [http_port];
+        let owner = format!("concurrent-ingress-test-{http_port}");
         let barrier = Arc::new(Barrier::new(2));
         let first_barrier = Arc::clone(&barrier);
         let first_owner = owner.clone();
@@ -1455,25 +1372,16 @@ mod tests {
         drop(first);
         drop(second);
 
-        for (protocol, port) in [
-            (ProxyProtocol::Http, http_port),
-            (ProxyProtocol::Socks5, socks_port),
-        ] {
-            let listener = exclusive_listener(
-                protocol,
-                std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
-            )
-            .expect("coalesced ingress released its listener");
-            drop(listener);
-        }
+        let _released =
+            exclusive_listener(std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, http_port))
+                .expect("coalesced ingress released its listener");
     }
 
     #[test]
     fn starting_ingress_wait_has_a_bounded_deadline() {
         let identity = IngressIdentity {
             owner_sid: "bounded-startup-test".to_string(),
-            addresses: ProxyAddresses::from_setup_ports(&[49_152, 49_153])
-                .expect("test ingress ports"),
+            address: ingress_address(&[49_152]).expect("test ingress ports"),
         };
         let registry = Mutex::new(SharedIngressRegistry::default());
         let ready = Condvar::new();
@@ -1510,40 +1418,98 @@ mod tests {
         let permit = Arc::clone(&admission)
             .try_acquire_owned()
             .expect("one admission permit");
-        let verification = verify_protocol_while_admitted(
-            &server,
-            ProxyProtocol::Http,
-            Duration::from_secs(1),
-            permit,
-        );
-        tokio::pin!(verification);
+        let mut server = tokio::io::BufReader::with_capacity(1, server);
+        {
+            let verification =
+                wait_for_protocol_while_admitted(&mut server, Duration::from_secs(1), &permit);
+            tokio::pin!(verification);
 
-        assert!(
-            timeout(Duration::from_millis(20), &mut verification)
-                .await
-                .is_err()
-        );
-        assert_eq!(admission.available_permits(), 0);
+            assert!(
+                timeout(Duration::from_millis(20), &mut verification)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(admission.available_permits(), 0);
 
-        client.write_all(b"G").await.expect("HTTP protocol byte");
-        verification.await.expect("protocol verification");
+            client.write_all(b"G").await.expect("HTTP protocol byte");
+            verification.await.expect("protocol verification");
+        }
+        drop(permit);
         assert_eq!(admission.available_permits(), 1);
+        assert_eq!(
+            server.read_u8().await.expect("preserved protocol byte"),
+            b'G'
+        );
     }
 
-    fn route_services() -> Arc<RouteServices> {
-        let policy = effective_network();
+    #[tokio::test]
+    async fn http_client_disconnect_preserves_next_socks_policy_reply() {
+        let policy = NetworkPolicy::enabled()
+            .with_domain_mode(cageforge_policy::DomainMode::Restricted)
+            .with_domain("allowed.test", cageforge_policy::DomainAccess::Allow)
+            .expect("fixture policy");
+        let route = route_services(policy);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for index in 0..2 {
+                let (socket, _) = listener.accept().await.unwrap();
+                let result = super::serve_authenticated_route(socket, Arc::clone(&route)).await;
+                if index == 1 {
+                    assert!(
+                        matches!(
+                            result,
+                            Err(WindowsNetworkIngressError::Gateway {
+                                source: cageforge_network_proxy::GatewayError::PolicyDenied { .. },
+                            })
+                        ),
+                        "{result:?}"
+                    );
+                }
+            }
+        });
+        timeout(Duration::from_secs(10), async {
+            let mut http = TcpStream::connect(address).await.unwrap();
+            http.write_all(b"CONNECT denied.test:80 HTTP/1.1\r\nHost: denied.test:80\r\n\r\n")
+                .await
+                .unwrap();
+            let mut status = [0; 12];
+            http.read_exact(&mut status).await.unwrap();
+            assert_eq!(&status, b"HTTP/1.1 403");
+            drop(http);
+
+            let mut socks = TcpStream::connect(address).await.unwrap();
+            socks.write_all(&[5, 1, 0]).await.unwrap();
+            let mut greeting = [0; 2];
+            socks.read_exact(&mut greeting).await.unwrap();
+            assert_eq!(greeting, [5, 0]);
+            socks
+                .write_all(b"\x05\x01\x00\x03\x0bdenied.test\x00\x50")
+                .await
+                .unwrap();
+            let mut reply = [0; 10];
+            socks.read_exact(&mut reply).await.unwrap();
+            assert_eq!(reply, [5, 2, 0, 1, 0, 0, 0, 0, 0, 0]);
+            server.await.unwrap();
+        })
+        .await
+        .expect("HTTP and SOCKS denials must complete");
+    }
+
+    fn route_services(policy: NetworkPolicy) -> Arc<RouteServices> {
+        let policy = effective_network(policy);
         let gateway =
             NetworkGateway::with_system_resolver(policy, GatewayConfig::new()).expect("gateway");
         Arc::new(RouteServices {
             ingress_key: gateway.ingress_key(),
             gateway,
             handshake_timeout: std::time::Duration::from_secs(1),
-            relay_idle_timeout: std::time::Duration::from_secs(1),
         })
     }
 
-    fn effective_network() -> cageforge_policy_compose::EffectiveNetworkPolicy {
-        let policy = NetworkPolicy::unrestricted();
+    fn effective_network(
+        policy: NetworkPolicy,
+    ) -> cageforge_policy_compose::EffectiveNetworkPolicy {
         let requested = cageforge_policy::SandboxPolicy::new(
             cageforge_policy::FilesystemPolicy::unrestricted(),
             policy.clone(),

@@ -49,8 +49,6 @@ use windows_sys::Win32::Storage::FileSystem::{
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::System::JobObjects::IsProcessInJob;
 #[cfg(target_os = "windows")]
-use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
-#[cfg(target_os = "windows")]
 use windows_sys::Win32::System::StationsAndDesktops::{
     CloseDesktop, CreateDesktopW, DESKTOP_CREATEWINDOW, GetThreadDesktop,
     GetUserObjectInformationW, UOI_NAME,
@@ -59,8 +57,7 @@ use windows_sys::Win32::System::StationsAndDesktops::{
 use windows_sys::Win32::System::Threading::{
     CREATE_PROCESS_LOGON_FLAGS, CREATE_SUSPENDED, CreateProcessWithTokenW, EVENT_MODIFY_STATE,
     GetCurrentProcess, GetCurrentThreadId, GetExitCodeProcess, OpenEventW, OpenProcessToken,
-    PROCESS_INFORMATION, ResumeThread, STARTUPINFOW, SetEvent, TerminateProcess,
-    WaitForSingleObject,
+    PROCESS_INFORMATION, ResumeThread, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
 };
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
@@ -81,12 +78,14 @@ const NAMED_PIPE_DENIED: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_NAMED_PIPE_DE
 // being converted into a misleading empty EOF.
 const FIXTURE_IO_TIMEOUT: Duration = Duration::from_secs(30);
 #[cfg(target_os = "windows")]
-const UNRELATED_HANDLE: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_UNRELATED_HANDLE";
-#[cfg(target_os = "windows")]
 const UNRELATED_NAMED_OBJECT: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_UNRELATED_NAMED_OBJECT";
 
 fn main() -> ExitCode {
     let result = match std::env::args_os().nth(1).as_deref() {
+        #[cfg(target_os = "windows")]
+        Some(argument) if argument == "--desktop-name" => {
+            current_desktop_name().map(|name| println!("{name}"))
+        }
         Some(argument) if argument == "--file-root-probe" => file_root_probe(),
         Some(argument) if argument == "--process-broker-child" => process_broker_child(),
         Some(argument) if argument == "--shell-activation-child" => shell_activation_child(),
@@ -145,17 +144,45 @@ fn run() -> Result<(), String> {
     let mode = environment(MODE)?.to_string_lossy().into_owned();
     match mode.as_str() {
         "denied-read" => denied_read(),
+        #[cfg(target_os = "windows")]
+        "direct-schannel" => check_schannel_client(),
+        #[cfg(target_os = "windows")]
+        "internet-client-present" => check_internet_client(true),
+        #[cfg(target_os = "windows")]
+        "internet-client-absent" => check_internet_client(false),
         "direct-denied" => direct_denied(),
         "direct-ipv6-denied" => direct_denied(),
         "direct-non-loopback-denied" => direct_denied(),
         "direct-udp-denied" => direct_udp_denied(),
         "direct-dns-denied" => direct_dns_denied(),
-        "direct-icmp-denied" => direct_icmp_denied(),
+        "direct-icmp-denied" => check_loopback_icmp(false),
+        "direct-icmp-control" => check_loopback_icmp(true),
         "direct-smb-denied" => direct_smb_denied(),
         "direct-http" => direct_http(),
+        "gated-direct-http" => {
+            wait_for_release()?;
+            direct_http()
+        }
         "direct-powershell-denied" => direct_powershell_denied(),
         "direct-winhttp-denied" => direct_winhttp_denied(),
         "direct-wininet-denied" => direct_wininet_denied(),
+        #[cfg(target_os = "windows")]
+        "curl-proxy-sequence" => {
+            let port = network_target()?.port();
+            curl_proxy_sequence([("denied.invalid", port, false), ("127.0.0.1", port, true)])
+        }
+        #[cfg(target_os = "windows")]
+        "curl-proxy-ports" => {
+            let denied = std::env::args()
+                .nth(1)
+                .ok_or("missing denied port")?
+                .parse::<u16>()
+                .map_err(|e| e.to_string())?;
+            curl_proxy_sequence([
+                ("localhost", denied, false),
+                ("localhost", network_target()?.port(), true),
+            ])
+        }
         "http-proxy" => http_proxy(false),
         "http-proxy-denied" => http_proxy(true),
         "socks5" => socks5(false),
@@ -163,7 +190,7 @@ fn run() -> Result<(), String> {
         "private-desktop" => private_desktop(),
         "process-broker" => process_broker(),
         "shell-activation" => shell_activation(),
-        "unrelated-handle" => signal_unrelated_handle(),
+        "unrelated-handle" => wait_for_release(),
         "unrelated-named-object" => signal_unrelated_named_object(),
         "named-pipe" => named_pipe_probe(),
         "named-pipe-descendant" => named_pipe_descendant_probe(),
@@ -173,7 +200,7 @@ fn run() -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
-fn private_desktop() -> Result<(), String> {
+fn current_desktop_name() -> Result<String, String> {
     let thread_id = unsafe { GetCurrentThreadId() };
     let desktop = unsafe { GetThreadDesktop(thread_id) };
     if desktop.is_null() {
@@ -216,8 +243,14 @@ fn private_desktop() -> Result<(), String> {
         .iter()
         .position(|unit| *unit == 0)
         .unwrap_or(name.len());
-    let name = String::from_utf16(&name[..terminator])
-        .map_err(|error| format!("decode sandboxed thread desktop name: {error}"))?;
+    String::from_utf16(&name[..terminator])
+        .map_err(|error| format!("decode sandboxed thread desktop name: {error}"))
+}
+
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn private_desktop() -> Result<(), String> {
+    let name = current_desktop_name()?;
     if name.starts_with("Cageforge-") {
         let escape_name = format!("Cageforge-escape-{}", std::process::id());
         let escape_name = escape_name
@@ -432,28 +465,15 @@ fn shell_activation() -> Result<(), String> {
     Err("shell-activation probe requires Windows".to_string())
 }
 
-#[cfg(target_os = "windows")]
-#[allow(unsafe_code)]
-fn signal_unrelated_handle() -> Result<(), String> {
-    let raw_handle = environment(UNRELATED_HANDLE)?
-        .to_string_lossy()
-        .parse::<isize>()
-        .map_err(|error| format!("parse unrelated parent handle: {error}"))?;
-    if raw_handle == 0 {
-        return Err("unrelated parent handle was null".to_string());
+fn wait_for_release() -> Result<(), String> {
+    let mut signal = [0; 1];
+    std::io::stdin()
+        .read_exact(&mut signal)
+        .map_err(|e| e.to_string())?;
+    if signal != [1] {
+        return Err("unexpected release signal".into());
     }
-    // HANDLE values are process-local. A numeric value that is invalid in the
-    // sandbox can coincidentally identify one of its own handles, so the
-    // child-side result is not evidence that the parent's Event crossed the
-    // boundary. The parent verifies the only authoritative property: its
-    // original Event remains unsignaled before, during, and after this probe.
-    let _ = unsafe { SetEvent(raw_handle as *mut _) };
     Ok(())
-}
-
-#[cfg(not(target_os = "windows"))]
-fn signal_unrelated_handle() -> Result<(), String> {
-    Err("unrelated-handle probe requires Windows".to_string())
 }
 
 #[cfg(target_os = "windows")]
@@ -491,6 +511,17 @@ fn named_pipe_probe() -> Result<(), String> {
     let _allowed_handle = open_named_pipe(&allowed, FILE_GENERIC_READ).map_err(|code| {
         format!("approved named pipe {allowed:?} was denied: Windows error {code}")
     })?;
+    for (name, access) in [(&allowed, FILE_GENERIC_WRITE), (&denied, FILE_GENERIC_READ)] {
+        match open_named_pipe(name, access) {
+            Err(ERROR_ACCESS_DENIED) => {}
+            Err(code) => {
+                return Err(format!(
+                    "open {name:?} with {access:#x}: expected access denied, got {code}"
+                ));
+            }
+            Ok(_) => return Err(format!("unexpected grant on {name:?} for {access:#x}")),
+        }
+    }
     match open_named_pipe(&denied, FILE_GENERIC_WRITE) {
         Ok(_) => Err(format!("unapproved named pipe {denied:?} was accessible")),
         Err(ERROR_ACCESS_DENIED) => std::io::stdout()
@@ -510,9 +541,8 @@ fn open_named_pipe(name: &OsString, access: u32) -> Result<OwnedHandle, u32> {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect::<Vec<_>>();
-    if unsafe { WaitNamedPipeW(wide.as_ptr(), 1_000) } == 0 {
-        return Err(unsafe { GetLastError() });
-    }
+    // The server has signalled readiness and reserved instances for both probes.
+    // Exercise the requested CreateFileW access directly.
     let handle = unsafe {
         CreateFileW(
             wide.as_ptr(),
@@ -533,6 +563,13 @@ fn open_named_pipe(name: &OsString, access: u32) -> Result<OwnedHandle, u32> {
 
 #[cfg(target_os = "windows")]
 fn named_pipe_descendant_probe() -> Result<(), String> {
+    let mut ready = [0u8; 1];
+    std::io::stdin()
+        .read_exact(&mut ready)
+        .map_err(|error| format!("wait for pipes: {error}"))?;
+    if ready != *b"R" {
+        return Err("unexpected pipe fixture input".into());
+    }
     named_pipe_probe()?;
     let executable = std::env::current_exe()
         .map_err(|error| format!("resolve named-pipe descendant fixture: {error}"))?;
@@ -618,6 +655,77 @@ fn denied_read() -> Result<(), String> {
     }
 }
 
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn check_schannel_client() -> Result<(), String> {
+    use windows_sys::Win32::Security::Authentication::Identity::{
+        AcquireCredentialsHandleW, FreeCredentialsHandle, SCH_CRED_NO_DEFAULT_CREDS,
+        SCH_CREDENTIALS, SCH_CREDENTIALS_VERSION, SECPKG_CRED_OUTBOUND, UNISP_NAME_W,
+    };
+    use windows_sys::Win32::Security::Credentials::SecHandle;
+
+    let config = SCH_CREDENTIALS {
+        dwVersion: SCH_CREDENTIALS_VERSION,
+        dwFlags: SCH_CRED_NO_DEFAULT_CREDS,
+        ..Default::default()
+    };
+    let mut handle = SecHandle::default();
+    let mut expiry = 0;
+    let status = unsafe {
+        AcquireCredentialsHandleW(
+            std::ptr::null(),
+            UNISP_NAME_W,
+            SECPKG_CRED_OUTBOUND,
+            std::ptr::null(),
+            (&raw const config).cast(),
+            None,
+            std::ptr::null(),
+            &raw mut handle,
+            &raw mut expiry,
+        )
+    };
+    if status != 0 {
+        return Err(format!(
+            "Schannel outbound credential initialization failed: {status:#010x}"
+        ));
+    }
+    unsafe {
+        FreeCredentialsHandle(&handle);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn check_internet_client(expected: bool) -> Result<(), String> {
+    use windows_sys::Win32::Security::{
+        CheckTokenCapability, CreateWellKnownSid, SE_SID, WinCapabilityInternetClientSid,
+    };
+    let mut buffer = SE_SID::default();
+    let sid = (&raw mut buffer).cast();
+    let mut size = std::mem::size_of::<SE_SID>() as u32;
+    let mut present = 0;
+    if unsafe {
+        CreateWellKnownSid(
+            WinCapabilityInternetClientSid,
+            std::ptr::null_mut(),
+            sid,
+            &mut size,
+        )
+    } == 0
+        || unsafe { CheckTokenCapability(std::ptr::null_mut(), sid, &mut present) } == 0
+    {
+        return Err(format!(
+            "query internetClient capability: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    if (present != 0) != expected {
+        return Err(format!("expected internetClient={expected}, got {present}"));
+    }
+    Ok(())
+}
+
 fn direct_denied() -> Result<(), String> {
     match TcpStream::connect_timeout(&network_target()?, Duration::from_secs(2)) {
         Ok(_) => Err("direct network connection unexpectedly succeeded".to_string()),
@@ -650,20 +758,26 @@ fn direct_dns_denied() -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
-fn direct_icmp_denied() -> Result<(), String> {
+fn check_loopback_icmp(expect_reply: bool) -> Result<(), String> {
     let handle = unsafe { IcmpCreateFile() };
-    if handle.is_null() || handle == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+    if handle == INVALID_HANDLE_VALUE {
+        let error = unsafe { GetLastError() };
+        if !expect_reply && error == ERROR_ACCESS_DENIED {
+            return Ok(());
+        }
         return Err(format!(
-            "ICMP probe handle setup failed: Windows error {}",
-            unsafe { GetLastError() }
+            "ICMP probe handle setup failed: Windows error {error}"
         ));
+    }
+    if handle.is_null() {
+        return Err("ICMP probe received a null handle".to_owned());
     }
     let request = b"cageforge-icmp-probe";
     let mut reply = vec![0u8; std::mem::size_of::<ICMP_ECHO_REPLY>() + request.len() + 8];
     let replies = unsafe {
         IcmpSendEcho(
             handle,
-            u32::from_be_bytes([127, 0, 0, 1]),
+            u32::from_ne_bytes(std::net::Ipv4Addr::LOCALHOST.octets()),
             request.as_ptr().cast(),
             request.len() as u16,
             std::ptr::null(),
@@ -672,17 +786,35 @@ fn direct_icmp_denied() -> Result<(), String> {
             2_000,
         )
     };
+    let send_error = unsafe { GetLastError() };
     unsafe { IcmpCloseHandle(handle) };
-    if replies != 0 {
-        return Err(
-            "direct ICMP query unexpectedly crossed the disabled network boundary".to_string(),
-        );
+    if replies == 0 {
+        use windows_sys::Win32::NetworkManagement::IpHelper::IP_REQ_TIMED_OUT;
+        if !expect_reply && matches!(send_error, ERROR_ACCESS_DENIED | IP_REQ_TIMED_OUT) {
+            return Ok(());
+        }
+        return Err(format!(
+            "ICMP loopback echo failed: Windows error {send_error}"
+        ));
     }
-    Ok(())
+    let header = unsafe { reply.as_ptr().cast::<ICMP_ECHO_REPLY>().read_unaligned() };
+    if header.Status != 0
+        || header.Address != u32::from_ne_bytes(std::net::Ipv4Addr::LOCALHOST.octets())
+    {
+        return Err(format!(
+            "unexpected ICMP loopback response: status={}, address={}",
+            header.Status, header.Address
+        ));
+    }
+    if expect_reply {
+        Ok(())
+    } else {
+        Err("disabled network delivered an ICMP loopback echo reply".to_owned())
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
-fn direct_icmp_denied() -> Result<(), String> {
+fn check_loopback_icmp(_expect_reply: bool) -> Result<(), String> {
     Err("direct ICMP probe requires Windows".to_string())
 }
 
@@ -947,22 +1079,73 @@ fn direct_http() -> Result<(), String> {
     require_success_response(&mut stream)
 }
 
+#[cfg(target_os = "windows")]
+fn curl_proxy_sequence(cases: [(&str, u16, bool); 2]) -> Result<(), String> {
+    let curl = std::path::PathBuf::from(environment("SystemRoot")?).join("System32/curl.exe");
+    for (host, port, allowed) in cases {
+        for (scheme, variable) in [("http", "HTTP_PROXY"), ("socks5h", "ALL_PROXY")] {
+            let proxy = proxy_endpoint(variable)?;
+            let mut cmd = Command::new(&curl);
+            cmd.args([
+                "--disable",
+                "--silent",
+                "--show-error",
+                "--http1.1",
+                "--max-time",
+                "5",
+                "--noproxy",
+                "",
+            ]);
+            cmd.args(["--proxy", &format!("{scheme}://{proxy}")]);
+            if scheme == "http" {
+                cmd.args(["--proxytunnel", "--write-out", "%{http_connect}"]);
+            }
+            let output = cmd
+                .arg(format!("http://{host}:{port}/"))
+                .output()
+                .map_err(|error| format!("start curl for {scheme} {host}: {error}"))?;
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let valid = match (scheme, allowed) {
+                ("http", true) => output.status.success() && output.stdout == b"ok200",
+                ("http", false) => !output.status.success() && output.stdout == b"403",
+                (_, true) => output.status.success() && output.stdout == b"ok",
+                (_, false) => {
+                    matches!(output.status.code(), Some(7 | 97))
+                        && output.stdout.is_empty()
+                        && stderr.contains("(2)")
+                }
+            };
+            if !valid {
+                return Err(format!(
+                    "curl {scheme} {host}:{port}: status={}, stdout={:?}, stderr={stderr}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stdout)
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn http_proxy(expect_denial: bool) -> Result<(), String> {
     let target = network_target()?;
     let proxy = proxy_endpoint("HTTP_PROXY")?;
     let mut stream = connect(proxy)?;
     send_http_request(&mut stream, target)?;
+    if !expect_denial {
+        return require_success_response(&mut stream);
+    }
     let mut response = Vec::new();
-    match stream.read_to_end(&mut response) {
-        Ok(_) if expect_denial && !is_success_response(&response) => Ok(()),
-        Ok(_) if expect_denial => Err("proxy reached a denied network target".to_string()),
-        Ok(_) if is_success_response(&response) => Ok(()),
-        Ok(_) => Err(format!(
-            "proxy response was not successful: {}",
+    stream
+        .read_to_end(&mut response)
+        .map_err(|error| format!("read HTTP proxy denial: {error}"))?;
+    if response.starts_with(b"HTTP/1.1 403 ") || response.starts_with(b"HTTP/1.0 403 ") {
+        Ok(())
+    } else {
+        Err(format!(
+            "expected HTTP proxy denial 403, received {:?}",
             String::from_utf8_lossy(&response)
-        )),
-        Err(_) if expect_denial => Ok(()),
-        Err(error) => Err(format!("read proxy response: {error}")),
+        ))
     }
 }
 
@@ -994,23 +1177,25 @@ fn socks5(expect_denial: bool) -> Result<(), String> {
         .write_all(&request)
         .map_err(|error| format!("write SOCKS5 connect request: {error}"))?;
     let mut response = [0; 10];
-    match stream.read_exact(&mut response) {
-        Ok(()) if expect_denial && response[1] != 0 => Ok(()),
-        Ok(()) if expect_denial => Err("SOCKS5 proxy reached a denied network target".to_string()),
-        Ok(()) if response[1] == 0 => {
-            write!(
-                stream,
-                "GET / HTTP/1.1\r\nHost: {target}\r\nConnection: close\r\n\r\n"
-            )
-            .map_err(|error| format!("write tunneled HTTP request: {error}"))?;
-            require_success_response(&mut stream)
-        }
-        Ok(()) => Err(format!(
-            "SOCKS5 proxy rejected allowed target: {response:?}"
-        )),
-        Err(_) if expect_denial => Ok(()),
-        Err(error) => Err(format!("read SOCKS5 connect response: {error}")),
+    stream
+        .read_exact(&mut response)
+        .map_err(|error| format!("read SOCKS5 connect response: {error}"))?;
+    // This gateway always emits an IPv4 bind address and a zero reserved byte.
+    let expected_reply = if expect_denial { 0x02 } else { 0 };
+    if response[..4] != [5, expected_reply, 0, 1] {
+        return Err(format!(
+            "expected SOCKS5 reply {expected_reply:#04x}, received {response:?}"
+        ));
     }
+    if expect_denial {
+        return Ok(());
+    }
+    write!(
+        stream,
+        "GET / HTTP/1.1\r\nHost: {target}\r\nConnection: close\r\n\r\n"
+    )
+    .map_err(|error| format!("write tunneled HTTP request: {error}"))?;
+    require_success_response(&mut stream)
 }
 
 fn network_target() -> Result<SocketAddr, String> {
@@ -1057,7 +1242,7 @@ fn require_success_response(stream: &mut TcpStream) -> Result<(), String> {
     stream
         .read_to_end(&mut response)
         .map_err(|error| format!("read HTTP response: {error}"))?;
-    if is_success_response(&response) {
+    if is_success_response(&response) && response.ends_with(b"\r\n\r\nok") {
         Ok(())
     } else {
         Err(format!(

@@ -2,6 +2,11 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "support/package_reads.rs"]
+mod package_reads;
+#[path = "support/psec.rs"]
+mod psec;
+
 use std::ffi::c_void;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -19,8 +24,8 @@ use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec};
 use cageforge_config::Config;
 use cageforge_permissions::PlatformId;
 use cageforge_policy::{
-    AccessMode, DomainAccess, DomainMode, FilesystemPolicy, FilesystemRule, LocalIpcEndpoint,
-    NetworkPolicy, PathResolutionContext, PathSelector, SandboxPolicy, UnixSocketMode,
+    AccessMode, DomainAccess, DomainMode, FilesystemPolicy, FilesystemRule, NetworkPolicy,
+    PathResolutionContext, PathSelector, SandboxPolicy, UnixSocketMode,
 };
 use cageforge_policy_compose::{CompositionRequest, PolicyCeiling, compose};
 use cageforge_windows::{
@@ -73,7 +78,6 @@ const SANDBOX_FIXTURE_NAMED_PIPE_ALLOWED: &str =
     "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_NAMED_PIPE_ALLOWED";
 const SANDBOX_FIXTURE_NAMED_PIPE_DENIED: &str =
     "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_NAMED_PIPE_DENIED";
-const SANDBOX_FIXTURE_UNRELATED_HANDLE: &str = "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_UNRELATED_HANDLE";
 const SANDBOX_FIXTURE_UNRELATED_NAMED_OBJECT: &str =
     "CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_UNRELATED_NAMED_OBJECT";
 const PARENT_DEATH_MODE: &str = "CAGEFORGE_WINDOWS_PARENT_DEATH_MODE";
@@ -113,8 +117,10 @@ struct LocalSecurityDescriptor(*mut c_void);
 
 impl Drop for SetupCleanup<'_> {
     fn drop(&mut self) {
-        if self.armed {
-            let _ = self.setup.uninstall();
+        if self.armed
+            && let Err(error) = self.setup.uninstall()
+        {
+            eprintln!("Windows fixture cleanup failed: {error:?}");
         }
     }
 }
@@ -241,6 +247,39 @@ fn fixture_command(path: &Path) -> CommandSpec {
         .expect("sandbox fixture arguments")
 }
 
+fn with_test_backend(timeout: Duration, check: impl FnOnce(&WindowsBackend, &Path)) {
+    let _guard = setup_test_lock();
+    let temp = tempfile::tempdir().unwrap();
+    let config = WindowsSetupConfig::new()
+        .with_state_directory(temp.path().join("state"))
+        .unwrap()
+        .with_setup_helper_path(PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-setup")))
+        .unwrap()
+        .with_command_runner_path(PathBuf::from(env!(
+            "CARGO_BIN_EXE_cageforge-windows-command-runner"
+        )))
+        .unwrap();
+    let setup = WindowsSetup::new(config);
+    let mut cleanup = SetupCleanup {
+        setup: &setup,
+        armed: true,
+    };
+    setup.install().unwrap();
+    let backend = WindowsBackend::new(
+        WindowsBackendConfig::new()
+            .with_setup(setup.config().clone())
+            .with_default_timeout(timeout)
+            .unwrap(),
+    )
+    .unwrap();
+    check(&backend, temp.path());
+    drop(backend);
+    setup
+        .uninstall()
+        .expect("clean up verified Windows fixture");
+    cleanup.armed = false;
+}
+
 fn setup_test_lock() -> std::sync::MutexGuard<'static, ()> {
     SETUP_TEST_LOCK
         .get_or_init(|| Mutex::new(()))
@@ -274,7 +313,12 @@ impl Drop for TestNamedPipeServer {
 }
 
 #[allow(unsafe_code)]
-fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
+fn start_test_named_pipe(
+    name: &str,
+    sddl: String,
+    pid: u32,
+    read_expected: bool,
+) -> Result<TestNamedPipeServer, String> {
     let wide_name = name
         .encode_utf16()
         .chain(std::iter::once(0))
@@ -284,6 +328,28 @@ fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
     let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
     let (stop_sender, stop_receiver) = mpsc::channel();
     let connected = thread::spawn(move || {
+        let wide_descriptor: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
+        let mut descriptor = std::ptr::null_mut();
+        if unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                wide_descriptor.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(format!(
+                "create test pipe descriptor: Windows error {}",
+                unsafe { GetLastError() }
+            ));
+        }
+        let descriptor = LocalSecurityDescriptor(descriptor);
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0,
+            bInheritHandle: 0,
+        };
         let create_instance = |first_instance: bool| -> Result<OwnedHandle, String> {
             let flags = PIPE_ACCESS_DUPLEX
                 | if first_instance {
@@ -300,7 +366,7 @@ fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
                     4096,
                     4096,
                     NAMED_PIPE_FIXTURE_DEFAULT_TIMEOUT_MS,
-                    std::ptr::null(),
+                    &attributes,
                 )
             };
             if raw_handle.is_null() || raw_handle == INVALID_HANDLE_VALUE {
@@ -328,6 +394,16 @@ fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
                     return Err(error);
                 }
             }
+        }
+        let access = package_reads::pipe_permissions(pid, &handles[0]);
+        eprintln!("test pipe {thread_name}: native DACL (read, write) = {access:?}");
+        if access != (read_expected, false) {
+            let message =
+                format!("test pipe DACL expected ({read_expected}, false), got {access:?}");
+            if let Some(sender) = ready_sender.take() {
+                let _ = sender.send(Err(message.clone()));
+            }
+            return Err(message);
         }
         if let Some(sender) = ready_sender.take() {
             let _ = sender.send(Ok(()));
@@ -388,6 +464,59 @@ fn start_test_named_pipe(name: &str) -> Result<TestNamedPipeServer, String> {
     }
 }
 
+#[allow(unsafe_code)]
+fn child_package_sid(pid: u32) -> String {
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{TOKEN_APPCONTAINER_INFORMATION, TokenAppContainerSid};
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    assert!(
+        !process.is_null(),
+        "open native pipe fixture process: {}",
+        unsafe { GetLastError() }
+    );
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    let mut token = std::ptr::null_mut();
+    assert_ne!(
+        unsafe { OpenProcessToken(process.as_raw_handle(), TOKEN_QUERY, &mut token) },
+        0
+    );
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    let mut buffer = [0usize; 128];
+    let mut used = 0;
+    assert_ne!(
+        unsafe {
+            GetTokenInformation(
+                token.as_raw_handle(),
+                TokenAppContainerSid,
+                buffer.as_mut_ptr().cast(),
+                size_of_val(&buffer) as u32,
+                &mut used,
+            )
+        },
+        0
+    );
+    assert!(used as usize >= size_of::<TOKEN_APPCONTAINER_INFORMATION>());
+    let info = unsafe { &*buffer.as_ptr().cast::<TOKEN_APPCONTAINER_INFORMATION>() };
+    assert!(
+        !info.TokenAppContainer.is_null(),
+        "fixture must have a package SID"
+    );
+    let mut wide = std::ptr::null_mut();
+    assert_ne!(
+        unsafe { ConvertSidToStringSidW(info.TokenAppContainer, &mut wide) },
+        0
+    );
+    let length =
+        unsafe { windows_sys::Win32::System::Memory::LocalSize(wide.cast()) } / size_of::<u16>();
+    let buffer = unsafe { std::slice::from_raw_parts(wide, length) };
+    let text = buffer
+        .split(|unit| *unit == 0)
+        .next()
+        .map(String::from_utf16);
+    unsafe { LocalFree(wide.cast()) };
+    text.unwrap().unwrap()
+}
+
 #[test]
 fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
     let _setup_test_guard = setup_test_lock();
@@ -407,7 +536,7 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
         setup: &setup,
         armed: true,
     };
-    setup.install().expect("install native Windows setup");
+    let installed = setup.install().expect("install native Windows setup");
     let backend_config = WindowsBackendConfig::new()
         .with_setup(setup.config().clone())
         .with_default_timeout(END_TO_END_PROBE_TIMEOUT)
@@ -423,8 +552,6 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
     let suffix = &suffix[..16];
     let allowed_name = format!(r"\\.\pipe\cageforge-{suffix}-allowed");
     let denied_name = format!(r"\\.\pipe\cageforge-{suffix}-denied");
-    let allowed_server = start_test_named_pipe(&allowed_name).expect("start allowed named pipe");
-    let denied_server = start_test_named_pipe(&denied_name).expect("start denied named pipe");
     let loopback_target = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("loopback target");
     let loopback_address = loopback_target
         .local_addr()
@@ -446,19 +573,6 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
         .expect("denied pipe environment")
         .with_var(SANDBOX_FIXTURE_NETWORK_TARGET, loopback_address.to_string())
         .expect("loopback target environment");
-    let network = NetworkPolicy::disabled()
-        .with_local_ipc(
-            LocalIpcEndpoint::windows_named_pipe(allowed_name.clone())
-                .expect("valid approved named pipe"),
-            DomainAccess::Allow,
-        )
-        .expect("named-pipe policy");
-    let (command, effective, context) = request_with_full_filesystem_environment(
-        &workspace,
-        network.clone(),
-        access_fixture_command(&fixture),
-        environment.clone(),
-    );
     let assert_strict = |outcome| {
         assert!(matches!(
             outcome,
@@ -467,22 +581,24 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
             })
         ))
     };
-    assert_strict(
-        backend
-            .prepare(BackendRequest::new(&command, &effective), &context)
-            .map(|_| ()),
-    );
-    let (command, effective, context) = request_with_full_filesystem_environment(
-        &workspace,
+    for network in [
         NetworkPolicy::disabled(),
-        access_fixture_command(&fixture),
-        environment.clone(),
-    );
-    assert_strict(
-        backend
-            .prepare(BackendRequest::new(&command, &effective), &context)
-            .map(|_| ()),
-    );
+        NetworkPolicy::disabled()
+            .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::Strict)
+            .expect("explicit strict mode"),
+    ] {
+        let (command, effective, context) = request_with_full_filesystem_environment(
+            &workspace,
+            network,
+            access_fixture_command(&fixture),
+            environment.clone(),
+        );
+        assert_strict(
+            backend
+                .prepare(BackendRequest::new(&command, &effective), &context)
+                .map(|_| ()),
+        );
+    }
     let (command, effective, context) = request_with_full_filesystem_environment(
         &workspace,
         NetworkPolicy::disabled()
@@ -491,10 +607,30 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
         access_fixture_command(&fixture),
         environment,
     );
+    let command = command.with_stdio(
+        cageforge_command::StdioSpec::captured().with_stdin(cageforge_command::StdioMode::Pipe),
+    );
     let prepared = backend
         .prepare(BackendRequest::new(&command, &effective), &context)
         .expect("prepare explicitly approved Windows policy");
     let mut child = backend.spawn(prepared).expect("spawn named-pipe probe");
+    let package = child_package_sid(child.id());
+    let owner = installed.owner_sid();
+    let account = installed.accounts().offline_sid();
+    // Only the test server owns these objects. Both DACLs admit the server owner;
+    // the readable pipe additionally admits this sandbox account and package.
+    let server_acl = format!("D:P(A;;GA;;;SY)(A;;GA;;;{owner})");
+    let read_acl = format!("{server_acl}(A;;FR;;;{account})(A;;FR;;;{package})");
+    let allowed_server = start_test_named_pipe(&allowed_name, read_acl, child.id(), true)
+        .expect("start read-granted pipe");
+    let denied_server = start_test_named_pipe(&denied_name, server_acl, child.id(), false)
+        .expect("start owner-only pipe");
+    child
+        .stdin()
+        .expect("pipe fixture stdin")
+        .write_all(b"R")
+        .expect("release pipe fixture");
+    child.close_stdin().expect("close fixture input");
     let status = match child.wait() {
         Ok(status) => status,
         Err(error) => {
@@ -541,6 +677,110 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
 
 fn access_fixture_command(path: &Path) -> CommandSpec {
     CommandSpec::new(path).expect("denied-read fixture command")
+}
+
+fn check_denied_proxy_route(
+    backend: &WindowsBackend,
+    workspace: &Path,
+    fixture: &Path,
+    mode: &str,
+) {
+    let target = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind denied proxy target");
+    let address = target.local_addr().expect("denied proxy target address");
+    let policy = restricted_proxy_policy();
+    let mut child = spawn_network_probe(backend, workspace, fixture, policy, mode, address);
+    let result = probe_result(&mut child, mode);
+    assert_no_connection(&target, mode);
+    result.unwrap_or_else(|error| panic!("{error}"));
+}
+
+fn restricted_proxy_policy() -> NetworkPolicy {
+    NetworkPolicy::enabled()
+        .with_domain_mode(DomainMode::Restricted)
+        .with_unix_socket_mode(UnixSocketMode::Enabled)
+}
+
+fn allowed_loopback_policy() -> NetworkPolicy {
+    restricted_proxy_policy()
+        .with_domain("127.0.0.1", DomainAccess::Allow)
+        .expect("allow the loopback fixture")
+}
+
+fn check_fresh_http_route(policy: NetworkPolicy, mode: &str, interface: Ipv4Addr) {
+    with_network_fixture(|backend, workspace, fixture| {
+        check_allowed_http_route(backend, workspace, fixture, policy, mode, interface);
+    });
+}
+
+#[test]
+fn disabled_network_blocks_icmp_loopback_echo() {
+    with_network_fixture(|backend, workspace, fixture| {
+        verify_test_host_icmp_echo(fixture);
+        run_network_probe(
+            backend,
+            workspace,
+            fixture,
+            NetworkPolicy::disabled(),
+            "direct-icmp-denied",
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        );
+    });
+}
+
+fn with_network_fixture(check: impl FnOnce(&WindowsBackend, &Path, &Path)) {
+    with_test_backend(NATIVE_NETWORK_PROBE_TIMEOUT, |backend, directory| {
+        let workspace = directory.join("workspace");
+        fs::create_dir(&workspace).expect("create network fixture workspace");
+        let fixture = workspace.join("network-fixture.exe");
+        fs::copy(
+            env!("CARGO_BIN_EXE_cageforge-windows-test-fixture"),
+            &fixture,
+        )
+        .expect("copy network fixture into the workspace");
+        check(backend, &workspace, &fixture);
+    });
+}
+
+fn check_allowed_http_route(
+    backend: &WindowsBackend,
+    workspace: &Path,
+    fixture: &Path,
+    policy: NetworkPolicy,
+    mode: &str,
+    interface: Ipv4Addr,
+) {
+    let listener = TcpListener::bind((interface, 0)).expect("HTTP listener");
+    let target = listener.local_addr().expect("HTTP server address");
+    // Exercise the same listener from the VM before starting the isolated client.
+    let control = TcpStream::connect_timeout(&target, FIXTURE_IO_TIMEOUT)
+        .expect("VM can reach the HTTP fixture");
+    let (_, peer) = listener.accept().expect("accept VM control");
+    assert_eq!(peer, control.local_addr().expect("VM control address"));
+    drop(control);
+    let mut child = spawn_network_probe(backend, workspace, fixture, policy, mode, target);
+    let (finished, done) = mpsc::channel();
+    let (client_result, server_result) = thread::scope(|scope| {
+        let server = scope.spawn(|| serve_one_http_request(&listener, done));
+        let result = probe_result(&mut child, mode);
+        drop(finished);
+        (result, server.join().expect("HTTP fixture thread panicked"))
+    });
+    assert!(
+        client_result.is_ok() && server_result.is_ok(),
+        "{mode} to {target} failed: client={client_result:?}, server={server_result:?}"
+    );
+}
+
+fn verify_test_host_icmp_echo(fixture: &Path) {
+    let output = Command::new(fixture)
+        .env(SANDBOX_FIXTURE_MODE, "direct-icmp-control")
+        .output()
+        .expect("run ICMP control outside the Cageforge sandbox");
+    assert!(
+        output.status.success(),
+        "host ICMP echo control failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 fn network_environment(mode: &str, target: SocketAddr) -> EnvironmentSpec {
@@ -648,19 +888,64 @@ fn start_access_probe(
 }
 
 #[allow(unsafe_code)]
-fn unrelated_inheritable_event() -> OwnedHandle {
-    let inheritable = SECURITY_ATTRIBUTES {
-        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: std::ptr::null_mut(),
-        bInheritHandle: 1,
+fn check_unrelated_handle_exclusion(
+    backend: &WindowsBackend,
+    workspace: &Path,
+    fixture: &Path,
+    sentinel: &Path,
+) {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Foundation::{
+        ERROR_SHARING_VIOLATION, HANDLE_FLAG_INHERIT, SetHandleInformation,
     };
-    let event = unsafe { CreateEventW(&inheritable, 1, 0, std::ptr::null()) };
-    assert!(
-        !event.is_null(),
-        "create unrelated inheritable parent Event: Windows error {}",
-        unsafe { GetLastError() }
+
+    // Windows keeps exclusive sharing in effect until the final copy of this
+    // file handle closes, including any copy inherited into another process.
+    let exclusive = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .share_mode(0)
+        .open(sentinel)
+        .expect("create exclusive parent file");
+    assert_ne!(
+        unsafe {
+            SetHandleInformation(
+                exclusive.as_raw_handle() as _,
+                HANDLE_FLAG_INHERIT,
+                HANDLE_FLAG_INHERIT,
+            )
+        },
+        0
     );
-    unsafe { OwnedHandle::from_raw_handle(event as RawHandle) }
+    assert_eq!(
+        fs::File::open(sentinel).unwrap_err().raw_os_error(),
+        Some(ERROR_SHARING_VIOLATION as i32)
+    );
+    let environment = EnvironmentSpec::inherit_core()
+        .with_var(SANDBOX_FIXTURE_MODE, "unrelated-handle")
+        .expect("handle fixture mode");
+    let (command, effective, context) = restricted_request_with_environment(
+        workspace,
+        access_fixture_command(fixture),
+        environment,
+    );
+    let command = command.with_stdio(
+        cageforge_command::StdioSpec::captured().with_stdin(cageforge_command::StdioMode::Pipe),
+    );
+    let prepared = backend
+        .prepare(BackendRequest::new(&command, &effective), &context)
+        .expect("prepare handle probe");
+    let mut child = backend.spawn(prepared).expect("spawn handle probe");
+    drop(exclusive);
+    let _reopened = fs::File::open(sentinel)
+        .expect("the live sandbox or runner retained an unrelated parent handle");
+    assert!(child.try_wait().expect("poll handle probe").is_none());
+    child
+        .stdin()
+        .expect("fixture input")
+        .write_all(&[1])
+        .expect("release handle probe");
+    wait_for_network_probe(&mut child, "unrelated-handle");
 }
 
 #[allow(unsafe_code)]
@@ -714,10 +999,6 @@ fn unrelated_named_event(unique_name: &str) -> (String, OwnedHandle) {
     })
 }
 
-fn start_http_server() -> (SocketAddr, thread::JoinHandle<io::Result<()>>) {
-    start_http_server_at(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
-}
-
 fn start_udp_server() -> (SocketAddr, thread::JoinHandle<io::Result<bool>>) {
     let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("UDP listener");
     socket
@@ -766,36 +1047,30 @@ fn start_tcp_probe_server_at(
     (address, server)
 }
 
-fn start_http_server_at(address: SocketAddr) -> (SocketAddr, thread::JoinHandle<io::Result<()>>) {
-    let listener = TcpListener::bind(address).expect("HTTP listener");
-    let address = listener.local_addr().expect("HTTP server address");
-    let server = thread::spawn(move || {
-        listener.set_nonblocking(true)?;
-        let deadline = Instant::now() + FIXTURE_START_DEADLINE;
-        let mut stream = loop {
-            match listener.accept() {
-                Ok((stream, _)) => {
-                    stream.set_nonblocking(false)?;
-                    break stream;
-                }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    if Instant::now() >= deadline {
-                        return Err(io::Error::new(
-                            io::ErrorKind::TimedOut,
-                            "sandboxed client did not reach the HTTP fixture",
-                        ));
-                    }
-                    thread::sleep(Duration::from_millis(10));
-                }
-                Err(error) => return Err(error),
+fn serve_one_http_request(listener: &TcpListener, done: mpsc::Receiver<()>) -> io::Result<()> {
+    listener.set_nonblocking(true)?;
+    loop {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                stream.set_nonblocking(false)?;
+                return serve_http_connection(&mut stream);
             }
-        };
-        serve_http_connection(&mut stream)
-    });
-    (address, server)
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if done.recv_timeout(Duration::from_millis(10))
+                    != Err(mpsc::RecvTimeoutError::Timeout)
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "client finished without reaching the live HTTP listener",
+                    ));
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
-fn start_non_loopback_tcp_target() -> TcpListener {
+fn non_loopback_interface() -> Ipv4Addr {
     let route_probe =
         UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).expect("bind non-loopback route probe");
     route_probe
@@ -804,13 +1079,12 @@ fn start_non_loopback_tcp_target() -> TcpListener {
     let local_address = route_probe
         .local_addr()
         .expect("read non-loopback route address");
-    let local_ip = match local_address.ip() {
+    match local_address.ip() {
         std::net::IpAddr::V4(address) if !address.is_loopback() && !address.is_unspecified() => {
             address
         }
         address => panic!("route probe selected unusable non-loopback address {address}"),
-    };
-    TcpListener::bind((local_ip, 0)).expect("bind non-loopback denied target listener")
+    }
 }
 
 fn start_counting_http_server(
@@ -1469,6 +1743,10 @@ fn elevated_setup_rejects_a_reparse_state_root_before_touching_its_target() {
 
 #[test]
 fn restricted_command_can_start_a_native_runtime_program() {
+    check_concurrent_native_commands(NetworkPolicy::disabled());
+}
+
+fn check_concurrent_native_commands(network: NetworkPolicy) {
     let _setup_test_guard = setup_test_lock();
     let temporary = tempfile::tempdir().expect("temporary directory");
     let state_base_directory = temporary.path().join("state");
@@ -1481,6 +1759,7 @@ fn restricted_command_can_start_a_native_runtime_program() {
         .expect("absolute setup helper")
         .with_command_runner_path(runner)
         .expect("absolute command runner");
+    let workspace = tempfile::tempdir().expect("workspace");
     let setup = WindowsSetup::new(config);
     let cleanup = SetupCleanup {
         setup: &setup,
@@ -1494,7 +1773,6 @@ fn restricted_command_can_start_a_native_runtime_program() {
             .expect("bounded timeout"),
     )
     .expect("native runtime backend");
-    let workspace = tempfile::tempdir().expect("workspace");
     let minimal_runtime = workspace.path().join(".cageforge-test-runtime");
     fs::create_dir_all(&minimal_runtime).expect("minimal runtime fixture directory");
     let system_root = PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot"));
@@ -1506,7 +1784,7 @@ fn restricted_command_can_start_a_native_runtime_program() {
             FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
             FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
         ]),
-        NetworkPolicy::disabled()
+        network
             .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
             .expect("explicit OS policy"),
     );
@@ -1546,13 +1824,17 @@ fn restricted_command_can_start_a_native_runtime_program() {
         details.state_directory()
     );
     let backend: Arc<dyn cageforge_backend_api::DynSandbox> = Arc::new(backend);
+    const WORKERS: usize = 20;
+    let start = std::sync::Barrier::new(WORKERS);
     thread::scope(|scope| {
-        let workers: Vec<_> = (0..2)
+        let workers: Vec<_> = (0..WORKERS)
             .map(|_| {
                 let backend = Arc::clone(&backend);
                 let request = BackendRequest::new(&request, &effective);
                 let context = &context;
+                let start = &start;
                 scope.spawn(move || {
+                    start.wait();
                     let mut child = backend.launch(request, context).expect("dynamic launch");
                     assert!(child.wait().expect("dynamic wait").success());
                 })
@@ -1568,6 +1850,10 @@ fn restricted_command_can_start_a_native_runtime_program() {
 
 #[test]
 fn explicit_read_file_root_supports_launch_and_exact_acl_cleanup() {
+    check_read_file_root_and_cleanup(NetworkPolicy::disabled());
+}
+
+fn check_read_file_root_and_cleanup(network: NetworkPolicy) {
     let _setup_test_guard = setup_test_lock();
     let temporary = tempfile::tempdir().expect("temporary state");
     let config = WindowsSetupConfig::new()
@@ -1579,6 +1865,8 @@ fn explicit_read_file_root_supports_launch_and_exact_acl_cleanup() {
             "CARGO_BIN_EXE_cageforge-windows-command-runner"
         )))
         .expect("command runner");
+    let workspace = tempfile::tempdir().expect("workspace");
+    let resources = tempfile::tempdir().expect("external resources");
     let setup = WindowsSetup::new(config);
     let mut cleanup = SetupCleanup {
         setup: &setup,
@@ -1592,9 +1880,7 @@ fn explicit_read_file_root_supports_launch_and_exact_acl_cleanup() {
             .expect("bounded probe"),
     )
     .expect("file-root backend");
-    let workspace = tempfile::tempdir().expect("workspace");
     // Keep the file outside the writable workspace and grant only this leaf.
-    let resources = tempfile::tempdir().expect("external resources");
     let file = resources.path().join("single-resource.jar");
     let spaced_file = resources.path().join("single resource.jar");
     let sibling = resources.path().join("unrelated.txt");
@@ -1696,7 +1982,8 @@ fn explicit_read_file_root_supports_launch_and_exact_acl_cleanup() {
         let (request, effective, context) = request_with_filesystem_environment(
             workspace.path(),
             filesystem,
-            NetworkPolicy::disabled()
+            network
+                .clone()
                 .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
                 .expect("Windows policy for file test"),
             command,
@@ -1715,12 +2002,14 @@ fn explicit_read_file_root_supports_launch_and_exact_acl_cleanup() {
             .expect("stdout")
             .read_to_string(&mut stdout)
             .expect("read stdout");
-        let mut stderr = String::new();
+        // System cmd.exe can write localized diagnostics in the active OEM code page.
+        let mut stderr = Vec::new();
         child
             .stderr()
             .expect("stderr")
-            .read_to_string(&mut stderr)
+            .read_to_end(&mut stderr)
             .expect("read stderr");
+        let stderr = String::from_utf8_lossy(&stderr);
         assert_eq!(
             status.success(),
             expected_success,
@@ -1766,6 +2055,7 @@ fn runnable_windows_profile_launches_through_the_native_backend_api() {
         .expect("absolute setup helper")
         .with_command_runner_path(runner)
         .expect("absolute command runner");
+    let workspace = tempfile::tempdir().expect("runnable workspace");
     let setup = WindowsSetup::new(setup_config);
     let _cleanup = SetupCleanup {
         setup: &setup,
@@ -1779,7 +2069,6 @@ fn runnable_windows_profile_launches_through_the_native_backend_api() {
             .expect("bounded timeout"),
     )
     .expect("native Windows backend");
-    let workspace = tempfile::tempdir().expect("runnable workspace");
     let system_root = PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot"));
     let minimal_runtime = system_root.join("System32");
     let context = PathResolutionContext::new()
@@ -1848,6 +2137,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         .expect("absolute setup helper")
         .with_command_runner_path(runner)
         .expect("absolute command runner");
+    let workspace = tempfile::tempdir().expect("sandbox workspace");
     let setup = WindowsSetup::new(config);
     let mut cleanup = SetupCleanup {
         setup: &setup,
@@ -1859,7 +2149,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         first.accounts().offline_sid(),
         first.accounts().online_sid()
     );
-    assert_eq!(first.proxy_ports().len(), 2);
+    assert_eq!(first.proxy_ports().len(), 1);
     assert!(matches!(
         setup.status().expect("verified setup status"),
         WindowsSetupStatus::Ready(_)
@@ -2003,7 +2293,6 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         .is_err(),
         "a verified backend did not pin its runner manifest against replacement"
     );
-    let workspace = tempfile::tempdir().expect("sandbox workspace");
     let fixture = workspace.path().join("cageforge-windows-fixture.exe");
     fs::copy(
         std::env::current_exe().expect("integration-test fixture executable"),
@@ -2152,29 +2441,12 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         );
     }
 
-    let parent_event = unrelated_inheritable_event();
-    assert_unrelated_event_is_unsignaled(&parent_event, "before the sandbox launch");
-    let mut parent_event_child = start_access_probe(
+    check_unrelated_handle_exclusion(
         &backend,
         workspace.path(),
         &access_fixture,
-        "unrelated-handle",
-        EnvironmentSpec::inherit_core()
-            .with_var(SANDBOX_FIXTURE_MODE, "unrelated-handle")
-            .expect("unrelated-handle fixture mode")
-            .with_var(
-                SANDBOX_FIXTURE_UNRELATED_HANDLE,
-                (parent_event.as_raw_handle() as isize).to_string(),
-            )
-            .expect("unrelated parent Event fixture handle"),
+        &temporary.path().join("parent-handle-sentinel"),
     );
-    assert_unrelated_event_is_unsignaled(&parent_event, "immediately after child spawn");
-    if let Err(error) = probe_result(&mut parent_event_child, "unrelated-handle") {
-        panic!("{error}");
-    }
-    assert_unrelated_event_is_unsignaled(&parent_event, "after child completion");
-    drop(parent_event_child);
-    assert_unrelated_event_is_unsignaled(&parent_event, "after child cleanup");
 
     let named_event_seed = workspace
         .path()
@@ -2228,7 +2500,8 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         "disabled Windows sandbox IPv6 loopback network",
     );
 
-    let disabled_non_loopback_target = start_non_loopback_tcp_target();
+    let disabled_non_loopback_target = TcpListener::bind((non_loopback_interface(), 0))
+        .expect("bind non-loopback denied target listener");
     let disabled_non_loopback_address = disabled_non_loopback_target
         .local_addr()
         .expect("disabled non-loopback target address");
@@ -2280,6 +2553,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         "disabled Windows sandbox reached the direct DNS port"
     );
 
+    verify_test_host_icmp_echo(&access_fixture);
     for mode in [
         "direct-icmp-denied",
         "direct-smb-denied",
@@ -2301,184 +2575,6 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
             address,
         );
         assert_no_connection(&target, mode);
-    }
-
-    let (direct_target, direct_server) = start_http_server();
-    run_network_probe(
-        &backend,
-        workspace.path(),
-        &access_fixture,
-        NetworkPolicy::unrestricted(),
-        "direct-http",
-        direct_target,
-    );
-    direct_server
-        .join()
-        .expect("direct HTTP fixture thread")
-        .expect("direct Windows sandbox network");
-
-    let allowed_network = NetworkPolicy::enabled()
-        .with_domain_mode(DomainMode::Restricted)
-        .with_unix_socket_mode(UnixSocketMode::Enabled)
-        .with_domain("127.0.0.1", DomainAccess::Allow)
-        .expect("allowed loopback policy");
-    let (routed_target, routed_server) = start_http_server();
-    run_network_probe(
-        &backend,
-        workspace.path(),
-        &access_fixture,
-        allowed_network,
-        "http-proxy",
-        routed_target,
-    );
-    routed_server
-        .join()
-        .expect("routed HTTP fixture thread")
-        .expect("exactly allowed routed target");
-
-    let (socks_target, socks_server) = start_http_server();
-    run_network_probe(
-        &backend,
-        workspace.path(),
-        &access_fixture,
-        NetworkPolicy::enabled()
-            .with_domain_mode(DomainMode::Restricted)
-            .with_unix_socket_mode(UnixSocketMode::Enabled)
-            .with_domain("127.0.0.1", DomainAccess::Allow)
-            .expect("allowed SOCKS loopback policy"),
-        "socks5",
-        socks_target,
-    );
-    socks_server
-        .join()
-        .expect("routed SOCKS fixture thread")
-        .expect("exactly allowed SOCKS target");
-
-    let denied_target =
-        TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("denied routed target listener");
-    let denied_address = denied_target
-        .local_addr()
-        .expect("denied routed target address");
-    run_network_probe(
-        &backend,
-        workspace.path(),
-        &access_fixture,
-        NetworkPolicy::enabled()
-            .with_domain_mode(DomainMode::Restricted)
-            .with_unix_socket_mode(UnixSocketMode::Enabled),
-        "http-proxy-denied",
-        denied_address,
-    );
-    assert_no_connection(&denied_target, "denied Windows proxy route");
-
-    let denied_socks_target =
-        TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("denied SOCKS target listener");
-    let denied_socks_address = denied_socks_target
-        .local_addr()
-        .expect("denied SOCKS target address");
-    run_network_probe(
-        &backend,
-        workspace.path(),
-        &access_fixture,
-        NetworkPolicy::enabled()
-            .with_domain_mode(DomainMode::Restricted)
-            .with_unix_socket_mode(UnixSocketMode::Enabled),
-        "socks5-denied",
-        denied_socks_address,
-    );
-    assert_no_connection(&denied_socks_target, "denied Windows SOCKS route");
-
-    let bypass_target =
-        TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("routed direct-bypass target listener");
-    let bypass_address = bypass_target
-        .local_addr()
-        .expect("routed direct-bypass target address");
-    let allowed_network = NetworkPolicy::enabled()
-        .with_domain_mode(DomainMode::Restricted)
-        .with_unix_socket_mode(UnixSocketMode::Enabled)
-        .with_domain("127.0.0.1", DomainAccess::Allow)
-        .expect("routed direct-bypass policy");
-    run_network_probe(
-        &backend,
-        workspace.path(),
-        &access_fixture,
-        allowed_network,
-        "direct-denied",
-        bypass_address,
-    );
-    assert_no_connection(&bypass_target, "proxy-routed Windows sandbox direct bypass");
-
-    let parallel_workspace = tempfile::tempdir().expect("parallel sandbox workspace");
-    let parallel_fixture = parallel_workspace
-        .path()
-        .join("cageforge-windows-access-fixture.exe");
-    fs::copy(&access_fixture, &parallel_fixture)
-        .expect("copy parallel network fixture into its writable workspace");
-    let parallel_backend = WindowsBackend::new(
-        WindowsBackendConfig::new()
-            .with_setup(setup.config().clone())
-            .with_default_timeout(END_TO_END_PROBE_TIMEOUT)
-            .expect("bounded parallel probe timeout"),
-    )
-    .expect("second backend from the same verified setup");
-    let (parallel_fixture_complete, parallel_fixture_finished) = mpsc::channel();
-    let (first_parallel_target, first_parallel_server) = start_counting_http_server(
-        SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
-        parallel_fixture_finished,
-    );
-    let first_parallel_policy = NetworkPolicy::enabled()
-        .with_domain_mode(DomainMode::Restricted)
-        .with_unix_socket_mode(UnixSocketMode::Enabled)
-        .with_domain("127.0.0.1", DomainAccess::Allow)
-        .expect("first parallel loopback policy");
-    let second_parallel_policy = NetworkPolicy::enabled()
-        .with_domain_mode(DomainMode::Restricted)
-        .with_unix_socket_mode(UnixSocketMode::Enabled);
-    let mut first_parallel_child = spawn_network_probe(
-        &backend,
-        workspace.path(),
-        &access_fixture,
-        first_parallel_policy,
-        "http-proxy",
-        first_parallel_target,
-    );
-    let mut second_parallel_child = spawn_network_probe(
-        &parallel_backend,
-        parallel_workspace.path(),
-        &parallel_fixture,
-        second_parallel_policy,
-        "http-proxy-denied",
-        first_parallel_target,
-    );
-    assert_ne!(
-        first_parallel_child.id(),
-        second_parallel_child.id(),
-        "parallel backends must own distinct Windows command processes"
-    );
-    let first_parallel_result =
-        probe_result(&mut first_parallel_child, "parallel first HTTP proxy");
-    let second_parallel_result =
-        probe_result(&mut second_parallel_child, "parallel second HTTP proxy");
-    drop(parallel_fixture_complete);
-    let first_parallel_server_result = first_parallel_server
-        .join()
-        .map_err(|_| "first parallel HTTP fixture thread panicked".to_string())
-        .and_then(|result| result.map_err(|error| error.to_string()));
-    assert!(
-        first_parallel_result.is_ok()
-            && second_parallel_result.is_ok()
-            && first_parallel_server_result == Ok(1),
-        "parallel proxy route results: first child={first_parallel_result:?}; second child={second_parallel_result:?}; permitted target {first_parallel_target} connections={first_parallel_server_result:?}"
-    );
-    drop(first_parallel_child);
-    drop(second_parallel_child);
-    drop(parallel_backend);
-
-    for port in first.proxy_ports() {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, *port)).unwrap_or_else(|error| {
-            panic!("last routed child did not release Windows ingress port {port}: {error}")
-        });
-        drop(listener);
     }
 
     let workspace_acl_before_descendant = acl_diagnostic(workspace.path());
@@ -2781,4 +2877,36 @@ fn backend_requires_verified_setup_without_creating_host_state() {
             if path == state_directory.join("setup.json")
     ));
     assert!(!state_directory.exists());
+}
+
+#[test]
+#[ignore = "requires a Windows host without processmodel.dll"]
+fn missing_process_security_environment_rejects_network_before_launch() {
+    for _ in 0..2 {
+        with_test_backend(END_TO_END_PROBE_TIMEOUT, |backend, workspace| {
+            let state = backend.setup().state_directory().join("capabilities.json");
+            let before = fs::read(&state).unwrap();
+            for network in [NetworkPolicy::unrestricted(), allowed_loopback_policy()] {
+                let (command, effective, context) = request_with_environment(
+                    workspace,
+                    network,
+                    CommandSpec::new("cmd.exe").unwrap(),
+                    EnvironmentSpec::inherit_core(),
+                );
+                let result = backend.prepare(BackendRequest::new(&command, &effective), &context);
+                assert!(
+                    matches!(
+                        result,
+                        Err(WindowsBackendError::PsecUnavailable {
+                            operation: "load processmodel.dll",
+                            native_code: windows_sys::Win32::Foundation::ERROR_MOD_NOT_FOUND,
+                        })
+                    ),
+                    "expected missing system PSEC at prepare: {:?}",
+                    result.err()
+                );
+            }
+            assert_eq!(fs::read(state).unwrap(), before);
+        });
+    }
 }

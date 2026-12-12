@@ -31,7 +31,6 @@ class PermissionRequest internal constructor(
         network.mapNotNull { value ->
             when {
                 value.startsWith("unix:") -> LocalIpcEndpoint.UnixSocket(value.removePrefix("unix:"))
-                value.startsWith("pipe:") -> LocalIpcEndpoint.WindowsNamedPipe(value.removePrefix("pipe:"))
                 else -> null
             }
         }

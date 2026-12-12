@@ -10,9 +10,7 @@ use crate::build;
 use crate::diagnostics::ReportedConfigError;
 use crate::error::{ConfigError, ConfigErrorContext, SourceLocation, invalid_value};
 
-use crate::merge::{
-    MergedProfile, ProfileMerger, domain_rule_key, environment_filter_key, filesystem_rule_key,
-};
+use crate::merge::{MergedProfile, ProfileMerger, environment_filter_key, filesystem_rule_key};
 use crate::model::{RawApproval, RawConfig, RawRuntime};
 use cageforge_command::{CommandRequest, EnvironmentNameKey};
 use cageforge_network_proxy::GatewayConfig;
@@ -20,7 +18,7 @@ use cageforge_path::{
     PathDialect, PlatformPathKey, contains_parent_traversal_text, is_absolute_text,
 };
 use cageforge_permissions::{ApprovalConfig, PermissionMode, PlatformId};
-use cageforge_policy::SandboxPolicy;
+use cageforge_policy::{DomainAccess, DomainRule, SandboxPolicy};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -204,11 +202,10 @@ impl Config {
         platform: Option<PlatformId>,
     ) -> Result<ResolvedProfile, ConfigError> {
         let merged = self.resolve_raw(name, platform)?;
-        if platform == Some(PlatformId::Windows)
-            && merged
-                .local_ipc
-                .as_ref()
-                .is_some_and(|ipc| ipc.named_pipes.is_some())
+        if merged
+            .local_ipc
+            .as_ref()
+            .is_some_and(|ipc| ipc.named_pipes.is_some())
         {
             return Err(invalid_value(
                 name,
@@ -798,7 +795,9 @@ fn validate_policy_duplicates(
     if let Some(network) = network {
         let mut domains = HashSet::with_capacity(network.domains.len());
         for rule in &network.domains {
-            if !domains.insert(domain_rule_key(&rule.pattern)) {
+            let canonical = DomainRule::new(&rule.pattern, DomainAccess::Allow)
+                .map_err(|error| invalid_value(name, "network.domains", error.to_string()))?;
+            if !domains.insert(canonical.pattern().to_owned()) {
                 return Err(invalid_value(
                     name,
                     "network.domains",

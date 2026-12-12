@@ -31,6 +31,7 @@ bench = false
 doc = false
 
 [target.'cfg(target_os = "windows")'.dependencies]
+flatbuffers = "=25.12.19"
 cageforge-backend-api.workspace = true
 cageforge-command.workspace = true
 cageforge-network-proxy = { workspace = true, features = ["runtime"] }
@@ -59,15 +60,20 @@ windows-sys = { workspace = true, features = [
     "Win32_Security",
     "Win32_Security_Authentication_Identity",
     "Win32_Security_Authorization",
+    "Win32_Security_Credentials",
     "Win32_Security_Cryptography",
+    "Win32_Security_Isolation",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Console",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_EventLog",
+    "Win32_System_Environment",
     "Win32_System_IO",
     "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
     "Win32_System_Memory",
     "Win32_System_Pipes",
     "Win32_System_Registry",

@@ -218,6 +218,41 @@ impl BoundaryTerminator {
     }
 
     #[allow(unsafe_code)]
+    pub(crate) fn peer_process_handle(
+        &self,
+        runner_handle: u64,
+        expected_pid: u32,
+    ) -> std::io::Result<OwnedHandle> {
+        use windows_sys::Win32::System::Threading::{GetProcessId, PROCESS_DUP_HANDLE};
+        let value = usize::try_from(runner_handle).map_err(std::io::Error::other)?;
+        let mut result = std::ptr::null_mut();
+        if unsafe {
+            DuplicateHandle(
+                self.runner_process.as_raw_handle(),
+                value as _,
+                GetCurrentProcess(),
+                &mut result,
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE,
+                0,
+                0,
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        let result = unsafe { OwnedHandle::from_raw_handle(result) };
+        if unsafe { GetProcessId(result.as_raw_handle()) } != expected_pid {
+            return Err(std::io::Error::other(
+                "unexpected receiver process identity",
+            ));
+        }
+        let _verified = self
+            .verified_child_process(expected_pid)
+            .map_err(std::io::Error::other)?;
+        Ok(result)
+    }
+
+    #[allow(unsafe_code)]
     pub(crate) fn verified_child_process(
         &self,
         process_id: u32,
