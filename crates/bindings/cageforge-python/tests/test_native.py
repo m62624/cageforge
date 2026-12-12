@@ -143,19 +143,20 @@ def smoke_grant(toml: str, context: RuntimeContext) -> PermissionGrant:
     return PermissionApprover().approve(request)
 
 
-def long_running_argv() -> list[str]:
+def sleep_argv(seconds: int) -> list[str]:
     if sys.platform == "win32":
+        powershell = (
+            Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        )
         return [
-            r"C:\Windows\System32\cmd.exe",
-            "/d",
-            "/c",
-            "ping",
-            "127.0.0.1",
-            "-n",
-            "30",
-            ">nul",
+            str(powershell),
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            f"Start-Sleep -Seconds {seconds}",
         ]
-    return ["/bin/sh", "-c", "sleep 30"]
+    return ["/bin/sh", "-c", f"sleep {seconds}"]
 
 
 def test_persistent_grant_store_uses_the_explicit_path(tmp_path: Path) -> None:
@@ -438,20 +439,7 @@ def test_wait_releases_the_gil(tmp_path: Path) -> None:
     require_linux_guest()
     ensure_windows_setup()
     context = runtime_context(tmp_path)
-    argv = (
-        [
-            r"C:\Windows\System32\cmd.exe",
-            "/d",
-            "/c",
-            "ping",
-            "127.0.0.1",
-            "-n",
-            "3",
-            ">nul",
-        ]
-        if sys.platform == "win32"
-        else ["/bin/sh", "-c", "sleep 1"]
-    )
+    argv = sleep_argv(1)
     toml = toml_for_argv(argv)
     runtime = Cageforge.from_toml(
         toml, context=context, grant=smoke_grant(toml, context)
@@ -489,7 +477,7 @@ def test_blocking_stream_io_is_released_by_kill(tmp_path: Path) -> None:
     require_linux_guest()
     ensure_windows_setup()
     context = runtime_context(tmp_path)
-    argv = long_running_argv()
+    argv = sleep_argv(30)
     toml = (
         toml_for_argv(argv)
         + """
@@ -538,7 +526,7 @@ def test_async_wait_cancellation_terminates_the_process(tmp_path: Path) -> None:
     require_linux_guest()
     ensure_windows_setup()
     context = runtime_context(tmp_path)
-    argv = long_running_argv()
+    argv = sleep_argv(30)
     toml = toml_for_argv(argv)
     runtime = Cageforge.from_toml(
         toml, context=context, grant=smoke_grant(toml, context)

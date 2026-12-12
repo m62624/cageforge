@@ -522,15 +522,19 @@ public final class Main {
                     stderr = "null"
                     """;
             List<String> eofArgv = windows
-                    ? List.of(command.toString(), "/d", "/c", "more > nul")
+                    ? List.of(windowsSystemPath(WINDOWS_POWERSHELL,
+                            WINDOWS_POWERSHELL_VERSION, POWERSHELL).toString(),
+                            "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                            "if ([Console]::In.ReadToEnd() -ceq 'eof') { exit 0 } else { exit 7 }")
                     : List.of(Path.of("/bin/sh").toString(), "-c", "cat >/dev/null");
             try (Cageforge runtime = openRuntime(eofToml, context, eofArgv.get(0));
                  SandboxProcess process = runtime.launch(eofArgv)) {
                 process.getStdin().write("eof".getBytes(StandardCharsets.UTF_8));
                 process.getStdin().close();
-                if (!Integer.valueOf(0).equals(process.waitForAsync().get(WAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                        .getExitCode())) {
-                    throw new CageforgeException("stdin EOF command failed");
+                Integer eofStatus = process.waitForAsync().get(WAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                        .getExitCode();
+                if (!Integer.valueOf(0).equals(eofStatus)) {
+                    throw new CageforgeException("stdin EOF command exited with " + eofStatus);
                 }
                 System.out.println("stdin-eof=ok");
             }
