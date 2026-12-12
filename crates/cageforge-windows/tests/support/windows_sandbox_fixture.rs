@@ -162,6 +162,16 @@ fn run() -> Result<(), String> {
         "direct-icmp-control" => check_loopback_icmp(true),
         "direct-smb-denied" => direct_smb_denied(),
         "direct-http" => direct_http(),
+        "gated-direct-http" => {
+            let mut signal = [0; 1];
+            std::io::stdin()
+                .read_exact(&mut signal)
+                .map_err(|e| e.to_string())?;
+            if signal != [1] {
+                return Err("unexpected release signal".into());
+            }
+            direct_http()
+        }
         "direct-powershell-denied" => direct_powershell_denied(),
         "direct-winhttp-denied" => direct_winhttp_denied(),
         "direct-wininet-denied" => direct_wininet_denied(),

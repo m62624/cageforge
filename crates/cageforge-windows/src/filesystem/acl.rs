@@ -381,12 +381,13 @@ impl FilesystemAclEnforcement {
         filesystem: &FilesystemPlan,
         mut state: CapabilityStateSession<'_>,
         group_sid: &str,
-        proxy_routed: bool,
+        uses_file_capability: bool,
     ) -> Result<Self, FilesystemAclError> {
         recover_pending_acl_mutation(&mut state)?;
         recover_pending_inherited_acl_release(&mut state)?;
         let materialized = MaterializedMissingPaths::apply(filesystem, &mut state)?;
-        let authorities = FilesystemAuthorities::load(filesystem, &mut state, proxy_routed)?;
+        let authorities =
+            FilesystemAuthorities::load(filesystem, &mut state, uses_file_capability)?;
         let plan = FilesystemAclPlan::build(
             filesystem,
             &materialized.directories,
@@ -474,7 +475,7 @@ impl FilesystemAuthorities {
     fn load(
         filesystem: &FilesystemPlan,
         state: &mut CapabilityStateSession<'_>,
-        proxy_routed: bool,
+        uses_file_capability: bool,
     ) -> Result<Self, FilesystemAclError> {
         let mut declarations = vec![(
             filesystem.profile_anchor().to_path_buf(),
@@ -512,7 +513,7 @@ impl FilesystemAuthorities {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
-        let file_access_sid = if proxy_routed {
+        let file_access_sid = if uses_file_capability {
             crate::named_capability::NamedCapability::for_files(&package_tag)
                 .and_then(|capability| capability.sid_string())
                 .map_err(|code| FilesystemAclError::FilePolicySid { code })?

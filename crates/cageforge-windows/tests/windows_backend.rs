@@ -681,6 +681,57 @@ fn approved_network_direct_http() {
 }
 
 #[test]
+fn unrestricted_loopback_is_scoped_to_the_request() {
+    with_network_fixture(|backend, workspace, fixture| {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("loopback origin");
+        let target = listener.local_addr().expect("origin address");
+        let (request, effective, context) = request_with_environment(
+            workspace,
+            NetworkPolicy::unrestricted(),
+            access_fixture_command(fixture),
+            network_environment("gated-direct-http", target),
+        );
+        let request = request.with_stdio(
+            cageforge_command::StdioSpec::captured().with_stdin(cageforge_command::StdioMode::Pipe),
+        );
+        let prepared = backend
+            .prepare(BackendRequest::new(&request, &effective), &context)
+            .expect("prepare unrestricted request");
+        let mut direct = backend
+            .spawn(prepared)
+            .expect("start gated unrestricted client");
+        for restricted in [NetworkPolicy::disabled(), allowed_loopback_policy()] {
+            run_network_probe(
+                backend,
+                workspace,
+                fixture,
+                restricted,
+                "direct-denied",
+                target,
+            );
+            assert_no_connection(&listener, "restricted request sharing the workspace");
+        }
+        direct
+            .stdin()
+            .expect("gate")
+            .write_all(&[1])
+            .expect("release unrestricted client");
+        direct.close_stdin().expect("close gate");
+        let (finished, done) = mpsc::channel();
+        thread::scope(|scope| {
+            let server = scope.spawn(|| serve_one_http_request(&listener, done));
+            let result = probe_result(&mut direct, "gated-direct-http");
+            drop(finished);
+            result.expect("unrestricted client received HTTP");
+            server
+                .join()
+                .expect("origin worker")
+                .expect("origin served HTTP");
+        });
+    });
+}
+
+#[test]
 fn approved_network_direct_http_on_guest_interface() {
     check_fresh_http_route(
         NetworkPolicy::unrestricted(),
@@ -839,10 +890,22 @@ fn check_allowed_http_route(
     mode: &str,
     interface: Ipv4Addr,
 ) {
-    let (target, server) = start_http_server_at(SocketAddr::from((interface, 0)));
+    let listener = TcpListener::bind((interface, 0)).expect("HTTP listener");
+    let target = listener.local_addr().expect("HTTP server address");
+    // Exercise the same listener from the VM before starting the isolated client.
+    let control = TcpStream::connect_timeout(&target, FIXTURE_IO_TIMEOUT)
+        .expect("VM can reach the HTTP fixture");
+    let (_, peer) = listener.accept().expect("accept VM control");
+    assert_eq!(peer, control.local_addr().expect("VM control address"));
+    drop(control);
     let mut child = spawn_network_probe(backend, workspace, fixture, policy, mode, target);
-    let client_result = probe_result(&mut child, mode);
-    let server_result = server.join().expect("HTTP fixture thread panicked");
+    let (finished, done) = mpsc::channel();
+    let (client_result, server_result) = thread::scope(|scope| {
+        let server = scope.spawn(|| serve_one_http_request(&listener, done));
+        let result = probe_result(&mut child, mode);
+        drop(finished);
+        (result, server.join().expect("HTTP fixture thread panicked"))
+    });
     assert!(
         client_result.is_ok() && server_result.is_ok(),
         "{mode} to {target} failed: client={client_result:?}, server={server_result:?}"
@@ -1080,33 +1143,27 @@ fn start_tcp_probe_server_at(
     (address, server)
 }
 
-fn start_http_server_at(address: SocketAddr) -> (SocketAddr, thread::JoinHandle<io::Result<()>>) {
-    let listener = TcpListener::bind(address).expect("HTTP listener");
-    let address = listener.local_addr().expect("HTTP server address");
-    let server = thread::spawn(move || {
-        listener.set_nonblocking(true)?;
-        let deadline = Instant::now() + FIXTURE_START_DEADLINE;
-        let mut stream = loop {
-            match listener.accept() {
-                Ok((stream, _)) => {
-                    stream.set_nonblocking(false)?;
-                    break stream;
-                }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    if Instant::now() >= deadline {
-                        return Err(io::Error::new(
-                            io::ErrorKind::TimedOut,
-                            "sandboxed client did not reach the HTTP fixture",
-                        ));
-                    }
-                    thread::sleep(Duration::from_millis(10));
-                }
-                Err(error) => return Err(error),
+fn serve_one_http_request(listener: &TcpListener, done: mpsc::Receiver<()>) -> io::Result<()> {
+    listener.set_nonblocking(true)?;
+    loop {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                stream.set_nonblocking(false)?;
+                return serve_http_connection(&mut stream);
             }
-        };
-        serve_http_connection(&mut stream)
-    });
-    (address, server)
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if done.recv_timeout(Duration::from_millis(10))
+                    != Err(mpsc::RecvTimeoutError::Timeout)
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "client finished without reaching the live HTTP listener",
+                    ));
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 fn non_loopback_interface() -> Ipv4Addr {

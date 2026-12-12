@@ -56,9 +56,9 @@ pub(super) struct ProcessAttributeList {
 
 #[derive(Debug, Error)]
 pub(super) enum ProcessStartError {
-    #[error("suspended proxy client token: {0}")]
-    ProxyToken(super::token::TokenHardeningError),
-    #[error("proxy security environment {step} failed: {code:#x}")]
+    #[error("suspended network client token: {0}")]
+    NetworkToken(super::token::TokenHardeningError),
+    #[error("process security environment {step} failed: {code:#x}")]
     SecurityEnvironment { step: &'static str, code: u32 },
 
     #[error("AppContainer operation {operation:?} failed: {code:#x}")]
@@ -149,6 +149,11 @@ impl SpawnedProcess {
             Some(super::security_environment::Environment::new(
                 &peer_name,
                 route.port,
+                desktop.capability_name(),
+                &request.package_tag,
+            )?)
+        } else if request.account == RunnerAccount::Online {
+            Some(super::security_environment::Environment::direct(
                 desktop.capability_name(),
                 &request.package_tag,
             )?)
@@ -264,7 +269,7 @@ impl SpawnedProcess {
             _peer_profile: peer_profile,
         };
         match (&request.proxy, expected_package) {
-            (Some(route), Some(expected)) => {
+            (route, Some(expected)) => {
                 let fail = |step, code| ProcessStartError::SecurityEnvironment { step, code };
                 let raw = child.process.as_raw_handle();
                 let actual = super::package::process_identity(raw)
@@ -279,14 +284,14 @@ impl SpawnedProcess {
                         windows_sys::Win32::Foundation::ERROR_INVALID_DATA,
                     ));
                 }
-                super::token::verify_proxy_token(
+                super::token::verify_network_token(
                     token,
                     raw,
-                    &route.sid,
+                    route.as_ref().map(|route| route.sid.as_str()),
                     child._desktop.capability().Sid,
                     &file,
                 )
-                .map_err(ProcessStartError::ProxyToken)?;
+                .map_err(ProcessStartError::NetworkToken)?;
                 // The runner owns an assign-only handle. The parent verifies membership
                 // using its own Job handle before it authorizes the suspended thread to run.
                 if unsafe {
@@ -619,7 +624,7 @@ impl Drop for ProcessAttributeList {
 impl ProcessStartError {
     pub(super) const fn stage(&self) -> WindowsRunnerFailureStage {
         match self {
-            Self::ProxyToken(_) => WindowsRunnerFailureStage::Process,
+            Self::NetworkToken(_) => WindowsRunnerFailureStage::Process,
             Self::SecurityEnvironment { .. } => WindowsRunnerFailureStage::Process,
             Self::InvalidJobHandle | Self::JobListApply { .. } => WindowsRunnerFailureStage::Job,
             Self::EmptyCommand
@@ -648,7 +653,7 @@ impl ProcessStartError {
 
     pub(super) const fn failure_code(&self) -> WindowsRunnerFailureCode {
         match self {
-            Self::ProxyToken(error) => error.failure_code(),
+            Self::NetworkToken(error) => error.failure_code(),
             Self::SecurityEnvironment { .. } => WindowsRunnerFailureCode::PackageAttribute,
             Self::EmptyCommand
             | Self::EmbeddedNul { .. }
@@ -682,7 +687,7 @@ impl ProcessStartError {
 
     pub(super) const fn native_code(&self) -> Option<u32> {
         match self {
-            Self::ProxyToken(error) => error.native_code(),
+            Self::NetworkToken(error) => error.native_code(),
             Self::SecurityEnvironment { code, .. } => Some(*code),
             Self::StandardHandleInspect { code, .. }
             | Self::StandardHandleInherit { code, .. }

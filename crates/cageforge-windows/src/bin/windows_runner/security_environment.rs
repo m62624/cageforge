@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Own the system policy handle and its System32 DLL through child creation.
-use super::peer_policy::named_peer_policy;
+use super::peer_policy::{named_peer_policy, unrestricted_policy};
 use super::process::ProcessStartError;
 use std::ffi::c_void;
 use std::num::NonZeroU16;
@@ -38,6 +38,22 @@ impl Environment {
         let policy = NonZeroU16::new(port)
             .and_then(|port| named_peer_policy(peer, port, desktop, file_tag))
             .ok_or_else(|| error("invalid named-peer policy", ERROR_INVALID_DATA))?;
+        Self::from_policy(&policy, false)
+    }
+
+    pub(super) fn direct(desktop: &str, file_tag: &str) -> Result<Self, ProcessStartError> {
+        let policy = unrestricted_policy(desktop, file_tag).ok_or(
+            ProcessStartError::SecurityEnvironment {
+                step: "invalid Direct policy",
+                code: ERROR_INVALID_DATA,
+            },
+        )?;
+        Self::from_policy(&policy, true)
+    }
+
+    #[allow(unsafe_code)]
+    fn from_policy(policy: &[u8], requires_ingress: bool) -> Result<Self, ProcessStartError> {
+        let error = |step, code| ProcessStartError::SecurityEnvironment { step, code };
         let raw = unsafe {
             LoadLibraryExW(
                 windows_sys::w!("processmodel.dll"),
@@ -49,6 +65,43 @@ impl Environment {
             return Err(error("load processmodel.dll", unsafe { GetLastError() }));
         }
         let module = Module(raw);
+        if requires_ingress {
+            type Version = unsafe extern "system" fn(u32, *mut u8, *mut u32) -> i32;
+            type Support = unsafe extern "system" fn(*mut u64) -> i32;
+            let unavailable = || {
+                error(
+                    "PSEC 1.1 host loopback unavailable",
+                    windows_sys::Win32::Foundation::ERROR_NOT_SUPPORTED,
+                )
+            };
+            let version = unsafe {
+                GetProcAddress(
+                    raw,
+                    c"IsProcessSecurityEnvironmentVersionSupported"
+                        .as_ptr()
+                        .cast(),
+                )
+            }
+            .ok_or_else(unavailable)?;
+            let query = unsafe {
+                GetProcAddress(
+                    raw,
+                    c"QueryProcessSecurityEnvironmentSupport".as_ptr().cast(),
+                )
+            }
+            .ok_or_else(unavailable)?;
+            let version: Version = unsafe { std::mem::transmute(version) };
+            let query: Support = unsafe { std::mem::transmute(query) };
+            let (mut available, mut minor, mut flags) = (0, 0, 0);
+            if unsafe { version(1, &mut available, &mut minor) } < 0
+                || available == 0
+                || minor < 1
+                || unsafe { query(&mut flags) } < 0
+                || flags & 8 == 0
+            {
+                return Err(unavailable());
+            }
+        }
         let create =
             unsafe { GetProcAddress(raw, c"CreateProcessSecurityEnvironment".as_ptr().cast()) }
                 .ok_or_else(|| {

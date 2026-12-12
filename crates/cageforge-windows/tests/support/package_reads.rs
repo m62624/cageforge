@@ -41,6 +41,13 @@ fn concurrent_commands_read_only_their_approved_resources() {
 }
 
 #[test]
+fn concurrent_unrestricted_network_commands_read_only_their_approved_resources() {
+    with_test_backend(END_TO_END_PROBE_TIMEOUT, |backend, directory| {
+        check_reader_lifetimes(backend, directory, NetworkPolicy::unrestricted());
+    });
+}
+
+#[test]
 fn concurrent_proxy_commands_read_only_their_approved_resources() {
     with_test_backend(END_TO_END_PROBE_TIMEOUT, |backend, directory| {
         check_reader_lifetimes(backend, directory, super::allowed_loopback_policy());

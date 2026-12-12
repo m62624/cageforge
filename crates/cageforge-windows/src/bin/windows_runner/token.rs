@@ -55,6 +55,14 @@ pub(super) enum TokenHardeningError {
     BaseTokenOpen { code: u32 },
     #[error("failed to read {component} from a Windows token: Windows error {code}")]
     TokenInformation { component: &'static str, code: u32 },
+    #[error(
+        "network capability mismatch: expected {expected:?} with flags {enabled:#x}, observed (SID, flags) {observed:?}"
+    )]
+    NetworkCapabilityMismatch {
+        expected: BTreeSet<String>,
+        enabled: u32,
+        observed: Vec<(String, u32)>,
+    },
     #[error("Windows returned a truncated {component} token record")]
     TruncatedTokenInformation { component: &'static str },
     #[error("Windows returned an invalid SID in {component}")]
@@ -255,6 +263,7 @@ impl TokenHardeningError {
             | Self::ChangeNotifyEnable { .. }
             | Self::PrivilegeMismatch => WindowsRunnerFailureCode::TokenPrivilege,
             Self::TokenInformation { .. }
+            | Self::NetworkCapabilityMismatch { .. }
             | Self::TruncatedTokenInformation { .. }
             | Self::TokenUserMismatch
             | Self::RestrictingSidMismatch => WindowsRunnerFailureCode::RestrictedTokenCreate,
@@ -272,6 +281,9 @@ impl TokenHardeningError {
             | Self::DefaultDaclSet { code }
             | Self::ChangeNotifyLookup { code }
             | Self::ChangeNotifyEnable { code } => Some(*code),
+            Self::NetworkCapabilityMismatch { .. } => {
+                Some(windows_sys::Win32::Foundation::ERROR_INVALID_DATA)
+            }
             Self::TruncatedTokenInformation { .. }
             | Self::InvalidTokenSid { .. }
             | Self::MissingLogonSid
@@ -723,17 +735,17 @@ fn verify_enabled_privileges(token: *mut c_void) -> Result<(), TokenHardeningErr
 }
 
 #[allow(unsafe_code)]
-pub(super) fn verify_proxy_token(
+pub(super) fn verify_network_token(
     base: &RestrictedPrimaryToken,
     process: *mut c_void,
-    route: &str,
+    route: Option<&str>,
     desktop: *mut c_void,
     file: &str,
 ) -> Result<(), TokenHardeningError> {
     let mut primary = std::ptr::null_mut();
     if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut primary) } == 0 {
         return Err(TokenHardeningError::TokenInformation {
-            component: "suspended proxy token",
+            component: "suspended network token",
             code: unsafe { GetLastError() },
         });
     }
@@ -745,39 +757,46 @@ pub(super) fn verify_proxy_token(
         "launch capabilities",
     )?;
     let entries = token_group_entries(&info, "launch capabilities")?;
-    if entries.len() != 4
-        || entries.iter().any(|entry| {
-            entry.Attributes != windows_sys::Win32::System::SystemServices::SE_GROUP_ENABLED as u32
-        })
-    {
-        return Err(TokenHardeningError::TokenInformation {
-            component: "proxy capability count or flags",
-            code: windows_sys::Win32::Foundation::ERROR_INVALID_DATA,
-        });
-    }
-    let caps = canonical_sid_set(entries.iter().map(|entry| ("capability", entry.Sid)))?;
-    let agentic = crate::named_capability::NamedCapability::derive("AgenticAppContainer")
-        .and_then(|cap| cap.sid_string())
-        .map_err(|code| TokenHardeningError::TokenInformation {
-            component: "derive AgenticAppContainer",
-            code,
-        })?;
-    let restrictions = token_group_sid_set(primary, TokenRestrictedSids, "proxy route")?;
-    let expected = BTreeSet::from([
+    let named_sid = |name: &'static str| {
+        crate::named_capability::NamedCapability::derive(name)
+            .and_then(|cap| cap.sid_string())
+            .map_err(|code| TokenHardeningError::TokenInformation {
+                component: name,
+                code,
+            })
+    };
+    let restrictions = token_group_sid_set(primary, TokenRestrictedSids, "network client")?;
+    let mut expected = BTreeSet::from([
         file.to_string(),
         sid_to_string("desktop", desktop)?,
-        "S-1-15-3-3".to_string(),
-        agentic,
+        named_sid("AgenticAppContainer")?,
     ]);
+    if route.is_some() {
+        expected.insert("S-1-15-3-3".to_string());
+    } else {
+        // PSEC adds networkLoopback for the unrestricted Direct host-loopback policy.
+        expected.insert("S-1-15-3-1".to_string());
+        expected.insert(named_sid("networkLoopback")?);
+    }
     let original =
         token_group_sid_set(base.raw(), TokenRestrictedSids, "restricted primary token")?;
-    if caps != expected {
-        return Err(TokenHardeningError::TokenInformation {
-            component: "proxy capability identities",
-            code: windows_sys::Win32::Foundation::ERROR_INVALID_DATA,
+    let enabled = windows_sys::Win32::System::SystemServices::SE_GROUP_ENABLED as u32;
+    let caps = canonical_sid_set(entries.iter().map(|entry| ("capability", entry.Sid)))?;
+    if entries.len() != expected.len()
+        || caps != expected
+        || entries.iter().any(|entry| entry.Attributes != enabled)
+    {
+        let observed = entries
+            .iter()
+            .map(|entry| Ok((sid_to_string("capability", entry.Sid)?, entry.Attributes)))
+            .collect::<Result<Vec<_>, TokenHardeningError>>()?;
+        return Err(TokenHardeningError::NetworkCapabilityMismatch {
+            expected,
+            enabled,
+            observed,
         });
     }
-    if !restrictions.contains(route) || original != restrictions {
+    if route.is_some_and(|sid| !restrictions.contains(sid)) || original != restrictions {
         return Err(TokenHardeningError::RestrictingSidMismatch);
     }
     if token_user_sid(primary)? != base.user_sid() {

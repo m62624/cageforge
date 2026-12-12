@@ -157,7 +157,7 @@ impl WindowsBackend {
             &filesystem,
             state,
             self.setup.accounts().group_sid(),
-            network_route.is_some(),
+            mode != WindowsExecutionMode::Disabled,
         )
         .map_err(WindowsBackendError::filesystem_enforcement)?;
         let command = prepared.command_spec(self)?;
