@@ -55,6 +55,11 @@ unix_sockets = ["/var/run/tool/service.sock"]
 windows_named_pipe_mode = "os_policy"
 ```
 
+On Linux and macOS this profile permits a connection to the listed Unix socket.
+IP networking stays disabled, including TCP connections to localhost. On Linux,
+the socket must exist in the command’s mounted filesystem, and the kernel must
+support Landlock ABI 9. A plain offline command works without this feature.
+
 Use `workspace-root` only when the command actually starts in or writes to the
 workspace. Add other filesystem rules explicitly for other inputs or outputs.
 In the Windows example the program and its descendants can open any local pipe

@@ -654,7 +654,7 @@ impl ProfileBuilder {
         plan: &MacosUnixSocketPlan,
         enabled: bool,
     ) -> Result<(), SeatbeltProfileError> {
-        if !enabled || (!plan.allow_all() && plan.allowed().is_empty()) {
+        if !plan.allow_all() && plan.allowed().is_empty() {
             return Ok(());
         }
         self.policy
@@ -669,6 +669,12 @@ impl ProfileBuilder {
         for (index, path) in plan.allowed().iter().enumerate() {
             let name = format!("UNIX_SOCKET_PATH_{index}");
             self.add_definition(name.clone(), path.clone())?;
+            if !enabled {
+                self.policy.push_str(&format!(
+                    "(allow network-outbound (remote unix-socket (literal (param \"{name}\"))))\n"
+                ));
+                continue;
+            }
             self.policy.push_str(&format!(
                 "(allow network-bind (local unix-socket (subpath (param \"{name}\"))))\n"
             ));

@@ -21,6 +21,9 @@ use seccompiler::{
     SeccompRule, apply_filter,
 };
 
+#[path = "hardening/offline_ipc.rs"]
+pub(crate) mod offline_ipc;
+
 #[path = "hardening/bridge.rs"]
 mod bridge;
 #[path = "hardening/environment.rs"]
@@ -34,10 +37,10 @@ use crate::error::{
 use crate::helper_protocol::{
     AUTH_FD_ENV, AUTH_TOKEN, BRIDGE_TOKEN_BYTES, GATEWAY_CONNECTION_LIMIT_ENV, GATEWAY_SOCKET_ENV,
     HARDENING_REQUIRED_ENV, LOCAL_IPC_TRACE_MARKER, NETWORK_MODE_DIRECT_WITH_UNIX,
-    NETWORK_MODE_DIRECT_WITHOUT_UNIX, NETWORK_MODE_DISABLED, NETWORK_MODE_ENV, NETWORK_MODE_PROXY,
-    NETWORK_MODE_PROXY_WITH_UNIX, RELEASE, SETUP_RESULT_FAILURE, SETUP_RESULT_MAGIC,
-    SETUP_RESULT_NO_ERRNO, SETUP_RESULT_READY, STATUS_MAGIC, STATUS_RESULT_COMMAND,
-    STATUS_RESULT_FAILURE, STATUS_RESULT_NO_ERRNO,
+    NETWORK_MODE_DIRECT_WITHOUT_UNIX, NETWORK_MODE_DISABLED, NETWORK_MODE_DISABLED_WITH_UNIX,
+    NETWORK_MODE_ENV, NETWORK_MODE_PROXY, NETWORK_MODE_PROXY_WITH_UNIX, RELEASE,
+    SETUP_RESULT_FAILURE, SETUP_RESULT_MAGIC, SETUP_RESULT_NO_ERRNO, SETUP_RESULT_READY,
+    STATUS_MAGIC, STATUS_RESULT_COMMAND, STATUS_RESULT_FAILURE, STATUS_RESULT_NO_ERRNO,
 };
 use crate::local_ipc::{LocalIpcPolicy, read_frame};
 use bridge::LocalGatewayBridge;
@@ -49,6 +52,7 @@ enum NetworkHardeningMode {
     DirectWithoutUnixSockets,
     DirectWithUnixSockets,
     Disabled,
+    DisabledWithUnixSockets,
     ProxyRouted,
     ProxyRoutedWithUnixSockets,
 }
@@ -123,6 +127,7 @@ fn prepare_hardening(
     let policy = build_filter(network_mode, true)
         .map_err(|source| LinuxHardeningError::SeccompBuild { source })?;
     let local_ipc_filter = local_ipc
+        .filter(|_| network_mode != NetworkHardeningMode::DisabledWithUnixSockets)
         .map(|_| build_local_ipc_trace_filter())
         .transpose()
         .map_err(|source| LinuxHardeningError::SeccompBuild { source })?;
@@ -174,6 +179,7 @@ pub(crate) fn run_helper(mut args: impl Iterator<Item = OsString>) -> ExitCode {
     let local_ipc = if matches!(
         network_mode,
         NetworkHardeningMode::DirectWithUnixSockets
+            | NetworkHardeningMode::DisabledWithUnixSockets
             | NetworkHardeningMode::ProxyRoutedWithUnixSockets
     ) {
         match read_frame(&mut authentication) {
@@ -208,6 +214,16 @@ pub(crate) fn run_helper(mut args: impl Iterator<Item = OsString>) -> ExitCode {
                 return report_setup_failure(&mut authentication, kind, &error);
             }
         };
+    if let Some(policy) = &local_ipc
+        && network_mode == NetworkHardeningMode::DisabledWithUnixSockets
+        && let Err(error) = offline_ipc::install(policy)
+    {
+        return report_setup_failure(
+            &mut authentication,
+            LinuxHelperSetupFailureKind::ProcessHardening,
+            &error,
+        );
+    }
     if let Err(error) = set_close_on_exec(authentication.as_raw_fd(), true) {
         return report_setup_failure(
             &mut authentication,
@@ -870,6 +886,9 @@ fn network_hardening_mode() -> Result<NetworkHardeningMode, LinuxHardeningError>
         Some(value) if value == NETWORK_MODE_DIRECT_WITH_UNIX => {
             Ok(NetworkHardeningMode::DirectWithUnixSockets)
         }
+        Some(value) if value == NETWORK_MODE_DISABLED_WITH_UNIX => {
+            Ok(NetworkHardeningMode::DisabledWithUnixSockets)
+        }
         Some(value) if value == NETWORK_MODE_DISABLED => Ok(NetworkHardeningMode::Disabled),
         Some(value) if value == NETWORK_MODE_PROXY => Ok(NetworkHardeningMode::ProxyRouted),
         Some(value) if value == NETWORK_MODE_PROXY_WITH_UNIX => {
@@ -1192,6 +1211,23 @@ fn build_filter(
             add_pathname_unix_socket_rules(&mut rules)?;
         }
         NetworkHardeningMode::Disabled => add_disabled_network_rules(&mut rules)?,
+        NetworkHardeningMode::DisabledWithUnixSockets => {
+            add_disabled_network_rules(&mut rules)?;
+            rules.remove(&libc::SYS_connect); // Landlock checks the resolved socket inode.
+            // send() on a connected Unix stream uses sendto with a null destination.
+            let addressed = SeccompCondition::new(4, SeccompCmpArgLen::Qword, SeccompCmpOp::Ne, 0)
+                .map_err(|source| SeccompBuildError::Condition { source })?;
+            rules.insert(
+                libc::SYS_sendto,
+                vec![
+                    SeccompRule::new(vec![addressed])
+                        .map_err(|source| SeccompBuildError::Rule { source })?,
+                ],
+            );
+            for syscall in [libc::SYS_recvmsg, libc::SYS_sendmsg, libc::SYS_pidfd_getfd] {
+                deny_syscall(&mut rules, syscall);
+            }
+        }
         NetworkHardeningMode::ProxyRouted => add_proxy_network_rules(&mut rules)?,
         NetworkHardeningMode::ProxyRoutedWithUnixSockets => {
             add_proxy_network_rules_with_unix(&mut rules)?;

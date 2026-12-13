@@ -1041,6 +1041,18 @@ jobs:
       source_ref: ${{ inputs.ref || github.sha }}
       full: ${{ inputs.full || false }}
 
+  native-linux-offline-unix:
+    name: Linux offline Unix socket (Landlock ABI 9)
+    needs: changes
+    if: ${{ needs.changes.outputs.linux_sandbox == 'true' }}
+    uses: ./.github/workflows/native-linux-vm.yml
+    with:
+      pr_number: ${{ github.event.pull_request.number || '' }}
+      expected_sha: ${{ github.event.pull_request.head.sha || github.sha }}
+      source_ref: ${{ inputs.ref || github.sha }}
+      full: ${{ inputs.full || false }}
+      offline_unix: true
+
   native-linux-arm64:
     name: "Linux sandbox (cross-build target: ARM64)"
     needs: changes
@@ -1472,7 +1484,7 @@ jobs:
     name: CI passed
     if: ${{ always() }}
     needs:
-      [changes, common-components, java-binding, java-linux-qemu, python-binding, python-linux-qemu, cli-build, native-linux, native-linux-arm64, linux-bwrap-resources, native-macos, native-windows, coverage-portable]
+      [changes, common-components, java-binding, java-linux-qemu, python-binding, python-linux-qemu, cli-build, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, native-macos, native-windows, coverage-portable]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if a selected job failed or was cancelled

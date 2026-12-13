@@ -38,8 +38,8 @@ use crate::filesystem::protected_create::ProtectedCreateMonitor;
 use crate::helper_protocol::{
     AUTH_FD_ENV, AUTH_TOKEN, GATEWAY_CONNECTION_LIMIT_ENV, GATEWAY_SOCKET_ENV,
     HARDENING_REQUIRED_ENV, NETWORK_MODE_DIRECT_WITH_UNIX, NETWORK_MODE_DIRECT_WITHOUT_UNIX,
-    NETWORK_MODE_DISABLED, NETWORK_MODE_ENV, NETWORK_MODE_PROXY, NETWORK_MODE_PROXY_WITH_UNIX,
-    RELEASE,
+    NETWORK_MODE_DISABLED, NETWORK_MODE_DISABLED_WITH_UNIX, NETWORK_MODE_ENV, NETWORK_MODE_PROXY,
+    NETWORK_MODE_PROXY_WITH_UNIX, RELEASE,
 };
 use crate::local_ipc::{LocalIpcPolicy, write_frame};
 use crate::network::{GatewayRuntime, IN_SANDBOX_GATEWAY_SOCKET};
@@ -58,6 +58,7 @@ enum LinuxNetworkMode {
     DirectWithoutUnixSockets,
     DirectWithUnixSockets,
     Disabled,
+    DisabledWithUnixSockets,
     ProxyRouted,
     ProxyRoutedWithUnixSockets,
 }
@@ -222,7 +223,8 @@ impl LinuxBackend {
                 LinuxNetworkMode::Direct
                 | LinuxNetworkMode::DirectWithoutUnixSockets
                 | LinuxNetworkMode::DirectWithUnixSockets
-                | LinuxNetworkMode::Disabled,
+                | LinuxNetworkMode::Disabled
+                | LinuxNetworkMode::DisabledWithUnixSockets,
                 Some(_),
             ) => {
                 return Err(NetworkLoweringError::UnexpectedGatewayMount.into());
@@ -235,7 +237,8 @@ impl LinuxBackend {
                 LinuxNetworkMode::Direct
                 | LinuxNetworkMode::DirectWithoutUnixSockets
                 | LinuxNetworkMode::DirectWithUnixSockets
-                | LinuxNetworkMode::Disabled,
+                | LinuxNetworkMode::Disabled
+                | LinuxNetworkMode::DisabledWithUnixSockets,
                 None,
             ) => {}
         }
@@ -244,6 +247,7 @@ impl LinuxBackend {
             matches!(
                 network_mode,
                 LinuxNetworkMode::Disabled
+                    | LinuxNetworkMode::DisabledWithUnixSockets
                     | LinuxNetworkMode::ProxyRouted
                     | LinuxNetworkMode::ProxyRoutedWithUnixSockets
             ),
@@ -351,6 +355,9 @@ impl LinuxBackend {
             }
             LinuxNetworkMode::DirectWithUnixSockets => {
                 process.env(NETWORK_MODE_ENV, NETWORK_MODE_DIRECT_WITH_UNIX);
+            }
+            LinuxNetworkMode::DisabledWithUnixSockets => {
+                process.env(NETWORK_MODE_ENV, NETWORK_MODE_DISABLED_WITH_UNIX);
             }
             LinuxNetworkMode::Disabled => {
                 process.env(NETWORK_MODE_ENV, NETWORK_MODE_DISABLED);
@@ -601,9 +608,12 @@ fn validate_network_lowering<'a>(
             capability: BackendCapability::NetworkExternal,
         });
     }
-    if network_mode(sandbox)? == LinuxNetworkMode::ProxyRouted
-        && !requirements.local_ipc_isolation()
-    {
+    let mode = network_mode(sandbox)?;
+    if mode == LinuxNetworkMode::DisabledWithUnixSockets {
+        crate::hardening::offline_ipc::check_support()
+            .map_err(|source| LinuxBackendError::OfflineUnixSocketUnavailable { source })?;
+    }
+    if mode == LinuxNetworkMode::ProxyRouted && !requirements.local_ipc_isolation() {
         return Err(NetworkCombinationError::ProxyRequiresUnixSocketIsolation.into());
     }
     Ok(())
@@ -612,6 +622,9 @@ fn validate_network_lowering<'a>(
 fn network_mode(sandbox: &EffectiveSandbox) -> Result<LinuxNetworkMode, LinuxBackendError> {
     let requirements = sandbox.network().requirements();
     match requirements.mode() {
+        NetworkMode::Disabled if requirements.local_ipc_rules() => {
+            Ok(LinuxNetworkMode::DisabledWithUnixSockets)
+        }
         NetworkMode::Disabled => Ok(LinuxNetworkMode::Disabled),
         NetworkMode::External => Err(LinuxBackendError::UnsupportedCapability {
             capability: BackendCapability::NetworkExternal,

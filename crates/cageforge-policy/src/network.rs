@@ -446,13 +446,9 @@ impl NetworkPolicy {
         }
         let rule = LocalIpcRule::new(endpoint.clone(), access)?;
         if let Some(path) = endpoint.unix_path() {
-            // Unix sockets are lowered through the network namespace on
-            // POSIX backends, so a typed Unix endpoint opts into the network
-            // boundary when no explicit mode was supplied.
-            if self.mode == NetworkMode::Disabled {
-                self.mode = NetworkMode::Enabled;
-            }
-            if self.unix_socket_mode == UnixSocketMode::Disabled {
+            if self.unix_socket_mode == UnixSocketMode::Disabled
+                || self.mode == NetworkMode::Disabled
+            {
                 self.unix_socket_mode = UnixSocketMode::Restricted;
             }
             // `LocalIpcEndpoint::UnixSocket` has already validated the path
@@ -712,7 +708,10 @@ impl NetworkPolicy {
         if self.mode == NetworkMode::External {
             return Ok(NetworkDecision::ExternallyEnforced);
         }
-        if self.mode == NetworkMode::Disabled || self.unix_socket_mode == UnixSocketMode::Disabled {
+        if self.unix_socket_mode == UnixSocketMode::Disabled
+            || (self.mode == NetworkMode::Disabled
+                && self.unix_socket_mode != UnixSocketMode::Restricted)
+        {
             return Ok(NetworkDecision::Deny);
         }
         let mut result = None;

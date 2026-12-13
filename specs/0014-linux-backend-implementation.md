@@ -691,6 +691,17 @@ second instance remains protected and can complete its own cleanup.
 
 ### 7.5 Network lowering
 
+An offline explicit pathname socket grant requires kernel support for
+`LANDLOCK_ACCESS_FS_RESOLVE_UNIX` (Landlock ABI 9). Preparation probes the
+actual right and reports an unsupported platform when it is unavailable. The
+helper pins each existing socket in the command's mounted view and installs
+its ruleset before executing the command. An authorized client performs
+`connect` itself, preserving peer credentials. The private network namespace
+and seccomp policy still exclude IP sockets and listening endpoints. A plain
+offline command requires no Landlock support. Codex's Linux network filters
+separate IP and Unix socket families; Cageforge additionally enforces
+per-socket grants on the kernel-resolved inode.
+
 Network namespace isolation implements all-network-disabled behavior. Narrower
 enabled policies use the same isolated namespace plus a backend-owned gateway;
 direct child connections have no route to the host network and proxy-aware

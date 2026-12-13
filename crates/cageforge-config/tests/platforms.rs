@@ -167,6 +167,10 @@ named_pipes = ["\\\\.\\pipe\\windows-service"]
     let linux = config
         .resolve_default_for_platform(PlatformId::Linux)
         .expect("Linux profile");
+    assert_eq!(
+        linux.policy().network().mode(),
+        cageforge_policy::NetworkMode::Disabled
+    );
     assert_eq!(linux.policy().network().local_ipc().len(), 1);
     assert!(
         linux.policy().network().local_ipc()[0]

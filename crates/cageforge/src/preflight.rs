@@ -857,18 +857,25 @@ fn narrow_network(
                         .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
                 }
             }
-            for rule in original.unix_sockets() {
-                let endpoint = format!("unix:{}", rule.path().display());
-                let approved_rule = network_approved(approved, &endpoint)?;
-                if rule.access() == DomainAccess::Deny || full_unix || approved_rule {
-                    narrowed = narrowed
-                        .with_unix_socket(rule.path().to_path_buf(), rule.access())
-                        .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
-                }
-            }
             narrowed
         }
     };
+    let full_unix =
+        original.mode() == NetworkMode::Enabled && network_approved(approved, "unix://enabled")?;
+    if original.mode() == NetworkMode::Disabled
+        && original.unix_socket_mode() == UnixSocketMode::Restricted
+    {
+        narrowed = narrowed.with_unix_socket_mode(UnixSocketMode::Restricted);
+    }
+    for rule in original.unix_sockets() {
+        let endpoint = format!("unix:{}", rule.path().display());
+        let approved_rule = network_approved(approved, &endpoint)?;
+        if rule.access() == DomainAccess::Deny || full_unix || approved_rule {
+            narrowed = narrowed
+                .with_unix_socket(rule.path().to_path_buf(), rule.access())
+                .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
+        }
+    }
     for rule in original.local_ipc() {
         let endpoint = match rule.endpoint() {
             cageforge_policy::LocalIpcEndpoint::UnixSocket(path) => {

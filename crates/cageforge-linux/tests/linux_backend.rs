@@ -518,6 +518,31 @@ fn network_client_fixture() {
         .ok()
         .map(|target| target.parse().expect("socket address"));
     match mode.as_str() {
+        "offline-socket" | "offline-no-socket" => {
+            let allowed = PathBuf::from(
+                std::env::var_os("CAGEFORGE_NETWORK_TEST_UNIX_TARGET").expect("socket path"),
+            );
+            let tcp =
+                fs::read_to_string(allowed.with_file_name("address")).expect("listener address");
+            let target = tcp
+                .parse::<std::net::SocketAddr>()
+                .expect("loopback address");
+            if mode == "offline-socket" {
+                let mut stream = UnixStream::connect(&allowed).expect("connect to allowed socket");
+                stream
+                    .write_all(&std::process::id().to_ne_bytes())
+                    .expect("send namespace PID");
+                let mut ack = [0; 1];
+                stream
+                    .read_exact(&mut ack)
+                    .expect("peer identity acknowledged");
+                assert_eq!(ack, [1]);
+            } else {
+                assert!(UnixStream::connect(&allowed).is_err());
+            }
+            assert!(UnixStream::connect(allowed.with_file_name("neighbor.sock")).is_err());
+            assert!(TcpStream::connect_timeout(&target, Duration::from_millis(500)).is_err());
+        }
         "http" => {
             assert!(send_http_proxy_request(target.expect("target")).starts_with(b"HTTP/1.1 200"))
         }
@@ -2873,6 +2898,156 @@ fn proxy_routed_process_cannot_connect_directly_or_open_the_gateway_unix_socket(
     let unix = spawn_network_client(restricted_loopback_policy(), "unix-denied", target)
         .expect("Unix bypass test");
     assert_eq!(unix.code(), Some(0));
+}
+
+fn verify_offline_client_identity(listener: &UnixListener) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut client = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error)
+                if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            result => panic!("offline client failed to connect: {result:?}"),
+        }
+    };
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("bound IPC read");
+    let mut reported = [0; 4];
+    client
+        .read_exact(&mut reported)
+        .expect("namespace PID from client");
+    let mut credentials = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut length = std::mem::size_of_val(&credentials) as libc::socklen_t;
+    #[allow(unsafe_code)]
+    let result = unsafe {
+        libc::getsockopt(
+            client.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut credentials).cast(),
+            &mut length,
+        )
+    };
+    assert_eq!(
+        result,
+        0,
+        "peer credentials: {}",
+        io::Error::last_os_error()
+    );
+    let status =
+        fs::read_to_string(format!("/proc/{}/status", credentials.pid)).expect("live native peer");
+    let guest_pid: u32 = status
+        .lines()
+        .find_map(|line| line.strip_prefix("NSpid:"))
+        .and_then(|ids| ids.split_whitespace().last())
+        .expect("innermost namespace PID")
+        .parse()
+        .expect("PID");
+    assert_eq!(
+        guest_pid,
+        u32::from_ne_bytes(reported),
+        "service must see the command as its peer"
+    );
+    client.write_all(&[1]).expect("acknowledge the client");
+}
+
+#[test]
+fn offline_only_connects_to_an_explicit_unix_socket() {
+    let backend = backend();
+    let workspace = TempDir::new().expect("workspace");
+    let directory = workspace
+        .path()
+        .canonicalize()
+        .expect("canonical socket directory");
+    let path = directory.join("allowed.sock");
+    let allowed = UnixListener::bind(&path).expect("allowed listener");
+    let neighbor = UnixListener::bind(directory.join("neighbor.sock")).expect("neighbor listener");
+    let tcp = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).expect("live TCP listener");
+    fs::write(
+        directory.join("address"),
+        tcp.local_addr().expect("listener address").to_string(),
+    )
+    .expect("publish address");
+    allowed.set_nonblocking(true).expect("nonblocking listener");
+    neighbor
+        .set_nonblocking(true)
+        .expect("nonblocking listener");
+    tcp.set_nonblocking(true).expect("nonblocking listener");
+    for mode in ["offline-socket", "offline-no-socket"] {
+        let mut network = NetworkPolicy::disabled();
+        if mode == "offline-socket" {
+            network = network
+                .with_local_ipc(
+                    LocalIpcEndpoint::unix_socket(&path).expect("absolute path"),
+                    DomainAccess::Allow,
+                )
+                .expect("Unix permission");
+        }
+        assert_eq!(network.mode(), cageforge_policy::NetworkMode::Disabled);
+        let policy = SandboxPolicy::new(FilesystemPolicy::unrestricted(), network);
+        let (command, effective, context) = request_with_environment(
+            workspace.path(),
+            policy,
+            network_client_command(),
+            unix_network_environment(mode, &path),
+        );
+        let prepared = backend.prepare(BackendRequest::new(&command, &effective), &context);
+        #[allow(unsafe_code)]
+        let abi = unsafe {
+            libc::syscall(
+                libc::SYS_landlock_create_ruleset,
+                std::ptr::null::<u8>(),
+                0,
+                1,
+            )
+        };
+        if mode == "offline-socket" && abi < 9 {
+            assert!(
+                std::env::var_os("CAGEFORGE_REQUIRE_OFFLINE_UNIX").is_none(),
+                "positive CI lane requires Landlock ABI 9, got {abi}"
+            );
+            assert!(matches!(
+                prepared,
+                Err(LinuxBackendError::OfflineUnixSocketUnavailable { .. })
+            ));
+            continue;
+        }
+        let prepared = prepared.expect("offline preparation");
+        let mut child = backend.spawn(prepared).expect("offline launch");
+        if mode == "offline-socket" {
+            verify_offline_client_identity(&allowed);
+        }
+        let status = child.wait().expect("child exit");
+        if !status.success() {
+            let mut diagnostics = String::new();
+            if let Some(stderr) = child.stderr() {
+                stderr
+                    .read_to_string(&mut diagnostics)
+                    .expect("child diagnostics");
+            }
+            panic!("offline fixture {mode} exited {status}: {diagnostics}");
+        }
+        assert_eq!(
+            allowed.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(
+            neighbor.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(
+            tcp.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
 }
 
 #[test]
