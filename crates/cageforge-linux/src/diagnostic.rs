@@ -45,6 +45,12 @@ impl BackendDiagnostic for LinuxBackendError {
                 BackendDiagnosticMetadata::new(LINUX_NATIVE_ERROR, None)
                     .with_classification("linux_hardening_helper_unavailable", Category::Setup, Stage::Prepare, "The native Linux launcher could not be prepared. No authorization cause is established by this error.", Some(PLATFORM))
             },
+            Self::OfflineUnixSocketUnavailable { .. } => {
+                BackendDiagnosticMetadata::new(LINUX_UNSUPPORTED_CAPABILITY, Some("capability"))
+                    .with_classification("linux_offline_unix_socket_unavailable", Category::Unsupported, Stage::Prepare,
+                        "Offline Unix socket grants require Landlock ABI 9 or later. Offline commands without socket grants can still run.", Some(PLATFORM))
+                    .with_capability(cageforge_backend_api::BackendCapability::NetworkLocalIpcRules)
+            },
             Self::UnsupportedCapability { capability } => {
                 BackendDiagnosticMetadata::new(LINUX_UNSUPPORTED_CAPABILITY, Some("capability"))
                     .with_classification(LINUX_UNSUPPORTED_CAPABILITY, Category::Unsupported, Stage::Prepare, "The Linux backend cannot enforce a required capability.", Some(PLATFORM))

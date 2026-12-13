@@ -34,11 +34,11 @@ windows_named_pipe_mode = "os_policy"
 ```
 
 Endpoint declarations are explicit, validated, deduplicated during profile
-merge, and immutable after native launch preparation. Unix-socket declarations
-enable the local network boundary needed by pathname socket enforcement;
-Windows named pipes remain compatible with `network = "disabled"` because they
-use a separate local IPC policy, while external access remains
-governed by the ordinary network policy.
+merge, and immutable after native launch preparation. A pathname socket rule grants access to a local endpoint independently of IP
+networking. Under disabled networking the command may connect only to paths
+explicitly permitted by both the request and its ceiling. An omitted network
+mode defaults to disabled. An empty or denied socket grant leaves IP and
+pathname socket connections closed.
 
 ## Windows command policy
 

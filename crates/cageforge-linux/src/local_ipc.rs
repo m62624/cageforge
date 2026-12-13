@@ -94,10 +94,17 @@ impl LocalIpcPolicy {
         let mut denied = BTreeSet::new();
 
         for layer in sandbox.network().lowering().layers() {
-            if layer.mode() != NetworkMode::Enabled {
+            if layer.mode() == NetworkMode::External {
                 default_allow = false;
                 allowed = Some(BTreeSet::new());
                 continue;
+            }
+            for rule in layer
+                .unix_sockets()
+                .iter()
+                .filter(|rule| rule.access() == DomainAccess::Deny)
+            {
+                denied.insert(path_bytes(rule.path())?);
             }
             match layer.unix_socket_mode() {
                 UnixSocketMode::Disabled => {
@@ -117,15 +124,7 @@ impl LocalIpcPolicy {
                         None => layer_allowed,
                     });
                 }
-                UnixSocketMode::Enabled => {
-                    for rule in layer
-                        .unix_sockets()
-                        .iter()
-                        .filter(|rule| rule.access() == DomainAccess::Deny)
-                    {
-                        denied.insert(path_bytes(rule.path())?);
-                    }
-                }
+                UnixSocketMode::Enabled => {}
             }
         }
 

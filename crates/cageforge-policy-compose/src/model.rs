@@ -263,12 +263,12 @@ impl EffectiveNetworkPolicy {
                 .iter()
                 .any(|policy| policy.local_network_access() == LocalNetworkAccess::Deny);
         let policies = [&self.requested, &self.ceiling];
-        let local_ipc_isolation = enabled
-            && policies
-                .iter()
-                .any(|policy| denies_all_unix_sockets(policy));
-        let local_ipc_rules = enabled
-            && !local_ipc_isolation
+        let deny_all_sockets = policies
+            .iter()
+            .any(|policy| denies_all_unix_sockets(policy));
+        let local_ipc_isolation = enabled && deny_all_sockets;
+        let local_ipc_rules = mode != NetworkMode::External
+            && !deny_all_sockets
             && policies
                 .iter()
                 .any(|policy| policy.unix_socket_mode() == UnixSocketMode::Restricted);
@@ -346,6 +346,8 @@ impl EffectiveNetworkRequirements {
 
 fn denies_all_unix_sockets(policy: &NetworkPolicy) -> bool {
     policy.unix_socket_mode() == UnixSocketMode::Disabled
+        || (policy.mode() == NetworkMode::Disabled
+            && policy.unix_socket_mode() != UnixSocketMode::Restricted)
         || (policy.unix_socket_mode() == UnixSocketMode::Restricted
             && !policy
                 .unix_sockets()

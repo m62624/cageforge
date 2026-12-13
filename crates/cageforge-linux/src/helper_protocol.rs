@@ -10,6 +10,7 @@ pub(crate) const RELEASE: &[u8] = b"run";
 pub(crate) const HARDENING_REQUIRED_ENV: &str = "CAGEFORGE_LINUX_HARDENING_REQUIRED";
 pub(crate) const NETWORK_MODE_ENV: &str = "CAGEFORGE_LINUX_NETWORK_MODE";
 pub(crate) const NETWORK_MODE_DISABLED: &str = "disabled";
+pub(crate) const NETWORK_MODE_DISABLED_WITH_UNIX: &str = "disabled-with-unix";
 pub(crate) const NETWORK_MODE_DIRECT_WITHOUT_UNIX: &str = "direct-without-unix";
 pub(crate) const NETWORK_MODE_DIRECT_WITH_UNIX: &str = "direct-with-unix";
 pub(crate) const NETWORK_MODE_PROXY: &str = "proxy";

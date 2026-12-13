@@ -42,6 +42,36 @@ fn windows_named_pipes_do_not_implicitly_enable_networking() {
 }
 
 #[test]
+fn an_offline_unix_grant_keeps_ip_disabled_and_denies_other_paths() {
+    let path = Path::new("/run/service.sock");
+    let policy = NetworkPolicy::disabled()
+        .with_local_ipc(
+            LocalIpcEndpoint::unix_socket(path).unwrap(),
+            DomainAccess::Allow,
+        )
+        .unwrap();
+    assert_eq!(policy.mode(), NetworkMode::Disabled);
+    // The authorization query takes host-native paths.
+    #[cfg(unix)]
+    {
+        assert_eq!(
+            policy.decision_for_unix_socket(path).unwrap(),
+            NetworkDecision::Allow
+        );
+        assert_eq!(
+            policy
+                .decision_for_unix_socket(Path::new("/run/other.sock"))
+                .unwrap(),
+            NetworkDecision::Deny
+        );
+    }
+    assert_eq!(
+        policy.decision_for_domain("localhost").unwrap(),
+        NetworkDecision::Deny
+    );
+}
+
+#[test]
 fn typed_local_ipc_rules_reject_duplicate_endpoints() {
     let endpoint = LocalIpcEndpoint::unix_socket("/tmp/service.sock").expect("socket");
     let policy = NetworkPolicy::enabled()

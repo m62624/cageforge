@@ -174,6 +174,10 @@ IPC.
   places the proof in the command environment or argv;
 - the gateway performs one DNS snapshot and authorizes the exact
   `SocketAddr` immediately before connecting; and
+- an offline command may connect to an explicitly allowed pathname Unix socket.
+  Like the Codex Seatbelt Unix-socket policy this rule is independent of IP.
+  Cageforge emits an exact outbound pathname match and grants no socket bind
+  or loopback IP listener for this case;
 - pathname Unix-socket allow rules are lowered only when their exact Seatbelt
   semantics are demonstrated. Explicit deny rules in an otherwise allow-all
   socket mode require a separate portable deny capability; macOS does not

@@ -511,6 +511,15 @@ pub enum NetworkGatewayRuntimeError {
 /// child-process failures.
 #[derive(Debug, Error)]
 pub enum LinuxBackendError {
+    /// The host could not create a ruleset for offline pathname socket connections.
+    #[error(
+        "offline Unix socket grants require Linux Landlock ABI 9 or later with pathname socket enforcement enabled: {source}"
+    )]
+    OfflineUnixSocketUnavailable {
+        /// Native ruleset creation failure.
+        #[source]
+        source: std::io::Error,
+    },
     /// The common portable backend contract rejected the request.
     #[error("backend preflight failed: {0}")]
     Contract(#[from] BackendContractError),

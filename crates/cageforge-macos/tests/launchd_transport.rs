@@ -214,9 +214,18 @@ fn helper_retains_the_ingress_port_after_parent_death_until_owned_process_exit()
     );
     // Hold the cleanup at a deterministic stage, instead of trying to hit a
     // millisecond race between parent exit and the helper's child termination.
+    // The connection stays in this listener's accept queue until its final owner closes it.
+    let observer = std::net::TcpStream::connect(address).expect("connect to reserved listener");
+    observer
+        .set_read_timeout(Some(TEST_TIMEOUT))
+        .expect("bound cleanup wait");
     fs::write(root.join("release-cleanup"), b"terminate").expect("release helper cleanup");
     wait_for_marker(root, "complete");
-    let _reused = TcpListener::bind(address).expect("port reusable after confirmed child exit");
+    match observer.peek(&mut [0; 1]) {
+        Ok(0) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
+        result => panic!("reserved listener did not close its pending connection: {result:?}"),
+    }
 }
 
 #[test]
@@ -325,7 +334,7 @@ fn launchd_transport_lifecycle_helper() {
     child.0.wait().expect("confirm owned child exit");
     drop(reservation);
     // XPC dictionaries retain the descriptor object as well. Release the
-    // received message before asserting that the port can be reused.
+    // received message before reporting that cleanup is complete.
     drop(request);
     fs::write(root.join("complete"), b"resources released").expect("completed cleanup marker");
 }

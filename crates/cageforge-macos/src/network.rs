@@ -300,7 +300,9 @@ fn lower_unix_socket_plan<'request, B: SandboxBackend>(
     lowering: EffectiveNetworkLowering<'_>,
 ) -> Result<MacosUnixSocketPlan, MacosNetworkError> {
     let requirements = prepared.sandbox(backend)?.network().requirements();
-    if requirements.mode() == NetworkMode::Disabled || requirements.local_ipc_isolation() {
+    if (requirements.mode() == NetworkMode::Disabled && !requirements.local_ipc_rules())
+        || requirements.local_ipc_isolation()
+    {
         return Ok(MacosUnixSocketPlan::default());
     }
     // A rule does not itself change the default mode. Two `Enabled` layers
@@ -564,13 +566,22 @@ mod tests {
             .expect_err("a live gateway port must remain reserved");
         assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
 
+        // The connection stays in this listener's accept queue until its final owner closes it.
+        let observer =
+            std::net::TcpStream::connect((loopback, port)).expect("connect to reserved listener");
+        observer
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("bound cleanup wait");
         release_sender.send(()).expect("release test gateway");
         gateway
             .shutdown_with_timeout(Duration::from_secs(1))
             .expect("released gateway shutdown");
         std::mem::drop(gateway);
-        std::net::TcpListener::bind((loopback, port))
-            .expect("gateway port is reusable after confirmed cleanup");
+        match observer.peek(&mut [0; 1]) {
+            Ok(0) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
+            result => panic!("reserved listener did not close its pending connection: {result:?}"),
+        }
     }
 
     #[test]

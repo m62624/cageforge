@@ -2307,6 +2307,25 @@ fn network_client_fixture() {
         return;
     };
     match mode.as_str() {
+        "offline-socket" | "offline-no-socket" => {
+            let allowed =
+                PathBuf::from(std::env::var_os(UNIX_SOCKET_TEST_PATH).expect("socket path"));
+            let tcp =
+                fs::read_to_string(allowed.with_file_name("address")).expect("listener address");
+            let target = tcp
+                .parse::<std::net::SocketAddr>()
+                .expect("loopback address");
+            if mode == "offline-socket" {
+                UnixStream::connect(&allowed)
+                    .expect("connect to allowed socket")
+                    .write_all(b"ping")
+                    .expect("send offline IPC payload");
+            } else {
+                assert!(UnixStream::connect(&allowed).is_err());
+            }
+            assert!(UnixStream::connect(allowed.with_file_name("neighbor.sock")).is_err());
+            assert!(TcpStream::connect_timeout(&target, Duration::from_millis(500)).is_err());
+        }
         "unix" => {
             let path = std::env::var_os(UNIX_SOCKET_TEST_PATH).expect("Unix socket path");
             let mut stream = UnixStream::connect(path).expect("Unix socket response");
@@ -2627,6 +2646,77 @@ fn unrestricted_network_preserves_direct_loopback_connections() {
         .join()
         .expect("HTTP server")
         .expect("HTTP server I/O");
+}
+
+#[test]
+fn offline_only_connects_to_an_explicit_unix_socket() {
+    let backend = backend();
+    let workspace = TempDir::new().expect("workspace");
+    let directory = workspace
+        .path()
+        .canonicalize()
+        .expect("canonical socket directory");
+    let path = directory.join("allowed.sock");
+    let allowed = UnixListener::bind(&path).expect("allowed listener");
+    let neighbor = UnixListener::bind(directory.join("neighbor.sock")).expect("neighbor listener");
+    let tcp = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).expect("live TCP listener");
+    fs::write(
+        directory.join("address"),
+        tcp.local_addr().expect("listener address").to_string(),
+    )
+    .expect("publish address");
+    allowed.set_nonblocking(true).expect("nonblocking listener");
+    neighbor
+        .set_nonblocking(true)
+        .expect("nonblocking listener");
+    tcp.set_nonblocking(true).expect("nonblocking listener");
+    for mode in ["offline-socket", "offline-no-socket"] {
+        let mut network = NetworkPolicy::disabled();
+        if mode == "offline-socket" {
+            network = network
+                .with_local_ipc(
+                    LocalIpcEndpoint::unix_socket(&path).expect("absolute path"),
+                    DomainAccess::Allow,
+                )
+                .expect("Unix permission");
+        }
+        assert_eq!(network.mode(), cageforge_policy::NetworkMode::Disabled);
+        let policy = SandboxPolicy::new(FilesystemPolicy::unrestricted(), network);
+        let (command, effective, context) =
+            unix_network_request(workspace.path(), &policy, mode, &path);
+        let prepared = backend
+            .prepare(BackendRequest::new(&command, &effective), &context)
+            .expect("offline preparation");
+        let mut child = backend.spawn(prepared).expect("offline launch");
+        let status = child.wait().expect("child exit");
+        if !status.success() {
+            let mut diagnostics = String::new();
+            if let Some(stderr) = child.stderr() {
+                stderr
+                    .read_to_string(&mut diagnostics)
+                    .expect("child diagnostics");
+            }
+            panic!("offline fixture {mode} exited {status}: {diagnostics}");
+        }
+        if mode == "offline-socket" {
+            let (mut client, _) = allowed.accept().expect("allowed connection");
+            let mut data = [0; 4];
+            client.read_exact(&mut data).expect("IPC payload");
+            assert_eq!(&data, b"ping");
+        }
+        assert_eq!(
+            allowed.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(
+            neighbor.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(
+            tcp.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
 }
 
 #[test]
