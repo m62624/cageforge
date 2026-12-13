@@ -878,14 +878,9 @@ fn compact_failure_shows_one_cause_and_stops_at_the_failing_stage() {
     assert_eq!(compact.status, full.status);
     assert!(compact.stdout.is_empty() && full.stdout.is_empty());
     let compact = String::from_utf8(compact.stderr).unwrap();
-    assert_eq!(compact.matches("[config_file_unreadable]").count(), 1);
-    assert!(compact.contains("absent.toml"));
-    assert!(compact.contains("stages: parse arguments → load configuration failed"));
-    assert!(!compact.contains("run command: failed"));
     let full = String::from_utf8(full.stderr).unwrap();
-    assert!(full.contains("load configuration: failed"));
-    assert!(full.contains("run command: failed"));
-    assert!(full.contains("reported failure: failed"));
+    insta::assert_snapshot!("human_trace_compact_failure", compact);
+    insta::assert_snapshot!("human_trace_full_failure", full);
 }
 
 #[test]
@@ -1113,6 +1108,8 @@ fn human_trace_colors_success_without_changing_schema() {
     assert_eq!(colored.stdout, plain.stdout);
     assert!(String::from_utf8_lossy(&colored.stderr).contains("\x1b[32mcompleted\x1b[0m"));
     assert!(!plain.stderr.contains(&0x1b));
+    let full = String::from_utf8(plain.stderr).unwrap();
+    insta::assert_snapshot!("human_trace_full_success", full);
 }
 
 #[test]
