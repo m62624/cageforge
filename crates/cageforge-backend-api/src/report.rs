@@ -418,12 +418,23 @@ impl DiagnosticReport {
     /// Renders a concise English summary with available source context.
     /// Control characters in user-controlled values are escaped.
     pub fn render_human(&self) -> String {
-        let mut text = format!(
-            "[{}] {}",
-            escape_control(&self.code),
-            escape_control(&self.message)
-        );
-        text.push_str(&format!("\n  stage: {}", self.stage.label()));
+        self.render_human_details(false)
+    }
+
+    /// Renders one classified cause with its source context for a compact CLI trace.
+    pub fn render_human_summary(&self) -> String {
+        self.render_human_details(true)
+    }
+
+    fn render_human_details(&self, compact: bool) -> String {
+        let (code, message) = match (compact, self.causes.last()) {
+            (true, Some(cause)) => (&cause.code, &cause.message),
+            _ => (&self.code, &self.message),
+        };
+        let mut text = format!("[{}] {}", escape_control(code), escape_control(message));
+        if !compact {
+            text.push_str(&format!("\n  stage: {}", self.stage.label()));
+        }
         if let Some(path) = &self.config_path {
             text.push_str(&format!("\n  --> {}", escape_control(path)));
             if let Some(location) = self.location {
@@ -518,7 +529,7 @@ impl DiagnosticReport {
         for fact in &self.native {
             text.push_str(&format!("\n  native: {}", fact.render_human()));
         }
-        if !self.causes.is_empty() || self.causes_dropped.is_some() {
+        if !compact && (!self.causes.is_empty() || self.causes_dropped.is_some()) {
             text.push_str(&format!("\n  Causes ({}):", self.causes.len()));
             for (index, cause) in self.causes.iter().enumerate() {
                 text.push_str(&format!(
@@ -552,7 +563,7 @@ impl DiagnosticReport {
                 ));
             }
         }
-        if let Some(trace) = &self.trace {
+        if !compact && let Some(trace) = &self.trace {
             text.push_str("\n\n");
             text.push_str(&trace.render_human());
         }

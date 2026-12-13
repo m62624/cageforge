@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/cli.rs
+expression: full
+---
+cageforge-cli: [config_file_unreadable] The configuration file could not be read. The native error code is unavailable.
+  stage: load configuration
+  --> absent.toml
+
+Trace (execution 1, 7 events, 0 dropped):
+  lifecycle collector: available
+  native operation collector: unavailable
+  1. parse arguments: started (observation)
+  2. parse arguments: completed (observation)
+  3. run command: started (observation)
+  4. load configuration: started (observation)
+  5. load configuration: failed (observation)
+  6. run command: failed (observation)
+  7. reported failure: failed (observation), category: configuration, stage: load configuration

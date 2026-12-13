@@ -369,9 +369,8 @@ fn report_setup_failure(
 ) -> ExitCode {
     let failure = LinuxHelperSetupFailure::new(kind, first_raw_os_error(error));
     if let Err(source) = write_setup_failure(authentication, failure) {
-        eprintln!("failed to report typed Linux helper setup failure: {source}");
+        eprintln!("Linux helper setup failed: {error} (could not send diagnostic: {source})");
     }
-    eprintln!("Linux helper setup failed: {error}");
     ExitCode::from(125)
 }
 
@@ -383,9 +382,8 @@ fn report_runtime_failure(
 ) -> ExitCode {
     let failure = LinuxHelperRuntimeFailure::new(kind, first_raw_os_error(error));
     if let Err(source) = write_runtime_failure(authentication, failure) {
-        eprintln!("failed to report typed Linux helper runtime failure: {source}");
+        eprintln!("Linux helper runtime failed: {error} (could not send diagnostic: {source})");
     }
-    eprintln!("Linux helper runtime failed: {error}");
     ExitCode::from(exit_code)
 }
 

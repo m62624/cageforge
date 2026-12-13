@@ -828,7 +828,8 @@ impl TraceBackend {
 }
 
 impl TraceOperation {
-    const fn label(self) -> &'static str {
+    /// Human-readable operation name used in diagnostic output.
+    pub const fn label(self) -> &'static str {
         match self {
             Self::ParseArguments => "parse arguments",
             Self::RunCommand => "run command",

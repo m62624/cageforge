@@ -32,8 +32,12 @@ Options:
 
           [default: human]
 
-      --diagnostic-trace
-          Trace the sandbox lifecycle and available Windows file and network audit events
+      --diagnostic-trace[=<MODE>]
+          Show stages on failure. Use =full for every event, including on success
+
+          Possible values:
+          - compact: Show a short stage chain when Cageforge reports a failure
+          - full:    Show the complete recorded lifecycle for every outcome
 
       --diagnostic-file <PATH>
           Write Cageforge diagnostic reports and traces to a new file instead of stderr
@@ -59,9 +63,9 @@ EXAMPLES:
   cageforge-cli run --config sandbox.toml --profile build -- cargo test --workspace
   cageforge-cli run --config permission-preflight.toml --approve --permission-store /path/to/permissions.json -- tool
   cageforge-cli --diagnostic-format json permissions list --page-size 0
-  cageforge-cli --diagnostic-trace schema
+  cageforge-cli --diagnostic-trace=full schema
   cageforge-cli --diagnostic-trace --diagnostic-format json --diagnostic-file trace.json run --config sandbox.toml -- tool
-  cageforge-cli --color never --diagnostic-trace schema
+  cageforge-cli --color never --diagnostic-trace=full schema
   cageforge-cli --diagnostic-trace --diagnostic-format json run --config sandbox.toml --profile isolated -- untrusted-program
   cageforge-cli permissions list --page-size 50
   cageforge-cli permissions revoke --id <grant-id>

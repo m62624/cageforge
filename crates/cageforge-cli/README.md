@@ -169,7 +169,7 @@ to choose human-readable or JSON output and opt into tracing:
 ```console
 $ cageforge-cli --diagnostic-format human permissions list --page-size 0
 $ cageforge-cli --diagnostic-format json permissions list --page-size 0
-$ cageforge-cli --diagnostic-trace schema
+$ cageforge-cli --diagnostic-trace=full schema
 $ cageforge-cli --diagnostic-trace --diagnostic-format json schema
 $ cageforge-cli --diagnostic-trace --diagnostic-format json run --config sandbox.toml --profile isolated -- untrusted-program
 ```
@@ -195,8 +195,8 @@ and PowerShell:
 
 ```console
 $ cageforge-cli --diagnostic-trace --diagnostic-format json --diagnostic-file trace.json run --config sandbox.toml -- tool > output.txt 2> errors.txt
-$ cageforge-cli --diagnostic-trace --diagnostic-file trace.txt run --config sandbox.toml -- tool
-$ cageforge-cli --color never --diagnostic-trace schema
+$ cageforge-cli --diagnostic-trace=full --diagnostic-file trace.txt run --config sandbox.toml -- tool
+$ cageforge-cli --color never --diagnostic-trace=full schema
 ```
 
 `trace.json` contains the CLI's structured diagnostic record, `output.txt`
@@ -218,8 +218,12 @@ JSON reports, schema output and tabular grant lists are always uncolored.
 The workload chooses its own output and colors; Cageforge does not capture,
 decorate, or buffer its inherited standard streams.
 
-The opt-in `--diagnostic-trace` adds bounded lifecycle observations to a failure
-report, or a separate trace record on success (on stderr by default). The public
+With human output, `--diagnostic-trace` shows one cause and a short chain of stages
+when Cageforge fails. When the command returns an exit status, even a nonzero
+one, the compact mode emits no trace. Use `--diagnostic-trace=full` to see all
+recorded events for either outcome. With `--diagnostic-format json`, either
+trace option emits the complete trace, attached to a Cageforge error or as a
+standalone record when the command returns. The public
 prepare, spawn and wait steps are observed separately. It preserves
 standard output and the original exit status, including the full 32-bit
 Windows status. On Windows a completed run can report audited file-handle denials (Security

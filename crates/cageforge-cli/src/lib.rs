@@ -26,7 +26,7 @@ use cageforge::{DiagnosticTraceRecorder, TraceOperation, TraceOutcome};
 pub use cli::SetupCommand;
 pub use cli::{
     Cli, ColorMode, Command, DiagnosticFormat, PermissionsCommand, PermissionsListArgs,
-    PermissionsRevokeAllArgs, PermissionsRevokeArgs, RunArgs,
+    PermissionsRevokeAllArgs, PermissionsRevokeArgs, RunArgs, TraceDetail,
 };
 pub use error::CliError;
 pub use execution::{execute, execute_with_trace};
@@ -124,7 +124,7 @@ fn run_outcome() -> CliRunOutcome {
                     recorder.record_failure(&report);
                     report = report.with_trace(recorder.finish());
                 }
-                presentation.report(&report, &report.render_human());
+                presentation.report(report, None);
                 return CliRunOutcome::Status(error.exit_code());
             }
             let _ = error.print();
@@ -150,11 +150,11 @@ fn run_outcome() -> CliRunOutcome {
             let human = if let Some(mut recorder) = recorder {
                 recorder.record_failure(&report);
                 report = report.with_trace(recorder.finish());
-                report.render_human()
+                None
             } else {
-                error.render()
+                Some(error.render())
             };
-            presentation.report(&report, &human);
+            presentation.report(report, human);
             CliRunOutcome::Status(i32::from(error.exit_code()))
         }
     }
