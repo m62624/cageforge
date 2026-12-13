@@ -9,9 +9,9 @@ use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 
 use anstream::{AutoStream, ColorChoice};
-use cageforge::{DiagnosticReport, DiagnosticTrace, TraceOutcome};
+use cageforge::{DiagnosticReport, DiagnosticTrace, TraceOperation, TraceOutcome};
 
-use crate::{Cli, ColorMode, DiagnosticFormat};
+use crate::{Cli, ColorMode, DiagnosticFormat, TraceDetail};
 
 pub(crate) struct Presentation {
     options: PresentationOptions,
@@ -23,7 +23,7 @@ pub(crate) struct PresentationOptions {
     pub(crate) format: DiagnosticFormat,
     pub(crate) color: ColorMode,
     pub(crate) file: Option<PathBuf>,
-    pub(crate) trace: bool,
+    pub(crate) trace: Option<TraceDetail>,
 }
 
 #[derive(Clone, Copy)]
@@ -53,19 +53,25 @@ impl Presentation {
     }
 
     pub(crate) fn trace_enabled(&self) -> bool {
-        self.options.trace
+        self.options.trace.is_some()
     }
 
-    pub(crate) fn report(&mut self, report: &DiagnosticReport, human: &str) {
+    pub(crate) fn report(&mut self, mut report: DiagnosticReport, untraced_text: Option<String>) {
         match self.options.format {
             DiagnosticFormat::Human => {
-                let mut text = human.to_owned();
-                if let Some(trace) = &report.trace {
-                    let plain = trace.render_human();
-                    if let Some(prefix) = text.strip_suffix(&plain) {
-                        text = format!("{prefix}{}", styled_trace(trace));
+                let text = match report.trace.take() {
+                    Some(trace) if self.options.trace == Some(TraceDetail::Full) => {
+                        format!("{}\n\n{}", report.render_human(), styled_trace(&trace))
                     }
-                }
+                    Some(trace) => {
+                        format!(
+                            "{}\n  stages: {}",
+                            report.render_human_summary(),
+                            failure_stages(&trace)
+                        )
+                    }
+                    None => untraced_text.unwrap_or_else(|| report.render_human()),
+                };
                 self.diagnostic(&format!(
                     "{} {text}",
                     MessageStyle::Error.paint("cageforge-cli:")
@@ -81,7 +87,10 @@ impl Presentation {
 
     pub(crate) fn trace(&mut self, trace: &DiagnosticTrace) {
         match self.options.format {
-            DiagnosticFormat::Human => self.diagnostic(&styled_trace(trace)),
+            DiagnosticFormat::Human if self.options.trace == Some(TraceDetail::Full) => {
+                self.diagnostic(&styled_trace(trace));
+            }
+            DiagnosticFormat::Human => {}
             DiagnosticFormat::Json => {
                 if let Ok(json) = trace.to_json() {
                     self.diagnostic(&json);
@@ -202,15 +211,19 @@ impl PresentationOptions {
             format: DiagnosticFormat::Human,
             color: ColorMode::Auto,
             file: None,
-            trace: false,
+            trace: None,
         };
         let mut arguments = arguments.iter().skip(1).peekable();
         while let Some(argument) = arguments.next() {
             if argument == "--" {
                 break;
             }
-            if argument == "--diagnostic-trace" {
-                options.trace = true;
+            if argument == "--diagnostic-trace" || argument == "--diagnostic-trace=compact" {
+                options.trace = Some(TraceDetail::Compact);
+                continue;
+            }
+            if argument == "--diagnostic-trace=full" {
+                options.trace = Some(TraceDetail::Full);
                 continue;
             }
             let Some(arg) = argument.to_str() else {
@@ -266,6 +279,49 @@ impl MessageStyle {
         };
         format!("\x1b[{code}m{label}\x1b[0m")
     }
+}
+
+// Show the last two completed lifecycle steps and the first failing step.
+// Later failures propagate through enclosing operations. Audit observations
+// and the synthetic report event do not describe a failing lifecycle step.
+fn failure_stages(trace: &DiagnosticTrace) -> String {
+    let mut stages = std::collections::VecDeque::with_capacity(3);
+    for event in &trace.events {
+        if matches!(
+            event.operation,
+            TraceOperation::ReportFailure
+                | TraceOperation::WindowsFileHandleRequest
+                | TraceOperation::WindowsFileReadAccess
+                | TraceOperation::WindowsOutboundConnection
+                | TraceOperation::WorkloadExit
+        ) {
+            continue;
+        }
+        match event.outcome {
+            TraceOutcome::Started => {}
+            TraceOutcome::Completed => {
+                if stages.len() == 2 {
+                    stages.pop_front();
+                }
+                stages.push_back(event.operation.label().to_owned());
+            }
+            TraceOutcome::Failed => {
+                stages.push_back(format!(
+                    "{} {}",
+                    event.operation.label(),
+                    MessageStyle::Error.paint("failed")
+                ));
+                break;
+            }
+        }
+    }
+    if trace.dropped_events > 0 {
+        stages.push_back(format!("{} events omitted", trace.dropped_events));
+    }
+    if stages.is_empty() {
+        return "no lifecycle stages recorded".to_owned();
+    }
+    stages.make_contiguous().join(" → ")
 }
 
 // Decorate the renderer's own event labels, not child output or free-form
@@ -325,7 +381,7 @@ mod tests {
                 format,
                 color: ColorMode::Always,
                 file: Some(path.clone()),
-                trace: false,
+                trace: None,
             });
             presentation.launch_warning(&warning);
             let text = std::fs::read_to_string(path).unwrap();

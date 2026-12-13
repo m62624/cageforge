@@ -46,8 +46,11 @@ for Cageforge reports and traces. `--color auto|always|never` selects human
 terminal styling (default `auto`). These flags apply to every user-facing
 subcommand before the explicit child `--` argument boundary.
 
-A successful command with tracing enabled has a separate trace record; an
-error attaches the trace to its report. The selected file is created only when
+Compact human tracing emits a single cause and a short sequence of lifecycle
+stages on a Cageforge error. A returned workload status, including nonzero,
+produces no compact trace. Full human tracing (`--diagnostic-trace=full`)
+and opt-in JSON tracing deliver all recorded events for either outcome.
+A JSON error attaches the trace to its report. The selected file is created only when
 there is diagnostic output, never overwrites an existing file, and remains
 plain text or JSON regardless of the color setting. A diagnostic-file failure
 is reported as a warning on stderr and does not change the command result.

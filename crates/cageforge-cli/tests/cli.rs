@@ -489,7 +489,7 @@ fn linux_cli_starts_a_sandbox_with_its_self_hosted_helper_entrypoint() {
             assert_eq!(event["exit_code"], 7);
         } else {
             let trace = std::str::from_utf8(trace).unwrap();
-            assert!(trace.contains("exit code 7"));
+            assert!(trace.is_empty(), "{trace}");
         }
     }
 }
@@ -755,6 +755,13 @@ fn trace_success_preserves_schema_output_and_status() {
         .args(["--diagnostic-trace", "--diagnostic-format=json", "schema"])
         .output()
         .unwrap();
+    let compact = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .args(["--diagnostic-trace", "schema"])
+        .output()
+        .unwrap();
+    assert_eq!(compact.status, plain.status);
+    assert_eq!(compact.stdout, plain.stdout);
+    assert!(compact.stderr.is_empty());
     assert_eq!(plain.status, traced.status);
     assert!(traced.status.success());
     assert_eq!(plain.stdout, traced.stdout);
@@ -845,6 +852,42 @@ fn trace_failure_attaches_without_changing_primary_report() {
     );
 }
 
+#[cfg(feature = "config")]
+#[test]
+fn compact_failure_shows_one_cause_and_stops_at_the_failing_stage() {
+    let directory = tempfile::tempdir().unwrap();
+    let run = |mode| {
+        ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .current_dir(directory.path())
+            .args([
+                mode,
+                "--color",
+                "never",
+                "run",
+                "--config",
+                "absent.toml",
+                "--",
+                "app",
+            ])
+            .output()
+            .unwrap()
+    };
+    let compact = run("--diagnostic-trace");
+    let full = run("--diagnostic-trace=full");
+    assert!(!compact.status.success());
+    assert_eq!(compact.status, full.status);
+    assert!(compact.stdout.is_empty() && full.stdout.is_empty());
+    let compact = String::from_utf8(compact.stderr).unwrap();
+    assert_eq!(compact.matches("[config_file_unreadable]").count(), 1);
+    assert!(compact.contains("absent.toml"));
+    assert!(compact.contains("stages: parse arguments → load configuration failed"));
+    assert!(!compact.contains("run command: failed"));
+    let full = String::from_utf8(full.stderr).unwrap();
+    assert!(full.contains("load configuration: failed"));
+    assert!(full.contains("run command: failed"));
+    assert!(full.contains("reported failure: failed"));
+}
+
 #[test]
 fn trace_usage_error_hides_raw_arguments() {
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
@@ -880,7 +923,7 @@ fn trace_flag_after_child_separator_is_not_a_cli_option() {
         "--diagnostic-trace",
     ])
     .unwrap();
-    assert!(!cli.diagnostic_trace);
+    assert!(cli.diagnostic_trace.is_none());
     let Command::Run(args) = cli.command else {
         panic!("expected run")
     };
@@ -953,8 +996,9 @@ fn usage_report_uses_selected_file_even_when_parsing_fails() {
             assert!(report["trace"]["events"].is_array());
         } else {
             let text = String::from_utf8(bytes).unwrap();
-            assert!(text.contains("[cli_usage_error]"));
-            assert!(text.contains("Trace (execution"));
+            assert_eq!(text.matches("[cli_usage_error]").count(), 1);
+            assert!(text.contains("stages: parse arguments failed"));
+            assert!(!text.contains("reported failure"));
         }
     }
 }
@@ -969,7 +1013,7 @@ fn color_modes_change_only_human_presentation() {
         }
         command
             .args([
-                "--diagnostic-trace",
+                "--diagnostic-trace=full",
                 "--color",
                 mode,
                 "--diagnostic-format",
@@ -1017,7 +1061,7 @@ fn trace_file_preserves_schema_output_and_never_overwrites() {
         let run = || {
             ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
                 .args([
-                    "--diagnostic-trace",
+                    "--diagnostic-trace=full",
                     "--color",
                     "always",
                     "--diagnostic-format",
@@ -1058,7 +1102,7 @@ fn trace_file_preserves_schema_output_and_never_overwrites() {
 fn human_trace_colors_success_without_changing_schema() {
     let run = |mode| {
         ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
-            .args(["--color", mode, "--diagnostic-trace", "schema"])
+            .args(["--color", mode, "--diagnostic-trace=full", "schema"])
             .output()
             .unwrap()
     };

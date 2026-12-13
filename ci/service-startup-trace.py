@@ -23,7 +23,7 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
     recover = mode in {"recover", "denied-recover"}
     name = "blocked.ini" if denied else "settings.ini" if mode == "success" else "missing.ini"
     path = workspace / name
-    options = ["--diagnostic-trace", "--diagnostic-format", output_format] if output_format else []
+    options = ["--diagnostic-trace=full", "--diagnostic-format", output_format] if output_format else []
     extra = ["--report-pid"] if audited_file else []
     result = subprocess.run(
         [CLI, *options, "run", "--config", profile, "--permission-store",
@@ -178,7 +178,7 @@ def blocked_audit_endpoint(service, address, ports):
 
 def check_network_denials(workspace, service, profile):
     def run(address, ports, mode, fmt=None):
-        options = ["--diagnostic-trace", "--diagnostic-format", fmt] if fmt else []
+        options = ["--diagnostic-trace=full", "--diagnostic-format", fmt] if fmt else []
         command = [CLI, *options, "run",
                    "--config", profile, "--approve", "--", service, "--connect", mode, address, *map(str, ports)]
         result = subprocess.run(command, cwd=workspace, capture_output=True, timeout=60)
@@ -255,6 +255,15 @@ def check_missing_executable(workspace, profile, runtime):
             assert report["code"] == "linux_setup_handshake_failed", report
             assert any(c["code"] == "linux_helper_command_start_failed" for c in report["causes"])
             assert {"domain": "errno", "code": 2} in report["native"]
+            compact = subprocess.run(
+                [CLI, "--diagnostic-trace", "run", "--config", profile, "--approve", "--", missing],
+                cwd=workspace, capture_output=True, timeout=60,
+            )
+            assert compact.returncode == result.returncode and not compact.stdout
+            text = compact.stderr.decode()
+            assert text.count("[linux_helper_command_start_failed]") == 1, text
+            assert "Linux helper setup failed:" not in text and "reported failure:" not in text, text
+            assert "prepare backend → spawn workload failed" in text, text
         else:
             assert report["code"] == "windows_process_creation_failed", report
             assert report["operation"] == "create_process"
@@ -292,21 +301,25 @@ def check_concurrent_first_launches():
 def check_stream_presentation(workspace, service, profile):
     """Exercise unchanged child stdin, both colored streams and exit status."""
     with TemporaryDirectory() as output_dir:
-        for fmt, separate, color in [
-            ("human", False, "always"),
-            ("human", True, "never"),
-            ("json", True, "always"),
+        for flag, fmt, separate, color in [
+            ("--diagnostic-trace", "human", False, "always"),
+            ("--diagnostic-trace=full", "human", False, "always"),
+            ("--diagnostic-trace=full", "human", True, "never"),
+            ("--diagnostic-trace", "json", True, "always"),
         ]:
             path = Path(output_dir) / f"{fmt}-{separate}.trace"
             options = ["--diagnostic-file", path] if separate else []
             result = subprocess.run(
-                [CLI, "--diagnostic-trace", "--diagnostic-format", fmt, "--color", color,
+                [CLI, flag, "--diagnostic-format", fmt, "--color", color,
                  *options, "run", "--config", profile, "--approve", "--", service, "--stdio"],
                 cwd=workspace, input=b"stdio fixture\n", capture_output=True, timeout=60,
             )
             assert result.returncode == 7, (fmt, result.returncode, result.stderr)
             assert result.stdout == b"\x1b[35mchild stdout\x1b[0m\n", result.stdout
             authored = b"\x1b[34mchild stderr\x1b[0m\n"
+            if fmt == "human" and flag == "--diagnostic-trace":
+                assert result.stderr == authored, result.stderr
+                continue
             if separate:
                 assert result.stderr == authored, result.stderr
                 trace = path.read_bytes()

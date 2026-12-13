@@ -537,7 +537,7 @@ the traced process. Sandbox setup and UAC approval leave audit settings unchange
    to this file. Choose **All** instead of **Fail** to record successful reads
    as well. Entries on the **Auditing** tab control logging; the file's access
    permissions still govern whether the service can open it.
-4. **Repeat the workload with tracing.** Add `--diagnostic-trace` before the
+4. **Repeat the workload with tracing.** Add `--diagnostic-trace=full` before the
    CLI's `run` command. Add `--diagnostic-format json` for machine-readable
    output. The host collecting the trace needs access to the Security log.
    The trace reports system policy under `windows_file_audit_policy` and

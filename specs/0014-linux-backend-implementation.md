@@ -649,8 +649,8 @@ error number. A helper-side command-start, command-wait, or trace-supervision
 failure must never be represented as the user command's exit code; in
 particular, an internal command-start failure cannot be confused with a real
 command that exits with status 126. A missing, truncated, or unknown runtime
-frame is a typed transport failure. `stderr` remains only supplemental or
-last-resort diagnostic output when the authenticated channel itself is broken.
+frame is a typed transport failure. After successful delivery the parent reports
+the error once. The helper writes its own error to stderr if delivery fails.
 
 The frozen Codex `codex-rs/linux-sandbox/src/linux_run_main.rs` inner stage
 forks, reaps, and exits with the final command status; internal failures panic
