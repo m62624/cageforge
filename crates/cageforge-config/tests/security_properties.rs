@@ -282,7 +282,7 @@ proptest! {
         let expected_socket = |allowed: bool| {
             if mode == "external" {
                 NetworkDecision::ExternallyEnforced
-            } else if mode == "disabled" || socket == "disabled" {
+            } else if socket == "disabled" || (mode == "disabled" && socket == "enabled") {
                 NetworkDecision::Deny
             } else if allowed || socket == "enabled" {
                 NetworkDecision::Allow

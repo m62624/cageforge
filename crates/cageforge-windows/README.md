@@ -27,7 +27,20 @@ below.
 For copyable TOML profiles and the Linux/macOS/Windows meaning of the symbolic
 `minimal` target, see the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md).
 
-On Windows, Direct and proxy-routed commands require the native process security environment (PSEC) capabilities for their route. An updated Windows 11 24H2 or later can provide these capabilities. Cageforge checks the running host during preparation. When support is unavailable, it returns `WindowsBackendError::PsecUnavailable` before starting the command. Profiles with `network.mode = "disabled"` can run without PSEC.
+### Windows builds for network access
+
+Microsoft lists the following first Windows 11 builds with native process isolation (PSEC). Run `winver` to see your release and full build number.
+
+| Windows 11 release | First build with process isolation |
+| --- | --- |
+| 24H2 | 26100.9278 |
+| 25H2 | 26200.9278 |
+| 26H1 | 28000.2804 |
+| 26H2 | 26300.9550 |
+
+Cageforge checks the capabilities required by the selected route before starting the command. Proxy needs the PSEC create and close functions. Direct also requires PSEC 1.1 in the version 1 family and host-loopback ingress support. The table gives Microsoft's baseline for process isolation. The capability check determines whether Direct can run on a particular host. [Microsoft's Windows build table](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/os-version-support.md) · [Microsoft's loopback support by build](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/networking.md)
+
+If the required capability is missing, preparation returns `windows_psec_unavailable`. For an offline command, explicitly select `network.mode = "disabled"`. This mode works without PSEC and keeps IP networking blocked. Named-pipe policy applies independently of these build numbers.
 
 ## Sandbox model
 

@@ -99,7 +99,8 @@ applying command-specific filesystem grants. Disabled networking has no PSEC
 prerequisite and emits no PSEC warning. The error code is
 `windows_psec_unavailable`. A caller may explicitly request
 `network.mode = "disabled"` for an offline command. The runner validates
-the API again when creating a network environment.
+the API again when creating a network environment. The [Windows backend guide](../crates/cageforge-windows/README.md#windows-builds-for-network-access)
+lists Microsoft's first process-isolation build for each Windows 11 release.
 
 The account names are deterministic functions of the real user's SID and use a
 Cageforge prefix, so installations for different real users do not reset one

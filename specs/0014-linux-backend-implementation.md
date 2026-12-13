@@ -692,7 +692,7 @@ second instance remains protected and can complete its own cleanup.
 ### 7.5 Network lowering
 
 An offline explicit pathname socket grant requires kernel support for
-`LANDLOCK_ACCESS_FS_RESOLVE_UNIX` (Landlock ABI 9). Preparation probes the
+`LANDLOCK_ACCESS_FS_RESOLVE_UNIX` (Landlock ABI 9, introduced in mainline Linux 7.1). Preparation probes the
 actual right and reports an unsupported platform when it is unavailable. The
 helper pins each existing socket in the command's mounted view and installs
 its ruleset before executing the command. An authorized client performs

@@ -26,6 +26,11 @@ below.
 For copyable TOML profiles and the Linux/macOS/Windows meaning of the symbolic
 `minimal` target, see the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md).
 
+Offline commands can connect to explicitly listed Unix socket paths with Landlock
+ABI 9, available in mainline Linux 7.1. If the running kernel lacks this feature,
+preparation rejects the socket grant. Plain offline commands still work.
+[Landlock ABI versions](https://man7.org/linux/man-pages/man7/landlock.7.html#VERSIONS)
+
 ## Sandbox model
 
 Each `spawn` creates one sandbox boundary around one command and its complete

@@ -58,13 +58,18 @@ windows_named_pipe_mode = "os_policy"
 On Linux and macOS this profile permits a connection to the listed Unix socket.
 IP networking stays disabled, including TCP connections to localhost. On Linux,
 the socket must exist in the command’s mounted filesystem, and the kernel must
-support Landlock ABI 9. A plain offline command works without this feature.
+support Landlock ABI 9 (mainline Linux 7.1 or later). On stock kernels through
+7.0, or when Landlock is disabled, preparation rejects an offline command that
+requests a socket. A distribution can backport the feature. A plain offline
+command without a socket grant works without it. [Linux ABI table](https://man7.org/linux/man-pages/man7/landlock.7.html#VERSIONS)
 
 Use `workspace-root` only when the command actually starts in or writes to the
 workspace. Add other filesystem rules explicitly for other inputs or outputs.
 In the Windows example the program and its descendants can open any local pipe
 permitted by their token and the pipe's security descriptor. A mandatory
 strict ceiling prevents this launch. File and TCP permissions apply independently.
+This offline Windows profile works without PSEC. For Direct and proxy profiles,
+see the [Windows build numbers and required capabilities](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/README.md#windows-builds-for-network-access).
 
 **Unsupported Windows example.** Resolving the following profile for Windows
 returns a configuration error at `local_ipc.named_pipes`, before launch:
