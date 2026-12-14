@@ -209,7 +209,9 @@ def main(cli):
         with host.open(f"https://{bad}/repo.git/HEAD", timeout=5) as response:
             assert response.status == 200
         bad_log.clear()
-        private_hash = run("git", "hash-object", personal)
+        # Compare file contents independently of Git attributes and core.autocrlf.
+        hash_file = (git, "hash-object", "--no-filters")
+        private_hash = run(*hash_file, personal, cwd=work)
 
         def sandbox(*args, expected=0):
             result = subprocess.run([cli, "run", "--config", config, "--", *args], cwd=work,
@@ -229,8 +231,10 @@ def main(cli):
 
         denied = sandbox(git, "ls-remote", f"https://{bad}/repo.git", expected=128)
         assert "403" in denied.stderr and not bad_log, (denied.stderr, bad_log)
-        assert sandbox(git, "hash-object", cert).stdout.strip() == run("git", "hash-object", cert)
-        denied = sandbox(git, "hash-object", personal, expected=128)
+        expected = run(*hash_file, cert, cwd=work)
+        observed = sandbox(*hash_file, cert).stdout.strip()
+        assert observed == expected, f"certificate blob: expected {expected!r}, got {observed!r}"
+        denied = sandbox(*hash_file, personal, expected=128)
         assert personal.name in denied.stderr and private_hash not in denied.stdout, denied.stderr
     print(f"{OS}: HTTPS clone, cold Cargo build, denied origin and denied personal file passed in {monotonic()-start:.1f}s")
 
