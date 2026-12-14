@@ -41,7 +41,7 @@ spawn receives its own Seatbelt profile, launchd coalition, timeout, gateway, an
 cleanup lifecycle. Several backend instances and children may run
 concurrently with different policies.
 
-For an HTTPS Git clone and a Cargo build with a workspace-local cache, see the [build profile and setup](https://github.com/m62624/cageforge#clone-and-build-in-a-sandbox) and its [shared TOML example](https://github.com/m62624/cageforge/blob/main/examples/build.toml).
+For an HTTPS Git clone and a Cargo build with a workspace-local cache, see the [build profile and setup](https://github.com/m62624/cageforge#clone-and-build-in-a-sandbox) and its [shared TOML example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/build.toml).
 
 ## Workspace role
 

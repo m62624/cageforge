@@ -225,7 +225,7 @@ For the CLI command reference, see the [`cageforge-cli` README](crates/cageforge
 ## Clone and build in a sandbox
 
 Start in an empty directory dedicated to this build. Keep your copy of
-[`examples/build.toml`](examples/build.toml) outside that directory. The profile
+[`build.toml`](crates/cageforge-config/examples/build.toml) outside that directory. The profile
 grants write access to the working directory, including Git metadata, and
 stores downloaded crates in a separate `.cargo-home` there. Its gateway permits
 `github.com:443`, `index.crates.io:443` and `static.crates.io:443`. Edit those

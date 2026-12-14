@@ -54,7 +54,7 @@ The feature surface is small and intentional:
 The default feature set is empty. `linux-bundled-bubblewrap` changes only how
 the Linux Bubblewrap resource is packaged; it is not a backend selector.
 
-For an HTTPS Git clone and a Cargo build with a workspace-local cache, see the [build profile and setup](https://github.com/m62624/cageforge#clone-and-build-in-a-sandbox) and its [shared TOML example](https://github.com/m62624/cageforge/blob/main/examples/build.toml).
+For an HTTPS Git clone and a Cargo build with a workspace-local cache, see the [build profile and setup](https://github.com/m62624/cageforge#clone-and-build-in-a-sandbox) and its [shared TOML example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/build.toml).
 
 ## Unified execution API
 

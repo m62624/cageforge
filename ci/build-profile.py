@@ -126,7 +126,7 @@ def toolchain(root):
 
 def profile(root, work, address, cert):
     git, cargo, rustc, helpers, reads = toolchain(root)
-    template = (ROOT / "examples/build.toml").read_text(encoding="utf-8")
+    template = (ROOT / "crates/cageforge-config/examples/build.toml").read_text(encoding="utf-8")
     # Substitute only the public origins. The shipped filesystem, network and
     # platform policies stay in force. Host installation paths are site inputs.
     start = template.index("domains = [")

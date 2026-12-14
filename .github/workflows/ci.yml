@@ -297,7 +297,7 @@ jobs:
                 java_binding=true
                 python_binding=true
                 ;;
-              examples/build.toml)
+              crates/cageforge-config/examples/build.toml)
                 linux_sandbox=true
                 macos_sandbox=true
                 windows_sandbox=true

@@ -280,7 +280,7 @@ This is an intentional strengthening over the per-root capability identity in
 the frozen implementation recorded by [the upstream baseline](../UPSTREAM.md).
 Two concurrent requests that name the same writable root but have different
 deny, glob, protected-path, or read-only constraints receive different
-restricting SIDs, so reconciliation for one profile cannot remove or reuse the
+filesystem capability SIDs, so reconciliation for one profile cannot remove or reuse the
 other profile's ACL boundary.
 
 `WindowsBackend::new` performs read-only setup verification. It does not launch
@@ -621,7 +621,8 @@ requested policy and ceiling.
 Windows filesystem enforcement combines:
 
 - dedicated sandbox identities;
-- request-scoped restricting capability SIDs;
+- policy-scoped file principals: the package SID for Disabled or the named
+  file capability SID for Direct and Proxy;
 - handle-based DACL inspection and mutation;
 - allow ACEs for readable and writable roots;
 - deny ACEs for explicit deny rules, read-only descendants, deny-glob
@@ -859,8 +860,11 @@ and the owner-side gateway. A denied socket gets no gateway stream.
 Each command retains its own independent route identity. The frozen implementation's
 owner-PID attribution is IPv4-only, so Cageforge does not expose an IPv6
 listener whose clients it cannot attribute; the offline boundary continues to
-block direct IPv6 loopback. Before resuming the suspended command, its owner registers the verified
-AppContainer package SID and Job with one immutable `NetworkGateway` route. For every accepted connection, ingress:
+block direct IPv6 loopback. Before resuming the suspended command, its owner
+registers the verified AppContainer package SID and Job with one immutable
+`NetworkGateway` route. Commands with the same file policy may share a file
+capability. Each proxied command still needs its own package and Job for routing.
+For every accepted connection, ingress:
 
 1. reads the accepted local and peer addresses;
 2. queries the exact reversed TCP four-tuple, PID, and TCP context-bind
