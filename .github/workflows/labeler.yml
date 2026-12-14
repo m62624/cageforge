@@ -1,11 +1,11 @@
 name: Labeler
 
 on:
-  # This workflow only runs a fixed github-script and never checks out or
-  # executes pull-request code, so pull_request_target can write labels for
-  # forked pull requests safely.
-  pull_request_target:
-    types: [opened, edited, synchronize, reopened]
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+  # Fork PRs have a read-only token. Label them after merge from the base repo.
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -14,79 +14,76 @@ permissions:
 
 jobs:
   labeler:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    concurrency:
+      group: release-labels-${{ github.event.pull_request.number || github.sha }}
     runs-on: ubuntu-latest
     steps:
-      - name: Create labels and apply conventional labels
+      - name: Apply release labels from the PR title
         uses: actions/github-script@v9
         with:
           script: |
-            const title = context.payload.pull_request.title;
-            const pullRequest = context.payload.pull_request.number;
-            const repository = {
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-            };
-
-            const conventional = [
-              ['feat', 'feat', '0576b9'],
-              ['fix', 'fix', 'd73a4a'],
-              ['refactor', 'refactor', 'f2c744'],
-              ['docs', 'docs', '0075ca'],
-              ['chore', 'chore', 'bbbbbb'],
-              ['build', 'build', 'ededed'],
-              ['ci', 'ci', '5319e7'],
-              ['test', 'test', 'c5def5'],
-              ['style', 'style', '2c61f6'],
-            ];
-
-            // These labels are intentionally created but never auto-applied.
-            // A maintainer can add one to a PR to request a fresh machine lane.
-            const manualSandbox = [
-              ['sandbox-linux', '1d76db'],
-              ['sandbox-macos', '1d76db'],
-              ['sandbox-windows', '1d76db'],
-            ];
-
-            const labelsToCreate = [
-              ...conventional.map(([, name, color]) => ({ name, color })),
-              ...manualSandbox.map(([name, color]) => ({ name, color })),
-            ];
-
-            for (const { name, color } of labelsToCreate) {
-              try {
-                await github.rest.issues.getLabel({ ...repository, name });
-              } catch (error) {
-                if (error.status !== 404) throw error;
-                await github.rest.issues.createLabel({ ...repository, name, color });
-              }
-            }
-
-            const labelsToApply = [];
-            for (const [prefix, name] of conventional) {
-              if (title.startsWith(`${prefix}:`) || title.startsWith(`${prefix}(`)) {
-                labelsToApply.push(name);
-              }
-            }
-
-            if (/^[a-z]+(!):/.test(title) || /^[a-z]+\(.*\)(!):/.test(title)) {
-              const name = 'breaking';
-              try {
-                await github.rest.issues.getLabel({ ...repository, name });
-              } catch (error) {
-                if (error.status !== 404) throw error;
-                await github.rest.issues.createLabel({
-                  ...repository,
-                  name,
-                  color: 'd93f0b',
-                });
-              }
-              labelsToApply.push(name);
-            }
-
-            if (labelsToApply.length > 0) {
-              await github.rest.issues.addLabels({
-                ...repository,
-                issue_number: pullRequest,
-                labels: [...new Set(labelsToApply)],
+            const repo = { owner: context.repo.owner, repo: context.repo.repo };
+            let numbers;
+            if (context.eventName === 'push') {
+              const merged = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit, {
+                ...repo, commit_sha: context.sha, per_page: 100,
               });
+              numbers = merged.filter(pr => pr.merged_at && pr.base.ref === 'main'
+                && pr.merge_commit_sha === context.sha).map(pr => pr.number);
+            } else {
+              numbers = [context.payload.pull_request.number];
+            }
+            if (!numbers.length) return;
+
+            const types = new Map([
+              ['feat', ['feat', '0576b9']], ['fix', ['fix', 'd73a4a']],
+              ['refactor', ['refactor', 'f2c744']], ['perf', ['performance', 'e99695']],
+              ['docs', ['docs', '0075ca']], ['chore', ['chore', 'bbbbbb']],
+              ['build', ['build', 'ededed']], ['ci', ['ci', '5319e7']],
+              ['test', ['test', 'c5def5']], ['style', ['style', '2c61f6']],
+            ]);
+            const labels = [...types.values(), ['breaking', 'd93f0b'],
+              ...['sandbox-linux', 'sandbox-macos', 'sandbox-windows'].map(name => [name, '1d76db']),
+            ];
+            const managed = new Set([...types.values()].map(([name]) => name));
+            const existing = await github.paginate(github.rest.issues.listLabelsForRepo, {
+              ...repo, per_page: 100,
+            });
+            const names = new Set(existing.map(label => label.name));
+            for (const [name, color] of labels) {
+              if (names.has(name)) continue;
+              try {
+                await github.rest.issues.createLabel({ ...repo, name, color });
+              } catch (error) {
+                if (error.status !== 422) throw error;
+                // Another PR may have created the same label concurrently.
+                await github.rest.issues.getLabel({ ...repo, name });
+              }
+            }
+
+            for (const number of numbers) {
+              const { data: pr } = await github.rest.pulls.get({ ...repo, pull_number: number });
+              const match = /^([a-z]+)(?:\([^()\r\n]+\))?(!)?:/.exec(pr.title);
+              const desired = new Set();
+              if (match && types.has(match[1])) desired.add(types.get(match[1])[0]);
+              if (match?.[2]) desired.add('breaking');
+
+              // Keep a maintainer's breaking label unless an edit removed the title marker.
+              const oldTitle = context.payload.changes?.title?.from;
+              const removedBreaking = oldTitle && /^[a-z]+(?:\([^()\r\n]+\))?!:/.test(oldTitle) && !desired.has('breaking');
+              const target = { ...repo, issue_number: number };
+              const assigned = pr.labels.map(label => label.name);
+              for (const name of assigned) {
+                if ((managed.has(name) && !desired.has(name) && (desired.size || oldTitle))
+                    || (name === 'breaking' && removedBreaking)) {
+                  try {
+                    await github.rest.issues.removeLabel({ ...target, name });
+                  } catch (error) {
+                    if (error.status !== 404) throw error;
+                  }
+                }
+              }
+              const missing = [...desired].filter(name => !assigned.includes(name));
+              if (missing.length) await github.rest.issues.addLabels({ ...target, labels: missing });
             }
