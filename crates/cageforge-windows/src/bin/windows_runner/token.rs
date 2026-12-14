@@ -131,7 +131,10 @@ impl RestrictedPrimaryToken {
         expected_user_sid: &str,
     ) -> Result<Self, TokenHardeningError> {
         let capability_sids = &request.capability_sids;
-        let route_sid = request.proxy.as_ref().map(|route| route.sid.as_str());
+        let uses_proxy = request.proxy.is_some();
+        if uses_proxy && request.account != RunnerAccount::Offline {
+            return Err(TokenHardeningError::TokenUserMismatch);
+        }
         if capability_sids.is_empty() {
             return Err(TokenHardeningError::MissingCapabilitySid);
         }
@@ -145,26 +148,20 @@ impl RestrictedPrimaryToken {
             .iter()
             .map(|sid| LocalSid::parse("capability", sid))
             .collect::<Result<Vec<_>, _>>()?;
-        let route = route_sid
-            .map(|sid| LocalSid::parse("network route", sid))
-            .transpose()?;
         let user = LocalSid::parse("token user", &actual_user_sid)?;
         let logon = LocalSid::parse("logon", &logon_sid)?;
         let everyone = LocalSid::parse("Everyone", EVERYONE_SID)?;
 
-        // Direct uses the verified AppContainer package for filesystem access.
-        // Keep the restricting identities for offline and proxy-routed launches.
+        // PSEC launches verify the suspended AppContainer and the exact file capability.
+        // Offline launches continue to enforce the restricting SID list.
         let mut restricting = Vec::new();
-        if request.account != RunnerAccount::Online || route.is_some() {
+        if request.account == RunnerAccount::Offline && !uses_proxy {
             let entry = |sid| SID_AND_ATTRIBUTES {
                 Sid: sid,
                 Attributes: 0,
             };
             restricting.extend(capabilities.iter().map(|sid| entry(sid.0)));
             restricting.push(entry(user.0));
-            if let Some(route) = &route {
-                restricting.push(entry(route.0));
-            }
             restricting.extend([entry(logon.0), entry(everyone.0)]);
         }
         let expected_restricting = canonical_sid_set(
@@ -738,7 +735,7 @@ fn verify_enabled_privileges(token: *mut c_void) -> Result<(), TokenHardeningErr
 pub(super) fn verify_network_token(
     base: &RestrictedPrimaryToken,
     process: *mut c_void,
-    route: Option<&str>,
+    uses_proxy: bool,
     desktop: *mut c_void,
     file: &str,
 ) -> Result<(), TokenHardeningError> {
@@ -771,7 +768,7 @@ pub(super) fn verify_network_token(
         sid_to_string("desktop", desktop)?,
         named_sid("AgenticAppContainer")?,
     ]);
-    if route.is_some() {
+    if uses_proxy {
         expected.insert("S-1-15-3-3".to_string());
     } else {
         // PSEC adds networkLoopback for the unrestricted Direct host-loopback policy.
@@ -796,7 +793,7 @@ pub(super) fn verify_network_token(
             observed,
         });
     }
-    if route.is_some_and(|sid| !restrictions.contains(sid)) || original != restrictions {
+    if !original.is_empty() || original != restrictions {
         return Err(TokenHardeningError::RestrictingSidMismatch);
     }
     if token_user_sid(primary)? != base.user_sid() {

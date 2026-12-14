@@ -41,8 +41,6 @@ use windows_sys::Win32::Networking::WinSock::{
 use windows_sys::Win32::Networking::WinSock::{WSACleanup, WSADATA, WSAStartup};
 
 use crate::network::attribution::WindowsNetworkAttributionError;
-#[cfg(test)]
-use crate::network::attribution::restricting_sids_for_tcp_connection;
 
 const MAX_PRE_ATTRIBUTION_CONNECTIONS: usize = 256;
 const MAX_ROUTE_SID_ATTEMPTS: usize = 64;
@@ -68,9 +66,15 @@ pub(crate) struct WindowsProxyRoute {
 }
 
 struct RouteServices {
+    package: std::sync::OnceLock<LaunchIdentity>,
     gateway: NetworkGateway<SystemResolver>,
     ingress_key: GatewayIngressKey,
     handshake_timeout: Duration,
+}
+
+struct LaunchIdentity {
+    package_sid: String,
+    boundary: Weak<crate::runner::parent::BoundaryTerminator>,
 }
 
 struct WinsockSession;
@@ -310,7 +314,7 @@ pub enum WindowsNetworkRuntimeFailure {
 }
 
 #[derive(Debug, Error)]
-enum WindowsNetworkIngressError {
+pub(crate) enum WindowsNetworkIngressError {
     #[cfg(test)]
     #[error("failed to read accepted Windows proxy {endpoint} address: {source}")]
     Address {
@@ -322,10 +326,12 @@ enum WindowsNetworkIngressError {
     Attribution(#[from] WindowsNetworkAttributionError),
     #[error("Windows proxy route registry is poisoned")]
     RouteRegistryPoisoned,
-    #[error("proxy client token has no registered route SID")]
+    #[error("proxy client has no live package route")]
     RouteMissing,
-    #[error("proxy client token has multiple registered route SIDs")]
+    #[error("proxy package matches multiple route registrations")]
     RouteDuplicate,
+    #[error(transparent)]
+    Job(#[from] crate::runner::parent::ParentBoundaryError),
     #[error("Windows {protocol} proxy protocol negotiation timed out")]
     ProtocolTimeout { protocol: &'static str },
     #[error("failed to inspect Windows {protocol} proxy protocol: {source}")]
@@ -498,6 +504,7 @@ impl WindowsProxyIngress {
         let gateway = NetworkGateway::with_system_resolver(policy, config)
             .map_err(|source| WindowsNetworkGatewayError::GatewayInitialization { source })?;
         let services = Arc::new(RouteServices {
+            package: std::sync::OnceLock::new(),
             ingress_key: gateway.ingress_key(),
             gateway,
             handshake_timeout,
@@ -734,6 +741,34 @@ impl Drop for WindowsIngressRecovery {
 }
 
 impl WindowsProxyRoute {
+    pub(crate) fn register_package(
+        &self,
+        process: &std::os::windows::io::OwnedHandle,
+        boundary: &Arc<crate::runner::parent::BoundaryTerminator>,
+    ) -> Result<(), WindowsNetworkIngressError> {
+        let package = attribution::package_for_process(process)?;
+        let routes = self
+            .ingress
+            .routes
+            .lock()
+            .map_err(|_| WindowsNetworkIngressError::RouteRegistryPoisoned)?;
+        if routes.values().any(|route| {
+            route
+                .package
+                .get()
+                .is_some_and(|id| id.package_sid == package)
+        }) {
+            return Err(WindowsNetworkIngressError::RouteDuplicate);
+        }
+        self.services
+            .package
+            .set(LaunchIdentity {
+                package_sid: package,
+                boundary: Arc::downgrade(boundary),
+            })
+            .map_err(|_| WindowsNetworkIngressError::RouteDuplicate)
+    }
+
     pub(crate) fn sid(&self) -> &str {
         &self.sid
     }
@@ -1016,11 +1051,9 @@ async fn serve_attributed_stream<S>(
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
 {
-    let restricting_sids =
-        tokio::task::spawn_blocking(move || restricting_sids_for_tcp_connection(local, peer))
-            .await
-            .map_err(|_| WindowsNetworkIngressError::AttributionWorker)??;
-    let route = registered_route_for_sids(&routes, &restricting_sids)?;
+    let route = tokio::task::spawn_blocking(move || route_for_connection(&routes, local, peer))
+        .await
+        .map_err(|_| WindowsNetworkIngressError::AttributionWorker)??;
     let mut stream = tokio::io::BufReader::with_capacity(1, stream);
     wait_for_protocol_while_admitted(
         &mut stream,
@@ -1031,24 +1064,43 @@ where
     serve_authenticated_route(stream, route).await
 }
 
-fn registered_route_for_sids(
+fn route_for_connection(
     routes: &RouteRegistry,
-    restricting_sids: &[String],
+    local: std::net::SocketAddr,
+    peer: std::net::SocketAddr,
+) -> Result<Arc<RouteServices>, WindowsNetworkIngressError> {
+    let (pid, process) = attribution::connection_process(local, peer)?;
+    let package = attribution::package_for_process(&process)?;
+    let route = registered_route_for_package(routes, &package)?;
+    let boundary = route
+        .package
+        .get()
+        .and_then(|identity| identity.boundary.upgrade())
+        .ok_or(WindowsNetworkIngressError::RouteMissing)?;
+    boundary.verify_held_process(&process, pid)?;
+    Ok(route)
+}
+
+fn registered_route_for_package(
+    routes: &RouteRegistry,
+    package: &str,
 ) -> Result<Arc<RouteServices>, WindowsNetworkIngressError> {
     let routes = routes
         .lock()
         .map_err(|_| WindowsNetworkIngressError::RouteRegistryPoisoned)?;
-    let mut matches = restricting_sids
-        .iter()
-        .filter_map(|sid| routes.get(sid).map(Arc::clone));
+    let mut matches = routes.values().filter(|route| {
+        route
+            .package
+            .get()
+            .is_some_and(|id| id.package_sid == package)
+    });
     let route = matches
         .next()
         .ok_or(WindowsNetworkIngressError::RouteMissing)?;
     if matches.next().is_some() {
-        Err(WindowsNetworkIngressError::RouteDuplicate)
-    } else {
-        Ok(route)
+        return Err(WindowsNetworkIngressError::RouteDuplicate);
     }
+    Ok(Arc::clone(route))
 }
 
 async fn wait_for_protocol_while_admitted<S: tokio::io::AsyncBufRead + Unpin>(
@@ -1149,7 +1201,7 @@ mod tests {
         IngressIdentity, RouteServices, SHARED_INGRESSES, SharedIngressRegistry,
         WindowsNetworkGatewayError, WindowsNetworkIngressError, WindowsNetworkRuntimeError,
         WindowsProxyIngress, exclusive_listener, ingress_address, initialize_winsock,
-        random_route_sid, registered_route_for_sids, remove_route_if_owned,
+        random_route_sid, registered_route_for_package, remove_route_if_owned,
         wait_for_protocol_while_admitted, wait_for_starting_ingress,
     };
 
@@ -1168,30 +1220,40 @@ mod tests {
     }
 
     #[test]
-    fn route_selection_requires_exactly_one_registered_sid() {
+    fn route_selection_requires_exactly_one_registered_package() {
         let route = route_services(NetworkPolicy::unrestricted());
-        let routes = Arc::new(Mutex::new(HashMap::from([
-            ("S-1-5-21-1-2-3-4".to_string(), Arc::clone(&route)),
-            ("S-1-5-21-5-6-7-8".to_string(), Arc::clone(&route)),
-        ])));
-
-        assert!(Arc::ptr_eq(
-            &registered_route_for_sids(&routes, &["S-1-5-21-1-2-3-4".to_string()])
-                .expect("one route"),
-            &route,
-        ));
+        let routes = Arc::new(Mutex::new(HashMap::from([(
+            "first".into(),
+            Arc::clone(&route),
+        )])));
+        let package = "S-1-15-2-123";
         assert!(matches!(
-            registered_route_for_sids(&routes, &["S-1-5-21-9-10-11-12".to_string()]),
+            registered_route_for_package(&routes, package),
             Err(WindowsNetworkIngressError::RouteMissing)
         ));
+        assert!(
+            route
+                .package
+                .set(super::LaunchIdentity {
+                    package_sid: package.into(),
+                    boundary: std::sync::Weak::new(),
+                })
+                .is_ok()
+        );
+        assert!(Arc::ptr_eq(
+            &registered_route_for_package(&routes, package).expect("registered package"),
+            &route
+        ));
         assert!(matches!(
-            registered_route_for_sids(
-                &routes,
-                &[
-                    "S-1-5-21-1-2-3-4".to_string(),
-                    "S-1-5-21-5-6-7-8".to_string(),
-                ],
-            ),
+            registered_route_for_package(&routes, "S-1-15-2-999"),
+            Err(WindowsNetworkIngressError::RouteMissing)
+        ));
+        routes
+            .lock()
+            .unwrap()
+            .insert("second".into(), Arc::clone(&route));
+        assert!(matches!(
+            registered_route_for_package(&routes, package),
             Err(WindowsNetworkIngressError::RouteDuplicate)
         ));
     }
@@ -1501,6 +1563,7 @@ mod tests {
         let gateway =
             NetworkGateway::with_system_resolver(policy, GatewayConfig::new()).expect("gateway");
         Arc::new(RouteServices {
+            package: std::sync::OnceLock::new(),
             ingress_key: gateway.ingress_key(),
             gateway,
             handshake_timeout: std::time::Duration::from_secs(1),

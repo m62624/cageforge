@@ -10,12 +10,14 @@ import os
 from pathlib import Path
 import shutil
 import ssl
+import stat
 import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
 from threading import Thread
 from time import monotonic
+from uuid import uuid4
 from urllib.parse import urlsplit
 from urllib.request import HTTPSHandler, ProxyHandler, build_opener
 
@@ -152,15 +154,44 @@ def profile(root, work, address, cert):
     return config, git, cargo
 
 
+@contextmanager
+def build_workspace(root):
+    if OS != "windows":
+        work = root / "work"
+        work.mkdir()
+        yield work
+        return
+
+    # Git for Windows inspects ancestors when it writes remote refs.
+    work = Path(root.anchor) / f"cageforge-build-{uuid4().hex}"
+    work.mkdir()
+    try:
+        yield work
+    finally:
+        # A clone may leave read-only packfiles. Retry only their deletion.
+        def retry_pack(operation, filename, exc_info):
+            path = Path(filename)
+            error = exc_info[1]
+            if (not isinstance(error, PermissionError) or operation not in (os.remove, os.unlink)
+                    or path.parent != work / "checkout/.git/objects/pack"
+                    or path.suffix not in (".idx", ".pack", ".rev", ".bitmap")):
+                raise error
+            attrs = path.lstat().st_file_attributes
+            if not attrs & stat.FILE_ATTRIBUTE_READONLY or attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise error
+            os.chmod(path, stat.S_IWRITE)
+            operation(path)
+        shutil.rmtree(work, onerror=retry_pack)
+
+
 def main(cli):
     start = monotonic()
     with ExitStack() as stack:
         root = Path(stack.enter_context(TemporaryDirectory())).resolve()
         personal = Path(stack.enter_context(TemporaryDirectory(dir=Path.home()))) / "personal.txt"
         write(personal, "private fixture\n")
-        work = root / "work"
+        work = stack.enter_context(build_workspace(root))
         public = root / "public"
-        work.mkdir()
         public.mkdir()
         cert, key = work / "fixture-ca.pem", root / "fixture.key"
         conf = root / "openssl.cnf"

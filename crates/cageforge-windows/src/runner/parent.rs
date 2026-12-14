@@ -265,6 +265,16 @@ impl BoundaryTerminator {
             });
         }
         let process = unsafe { OwnedHandle::from_raw_handle(process as RawHandle) };
+        self.verify_held_process(&process, process_id)?;
+        Ok(process)
+    }
+
+    #[allow(unsafe_code)]
+    pub(crate) fn verify_held_process(
+        &self,
+        process: &OwnedHandle,
+        process_id: u32,
+    ) -> Result<(), ParentBoundaryError> {
         // `&self` keeps the BoundaryTerminator (and its owned Job HANDLE)
         // alive for the complete native query; release the state lock before
         // entering Win32 so another lifecycle observer cannot be blocked.
@@ -290,7 +300,7 @@ impl BoundaryTerminator {
         if assigned == 0 {
             Err(ParentBoundaryError::ChildOutsideJob { process_id })
         } else {
-            Ok(process)
+            Ok(())
         }
     }
 

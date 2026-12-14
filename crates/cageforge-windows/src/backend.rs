@@ -204,19 +204,20 @@ impl WindowsBackend {
             account,
         )
         .map_err(WindowsBackendError::runner_launch)?;
-        let session = match RunnerSession::start(launch, request, stdio, timeout) {
-            Ok(session) => session,
-            Err(failure) => {
-                let error = failure.error;
-                recover_failed_session_start(
-                    failure.boundary,
-                    network_route,
-                    enforcement,
-                    active_lease,
-                );
-                return Err(WindowsBackendError::runner_session(error));
-            }
-        };
+        let session =
+            match RunnerSession::start(launch, request, stdio, timeout, network_route.as_ref()) {
+                Ok(session) => session,
+                Err(failure) => {
+                    let error = failure.error;
+                    recover_failed_session_start(
+                        failure.boundary,
+                        network_route,
+                        enforcement,
+                        active_lease,
+                    );
+                    return Err(WindowsBackendError::runner_session(error));
+                }
+            };
         Ok(WindowsChild::new(
             session,
             active_lease,

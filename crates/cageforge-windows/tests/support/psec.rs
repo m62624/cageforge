@@ -179,16 +179,18 @@ fn direct_internet_capability_matches_network_policy() {
 }
 
 #[test]
-fn direct_network_supports_schannel_client_credentials() {
+fn network_modes_support_schannel_client_credentials() {
     with_network_fixture(|backend, workspace, fixture| {
-        run_network_probe(
-            backend,
-            workspace,
-            fixture,
-            NetworkPolicy::unrestricted(),
-            "direct-schannel",
-            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
-        );
+        for policy in [NetworkPolicy::unrestricted(), allowed_loopback_policy()] {
+            run_network_probe(
+                backend,
+                workspace,
+                fixture,
+                policy,
+                "schannel",
+                SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            );
+        }
     });
 }
 

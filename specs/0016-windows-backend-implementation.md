@@ -327,17 +327,15 @@ sandbox account. The token:
 
 - disables maximum privileges and applies the LUA restriction;
 - retains only `SeChangeNotifyPrivilege` when Windows requires traversal;
-- for Direct networking with OS-managed IPC, uses the verified PSEC file capability
+- for Direct and Proxy networking with OS-managed IPC, uses the verified PSEC file capability
   for policy-specific file grants and denials. The base token has
   an empty restricting-SID list so Schannel can initialize outbound credentials.
   It omits `WRITE_RESTRICTED` so the child can use its private desktop;
-- for offline and proxy-routed launches, enforces the additional restricting
+- for offline launches, enforces the additional restricting
   SIDs with `WRITE_RESTRICTED`. Under OS-managed IPC the set includes the
   request capability SIDs, dedicated user, logon SID, and `Everyone`;
-- includes one random network-route restricting SID when proxy routing is
-  active;
 - uses the logon and request capability SIDs in the default object DACL, adding
-  `Everyone` for OS-managed IPC and excluding the route SID; and
+  `Everyone` for OS-managed IPC; and
 - cannot inherit an administrator token or the real user's identity.
 
 The runner reads the completed token back before process creation. Token user,
@@ -346,7 +344,7 @@ privileges must exactly match the requested boundary. `WRITE_RESTRICTED` keeps
 Windows session, loader, and IPC reads such as CSRSS `ApiPort` usable through
 the dedicated account's normal token while the capability restricting set still
 authorizes writes. OS-policy mode does not use a token read restriction as proof of exact named-pipe isolation. The launch-unique logon SID remains scoped to objects created for that logon, including the private desktop. Any extra enabled privilege, duplicate canonical SID,
-route/default-DACL overlap, or Windows-canonicalized ACL difference fails
+or Windows-canonicalized ACL difference fails
 before the child starts.
 
 Every launch requests Job assignment at creation and requires verified membership
@@ -861,17 +859,17 @@ and the owner-side gateway. A denied socket gets no gateway stream.
 Each command retains its own independent route identity. The frozen implementation's
 owner-PID attribution is IPv4-only, so Cageforge does not expose an IPv6
 listener whose clients it cannot attribute; the offline boundary continues to
-block direct IPv6 loopback. Each execution receives a random restricting SID
-that is added to its token and registered to exactly one immutable
-`NetworkGateway` route. For every accepted connection, ingress:
+block direct IPv6 loopback. Before resuming the suspended command, its owner registers the verified
+AppContainer package SID and Job with one immutable `NetworkGateway` route. For every accepted connection, ingress:
 
 1. reads the accepted local and peer addresses;
 2. queries the exact reversed TCP four-tuple, PID, and TCP context-bind
    timestamp in the Windows owner-module table;
 3. opens that PID, requires the process creation time not to be newer than the
    connection timestamp, rechecks the same tuple/PID/timestamp identity, and
-   reads the pinned process token's `TokenRestrictedSids`;
-4. requires exactly one currently registered route SID;
+   reads the pinned process token’s `TokenAppContainerSid`;
+4. requires exactly one live route for that package and verifies the same process
+   handle belongs to its Job using `IsProcessInJob`;
 5. prepends the private `GatewayIngressKey` proof; and
 6. hands the stream to the route's Cageforge gateway.
 
@@ -898,8 +896,7 @@ The Cageforge ingress strengthens the frozen implementation by requiring
 `SO_EXCLUSIVEADDRUSE` before binding the fixed setup port, bounding owner-table
 resize retries and token buffers, binding the attributed process creation time
 to the TCP context timestamp before rechecking the complete owner row and
-restricted token, and generating route SIDs from operating-system
-cryptographic randomness with a bounded collision loop. These are native
+checking the package and Job of the pinned process. These are native
 enforcement details; the public API remains the generalized effective network
 policy and gateway configuration used by other Cageforge backends.
 
@@ -977,9 +974,9 @@ It does not advertise:
 - a capability whose setup read-back or runtime mechanism is unavailable.
 
 Capability preflight is followed by native combination validation. In
-particular, proxy routing requires verified offline firewall and WFP state,
-restricted filesystem ownership, and a registered route SID. Any mismatch is a
-typed error before process launch.
+particular, proxy routing requires verified offline firewall and WFP state
+and restricted filesystem ownership. Package registration and Job verification
+must succeed before the runner resumes the command.
 
 ## 10. Required tests
 
@@ -994,7 +991,7 @@ Windows-native black-box tests must cover at least:
 - disabled network blocks direct public, private, loopback, DNS, ICMP, SMB,
   WinHTTP, WinINet, PowerShell, and process-broker attempts;
 - HTTP and SOCKS reach only exact authorized targets;
-- a process cannot use another execution's route SID or ingress;
+- a process cannot use another execution's gateway route;
 - direct invocation of helpers and forged protocols fail;
 - writes outside roots, reads outside the supported readable base, protected
   paths, read-only descendants, alternate data streams, device paths, drive
@@ -1045,13 +1042,13 @@ review includes:
 | Frozen Codex area | Retained behavior | Cageforge difference |
 | --- | --- | --- |
 | `windows-sandbox-rs/src/resolved_permissions.rs` | Resolve native roots and choose read-only/write capability families | Consume Cageforge lowering views and reject unsupported shapes explicitly |
-| `windows-sandbox-rs/src/token.rs` | Dedicated-user restricted token and per-route restricting SID | No unelevated current-user path; no job breakaway |
+| `windows-sandbox-rs/src/token.rs` | Dedicated-user restricted token | Offline uses restricting SIDs. Networked launches use the verified PSEC file capability and an empty restricting-SID set for Schannel |
 | `windows-sandbox-rs/src/process.rs` and `proc_thread_attr.rs` | `CreateProcessAsUserW`, explicit handles, atomic job assignment | Backend-owned child API and typed errors |
 | `windows-sandbox-rs/src/desktop.rs` | Private desktop for each launch | Private desktop is mandatory initially |
 | `windows-sandbox-rs/src/identity.rs`, `setup.rs`, and setup helper | Versioned users, protected credentials, ACL/firewall reconciliation | Upstream fixed account names become user-SID-scoped Cageforge identities; library does not silently launch weaker fallback |
 | `windows-sandbox-rs/src/acl.rs`, `deny_read_*`, `allow.rs`, and `audit.rs` | Capability ACEs, deny-read/write and persistent reconciliation | Handle-based reparse/TOCTOU validation; profile-scoped identities; protected-DACL writable boundaries preserve inheritable denies without deny/allow ordering or finite branch snapshots; no time-bounded best-effort security scan |
 | `windows-sandbox-rs/src/wfp.rs` and setup firewall module | Offline-account firewall and WFP filters | WFP failure is fatal, all configured policy is read back, and every active firewall profile must itself be enabled. Cageforge additionally uses WFP default-deny plus exact loopback ingress permits because the frozen firewall-only loopback-port complement did not block a real offline-user loopback connection on Windows Server 2025. |
-| `network-proxy/src/windows_tcp_attribution.rs` and `windows_proxy_ingress.rs` | IPv4 four-tuple PID attribution and random restricting-SID routing | IPv4-only ingress is explicit, the route feeds the independent Cageforge gateway authentication contract, and poisoned route state is not recovered during cleanup |
+| `network-proxy/src/windows_tcp_attribution.rs` and `windows_proxy_ingress.rs` | IPv4 four-tuple PID attribution | Cageforge binds the verified AppContainer package and Job to its gateway before resume. Descendants must satisfy both checks |
 | `windows-sandbox-rs/src/elevated/*` and command runner | Dedicated-user helper transport and lifecycle | Versioned minimal protocol with no Codex command/profile types |
 
 Product logging, metrics, ConPTY, Git-specific injection, profile aliases,
@@ -1132,8 +1129,8 @@ versions of `src/token.rs`, `src/token_tests.rs`, `src/process.rs`,
 
 The Cageforge boundary retains the dedicated-account runner, bounded framed
 transport, exact runner-PID pipe attribution, `CreateRestrictedToken` with
-maximum privileges disabled and the LUA restriction, capability and
-launch-logon restricting SIDs, route SIDs excluded from the default object DACL,
+maximum privileges disabled and the LUA restriction, offline capability and
+launch-logon restricting SIDs,
 `SeChangeNotifyPrivilege` as the sole re-enabled privilege,
 `CreateProcessAsUserW`, an explicit handle list, a private desktop, atomic Job
 Object assignment through `PROC_THREAD_ATTRIBUTE_JOB_LIST`, and complete tree
@@ -1145,10 +1142,9 @@ the explicitly composed child environment.
 
 Write-restricted token behavior was rechecked against the frozen command runner
 after native evidence showed that a full restricted read check blocks the child
-before `main` while it connects to the session `ApiPort`. For offline and proxy-routed launches Cageforge retains
+before `main` while it connects to the session `ApiPort`. For offline launches Cageforge retains
 `WRITE_RESTRICTED`, the dedicated token-user SID, `Everyone`, capability SIDs,
-and logon SID in the token contract; the per-launch route SID remains outside
-the default DACL. Cageforge intentionally adds runner-side owner-PID and token
+and logon SID in the token contract. Cageforge intentionally adds runner-side owner-PID and token
 verification, uses a protected owner manifest, forbids Job Object breakaway and
 descendant preservation, enables and verifies all Job Object UI restrictions,
 keeps private desktop mandatory, and returns stage-specific typed protocol,

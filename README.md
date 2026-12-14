@@ -240,6 +240,11 @@ the command environment. Keep temporary build files under the workspace.
 The [platform path examples](crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories)
 show the TOML syntax, including executable runtime roots on macOS.
 
+On Windows, use a dedicated directory such as `C:\build-work`. Git for
+Windows checks ancestor directories while writing refs, which can fail under a
+private user directory such as `%TEMP%`. For a private HTTPS registry,
+configure Cargo to trust the certificate authority used by that registry.
+
 With the tools configured, run both commands from the same build directory.
 Replace the profile path and repository URL with yours.
 

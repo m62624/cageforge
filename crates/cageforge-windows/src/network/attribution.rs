@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Exact Windows IPv4 TCP owner and restricted-token attribution.
+//! Exact Windows IPv4 TCP owner and AppContainer package attribution.
 
 use std::ffi::c_void;
 use std::mem::{offset_of, size_of};
@@ -17,10 +17,7 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
 };
 use windows_sys::Win32::Networking::WinSock::AF_INET;
 use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
-use windows_sys::Win32::Security::{
-    GetTokenInformation, IsValidSid, SID_AND_ATTRIBUTES, TOKEN_GROUPS, TOKEN_QUERY,
-    TokenRestrictedSids,
-};
+use windows_sys::Win32::Security::{GetTokenInformation, IsValidSid, TOKEN_QUERY};
 use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -30,7 +27,6 @@ use crate::native_strings::local_sid_string;
 
 const MAX_TCP_TABLE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_TCP_TABLE_READ_ATTEMPTS: usize = 8;
-const MAX_RESTRICTED_SID_BYTES: usize = 1024 * 1024;
 
 /// Failure while attributing one accepted Windows loopback TCP connection.
 #[derive(Debug, Error)]
@@ -168,10 +164,10 @@ struct ConnectionOwner {
     connection_created: i64,
 }
 
-pub(crate) fn restricting_sids_for_tcp_connection(
+pub(super) fn connection_process(
     accepted_local: SocketAddr,
     accepted_peer: SocketAddr,
-) -> Result<Vec<String>, WindowsNetworkAttributionError> {
+) -> Result<(u32, OwnedHandle), WindowsNetworkAttributionError> {
     let (SocketAddr::V4(accepted_local), SocketAddr::V4(accepted_peer)) =
         (accepted_local, accepted_peer)
     else {
@@ -193,7 +189,7 @@ pub(crate) fn restricting_sids_for_tcp_connection(
     if owning_connection(accepted_local, accepted_peer)? != owner {
         return Err(WindowsNetworkAttributionError::ConnectionOwnerChanged);
     }
-    restricting_sids_for_process(&process)
+    Ok((owner.process_id, process))
 }
 
 fn owning_connection(
@@ -380,90 +376,50 @@ fn validate_process_identity(
 }
 
 #[allow(unsafe_code)]
-fn restricting_sids_for_process(
+pub(super) fn package_for_process(
     process: &OwnedHandle,
-) -> Result<Vec<String>, WindowsNetworkAttributionError> {
-    let mut token = std::ptr::null_mut();
-    if unsafe { OpenProcessToken(process.as_raw_handle() as _, TOKEN_QUERY, &mut token) } == 0 {
+) -> Result<String, WindowsNetworkAttributionError> {
+    use windows_sys::Win32::Security::{TOKEN_APPCONTAINER_INFORMATION, TokenAppContainerSid};
+    let mut raw = std::ptr::null_mut();
+    if unsafe { OpenProcessToken(process.as_raw_handle(), TOKEN_QUERY, &mut raw) } == 0 {
         return Err(WindowsNetworkAttributionError::TokenOpen {
             code: unsafe { GetLastError() },
         });
     }
-    let token = unsafe { OwnedHandle::from_raw_handle(token as RawHandle) };
-    let mut byte_length = 0;
-    let queried = unsafe {
-        GetTokenInformation(
-            token.as_raw_handle() as _,
-            TokenRestrictedSids,
-            std::ptr::null_mut(),
-            0,
-            &mut byte_length,
-        )
-    };
-    if queried != 0 {
-        return Err(
-            WindowsNetworkAttributionError::RestrictedSidSizeUnexpectedSuccess { byte_length },
-        );
-    }
-    let size_error = unsafe { GetLastError() };
-    if size_error != ERROR_INSUFFICIENT_BUFFER {
-        return Err(WindowsNetworkAttributionError::RestrictedSidSize { code: size_error });
-    }
-    let allocation =
-        checked_allocation(byte_length, MAX_RESTRICTED_SID_BYTES).map_err(|actual| {
-            WindowsNetworkAttributionError::RestrictedSidSizeInvalid {
-                actual,
-                maximum: MAX_RESTRICTED_SID_BYTES,
-            }
-        })?;
-    let mut buffer = vec![0usize; allocation.div_ceil(size_of::<usize>())];
+    let token = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut size = 0;
     if unsafe {
         GetTokenInformation(
-            token.as_raw_handle() as _,
-            TokenRestrictedSids,
-            buffer.as_mut_ptr().cast(),
-            byte_length,
-            &mut byte_length,
+            token.as_raw_handle(),
+            TokenAppContainerSid,
+            std::ptr::null_mut(),
+            0,
+            &mut size,
+        )
+    } != 0
+        || unsafe { GetLastError() } != ERROR_INSUFFICIENT_BUFFER
+        || !(size_of::<TOKEN_APPCONTAINER_INFORMATION>()..=4096).contains(&(size as usize))
+    {
+        return Err(WindowsNetworkAttributionError::RestrictedSidMalformed);
+    }
+    let mut buf = vec![0usize; (size as usize).div_ceil(size_of::<usize>())];
+    let mut used = 0;
+    if unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenAppContainerSid,
+            buf.as_mut_ptr().cast(),
+            size,
+            &mut used,
         )
     } == 0
+        || used > size
+        || (used as usize) < size_of::<TOKEN_APPCONTAINER_INFORMATION>()
     {
-        return Err(WindowsNetworkAttributionError::RestrictedSidRead {
-            code: unsafe { GetLastError() },
-        });
-    }
-    parse_restricted_sids(&buffer, byte_length as usize)?
-        .iter()
-        .map(|entry| sid_string(entry.Sid, &buffer, byte_length as usize))
-        .collect()
-}
-
-#[allow(unsafe_code)]
-fn parse_restricted_sids(
-    buffer: &[usize],
-    byte_length: usize,
-) -> Result<&[SID_AND_ATTRIBUTES], WindowsNetworkAttributionError> {
-    let groups_offset = offset_of!(TOKEN_GROUPS, Groups);
-    if byte_length > size_of_val(buffer) || byte_length < groups_offset {
         return Err(WindowsNetworkAttributionError::RestrictedSidMalformed);
     }
-    let count = unsafe { buffer.as_ptr().cast::<u32>().read_unaligned() } as usize;
-    let expected = count
-        .checked_mul(size_of::<SID_AND_ATTRIBUTES>())
-        .and_then(|groups| groups_offset.checked_add(groups))
-        .ok_or(WindowsNetworkAttributionError::RestrictedSidMalformed)?;
-    if expected > byte_length {
-        return Err(WindowsNetworkAttributionError::RestrictedSidMalformed);
-    }
-    Ok(unsafe {
-        std::slice::from_raw_parts(
-            buffer
-                .as_ptr()
-                .cast::<u8>()
-                .add(groups_offset)
-                .cast::<SID_AND_ATTRIBUTES>(),
-            count,
-        )
-    })
+    let sid = unsafe { (*buf.as_ptr().cast::<TOKEN_APPCONTAINER_INFORMATION>()).TokenAppContainer };
+    sid_string(sid, &buf, used as usize)
 }
 
 #[allow(unsafe_code)]
