@@ -222,6 +222,37 @@ explicit first-time `cageforge-cli setup install` step described in the
 
 For the CLI command reference, see the [`cageforge-cli` README](crates/cageforge-cli/README.md).
 
+## Clone and build in a sandbox
+
+Start in an empty directory dedicated to this build. Keep your copy of
+[`examples/build.toml`](examples/build.toml) outside that directory. The profile
+grants write access to the working directory, including Git metadata, and
+stores downloaded crates in a separate `.cargo-home` there. Its gateway permits
+`github.com:443`, `index.crates.io:443` and `static.crates.io:443`. Edit those
+destinations to match the repository and registry you trust. Each entry permits
+the whole host on that port, including repositories owned by other users.
+
+Give the profile read access to the installed Git HTTP helper, Rust toolchain
+and TLS trust bundle your installation uses. For rustup, use the actual binaries
+reported by `rustup which cargo` and `rustup which rustc`. Put the toolchain's
+`bin` first on the build PATH or set `RUSTC` to that absolute compiler path in
+the command environment. Keep temporary build files under the workspace.
+The [platform path examples](crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories)
+show the TOML syntax, including executable runtime roots on macOS.
+
+With the tools configured, run both commands from the same build directory.
+Replace the profile path and repository URL with yours.
+
+```console
+$ cageforge-cli run --config ../build.toml -- git clone https://github.com/OWNER/REPO.git checkout
+$ cageforge-cli run --config ../build.toml -- cargo build --locked --manifest-path checkout/Cargo.toml
+```
+
+On Linux and macOS the profile closes local Unix sockets. On Windows it
+delegates AF_UNIX and named-pipe access to Windows permissions. Use it for
+workloads permitted to contact local services. The Windows gateway requires
+PSEC and the usual first-time backend setup.
+
 ## Diagnostics
 
 The CLI emits human-readable errors by default. Select machine-readable JSON

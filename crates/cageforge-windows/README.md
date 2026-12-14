@@ -60,6 +60,8 @@ state. Multiple backend instances and launches can run simultaneously with
 different filesystem and network policies without sharing their route or
 capability authority.
 
+For an HTTPS Git clone and a Cargo build with a workspace-local cache, see the [build profile and setup](https://github.com/m62624/cageforge#clone-and-build-in-a-sandbox) and its [shared TOML example](https://github.com/m62624/cageforge/blob/main/examples/build.toml).
+
 ## Workspace role
 
 | Crate | Role in the relationship |
