@@ -22,7 +22,7 @@ use windows_sys::core::w;
 use super::{EventHandle, FAILURE_KEYWORD, SCAN_LIMIT, notification, subscribe};
 
 pub(super) struct Subscription {
-    stream: EventHandle,
+    pub(super) stream: EventHandle,
     signal: OwnedHandle,
     context: EventHandle,
 }
@@ -109,7 +109,7 @@ impl Subscription {
     }
 
     #[allow(unsafe_code)]
-    fn decode(&self, event: &EventHandle) -> Result<WindowsNetworkDenial, u32> {
+    pub(super) fn decode(&self, event: &EventHandle) -> Result<WindowsNetworkDenial, u32> {
         // The four values and any pointed-to strings share this aligned buffer.
         let mut buffer = [EVT_VARIANT::default(); 64];
         let mut used = 0;

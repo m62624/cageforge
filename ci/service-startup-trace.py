@@ -10,6 +10,7 @@ import socket
 from pathlib import Path
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 from threading import Barrier
 from uuid import uuid4
@@ -359,7 +360,8 @@ def check_linux_network(workspace, service, offline_profile):
         for sock in (live, refused, udp):
             sock.bind(("127.0.0.1", 0))
             endpoints.append(f"127.0.0.1:{sock.getsockname()[1]}")
-        live.listen(1)
+        live.listen(2)
+        check_live_trace(workspace, service, profile, endpoint=endpoints[0])
         udp.settimeout(2)
         run = subprocess.run(
             [CLI, "--diagnostic-trace=full", "--diagnostic-format", "json", "run", "--approve",
@@ -403,6 +405,51 @@ def check_linux_trace_limit(workspace, service, profile):
     assert any(e.get("exit_code") == 7 for e in trace["events"])
 
 
+def check_live_trace(workspace, service, profile, *, windows_audit=False, endpoint=None):
+    # The fixture cannot exit before release. Seeing records first proves live delivery.
+    with TemporaryDirectory() as logdir:
+        path = Path(logdir) / "trace.jsonl"
+        prefix = b'{"previous_run":true}\n'
+        path.write_bytes(prefix)
+        target = workspace / ("blocked.ini" if windows_audit else "settings.ini")
+        with subprocess.Popen(
+            [CLI, "--diagnostic-log", path, "run", "--approve", "--config", profile,
+             "--permission-store", workspace / "live-store.json", "--", service, "--live-trace", target, *([endpoint] if endpoint else [])],
+            cwd=workspace, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ) as process:
+            try:
+                deadline = time.monotonic() + 20
+                while time.monotonic() < deadline:
+                    lines = path.read_bytes().split(b"\n")[:-1]
+                    entries = [json.loads(raw) for raw in lines[1:]]
+                    events = [e["event"] for e in entries if e["type"] == "event"]
+                    if OS == "linux":
+                        seen = sum(e.get("linux_access", {}).get("target") == str(target) for e in events) > 128
+                        if endpoint:
+                            seen = seen and any(e.get("linux_access", {}).get("target") == endpoint
+                                                and e["kind"] == "network" for e in events)
+                    elif windows_audit:
+                        seen = any(e["operation"] == "windows_file_handle_request" for e in events)
+                    else:
+                        seen = any(e["operation"] == "wait" and e["outcome"] == "started" for e in events)
+                    if seen:
+                        break
+                    if process.poll() is not None:
+                        raise AssertionError((process.returncode, process.stderr.read()))
+                    time.sleep(0.05)
+                else:
+                    raise AssertionError(("no live events before exit", events[-5:]))
+                assert process.poll() is None
+            finally:
+                stdout, stderr = process.communicate(input=b"release\n", timeout=20)
+        assert (process.returncode, stdout, stderr) == (7, b"", b"")
+        assert path.read_bytes().startswith(prefix)
+        records = [json.loads(raw) for raw in path.read_bytes().splitlines()[1:]]
+        assert [r["sequence"] for r in records] == list(range(1, len(records) + 1))
+        assert len({r["run_id"] for r in records}) == 1
+        assert any(r.get("event", {}).get("exit_code") == 7 for r in records)
+
+
 def main():
     if OS == "linux" and sys.argv[2:3] == ["--linux-trace-fixture"]:
         from shutil import copy2
@@ -418,6 +465,7 @@ def main():
             exercise(workspace, service, profile, "fatal", "json")
             check_linux_network(workspace, service, profile)
             check_linux_trace_limit(workspace, service, profile)
+            check_live_trace(workspace, service, profile)
         print("Native Linux file, socket and bounded trace checks passed.")
         return
     check_concurrent_first_launches()
@@ -437,6 +485,7 @@ def main():
         profile.write_text(toml, encoding="utf-8")
         check_missing_executable(workspace, profile, runtime)
         check_stream_presentation(workspace, service, profile)
+        check_live_trace(workspace, service, profile)
         if OS == "linux":
             check_linux_network(workspace, service, profile)
             check_linux_trace_limit(workspace, service, profile)
@@ -462,6 +511,7 @@ def main():
             blocked.chmod(0)
         try:
             if audited_file:
+                check_live_trace(workspace, service, profile, windows_audit=True)
                 with connection_failure_auditing():
                     check_network_denials(workspace, service, profile)
             for mode in modes:

@@ -23,7 +23,11 @@ impl Observation {
     }
 
     #[allow(unsafe_code)]
-    pub(super) fn stopped(&mut self, tid: libc::pid_t) {
+    pub(super) fn stopped(
+        &mut self,
+        tid: libc::pid_t,
+        live: Option<&std::os::unix::net::UnixDatagram>,
+    ) {
         let mut info: libc::ptrace_syscall_info = unsafe { std::mem::zeroed() };
         let size = unsafe {
             libc::ptrace(
@@ -61,11 +65,15 @@ impl Observation {
                     _ => return,
                 };
                 if self.pending.len() >= MAX_EVENTS
-                    || (op != LinuxAccessSyscall::Socket
+                    || (live.is_none()
+                        && op != LinuxAccessSyscall::Socket
                         && (self.report.events.len() >= MAX_EVENTS
                             || self.bytes >= MAX_EVENT_BYTES))
                 {
                     self.report.dropped = self.report.dropped.saturating_add(1);
+                    if live.is_some() {
+                        self.report.live_dropped = self.report.live_dropped.saturating_add(1);
+                    }
                     return;
                 }
                 let args = entry.args;
@@ -107,7 +115,13 @@ impl Observation {
                 if access.syscall == LinuxAccessSyscall::Socket && access.result >= 0 {
                     return;
                 }
-                let size = serde_json::to_vec(&access).map_or(MAX_EVENT_BYTES + 1, |v| v.len() + 1);
+                let payload = serde_json::to_vec(&access);
+                if let Some(socket) = live
+                    && !payload.as_ref().is_ok_and(|buf| socket.send(buf).is_ok())
+                {
+                    self.report.live_dropped = self.report.live_dropped.saturating_add(1);
+                }
+                let size = payload.map_or(MAX_EVENT_BYTES + 1, |v| v.len() + 1);
                 if size + self.bytes > MAX_EVENT_BYTES || self.report.events.len() >= MAX_EVENTS {
                     self.report.dropped = self.report.dropped.saturating_add(1);
                 } else {

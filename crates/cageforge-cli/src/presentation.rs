@@ -14,12 +14,14 @@ use cageforge::{DiagnosticReport, DiagnosticTrace, TraceEventKind, TraceOperatio
 use crate::{Cli, ColorMode, DiagnosticFormat, TraceDetail};
 
 pub(crate) struct Presentation {
+    journal: Option<crate::journal::Journal>,
     options: PresentationOptions,
     file: Option<File>,
     file_failed: bool,
 }
 
 pub(crate) struct PresentationOptions {
+    log: Option<PathBuf>,
     pub(crate) format: DiagnosticFormat,
     pub(crate) color: ColorMode,
     pub(crate) file: Option<PathBuf>,
@@ -36,7 +38,22 @@ pub(crate) enum MessageStyle {
 
 impl Presentation {
     pub(crate) fn new(options: PresentationOptions) -> Self {
+        let journal =
+            options
+                .log
+                .as_deref()
+                .and_then(|path| match crate::journal::Journal::open(path) {
+                    Ok(journal) => Some(journal),
+                    Err(err) => {
+                        let _ = writeln!(
+                            io::stderr(),
+                            "cageforge-cli: warning: could not open diagnostic log {path:?}: {err}"
+                        );
+                        None
+                    }
+                });
         Self {
+            journal,
             options,
             file: None,
             file_failed: false,
@@ -49,6 +66,18 @@ impl Presentation {
             color: cli.color,
             file: cli.diagnostic_file.clone(),
             trace: cli.diagnostic_trace,
+            log: cli.diagnostic_log.clone(),
+        })
+    }
+
+    pub(crate) fn recorder(&self) -> Option<cageforge::DiagnosticTraceRecorder> {
+        if !self.trace_enabled() && self.journal.is_none() {
+            return None;
+        }
+        let recorder = cageforge::DiagnosticTraceRecorder::new(Default::default());
+        Some(match &self.journal {
+            Some(log) => recorder.with_sink(log.sink()),
+            None => recorder,
         })
     }
 
@@ -212,6 +241,7 @@ impl PresentationOptions {
             color: ColorMode::Auto,
             file: None,
             trace: None,
+            log: None,
         };
         let mut arguments = arguments.iter().skip(1).peekable();
         while let Some(argument) = arguments.next() {
@@ -234,7 +264,7 @@ impl PresentationOptions {
                 .map_or((arg, None), |(n, v)| (n, Some(v)));
             if !matches!(
                 name,
-                "--diagnostic-format" | "--diagnostic-file" | "--color"
+                "--diagnostic-format" | "--diagnostic-file" | "--diagnostic-log" | "--color"
             ) {
                 continue;
             }
@@ -261,6 +291,7 @@ impl PresentationOptions {
                     Some("never") => options.color = ColorMode::Never,
                     _ => {}
                 },
+                "--diagnostic-log" if !value.is_empty() => options.log = Some(value.into()),
                 "--diagnostic-file" if !value.is_empty() => options.file = Some(value.into()),
                 _ => {}
             }
@@ -379,6 +410,7 @@ mod tests {
                 format,
                 color: ColorMode::Always,
                 file: Some(path.clone()),
+                log: None,
                 trace: None,
             });
             presentation.launch_warning(&warning);

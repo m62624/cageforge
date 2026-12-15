@@ -285,13 +285,14 @@ impl LinuxBackend {
         &self,
         prepared: PreparedBackendRequest<'a, Self>,
     ) -> Result<LinuxChild, LinuxBackendError> {
-        self.spawn_observed(prepared, false)
+        self.spawn_observed(prepared, false, None)
     }
 
     fn spawn_observed(
         &self,
         prepared: PreparedBackendRequest<'_, Self>,
         trace: bool,
+        sink: Option<std::sync::Arc<dyn cageforge_backend_api::TraceSink>>,
     ) -> Result<LinuxChild, LinuxBackendError> {
         let sandbox = prepared.sandbox(self)?;
         let network_mode = network_mode(sandbox)?;
@@ -341,6 +342,12 @@ impl LinuxBackend {
         FilesystemPlan::remap_descriptor_arguments(&mut plan.args, &filesystem_descriptors)?;
         let bubblewrap_fd = descriptors.insert(bubblewrap_file.into())?;
         let auth_fd = descriptors.insert(auth_reader.into())?;
+        let live = sink.and_then(|s| crate::access_transport::LiveReader::start(s).ok());
+        let (reader, live_fd) = if let Some((reader, writer)) = live {
+            (Some(reader), Some(descriptors.insert(writer.into())?))
+        } else {
+            (None, None)
+        };
         let bubblewrap_program = format!("/proc/self/fd/{bubblewrap_fd}");
         let mut process = std::process::Command::new(bubblewrap_program);
         process.args(&plan.args);
@@ -350,6 +357,9 @@ impl LinuxBackend {
         process.arg(command.program());
         process.args(command.args());
         process.env_clear();
+        if let Some(fd) = live_fd {
+            process.env(crate::helper_protocol::LIVE_FD_ENV, fd.to_string());
+        }
         if trace {
             process.env(crate::helper_protocol::OBSERVE_ACCESS_ENV, "1");
         }
@@ -465,6 +475,7 @@ impl LinuxBackend {
             auth_writer,
         );
         child.observe_access = trace;
+        child.live_reader = reader;
         Ok(child)
     }
 
@@ -525,8 +536,9 @@ impl Sandbox for LinuxBackend {
     fn spawn_traced<'a>(
         &self,
         prepared: PreparedBackendRequest<'a, Self>,
+        sink: Option<std::sync::Arc<dyn cageforge_backend_api::TraceSink>>,
     ) -> Result<Self::Child, Self::Error> {
-        self.spawn_observed(prepared, true)
+        self.spawn_observed(prepared, true, sink)
     }
 }
 

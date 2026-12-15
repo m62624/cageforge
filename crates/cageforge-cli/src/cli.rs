@@ -28,6 +28,9 @@ pub struct Cli {
     /// Write Cageforge diagnostic reports and traces to a new file instead of stderr.
     #[arg(long, global = true, value_name = "PATH")]
     pub diagnostic_file: Option<PathBuf>,
+    /// Append live diagnostic events as JSON Lines while the command is running.
+    #[arg(long, global = true, value_name = "PATH")]
+    pub diagnostic_log: Option<PathBuf>,
     /// Control colors in human-readable Cageforge terminal messages.
     #[arg(long, global = true, value_enum, default_value_t = ColorMode::Auto)]
     pub color: ColorMode,

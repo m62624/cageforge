@@ -248,9 +248,12 @@ dependencies = [
  "clap",
  "getrandom 0.4.3",
  "insta",
+ "libc",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",
+ "tokio",
 ]
 
 [[package]]

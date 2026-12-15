@@ -8,6 +8,7 @@ mod windows_audit;
 
 use std::io::{self, Write};
 use std::process::ExitStatus;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
@@ -18,10 +19,20 @@ const MAX_EVENTS: usize = 128;
 const MAX_EVENT_BYTES: usize = 32 * 1024;
 static NEXT_EXECUTION: AtomicU64 = AtomicU64::new(1);
 
+/// A per-run destination for live typed events. Implementations enqueue without
+/// waiting for storage. Sequence numbers in a combined stream are assigned by its writer.
+pub trait TraceSink: Send + Sync + std::fmt::Debug {
+    /// Offers one observation independently of the final report budget.
+    fn emit(&self, event: &DiagnosticTraceEvent);
+    /// Accounts for observations dropped before reaching this sink.
+    fn dropped(&self, count: u64);
+}
+
 /// A per-execution recorder. It retains only typed, fixed-size operation
 /// labels and outcomes, never arguments, environment values or stream data.
 #[derive(Debug)]
 pub struct DiagnosticTraceRecorder {
+    sink: Option<Arc<dyn TraceSink>>,
     trace: DiagnosticTrace,
     options: DiagnosticTraceOptions,
     event_bytes: usize,
@@ -428,9 +439,28 @@ impl DiagnosticTraceSupport {
 }
 
 impl DiagnosticTraceRecorder {
+    /// Delivers events to this destination as well as retaining the bounded report.
+    pub fn with_sink(mut self, sink: Arc<dyn TraceSink>) -> Self {
+        self.sink = Some(sink);
+        self
+    }
+
+    /// Clones the live destination for this execution's native collector.
+    pub fn sink(&self) -> Option<Arc<dyn TraceSink>> {
+        self.sink.clone()
+    }
+
+    /// Imports final native evidence that has already been delivered live.
+    pub fn summary_only(&mut self, collect: impl FnOnce(&mut Self)) {
+        let sink = self.sink.take();
+        collect(self);
+        self.sink = sink;
+    }
+
     /// Creates an independent recorder. No native audit collection is started.
     pub fn new(options: DiagnosticTraceOptions) -> Self {
         Self {
+            sink: None,
             trace: DiagnosticTrace {
                 schema_version: 1,
                 kind: "diagnostic_trace",
@@ -698,6 +728,9 @@ impl DiagnosticTraceRecorder {
     }
 
     fn push_event(&mut self, event: DiagnosticTraceEvent) {
+        if let Some(sink) = &self.sink {
+            sink.emit(&event);
+        }
         self.next_sequence = self.next_sequence.saturating_add(1);
         // Include native target text and JSON escaping in the serialized byte budget.
         let serialized_size = serde_json::to_vec(&event)

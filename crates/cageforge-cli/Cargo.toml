@@ -28,10 +28,15 @@ linux-bundled-bubblewrap = ["config", "cageforge/linux-bundled-bubblewrap"]
 
 [dependencies]
 anstream.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+serde.workspace = true
 cageforge.workspace = true
 clap.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

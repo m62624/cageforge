@@ -312,6 +312,17 @@ impl Sandbox for WindowsBackend {
     ) -> Result<Self::Child, Self::Error> {
         WindowsBackend::spawn(self, prepared)
     }
+    fn spawn_traced<'a>(
+        &self,
+        prepared: PreparedBackendRequest<'a, Self>,
+        sink: Option<std::sync::Arc<dyn cageforge_backend_api::TraceSink>>,
+    ) -> Result<Self::Child, Self::Error> {
+        let mut child = self.spawn(prepared)?;
+        if let Some(sink) = sink {
+            child.start_live_audit(sink);
+        }
+        Ok(child)
+    }
 }
 
 impl SandboxBackend for WindowsBackend {

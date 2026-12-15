@@ -3,7 +3,9 @@
 //! Read-only Security log subscriptions for one held workload process and its lifetime.
 
 mod file;
+mod live;
 mod network;
+pub(super) use live::LiveAudit;
 
 use cageforge_backend_api::{
     DiagnosticTraceRecorder, WindowsFileAuditResult, WindowsNetworkAuditResult,
@@ -69,6 +71,7 @@ fn identity(process: BorrowedHandle<'_>) -> Result<(u32, String), u32> {
         return Err(unsafe { GetLastError() });
     }
     let (created, exited) = lifetime(process)?;
+    let exited = exited.ok_or(ERROR_INVALID_DATA)?;
     let system = format!(
         "Provider[@Name='Microsoft-Windows-Security-Auditing'] and TimeCreated[@SystemTime>='{created}' and @SystemTime<='{exited}']"
     );
@@ -108,7 +111,7 @@ fn subscribe(filter: &str, signal: &OwnedHandle) -> Result<EventHandle, u32> {
 }
 
 #[allow(unsafe_code)]
-fn lifetime(process: BorrowedHandle<'_>) -> Result<(String, String), u32> {
+fn lifetime(process: BorrowedHandle<'_>) -> Result<(String, Option<String>), u32> {
     let mut created = FILETIME::default();
     let mut exited = FILETIME::default();
     let mut kernel = FILETIME::default();
@@ -127,7 +130,7 @@ fn lifetime(process: BorrowedHandle<'_>) -> Result<(String, String), u32> {
     }
     let ticks =
         |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
-    if ticks(created) == 0 || ticks(exited) < ticks(created) {
+    if ticks(created) == 0 || (ticks(exited) != 0 && ticks(exited) < ticks(created)) {
         return Err(ERROR_INVALID_DATA);
     }
     let timestamp = |time: FILETIME| {
@@ -146,5 +149,10 @@ fn lifetime(process: BorrowedHandle<'_>) -> Result<(String, String), u32> {
             ticks(time) % 10_000_000
         ))
     };
-    Ok((timestamp(created)?, timestamp(exited)?))
+    Ok((
+        timestamp(created)?,
+        (ticks(exited) != 0)
+            .then(|| timestamp(exited))
+            .transpose()?,
+    ))
 }

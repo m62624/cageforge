@@ -42,6 +42,9 @@ Options:
       --diagnostic-file <PATH>
           Write Cageforge diagnostic reports and traces to a new file instead of stderr
 
+      --diagnostic-log <PATH>
+          Append live diagnostic events as JSON Lines while the command is running
+
       --color <COLOR>
           Control colors in human-readable Cageforge terminal messages
 

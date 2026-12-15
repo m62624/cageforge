@@ -220,6 +220,24 @@ JSON reports, schema output and tabular grant lists are always uncolored.
 The workload chooses its own output and colors; Cageforge does not capture,
 decorate, or buffer its inherited standard streams.
 
+Use `--diagnostic-log PATH` to append live JSON Lines during execution:
+
+```sh
+cageforge-cli --diagnostic-log trace.jsonl run --approve --config sandbox.toml -- tool
+```
+
+Each line has a schema version, run ID and sequence number. An `event` line
+contains the typed event. A `dropped` line counts observations lost to
+backpressure. A background writer periodically appends buffered records to the
+file, including on long-running commands. The existing file is never read.
+Choose a path outside writable workload directories when the journal serves
+as an independent record. The log grows with the run and can contain file
+paths or socket destinations. A full queue drops observations while the
+workload continues. Add `--diagnostic-trace=full` for a bounded final trace in
+the terminal, or `--diagnostic-file` to redirect that final diagnostic.
+Linux streams observed syscalls, Windows can stream available Security audit
+records, and macOS streams lifecycle stages.
+
 With human output, `--diagnostic-trace` shows one cause and a short chain of stages
 when Cageforge fails. When the command returns an exit status, even a nonzero
 one, the compact mode emits no trace. Use `--diagnostic-trace=full` to see all

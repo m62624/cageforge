@@ -9,6 +9,21 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let config = args.next().expect("fixture mode or config path");
+    if config == "--live-trace" {
+        let path = args.next().expect("file to probe");
+        for i in 0..256 {
+            let _ = File::open(&path);
+            if i % 8 == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        if let Some(endpoint) = args.next() {
+            std::net::TcpStream::connect(endpoint).expect("live TCP probe");
+        }
+        let mut line = String::new();
+        io::stdin().read_line(&mut line).expect("wait for release");
+        return ExitCode::from(7);
+    }
     if config == "--stdio" {
         let mut input = String::new();
         io::stdin().read_line(&mut input).expect("child stdin");

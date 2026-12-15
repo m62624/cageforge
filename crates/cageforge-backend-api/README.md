@@ -215,6 +215,11 @@ launch; the blanket implementation also distinguishes the public prepare and
 spawn steps without repeating either operation. On failure a caller can attach the completed trace to a
 report with `with_trace`; on success the caller can deliver it separately via
 `write_json_line`. Handle sink failures separately from the operation result.
+Attach a per-execution `TraceSink` with `DiagnosticTraceRecorder::with_sink`
+to receive live events as native collectors or lifecycle steps produce them.
+Implementations should enqueue promptly and track dropped observations so a
+slow destination cannot delay a supervised thread. The terminal report retains
+its independent limits.
 The recorder retains at most 128 events and 32 KiB of serialized event data
 (excluding the fixed envelope), with lower caller-selected limits and explicit
 dropped counts. Execution IDs are process-local, not child PIDs. Each recorder

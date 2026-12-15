@@ -196,6 +196,7 @@ pub trait Sandbox: SandboxBackend {
     fn spawn_traced<'a>(
         &self,
         prepared: PreparedBackendRequest<'a, Self>,
+        _sink: Option<std::sync::Arc<dyn crate::TraceSink>>,
     ) -> Result<Self::Child, Self::Error>
     where
         Self: Sized,
@@ -435,9 +436,12 @@ where
         on_warning(warning);
     }
     let child = match trace {
-        Some(recorder) => recorder.observe(TraceOperation::SpawnWorkload, || {
-            backend.spawn_traced(prepared)
-        }),
+        Some(recorder) => {
+            let sink = recorder.sink();
+            recorder.observe(TraceOperation::SpawnWorkload, || {
+                backend.spawn_traced(prepared, sink)
+            })
+        }
         None => backend.spawn(prepared),
     }
     .map_err(|source| SandboxExecutionError::Spawn {

@@ -19,6 +19,25 @@ use windows_sys::Win32::{
     },
 };
 
+pub(super) fn filters(
+    process: BorrowedHandle<'_>,
+    pid: u32,
+    system: &str,
+) -> Result<[String; 2], u32> {
+    let logon = authentication_id(process)?;
+    let for_process = format!(
+        "Data[@Name='ProcessId']='{pid:#x}' and Data[@Name='SubjectLogonId']='{logon:#x}' and Data[@Name='ObjectType']='File'"
+    );
+    let denied = format!(
+        "*[System[{system} and EventID=4656 and band(Keywords,{FAILURE_KEYWORD})]] and *[EventData[{for_process}]]"
+    );
+    // FILE_READ_DATA and FILE_LIST_DIRECTORY share bit 0.
+    let reads = format!(
+        "*[System[{system} and EventID=4663]] and *[EventData[{for_process} and band(Data[@Name='AccessMask'],1)]]"
+    );
+    Ok([denied, reads])
+}
+
 pub(super) fn lookup(
     process: BorrowedHandle<'_>,
     pid: u32,
@@ -45,17 +64,7 @@ fn scan(
     result: &mut WindowsFileAuditResult,
 ) -> Result<(), u32> {
     let start = std::time::Instant::now();
-    let logon = authentication_id(process)?;
-    let for_process = format!(
-        "Data[@Name='ProcessId']='{pid:#x}' and Data[@Name='SubjectLogonId']='{logon:#x}' and Data[@Name='ObjectType']='File'"
-    );
-    let denied = format!(
-        "*[System[{system} and EventID=4656 and band(Keywords,{FAILURE_KEYWORD})]] and *[EventData[{for_process}]]"
-    );
-    // FILE_READ_DATA and FILE_LIST_DIRECTORY share bit 0.
-    let reads = format!(
-        "*[System[{system} and EventID=4663]] and *[EventData[{for_process} and band(Data[@Name='AccessMask'],1)]]"
-    );
+    let [denied, reads] = filters(process, pid, system)?;
     let denied_signal = notification()?;
     let read_signal = notification()?;
     let denied = subscribe(&denied, &denied_signal)?;

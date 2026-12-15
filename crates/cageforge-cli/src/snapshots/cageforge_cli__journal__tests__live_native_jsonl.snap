@@ -1,0 +1,7 @@
+---
+source: crates/cageforge-cli/src/journal.rs
+expression: "rows.join(\"\\n\")"
+---
+{"event":{"attribution":"observation","kind":"filesystem","linux_access":{"dirfd":-100,"flags":0,"result":-2,"syscall":"openat","target":"settings.toml","tid":2},"operation":"linux_file_open","outcome":"failed"},"run_id":"RUN","schema_version":1,"type":"event"}
+{"event":{"attribution":"observation","kind":"network","linux_access":{"result":0,"syscall":"connect","target":"127.0.0.1:8080","tid":2},"operation":"linux_network_access","outcome":"completed"},"run_id":"RUN","schema_version":1,"type":"event"}
+{"count":1,"run_id":"RUN","schema_version":1,"type":"dropped"}

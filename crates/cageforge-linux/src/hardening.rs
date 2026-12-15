@@ -254,6 +254,18 @@ pub(crate) fn run_helper(mut args: impl Iterator<Item = OsString>) -> ExitCode {
         any(target_arch = "x86_64", target_arch = "aarch64")
     )) && std::env::var_os(crate::helper_protocol::OBSERVE_ACCESS_ENV).is_some();
     command.env_remove(crate::helper_protocol::OBSERVE_ACCESS_ENV);
+    command.env_remove(crate::helper_protocol::LIVE_FD_ENV);
+    let live = std::env::var(crate::helper_protocol::LIVE_FD_ENV)
+        .ok()
+        .and_then(|v| v.parse::<RawFd>().ok())
+        .filter(|fd| *fd > 2 && *fd != authentication.as_raw_fd())
+        .and_then(|fd| {
+            // The authenticated launcher owns this entry in the controlled descriptor table.
+            #[allow(unsafe_code)]
+            let socket = unsafe { std::os::unix::net::UnixDatagram::from_raw_fd(fd) };
+            set_close_on_exec(fd, true).ok()?;
+            Some(socket)
+        });
     let mut access_report = crate::access_transport::AccessReport::default();
     if let Some(filter) = command_filter {
         // The helper is intentionally left outside the command's seccomp
@@ -293,7 +305,7 @@ pub(crate) fn run_helper(mut args: impl Iterator<Item = OsString>) -> ExitCode {
             eprintln!("failed Linux sandbox setup handshake: {error}");
             return ExitCode::from(125);
         }
-        match supervise_traced_command(supervisor, observe, &mut access_report) {
+        match supervise_traced_command(supervisor, observe, live.as_ref(), &mut access_report) {
             Ok(status) => status,
             Err(error) => {
                 terminate_traced_command(&mut child);
@@ -522,6 +534,7 @@ fn prepare_trace_supervision(
 fn supervise_traced_command(
     mut supervisor: TraceSupervisor,
     observe: bool,
+    _live: Option<&std::os::unix::net::UnixDatagram>,
     _report: &mut crate::access_transport::AccessReport,
 ) -> Result<ExitStatus, LinuxHardeningError> {
     #[cfg(all(
@@ -582,7 +595,7 @@ fn supervise_traced_command(
             any(target_arch = "x86_64", target_arch = "aarch64")
         ))]
         if observe && libc::WSTOPSIG(status) == (libc::SIGTRAP | 0x80) {
-            observations.stopped(pid);
+            observations.stopped(pid, _live);
             continue_tracee(pid, 0, observe)?;
             continue;
         }

@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! A bounded producer queue and a single file owner per CLI invocation.
+use std::fs::{File, OpenOptions};
+use std::io::{self, Write};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use cageforge::{DiagnosticTraceEvent, TraceSink};
+use serde::Serialize;
+use tokio::sync::{mpsc, oneshot};
+
+#[derive(Debug)]
+struct Sender {
+    events: mpsc::Sender<DiagnosticTraceEvent>,
+    dropped: Arc<AtomicU64>,
+}
+
+pub(crate) struct Journal {
+    sender: Arc<Sender>,
+    shutdown: Option<oneshot::Sender<()>>,
+    worker: Option<thread::JoinHandle<io::Result<()>>>,
+}
+
+#[derive(Serialize)]
+struct Entry<'a> {
+    schema_version: u8,
+    run_id: &'a str,
+    sequence: u64,
+    #[serde(flatten)]
+    record: Record<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Record<'a> {
+    Event { event: &'a DiagnosticTraceEvent },
+    Dropped { count: u64 },
+}
+
+impl TraceSink for Sender {
+    fn emit(&self, event: &DiagnosticTraceEvent) {
+        match self.events.try_reserve() {
+            Ok(slot) => {
+                slot.send(event.clone());
+            }
+            Err(_) => self.dropped(1),
+        }
+    }
+    fn dropped(&self, count: u64) {
+        self.dropped.fetch_add(count, Ordering::Relaxed);
+    }
+}
+
+impl Journal {
+    pub(crate) fn open(path: &Path) -> io::Result<Self> {
+        let mut options = OpenOptions::new();
+        options.append(true).create(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600).custom_flags(libc::O_NONBLOCK);
+        }
+        let file = options.open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::other("expected a regular file"));
+        }
+        let (events, rx) = mpsc::channel(256);
+        let (shutdown, stop) = oneshot::channel();
+        let dropped = Arc::new(AtomicU64::new(0));
+        let sender = Arc::new(Sender {
+            events,
+            dropped: dropped.clone(),
+        });
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()?;
+        let worker = thread::Builder::new()
+            .name("cageforge-trace-writer".into())
+            .spawn(move || runtime.block_on(write_events(file, rx, dropped, stop)))?;
+        Ok(Self {
+            sender,
+            shutdown: Some(shutdown),
+            worker: Some(worker),
+        })
+    }
+    pub(crate) fn sink(&self) -> Arc<dyn TraceSink> {
+        self.sender.clone()
+    }
+}
+
+impl Drop for Journal {
+    fn drop(&mut self) {
+        if let Some(done) = self.shutdown.take() {
+            let _ = done.send(());
+        }
+        if let Some(worker) = self.worker.take() {
+            match worker.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "cageforge-cli: warning: diagnostic log write failed: {err}"
+                    );
+                }
+                Err(_) => {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "cageforge-cli: warning: diagnostic log writer stopped"
+                    );
+                }
+            }
+        }
+    }
+}
+
+async fn write_events(
+    mut file: File,
+    mut rx: mpsc::Receiver<DiagnosticTraceEvent>,
+    dropped: Arc<AtomicU64>,
+    mut stop: oneshot::Receiver<()>,
+) -> io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let run_id = format!(
+        "{:x}-{time:x}-{:x}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
+    let mut seq = 0u64;
+    // Keep complete lines together in each append, including when several
+    // CLI processes write to the same local regular file.
+    let mut batch = Vec::with_capacity(32 * 1024);
+    let mut tick = tokio::time::interval(Duration::from_millis(100));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut closing = false;
+    loop {
+        let mut finished = false;
+        tokio::select! {
+            _ = &mut stop, if !closing => { closing = true; rx.close(); }
+            item = rx.recv() => match item {
+                Some(mut event) => {
+                    seq += 1;
+                    event.sequence = seq;
+                    write_entry(&mut batch, &run_id, seq, Record::Event { event: &event })?;
+                    if batch.len() < 32 * 1024 { continue; }
+                }
+                None => finished = true,
+            },
+            _ = tick.tick() => {}
+        }
+        let count = dropped.swap(0, Ordering::Relaxed);
+        if count != 0 {
+            seq += 1;
+            write_entry(&mut batch, &run_id, seq, Record::Dropped { count })?;
+        }
+        file.write_all(&batch)?;
+        batch.clear();
+        if finished {
+            return Ok(());
+        }
+    }
+}
+
+fn write_entry(
+    writer: &mut impl Write,
+    run_id: &str,
+    sequence: u64,
+    record: Record<'_>,
+) -> io::Result<()> {
+    serde_json::to_writer(
+        &mut *writer,
+        &Entry {
+            schema_version: 1,
+            run_id,
+            sequence,
+            record,
+        },
+    )?;
+    writer.write_all(b"\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cageforge::{
+        DiagnosticTraceOptions, DiagnosticTraceRecorder, LinuxAccess, LinuxAccessSyscall,
+    };
+
+    #[test]
+    fn native_records_and_queue_overflow_are_visible_in_the_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("trace.jsonl");
+        let (events, rx) = mpsc::channel(2);
+        let dropped = Arc::new(AtomicU64::new(0));
+        let sender = Arc::new(Sender {
+            events,
+            dropped: dropped.clone(),
+        });
+        let mut recorder =
+            DiagnosticTraceRecorder::new(DiagnosticTraceOptions::new(0, 0)).with_sink(sender);
+        for (syscall, target, result) in [
+            (LinuxAccessSyscall::Openat, "settings.toml", -2),
+            (LinuxAccessSyscall::Connect, "127.0.0.1:8080", 0),
+            (LinuxAccessSyscall::Connect, "127.0.0.1:8081", -111),
+        ] {
+            let file = syscall == LinuxAccessSyscall::Openat;
+            recorder.record_linux_accesses(
+                &[LinuxAccess {
+                    syscall,
+                    target: Some(target.into()),
+                    tid: 2,
+                    flags: file.then_some(0),
+                    dirfd: file.then_some(-100),
+                    result,
+                }],
+                0,
+                true,
+            );
+        }
+        drop(recorder);
+        let (_shutdown, stop) = oneshot::channel();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(write_events(
+                File::create(&path).unwrap(),
+                rx,
+                dropped,
+                stop,
+            ))
+            .unwrap();
+        let mut rows = Vec::new();
+        for line in std::fs::read_to_string(path).unwrap().lines() {
+            let mut entry: serde_json::Value = serde_json::from_str(line).unwrap();
+            entry["run_id"] = "RUN".into();
+            rows.push(serde_json::to_string(&entry).unwrap());
+        }
+        // Loss markers can be flushed either before or after queued events.
+        rows.sort_by_key(|line| line.contains("\"type\":\"dropped\""));
+        for line in &mut rows {
+            let mut entry: serde_json::Value = serde_json::from_str(line).unwrap();
+            entry.as_object_mut().unwrap().remove("sequence");
+            if let Some(event) = entry
+                .get_mut("event")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                event.remove("sequence");
+            }
+            *line = entry.to_string();
+        }
+        insta::assert_snapshot!("live_native_jsonl", rows.join("\n"));
+    }
+}

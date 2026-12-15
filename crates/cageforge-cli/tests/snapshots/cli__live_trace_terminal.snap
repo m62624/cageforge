@@ -1,0 +1,11 @@
+---
+source: crates/cageforge-cli/tests/cli.rs
+expression: text
+---
+Trace (execution 1, 4 events, 0 dropped):
+  lifecycle collector: available
+  native operation collector: unavailable
+  1. parse arguments: started (observation)
+  2. parse arguments: completed (observation)
+  3. configuration schema: started (observation)
+  4. configuration schema: completed (observation)

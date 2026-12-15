@@ -22,6 +22,7 @@ const BOUNDARY_RECOVERY_THREAD_NAME: &str = "cageforge-windows-boundary-recovery
 
 /// A child launched inside the complete Windows sandbox boundary.
 pub struct WindowsChild {
+    live: Option<audit::LiveAudit>,
     session: Option<RunnerSession>,
     network_route: Option<WindowsProxyRoute>,
     filesystem_enforcement: Option<FilesystemAclEnforcement>,
@@ -76,7 +77,11 @@ impl cageforge_backend_api::SandboxChild for WindowsChild {
         recorder: &mut cageforge_backend_api::DiagnosticTraceRecorder,
     ) {
         if let Some(session) = self.session.as_ref().filter(|session| session.finished()) {
-            audit::collect(session.verified_process(), recorder);
+            if self.live.is_some() {
+                recorder.summary_only(|r| audit::collect(session.verified_process(), r));
+            } else {
+                audit::collect(session.verified_process(), recorder);
+            }
         }
     }
 
@@ -94,6 +99,15 @@ impl cageforge_backend_api::SandboxChild for WindowsChild {
 }
 
 impl WindowsChild {
+    pub(crate) fn start_live_audit(
+        &mut self,
+        sink: std::sync::Arc<dyn cageforge_backend_api::TraceSink>,
+    ) {
+        if let Some(session) = self.session.as_ref() {
+            self.live = audit::LiveAudit::start(session.verified_process(), sink).ok();
+        }
+    }
+
     pub(crate) const fn new(
         session: RunnerSession,
         active_lease: CapabilityActiveLease,
@@ -101,6 +115,7 @@ impl WindowsChild {
         network_route: Option<WindowsProxyRoute>,
     ) -> Self {
         Self {
+            live: None,
             session: Some(session),
             network_route,
             filesystem_enforcement: Some(filesystem_enforcement),
