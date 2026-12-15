@@ -33,3 +33,7 @@ remove = ["REMOVE_ME"]
 # The Windows sandbox token and each pipe ACL govern named-pipe access.
 [profiles.ordered-environment.platforms.windows.local_ipc]
 windows_named_pipe_mode = "os_policy"
+
+# Keep the host installation path when Windows creates the process.
+[profiles.ordered-environment.platforms.windows.command.environment]
+filters = { SystemRoot = "include" }

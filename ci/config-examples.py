@@ -30,9 +30,12 @@ def run_example(cli, root, workspace, name, posix, windows, *, replacements=(),
         argv.append("--approve")
     if profile:
         argv.extend(["--profile", profile])
-    shell = ([Path(os.environ["SystemRoot"]) / "System32/cmd.exe", "/d", "/c", windows]
-             if WINDOWS else ["/bin/sh", "-c", posix])
-    result = subprocess.run([*argv, "--", *shell], cwd=workspace, capture_output=True,
+    if WINDOWS:
+        program, *arguments = ["cmd.exe", "/d", "/c", windows] if isinstance(windows, str) else windows
+        command = [Path(os.environ["SystemRoot"]) / "System32" / program, *arguments]
+    else:
+        command = ["/bin/sh", "-c", posix]
+    result = subprocess.run([*argv, "--", *command], cwd=workspace, capture_output=True,
                             text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=90,
                             env={**os.environ, "EXAMPLE_TOKEN": "excluded"})
     if denied:
@@ -74,7 +77,7 @@ def offline(cli, root, work):
                          "macos": ("/opt/example-tool/runtime", site),
                          "windows": (r"C:\Apps\ExampleTool", site)}[PLATFORM]
     read = "cat " + shlex.quote(str(data))
-    read_win = f'type "{data}"'
+    read_win = ["cmd.exe", "/d", "/c", "type", data]
     run_example(cli, root, work, "additional-runtime-paths", read, read_win,
                 replacements=[(path, replacement)])
     config_path = {"linux": "/etc/tool/config", "macos": "/Library/Application Support/tool/config",
@@ -105,7 +108,7 @@ def network(cli, root, work):
         try:
             url = f"http://127.0.0.1:{origin.server_port}/probe"
             run_example(cli, root, work, "direct-network", f"/usr/bin/curl -q --noproxy '*' -fsS {url}",
-                        f'%SystemRoot%\\System32\\curl.exe -q --noproxy "*" -fsS {url}')
+                        ["curl.exe", "-q", "--noproxy", "*", "-fsS", url])
         finally:
             origin.shutdown()
             worker.join()

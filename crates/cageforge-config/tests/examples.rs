@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use cageforge_command::{CoreEnvironment, EnvironmentInput};
 use cageforge_config::Config;
 use cageforge_permissions::PlatformId;
 use cageforge_policy::FilesystemTarget;
@@ -114,4 +116,41 @@ fn runnable_examples_allow_the_platform_minimal_runtime() {
         );
     }
     assert!(checked_smoke, "the host smoke profile must be checked");
+}
+
+#[test]
+fn filtered_windows_examples_preserve_the_host_system_root() {
+    let root = OsStr::new(r"D:\Windows");
+    let vars = [(OsStr::new("SystemRoot").to_owned(), root.to_owned())];
+    let core = EnvironmentInput::core(CoreEnvironment::from_selected(vars.clone()).unwrap());
+    for (source, input) in [
+        (
+            include_str!("../examples/environment-order.toml"),
+            EnvironmentInput::all(vars).unwrap(),
+        ),
+        (
+            include_str!("../examples/workspace-development.toml"),
+            core.clone(),
+        ),
+        (include_str!("../examples/profile-inheritance.toml"), core),
+    ] {
+        let profile = Config::from_toml(source)
+            .unwrap()
+            .resolve_default_for_platform(PlatformId::Windows)
+            .unwrap();
+        let env = profile
+            .command()
+            .unwrap()
+            .environment()
+            .apply_to(input)
+            .unwrap();
+        assert_eq!(
+            env.variables()
+                .get(OsStr::new("SystemRoot"))
+                .map(|s| s.as_os_str()),
+            Some(root),
+            "{:?}",
+            profile
+        );
+    }
 }
