@@ -65,8 +65,10 @@ concurrency:
 # CI routing algorithm:
 # 1. Main is the full quality gate: common components and their feature
 #    combinations run on every target, and every sandbox lane is selected.
-# 2. PRs always run common components and their feature combinations on Linux,
-#    macOS, and Windows.
+# 2. A PR confined to crates/cageforge-cli runs CLI checks on Linux, macOS,
+#    and Windows. Release-note metadata gets a syntax and category check;
+#    it can accompany a CLI change without selecting extra Rust jobs.
+#    AGENTS.md at any depth has no effect on package selection.
 # 3. A PR selects each sandbox whose crate or transitive workspace dependency
 #    changed. Workspace-wide inputs and shared CI changes select every sandbox.
 # 4. Manual PR labels sandbox-linux, sandbox-macos, and sandbox-windows force
@@ -87,6 +89,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       mode: ${{ steps.classify.outputs.mode }}
+      cli_only: ${{ steps.classify.outputs.cli_only }}
+      common_components: ${{ steps.classify.outputs.common_components }}
       linux_sandbox: ${{ steps.classify.outputs.linux_sandbox }}
       macos_sandbox: ${{ steps.classify.outputs.macos_sandbox }}
       windows_sandbox: ${{ steps.classify.outputs.windows_sandbox }}
@@ -111,6 +115,11 @@ jobs:
           set -euo pipefail
 
           mode=default
+          cli_only=false
+          common_components=true
+          cli_changed=false
+          other_changed=false
+          release_metadata_changed=false
           linux_sandbox=false
           macos_sandbox=false
           windows_sandbox=false
@@ -132,7 +141,6 @@ jobs:
           # crates used by Linux's runtime and integration tests.
           linux_sandbox_packages=(
             cageforge
-            cageforge-cli
             cageforge-linux
             cageforge-bwrap
             cageforge-config
@@ -148,7 +156,6 @@ jobs:
           # portable crates used by their runtime and integration tests.
           windows_sandbox_packages=(
             cageforge
-            cageforge-cli
             cageforge-windows
             cageforge-config
             cageforge-backend-api
@@ -163,7 +170,6 @@ jobs:
           # shared by every native backend.
           macos_sandbox_packages=(
             cageforge
-            cageforge-cli
             cageforge-macos
             cageforge-config
             cageforge-backend-api
@@ -263,11 +269,14 @@ jobs:
               *) echo "Unknown scope: ${MANUAL_SCOPE}" >&2; exit 1 ;;
             esac
           else
+            paths_file=$(mktemp)
+            trap 'rm -f "$paths_file"' EXIT
             if [[ "$BASE_SHA" =~ ^0+$ ]]; then
-              mapfile -t changed_paths < <(git diff-tree --no-commit-id --name-only -r "$HEAD_SHA")
+              git diff-tree --no-commit-id --no-renames --name-only -z -r "$HEAD_SHA" > "$paths_file"
             else
-              mapfile -t changed_paths < <(git diff --name-only "${BASE_SHA}...${HEAD_SHA}")
+              git diff --no-renames --name-only -z "${BASE_SHA}...${HEAD_SHA}" > "$paths_file"
             fi
+            mapfile -d '' -t changed_paths < "$paths_file"
           fi
 
           package_in_list() {
@@ -281,6 +290,21 @@ jobs:
           }
 
           for path in "${changed_paths[@]}"; do
+            case "$path" in
+              AGENTS.md|*/AGENTS.md)
+                continue
+                ;;
+              .github/release.yml|.github/workflows/labeler.yml)
+                release_metadata_changed=true
+                continue
+                ;;
+              crates/cageforge-cli/*)
+                cli_changed=true
+                continue
+                ;;
+            esac
+
+            other_changed=true
             case "$path" in
               .github/workflows/python-release.yml)
                 python_binding=true
@@ -352,6 +376,23 @@ jobs:
             fi
           done
 
+          if [[ "$cli_changed" == true && "$other_changed" == true ]]; then
+            # Mixed CLI and implementation changes retain the existing native coverage.
+            linux_sandbox=true
+            macos_sandbox=true
+            windows_sandbox=true
+          elif [[ "$other_changed" == false ]] && (( ${#changed_paths[@]} > 0 )); then
+            common_components=false
+            cli_only=$cli_changed
+            if [[ "$cli_only" == true ]]; then
+              mode=cli-only
+            elif [[ "$release_metadata_changed" == true ]]; then
+              mode=release-metadata
+            else
+              mode=agent-instructions
+            fi
+          fi
+
           # The root manifest controls workspace-wide dependency resolution.
           # It therefore selects every native lane even when another changed
           # path already selected one narrower lane.
@@ -377,6 +418,9 @@ jobs:
 
           {
             echo "mode=${mode}"
+            echo "cli_only=${cli_only}"
+            echo "common_components=${common_components}"
+            echo "release_metadata_changed=${release_metadata_changed}"
             echo "linux_sandbox=${linux_sandbox}"
             echo "macos_sandbox=${macos_sandbox}"
             echo "windows_sandbox=${windows_sandbox}"
@@ -384,9 +428,64 @@ jobs:
             echo "python_binding=${python_binding}"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Validate release-note categories and Labeler syntax
+        if: >-
+          steps.classify.outputs.release_metadata_changed == 'true' ||
+          steps.classify.outputs.mode == 'shared' ||
+          github.ref == 'refs/heads/main' || inputs.full
+        run: |
+          python3 -m venv "$RUNNER_TEMP/release-metadata"
+          "$RUNNER_TEMP/release-metadata/bin/pip" -q install PyYAML==6.0.3
+          "$RUNNER_TEMP/release-metadata/bin/python" ci/check-release-metadata.py
+
+  cli-linux:
+    name: CLI (Linux)
+    needs: changes
+    if: needs.changes.outputs.cli_only == 'true'
+    uses: ./.github/workflows/native-linux-vm.yml
+    with:
+      cli_only: true
+      pr_number: ${{ github.event.pull_request.number || '' }}
+      expected_sha: ${{ github.event.pull_request.head.sha || github.sha }}
+
+  cli-hosted:
+    name: CLI (${{ matrix.runner }})
+    needs: changes
+    if: needs.changes.outputs.cli_only == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.10'
+      - name: Test the CLI and its documentation
+        shell: bash
+        run: bash ci/check-cli.sh
+      - name: Check service startup and child diagnostics on macOS
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --locked -p cageforge-cli
+          python3 ci/service-startup-trace.py target/debug/cageforge-cli
+      - name: Check service startup and child diagnostics on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo build --locked -p cageforge-windows --bins -p cageforge-cli
+          target/debug/cageforge-cli.exe setup install
+          python ci/service-startup-trace.py target/debug/cageforge-cli.exe
+
   common-components:
     name: "common components (build target: ${{ matrix.target }})"
     needs: changes
+    if: needs.changes.outputs.common_components == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -1498,7 +1597,7 @@ jobs:
     name: CI passed
     if: ${{ always() }}
     needs:
-      [changes, common-components, java-binding, java-linux-qemu, python-binding, python-linux-qemu, cli-build, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, native-macos, native-windows, coverage-portable]
+      [changes, cli-linux, cli-hosted, common-components, java-binding, java-linux-qemu, python-binding, python-linux-qemu, cli-build, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, native-macos, native-windows, coverage-portable]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if a selected job failed or was cancelled
@@ -1506,5 +1605,8 @@ jobs:
         run: |
           echo "A selected CI job failed or was cancelled."
           exit 1
+      - name: Require both CLI jobs for a CLI-only PR
+        if: needs.changes.outputs.cli_only == 'true' && (needs.cli-linux.result != 'success' || needs.cli-hosted.result != 'success')
+        run: exit 1
       - name: All selected checks passed
         run: echo "Cageforge CI routing and selected checks passed."
