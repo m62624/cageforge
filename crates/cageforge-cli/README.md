@@ -19,6 +19,8 @@ platform-specific `minimal` runtime scope.
 
 For programs that need paths beyond `minimal`, see [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
 
+Browse the [portable and platform-specific TOML examples](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#choose-a-policy) for runnable commands, filesystem rules, networking and approval.
+
 ## Install the CLI
 
 Release binaries are built for Linux, macOS, and Windows on x86_64 and ARM64

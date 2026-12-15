@@ -45,3 +45,7 @@ stderr = "pipe"
 [profiles.workspace-dev.command.timeout]
 mode = "limit"
 milliseconds = 60000
+
+# The Windows sandbox token and each pipe ACL govern named-pipe access.
+[profiles.workspace-dev.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

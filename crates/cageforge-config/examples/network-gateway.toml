@@ -5,6 +5,16 @@
 # that do not need custom runtime limits can omit the entire `gateway` table.
 default_profile = "restricted-network"
 
+[profiles.gateway-base]
+workspace_roots = { "." = true }
+
+[profiles.gateway-base.filesystem]
+mode = "restricted"
+rules = [
+  { target = "minimal", access = "read" },
+  { target = "workspace-root", access = "read" },
+]
+
 [profiles.gateway-base.network]
 mode = "enabled"
 domain_mode = "restricted"
@@ -44,3 +54,19 @@ domains = [
   { pattern = "localhost:9005", access = "deny" },
 ]
 # A rule with just "localhost" would allow every port on that host.
+
+# The Windows sandbox token and each pipe ACL govern named-pipe access.
+[profiles.gateway-base.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+
+# Windows delegates pathname sockets to the OS while enforcing the IP allowlist.
+[profiles.gateway-base.platforms.windows.network]
+unix_socket_mode = "enabled"
+
+# The Windows sandbox token and each pipe ACL govern named-pipe access.
+[profiles.local-tools.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+
+# Windows delegates pathname sockets to the OS while enforcing the IP allowlist.
+[profiles.local-tools.platforms.windows.network]
+unix_socket_mode = "enabled"

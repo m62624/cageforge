@@ -1,0 +1,153 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Exercise the published TOML through the native CLI already built by this job."""
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import os
+from pathlib import Path
+import shlex
+import socket
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Thread
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "crates/cageforge-config/examples"
+WINDOWS = sys.platform == "win32"
+PLATFORM = {"linux": "linux", "darwin": "macos", "win32": "windows"}[sys.platform]
+
+
+def run_example(cli, root, workspace, name, posix, windows, *, replacements=(),
+                expected="verified", approve=True, profile=None, denied=False):
+    source = (EXAMPLES / (name + ".toml")).read_text(encoding="utf-8")
+    for original, value in replacements:
+        assert original in source, (name, original)
+        source = source.replace(original, value.as_posix())
+    config = root / (name + ".toml")
+    config.write_text(source, encoding="utf-8")
+    store = root / (name + ".json")
+    argv = [cli, "--diagnostic-format", "json", "run", "--config", config, "--permission-store", store]
+    if approve:
+        argv.append("--approve")
+    if profile:
+        argv.extend(["--profile", profile])
+    shell = ([Path(os.environ["SystemRoot"]) / "System32/cmd.exe", "/d", "/c", windows]
+             if WINDOWS else ["/bin/sh", "-c", posix])
+    result = subprocess.run([*argv, "--", *shell], cwd=workspace, capture_output=True,
+                            text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=90,
+                            env={**os.environ, "EXAMPLE_TOKEN": "excluded"})
+    if denied:
+        assert result.returncode != 0 and not result.stdout.strip(), (name, result)
+        return json.loads(result.stderr)
+    assert result.returncode == 0 and result.stdout.strip() == expected, (name, result)
+    return store
+
+
+def offline(cli, root, work):
+    (work / "input.txt").write_text("verified\n", encoding="ascii")
+    run_example(cli, root, work, "minimal-policy",
+                "cat input.txt && ! (echo changed >input.txt)", "(echo changed)>input.txt || type input.txt")
+    assert (work / "input.txt").read_text().strip() == "verified"
+    run_example(cli, root, work, "environment-order",
+                'test -z "${EXAMPLE_TOKEN+x}" && printf "%s\\n" "$OVERRIDE"',
+                'if not defined EXAMPLE_TOKEN echo %OVERRIDE%', expected="explicit")
+    (work / ".git").mkdir()
+    (work / ".cargo").mkdir()
+    protected = work / ".cargo/settings"
+    protected.write_text("preserved\n", encoding="ascii")
+    run_example(cli, root, work, "trusted-metadata-write",
+                "echo ok >.git/example && ! (echo changed >.cargo/settings) && echo verified",
+                "echo ok>.git\\example && ((echo changed)>.cargo\\settings || echo verified)")
+    assert (work / ".git/example").read_text().strip() == "ok"
+    assert protected.read_text().strip() == "preserved"
+    (work / "project").mkdir()
+    (work / "generated").mkdir()
+    run_example(cli, root, work, "workspace-development",
+                "echo ok >artifact && echo verified", "echo ok>artifact && echo verified",
+                replacements=[("/work/shared", work), ("/work/generated", work / "generated")])
+    assert (work / "project/artifact").read_text().strip() == "ok"
+
+    site = root / "runtime"
+    site.mkdir()
+    data = site / "tool.conf"
+    data.write_text("verified\n", encoding="ascii")
+    path, replacement = {"linux": ("/etc/example-tool/tool.conf", data),
+                         "macos": ("/opt/example-tool/runtime", site),
+                         "windows": (r"C:\Apps\ExampleTool", site)}[PLATFORM]
+    read = "cat " + shlex.quote(str(data))
+    read_win = f'type "{data}"'
+    run_example(cli, root, work, "additional-runtime-paths", read, read_win,
+                replacements=[(path, replacement)])
+    config_path = {"linux": "/etc/tool/config", "macos": "/Library/Application Support/tool/config",
+                   "windows": "C:/ProgramData/tool/config"}[PLATFORM]
+    store = run_example(cli, root, work, "permission-preflight", read, read_win,
+                        replacements=[(config_path, data)])
+    assert store.is_file(), store
+    run_example(cli, root, work, "permission-preflight", read, read_win,
+                replacements=[(config_path, data)], approve=False)
+    store = run_example(cli, root, work, "permission-session", "echo verified", "echo verified")
+    assert not store.exists(), store
+
+
+class Origin(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/probe":
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"verified")
+
+
+def network(cli, root, work):
+    with HTTPServer(("127.0.0.1", 0), Origin) as origin:
+        worker = Thread(target=origin.serve_forever, daemon=True)
+        worker.start()
+        try:
+            url = f"http://127.0.0.1:{origin.server_port}/probe"
+            run_example(cli, root, work, "direct-network", f"/usr/bin/curl -q --noproxy '*' -fsS {url}",
+                        f'%SystemRoot%\\System32\\curl.exe -q --noproxy "*" -fsS {url}')
+        finally:
+            origin.shutdown()
+            worker.join()
+    run_example(cli, root, work, "network-gateway", "echo verified", "echo verified")
+    (work / "cache").mkdir()
+    (work / "artifacts").mkdir()
+    run_example(cli, root, work, "profile-inheritance",
+                'printf "%s\\n" "$CI_JOB"', "echo %CI_JOB%", expected="cageforge",
+                replacements=[("/work/project", work), ("/work/cache", work / "cache"),
+                              ("/work/artifacts", work / "artifacts")])
+    run_example(cli, root, work, "permission-inheritance", "echo verified", "echo verified",
+                approve=not WINDOWS)
+    # The all-fields references use host paths and a sample command. Provide
+    # the sites in a disposable directory while keeping their policy fields.
+    (work / "src/secrets").mkdir(parents=True)
+    (work / "relative/workspace").mkdir(parents=True)
+    (work / "target").mkdir()
+    target = "platform-targets-windows" if WINDOWS else "platform-targets-unix"
+    if WINDOWS:
+        report = run_example(cli, root, work, target, "", "echo unexpected", denied=True,
+                             replacements=[("C:/work/project", work), ("C:/cageforge-example", root / "site")])
+        assert report["category"] == "unsupported" and report["stage"] == "prepare", report
+        assert report.get("resource", {}).get("value") in {
+            "network_local_ipc_isolation", "network_windows_named_pipe_rules"
+        }, report
+    else:
+        (root / "site").mkdir()
+        sock = root / "example.sock"
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(sock))
+            listener.listen()
+            run_example(cli, root, work, target, "echo verified", "",
+                        replacements=[("/work/project", work), ("/var/tmp/cageforge-example", root / "site"),
+                                      ("/var/run/cageforge-example.sock", sock)])
+
+
+if __name__ == "__main__":
+    cli = Path(sys.argv[1]).resolve(strict=True)
+    with TemporaryDirectory() as directory:
+        root = Path(directory).resolve()
+        work = root / "workspace"
+        work.mkdir()
+        for suite in sys.argv[2:]:
+            {"offline": offline, "network": network}[suite](cli, root, work)
+            print(f"{PLATFORM}: {suite} configuration examples passed", flush=True)

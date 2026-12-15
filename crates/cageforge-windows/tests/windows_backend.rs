@@ -601,9 +601,15 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
     }
     let (command, effective, context) = request_with_full_filesystem_environment(
         &workspace,
-        NetworkPolicy::disabled()
-            .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
-            .expect("explicit OS policy"),
+        Config::from_toml(include_str!(
+            "../../cageforge-config/examples/local-ipc-platforms.toml"
+        ))
+        .expect("local IPC example")
+        .resolve_default_for_platform(PlatformId::Windows)
+        .expect("Windows IPC profile")
+        .policy()
+        .network()
+        .clone(),
         access_fixture_command(&fixture),
         environment,
     );

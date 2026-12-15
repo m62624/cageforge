@@ -29,3 +29,7 @@ inherit = "all"
 filters = { "*TOKEN*" = "exclude", "PATH" = "include", "OVERRIDE" = "include" }
 set = { PATH = "/custom/bin", OVERRIDE = "explicit" }
 remove = ["REMOVE_ME"]
+
+# The Windows sandbox token and each pipe ACL govern named-pipe access.
+[profiles.ordered-environment.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

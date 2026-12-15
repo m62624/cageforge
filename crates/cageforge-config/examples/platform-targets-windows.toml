@@ -1,5 +1,7 @@
 # Windows version of the all-fields example. It keeps the same policy intent
-# while using drive-qualified native absolute paths.
+# while using drive-qualified native absolute paths. Resolving it is supported.
+# A native launch must refuse its strict local IPC requirements. For a working
+# Windows network profile with OS-managed local IPC, see build.toml.
 default_profile = "all-targets"
 
 [profiles.all-targets]

@@ -24,6 +24,8 @@ below.
 For copyable TOML profiles and the Linux/macOS/Windows meaning of the symbolic
 `minimal` target, see the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md).
 
+Browse the [macOS TOML examples](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#macos) for runnable commands, filesystem rules, networking and approval.
+
 ## Sandbox model
 
 Each `spawn` creates one sandbox boundary around one command and its complete

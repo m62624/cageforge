@@ -1,0 +1,23 @@
+# Choose this profile only when the command may contact any IP destination,
+# including localhost and the local network. It has no destination allowlist.
+default_profile = "direct"
+
+[profiles.direct]
+workspace_roots = { "." = true }
+
+[profiles.direct.filesystem]
+mode = "restricted"
+rules = [
+  { target = "minimal", access = "read" },
+  { target = "workspace-root", access = "read" },
+]
+
+[profiles.direct.network]
+mode = "enabled"
+domain_mode = "enabled"
+local_network_access = "allow"
+unix_socket_mode = "enabled"
+
+[profiles.direct.platforms.windows.local_ipc]
+# Named-pipe access is evaluated against the sandbox token and the pipe ACL.
+windows_named_pipe_mode = "os_policy"

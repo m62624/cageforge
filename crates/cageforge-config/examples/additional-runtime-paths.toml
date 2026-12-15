@@ -1,9 +1,15 @@
 # Replace the example paths with existing files or directories for your command.
 default_profile = "tool"
 
+[profiles.tool]
+workspace_roots = { "." = true }
+
 [profiles.tool.filesystem]
 mode = "restricted"
-rules = [{ target = "minimal", access = "read" }]
+rules = [
+  { target = "minimal", access = "read" },
+  { target = "workspace-root", access = "read" },
+]
 
 [profiles.tool.network]
 mode = "disabled"

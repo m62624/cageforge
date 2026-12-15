@@ -19,6 +19,8 @@ an execution layer, or narrowed first with `cageforge-policy-compose` and a
 
 For programs that need paths beyond `minimal`, see [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
 
+Browse the [portable and platform-specific TOML examples](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#choose-a-policy) for runnable commands, filesystem rules, networking and approval.
+
 ## When to use it
 
 Use this crate when users or operators need named TOML profiles, inheritance,

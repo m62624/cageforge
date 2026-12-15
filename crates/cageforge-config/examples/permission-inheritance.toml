@@ -37,3 +37,11 @@ persistence = "session"
 # This overlay changes only the approval mode. The inherited timeout,
 # timeout action, persistence, filesystem, and network policy remain present.
 mode = "disabled"
+
+# The Windows sandbox token and each pipe ACL govern named-pipe access.
+[profiles.approval-base.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+
+# Windows delegates pathname sockets to the OS while enforcing the IP allowlist.
+[profiles.approval-base.platforms.windows.network]
+unix_socket_mode = "enabled"

@@ -33,20 +33,18 @@ fn toml_examples(directory: &Path) -> Vec<PathBuf> {
 }
 
 fn is_host_compatible(path: &Path) -> bool {
-    let path = path.to_string_lossy();
-    let windows_example =
-        path.contains("platform-targets-windows") || path.contains("runnable/windows");
-    let unix_example = path.contains("platform-targets-unix");
-    let linux_example = path.contains("runnable/linux");
-    let macos_example = path.contains("runnable/macos");
-    (!windows_example || cfg!(windows))
-        && (!unix_example || cfg!(unix))
-        && (!linux_example || cfg!(target_os = "linux"))
-        && (!macos_example || cfg!(target_os = "macos"))
+    if is_runnable_example(path) {
+        return path.parent().and_then(Path::file_name) == Some(std::env::consts::OS.as_ref());
+    }
+    match path.file_name().and_then(|name| name.to_str()) {
+        Some("platform-targets-windows.toml") => cfg!(windows),
+        Some("platform-targets-unix.toml") => cfg!(unix),
+        _ => true,
+    }
 }
 
 fn is_runnable_example(path: &Path) -> bool {
-    path.to_string_lossy().contains("examples/runnable/")
+    path.components().any(|part| part.as_os_str() == "runnable")
 }
 
 #[test]
@@ -90,12 +88,14 @@ fn every_checked_in_toml_example_parses_and_host_examples_resolve() {
 #[test]
 fn runnable_examples_allow_the_platform_minimal_runtime() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let mut checked_smoke = false;
     for path in toml_examples(&directory)
         .into_iter()
         .filter(|path| is_runnable_example(path) && is_host_compatible(path))
     {
         let source = fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+        checked_smoke |= path.file_name().is_some_and(|name| name == "smoke.toml");
         let resolved = Config::from_toml(&source)
             .unwrap_or_else(|error| panic!("{} should parse: {error}", path.display()))
             .resolve_default_for_platform(
@@ -108,9 +108,10 @@ fn runnable_examples_allow_the_platform_minimal_runtime() {
                 .filesystem()
                 .entries()
                 .iter()
-                .any(|entry| matches!(entry.target(), FilesystemTarget::Scope(selector) if selector.is_minimal_scope())),
+                .any(|entry| entry.access() == cageforge_policy::AccessMode::Read && matches!(entry.target(), FilesystemTarget::Scope(selector) if selector.is_minimal_scope())),
             "{} must explicitly allow the platform minimal runtime",
             path.display()
         );
     }
+    assert!(checked_smoke, "the host smoke profile must be checked");
 }

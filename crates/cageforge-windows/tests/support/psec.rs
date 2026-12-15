@@ -119,9 +119,13 @@ fn localhost_port_rule_scopes_http_and_socks_to_the_allowed_origin() {
         let control = TcpStream::connect(address).expect("second port reachable from host");
         drop(other.accept().unwrap());
         drop(control);
-        let network = restricted_proxy_policy()
-            .with_domain(format!("localhost:{}", target.port()), DomainAccess::Allow)
-            .unwrap();
+        let template = include_str!("../../../cageforge-config/examples/network-gateway.toml");
+        let source = template.replace("localhost:8080", &format!("localhost:{}", target.port()));
+        let profile = Config::from_toml(&source)
+            .expect("gateway example")
+            .resolve_for_platform("local-tools", PlatformId::Windows)
+            .expect("local-tools profile");
+        let network = profile.policy().network().clone();
         let command = access_fixture_command(fixture)
             .with_args([address.port().to_string()])
             .unwrap();

@@ -38,3 +38,7 @@ rules = [
 rules = [
   { target = "absolute", path = "C:/ProgramData/tool/config", access = "read" },
 ]
+
+# The Windows sandbox token and each pipe ACL govern named-pipe access.
+[profiles.tool.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
