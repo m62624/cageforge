@@ -404,6 +404,22 @@ def check_linux_trace_limit(workspace, service, profile):
 
 
 def main():
+    if OS == "linux" and sys.argv[2:3] == ["--linux-trace-fixture"]:
+        from shutil import copy2
+
+        with TemporaryDirectory() as tmp:
+            workspace = Path(tmp).resolve()
+            service = workspace / "config-reader"
+            copy2(sys.argv[3], service)
+            profile = workspace / "sandbox.toml"
+            copy2(ROOT / "crates/cageforge-config/examples/runnable/linux/smoke.toml", profile)
+            (workspace / "settings.ini").write_text("secret-fixture-value", encoding="utf-8")
+            exercise(workspace, service, profile, "success", "json")
+            exercise(workspace, service, profile, "fatal", "json")
+            check_linux_network(workspace, service, profile)
+            check_linux_trace_limit(workspace, service, profile)
+        print("Native Linux file, socket and bounded trace checks passed.")
+        return
     check_concurrent_first_launches()
     with TemporaryDirectory() as tmp:
         workspace = Path(tmp).resolve()
