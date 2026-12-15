@@ -262,7 +262,7 @@ jobs:
     # Skipped native lanes are valid for a narrow PR; failures and cancellations
     # are rejected by the condition below.
     needs: [changes, common-components, native-linux, native-linux-arm64, linux-bwrap-resources, native-macos, native-windows]
-    if: ${{ always() && needs.changes.outputs.java_binding == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    if: ${{ !cancelled() && needs.changes.outputs.java_binding == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     strategy:
       fail-fast: false
       matrix:
@@ -449,7 +449,7 @@ jobs:
   python-binding:
     name: "Cageforge Python binding (${{ matrix.target }})"
     needs: [changes, common-components, native-linux, native-linux-arm64, linux-bwrap-resources, native-macos, native-windows]
-    if: ${{ always() && needs.changes.outputs.python_binding == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    if: ${{ !cancelled() && needs.changes.outputs.python_binding == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     strategy:
       fail-fast: false
       matrix:
@@ -597,7 +597,7 @@ jobs:
   python-linux-qemu:
     name: "Cageforge Python Linux consumer in QEMU"
     needs: [changes, python-binding]
-    if: ${{ always() && needs.changes.outputs.python_binding == 'true' && needs.python-binding.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.python_binding == 'true' && needs.python-binding.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -639,7 +639,7 @@ jobs:
   java-linux-qemu:
     name: "Cageforge JVM Linux consumer in QEMU"
     needs: [changes, java-binding]
-    if: ${{ always() && needs.changes.outputs.java_binding == 'true' && needs.java-binding.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.java_binding == 'true' && needs.java-binding.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -706,7 +706,7 @@ jobs:
   cli-build:
     name: "Cageforge CLI cross-build (${{ matrix.target }})"
     needs: [changes, cli-linux, cli-hosted, common-components, native-linux, native-linux-arm64, linux-bwrap-resources, native-macos, native-windows]
-    if: ${{ always() && needs.changes.outputs.cli_build == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    if: ${{ !cancelled() && needs.changes.outputs.cli_build == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     strategy:
       fail-fast: false
       matrix:
