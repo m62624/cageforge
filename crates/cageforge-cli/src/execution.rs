@@ -80,7 +80,7 @@ pub(crate) fn execute_inner(
         Command::Setup(_) => TraceOperation::Setup,
     };
     if let Some(recorder) = trace.as_deref_mut() {
-        recorder.record(operation, TraceOutcome::Started);
+        recorder.record(operation.clone(), TraceOutcome::Started);
     }
     let result = match cli.command {
         Command::Run(args) => execute_run(args, trace.as_deref_mut(), presentation),

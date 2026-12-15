@@ -318,10 +318,10 @@ impl MessageStyle {
 fn failure_stages(trace: &DiagnosticTrace) -> String {
     let mut stages = std::collections::VecDeque::with_capacity(3);
     for event in &trace.events {
-        if event.kind != TraceEventKind::Lifecycle
+        if event.operation.kind() != TraceEventKind::Lifecycle
             || matches!(
                 event.operation,
-                TraceOperation::ReportFailure | TraceOperation::WorkloadExit
+                TraceOperation::ReportFailure { .. } | TraceOperation::WorkloadExit(_)
             )
         {
             continue;
@@ -370,7 +370,8 @@ fn styled_trace(trace: &DiagnosticTrace) -> String {
             let style = match event.outcome {
                 TraceOutcome::Started => MessageStyle::Info,
                 TraceOutcome::Completed => {
-                    if event.exit_code.is_some_and(|code| code != 0) || event.signal.is_some() {
+                    if matches!(event.operation, TraceOperation::WorkloadExit(status) if status.is_unsuccessful())
+                    {
                         MessageStyle::Warning
                     } else {
                         MessageStyle::Success

@@ -3,17 +3,24 @@
 //! Bounded application-level observations from the existing public execution
 //! lifecycle. No native audit policy, sandbox setting or collector is modified.
 
+mod event;
 #[cfg(target_os = "windows")]
 mod windows_audit;
+
+pub use event::{
+    DiagnosticTraceEvent, LinuxAccess, LinuxFileOpen, LinuxNetworkAccess, LinuxNetworkSyscall,
+    LinuxOpenSyscall, TraceAttribution, TraceEventKind, TraceExit, TraceFailure, TraceOperation,
+    TraceOutcome,
+};
 
 use std::io::{self, Write};
 use std::process::ExitStatus;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-use crate::{DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport, DiagnosticStage};
+use crate::{DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport};
 
 const MAX_EVENTS: usize = 128;
 const MAX_EVENT_BYTES: usize = 32 * 1024;
@@ -225,165 +232,6 @@ pub enum TraceExitStatusSource {
     WindowsRunnerStatus,
 }
 
-/// One lifecycle step or attributed observation from a native collector.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct DiagnosticTraceEvent {
-    /// Sequence within this execution, including dropped observations.
-    pub sequence: u64,
-    /// Domain of the observation.
-    pub kind: TraceEventKind,
-    /// Linux syscall evidence when available.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub linux_access: Option<LinuxAccess>,
-    /// Operation observed by the caller or facade.
-    pub operation: TraceOperation,
-    /// Outcome of that operation.
-    pub outcome: TraceOutcome,
-    /// Whether the causal relationship has been established.
-    pub attribution: TraceAttribution,
-    /// Child exit code, with the unsigned 32-bit Windows status preserved.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub exit_code: Option<i64>,
-    /// Child signal, only when the platform reported one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub signal: Option<i32>,
-    /// Classification of the already-reported failure, without copying
-    /// arbitrary report strings or confidential operation inputs.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub failure: Option<TraceFailure>,
-    /// Outbound WFP block, when the OS supplied its endpoint and filter ID.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub windows_security_5157: Option<WindowsNetworkDenial>,
-}
-
-/// Domain of one observation in the trace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TraceEventKind {
-    /// Command preparation, launch, wait or reporting.
-    Lifecycle,
-    /// Observed filesystem operation.
-    Filesystem,
-    /// Observed socket operation.
-    Network,
-}
-
-/// Linux syscall arguments sampled at entry and result observed at exit.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LinuxAccess {
-    /// Thread ID in the sandbox PID namespace.
-    pub tid: i32,
-    /// Observed native operation.
-    pub syscall: LinuxAccessSyscall,
-    /// Requested path or socket destination, if decoded.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub target: Option<String>,
-    /// Directory descriptor for a relative pathname.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub dirfd: Option<i32>,
-    /// Requested open flags, when readable.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub flags: Option<u64>,
-    /// Raw Linux syscall result, including negated errno.
-    pub result: i64,
-}
-
-/// Operations covered by the Linux native collector.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum LinuxAccessSyscall {
-    /// Open a pathname relative to a directory descriptor.
-    Openat,
-    /// Open a pathname with an open_how argument.
-    Openat2,
-    /// Connect a socket to a destination.
-    Connect,
-    /// Send to an explicit socket destination.
-    Sendto,
-    /// Failed socket creation, which can precede any destination.
-    Socket,
-}
-
-/// Portable classification recorded for a reported failure event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct TraceFailure {
-    /// Category established by the owning report.
-    pub category: DiagnosticCategory,
-    /// Stage established by the owning report.
-    pub stage: DiagnosticStage,
-}
-
-/// Operations recorded by lifecycle and native collectors.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum TraceOperation {
-    /// CLI argument parsing.
-    ParseArguments,
-    /// Dispatch the requested run command.
-    RunCommand,
-    /// Load configuration.
-    LoadConfiguration,
-    /// Resolve a profile.
-    ResolveProfile,
-    /// Compose portable effective policy.
-    ComposePolicy,
-    /// Construct the selected backend.
-    InitializeBackend,
-    /// Prepare and launch a workload through the public backend API.
-    Launch,
-    /// Prepare through the public backend API.
-    PrepareBackend,
-    /// Spawn through the public backend API.
-    SpawnWorkload,
-    /// Wait for the workload outcome.
-    Wait,
-    /// Linux pathname open.
-    LinuxFileOpen,
-    /// Linux connection, addressed send or failed socket creation.
-    LinuxNetworkAccess,
-    /// Windows Security event 4656 with failure auditing for a file object.
-    WindowsFileHandleRequest,
-    /// Windows Security 4663 use of ReadData or ListDirectory.
-    WindowsFileReadAccess,
-    /// Windows Filtering Platform blocked an outbound connection.
-    WindowsOutboundConnection,
-    /// Recorded child exit status.
-    WorkloadExit,
-    /// Persistent permission-store operation.
-    PermissionStore,
-    /// Configuration schema operation.
-    Schema,
-    /// Explicit backend setup operation.
-    Setup,
-    /// Failure summarized by a classified diagnostic report.
-    ReportFailure,
-}
-
-/// Public operation outcome, independent of child exit-code semantics.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TraceOutcome {
-    /// Operation began.
-    Started,
-    /// Operation returned normally, including a nonzero child exit.
-    Completed,
-    /// Operation returned a Cageforge error.
-    Failed,
-}
-
-/// Evidence attribution. Observation order alone establishes no causal link.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TraceAttribution {
-    /// An event was observed without assigning causation.
-    Observation,
-    /// The causal relationship was established by the owning typed result.
-    ConfirmedCause,
-    /// The causal relationship is unknown.
-    Unknown,
-}
-
 impl DiagnosticTraceSupport {
     /// Queries the built-in trace coverage without starting a workload.
     pub fn current() -> Self {
@@ -518,35 +366,31 @@ impl DiagnosticTraceRecorder {
             TraceCollectorAvailability::Unavailable
         };
         for access in accesses {
-            let operation = match access.syscall {
-                LinuxAccessSyscall::Openat | LinuxAccessSyscall::Openat2 => {
-                    TraceOperation::LinuxFileOpen
-                }
-                LinuxAccessSyscall::Connect
-                | LinuxAccessSyscall::Sendto
-                | LinuxAccessSyscall::Socket => TraceOperation::LinuxNetworkAccess,
+            let (operation, result, connecting) = match access {
+                LinuxAccess::File(file) => (
+                    TraceOperation::LinuxFileOpen {
+                        linux_access: file.clone(),
+                    },
+                    file.result,
+                    false,
+                ),
+                LinuxAccess::Network(network) => (
+                    TraceOperation::LinuxNetworkAccess {
+                        linux_access: network.clone(),
+                    },
+                    network.result,
+                    network.syscall == LinuxNetworkSyscall::Connect,
+                ),
             };
-            let outcome = if access.syscall == LinuxAccessSyscall::Connect && access.result == -115
-            {
+            let outcome = if connecting && result == -115 {
                 // EINPROGRESS for the supported Linux ABIs.
                 TraceOutcome::Started
-            } else if access.result < 0 {
+            } else if result < 0 {
                 TraceOutcome::Failed
             } else {
                 TraceOutcome::Completed
             };
-            self.push_event(DiagnosticTraceEvent {
-                sequence: self.next_sequence,
-                kind: operation.kind(),
-                operation,
-                outcome,
-                attribution: TraceAttribution::Observation,
-                exit_code: None,
-                signal: None,
-                failure: None,
-                windows_security_5157: None,
-                linux_access: Some(access.clone()),
-            });
+            self.record(operation, outcome);
         }
         self.next_sequence = self.next_sequence.saturating_add(dropped);
         self.trace.dropped_events = self.trace.dropped_events.saturating_add(dropped);
@@ -583,18 +427,12 @@ impl DiagnosticTraceRecorder {
 
     /// Records an OS-observed block within the ordinary event and byte budgets.
     pub fn record_windows_network_denial(&mut self, denial: WindowsNetworkDenial) {
-        self.push_event(DiagnosticTraceEvent {
-            sequence: self.next_sequence,
-            kind: TraceEventKind::Network,
-            linux_access: None,
-            operation: TraceOperation::WindowsOutboundConnection,
-            outcome: TraceOutcome::Failed,
-            attribution: TraceAttribution::Observation,
-            exit_code: None,
-            signal: None,
-            failure: None,
-            windows_security_5157: Some(denial),
-        });
+        self.record(
+            TraceOperation::WindowsOutboundConnection {
+                windows_security_5157: denial,
+            },
+            TraceOutcome::Failed,
+        );
         self.trace.collectors.native_operations = TraceCollectorAvailability::Available;
     }
 
@@ -608,14 +446,7 @@ impl DiagnosticTraceRecorder {
 
     /// Records a fixed-label observation.
     pub fn record(&mut self, operation: TraceOperation, outcome: TraceOutcome) {
-        self.record_event(
-            operation,
-            outcome,
-            TraceAttribution::Observation,
-            None,
-            None,
-            None,
-        );
+        self.record_event(operation, outcome, TraceAttribution::Observation);
     }
 
     /// Invokes the operation exactly once and returns its unchanged result.
@@ -625,7 +456,7 @@ impl DiagnosticTraceRecorder {
         operation: TraceOperation,
         action: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, E> {
-        self.record(operation, TraceOutcome::Started);
+        self.record(operation.clone(), TraceOutcome::Started);
         let result = action();
         self.record(
             operation,
@@ -657,14 +488,12 @@ impl DiagnosticTraceRecorder {
         let exit_code = status.code().map(|code| i64::from(code as u32));
         #[cfg(not(windows))]
         let exit_code = status.code().map(i64::from);
-        self.record_event(
-            TraceOperation::WorkloadExit,
-            TraceOutcome::Completed,
-            TraceAttribution::Observation,
-            exit_code,
-            signal,
-            None,
-        );
+        let exit = match (exit_code, signal) {
+            (Some(exit_code), _) => TraceExit::Code { exit_code },
+            (_, Some(signal)) => TraceExit::Signal { signal },
+            _ => TraceExit::Unknown {},
+        };
+        self.record(TraceOperation::WorkloadExit(exit), TraceOutcome::Completed);
     }
 
     /// Records evidence from the already-classified failure. An OS status
@@ -686,15 +515,14 @@ impl DiagnosticTraceRecorder {
             TraceAttribution::Observation
         };
         self.record_event(
-            TraceOperation::ReportFailure,
+            TraceOperation::ReportFailure {
+                failure: TraceFailure {
+                    category: report.category,
+                    stage: report.stage,
+                },
+            },
             TraceOutcome::Failed,
             attribution,
-            None,
-            None,
-            Some(TraceFailure {
-                category: report.category,
-                stage: report.stage,
-            }),
         );
     }
 
@@ -708,21 +536,12 @@ impl DiagnosticTraceRecorder {
         operation: TraceOperation,
         outcome: TraceOutcome,
         attribution: TraceAttribution,
-        exit_code: Option<i64>,
-        signal: Option<i32>,
-        failure: Option<TraceFailure>,
     ) {
         let event = DiagnosticTraceEvent {
             sequence: self.next_sequence,
-            kind: operation.kind(),
-            linux_access: None,
             operation,
             outcome,
             attribution,
-            exit_code,
-            signal,
-            failure,
-            windows_security_5157: None,
         };
         self.push_event(event);
     }
@@ -869,78 +688,8 @@ impl DiagnosticTrace {
             }
         }
         for event in &self.events {
-            let label = if let Some(access) = &event.linux_access {
-                let kind = match event.kind {
-                    TraceEventKind::Filesystem => "filesystem",
-                    TraceEventKind::Network => "network",
-                    TraceEventKind::Lifecycle => "lifecycle",
-                };
-                format!("{kind}/{}", access.syscall.label())
-            } else {
-                event.operation.label().to_owned()
-            };
-            output.push_str(&format!(
-                "\n  {}. {label}: {} ({})",
-                event.sequence,
-                event.outcome.label(),
-                event.attribution.label(),
-            ));
-            if let Some(access) = &event.linux_access {
-                use std::fmt::Write as _;
-                let _ = write!(output, ", tid {}", access.tid);
-                if let Some(target) = &access.target {
-                    let _ = write!(output, " {target:?}");
-                }
-                if let Some(fd) = access.dirfd
-                    && access.target.as_ref().is_some_and(|p| !p.starts_with('/'))
-                {
-                    if fd == -100 {
-                        output.push_str(" (cwd)");
-                    } else {
-                        let _ = write!(output, " (dirfd {fd})");
-                    }
-                }
-                if let Some(flags) = access.flags {
-                    let mode = match flags & 3 {
-                        0 => "read",
-                        1 => "write",
-                        2 => "read/write",
-                        _ => "other",
-                    };
-                    let _ = write!(output, " ({mode}, flags {flags:#x})");
-                }
-                if access.result < 0 {
-                    let _ = write!(output, ", errno {}", access.result.unsigned_abs());
-                } else {
-                    let _ = write!(output, ", result {}", access.result);
-                }
-            }
-            if let Some(code) = event.exit_code {
-                output.push_str(&format!(", exit code {code}"));
-            }
-            if let Some(block) = event.windows_security_5157 {
-                let protocol = match block.protocol {
-                    6 => "TCP".to_owned(),
-                    17 => "UDP".to_owned(),
-                    number => format!("IP protocol {number}"),
-                };
-                let endpoint =
-                    std::net::SocketAddr::new(block.destination_address, block.destination_port);
-                output.push_str(&format!(
-                    ", {protocol} to {endpoint}, blocked by WFP filter {}",
-                    block.filter_id
-                ));
-            }
-            if let Some(signal) = event.signal {
-                output.push_str(&format!(", signal {signal}"));
-            }
-            if let Some(failure) = event.failure {
-                output.push_str(&format!(
-                    ", category: {}, stage: {}",
-                    failure.category.label(),
-                    failure.stage.label()
-                ));
-            }
+            use std::fmt::Write as _;
+            let _ = write!(output, "\n  {event}");
         }
         if self.truncated {
             output.push_str("\n  Trace truncated by the configured event budget.");
@@ -1009,96 +758,6 @@ impl TraceBackend {
             Self::Linux => "Linux",
             Self::Macos => "macOS",
             Self::Windows => "Windows",
-        }
-    }
-}
-
-impl LinuxAccessSyscall {
-    /// Linux syscall spelling used by the human-readable trace.
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Openat => "openat",
-            Self::Openat2 => "openat2",
-            Self::Connect => "connect",
-            Self::Sendto => "sendto",
-            Self::Socket => "socket",
-        }
-    }
-}
-
-impl TraceOperation {
-    /// Classifies observations consistently across native backends.
-    pub const fn kind(self) -> TraceEventKind {
-        match self {
-            Self::LinuxFileOpen | Self::WindowsFileHandleRequest | Self::WindowsFileReadAccess => {
-                TraceEventKind::Filesystem
-            }
-            Self::LinuxNetworkAccess | Self::WindowsOutboundConnection => TraceEventKind::Network,
-            Self::ParseArguments
-            | Self::RunCommand
-            | Self::LoadConfiguration
-            | Self::ResolveProfile
-            | Self::ComposePolicy
-            | Self::InitializeBackend
-            | Self::Launch
-            | Self::PrepareBackend
-            | Self::SpawnWorkload
-            | Self::Wait
-            | Self::WorkloadExit
-            | Self::PermissionStore
-            | Self::Schema
-            | Self::Setup
-            | Self::ReportFailure => TraceEventKind::Lifecycle,
-        }
-    }
-
-    /// Human-readable operation name used in diagnostic output.
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::LinuxFileOpen => "open file",
-            Self::LinuxNetworkAccess => "socket operation",
-            Self::ParseArguments => "parse arguments",
-            Self::RunCommand => "run command",
-            Self::LoadConfiguration => "load configuration",
-            Self::ResolveProfile => "resolve profile",
-            Self::ComposePolicy => "compose policy",
-            Self::InitializeBackend => "initialize backend",
-            Self::Launch => "launch",
-            Self::PrepareBackend => "prepare backend",
-            Self::SpawnWorkload => "spawn workload",
-            Self::Wait => "wait",
-            Self::WindowsFileHandleRequest => {
-                "request a file or directory handle (Windows Security 4656)"
-            }
-            Self::WindowsFileReadAccess => {
-                "read file data or list directory (Windows Security 4663)"
-            }
-            Self::WindowsOutboundConnection => "outbound connection (Windows Security 5157)",
-            Self::WorkloadExit => "workload exit",
-            Self::PermissionStore => "permission store",
-            Self::Schema => "configuration schema",
-            Self::Setup => "backend setup",
-            Self::ReportFailure => "reported failure",
-        }
-    }
-}
-
-impl TraceOutcome {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Started => "started",
-            Self::Completed => "completed",
-            Self::Failed => "failed",
-        }
-    }
-}
-
-impl TraceAttribution {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Observation => "observation",
-            Self::ConfirmedCause => "confirmed cause",
-            Self::Unknown => "unknown cause",
         }
     }
 }

@@ -156,7 +156,7 @@ impl Stream {
         match self {
             Self::File {
                 operation, outcome, ..
-            } => recorder.record(*operation, *outcome),
+            } => recorder.record(operation.clone(), *outcome),
             Self::Network(n) => recorder.record_windows_network_denial(n.decode(&event)?),
         }
         Ok(true)

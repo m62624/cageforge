@@ -190,7 +190,8 @@ fn write_entry(
 mod tests {
     use super::*;
     use cageforge::{
-        DiagnosticTraceOptions, DiagnosticTraceRecorder, LinuxAccess, LinuxAccessSyscall,
+        DiagnosticTraceOptions, DiagnosticTraceRecorder, LinuxAccess, LinuxFileOpen,
+        LinuxNetworkAccess, LinuxNetworkSyscall, LinuxOpenSyscall,
     };
 
     #[test]
@@ -205,25 +206,30 @@ mod tests {
         });
         let mut recorder =
             DiagnosticTraceRecorder::new(DiagnosticTraceOptions::new(0, 0)).with_sink(sender);
-        for (syscall, target, result) in [
-            (LinuxAccessSyscall::Openat, "settings.toml", -2),
-            (LinuxAccessSyscall::Connect, "127.0.0.1:8080", 0),
-            (LinuxAccessSyscall::Connect, "127.0.0.1:8081", -111),
-        ] {
-            let file = syscall == LinuxAccessSyscall::Openat;
-            recorder.record_linux_accesses(
-                &[LinuxAccess {
-                    syscall,
-                    target: Some(target.into()),
+        let connect = |target: &str, result| {
+            LinuxAccess::Network(LinuxNetworkAccess {
+                tid: 2,
+                syscall: LinuxNetworkSyscall::Connect,
+                target: Some(target.into()),
+                result,
+            })
+        };
+        recorder.record_linux_accesses(
+            &[
+                LinuxAccess::File(LinuxFileOpen {
                     tid: 2,
-                    flags: file.then_some(0),
-                    dirfd: file.then_some(-100),
-                    result,
-                }],
-                0,
-                true,
-            );
-        }
+                    syscall: LinuxOpenSyscall::Openat,
+                    target: Some("settings.toml".into()),
+                    dirfd: -100,
+                    flags: Some(0),
+                    result: -2,
+                }),
+                connect("127.0.0.1:8080", 0),
+                connect("127.0.0.1:8081", -111),
+            ],
+            0,
+            true,
+        );
         drop(recorder);
         let (_shutdown, stop) = oneshot::channel();
         tokio::runtime::Builder::new_current_thread()

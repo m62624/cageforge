@@ -8,7 +8,9 @@ use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV6};
 
 use crate::access_transport::{AccessReport, MAX_EVENT_BYTES, MAX_EVENTS};
-use cageforge_backend_api::{LinuxAccess, LinuxAccessSyscall};
+use cageforge_backend_api::{
+    LinuxAccess, LinuxFileOpen, LinuxNetworkAccess, LinuxNetworkSyscall, LinuxOpenSyscall,
+};
 
 #[derive(Default)]
 pub(super) struct Observation {
@@ -56,17 +58,16 @@ impl Observation {
                 self.pending.remove(&tid);
                 let entry = unsafe { info.u.entry };
                 let nr = entry.nr as libc::c_long;
-                let op = match nr {
-                    libc::SYS_openat => LinuxAccessSyscall::Openat,
-                    libc::SYS_openat2 => LinuxAccessSyscall::Openat2,
-                    libc::SYS_connect => LinuxAccessSyscall::Connect,
-                    libc::SYS_sendto if entry.args[4] != 0 => LinuxAccessSyscall::Sendto,
-                    libc::SYS_socket => LinuxAccessSyscall::Socket,
-                    _ => return,
-                };
+                if !matches!(
+                    nr,
+                    libc::SYS_openat | libc::SYS_openat2 | libc::SYS_connect | libc::SYS_socket
+                ) && !(nr == libc::SYS_sendto && entry.args[4] != 0)
+                {
+                    return;
+                }
                 if self.pending.len() >= MAX_EVENTS
                     || (live.is_none()
-                        && op != LinuxAccessSyscall::Socket
+                        && nr != libc::SYS_socket
                         && (self.report.events.len() >= MAX_EVENTS
                             || self.bytes >= MAX_EVENT_BYTES))
                 {
@@ -77,43 +78,64 @@ impl Observation {
                     return;
                 }
                 let args = entry.args;
-                let mut access = LinuxAccess {
-                    tid,
-                    syscall: op,
-                    target: None,
-                    dirfd: None,
-                    flags: None,
-                    result: 0,
-                };
-                match op {
-                    LinuxAccessSyscall::Openat | LinuxAccessSyscall::Openat2 => {
-                        access.dirfd = Some(args[0] as i32);
-                        access.target = pathname(tid, args[1] as usize);
-                        access.flags = if op == LinuxAccessSyscall::Openat {
-                            Some(args[2])
-                        } else if args[3] >= 8 {
+                let access = if matches!(nr, libc::SYS_openat | libc::SYS_openat2) {
+                    let (syscall, flags) = if nr == libc::SYS_openat {
+                        (LinuxOpenSyscall::Openat, Some(args[2]))
+                    } else {
+                        let flags = if args[3] >= 8 {
                             memory(tid, args[2], 8)
                                 .and_then(|v| v.try_into().ok())
                                 .map(u64::from_ne_bytes)
                         } else {
                             None
                         };
-                    }
-                    LinuxAccessSyscall::Connect => access.target = endpoint(tid, args[1], args[2]),
-                    LinuxAccessSyscall::Sendto => access.target = endpoint(tid, args[4], args[5]),
-                    LinuxAccessSyscall::Socket => {
-                        access.target = Some(family_label(args[0] as i32))
-                    }
-                }
+                        (LinuxOpenSyscall::Openat2, flags)
+                    };
+                    LinuxAccess::File(LinuxFileOpen {
+                        tid,
+                        syscall,
+                        flags,
+                        dirfd: args[0] as i32,
+                        target: pathname(tid, args[1] as usize),
+                        result: 0,
+                    })
+                } else {
+                    let (syscall, target) = match nr {
+                        libc::SYS_connect => (
+                            LinuxNetworkSyscall::Connect,
+                            endpoint(tid, args[1], args[2]),
+                        ),
+                        libc::SYS_sendto => {
+                            (LinuxNetworkSyscall::Sendto, endpoint(tid, args[4], args[5]))
+                        }
+                        libc::SYS_socket => (
+                            LinuxNetworkSyscall::Socket,
+                            Some(family_label(args[0] as i32)),
+                        ),
+                        _ => return,
+                    };
+                    LinuxAccess::Network(LinuxNetworkAccess {
+                        tid,
+                        syscall,
+                        target,
+                        result: 0,
+                    })
+                };
                 self.pending.insert(tid, access);
             }
             libc::PTRACE_SYSCALL_INFO_EXIT => {
                 let Some(mut access) = self.pending.remove(&tid) else {
                     return;
                 };
-                access.result = unsafe { info.u.exit.sval };
-                if access.syscall == LinuxAccessSyscall::Socket && access.result >= 0 {
-                    return;
+                let result = unsafe { info.u.exit.sval };
+                match &mut access {
+                    LinuxAccess::File(file) => file.result = result,
+                    LinuxAccess::Network(network) => {
+                        if network.syscall == LinuxNetworkSyscall::Socket && result >= 0 {
+                            return;
+                        }
+                        network.result = result;
+                    }
                 }
                 let payload = serde_json::to_vec(&access);
                 if let Some(socket) = live
