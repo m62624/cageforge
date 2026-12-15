@@ -285,6 +285,14 @@ impl LinuxBackend {
         &self,
         prepared: PreparedBackendRequest<'a, Self>,
     ) -> Result<LinuxChild, LinuxBackendError> {
+        self.spawn_observed(prepared, false)
+    }
+
+    fn spawn_observed(
+        &self,
+        prepared: PreparedBackendRequest<'_, Self>,
+        trace: bool,
+    ) -> Result<LinuxChild, LinuxBackendError> {
         let sandbox = prepared.sandbox(self)?;
         let network_mode = network_mode(sandbox)?;
         let mut gateway_runtime = if matches!(
@@ -342,6 +350,9 @@ impl LinuxBackend {
         process.arg(command.program());
         process.args(command.args());
         process.env_clear();
+        if trace {
+            process.env(crate::helper_protocol::OBSERVE_ACCESS_ENV, "1");
+        }
         process.env(AUTH_FD_ENV, auth_fd.to_string());
         let filesystem_restricted = sandbox.filesystem().requirements().mode()
             == cageforge_policy::FilesystemMode::Restricted;
@@ -445,14 +456,16 @@ impl LinuxBackend {
             return Err(setup_handshake_error(&mut child, source));
         }
         let synthetic_targets = plan.filesystem.take_synthetic_targets();
-        Ok(LinuxChild::new(
+        let mut child = LinuxChild::new(
             child,
             timeout_watchdog,
             synthetic_targets,
             protected_create_monitor,
             gateway_runtime.take(),
             auth_writer,
-        ))
+        );
+        child.observe_access = trace;
+        Ok(child)
     }
 
     fn environment_input(
@@ -507,6 +520,13 @@ impl Sandbox for LinuxBackend {
         prepared: PreparedBackendRequest<'a, Self>,
     ) -> Result<Self::Child, Self::Error> {
         LinuxBackend::spawn(self, prepared)
+    }
+
+    fn spawn_traced<'a>(
+        &self,
+        prepared: PreparedBackendRequest<'a, Self>,
+    ) -> Result<Self::Child, Self::Error> {
+        self.spawn_observed(prepared, true)
     }
 }
 

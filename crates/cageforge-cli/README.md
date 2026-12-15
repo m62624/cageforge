@@ -230,7 +230,7 @@ prepare, spawn and wait steps are observed separately. It preserves
 standard output and the original exit status, including the full 32-bit
 Windows status. On Windows a completed run can report audited file-handle denials (Security
 4656) and uses of the file-read or directory-list right (Security 4663).
-Linux and macOS report lifecycle evidence; the
+All native backends report lifecycle evidence. The
 trace describes the selected backend's file-open visibility under
 `file_open_limitation`. On Windows, `windows_file_audit_policy` also shows the system File System
 subcategory's success and failure flags. `windows_handle_manipulation_audit_policy`
@@ -247,12 +247,15 @@ the requested program. Its status alone cannot confirm service startup.
 
 On Linux the helper reports a failure to start the requested program even if
 launch preparation has already completed. For example, the report can identify
-`create_process` with `errno 2` before any service exit status exists. The
-helper status channel carries no results of file opens performed by a running
-service. Installing `strace` does not activate a collector in Cageforge.
-Linux file notifications lack the process identity needed to attribute a
-read to this workload ([inotify](https://man7.org/linux/man-pages/man7/inotify.7.html),
-[unprivileged fanotify](https://man7.org/linux/man-pages/man2/fanotify_init.2.html)).
+`create_process` with `errno 2` before any service exit status exists. On Linux x86-64 and AArch64 with GNU libc, a traced, supervised command
+can also report file opens and socket operations from its process tree. In
+full output and JSON each event has a `kind` (`lifecycle`, `filesystem` or
+`network`). Linux events include the syscall, sandbox thread ID, raw result
+and, when available, the requested pathname or numeric socket destination.
+Relative paths are relative to the command's working directory or the reported
+directory descriptor. A negative result is a negated errno. A hidden file
+and a missing file can both produce `ENOENT`. A socket blocked at creation
+has no destination yet. The collector records neither file nor packet contents.
 On macOS an Endpoint Security client needs an [Apple entitlement](https://developer.apple.com/documentation/BundleResources/Entitlements/com.apple.developer.endpoint-security.client).
 On Windows file access failure records depend on both [audit policy and a matching SACL](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/audit-file-system). An observed error or nonzero child
 exit is not by itself evidence of a policy denial. Collection includes no raw

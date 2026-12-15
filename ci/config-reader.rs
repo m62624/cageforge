@@ -17,6 +17,31 @@ fn main() -> ExitCode {
         eprintln!("\x1b[34mchild stderr\x1b[0m");
         return ExitCode::from(7);
     }
+    if config == "--offline" {
+        let endpoint = args.next().expect("fixture endpoint");
+        assert!(std::net::TcpStream::connect(endpoint).is_err());
+        return ExitCode::SUCCESS;
+    }
+    if config == "--repeat-open" {
+        let path = args.next().expect("fixture path");
+        for _ in 0..250 {
+            let error = File::open(&path).expect_err("missing fixture path");
+            assert_eq!(error.kind(), ErrorKind::NotFound);
+        }
+        return ExitCode::from(7);
+    }
+    if config == "--loopback" {
+        use std::net::{TcpStream, UdpSocket};
+        let endpoints: Vec<_> = args.collect();
+        TcpStream::connect(&endpoints[0]).expect("live fixture listener");
+        let error = TcpStream::connect(&endpoints[1]).expect_err("reserved non-listening port");
+        assert_eq!(error.kind(), ErrorKind::ConnectionRefused);
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("UDP fixture");
+        socket
+            .send_to(b"ok", &endpoints[2])
+            .expect("send fixture datagram");
+        return ExitCode::SUCCESS;
+    }
     if config == "--connect" {
         let recover = args.next().as_deref() == Some("optional");
         let host = args

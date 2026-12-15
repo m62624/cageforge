@@ -9,7 +9,7 @@ use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 
 use anstream::{AutoStream, ColorChoice};
-use cageforge::{DiagnosticReport, DiagnosticTrace, TraceOperation, TraceOutcome};
+use cageforge::{DiagnosticReport, DiagnosticTrace, TraceEventKind, TraceOperation, TraceOutcome};
 
 use crate::{Cli, ColorMode, DiagnosticFormat, TraceDetail};
 
@@ -287,14 +287,12 @@ impl MessageStyle {
 fn failure_stages(trace: &DiagnosticTrace) -> String {
     let mut stages = std::collections::VecDeque::with_capacity(3);
     for event in &trace.events {
-        if matches!(
-            event.operation,
-            TraceOperation::ReportFailure
-                | TraceOperation::WindowsFileHandleRequest
-                | TraceOperation::WindowsFileReadAccess
-                | TraceOperation::WindowsOutboundConnection
-                | TraceOperation::WorkloadExit
-        ) {
+        if event.kind != TraceEventKind::Lifecycle
+            || matches!(
+                event.operation,
+                TraceOperation::ReportFailure | TraceOperation::WorkloadExit
+            )
+        {
             continue;
         }
         match event.outcome {

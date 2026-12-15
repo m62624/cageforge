@@ -525,4 +525,10 @@ fn describe(error: &LinuxBackendError) -> String {
 ```
 
 The report is also available through the `cageforge` facade and CLI. On Linux,
-the trace records sandbox lifecycle events. File-open events are unavailable.
+the trace records sandbox lifecycle events. A traced, supervised native command on
+GNU/Linux x86-64 or AArch64 can also report filesystem and network operations.
+Use `--diagnostic-trace=full` to see requested file paths, open flags, socket
+destinations and syscall results for the workload and its children. A negative
+result contains the negated Linux errno. A failed socket creation can occur
+before a destination is supplied. The collector uses the existing supervisor
+and reports its availability for each execution.

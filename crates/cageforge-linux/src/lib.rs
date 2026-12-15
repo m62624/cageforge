@@ -16,6 +16,7 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 
+mod access_transport;
 mod backend;
 mod bwrap;
 mod config;

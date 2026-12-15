@@ -11,24 +11,28 @@ expression: "serde_json::to_string_pretty(&trace).unwrap()"
   "events": [
     {
       "attribution": "observation",
+      "kind": "lifecycle",
       "operation": "parse_arguments",
       "outcome": "started",
       "sequence": 1
     },
     {
       "attribution": "observation",
+      "kind": "lifecycle",
       "operation": "parse_arguments",
       "outcome": "completed",
       "sequence": 2
     },
     {
       "attribution": "observation",
+      "kind": "lifecycle",
       "operation": "schema",
       "outcome": "started",
       "sequence": 3
     },
     {
       "attribution": "observation",
+      "kind": "lifecycle",
       "operation": "schema",
       "outcome": "completed",
       "sequence": 4

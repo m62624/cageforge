@@ -2,6 +2,7 @@
 
 //! Private parent/helper protocol constants shared by the library and helper binary.
 
+pub(crate) const OBSERVE_ACCESS_ENV: &str = "CAGEFORGE_LINUX_OBSERVE_ACCESS";
 pub(crate) const AUTH_FD_ENV: &str = "CAGEFORGE_LINUX_HELPER_AUTH_FD";
 // This is a protocol marker, not a secret. The helper authenticates the
 // backend through SO_PEERCRED and the PID-namespace boundary before reading it.

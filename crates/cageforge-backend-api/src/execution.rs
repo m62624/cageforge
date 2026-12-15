@@ -191,6 +191,17 @@ pub trait Sandbox: SandboxBackend {
     ) -> Result<Self::Child, Self::Error>
     where
         Self: Sized;
+
+    /// Launches with optional native observation for this execution.
+    fn spawn_traced<'a>(
+        &self,
+        prepared: PreparedBackendRequest<'a, Self>,
+    ) -> Result<Self::Child, Self::Error>
+    where
+        Self: Sized,
+    {
+        self.spawn(prepared)
+    }
 }
 
 /// Common lifecycle operations for one native sandbox instance.
@@ -424,9 +435,9 @@ where
         on_warning(warning);
     }
     let child = match trace {
-        Some(recorder) => {
-            recorder.observe(TraceOperation::SpawnWorkload, || backend.spawn(prepared))
-        }
+        Some(recorder) => recorder.observe(TraceOperation::SpawnWorkload, || {
+            backend.spawn_traced(prepared)
+        }),
         None => backend.spawn(prepared),
     }
     .map_err(|source| SandboxExecutionError::Spawn {

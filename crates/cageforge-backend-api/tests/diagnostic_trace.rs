@@ -381,3 +381,30 @@ fn repeated_network_denials_preserve_endpoints_and_the_event_budget() {
         2
     );
 }
+
+#[test]
+fn linux_access_preserves_requested_target_and_never_becomes_a_cause() {
+    use cageforge_backend_api::{LinuxAccess, LinuxAccessSyscall, TraceEventKind};
+    let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+    let access = LinuxAccess {
+        tid: 3,
+        syscall: LinuxAccessSyscall::Openat2,
+        target: Some("missing\nfile".into()),
+        dirfd: Some(-100),
+        flags: Some(0),
+        result: -2,
+    };
+    recorder.record_linux_accesses(&[access], 2, true);
+    let trace = recorder.finish();
+    assert_eq!(trace.dropped_events, 2);
+    assert!(trace.truncated);
+    assert_eq!(trace.events[0].kind, TraceEventKind::Filesystem);
+    assert_eq!(trace.events[0].attribution, TraceAttribution::Observation);
+    assert!(trace.render_human().contains("filesystem/openat2"));
+    assert!(trace.render_human().contains("missing\\nfile"));
+    assert!(!trace.render_human().contains("missing\nfile"));
+    assert_eq!(
+        TraceOperation::WindowsOutboundConnection.kind(),
+        TraceEventKind::Network
+    );
+}

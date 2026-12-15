@@ -3,6 +3,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
+import errno
 import json
 import os
 import socket
@@ -86,6 +87,15 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
                     raise AssertionError((mode, audit))
                 assert "hint" not in record
             assert all(e["outcome"] == "failed" and e["attribution"] == "observation" for e in requests)
+        elif OS == "linux":
+            assert record["collectors"]["native_operations"] == "available"
+            accesses = [e["linux_access"] for e in record["events"] if e["kind"] == "filesystem"]
+            fixture_files = {str(workspace / n) for n in ("settings.ini", "blocked.ini", "missing.ini")}
+            assert {a.get("target") for a in accesses} & fixture_files == {str(path)}
+            matches = [a for a in accesses if a.get("target") == str(path)]
+            assert matches, (path, accesses)
+            result = matches[-1]["result"]
+            assert (result >= 0 if mode == "success" else result == -(errno.EACCES if denied else errno.ENOENT))
         else:
             assert record["collectors"]["native_operations"] == "unavailable"
         assert record["workload_output"] == "child_on_inherited_streams"
@@ -104,8 +114,8 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
         assert len(exits) == 1 and exits[0]["exit_code"] == status, exits
         assert exits[0]["attribution"] == "observation"
         assert all(e["outcome"] != "failed" for e in record["events"]
-                   if e["operation"] != "windows_file_handle_request")
-    for private in ("secret-fixture-value", name, authored.decode().strip()):
+                   if e["kind"] == "lifecycle")
+    for private in ("secret-fixture-value", name if OS != "linux" else "", authored.decode().strip()):
         if private:
             assert private not in trace
 
@@ -342,6 +352,57 @@ def check_stream_presentation(workspace, service, profile):
             assert b"child stdout" not in trace and b"child stderr" not in trace
 
 
+def check_linux_network(workspace, service, offline_profile):
+    profile = ROOT / "crates/cageforge-config/examples/direct-network.toml"
+    with socket.socket() as live, socket.socket() as refused, socket.socket(type=socket.SOCK_DGRAM) as udp:
+        endpoints = []
+        for sock in (live, refused, udp):
+            sock.bind(("127.0.0.1", 0))
+            endpoints.append(f"127.0.0.1:{sock.getsockname()[1]}")
+        live.listen(1)
+        udp.settimeout(2)
+        run = subprocess.run(
+            [CLI, "--diagnostic-trace=full", "--diagnostic-format", "json", "run", "--approve",
+             "--permission-store", workspace / "net-store.json", "--config", profile,
+             "--", service, "--loopback", *endpoints],
+            cwd=workspace, capture_output=True, timeout=20, check=True,
+        )
+        assert udp.recv(16) == b"ok"
+        offline = subprocess.run(
+            [CLI, "--diagnostic-trace=full", "--diagnostic-format", "json", "run", "--approve",
+             "--permission-store", workspace / "offline-store.json", "--config", offline_profile,
+             "--", service, "--offline", endpoints[0]],
+            cwd=workspace, capture_output=True, timeout=20, check=True,
+        )
+        failures = [e["linux_access"] for e in json.loads(offline.stderr)["events"]
+                    if e["kind"] == "network" and e["outcome"] == "failed"]
+        assert failures, offline.stderr
+        for access in failures:
+            if access["syscall"] == "socket":
+                assert access["target"] == "AF_INET"
+            else:
+                assert access["syscall"] == "connect" and access["target"] == endpoints[0]
+    events = json.loads(run.stderr)["events"]
+    accesses = [e["linux_access"] for e in events if e["kind"] == "network"]
+    assert [(a["syscall"], a["target"], a["result"]) for a in accesses] == [
+        ("connect", endpoints[0], 0), ("connect", endpoints[1], -errno.ECONNREFUSED),
+        ("sendto", endpoints[2], 2),
+    ], accesses
+
+
+def check_linux_trace_limit(workspace, service, profile):
+    run = subprocess.run(
+        [CLI, "--diagnostic-trace=full", "--diagnostic-format", "json", "run", "--approve",
+         "--config", profile, "--", service, "--repeat-open", workspace / "missing.ini"],
+        cwd=workspace, capture_output=True, timeout=20,
+    )
+    assert run.returncode == 7
+    trace = json.loads(run.stderr)
+    assert trace["truncated"] and trace["dropped_events"] > 0
+    assert len(trace["events"]) <= 128
+    assert any(e.get("exit_code") == 7 for e in trace["events"])
+
+
 def main():
     check_concurrent_first_launches()
     with TemporaryDirectory() as tmp:
@@ -360,6 +421,9 @@ def main():
         profile.write_text(toml, encoding="utf-8")
         check_missing_executable(workspace, profile, runtime)
         check_stream_presentation(workspace, service, profile)
+        if OS == "linux":
+            check_linux_network(workspace, service, profile)
+            check_linux_trace_limit(workspace, service, profile)
         audited_file = sys.argv[2:] == ["--audit-windows-fixture"]
         if sys.argv[2:] and not (audited_file and OS == "windows"):
             raise ValueError("unsupported startup-trace test options")

@@ -31,6 +31,8 @@ pub struct LinuxChild {
     protected_create_monitor: Option<ProtectedCreateMonitor>,
     gateway_runtime: Option<GatewayRuntime>,
     status_channel: Option<UnixStream>,
+    pub(crate) observe_access: bool,
+    access_report: Option<crate::access_transport::AccessReport>,
     recovery_attempted: bool,
 }
 
@@ -76,6 +78,17 @@ impl cageforge_backend_api::SandboxChild for LinuxChild {
         LinuxChild::wait(self)
     }
 
+    fn collect_completed_trace(
+        &self,
+        recorder: &mut cageforge_backend_api::DiagnosticTraceRecorder,
+    ) {
+        if let Some(report) = &self.access_report {
+            recorder.record_linux_accesses(&report.events, report.dropped, report.available);
+        } else if self.observe_access {
+            recorder.record_linux_accesses(&[], 0, false);
+        }
+    }
+
     fn kill(&mut self) -> Result<(), Self::Error> {
         LinuxChild::kill(self)
     }
@@ -98,6 +111,8 @@ impl LinuxChild {
             protected_create_monitor,
             gateway_runtime,
             status_channel: Some(status_channel),
+            observe_access: false,
+            access_report: None,
             recovery_attempted: false,
         }
     }
@@ -237,7 +252,13 @@ impl LinuxChild {
             return Ok(boundary_status);
         };
         match read_status(&mut channel) {
-            Ok(HelperExecutionResult::CommandExited(status)) => Ok(status),
+            Ok(HelperExecutionResult::CommandExited(status)) => {
+                if self.observe_access {
+                    self.access_report =
+                        crate::access_transport::AccessReport::receive(&mut channel);
+                }
+                Ok(status)
+            }
             Ok(HelperExecutionResult::HelperFailed(failure)) => {
                 Err(LinuxBackendError::HardeningHelperRuntimeFailed { failure })
             }
@@ -356,6 +377,8 @@ impl LinuxChild {
             protected_create_monitor: self.protected_create_monitor.take(),
             gateway_runtime: self.gateway_runtime.take(),
             status_channel: self.status_channel.take(),
+            access_report: self.access_report.take(),
+            observe_access: self.observe_access,
             recovery_attempted: true,
         })
     }

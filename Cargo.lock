@@ -310,6 +310,8 @@ dependencies = [
  "libc",
  "pretty_assertions",
  "seccompiler",
+ "serde",
+ "serde_json",
  "sha2",
  "tempfile",
  "thiserror",

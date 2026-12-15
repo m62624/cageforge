@@ -249,6 +249,16 @@ operation. When the backend returns an exit status, `exit_status_source`
 identifies its source. A launcher exit status alone cannot establish that the
 requested program entered user code.
 
+Every event identifies its domain in `kind` as `lifecycle`, `filesystem`, or
+`network`. On supported GNU/Linux native ABIs, a supervised traced workload
+can report `openat`, `openat2`, `connect`, addressed `sendto`, and unsuccessful
+`socket` creation. The helper samples arguments at entry and the native result
+at exit. The requested pathname can be relative to the reported directory
+descriptor. Unreadable or undecodable arguments may omit the target. A
+nonblocking connect in progress does not establish connection success.
+Collection finishes on a normal helper status report. Tracing is opt-in,
+bounded per execution and independent of the authorization decision.
+
 The Windows collector may query existing Security records for a completed
 process. Event 4656 with the failure keyword records a denied file-object
 handle request. Event 4663 with the ReadData/ListDirectory access bit records
