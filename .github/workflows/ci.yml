@@ -65,8 +65,11 @@ concurrency:
 # CI routing algorithm:
 # 1. Main is the full quality gate: common components and their feature
 #    combinations run on every target, and every sandbox lane is selected.
-# 2. PRs always run common components and their feature combinations on Linux,
-#    macOS, and Windows.
+# 2. A PR confined to crates/cageforge-cli runs CLI checks on Linux, macOS,
+#    and Windows. Release-note metadata gets a syntax and category check;
+#    it can accompany a CLI change without selecting extra Rust jobs.
+#    Editing the CLI manifest also selects the six-target CLI build matrix.
+#    AGENTS.md at any depth has no effect on package selection.
 # 3. A PR selects each sandbox whose crate or transitive workspace dependency
 #    changed. Workspace-wide inputs and shared CI changes select every sandbox.
 # 4. Manual PR labels sandbox-linux, sandbox-macos, and sandbox-windows force
@@ -87,6 +90,9 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       mode: ${{ steps.classify.outputs.mode }}
+      cli_only: ${{ steps.classify.outputs.cli_only }}
+      cli_build: ${{ steps.classify.outputs.cli_build }}
+      common_components: ${{ steps.classify.outputs.common_components }}
       linux_sandbox: ${{ steps.classify.outputs.linux_sandbox }}
       macos_sandbox: ${{ steps.classify.outputs.macos_sandbox }}
       windows_sandbox: ${{ steps.classify.outputs.windows_sandbox }}
@@ -107,286 +113,68 @@ jobs:
           MANUAL_SANDBOX: ${{ inputs.sandbox }}
           FORCE_FULL: ${{ inputs.full || false }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+        run: bash ci/classify-changes.sh
+      - name: Test CI routing
+        if: steps.classify.outputs.common_components == 'true'
+        run: python3 ci/test-ci-routing.py
+      - name: Validate release-note categories and Labeler syntax
+        if: >-
+          steps.classify.outputs.release_metadata_changed == 'true' ||
+          steps.classify.outputs.mode == 'shared' ||
+          github.ref == 'refs/heads/main' || inputs.full
         run: |
-          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/release-metadata"
+          "$RUNNER_TEMP/release-metadata/bin/pip" -q install PyYAML==6.0.3
+          "$RUNNER_TEMP/release-metadata/bin/python" ci/check-release-metadata.py
 
-          mode=default
-          linux_sandbox=false
-          macos_sandbox=false
-          windows_sandbox=false
-          java_binding=false
-          python_binding=false
-          shared_change=false
-          changed_paths=()
-          manual_linux=false
-          manual_macos=false
-          manual_windows=false
-          root_manifest_change=false
+  cli-linux:
+    name: CLI (Linux)
+    needs: changes
+    if: needs.changes.outputs.cli_only == 'true'
+    uses: ./.github/workflows/native-linux-vm.yml
+    with:
+      cli_only: true
+      pr_number: ${{ github.event.pull_request.number || '' }}
+      expected_sha: ${{ github.event.pull_request.head.sha || github.sha }}
 
-          # Explicit workspace-package -> native-lane map. Keep this table
-          # synchronized with each backend manifest, including its test-only
-          # workspace dependencies. A changed package selects only the native
-          # sandboxes that consume it; common-components still runs everywhere.
-          #
-          # Linux: cageforge-linux and cageforge-bwrap, plus the portable
-          # crates used by Linux's runtime and integration tests.
-          linux_sandbox_packages=(
-            cageforge
-            cageforge-cli
-            cageforge-linux
-            cageforge-bwrap
-            cageforge-config
-            cageforge-backend-api
-            cageforge-command
-            cageforge-network-proxy
-            cageforge-path
-            cageforge-policy
-            cageforge-policy-compose
-            cageforge-permissions
-          )
-          # Windows: cageforge-windows, the CLI's Windows feature, and the
-          # portable crates used by their runtime and integration tests.
-          windows_sandbox_packages=(
-            cageforge
-            cageforge-cli
-            cageforge-windows
-            cageforge-config
-            cageforge-backend-api
-            cageforge-command
-            cageforge-network-proxy
-            cageforge-path
-            cageforge-policy
-            cageforge-policy-compose
-            cageforge-permissions
-          )
-          # macOS: cageforge-macos plus the portable backend-facing crates
-          # shared by every native backend.
-          macos_sandbox_packages=(
-            cageforge
-            cageforge-cli
-            cageforge-macos
-            cageforge-config
-            cageforge-backend-api
-            cageforge-command
-            cageforge-network-proxy
-            cageforge-path
-            cageforge-policy
-            cageforge-policy-compose
-            cageforge-permissions
-          )
-          # Packages consumed by the JVM binding through the public facade.
-          # Unrelated crate-only PRs can therefore skip the final JVM stage.
-          java_binding_packages=(
-            cageforge
-            cageforge-bwrap
-            cageforge-linux
-            cageforge-macos
-            cageforge-windows
-            cageforge-config
-            cageforge-backend-api
-            cageforge-command
-            cageforge-network-proxy
-            cageforge-path
-            cageforge-policy
-            cageforge-policy-compose
-            cageforge-permissions
-          )
-          python_binding_packages=(
-            cageforge
-            cageforge-bwrap
-            cageforge-linux
-            cageforge-macos
-            cageforge-windows
-            cageforge-config
-            cageforge-backend-api
-            cageforge-command
-            cageforge-network-proxy
-            cageforge-path
-            cageforge-policy
-            cageforge-policy-compose
-            cageforge-permissions
-          )
-
-          for label in ${PR_LABELS:-}; do
-            case "$label" in
-              sandbox-linux) manual_linux=true ;;
-              sandbox-macos) manual_macos=true ;;
-              sandbox-windows) manual_windows=true ;;
-            esac
-          done
-
-          case "${MANUAL_SANDBOX:-none}" in
-            none) ;;
-            linux) manual_linux=true ;;
-            macos) manual_macos=true ;;
-            windows) manual_windows=true ;;
-            all)
-              manual_linux=true
-              manual_macos=true
-              manual_windows=true
-              ;;
-            *) echo "Unknown sandbox lane: ${MANUAL_SANDBOX}" >&2; exit 1 ;;
-          esac
-
-          if [[ "$FORCE_FULL" == true ]]; then
-            linux_sandbox=true
-            macos_sandbox=true
-            windows_sandbox=true
-            java_binding=true
-            python_binding=true
-            mode=release
-          elif [[ "$EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
-            linux_sandbox=true
-            macos_sandbox=true
-            windows_sandbox=true
-            java_binding=true
-            python_binding=true
-            mode=main
-          elif [[ "$EVENT_NAME" == "workflow_call" ]]; then
-            linux_sandbox=true
-            macos_sandbox=true
-            windows_sandbox=true
-            java_binding=true
-            python_binding=true
-            mode=called
-          elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            case "${MANUAL_SCOPE:-auto}" in
-              full)
-                linux_sandbox=true
-                macos_sandbox=true
-                windows_sandbox=true
-                java_binding=true
-                python_binding=true
-                mode=manual-full
-                ;;
-              default|auto) ;;
-              *) echo "Unknown scope: ${MANUAL_SCOPE}" >&2; exit 1 ;;
-            esac
-          else
-            if [[ "$BASE_SHA" =~ ^0+$ ]]; then
-              mapfile -t changed_paths < <(git diff-tree --no-commit-id --name-only -r "$HEAD_SHA")
-            else
-              mapfile -t changed_paths < <(git diff --name-only "${BASE_SHA}...${HEAD_SHA}")
-            fi
-          fi
-
-          package_in_list() {
-            local package="$1"
-            shift
-            local candidate
-            for candidate in "$@"; do
-              [[ "$candidate" == "$package" ]] && return 0
-            done
-            return 1
-          }
-
-          for path in "${changed_paths[@]}"; do
-            case "$path" in
-              .github/workflows/python-release.yml)
-                python_binding=true
-                ;;
-              .github/workflows/jvm-release.yml)
-                java_binding=true
-                ;;
-              .github/workflows/release.yml)
-                java_binding=true
-                python_binding=true
-                ;;
-              .github/workflows/ci.yml)
-                shared_change=true
-                java_binding=true
-                python_binding=true
-                ;;
-              crates/cageforge-config/examples/build.toml)
-                linux_sandbox=true
-                macos_sandbox=true
-                windows_sandbox=true
-                ;;
-              .github/workflows/native-linux-vm.yml)
-                linux_sandbox=true
-                ;;
-              .github/workflows/*)
-                shared_change=true
-                ;;
-              Cargo.toml)
-                root_manifest_change=true
-                java_binding=true
-                python_binding=true
-                ;;
-              Cargo.lock|rust-toolchain|rust-toolchain.toml|.cargo/*|ci/*)
-                shared_change=true
-                java_binding=true
-                python_binding=true
-                ;;
-              *) ;;
-            esac
-
-            package=""
-            case "$path" in
-              crates/bindings/cageforge-java/*)
-                package=cageforge-java
-                # The JVM adapter exercises every native backend. Select all
-                # Rust native lanes before the final Java consumer stage.
-                shared_change=true
-                java_binding=true
-                ;;
-              crates/bindings/cageforge-python/*)
-                package=cageforge-python
-                python_binding=true
-                ;;
-              crates/*/*)
-                package=${path#crates/}
-                package=${package%%/*}
-                ;;
-              tools/*/*)
-                package=${path#tools/}
-                package=${package%%/*}
-                ;;
-            esac
-            if [[ -n "$package" ]]; then
-              package_in_list "$package" "${linux_sandbox_packages[@]}" && linux_sandbox=true
-              package_in_list "$package" "${windows_sandbox_packages[@]}" && windows_sandbox=true
-              package_in_list "$package" "${macos_sandbox_packages[@]}" && macos_sandbox=true
-              package_in_list "$package" "${java_binding_packages[@]}" && java_binding=true
-              package_in_list "$package" "${python_binding_packages[@]}" && python_binding=true
-            fi
-          done
-
-          # The root manifest controls workspace-wide dependency resolution.
-          # It therefore selects every native lane even when another changed
-          # path already selected one narrower lane.
-          if [[ "$root_manifest_change" == true ]]; then
-            shared_change=true
-          fi
-
-          if [[ "$shared_change" == true ]]; then
-            linux_sandbox=true
-            macos_sandbox=true
-            windows_sandbox=true
-            mode=shared
-          elif [[ "$mode" == default && ("$linux_sandbox" == true || "$macos_sandbox" == true || "$windows_sandbox" == true) ]]; then
-            mode=native
-          fi
-
-          [[ "$manual_linux" == true ]] && linux_sandbox=true
-          [[ "$manual_macos" == true ]] && macos_sandbox=true
-          [[ "$manual_windows" == true ]] && windows_sandbox=true
-          if [[ "$manual_linux" == true || "$manual_macos" == true || "$manual_windows" == true ]]; then
-            mode=manual
-          fi
-
-          {
-            echo "mode=${mode}"
-            echo "linux_sandbox=${linux_sandbox}"
-            echo "macos_sandbox=${macos_sandbox}"
-            echo "windows_sandbox=${windows_sandbox}"
-            echo "java_binding=${java_binding}"
-            echo "python_binding=${python_binding}"
-          } >> "$GITHUB_OUTPUT"
+  cli-hosted:
+    name: CLI (${{ matrix.runner }})
+    needs: changes
+    if: needs.changes.outputs.cli_only == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.10'
+      - name: Test the CLI and its documentation
+        shell: bash
+        run: bash ci/check-cli.sh
+      - name: Check service startup and child diagnostics on macOS
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --locked -p cageforge-cli
+          python3 ci/service-startup-trace.py target/debug/cageforge-cli
+      - name: Check service startup and child diagnostics on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo build --locked -p cageforge-windows --bins -p cageforge-cli
+          target/debug/cageforge-cli.exe setup install
+          python ci/service-startup-trace.py target/debug/cageforge-cli.exe
 
   common-components:
     name: "common components (build target: ${{ matrix.target }})"
     needs: changes
+    if: needs.changes.outputs.common_components == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -429,49 +217,11 @@ jobs:
         run: cargo publish --workspace --dry-run --locked
       - name: Check formatting
         if: matrix.target == 'Linux'
-        run: >-
-          cargo fmt
-          -p cageforge-backend-api
-          -p cageforge
-          -p cageforge-command
-          -p cageforge-config
-          -p cageforge-network-proxy
-          -p cageforge-path
-          -p cageforge-policy
-          -p cageforge-policy-compose
-          -p cageforge-permissions
-          -p cageforge-upstream-review
-          -p cageforge-cli
-          -- --check
+        run: bash ci/cargo-common.sh fmt -- --check
       - name: Clippy for common components
-        run: >-
-          cargo clippy
-          -p cageforge-backend-api
-          -p cageforge
-          -p cageforge-command
-          -p cageforge-config
-          -p cageforge-network-proxy
-          -p cageforge-path
-          -p cageforge-policy
-          -p cageforge-policy-compose
-          -p cageforge-permissions
-          -p cageforge-upstream-review
-          -p cageforge-cli
-          --all-targets -- -D warnings
+        run: bash ci/cargo-common.sh clippy --all-targets -- -D warnings
       - name: Test common components
-        run: >-
-          cargo test
-          -p cageforge-backend-api
-          -p cageforge
-          -p cageforge-command
-          -p cageforge-config
-          -p cageforge-network-proxy
-          -p cageforge-path
-          -p cageforge-policy
-          -p cageforge-policy-compose
-          -p cageforge-permissions
-          -p cageforge-upstream-review
-          -p cageforge-cli
+        run: bash ci/cargo-common.sh test
       # Keep every public feature mode explicit. Workspace feature unification
       # can otherwise make a nominal --no-default-features check inherit the
       # proxy runtime from another selected package.
@@ -503,20 +253,7 @@ jobs:
         if: matrix.target == 'Linux'
         env:
           RUSTDOCFLAGS: -D warnings
-        run: >-
-          cargo doc
-          -p cageforge-backend-api
-          -p cageforge
-          -p cageforge-command
-          -p cageforge-config
-          -p cageforge-network-proxy
-          -p cageforge-path
-          -p cageforge-policy
-          -p cageforge-policy-compose
-          -p cageforge-permissions
-          -p cageforge-upstream-review
-          -p cageforge-cli
-          --no-deps
+        run: bash ci/cargo-common.sh doc --no-deps
 
   java-binding:
     name: "Cageforge JVM binding (${{ matrix.target }})"
@@ -525,7 +262,7 @@ jobs:
     # Skipped native lanes are valid for a narrow PR; failures and cancellations
     # are rejected by the condition below.
     needs: [changes, common-components, native-linux, native-linux-arm64, linux-bwrap-resources, native-macos, native-windows]
-    if: ${{ always() && needs.changes.outputs.java_binding == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    if: ${{ !cancelled() && needs.changes.outputs.java_binding == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     strategy:
       fail-fast: false
       matrix:
@@ -712,7 +449,7 @@ jobs:
   python-binding:
     name: "Cageforge Python binding (${{ matrix.target }})"
     needs: [changes, common-components, native-linux, native-linux-arm64, linux-bwrap-resources, native-macos, native-windows]
-    if: ${{ always() && needs.changes.outputs.python_binding == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    if: ${{ !cancelled() && needs.changes.outputs.python_binding == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     strategy:
       fail-fast: false
       matrix:
@@ -860,7 +597,7 @@ jobs:
   python-linux-qemu:
     name: "Cageforge Python Linux consumer in QEMU"
     needs: [changes, python-binding]
-    if: ${{ always() && needs.changes.outputs.python_binding == 'true' && needs.python-binding.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.python_binding == 'true' && needs.python-binding.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -902,7 +639,7 @@ jobs:
   java-linux-qemu:
     name: "Cageforge JVM Linux consumer in QEMU"
     needs: [changes, java-binding]
-    if: ${{ always() && needs.changes.outputs.java_binding == 'true' && needs.java-binding.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.java_binding == 'true' && needs.java-binding.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -968,8 +705,8 @@ jobs:
 
   cli-build:
     name: "Cageforge CLI cross-build (${{ matrix.target }})"
-    needs: [changes, common-components, native-linux, native-linux-arm64, linux-bwrap-resources, native-macos, native-windows]
-    if: ${{ always() && (needs.changes.outputs.linux_sandbox == 'true' || needs.changes.outputs.macos_sandbox == 'true' || needs.changes.outputs.windows_sandbox == 'true') && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    needs: [changes, cli-linux, cli-hosted, common-components, native-linux, native-linux-arm64, linux-bwrap-resources, native-macos, native-windows]
+    if: ${{ !cancelled() && needs.changes.outputs.cli_build == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     strategy:
       fail-fast: false
       matrix:
@@ -1334,66 +1071,7 @@ jobs:
         env:
           WINDOWS_SUITE: ${{ matrix.suite }}
           FEATURE_MODE: ${{ matrix.feature_mode }}
-        run: |
-          $ErrorActionPreference = 'Continue'
-          $reportDirectory = Join-Path $PWD 'test-reports'
-          New-Item -ItemType Directory -Force -Path $reportDirectory | Out-Null
-          $featureArgs = switch ($env:FEATURE_MODE) {
-            'no-default-features' { '--no-default-features' }
-            'bundled-helpers' { '--features'; 'bundled-helpers' }
-            'all-features' { '--all-features' }
-            default { throw "Unknown feature mode $env:FEATURE_MODE" }
-          }
-          $logPath = Join-Path $reportDirectory "$env:FEATURE_MODE.log"
-          $arguments = @('test', '--locked', '-p', 'cageforge-windows') + @($featureArgs)
-          $list = & cargo @arguments --test windows_backend -- --list
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          $names = @($list | Where-Object { $_ -match ': test$' } | ForEach-Object { $_ -replace ': test$', '' })
-          $psec = @($names | Where-Object { $_.StartsWith('psec::') })
-          $negative = 'missing_process_security_environment_rejects_network_before_launch'
-          $server = @($names | Where-Object { $_ -notin $psec -and $_ -ne $negative })
-          if (!$psec.Count -or !$server.Count -or $names -notcontains $negative) { throw 'Incomplete Windows test inventory' }
-          if ($env:WINDOWS_SUITE -eq 'psec') {
-            $expected = $psec.Count
-            $arguments += @('--test', 'windows_backend', '--', 'psec::')
-          } else {
-            $expected = $server.Count
-            $arguments += @('--', '--skip', 'psec::', '--skip', $negative)
-          }
-          & cargo @arguments 2>&1 | Tee-Object -FilePath $logPath
-          $exitCode = $LASTEXITCODE
-          $output = if (Test-Path -LiteralPath $logPath) {
-            Get-Content -LiteralPath $logPath -Raw
-          } else {
-            ''
-          }
-
-          $tests = [regex]::Matches(
-            $output,
-            '(?m)^test (?<name>.+?) \.\.\. (?<status>ok|FAILED|ignored)\r?$'
-          ) | ForEach-Object {
-            [ordered]@{
-              name = $_.Groups['name'].Value
-              status = $_.Groups['status'].Value
-            }
-          }
-          $summaries = [regex]::Matches(
-            $output,
-            '(?m)^test result: (?<summary>.+?)\r?$'
-          ) | ForEach-Object {
-            $_.Groups['summary'].Value
-          }
-          $report = [ordered]@{
-            feature_mode = $env:FEATURE_MODE
-            exit_code = $exitCode
-            log_file = Split-Path -Leaf $logPath
-            tests = @($tests)
-            summaries = @($summaries)
-          }
-          $filtered = $names.Count - $expected
-          $summary = "test result: ok. $expected passed; 0 failed; 0 ignored; 0 measured; $filtered filtered out;"
-          ConvertTo-Json -InputObject @($report) -Depth 8 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $reportDirectory 'report.json')
-          if ($exitCode -ne 0 -or !$output.Contains($summary)) { exit 1 }
+        run: ./ci/test-windows-backend.ps1
       - name: Check Windows ARM64 target surfaces
         if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
         run: |
@@ -1498,7 +1176,7 @@ jobs:
     name: CI passed
     if: ${{ always() }}
     needs:
-      [changes, common-components, java-binding, java-linux-qemu, python-binding, python-linux-qemu, cli-build, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, native-macos, native-windows, coverage-portable]
+      [changes, cli-linux, cli-hosted, common-components, java-binding, java-linux-qemu, python-binding, python-linux-qemu, cli-build, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, native-macos, native-windows, coverage-portable]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if a selected job failed or was cancelled
@@ -1506,5 +1184,11 @@ jobs:
         run: |
           echo "A selected CI job failed or was cancelled."
           exit 1
+      - name: Require both CLI jobs for a CLI-only PR
+        if: needs.changes.outputs.cli_only == 'true' && (needs.cli-linux.result != 'success' || needs.cli-hosted.result != 'success')
+        run: exit 1
+      - name: Require the selected CLI build matrix
+        if: needs.changes.outputs.cli_build == 'true' && needs.cli-build.result != 'success'
+        run: exit 1
       - name: All selected checks passed
         run: echo "Cageforge CI routing and selected checks passed."

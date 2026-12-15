@@ -6,6 +6,10 @@ on:
   # remains available for an explicit rerun.
   workflow_call:
     inputs:
+      cli_only:
+        description: Run only the CLI checks inside the guest
+        type: boolean
+        default: false
       offline_unix:
         description: Test offline Unix socket grants on a Landlock ABI 9 guest
         required: false
@@ -62,7 +66,7 @@ env:
   CAGEFORGE_VM_IMAGE_SHA256: ${{ inputs.offline_unix && '9ef2243a4319e43164ab11d61e324efa0dd19ed850979d10c3a6e44feb5684c5' || '6e40c07ae715f744f84af0bec76415cc1987dd115b4b8de437818561f01a3733' }}
 
 concurrency:
-  group: cageforge-native-linux-vm-${{ inputs.offline_unix }}-${{ inputs.pr_number || github.ref }}
+  group: cageforge-native-linux-vm-${{ inputs.cli_only && 'cli' || 'backend' }}-${{ inputs.offline_unix }}-${{ inputs.pr_number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -185,6 +189,17 @@ jobs:
           printf '%s  %s\n' "$CAGEFORGE_VM_IMAGE_SHA256" "$image" | \
             sha256sum --check --status
           echo "CAGEFORGE_VM_IMAGE=$image" >>"$GITHUB_ENV"
+
+      - name: Select the CLI suite
+        if: inputs.cli_only
+        run: |
+          cat > ci/vm-suites/native/run.sh <<'GUEST'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          export PATH=/home/ubuntu/.cargo/bin:$PATH
+          cd "${CAGEFORGE_SOURCE_ROOT:?}"
+          exec bash ci/check-cli.sh
+          GUEST
 
       - name: Select the focused offline IPC suite for the newer kernel
         if: inputs.offline_unix
