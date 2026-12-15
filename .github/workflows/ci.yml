@@ -297,6 +297,11 @@ jobs:
                 java_binding=true
                 python_binding=true
                 ;;
+              crates/cageforge-config/examples/build.toml)
+                linux_sandbox=true
+                macos_sandbox=true
+                windows_sandbox=true
+                ;;
               .github/workflows/native-linux-vm.yml)
                 linux_sandbox=true
                 ;;
@@ -1258,6 +1263,9 @@ jobs:
         run: |
           cargo build --locked -p cageforge-cli
           python3 ci/service-startup-trace.py target/debug/cageforge-cli
+      - name: Clone and build with the restricted build profile
+        run: python3 ci/build-profile.py target/debug/cageforge-cli
+
   native-windows:
     name: "Windows sandbox (${{ matrix.host }}, ${{ matrix.feature_mode }})"
     needs: changes
@@ -1417,6 +1425,12 @@ jobs:
           cargo build --locked -p cageforge-windows --bins -p cageforge-cli
           target/debug/cageforge-cli.exe setup install
           python ci/service-startup-trace.py target/debug/cageforge-cli.exe --audit-windows-fixture
+      - name: Clone and build with the restricted build profile
+        if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
+        run: |
+          cargo build --locked -p cageforge-windows --bins -p cageforge-cli
+          target/debug/cageforge-cli.exe setup install
+          python ci/build-profile.py target/debug/cageforge-cli.exe
       - name: Upload Windows native test report
         if: ${{ failure() && hashFiles('test-reports/**') != '' }}
         uses: actions/upload-artifact@v7

@@ -182,7 +182,7 @@ fn run() -> Result<(), String> {
     match mode.as_str() {
         "denied-read" => denied_read(),
         #[cfg(target_os = "windows")]
-        "direct-schannel" => check_schannel_client(),
+        "schannel" => check_schannel_client(),
         #[cfg(target_os = "windows")]
         "internet-client-present" => check_internet_client(true),
         #[cfg(target_os = "windows")]

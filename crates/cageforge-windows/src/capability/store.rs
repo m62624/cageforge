@@ -157,7 +157,7 @@ impl CapabilityStateStore {
         &self,
     ) -> Result<CapabilityActiveLease, CapabilityStateStoreError> {
         let file = self.open_protected_file(&self.lock_path)?;
-        match CapabilityLock::acquire_file(file, 1, false, true, "active-sandbox lifetime") {
+        match CapabilityLock::acquire_file(file, 1, false, None, "active-sandbox lifetime") {
             Err(CapabilityLockError::Acquire {
                 code: ERROR_LOCK_VIOLATION,
                 ..
@@ -171,7 +171,7 @@ impl CapabilityStateStore {
         &self,
     ) -> Result<Option<CapabilityLocalIpcLease>, CapabilityStateStoreError> {
         let file = self.open_protected_file(&self.lock_path)?;
-        let lock = match CapabilityLock::acquire_file(file, 2, true, true, "local-IPC ACL") {
+        let lock = match CapabilityLock::acquire_file(file, 2, true, None, "local-IPC ACL") {
             Ok(lock) => lock,
             Err(CapabilityLockError::Acquire {
                 code: ERROR_LOCK_VIOLATION,
@@ -186,7 +186,7 @@ impl CapabilityStateStore {
         &self,
     ) -> Result<CapabilityUninstallGuard, CapabilityStateStoreError> {
         let file = self.open_protected_file(&self.lock_path)?;
-        match CapabilityLock::acquire_file(file, 1, true, true, "setup-uninstall exclusion") {
+        match CapabilityLock::acquire_file(file, 1, true, None, "setup-uninstall exclusion") {
             Err(CapabilityLockError::Acquire {
                 code: ERROR_LOCK_VIOLATION,
                 ..
@@ -208,8 +208,14 @@ impl CapabilityStateStore {
 
     fn lock(&self) -> Result<CapabilityLock, CapabilityStateStoreError> {
         let file = self.open_protected_file(&self.lock_path)?;
-        CapabilityLock::acquire_file(file, 0, true, false, "capability-state mutation")
-            .map_err(Into::into)
+        CapabilityLock::acquire_file(
+            file,
+            0,
+            true,
+            Some(&self.state_path),
+            "capability-state mutation",
+        )
+        .map_err(Into::into)
     }
 
     #[allow(unsafe_code)]
