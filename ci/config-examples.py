@@ -107,8 +107,24 @@ def network(cli, root, work):
         worker.start()
         try:
             url = f"http://127.0.0.1:{origin.server_port}/probe"
-            run_example(cli, root, work, "direct-network", f"/usr/bin/curl -q --noproxy '*' -fsS {url}",
-                        ["curl.exe", "-q", "--noproxy", "*", "-fsS", url])
+            if WINDOWS:
+                curl = Path(os.environ["SystemRoot"]) / "System32/curl.exe"
+                arguments = ["-q", "--noproxy", "*", "-fsS", url]
+                failures = []
+                for label, command in [
+                    ("curl.exe", ["curl.exe", *arguments]),
+                    ("cmd.exe -> curl.exe", ["cmd.exe", "/d", "/c", curl, *arguments]),
+                ]:
+                    try:
+                        run_example(cli, root, work, "direct-network", "", command)
+                        print(f"Direct localhost ({label}): passed", flush=True)
+                    except (AssertionError, subprocess.TimeoutExpired) as error:
+                        failures.append(f"Direct localhost ({label}): {error}")
+                if failures:
+                    raise AssertionError("\n".join(failures))
+            else:
+                run_example(cli, root, work, "direct-network",
+                            f"/usr/bin/curl -q --noproxy '*' -fsS {url}", "")
         finally:
             origin.shutdown()
             worker.join()
