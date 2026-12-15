@@ -1,5 +1,7 @@
 # Cageforge TOML examples
 
+> **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
+
 Choose the example for the command you want to run. Copy the linked smoke profile outside a disposable workspace. From inside the workspace, run the installed CLI with the path to that copy. The command asks for preflight approval unless you pass `--approve`.
 
 | Profile | Command | Output |
