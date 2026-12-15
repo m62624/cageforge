@@ -1002,6 +1002,8 @@ jobs:
           python3 ci/service-startup-trace.py target/debug/cageforge-cli
       - name: Clone and build with the restricted build profile
         run: python3 ci/build-profile.py target/debug/cageforge-cli
+      - name: Run the configuration examples on macOS
+        run: python3 ci/config-examples.py target/debug/cageforge-cli offline network
 
   native-windows:
     name: "Windows sandbox (${{ matrix.host }}, ${{ matrix.feature_mode }})"
@@ -1109,6 +1111,12 @@ jobs:
           cargo build --locked -p cageforge-windows --bins -p cageforge-cli
           target/debug/cageforge-cli.exe setup install
           python ci/build-profile.py target/debug/cageforge-cli.exe
+      - name: Run offline configuration examples on Windows Server
+        if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
+        run: python ci/config-examples.py target/debug/cageforge-cli.exe offline
+      - name: Run network configuration examples on Windows with PSEC
+        if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
+        run: python ci/config-examples.py target/debug/cageforge-cli.exe network
       - name: Upload Windows native test report
         if: ${{ failure() && hashFiles('test-reports/**') != '' }}
         uses: actions/upload-artifact@v7

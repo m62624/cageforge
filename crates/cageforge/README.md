@@ -16,6 +16,8 @@ application. If you need a ready-to-use terminal wrapper for launching an
 explicit program, install `cageforge-cli`; it uses this crate and the same
 native backend instead of implementing a separate sandbox.
 
+Browse the [portable and platform-specific TOML examples](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#choose-a-policy) for runnable commands, filesystem rules, networking and approval.
+
 ## Add the crate
 
 ```toml

@@ -2700,10 +2700,13 @@ fn localhost_port_rule_applies_to_http_and_socks5() {
     let backend = backend();
     for protocol in ["http", "socks5"] {
         let (allowed, server) = start_http_server();
-        let network = NetworkPolicy::enabled()
-            .with_domain_mode(DomainMode::Restricted)
-            .with_domain(format!("localhost:{}", allowed.port()), DomainAccess::Allow)
-            .expect("single allowed port");
+        let template = include_str!("../../cageforge-config/examples/network-gateway.toml");
+        let source = template.replace("localhost:8080", &format!("localhost:{}", allowed.port()));
+        let profile = Config::from_toml(&source)
+            .expect("gateway example")
+            .resolve_for_platform("local-tools", PlatformId::Linux)
+            .expect("local-tools profile");
+        let network = profile.policy().network().clone();
         let command = CommandSpec::new("/bin/sh").expect("shell").with_args([
             "-c",
             r#"
@@ -2984,12 +2987,18 @@ fn offline_only_connects_to_an_explicit_unix_socket() {
     for mode in ["offline-socket", "offline-no-socket"] {
         let mut network = NetworkPolicy::disabled();
         if mode == "offline-socket" {
-            network = network
-                .with_local_ipc(
-                    LocalIpcEndpoint::unix_socket(&path).expect("absolute path"),
-                    DomainAccess::Allow,
-                )
-                .expect("Unix permission");
+            let source = include_str!("../../cageforge-config/examples/local-ipc-platforms.toml")
+                .replace(
+                    "/run/tool/service.sock",
+                    path.to_str().expect("fixture socket path"),
+                );
+            network = Config::from_toml(&source)
+                .expect("local IPC example")
+                .resolve_default_for_platform(PlatformId::Linux)
+                .expect("host IPC profile")
+                .policy()
+                .network()
+                .clone();
         }
         assert_eq!(network.mode(), cageforge_policy::NetworkMode::Disabled);
         let policy = SandboxPolicy::new(FilesystemPolicy::unrestricted(), network);

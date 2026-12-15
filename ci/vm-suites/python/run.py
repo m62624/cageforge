@@ -2,14 +2,16 @@
 """Python wheel consumer executed inside the native QEMU guest."""
 
 import atexit
+from contextlib import ExitStack
 import json
+import os
 import shutil
 import tempfile
 import threading
 import time
 from pathlib import Path
 
-from cageforge import Cageforge, CageforgeLaunchError, CageforgeProcessError, RuntimeContext
+from cageforge import Cageforge, CageforgeLaunchError, CageforgeProcessError, PermissionApprover, RuntimeContext
 
 
 smoke_directory = Path(tempfile.mkdtemp(prefix="cageforge-python-smoke-")).resolve()
@@ -123,4 +125,21 @@ try:
 finally:
     runtime.close()
 
+# Use the shipped on-demand profile in the Linux guest, where native Python
+# execution is available. The other native consumers exercise it via pytest.
+source = Path(os.environ["CAGEFORGE_SOURCE_ROOT"])
+profile = source / "crates/cageforge-config/examples/permission-on-demand.toml"
+with tempfile.TemporaryDirectory() as outside, ExitStack() as owned:
+    additional = Path(outside) / "approved-input"
+    additional.write_text("approved", encoding="utf-8")
+    runtime = Cageforge.from_toml(profile.read_text(), context=RuntimeContext(smoke_directory))
+    owned.callback(runtime.close)
+    escalation = runtime.request_escalation(filesystem=[("read", str(additional))], network=[],
+                                            reason="read a host-approved file")
+    owned.callback(escalation.close)
+    grant = PermissionApprover().approve_escalation(escalation)
+    owned.callback(grant.close)
+    process = runtime.launch_escalated(escalation, grant)
+    owned.callback(process.close)
+    assert process.wait().exit_code == 0
 print("python-consumer-smoke=ok")

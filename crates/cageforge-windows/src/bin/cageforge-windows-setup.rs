@@ -38,6 +38,10 @@ mod capability_state_setup;
 #[path = "../firewall_contract.rs"]
 mod firewall_contract;
 #[cfg(target_os = "windows")]
+#[path = "../named_capability.rs"]
+#[allow(dead_code)] // Setup only derives the volume capability.
+mod named_capability;
+#[cfg(target_os = "windows")]
 #[path = "../native_strings.rs"]
 mod native_strings;
 #[cfg(target_os = "windows")]
@@ -67,6 +71,9 @@ mod setup_state;
 #[cfg(target_os = "windows")]
 #[path = "../setup/state_path.rs"]
 mod setup_state_path;
+#[cfg(target_os = "windows")]
+#[path = "../volume_acl.rs"]
+mod volume_acl;
 #[cfg(target_os = "windows")]
 mod windows_setup;
 

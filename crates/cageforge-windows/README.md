@@ -42,6 +42,8 @@ Cageforge checks the capabilities required by the selected route before starting
 
 If the required capability is missing, preparation returns `windows_psec_unavailable`. For an offline command, explicitly select `network.mode = "disabled"`. This mode works without PSEC and keeps IP networking blocked. Named-pipe policy applies independently of these build numbers.
 
+Browse the [Windows TOML examples](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#windows) for runnable commands, filesystem rules, networking and approval.
+
 ## Sandbox model
 
 Each `spawn` creates one sandbox boundary around one command and its complete

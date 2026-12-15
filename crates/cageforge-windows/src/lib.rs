@@ -33,6 +33,7 @@ mod process;
 mod psec;
 mod runner;
 mod setup;
+mod volume_acl;
 mod win;
 
 pub(crate) use setup::pinned::file as setup_pinned_file;

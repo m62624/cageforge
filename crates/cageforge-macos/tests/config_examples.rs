@@ -33,10 +33,13 @@ fn toml_examples() -> Vec<PathBuf> {
 }
 
 fn resolves_on_macos(path: &Path) -> bool {
-    let path = path.to_string_lossy();
-    !path.contains("platform-targets-windows")
-        && !path.contains("runnable/linux")
-        && !path.contains("runnable/windows")
+    if path.components().any(|part| part.as_os_str() == "runnable") {
+        return path
+            .parent()
+            .is_some_and(|parent| parent.ends_with("runnable/macos"));
+    }
+    path.file_name()
+        .is_none_or(|name| name != "platform-targets-windows.toml")
 }
 
 #[test]

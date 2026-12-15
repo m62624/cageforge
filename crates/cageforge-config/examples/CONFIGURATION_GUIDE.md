@@ -444,16 +444,10 @@ Cageforge.fromTomlFile(configPath, "smoke", context).use { sandbox ->
 
 ## Validation
 
-The configuration test suite parses every checked-in `.toml` fixture. Each
-target-specific native crate also loads the fixtures through the Rust API and
-resolves host-compatible profiles on its matching Linux, macOS, or Windows
-runner. Its native backend test launches the matching `runnable/*/smoke.toml`
-profile through `Config`, policy composition, and the backend API, then checks
-the command output. The files under `runnable/` remain copyable platform-
-specific launch examples, but CI does not invoke them through a separate CLI
-smoke step. The remaining fixtures are deliberately parse-and-resolve examples because they
-describe policy, inheritance, platform syntax, or an external service rather
-than one universally runnable command. Run the portable fixture check locally:
+The [example catalog](README.md) identifies host requirements and sample paths.
+The configuration tests parse every TOML file and resolve the applicable profiles on each host. Native jobs exercise the examples with real processes, temporary workspaces and local services. Windows Server covers offline behavior; Windows 11 ARM64 covers networking with PSEC. Linux exercises the offline socket grant in the ABI 9 guest. The strict Windows target reference is an expected preparation error.
+
+To run the portable configuration checks:
 
 ```console
 cargo test --locked -p cageforge-config --all-targets

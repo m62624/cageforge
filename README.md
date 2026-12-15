@@ -62,6 +62,8 @@ For application integration, use the [Rust facade](crates/cageforge/README.md),
 The facade selects the native backend automatically. The three platform guides
 above cover host-specific requirements and access controls.
 
+Choose a [TOML example by platform and task](crates/cageforge-config/examples/README.md) for an offline command, a restricted build, local IPC or approval.
+
 ## Start with the cageforge crate
 
 Most applications should begin with [`cageforge`](https://crates.io/crates/cageforge).

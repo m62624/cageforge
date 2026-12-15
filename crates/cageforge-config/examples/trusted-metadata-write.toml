@@ -3,6 +3,7 @@
 default_profile = "metadata-writer"
 
 [profiles.metadata-writer]
+workspace_roots = { "." = true }
 description = "Trusted metadata maintenance workflow"
 
 [profiles.metadata-writer.filesystem]
@@ -14,9 +15,12 @@ rules = [
 ]
 
 [profiles.metadata-writer.filesystem.security]
-# A future harness/backend may reject this request even though the config
-# model can represent it explicitly.
+# Select this exception only for a workspace where the command may edit .git.
 dangerously_allow_git_write = true
 
 [profiles.metadata-writer.network]
 mode = "disabled"
+
+# The Windows sandbox token and each pipe ACL govern named-pipe access.
+[profiles.metadata-writer.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

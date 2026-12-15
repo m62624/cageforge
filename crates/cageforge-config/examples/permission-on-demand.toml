@@ -20,3 +20,19 @@ rules = [
 
 [profiles.tool.network]
 mode = "disabled"
+
+# The Windows sandbox token and each pipe ACL govern named-pipe access.
+[profiles.tool.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+
+[profiles.tool.platforms.linux.command]
+program = "/bin/echo"
+args = ["approved"]
+
+[profiles.tool.platforms.macos.command]
+program = "/bin/echo"
+args = ["approved"]
+
+[profiles.tool.platforms.windows.command]
+program = 'C:\Windows\System32\cmd.exe'
+args = ["/d", "/c", "echo", "approved"]

@@ -6,6 +6,8 @@
 mod package_reads;
 #[path = "support/psec.rs"]
 mod psec;
+#[path = "support/volume_dacl.rs"]
+mod volume_dacl;
 
 use std::ffi::c_void;
 use std::fs;
@@ -601,9 +603,15 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
     }
     let (command, effective, context) = request_with_full_filesystem_environment(
         &workspace,
-        NetworkPolicy::disabled()
-            .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
-            .expect("explicit OS policy"),
+        Config::from_toml(include_str!(
+            "../../cageforge-config/examples/local-ipc-platforms.toml"
+        ))
+        .expect("local IPC example")
+        .resolve_default_for_platform(PlatformId::Windows)
+        .expect("Windows IPC profile")
+        .policy()
+        .network()
+        .clone(),
         access_fixture_command(&fixture),
         environment,
     );
@@ -2137,7 +2145,12 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         armed: true,
     };
 
+    let windows = PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot"));
+    let volume = windows.ancestors().last().expect("system volume root");
+    let original_acl = volume_dacl::Snapshot::read(volume);
     let first = setup.install().expect("first elevated setup");
+    let installed_acl = volume_dacl::Snapshot::read(volume);
+    installed_acl.assert_install_delta(&original_acl);
     assert_ne!(
         first.accounts().offline_sid(),
         first.accounts().online_sid()
@@ -2204,6 +2217,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         .expect("credential file symlink");
 
     let second = setup.install().expect("idempotent elevated setup");
+    assert_eq!(volume_dacl::Snapshot::read(volume), installed_acl);
     assert_eq!(
         fs::read(&credential_reparse_target).expect("read credential reparse target"),
         b"must remain unchanged",
@@ -2755,6 +2769,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         )
     });
     cleanup.armed = false;
+    assert_eq!(volume_dacl::Snapshot::read(volume), original_acl);
     assert!(
         !protected.exists(),
         "uninstall removed exact materialized path"

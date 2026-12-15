@@ -5,6 +5,7 @@
 default_profile = "read-only"
 
 [profiles.read-only]
+workspace_roots = { "." = true }
 description = "Read project files and deny outbound networking"
 
 [profiles.read-only.filesystem]
@@ -16,3 +17,7 @@ rules = [
 
 [profiles.read-only.network]
 mode = "disabled"
+
+# The Windows sandbox token and each pipe ACL govern named-pipe access.
+[profiles.read-only.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

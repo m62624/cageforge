@@ -21,3 +21,7 @@ rules = [
 
 [profiles.session-tool.network]
 mode = "disabled"
+
+# The Windows sandbox token and each pipe ACL govern named-pipe access.
+[profiles.session-tool.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

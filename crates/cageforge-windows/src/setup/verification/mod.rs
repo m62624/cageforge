@@ -90,6 +90,15 @@ pub(super) fn verify(
     details: &WindowsSetupDetails,
     setup_marker: fs::File,
 ) -> Result<(), WindowsSetupVerificationError> {
+    if !crate::volume_acl::SystemVolume::open(false)
+        .and_then(|root| root.inspect(details.owner_sid()))
+        .map_err(WindowsSetupVerificationError::VolumeSync)?
+        .present()
+    {
+        return Err(WindowsSetupVerificationError::VolumeSync(
+            std::io::Error::other("missing synchronize ACE"),
+        ));
+    }
     let state = details.state_directory();
     let [active_port, _] = crate::firewall_contract::proxy_port_pair_for_state_directory(state);
     if details.proxy_ports() != [active_port] {

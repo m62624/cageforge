@@ -64,3 +64,16 @@ set = { CI_JOB = "cageforge" }
 
 [profiles.ci.command.timeout]
 mode = "backend-default"
+
+# The Windows sandbox token and each pipe ACL govern named-pipe access.
+[profiles.base.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+
+# Windows delegates pathname sockets to the OS while enforcing the IP allowlist.
+[profiles.base.platforms.windows.network]
+unix_socket_mode = "enabled"
+
+# Preserve the Windows and local application-data paths used at process startup.
+[profiles.base.platforms.windows.command.environment]
+inherit = "core"
+filters = { SystemRoot = "include", LOCALAPPDATA = "include" }

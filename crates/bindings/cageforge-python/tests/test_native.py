@@ -292,7 +292,7 @@ def test_on_demand_escalation_relaunches_with_a_new_grant(tmp_path: Path) -> Non
     context = RuntimeContext(tmp_path)
     additional = tmp_path / "approved-input"
     additional.mkdir()
-    toml = smoke_toml().replace('mode = "preflight"', 'mode = "on-demand"')
+    toml = (ROOT / "crates/cageforge-config/examples/permission-on-demand.toml").read_text(encoding="utf-8")
     runtime = Cageforge.from_toml(toml, context=context)
     escalation = runtime.request_escalation(
         filesystem=[("read", str(additional))],
@@ -321,7 +321,7 @@ def test_on_demand_escalation_rejects_unsupported_capability(tmp_path: Path) -> 
     require_linux_guest()
     ensure_windows_setup()
     context = runtime_context(tmp_path)
-    toml = smoke_toml().replace('mode = "preflight"', 'mode = "on-demand"')
+    toml = (ROOT / "crates/cageforge-config/examples/permission-on-demand.toml").read_text(encoding="utf-8")
     runtime = Cageforge.from_toml(toml, context=context)
     try:
         with pytest.raises(CageforgeEscalationError) as caught:

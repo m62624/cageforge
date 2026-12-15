@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use cageforge_command::{CoreEnvironment, EnvironmentInput};
 use cageforge_config::Config;
 use cageforge_permissions::PlatformId;
 use cageforge_policy::FilesystemTarget;
@@ -33,20 +35,18 @@ fn toml_examples(directory: &Path) -> Vec<PathBuf> {
 }
 
 fn is_host_compatible(path: &Path) -> bool {
-    let path = path.to_string_lossy();
-    let windows_example =
-        path.contains("platform-targets-windows") || path.contains("runnable/windows");
-    let unix_example = path.contains("platform-targets-unix");
-    let linux_example = path.contains("runnable/linux");
-    let macos_example = path.contains("runnable/macos");
-    (!windows_example || cfg!(windows))
-        && (!unix_example || cfg!(unix))
-        && (!linux_example || cfg!(target_os = "linux"))
-        && (!macos_example || cfg!(target_os = "macos"))
+    if is_runnable_example(path) {
+        return path.parent().and_then(Path::file_name) == Some(std::env::consts::OS.as_ref());
+    }
+    match path.file_name().and_then(|name| name.to_str()) {
+        Some("platform-targets-windows.toml") => cfg!(windows),
+        Some("platform-targets-unix.toml") => cfg!(unix),
+        _ => true,
+    }
 }
 
 fn is_runnable_example(path: &Path) -> bool {
-    path.to_string_lossy().contains("examples/runnable/")
+    path.components().any(|part| part.as_os_str() == "runnable")
 }
 
 #[test]
@@ -90,12 +90,14 @@ fn every_checked_in_toml_example_parses_and_host_examples_resolve() {
 #[test]
 fn runnable_examples_allow_the_platform_minimal_runtime() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let mut checked_smoke = false;
     for path in toml_examples(&directory)
         .into_iter()
         .filter(|path| is_runnable_example(path) && is_host_compatible(path))
     {
         let source = fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+        checked_smoke |= path.file_name().is_some_and(|name| name == "smoke.toml");
         let resolved = Config::from_toml(&source)
             .unwrap_or_else(|error| panic!("{} should parse: {error}", path.display()))
             .resolve_default_for_platform(
@@ -108,9 +110,48 @@ fn runnable_examples_allow_the_platform_minimal_runtime() {
                 .filesystem()
                 .entries()
                 .iter()
-                .any(|entry| matches!(entry.target(), FilesystemTarget::Scope(selector) if selector.is_minimal_scope())),
+                .any(|entry| entry.access() == cageforge_policy::AccessMode::Read && matches!(entry.target(), FilesystemTarget::Scope(selector) if selector.is_minimal_scope())),
             "{} must explicitly allow the platform minimal runtime",
             path.display()
         );
+    }
+    assert!(checked_smoke, "the host smoke profile must be checked");
+}
+
+#[test]
+fn filtered_windows_examples_preserve_startup_paths() {
+    let root = OsStr::new(r"D:\Windows");
+    let app_data = OsStr::new(r"D:\Profiles\Example\AppData\Local");
+    let paths = [("SystemRoot", root), ("LOCALAPPDATA", app_data)];
+    let vars = paths.map(|(name, value)| (OsStr::new(name).to_owned(), value.to_owned()));
+    let core = EnvironmentInput::core(CoreEnvironment::from_selected(vars.clone()).unwrap());
+    for (source, input) in [
+        (
+            include_str!("../examples/environment-order.toml"),
+            EnvironmentInput::all(vars).unwrap(),
+        ),
+        (
+            include_str!("../examples/workspace-development.toml"),
+            core.clone(),
+        ),
+        (include_str!("../examples/profile-inheritance.toml"), core),
+    ] {
+        let profile = Config::from_toml(source)
+            .unwrap()
+            .resolve_default_for_platform(PlatformId::Windows)
+            .unwrap();
+        let env = profile
+            .command()
+            .unwrap()
+            .environment()
+            .apply_to(input)
+            .unwrap();
+        for (name, expected) in paths {
+            assert_eq!(
+                env.variables().get(OsStr::new(name)).map(|s| s.as_os_str()),
+                Some(expected),
+                "missing Windows startup variable {name}"
+            );
+        }
     }
 }

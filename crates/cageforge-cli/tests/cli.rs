@@ -403,6 +403,20 @@ fn service_startup_trace_preserves_config_read_outcomes() {
 
 #[cfg(all(feature = "linux-bundled-bubblewrap", target_os = "linux"))]
 #[test]
+fn configuration_examples_launch_native_commands() {
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ci/config-examples.py");
+    let status = ProcessCommand::new("python3")
+        .arg(script)
+        .arg(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .args(["offline", "network"])
+        .status()
+        .expect("run the configuration examples");
+    assert!(status.success(), "configuration examples returned {status}");
+}
+
+#[cfg(all(feature = "linux-bundled-bubblewrap", target_os = "linux"))]
+#[test]
 fn build_profile_clones_and_builds_with_a_cold_cache() {
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ci/build-profile.py");
     let status = ProcessCommand::new("python3")

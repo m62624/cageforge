@@ -12,9 +12,8 @@ These rules are mandatory:
 1. Cageforge is an independent project, not affiliated with, sponsored by, or
    endorsed by OpenAI. Its public crates, APIs, and branding must not use
    `Codex` or `OpenAI` except for accurate provenance and attribution.
-2. The implementation is derived from open-source sandboxing code in OpenAI
-   Codex. Never remove upstream copyright, attribution, NOTICE, or license
-   information.
+2. Cageforge’s sandbox API and behavior were informed by OpenAI Codex.
+   Never remove upstream copyright, attribution, NOTICE, or license information.
 3. Every source-derived file must record its upstream repository path and
    commit, retain applicable original copyright, and identify material changes
    made for Cageforge.
