@@ -214,7 +214,14 @@ jobs:
             build-essential pkg-config libcap-dev
       - name: Check workspace packages publish cleanly
         if: matrix.target == 'Linux'
-        run: cargo publish --workspace --dry-run --locked
+        run: |
+          set -euo pipefail
+          # Verify this revision's tarballs together even when main still has a published version.
+          if ! cargo set-version --version >/dev/null 2>&1; then cargo install cargo-edit --locked; fi
+          git worktree add --quiet --detach "$RUNNER_TEMP/package-check" HEAD
+          cd "$RUNNER_TEMP/package-check"
+          cargo set-version --workspace "0.0.0-ci.g$GITHUB_SHA"
+          cargo publish --workspace --dry-run --locked --allow-dirty
       - name: Check formatting
         if: matrix.target == 'Linux'
         run: bash ci/cargo-common.sh fmt -- --check
