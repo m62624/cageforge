@@ -28,6 +28,9 @@ pub(crate) mod offline_ipc;
 mod bridge;
 #[path = "hardening/environment.rs"]
 mod environment;
+#[cfg(all(target_env = "gnu", target_pointer_width = "64"))]
+#[path = "hardening/file_observation.rs"]
+mod file_observation;
 
 use crate::error::{
     LinuxHardeningError, LinuxHardeningOperation, LinuxHelperRuntimeFailure,
@@ -506,6 +509,8 @@ fn prepare_trace_supervision(
 fn supervise_traced_command(
     mut supervisor: TraceSupervisor,
 ) -> Result<ExitStatus, LinuxHardeningError> {
+    #[cfg(all(target_env = "gnu", target_pointer_width = "64"))]
+    let mut observations = file_observation::Observation::default();
     continue_tracee(supervisor.root_pid, 0)?;
     loop {
         let mut status = 0;
@@ -522,6 +527,10 @@ fn supervise_traced_command(
             });
         }
         if libc::WIFEXITED(status) || libc::WIFSIGNALED(status) {
+            #[cfg(all(target_env = "gnu", target_pointer_width = "64"))]
+            if file_observation::ENABLED {
+                observations.exited(pid);
+            }
             supervisor.tracees.remove(&pid);
             if pid == supervisor.root_pid {
                 return Ok(ExitStatus::from_raw(status));
@@ -537,6 +546,12 @@ fn supervise_traced_command(
 
         if supervisor.tracees.insert(pid) {
             set_trace_options(pid)?;
+            continue_tracee(pid, 0)?;
+            continue;
+        }
+        #[cfg(all(target_env = "gnu", target_pointer_width = "64"))]
+        if file_observation::ENABLED && libc::WSTOPSIG(status) == (libc::SIGTRAP | 0x80) {
+            observations.stopped(pid);
             continue_tracee(pid, 0)?;
             continue;
         }
@@ -819,6 +834,12 @@ fn set_trace_options(pid: libc::pid_t) -> Result<(), LinuxHardeningError> {
         | libc::PTRACE_O_TRACEFORK
         | libc::PTRACE_O_TRACEVFORK
         | libc::PTRACE_O_TRACESECCOMP;
+    #[cfg(all(target_env = "gnu", target_pointer_width = "64"))]
+    let options = if file_observation::ENABLED {
+        options | libc::PTRACE_O_TRACESYSGOOD
+    } else {
+        options
+    };
     let result = unsafe {
         libc::ptrace(
             libc::PTRACE_SETOPTIONS,
@@ -839,9 +860,16 @@ fn set_trace_options(pid: libc::pid_t) -> Result<(), LinuxHardeningError> {
 
 #[allow(unsafe_code)]
 fn continue_tracee(pid: libc::pid_t, signal: libc::c_int) -> Result<(), LinuxHardeningError> {
+    let request = libc::PTRACE_CONT;
+    #[cfg(all(target_env = "gnu", target_pointer_width = "64"))]
+    let request = if file_observation::ENABLED {
+        libc::PTRACE_SYSCALL
+    } else {
+        request
+    };
     let result = unsafe {
         libc::ptrace(
-            libc::PTRACE_CONT,
+            request,
             pid,
             std::ptr::null_mut::<libc::c_void>(),
             signal as usize as *mut libc::c_void,
