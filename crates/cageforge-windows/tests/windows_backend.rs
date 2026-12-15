@@ -2157,7 +2157,11 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
             line.starts_with("type=AccessAllowed flags=0 mask=1048576 sid=S-1-15-3-")
                 && !original_acl.lines().any(|original| original == *line)
         })
-        .expect("one new non-inheriting synchronize rule for the installation");
+        .unwrap_or_else(|| {
+            panic!(
+                "expected one new non-inheriting synchronize rule on {volume:?}\nbefore install:\n{original_acl}after install:\n{installed_acl}"
+            )
+        });
     retained.remove(added);
     assert!(retained.into_iter().eq(original_acl.lines()));
     assert_ne!(
