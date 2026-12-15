@@ -4,6 +4,7 @@
 
 use std::fs::File;
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
+use std::path::Path;
 
 use thiserror::Error;
 use windows_sys::Win32::Foundation::{
@@ -18,8 +19,8 @@ use windows_sys::Win32::System::IO::{
     CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED,
 };
 
-// This bounds the entire queue of durable ACL transactions, including other hosts.
-const MUTATION_QUEUE_TIMEOUT_MS: u32 = 120_000;
+const MUTATION_STALL_MS: u32 = 120_000;
+const MAX_WAIT_WINDOWS: u32 = 5;
 
 pub(crate) struct CapabilityLock {
     file: File,
@@ -43,7 +44,7 @@ impl CapabilityLock {
         file: File,
         offset: u32,
         exclusive: bool,
-        fail_immediately: bool,
+        progress_journal: Option<&Path>,
         purpose: &'static str,
     ) -> Result<Self, CapabilityLockError> {
         let flags = if exclusive {
@@ -51,8 +52,16 @@ impl CapabilityLock {
         } else {
             0
         };
-        if !fail_immediately {
-            return Self::acquire_queued(file, offset, flags, purpose, MUTATION_QUEUE_TIMEOUT_MS);
+        if let Some(path) = progress_journal {
+            return Self::acquire_queued(file, offset, flags, purpose, MUTATION_STALL_MS, || {
+                // Metadata is only a hint to keep waiting. Authority always comes
+                // from the pinned lock and the verified state read after acquisition.
+                let metadata = std::fs::symlink_metadata(path).ok()?;
+                if !metadata.is_file() {
+                    return None;
+                }
+                Some((metadata.modified().ok()?, metadata.len()))
+            });
         }
         let mut operation = OVERLAPPED::default();
         operation.Anonymous.Anonymous.Offset = offset;
@@ -76,12 +85,13 @@ impl CapabilityLock {
     }
 
     #[allow(unsafe_code)]
-    fn acquire_queued(
+    fn acquire_queued<T: PartialEq>(
         file: File,
         offset: u32,
         flags: u32,
         purpose: &'static str,
-        timeout_ms: u32,
+        interval_ms: u32,
+        mut journal_progress: impl FnMut() -> Option<T>,
     ) -> Result<Self, CapabilityLockError> {
         // Reopen the pinned object by handle. The private handle has exactly one
         // asynchronous operation, so its signalled state belongs to this request.
@@ -108,10 +118,28 @@ impl CapabilityLock {
                 return Err(CapabilityLockError::Acquire { purpose, code });
             }
             let mut transferred = 0;
-            if unsafe { GetOverlappedResultEx(handle, &operation, &mut transferred, timeout_ms, 0) }
-                == 0
-            {
+            let mut previous = journal_progress();
+            let mut windows = 0u32;
+            loop {
+                windows += 1;
+                if unsafe {
+                    GetOverlappedResultEx(handle, &operation, &mut transferred, interval_ms, 0)
+                } != 0
+                {
+                    break;
+                }
                 let code = unsafe { GetLastError() };
+                if code == WAIT_TIMEOUT && windows < MAX_WAIT_WINDOWS {
+                    let current = journal_progress();
+                    if previous
+                        .as_ref()
+                        .zip(current.as_ref())
+                        .is_some_and(|(a, b)| a != b)
+                    {
+                        previous = current;
+                        continue;
+                    }
+                }
                 // Cancellation can race acquisition. Drain before the OVERLAPPED
                 // leaves scope; closing this handle releases any late acquisition.
                 unsafe {
@@ -121,7 +149,7 @@ impl CapabilityLock {
                 return Err(if code == WAIT_TIMEOUT {
                     CapabilityLockError::Timeout {
                         purpose,
-                        timeout_ms: timeout_ms.into(),
+                        timeout_ms: u128::from(interval_ms) * u128::from(windows),
                     }
                 } else {
                     CapabilityLockError::Acquire { purpose, code }
@@ -160,10 +188,17 @@ mod tests {
         let path = directory.path().join("state.lock");
         File::create(&path).unwrap();
         let open = || File::open(&path).unwrap();
-        let take = || CapabilityLock::acquire_file(open(), 0, true, true, "fixture");
+        let take = || CapabilityLock::acquire_file(open(), 0, true, None, "fixture");
         let holder = take().unwrap();
         assert!(matches!(
-            CapabilityLock::acquire_queued(open(), 0, LOCKFILE_EXCLUSIVE_LOCK, "fixture", 20),
+            CapabilityLock::acquire_queued(
+                open(),
+                0,
+                LOCKFILE_EXCLUSIVE_LOCK,
+                "fixture",
+                20,
+                || Some(())
+            ),
             Err(CapabilityLockError::Timeout { timeout_ms: 20, .. })
         ));
         assert!(matches!(
@@ -175,5 +210,50 @@ mod tests {
         ));
         drop(holder);
         let _next = take().unwrap();
+    }
+    #[test]
+    fn active_journal_extends_the_pending_request_with_a_finite_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("state.lock");
+        File::create(&path).unwrap();
+        let open = || File::open(&path).unwrap();
+        let take = || CapabilityLock::acquire_file(open(), 0, true, None, "fixture").unwrap();
+        let mut holder = Some(take());
+        let mut revision = 0;
+        let acquired = CapabilityLock::acquire_queued(
+            open(),
+            0,
+            LOCKFILE_EXCLUSIVE_LOCK,
+            "fixture",
+            20,
+            || {
+                revision += 1;
+                if revision == 2 {
+                    drop(holder.take());
+                }
+                Some(revision)
+            },
+        )
+        .unwrap();
+        assert_eq!(revision, 2);
+        drop(acquired);
+
+        let _held = take();
+        let mut revision = 0;
+        let result = CapabilityLock::acquire_queued(
+            open(),
+            0,
+            LOCKFILE_EXCLUSIVE_LOCK,
+            "fixture",
+            20,
+            || {
+                revision += 1;
+                Some(revision)
+            },
+        );
+        assert!(
+            matches!(result, Err(CapabilityLockError::Timeout { timeout_ms, .. })
+            if timeout_ms == u128::from(MAX_WAIT_WINDOWS) * 20)
+        );
     }
 }

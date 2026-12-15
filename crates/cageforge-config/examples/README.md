@@ -31,6 +31,7 @@ profile.
 | File | Scenario | Main concepts |
 |---|---|---|
 | [`minimal-policy.toml`](minimal-policy.toml) | Read-only policy without a command | Platform-minimal runtime, safe defaults, disabled network |
+| [`build.toml`](build.toml) | Clone an HTTPS Git repository and build with Cargo | Allowed servers, workspace-local cache, read-only toolchain paths ([setup](https://github.com/m62624/cageforge#clone-and-build-in-a-sandbox)) |
 | [`workspace-development.toml`](workspace-development.toml) | Normal writable development profile | Workspace roots, protected paths, command argv, environment, stdio, timeout |
 | [`profile-inheritance.toml`](profile-inheritance.toml) | Parent profile refined by a child | Inheritance, exact target replacement, environment filter replacement |
 | [`environment-order.toml`](environment-order.toml) | Explicit environment processing | `inherit → exclude → set/remove → include` |

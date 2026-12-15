@@ -40,6 +40,9 @@ fn concurrent_commands_read_only_their_approved_resources() {
     });
 }
 
+// Gated readers stay alive while all siblings acquire their grants, including
+// the bounded mutation queue on a slow host, and then finish through stdin.
+const GATED_READER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12 * 60);
 const GRANT_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 const PEER_DIRECTORY: &str = "CAGEFORGE_TEST_PEER_GRANT_DIRECTORY";
 
@@ -208,7 +211,9 @@ fn grant_reader(
         command,
         EnvironmentSpec::inherit_core(),
     );
-    let request = request.with_stdio(StdioSpec::captured().with_stdin(StdioMode::Pipe));
+    let request = request
+        .with_stdio(StdioSpec::captured().with_stdin(StdioMode::Pipe))
+        .with_timeout(GATED_READER_TIMEOUT);
     backend
         .spawn(
             backend
@@ -372,14 +377,22 @@ fn waiting_reader(
         command,
         EnvironmentSpec::inherit_core(),
     );
-    let request = request.with_stdio(StdioSpec::captured().with_stdin(StdioMode::Pipe));
+    let request = request
+        .with_stdio(StdioSpec::captured().with_stdin(StdioMode::Pipe))
+        .with_timeout(GATED_READER_TIMEOUT);
     let prepared = backend
         .prepare(BackendRequest::new(&request, &effective), &context)
         .unwrap();
     backend.spawn(prepared).unwrap()
 }
 fn finish_reader(mut child: WindowsChild, marker: &str) {
-    child.stdin().unwrap().write_all(b"release\r\n").unwrap();
+    if let Err(error) = child.stdin().unwrap().write_all(b"release\r\n") {
+        child.close_stdin().expect("close reader stdin");
+        panic!(
+            "failed to release {marker} reader: {error}; child result: {:?}",
+            child.wait()
+        );
+    }
     child.close_stdin().unwrap();
     assert!(child.wait().unwrap().success());
     let mut output = String::new();

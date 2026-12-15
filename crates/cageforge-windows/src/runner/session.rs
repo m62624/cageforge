@@ -83,6 +83,8 @@ pub(crate) enum RunnerSessionError {
     #[error(transparent)]
     Launch(#[from] RunnerLaunchError),
     #[error(transparent)]
+    PackageRegistration(#[from] crate::network::WindowsNetworkIngressError),
+    #[error(transparent)]
     StandardStream(#[from] WindowsStandardStreamError),
     #[error(transparent)]
     Protocol(#[from] WindowsRunnerProtocolError),
@@ -144,9 +146,10 @@ impl RunnerSession {
         request: PendingRunnerSpawnRequest,
         stdio_spec: StdioSpec,
         timeout: Option<Duration>,
+        route: Option<&crate::network::WindowsProxyRoute>,
     ) -> Result<Self, RunnerSessionStartError> {
         let boundary = launch.boundary();
-        Self::start_inner(launch, request, stdio_spec, timeout)
+        Self::start_inner(launch, request, stdio_spec, timeout, route)
             .map_err(|error| RunnerSessionStartError { error, boundary })
     }
 
@@ -155,6 +158,7 @@ impl RunnerSession {
         request: PendingRunnerSpawnRequest,
         stdio_spec: StdioSpec,
         timeout: Option<Duration>,
+        route: Option<&crate::network::WindowsProxyRoute>,
     ) -> Result<Self, RunnerSessionError> {
         let boundary = launch.boundary();
         let mut response_pipe = launch.take_response()?;
@@ -236,6 +240,9 @@ impl RunnerSession {
         };
         let confirm = || -> Result<OwnedHandle, RunnerSessionError> {
             let process = boundary.verified_child_process(process_id)?;
+            if let Some(route) = route {
+                route.register_package(&process, &boundary)?;
+            }
             write_frame(
                 &mut request_pipe,
                 RunnerMessage::ResumeVerified { process_id },

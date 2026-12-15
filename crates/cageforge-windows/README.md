@@ -60,6 +60,8 @@ state. Multiple backend instances and launches can run simultaneously with
 different filesystem and network policies without sharing their route or
 capability authority.
 
+For an HTTPS Git clone and a Cargo build with a workspace-local cache, see the [build profile and setup](https://github.com/m62624/cageforge#clone-and-build-in-a-sandbox) and its [shared TOML example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/build.toml).
+
 ## Workspace role
 
 | Crate | Role in the relationship |
@@ -383,8 +385,7 @@ launch.
 | Capability and profile SIDs | Restricted filesystem | Gives each complete effective filesystem profile its own deny authority and gives each writable root a separate allow authority. |
 | Native ACL enforcement | Restricted filesystem | Applies read, write, deny, read-only, protected-path, missing-path, and inherited-DACL rules without widening on a path race. |
 | Transactional missing-path materialization | Missing protected or read-only paths | Creates only Cageforge-owned components with their final descriptor, records a random marker, and removes them only after exact identity and descriptor checks. |
-| Restricted primary token | Every restricted launch | Drops maximum privileges and verifies the sandbox identity and capability SIDs. Disabled and proxy modes apply write-restricted token checks. Direct mode uses the verified PSEC file capability. |
-| Per-launch route SID | Proxy-routed networking | Adds one cryptographically random restricting SID to that launch's token, but never to the token default DACL or another launch. |
+| Restricted primary token | Every restricted launch | Drops maximum privileges and verifies the sandbox identity and capability SIDs. Disabled mode applies write-restricted token checks. Direct and Proxy use the verified PSEC file capability. |
 | Private desktop | Every restricted launch | Creates a launch-unique desktop in the sandbox logon session with a verified DACL; the child receives no host desktop or window-station handle. |
 | Job Object boundary | Every restricted launch | Assigns the child atomically at creation, enables kill-on-close and all configured UI restrictions, and disallows breakaway. |
 | Explicit HANDLE list | Every restricted launch | Passes only the three validated standard-stream endpoints to the child; unrelated inheritable handles cannot cross the boundary. |
@@ -394,8 +395,8 @@ launch.
 | Local named-pipe policy | Native Windows commands | Strict mode refuses launch. An explicit `os_policy` choice uses the sandbox token and the permissions on each pipe. |
 | Offline firewall and WFP deny boundary | Disabled and proxy-routed networking | Blocks direct outbound and loopback access for the offline account; failure to verify WFP is fatal. |
 | Direct networking account separation | Unrestricted direct networking | Uses the separately verified online account for direct sockets without weakening restricted filesystem enforcement. |
-| Four-tuple PID attribution | Proxy-routed networking | Maps an accepted IPv4 connection to its owning PID, pins process identity against PID reuse, and reads the exact token restriction set. |
-| Exact per-process route selection | Proxy-routed networking | Enters a route only when exactly one registered route SID matches the client token; missing, stale, duplicate, and foreign routes fail closed. |
+| Four-tuple PID attribution | Proxy-routed networking | Maps an accepted IPv4 connection to its owning PID, pins process identity against PID reuse, and reads its AppContainer package SID. |
+| Exact per-process route selection | Proxy-routed networking | Requires one live route for the client package and verifies that the connection owner belongs to its Job. |
 | Exact gateway target verification | HTTP and SOCKS5 routing | Resolves once, checks the effective policy, and verifies the exact `SocketAddr` immediately before connecting. |
 | Environment isolation | Every launch | Selects `all`, `core`, or `none` through typed transformations, canonicalizes Windows variable identity, terminates the environment block correctly, and owns proxy overrides. |
 | Timeout and complete-tree termination | Backend-default or explicit timeout, kill, drop, and parent loss | Terminates the runner-owned Job boundary and descendants, closes pipes, stops watchdogs, and releases routes and ACL leases in a deterministic order. |
@@ -438,14 +439,12 @@ native restricted launch. An unrestricted filesystem request is rejected by
 common capability preflight; Windows never widens ownership by launching it as
 the caller's current identity.
 
-For domain, local-address, or resolved-target restrictions, the backend creates
-one random route SID and registers one gateway policy for that launch. The
-fixed IPv4 loopback ingress shares one port between HTTP and SOCKS5, attributes the
-connection by the reversed TCP four-tuple, checks the process creation identity
-and token, and selects exactly one route. The route then enters the independent
-Cageforge HTTP or SOCKS5 gateway, which rechecks the exact resolved destination
-at connect time. A process cannot use another instance's route SID or gateway
-credential.
+For domain, local-address, or resolved-target restrictions, the backend registers
+one gateway policy for the verified AppContainer package and Job before the
+command starts. HTTP and SOCKS5 share a fixed IPv4 loopback port. For each
+connection, Cageforge identifies the process from the TCP four-tuple, verifies
+its creation time, and checks its package and Job membership. The selected
+gateway rechecks the exact resolved destination at connect time.
 
 Ingress shutdown has a bounded cleanup wait. If the shared ingress thread does
 not confirm exit within that interval, a recovery owner retains the thread,

@@ -287,7 +287,7 @@ impl SpawnedProcess {
                 super::token::verify_network_token(
                     token,
                     raw,
-                    route.as_ref().map(|route| route.sid.as_str()),
+                    route.is_some(),
                     child._desktop.capability().Sid,
                     &file,
                 )

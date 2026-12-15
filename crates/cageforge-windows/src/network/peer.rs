@@ -11,11 +11,10 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
-use super::attribution::restricting_sids_for_tcp_connection;
+use super::route_for_connection;
 use super::{
     INGRESS_STARTUP_WAIT_TIMEOUT, MAX_PRE_ATTRIBUTION_CONNECTIONS, RouteRegistry, RouteServices,
-    WindowsNetworkRuntimeFailure, registered_route_for_sids, serve_authenticated_route,
-    wait_for_protocol_while_admitted,
+    WindowsNetworkRuntimeFailure, serve_authenticated_route, wait_for_protocol_while_admitted,
 };
 use crate::runner::{
     launch::RunnerLaunch,
@@ -195,9 +194,8 @@ impl Receiver {
             }
             let addr = |port| SocketAddr::from((Ipv4Addr::LOCALHOST, port));
             let admitted = slots.clone().try_acquire_owned().ok().and_then(|permit| {
-                let sids =
-                    restricting_sids_for_tcp_connection(addr(self.port), addr(remote_port)).ok()?;
-                let route = registered_route_for_sids(&routes, &sids).ok()?;
+                let route =
+                    route_for_connection(&routes, addr(self.port), addr(remote_port)).ok()?;
                 Some((permit, route))
             });
             let allowed = admitted.is_some();

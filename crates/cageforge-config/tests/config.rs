@@ -40,7 +40,8 @@ default_profile = "safe"
     .expect("valid empty profile")
 }
 
-const COMMON_EXAMPLES: [(&str, &str); 6] = [
+const COMMON_EXAMPLES: [(&str, &str); 7] = [
+    ("build.toml", include_str!("../examples/build.toml")),
     (
         "minimal-policy.toml",
         include_str!("../examples/minimal-policy.toml"),
