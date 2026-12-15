@@ -186,6 +186,11 @@ pub enum WindowsNetworkCombinationError {
 /// Read-back failure for one mandatory elevated setup component.
 #[derive(Debug, Error)]
 pub enum WindowsSetupVerificationError {
+    /// The system volume does not have the installation's exact synchronize ACE.
+    #[error(
+        "Windows volume synchronization rule is unavailable; run cageforge-cli setup install: {0}"
+    )]
+    VolumeSync(#[source] io::Error),
     /// The protected capability-SID record could not be read.
     #[error("failed to read protected Windows capability-SID state {path:?}: {source}")]
     CapabilityStateRead {

@@ -738,6 +738,7 @@ pub(super) fn verify_network_token(
     uses_proxy: bool,
     desktop: *mut c_void,
     file: &str,
+    volume_sync: *mut c_void,
 ) -> Result<(), TokenHardeningError> {
     let mut primary = std::ptr::null_mut();
     if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut primary) } == 0 {
@@ -765,6 +766,7 @@ pub(super) fn verify_network_token(
     let restrictions = token_group_sid_set(primary, TokenRestrictedSids, "network client")?;
     let mut expected = BTreeSet::from([
         file.to_string(),
+        sid_to_string("volume sync", volume_sync)?,
         sid_to_string("desktop", desktop)?,
         named_sid("AgenticAppContainer")?,
     ]);

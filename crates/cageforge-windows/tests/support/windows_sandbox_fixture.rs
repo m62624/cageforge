@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#[cfg(target_os = "windows")]
+mod nested_cmd;
+
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
@@ -86,6 +89,8 @@ fn main() -> ExitCode {
         Some(argument) if argument == "--desktop-name" => {
             current_desktop_name().map(|name| println!("{name}"))
         }
+        #[cfg(target_os = "windows")]
+        Some(argument) if argument == "--nested-cmd" => nested_cmd::run(),
         Some(argument) if argument == "--parallel-file-grants" => parallel_file_grants(),
         Some(argument) if argument == "--file-root-probe" => file_root_probe(),
         Some(argument) if argument == "--process-broker-child" => process_broker_child(),

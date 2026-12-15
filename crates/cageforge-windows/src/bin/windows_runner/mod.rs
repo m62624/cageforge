@@ -271,18 +271,19 @@ pub(super) fn run() -> ExitCode {
             return transport.fail(failure);
         }
     };
-    let (mut process, thread) = match process::SpawnedProcess::start_suspended(&token, request) {
-        Ok(process) => process,
-        Err(error) => {
-            let failure = runner_failure(
-                error.stage(),
-                error.failure_code(),
-                error.native_code(),
-                error.to_string(),
-            );
-            return transport.fail(failure);
-        }
-    };
+    let (mut process, thread) =
+        match process::SpawnedProcess::start_suspended(&token, request, installed.owner_sid()) {
+            Ok(process) => process,
+            Err(error) => {
+                let failure = runner_failure(
+                    error.stage(),
+                    error.failure_code(),
+                    error.native_code(),
+                    error.to_string(),
+                );
+                return transport.fail(failure);
+            }
+        };
     let process_id = process.id();
     if let Err(error) = write_frame(
         &mut transport.response,

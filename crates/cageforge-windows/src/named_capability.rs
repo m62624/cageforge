@@ -17,6 +17,13 @@ struct SidArray {
     count: u32,
 }
 
+pub(crate) fn volume_sync_name(owner_sid: &str) -> String {
+    format!(
+        "Cageforge-VolumeSync-{}",
+        crate::owner_identity::owner_key(owner_sid)
+    )
+}
+
 impl NamedCapability {
     pub(crate) fn for_files(tag: &str) -> Result<Self, u32> {
         if tag.len() != 32 || !tag.bytes().all(|b| b.is_ascii_hexdigit()) {

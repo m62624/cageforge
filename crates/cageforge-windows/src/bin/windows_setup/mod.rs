@@ -29,6 +29,7 @@ mod registry;
 mod resources;
 mod rights;
 mod security;
+mod volume_sync;
 mod wfp;
 
 pub(super) struct NativeSetupFailure {
@@ -156,6 +157,7 @@ fn install(
         progress,
     )?;
     progress(SetupStage::Marker, "committing verified setup marker");
+    let volume = volume_sync::Change::begin(&request.owner_sid, true)?;
     let result = write_marker(
         request,
         accounts,
@@ -164,6 +166,9 @@ fn install(
         firewall_policy_id,
         wfp_provider_id,
     );
+    if result.is_err() {
+        volume.rollback()?;
+    }
     drop(lifecycle_guard);
     drop(owner_setup_lease);
     result
@@ -547,6 +552,7 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
         &request.owner_sid,
         &crate::firewall_contract::proxy_port_pair_for_state_directory(&request.state_directory),
     )?;
+    volume_sync::Change::begin(&request.owner_sid, false)?;
     accounts::remove(request)?;
     for path in [
         request

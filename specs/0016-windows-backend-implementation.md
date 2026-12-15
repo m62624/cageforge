@@ -633,6 +633,15 @@ Windows filesystem enforcement combines:
 - reparse-point and final-handle validation before a path can participate in
   an ACL plan.
 
+During installation the elevated helper grants an installation-specific named
+capability exactly `SYNCHRONIZE` on the system volume root. The ACE applies only
+to the directory itself. It grants no directory listing, file reads, or write
+access. The runner supplies this capability to its command processes so that
+`cmd.exe` can open the volume during executable lookup, including in nested
+commands. Ordinary launches do not edit the volume DACL. Uninstall removes
+only the installation's exact ACE. File access continues to use the effective
+filesystem policy's separate principal.
+
 The built-in Windows `minimal` context resolves to `%SystemRoot%\\System32`.
 When that exact platform-default path is readable under a restricted policy,
 the planner validates it with a read/execute handle and classifies it as a

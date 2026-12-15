@@ -124,6 +124,7 @@ impl SpawnedProcess {
     pub(super) fn start_suspended(
         token: &RestrictedPrimaryToken,
         request: RunnerSpawnRequest,
+        owner_sid: &str,
     ) -> Result<(Self, OwnedHandle), ProcessStartError> {
         validate_request(&request)?;
         let mut command_line = command_line(&request.command);
@@ -134,6 +135,14 @@ impl SpawnedProcess {
         let mut working_directory = request.working_directory;
         working_directory.push(0);
         let desktop = PrivateDesktop::create(token)?;
+        let sync_name = crate::named_capability::volume_sync_name(owner_sid);
+        let volume_sync =
+            crate::named_capability::NamedCapability::derive(&sync_name).map_err(|code| {
+                ProcessStartError::Package {
+                    operation: WindowsRunnerFailureCode::PackageAttribute,
+                    code,
+                }
+            })?;
         let job_value =
             usize::try_from(request.job_handle).map_err(|_| ProcessStartError::InvalidJobHandle)?;
         let job_handle = job_value as *mut c_void;
@@ -151,11 +160,13 @@ impl SpawnedProcess {
                 route.port,
                 desktop.capability_name(),
                 &request.package_tag,
+                &sync_name,
             )?)
         } else if request.account == RunnerAccount::Online {
             Some(super::security_environment::Environment::direct(
                 desktop.capability_name(),
                 &request.package_tag,
+                &sync_name,
             )?)
         } else {
             None
@@ -173,7 +184,7 @@ impl SpawnedProcess {
             let child_handles = standard.raw_handles();
             standard.mark_inheritable()?;
             let mut internet_sid = SE_SID::default();
-            let mut capabilities = vec![desktop.capability()];
+            let mut capabilities = vec![desktop.capability(), volume_sync.entry()];
             if request.account == RunnerAccount::Online {
                 let sid = (&raw mut internet_sid).cast();
                 let mut size = size_of::<SE_SID>() as u32;
@@ -290,6 +301,7 @@ impl SpawnedProcess {
                     route.is_some(),
                     child._desktop.capability().Sid,
                     &file,
+                    volume_sync.entry().Sid,
                 )
                 .map_err(ProcessStartError::NetworkToken)?;
                 // The runner owns an assign-only handle. The parent verifies membership

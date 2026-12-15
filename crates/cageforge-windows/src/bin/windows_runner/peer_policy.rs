@@ -42,13 +42,17 @@ fn valid_launch_tags(desktop: &str, file: &str) -> bool {
     desktop.strip_prefix("Cageforge-").is_some_and(valid) && valid(file)
 }
 
-pub(super) fn unrestricted_policy(desktop: &str, file_tag: &str) -> Option<Vec<u8>> {
+pub(super) fn unrestricted_policy(
+    desktop: &str,
+    file_tag: &str,
+    volume_sync: &str,
+) -> Option<Vec<u8>> {
     if !valid_launch_tags(desktop, file_tag) {
         return None;
     }
     let mut builder = FlatBufferBuilder::with_capacity(256);
     let caps = builder.create_string(&format!(
-        "internetClient,{desktop},Cageforge-Files-{file_tag}"
+        "internetClient,{desktop},Cageforge-Files-{file_tag},{volume_sync}"
     ));
     let table = builder.start_table();
     builder.push_slot(schema::DEFAULT_ACTION, 1i8, 0);
@@ -74,6 +78,7 @@ pub(super) fn named_peer_policy(
     port: NonZeroU16,
     desktop: &str,
     file_tag: &str,
+    volume_sync: &str,
 ) -> Option<Vec<u8>> {
     if !valid_launch_tags(desktop, file_tag)
         || !peer.starts_with("Cageforge.")
@@ -86,7 +91,7 @@ pub(super) fn named_peer_policy(
     }
     let mut builder = FlatBufferBuilder::with_capacity(256);
     let capabilities = builder.create_string(&format!(
-        "privateNetworkClientServer,{desktop},Cageforge-Files-{file_tag}"
+        "privateNetworkClientServer,{desktop},Cageforge-Files-{file_tag},{volume_sync}"
     ));
     let name = builder.create_string(peer);
     let address = builder.create_string(&format!("http://127.0.0.1:{port}"));

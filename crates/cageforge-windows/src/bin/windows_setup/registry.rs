@@ -275,3 +275,17 @@ fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
         .chain(std::iter::once(0))
         .collect()
 }
+
+// Serialize the read-modify-write across setup helpers belonging to different owners.
+pub(super) struct VolumeLease(HANDLE);
+impl Drop for VolumeLease {
+    fn drop(&mut self) {
+        unsafe {
+            ReleaseMutex(self.0);
+            CloseHandle(self.0);
+        }
+    }
+}
+pub(super) fn volume_lease() -> NativeSetupResult<VolumeLease> {
+    acquire_mutex("volume-sync-setup").map(VolumeLease)
+}

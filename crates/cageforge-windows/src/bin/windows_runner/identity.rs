@@ -144,6 +144,10 @@ pub(super) enum RunnerAuthenticationError {
 }
 
 impl InstalledRunnerIdentity {
+    pub(super) fn owner_sid(&self) -> &str {
+        &self.manifest.owner_sid
+    }
+
     pub(super) fn verify() -> Result<Self, RunnerAuthenticationError> {
         let executable = std::env::current_exe()
             .map_err(|source| RunnerAuthenticationError::CurrentExecutable { source })?;

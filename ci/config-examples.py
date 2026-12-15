@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -125,6 +126,13 @@ def network(cli, root, work):
                         failures.append(f"Direct localhost ({label}): {error}")
                 if failures:
                     raise AssertionError("\n".join(failures))
+                fixture = work / "nested-cmd.exe"
+                shutil.copyfile(cli.with_name("cageforge-windows-test-fixture.exe"), fixture)
+                (work / "approved.txt").write_bytes(b"permitted")
+                private = root / "ungranted.txt"
+                private.write_bytes(b"private fixture")
+                run_example(cli, root, work, "direct-network", "",
+                            [fixture, "--nested-cmd", "0", private, url])
             else:
                 run_example(cli, root, work, "direct-network",
                             f"/usr/bin/curl -q --noproxy '*' -fsS {url}", "")
