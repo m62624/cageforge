@@ -119,9 +119,11 @@ fn runnable_examples_allow_the_platform_minimal_runtime() {
 }
 
 #[test]
-fn filtered_windows_examples_preserve_the_host_system_root() {
+fn filtered_windows_examples_preserve_startup_paths() {
     let root = OsStr::new(r"D:\Windows");
-    let vars = [(OsStr::new("SystemRoot").to_owned(), root.to_owned())];
+    let app_data = OsStr::new(r"D:\Profiles\Example\AppData\Local");
+    let paths = [("SystemRoot", root), ("LOCALAPPDATA", app_data)];
+    let vars = paths.map(|(name, value)| (OsStr::new(name).to_owned(), value.to_owned()));
     let core = EnvironmentInput::core(CoreEnvironment::from_selected(vars.clone()).unwrap());
     for (source, input) in [
         (
@@ -144,13 +146,12 @@ fn filtered_windows_examples_preserve_the_host_system_root() {
             .environment()
             .apply_to(input)
             .unwrap();
-        assert_eq!(
-            env.variables()
-                .get(OsStr::new("SystemRoot"))
-                .map(|s| s.as_os_str()),
-            Some(root),
-            "{:?}",
-            profile
-        );
+        for (name, expected) in paths {
+            assert_eq!(
+                env.variables().get(OsStr::new(name)).map(|s| s.as_os_str()),
+                Some(expected),
+                "missing Windows startup variable {name}"
+            );
+        }
     }
 }

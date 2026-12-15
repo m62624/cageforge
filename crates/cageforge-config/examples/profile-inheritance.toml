@@ -73,7 +73,7 @@ windows_named_pipe_mode = "os_policy"
 [profiles.base.platforms.windows.network]
 unix_socket_mode = "enabled"
 
-# Keep the host installation path when Windows creates the process.
+# Preserve the Windows and local application-data paths used at process startup.
 [profiles.base.platforms.windows.command.environment]
 inherit = "core"
-filters = { SystemRoot = "include" }
+filters = { SystemRoot = "include", LOCALAPPDATA = "include" }

@@ -82,10 +82,13 @@ def offline(cli, root, work):
                 replacements=[(path, replacement)])
     config_path = {"linux": "/etc/tool/config", "macos": "/Library/Application Support/tool/config",
                    "windows": "C:/ProgramData/tool/config"}[PLATFORM]
-    store = run_example(cli, root, work, "permission-preflight", read, read_win,
+    # TYPE enumerates the parent directory. This profile grants only the file.
+    read_file_win = ["cmd.exe", "/d", "/v:on", "/c", "<", data, "set", "/p", "line=",
+                     "&&", "echo", "!line!"]
+    store = run_example(cli, root, work, "permission-preflight", read, read_file_win,
                         replacements=[(config_path, data)])
     assert store.is_file(), store
-    run_example(cli, root, work, "permission-preflight", read, read_win,
+    run_example(cli, root, work, "permission-preflight", read, read_file_win,
                 replacements=[(config_path, data)], approve=False)
     store = run_example(cli, root, work, "permission-session", "echo verified", "echo verified")
     assert not store.exists(), store

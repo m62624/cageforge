@@ -50,6 +50,6 @@ milliseconds = 60000
 [profiles.workspace-dev.platforms.windows.local_ipc]
 windows_named_pipe_mode = "os_policy"
 
-# Keep the host installation path when Windows creates the process.
+# Preserve the Windows and local application-data paths used at process startup.
 [profiles.workspace-dev.platforms.windows.command.environment]
-filters = { SystemRoot = "include" }
+filters = { SystemRoot = "include", LOCALAPPDATA = "include" }
