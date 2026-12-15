@@ -220,7 +220,7 @@ jobs:
           if ! cargo set-version --version >/dev/null 2>&1; then cargo install cargo-edit --locked; fi
           git worktree add --quiet --detach "$RUNNER_TEMP/package-check" HEAD
           cd "$RUNNER_TEMP/package-check"
-          cargo set-version --workspace "0.0.0-ci.g$GITHUB_SHA"
+          cargo set-version --workspace "9999.0.0-ci.g$GITHUB_SHA"
           cargo publish --workspace --dry-run --locked --allow-dirty
       - name: Check formatting
         if: matrix.target == 'Linux'
