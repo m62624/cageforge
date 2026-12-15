@@ -333,7 +333,7 @@ fn acquire_install_lifecycle_guard(request: &SetupRequest) -> NativeSetupResult<
         lock_file,
         1,
         true,
-        true,
+        None,
         "elevated setup-install exclusion",
     )
     .map_err(|error| match error {
@@ -517,7 +517,7 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
         lock_file,
         1,
         true,
-        true,
+        None,
         "elevated setup-uninstall exclusion",
     ) {
         Err(CapabilityLockError::Acquire {
