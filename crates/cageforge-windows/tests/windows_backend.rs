@@ -6,6 +6,8 @@
 mod package_reads;
 #[path = "support/psec.rs"]
 mod psec;
+#[path = "support/volume_dacl.rs"]
+mod volume_dacl;
 
 use std::ffi::c_void;
 use std::fs;
@@ -2145,25 +2147,10 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
 
     let windows = PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot"));
     let volume = windows.ancestors().last().expect("system volume root");
-    let original_acl = raw_acl_diagnostic(volume);
-    assert!(original_acl.starts_with("type="), "{original_acl}");
-
+    let original_acl = volume_dacl::Snapshot::read(volume);
     let first = setup.install().expect("first elevated setup");
-    let installed_acl = raw_acl_diagnostic(volume);
-    let mut retained: Vec<_> = installed_acl.lines().collect();
-    let added = retained
-        .iter()
-        .position(|line| {
-            line.starts_with("type=AccessAllowed flags=0 mask=1048576 sid=S-1-15-3-")
-                && !original_acl.lines().any(|original| original == *line)
-        })
-        .unwrap_or_else(|| {
-            panic!(
-                "expected one new non-inheriting synchronize rule on {volume:?}\nbefore install:\n{original_acl}after install:\n{installed_acl}"
-            )
-        });
-    retained.remove(added);
-    assert!(retained.into_iter().eq(original_acl.lines()));
+    let installed_acl = volume_dacl::Snapshot::read(volume);
+    installed_acl.assert_install_delta(&original_acl);
     assert_ne!(
         first.accounts().offline_sid(),
         first.accounts().online_sid()
@@ -2230,7 +2217,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         .expect("credential file symlink");
 
     let second = setup.install().expect("idempotent elevated setup");
-    assert_eq!(raw_acl_diagnostic(volume), installed_acl);
+    assert_eq!(volume_dacl::Snapshot::read(volume), installed_acl);
     assert_eq!(
         fs::read(&credential_reparse_target).expect("read credential reparse target"),
         b"must remain unchanged",
@@ -2782,7 +2769,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         )
     });
     cleanup.armed = false;
-    assert_eq!(raw_acl_diagnostic(volume), original_acl);
+    assert_eq!(volume_dacl::Snapshot::read(volume), original_acl);
     assert!(
         !protected.exists(),
         "uninstall removed exact materialized path"
