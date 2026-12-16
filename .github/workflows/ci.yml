@@ -913,15 +913,13 @@ jobs:
         if: matrix.arch == 'aarch64'
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
-          IMAGE_SHA256: 4a281a921b8d7db952895ab619736f10efe9f63e111fa5b5779ed18f023818aa
+          BUILD_CATALOG: ${{ needs.changes.outputs.build_catalog }}
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends qemu-system-arm qemu-efi-aarch64 qemu-utils genisoimage
           image="$RUNNER_TEMP/noble-server-cloudimg-arm64.img"
-          curl --fail --location --retry 3 --output "$image" \
-            https://cloud-images.ubuntu.com/noble/20260814/noble-server-cloudimg-arm64.img
-          echo "$IMAGE_SHA256  $image" | sha256sum --check
+          python3 ci/artifacts.py fetch noble_arm64 "$image" --catalog-json "$BUILD_CATALOG"
           cargo build --locked -p cageforge-cli
           bash ci/run-arm64-trace-vm.sh "$image"
       - name: Cache verified Bubblewrap resource
