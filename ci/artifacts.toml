@@ -1,0 +1,13 @@
+# Pinned downloads used by native Linux CI and the ARM64 CLI cross-build.
+# Ordinary jobs use main. A catalog-only change verifies the changed downloads.
+[noble_amd64]
+url = "https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img"
+sha256 = "ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2"
+
+[landlock_amd64]
+url = "https://cloud-images.ubuntu.com/releases/stonking/release-20261105/ubuntu-26.10-server-cloudimg-amd64.img"
+sha256 = "9ef2243a4319e43164ab11d61e324efa0dd19ed850979d10c3a6e44feb5684c5"
+
+[zig_x86_64_linux]
+url = "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz"
+sha256 = "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"

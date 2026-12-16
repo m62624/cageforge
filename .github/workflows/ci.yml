@@ -63,7 +63,7 @@ concurrency:
 #   windows-2025       — Windows x64 and ARM64 targets
 #
 # CI routing algorithm:
-# 1. Main is the full quality gate: common components and their feature
+# 1. Except for catalog-only updates, main is the full quality gate: common components and their feature
 #    combinations run on every target, and every sandbox lane is selected.
 # 2. A PR confined to crates/cageforge-cli runs CLI checks on Linux, macOS,
 #    and Windows. Release-note metadata gets a syntax and category check;
@@ -90,6 +90,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       mode: ${{ steps.classify.outputs.mode }}
+      build_catalog: ${{ steps.artifacts.outputs.catalog }}
       cli_only: ${{ steps.classify.outputs.cli_only }}
       cli_build: ${{ steps.classify.outputs.cli_build }}
       common_components: ${{ steps.classify.outputs.common_components }}
@@ -114,14 +115,42 @@ jobs:
           FORCE_FULL: ${{ inputs.full || false }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
         run: bash ci/classify-changes.sh
+      - name: Select the catalog reader from main
+        if: steps.classify.outputs.artifact_catalog_changed == 'true' || steps.classify.outputs.cli_build == 'true' || steps.classify.outputs.python_binding == 'true' || steps.classify.outputs.java_binding == 'true'
+        run: |
+          set -euo pipefail
+          reader="$RUNNER_TEMP/ci-artifacts.py"
+          if git cat-file -e origin/main:ci/artifacts.py; then
+            git show origin/main:ci/artifacts.py > "$reader"
+          else
+            # Bootstrap the first PR introducing the reader.
+            cp ci/artifacts.py "$reader"
+          fi
+      - id: artifacts
+        name: Read build artifact pins from main
+        if: steps.classify.outputs.cli_build == 'true' || steps.classify.outputs.python_binding == 'true' || steps.classify.outputs.java_binding == 'true'
+        run: |
+          set -euo pipefail
+          catalog=$(python3 "$RUNNER_TEMP/ci-artifacts.py" build-catalog)
+          echo "catalog=$catalog" >> "$GITHUB_OUTPUT"
+      - name: Verify proposed artifact data
+        if: steps.classify.outputs.artifact_catalog_changed == 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/ci-artifacts.py" verify "$(git merge-base "$BASE" "$HEAD")" "$HEAD"
       - name: Test CI routing
         if: steps.classify.outputs.common_components == 'true'
-        run: python3 ci/test-ci-routing.py
+        run: |
+          python3 ci/test-ci-routing.py
+          python3 ci/test-artifacts.py
       - name: Validate release-note categories and Labeler syntax
         if: >-
           steps.classify.outputs.release_metadata_changed == 'true' ||
           steps.classify.outputs.mode == 'shared' ||
-          github.ref == 'refs/heads/main' || inputs.full
+          (github.ref == 'refs/heads/main' && steps.classify.outputs.mode != 'artifact-catalog') || inputs.full
         run: |
           python3 -m venv "$RUNNER_TEMP/release-metadata"
           "$RUNNER_TEMP/release-metadata/bin/pip" -q install PyYAML==6.0.3
@@ -131,7 +160,7 @@ jobs:
     name: CLI (Linux)
     needs: changes
     if: needs.changes.outputs.cli_only == 'true'
-    uses: ./.github/workflows/native-linux-vm.yml
+    uses: m62624/cageforge/.github/workflows/native-linux-vm.yml@main
     with:
       cli_only: true
       pr_number: ${{ github.event.pull_request.number || '' }}
@@ -618,14 +647,12 @@ jobs:
           path: ${{ runner.temp }}/cageforge-python-consumer
       - name: Download and verify the pinned Ubuntu guest image
         env:
-          CAGEFORGE_VM_IMAGE_URL: https://cloud-images.ubuntu.com/releases/noble/release-20260814/ubuntu-24.04-server-cloudimg-amd64.img
-          CAGEFORGE_VM_IMAGE_SHA256: 6e40c07ae715f744f84af0bec76415cc1987dd115b4b8de437818561f01a3733
+          BUILD_CATALOG: ${{ needs.changes.outputs.build_catalog }}
         run: |
-          set -euo pipefail
           image="$RUNNER_TEMP/noble-server-cloudimg-amd64.img"
-          curl --fail --silent --show-error --location --retry 3 --max-filesize 1073741824 --max-time 900 "$CAGEFORGE_VM_IMAGE_URL" --output "$image"
-          printf '%s  %s\n' "$CAGEFORGE_VM_IMAGE_SHA256" "$image" | sha256sum --check --status
+          python3 ci/artifacts.py fetch noble_amd64 "$image" --catalog-json "$BUILD_CATALOG"
           echo "CAGEFORGE_VM_IMAGE=$image" >> "$GITHUB_ENV"
+
       - name: Archive the checked-out source
         run: git archive --format=tar.gz --prefix=cageforge-source/ --output="$RUNNER_TEMP/cageforge-source.tar.gz" HEAD
       - name: Run the Python consumer in the Cageforge QEMU guest
@@ -670,15 +697,10 @@ jobs:
 
       - name: Download and verify the pinned Ubuntu guest image
         env:
-          CAGEFORGE_VM_IMAGE_URL: https://cloud-images.ubuntu.com/releases/noble/release-20260814/ubuntu-24.04-server-cloudimg-amd64.img
-          CAGEFORGE_VM_IMAGE_SHA256: 6e40c07ae715f744f84af0bec76415cc1987dd115b4b8de437818561f01a3733
+          BUILD_CATALOG: ${{ needs.changes.outputs.build_catalog }}
         run: |
-          set -euo pipefail
           image="$RUNNER_TEMP/noble-server-cloudimg-amd64.img"
-          curl --fail --silent --show-error --location --retry 3 \
-            --max-filesize 1073741824 --max-time 900 \
-            "$CAGEFORGE_VM_IMAGE_URL" --output "$image"
-          printf '%s  %s\n' "$CAGEFORGE_VM_IMAGE_SHA256" "$image" | sha256sum --check --status
+          python3 ci/artifacts.py fetch noble_amd64 "$image" --catalog-json "$BUILD_CATALOG"
           echo "CAGEFORGE_VM_IMAGE=$image" >> "$GITHUB_ENV"
 
       - name: Archive the checked-out source
@@ -749,16 +771,13 @@ jobs:
       - name: Install Zig for ARM64 Linux cross-build
         if: matrix.zig
         env:
-          ZIG_VERSION: '0.17.1'
-          ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+          BUILD_CATALOG: ${{ needs.changes.outputs.build_catalog }}
         run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          archive="zig-x86_64-linux-$ZIG_VERSION.tar.xz"
-          curl --fail --location --retry 3 --output "$archive" "https://ziglang.org/download/$ZIG_VERSION/$archive"
-          echo "$ZIG_SHA256  $archive" | sha256sum --check
-          tar -xf "$archive"
-          echo "$RUNNER_TEMP/${archive%.tar.xz}" >> "$GITHUB_PATH"
+          archive="$RUNNER_TEMP/zig.tar.xz"
+          python3 ci/artifacts.py fetch zig_x86_64_linux "$archive" --catalog-json "$BUILD_CATALOG"
+          mkdir -p "$RUNNER_TEMP/zig"
+          tar -xf "$archive" --strip-components=1 -C "$RUNNER_TEMP/zig"
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
       - name: Install cargo-zigbuild for ARM64 Linux cross-build
         if: matrix.zig
         run: cargo install cargo-zigbuild --locked
@@ -787,7 +806,7 @@ jobs:
     name: Linux offline Unix socket (Landlock ABI 9)
     needs: changes
     if: ${{ needs.changes.outputs.linux_sandbox == 'true' }}
-    uses: ./.github/workflows/native-linux-vm.yml
+    uses: m62624/cageforge/.github/workflows/native-linux-vm.yml@main
     with:
       pr_number: ${{ github.event.pull_request.number || '' }}
       expected_sha: ${{ github.event.pull_request.head.sha || github.sha }}

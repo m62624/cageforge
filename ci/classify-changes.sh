@@ -3,6 +3,7 @@
 set -euo pipefail
 
 mode=default
+artifact_catalog_changed=false
 cli_only=false
 common_components=true
 cli_changed=false
@@ -45,6 +46,14 @@ if [[ "$FORCE_FULL" == true ]]; then
   mode=release
 elif [[ "$EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
   mode=main
+  if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]] &&
+      ! git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- ci/artifacts.toml; then
+    artifact_catalog_changed=true
+    if git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- . ':(exclude)ci/artifacts.toml'; then
+      mode=artifact-catalog
+      common_components=false
+    fi
+  fi
 elif [[ "$EVENT_NAME" == "workflow_call" ]]; then
   mode=called
 elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
@@ -78,6 +87,10 @@ esac
 
 for path in "${changed_paths[@]}"; do
   case "$path" in
+    ci/artifacts.toml)
+      artifact_catalog_changed=true
+      continue
+      ;;
     AGENTS.md|*/AGENTS.md)
       continue
       ;;
@@ -179,6 +192,8 @@ elif [[ "$other_changed" == false ]] && (( ${#changed_paths[@]} > 0 )); then
     mode=cli-only
   elif [[ "$release_metadata_changed" == true ]]; then
     mode=release-metadata
+  elif [[ "$artifact_catalog_changed" == true ]]; then
+    mode=artifact-catalog
   else
     mode=agent-instructions
   fi
@@ -205,6 +220,7 @@ if [[ "$linux_sandbox" == true || "$macos_sandbox" == true || "$windows_sandbox"
 fi
 
 {
+  echo "artifact_catalog_changed=${artifact_catalog_changed}"
   echo "cli_build=${cli_build}"
   echo "mode=${mode}"
   echo "cli_only=${cli_only}"
