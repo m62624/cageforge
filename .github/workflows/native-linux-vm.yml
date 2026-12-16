@@ -61,10 +61,6 @@ permissions:
   contents: read
   pull-requests: read
 
-env:
-  CAGEFORGE_VM_IMAGE_URL: ${{ inputs.offline_unix && 'https://cloud-images.ubuntu.com/releases/stonking/release-20261105/ubuntu-26.10-server-cloudimg-amd64.img' || 'https://cloud-images.ubuntu.com/noble/20260814/noble-server-cloudimg-amd64.img' }}
-  CAGEFORGE_VM_IMAGE_SHA256: ${{ inputs.offline_unix && '9ef2243a4319e43164ab11d61e324efa0dd19ed850979d10c3a6e44feb5684c5' || '6e40c07ae715f744f84af0bec76415cc1987dd115b4b8de437818561f01a3733' }}
-
 concurrency:
   group: cageforge-native-linux-vm-${{ inputs.cli_only && 'cli' || 'backend' }}-${{ inputs.offline_unix }}-${{ inputs.pr_number || github.ref }}
   cancel-in-progress: true
@@ -180,15 +176,12 @@ jobs:
           test -s "$RUNNER_TEMP/cageforge-source.tar.gz"
 
       - name: Download and verify pinned Ubuntu guest image
+        env:
+          IMAGE_KEY: ${{ inputs.offline_unix && 'landlock_amd64' || 'noble_amd64' }}
         run: |
-          set -euo pipefail
           image="$RUNNER_TEMP/linux-server-cloudimg-amd64.img"
-          curl --fail --silent --show-error --location --retry 3 \
-            --max-filesize 1073741824 --max-time 900 \
-            "$CAGEFORGE_VM_IMAGE_URL" --output "$image"
-          printf '%s  %s\n' "$CAGEFORGE_VM_IMAGE_SHA256" "$image" | \
-            sha256sum --check --status
-          echo "CAGEFORGE_VM_IMAGE=$image" >>"$GITHUB_ENV"
+          python3 ci/artifacts.py fetch "$IMAGE_KEY" "$image"
+          echo "CAGEFORGE_VM_IMAGE=$image" >> "$GITHUB_ENV"
 
       - name: Select the CLI suite
         if: inputs.cli_only
