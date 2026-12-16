@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 CATALOG = "ci/artifacts.toml"
-HOSTS = {
+REQUIRED_HOSTS = {
     "noble_amd64": "cloud-images.ubuntu.com",
     "landlock_amd64": "cloud-images.ubuntu.com",
     "zig_x86_64_linux": "ziglang.org",
@@ -20,14 +20,20 @@ HOSTS = {
 
 def parse(data):
     catalog = tomllib.loads(data)
-    if catalog.keys() != HOSTS.keys():
-        raise ValueError(f"expected catalog entries: {', '.join(HOSTS)}")
+    missing = REQUIRED_HOSTS.keys() - catalog.keys()
+    if missing:
+        raise ValueError(f"missing catalog entries: {', '.join(sorted(missing))}")
     for name, entry in catalog.items():
         if not isinstance(entry, dict) or entry.keys() != {"url", "sha256"}:
             raise ValueError(f"{name}: expected url and sha256")
+        host = REQUIRED_HOSTS.get(name)
+        if host is None:
+            if not re.fullmatch(r"[a-z][a-z0-9_]*_(amd64|arm64)", name):
+                raise ValueError(f"invalid guest image key: {name}")
+            host = "cloud-images.ubuntu.com"
         url = urlsplit(entry["url"])
-        if url.scheme != "https" or url.netloc != HOSTS[name] or not url.path.startswith("/"):
-            raise ValueError(f"{name}: expected an HTTPS URL on {HOSTS[name]}")
+        if url.scheme != "https" or url.netloc != host or not url.path.startswith("/"):
+            raise ValueError(f"{name}: expected an HTTPS URL on {host}")
         if not re.fullmatch(r"[a-f0-9]{64}", entry["sha256"]):
             raise ValueError(f"{name}: invalid SHA-256")
     return catalog
@@ -77,7 +83,7 @@ def main():
     verify.add_argument("base")
     verify.add_argument("head")
     fetch = commands.add_parser("fetch")
-    fetch.add_argument("key", choices=HOSTS)
+    fetch.add_argument("key", help="entry in the approved catalog")
     fetch.add_argument("destination", type=Path)
     fetch.add_argument("--catalog-json")
     args = parser.parse_args()

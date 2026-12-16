@@ -42,6 +42,25 @@ def main():
                 fetch.assert_called_once()
                 assert fetch.call_args.args[0] == dict(approved["noble_amd64"], url=candidate_url)
 
+            arm_url = "https://cloud-images.ubuntu.com/releases/fixture-arm64.img"
+            arm_entry = f'\n[noble_arm64]\nurl = "{arm_url}"\nsha256 = "{approved["noble_amd64"]["sha256"]}"\n'
+            path.write_text(data + arm_entry)
+            git("commit", "-qam", "add an ARM64 image")
+            assert "noble_arm64" not in artifacts.build_catalog()
+            with patch.object(sys, "argv", ["artifacts.py", "verify", "origin/main", "HEAD"]), \
+                 patch.object(artifacts, "download") as fetch:
+                artifacts.main()
+                fetch.assert_called_once()
+                assert fetch.call_args.args[0]["url"] == arm_url
+            git("update-ref", "refs/remotes/origin/main", "HEAD")
+            assert artifacts.build_catalog()["noble_arm64"]["url"] == arm_url
+            try:
+                artifacts.parse(data + arm_entry.replace("cloud-images.ubuntu.com", "example.invalid"))
+            except ValueError as error:
+                assert "expected an HTTPS URL" in str(error)
+            else:
+                raise AssertionError("unapproved image host accepted")
+
             payload = Path("downloaded.img")
             payload.write_bytes(b"fixture")
             with patch.object(subprocess, "run"):
