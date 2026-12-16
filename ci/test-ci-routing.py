@@ -17,7 +17,7 @@ def git(repo, *args):
     return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
 
 
-def check_route(repo, paths, expected, labels=""):
+def check_route(repo, paths, expected, labels="", event="pull_request"):
     base = git(repo, "rev-parse", "HEAD")
     for path in paths:
         file = repo / path
@@ -29,7 +29,8 @@ def check_route(repo, paths, expected, labels=""):
 
     report = repo / ".git" / "outputs"
     report.write_text("", encoding="utf-8")
-    env = dict(os.environ, EVENT_NAME="pull_request", GITHUB_REF="refs/pull/1/merge",
+    env = dict(os.environ, EVENT_NAME=event,
+               GITHUB_REF="refs/heads/main" if event == "push" else "refs/pull/1/merge",
                BASE_SHA=base, HEAD_SHA=git(repo, "rev-parse", "HEAD"),
                FORCE_FULL="false", MANUAL_SANDBOX="none", PR_LABELS=labels,
                GITHUB_OUTPUT=str(report))
@@ -48,6 +49,13 @@ def main():
         git(repo, "config", "user.name", "CI fixture")
         git(repo, "config", "commit.gpgsign", "false")
         git(repo, "commit", "--allow-empty", "-qm", "base")
+        catalog = "ci/artifacts.toml"
+        checked = {"artifact_catalog_changed"}
+        for event in ("pull_request", "push"):
+            check_route(repo, [catalog], checked, event=event)
+            check_route(repo, [catalog, "ci/artifacts.py"], FULL | checked, event=event)
+        check_route(repo, [catalog, CLI + "src/lib.rs"], {"cli_only"} | checked)
+        check_route(repo, [catalog], {"linux_sandbox", "cli_build"} | checked, labels="sandbox-linux")
         for path in ("src/lib.rs", "README.md", "tests/cli.rs"):
             check_route(repo, [CLI + path], {"cli_only"})
         check_route(repo, [CLI + "Cargo.toml"], {"cli_only", "cli_build"})
