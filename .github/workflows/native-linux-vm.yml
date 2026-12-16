@@ -62,7 +62,7 @@ permissions:
   pull-requests: read
 
 env:
-  CAGEFORGE_VM_IMAGE_URL: ${{ inputs.offline_unix && 'https://cloud-images.ubuntu.com/releases/stonking/release-20261105/ubuntu-26.10-server-cloudimg-amd64.img' || 'https://cloud-images.ubuntu.com/noble/20260814/noble-server-cloudimg-amd64.img' }}
+  CAGEFORGE_VM_IMAGE_URL: ${{ inputs.offline_unix && 'https://cloud-images.ubuntu.com/releases/stonking/release-20261105/ubuntu-26.10-server-cloudimg-amd64.img' || 'https://cloud-images.ubuntu.com/releases/noble/release-20260814/ubuntu-24.04-server-cloudimg-amd64.img' }}
   CAGEFORGE_VM_IMAGE_SHA256: ${{ inputs.offline_unix && '9ef2243a4319e43164ab11d61e324efa0dd19ed850979d10c3a6e44feb5684c5' || '6e40c07ae715f744f84af0bec76415cc1987dd115b4b8de437818561f01a3733' }}
 
 concurrency:

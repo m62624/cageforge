@@ -618,7 +618,7 @@ jobs:
           path: ${{ runner.temp }}/cageforge-python-consumer
       - name: Download and verify the pinned Ubuntu guest image
         env:
-          CAGEFORGE_VM_IMAGE_URL: https://cloud-images.ubuntu.com/noble/20260814/noble-server-cloudimg-amd64.img
+          CAGEFORGE_VM_IMAGE_URL: https://cloud-images.ubuntu.com/releases/noble/release-20260814/ubuntu-24.04-server-cloudimg-amd64.img
           CAGEFORGE_VM_IMAGE_SHA256: 6e40c07ae715f744f84af0bec76415cc1987dd115b4b8de437818561f01a3733
         run: |
           set -euo pipefail
@@ -670,7 +670,7 @@ jobs:
 
       - name: Download and verify the pinned Ubuntu guest image
         env:
-          CAGEFORGE_VM_IMAGE_URL: https://cloud-images.ubuntu.com/noble/20260814/noble-server-cloudimg-amd64.img
+          CAGEFORGE_VM_IMAGE_URL: https://cloud-images.ubuntu.com/releases/noble/release-20260814/ubuntu-24.04-server-cloudimg-amd64.img
           CAGEFORGE_VM_IMAGE_SHA256: 6e40c07ae715f744f84af0bec76415cc1987dd115b4b8de437818561f01a3733
         run: |
           set -euo pipefail
