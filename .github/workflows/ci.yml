@@ -115,12 +115,23 @@ jobs:
           FORCE_FULL: ${{ inputs.full || false }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
         run: bash ci/classify-changes.sh
+      - name: Select the catalog reader from main
+        if: steps.classify.outputs.artifact_catalog_changed == 'true' || steps.classify.outputs.cli_build == 'true' || steps.classify.outputs.python_binding == 'true' || steps.classify.outputs.java_binding == 'true'
+        run: |
+          set -euo pipefail
+          reader="$RUNNER_TEMP/ci-artifacts.py"
+          if git cat-file -e origin/main:ci/artifacts.py; then
+            git show origin/main:ci/artifacts.py > "$reader"
+          else
+            # Bootstrap the first PR introducing the reader.
+            cp ci/artifacts.py "$reader"
+          fi
       - id: artifacts
         name: Read build artifact pins from main
         if: steps.classify.outputs.cli_build == 'true' || steps.classify.outputs.python_binding == 'true' || steps.classify.outputs.java_binding == 'true'
         run: |
           set -euo pipefail
-          catalog=$(python3 ci/artifacts.py build-catalog)
+          catalog=$(python3 "$RUNNER_TEMP/ci-artifacts.py" build-catalog)
           echo "catalog=$catalog" >> "$GITHUB_OUTPUT"
       - name: Verify proposed artifact data
         if: steps.classify.outputs.artifact_catalog_changed == 'true'
@@ -129,20 +140,17 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          checker=ci/artifacts.py
-          if git cat-file -e origin/main:ci/artifacts.py; then
-            checker="$RUNNER_TEMP/verify-artifacts.py"
-            git show origin/main:ci/artifacts.py > "$checker"
-          fi
-          python3 "$checker" verify "$(git merge-base "$BASE" "$HEAD")" "$HEAD"
+          python3 "$RUNNER_TEMP/ci-artifacts.py" verify "$(git merge-base "$BASE" "$HEAD")" "$HEAD"
       - name: Test CI routing
         if: steps.classify.outputs.common_components == 'true'
-        run: python3 ci/test-ci-routing.py
+        run: |
+          python3 ci/test-ci-routing.py
+          python3 ci/test-artifacts.py
       - name: Validate release-note categories and Labeler syntax
         if: >-
           steps.classify.outputs.release_metadata_changed == 'true' ||
           steps.classify.outputs.mode == 'shared' ||
-          github.ref == 'refs/heads/main' || inputs.full
+          (github.ref == 'refs/heads/main' && steps.classify.outputs.mode != 'artifact-catalog') || inputs.full
         run: |
           python3 -m venv "$RUNNER_TEMP/release-metadata"
           "$RUNNER_TEMP/release-metadata/bin/pip" -q install PyYAML==6.0.3
