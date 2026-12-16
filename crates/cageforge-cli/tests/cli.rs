@@ -113,6 +113,9 @@ fn help_output_is_snapshotted() {
             "On Windows, run `cageforge-cli setup install` once before the first `run`. It may request UAC and keeps the setup for later launches.\n\n",
             "",
         );
+    let hint = cageforge::TraceBackend::current().unwrap().coverage_hint();
+    assert!(help.contains(hint));
+    let help = help.replace(hint, "[platform trace coverage]");
     let help = help
         .lines()
         .map(str::trim_end)

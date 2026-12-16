@@ -13,7 +13,6 @@
 mod cli;
 mod error;
 mod execution;
-mod journal;
 mod presentation;
 
 use std::io::{self, IsTerminal};

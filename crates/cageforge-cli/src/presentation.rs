@@ -14,7 +14,7 @@ use cageforge::{DiagnosticReport, DiagnosticTrace, TraceEventKind, TraceOperatio
 use crate::{Cli, ColorMode, DiagnosticFormat, TraceDetail};
 
 pub(crate) struct Presentation {
-    journal: Option<crate::journal::Journal>,
+    journal: Option<cageforge::TraceJournal>,
     options: PresentationOptions,
     file: Option<File>,
     file_failed: bool,
@@ -36,13 +36,26 @@ pub(crate) enum MessageStyle {
     Success,
 }
 
+impl Drop for Presentation {
+    fn drop(&mut self) {
+        if let Some(journal) = self.journal.take()
+            && let Err(error) = journal.finish()
+        {
+            let _ = writeln!(
+                io::stderr(),
+                "cageforge-cli: warning: diagnostic log write failed: {error}"
+            );
+        }
+    }
+}
+
 impl Presentation {
     pub(crate) fn new(options: PresentationOptions) -> Self {
         let journal =
             options
                 .log
                 .as_deref()
-                .and_then(|path| match crate::journal::Journal::open(path) {
+                .and_then(|path| match cageforge::TraceJournal::open(path) {
                     Ok(journal) => Some(journal),
                     Err(err) => {
                         let _ = writeln!(
@@ -93,11 +106,16 @@ impl Presentation {
                         format!("{}\n\n{}", report.render_human(), styled_trace(&trace))
                     }
                     Some(trace) => {
-                        format!(
+                        let mut text = format!(
                             "{}\n  stages: {}",
                             report.render_human_summary(),
                             failure_stages(&trace)
-                        )
+                        );
+                        if let Some(scope) = trace.file_open_limitation {
+                            text.push_str("\n  trace coverage: ");
+                            text.push_str(scope);
+                        }
+                        text
                     }
                     None => untraced_text.unwrap_or_else(|| report.render_human()),
                 };

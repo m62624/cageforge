@@ -33,7 +33,8 @@ Options:
           [default: human]
 
       --diagnostic-trace[=<MODE>]
-          Show stages on failure. Use =full for every event, including on success
+          Show stages on failure. Use =full for every event, including on success.
+          [platform trace coverage]
 
           Possible values:
           - compact: Show a short stage chain when Cageforge reports a failure

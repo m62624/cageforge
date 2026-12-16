@@ -265,8 +265,15 @@ PSEC and the usual first-time backend setup.
 The CLI emits human-readable errors by default. Select machine-readable JSON
 with `--diagnostic-format json`; enable bounded lifecycle observations with
 `--diagnostic-trace`. Its human output shows a short stage chain on Cageforge errors.
+
+| Host | What a traced run can show beyond launch stages |
+| --- | --- |
+| GNU/Linux x86-64 and AArch64 | Supervised file opens and socket calls, their results, and available paths or destinations. |
+| macOS | Seatbelt launcher exit status. File and network operations are unavailable. |
+| Windows | Exit status and matching Security audit events for file access and blocked outbound connections. File names are omitted. |
+
 Use `--diagnostic-trace=full` to show all recorded events, including on success. Use `--diagnostic-file PATH` to keep CLI reports and traces separate from
-the program's inherited stdout and stderr. Configure human terminal colors
+the program's inherited stdout and stderr. Use `--diagnostic-log PATH` for a live, append-only JSONL file. Configure human terminal colors
 with `--color auto|always|never` (default `auto`, honors `NO_COLOR`).
 These are global options on Linux, macOS, and Windows.
 

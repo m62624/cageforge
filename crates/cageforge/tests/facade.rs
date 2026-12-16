@@ -266,3 +266,48 @@ fn portable_contract_report_survives_native_wrapper_without_toml() {
         "linux_native_error"
     );
 }
+
+#[test]
+fn journal_delivers_before_finish_and_appends_independent_runs() {
+    use cageforge::{DiagnosticTraceRecorder, TraceJournal, TraceOperation, TraceOutcome};
+    use std::{
+        fs, thread,
+        time::{Duration, Instant},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.jsonl");
+    let mut ids = Vec::new();
+    for run in 1..=2 {
+        let journal = TraceJournal::open(&path).unwrap();
+        let mut recorder =
+            DiagnosticTraceRecorder::new(Default::default()).with_sink(journal.sink());
+        recorder.record(TraceOperation::Launch, TraceOutcome::Started);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let data = fs::read(&path).unwrap();
+            if data.iter().filter(|&&b| b == b'\n').count() == (run - 1) * 2 + 1 {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "live event missing before journal finish"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        recorder.record(TraceOperation::Launch, TraceOutcome::Completed);
+        journal.finish().unwrap();
+        let rows: Vec<serde_json::Value> = fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows.len(), run * 2);
+        let pair = &rows[(run - 1) * 2..];
+        assert_eq!(pair[0]["sequence"], 1);
+        assert_eq!(pair[1]["sequence"], 2);
+        assert_eq!(pair[0]["run_id"], pair[1]["run_id"]);
+        ids.push(pair[0]["run_id"].clone());
+    }
+    assert_ne!(ids[0], ids[1]);
+}

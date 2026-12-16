@@ -57,7 +57,7 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
     if output_format == "human":
         assert f"exit code {status}" in trace
         assert "emitted by the child on inherited stdout and stderr" in trace
-        assert "file-open evidence:" in trace
+        assert f"trace coverage: {OS}:" in trace.lower()
     else:
         record = json.loads(trace)
         assert record["backend"] == OS

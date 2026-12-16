@@ -497,6 +497,8 @@ The report is also available through the `cageforge` facade and CLI.
 
 ## Windows diagnostic auditing
 
+Full traces can show audited reads, denied file opens and blocked outbound connections. File names are omitted. An empty event list can mean Windows delivered no matching audit records.
+
 Use `cageforge-cli --diagnostic-trace run` with your usual profile and command.
 Add `--diagnostic-format json` before `run` to read the same observations as JSON.
 To keep these observations separate from the program's output, select a new

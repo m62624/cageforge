@@ -38,7 +38,7 @@ pub trait DynSandbox: SandboxBackend + Send + Sync {
 
     /// Observes the public launch lifecycle without changing the result.
     /// Native backends record preparation and spawn independently.
-    /// No native syscall or enforcement events are collected.
+    /// Native backends can additionally deliver supported observations to the recorder’s sink.
     fn launch_with_trace(
         &self,
         request: BackendRequest<'_>,

@@ -19,14 +19,18 @@
 #![deny(missing_docs)]
 
 mod diagnostic;
+mod journal;
+mod journal_launch;
 mod native;
 mod preflight;
 
 pub use diagnostic::{
-    RuntimeInputError, gateway_config_diagnostic_report, owner_directory_diagnostic_report,
-    permission_diagnostic_report, store_diagnostic_report,
+    RuntimeInputError, diagnostic_log_open_report, gateway_config_diagnostic_report,
+    owner_directory_diagnostic_report, permission_diagnostic_report, store_diagnostic_report,
 };
 
+pub use journal::TraceJournal;
+pub use journal_launch::launch_with_journal;
 pub use native::{
     NativeDiagnosticMetadata, NativeResourceError, NativeSandboxError, PackagedNativeResource,
     native_diagnostic_metadata, native_diagnostic_report, native_sandbox,

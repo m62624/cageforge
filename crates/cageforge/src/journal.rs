@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! A bounded producer queue and a single file owner per CLI invocation.
+//! A bounded producer queue and a single file owner per trace journal.
+
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
@@ -9,20 +10,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use cageforge::{DiagnosticTraceEvent, TraceSink};
+use crate::{DiagnosticTraceEvent, TraceSink};
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
+
+/// An append-only JSON Lines writer for one execution. Each producer enqueues
+/// observations without waiting for file I/O. Dropping the journal drains it.
+pub struct TraceJournal {
+    sender: Arc<Sender>,
+    shutdown: Option<oneshot::Sender<()>>,
+    worker: Option<thread::JoinHandle<io::Result<()>>>,
+}
 
 #[derive(Debug)]
 struct Sender {
     events: mpsc::Sender<DiagnosticTraceEvent>,
     dropped: Arc<AtomicU64>,
-}
-
-pub(crate) struct Journal {
-    sender: Arc<Sender>,
-    shutdown: Option<oneshot::Sender<()>>,
-    worker: Option<thread::JoinHandle<io::Result<()>>>,
 }
 
 #[derive(Serialize)]
@@ -41,22 +44,9 @@ enum Record<'a> {
     Dropped { count: u64 },
 }
 
-impl TraceSink for Sender {
-    fn emit(&self, event: &DiagnosticTraceEvent) {
-        match self.events.try_reserve() {
-            Ok(slot) => {
-                slot.send(event.clone());
-            }
-            Err(_) => self.dropped(1),
-        }
-    }
-    fn dropped(&self, count: u64) {
-        self.dropped.fetch_add(count, Ordering::Relaxed);
-    }
-}
-
-impl Journal {
-    pub(crate) fn open(path: &Path) -> io::Result<Self> {
+impl TraceJournal {
+    /// Opens a local regular file for append and starts the background writer.
+    pub fn open(path: &Path) -> io::Result<Self> {
         let mut options = OpenOptions::new();
         options.append(true).create(true);
         #[cfg(unix)]
@@ -87,33 +77,46 @@ impl Journal {
             worker: Some(worker),
         })
     }
-    pub(crate) fn sink(&self) -> Arc<dyn TraceSink> {
+    /// Returns a nonblocking event sink valid until the journal is closed.
+    pub fn sink(&self) -> Arc<dyn TraceSink> {
         self.sender.clone()
     }
-}
 
-impl Drop for Journal {
-    fn drop(&mut self) {
+    /// Drains accepted events and reports any background write error.
+    pub fn finish(mut self) -> io::Result<()> {
+        self.close()
+    }
+
+    fn close(&mut self) -> io::Result<()> {
         if let Some(done) = self.shutdown.take() {
             let _ = done.send(());
         }
         if let Some(worker) = self.worker.take() {
-            match worker.join() {
-                Ok(Ok(())) => {}
-                Ok(Err(err)) => {
-                    let _ = writeln!(
-                        io::stderr(),
-                        "cageforge-cli: warning: diagnostic log write failed: {err}"
-                    );
-                }
-                Err(_) => {
-                    let _ = writeln!(
-                        io::stderr(),
-                        "cageforge-cli: warning: diagnostic log writer stopped"
-                    );
-                }
-            }
+            worker
+                .join()
+                .map_err(|_| io::Error::other("diagnostic log writer stopped"))??;
         }
+        Ok(())
+    }
+}
+
+impl Drop for TraceJournal {
+    fn drop(&mut self) {
+        let _ = self.close();
+    }
+}
+
+impl TraceSink for Sender {
+    fn emit(&self, event: &DiagnosticTraceEvent) {
+        match self.events.try_reserve() {
+            Ok(slot) => {
+                slot.send(event.clone());
+            }
+            Err(_) => self.dropped(1),
+        }
+    }
+    fn dropped(&self, count: u64) {
+        self.dropped.fetch_add(count, Ordering::Relaxed);
     }
 }
 
@@ -189,7 +192,7 @@ fn write_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cageforge::{
+    use crate::{
         DiagnosticTraceOptions, DiagnosticTraceRecorder, LinuxAccess, LinuxFileOpen,
         LinuxNetworkAccess, LinuxNetworkSyscall, LinuxOpenSyscall,
     };

@@ -235,8 +235,12 @@ as an independent record. The log grows with the run and can contain file
 paths or socket destinations. A full queue drops observations while the
 workload continues. Add `--diagnostic-trace=full` for a bounded final trace in
 the terminal, or `--diagnostic-file` to redirect that final diagnostic.
-Linux streams observed syscalls, Windows can stream available Security audit
-records, and macOS streams lifecycle stages.
+
+| Host | What a traced run can show beyond launch stages |
+| --- | --- |
+| GNU/Linux x86-64 and AArch64 | Supervised file opens and socket calls, their results, and available paths or destinations. |
+| macOS | Seatbelt launcher exit status. File and network operations are unavailable. |
+| Windows | Exit status and matching Security audit events for file access and blocked outbound connections. File names are omitted. |
 
 With human output, `--diagnostic-trace` shows one cause and a short chain of stages
 when Cageforge fails. When the command returns an exit status, even a nonzero

@@ -23,7 +23,7 @@ pub struct Cli {
     #[arg(long, global = true, value_enum, default_value_t = DiagnosticFormat::Human)]
     pub diagnostic_format: DiagnosticFormat,
     /// Show stages on failure. Use =full for every event, including on success.
-    #[arg(long, global = true, value_enum, num_args = 0..=1, require_equals = true, default_missing_value = "compact", value_name = "MODE")]
+    #[arg(long, global = true, value_enum, num_args = 0..=1, require_equals = true, default_missing_value = "compact", value_name = "MODE", long_help = trace_help())]
     pub diagnostic_trace: Option<TraceDetail>,
     /// Write Cageforge diagnostic reports and traces to a new file instead of stderr.
     #[arg(long, global = true, value_name = "PATH")]
@@ -183,3 +183,11 @@ const AFTER_HELP: &str = "EXAMPLES:\n  cageforge-cli run --config sandbox.toml -
 
 #[cfg(not(target_os = "windows"))]
 const AFTER_HELP: &str = "EXAMPLES:\n  cageforge-cli run --config sandbox.toml --profile isolated -- untrusted-program --safe-mode\n  cageforge-cli run --config sandbox.toml --profile build -- cargo test --workspace\n  cageforge-cli run --config permission-preflight.toml --approve --permission-store /path/to/permissions.json -- tool\n  cageforge-cli --diagnostic-format json permissions list --page-size 0\n  cageforge-cli --diagnostic-trace=full schema\n  cageforge-cli --diagnostic-trace --diagnostic-format json --diagnostic-file trace.json run --config sandbox.toml -- tool\n  cageforge-cli --color never --diagnostic-trace=full schema\n  cageforge-cli --diagnostic-trace --diagnostic-format json run --config sandbox.toml --profile isolated -- untrusted-program\n  cageforge-cli permissions list --page-size 50\n  cageforge-cli permissions revoke --id <grant-id>\n  cageforge-cli permissions revoke-all --yes\n  cageforge-cli schema\n\n`--permission-store PATH` explicitly selects the host-owned persistent grant store and takes priority. Without it, the CLI uses the current user's native Cageforge state directory. The file is created only after a persistent approval; deleting it revokes saved approvals. Listing cursors are valid only while the store document remains unchanged.\n\nThe CLI is a thin adapter. For native host requirements and the library API, see:\n  https://github.com/m62624/cageforge/tree/main/crates/cageforge-linux\n  https://github.com/m62624/cageforge/tree/main/crates/cageforge-windows\n  https://github.com/m62624/cageforge/tree/main/crates/cageforge-macos";
+
+fn trace_help() -> String {
+    let modes = "Show stages on failure. Use =full for every event, including on success.";
+    match cageforge::TraceBackend::current() {
+        Some(backend) => format!("{modes}\n{}", backend.coverage_hint()),
+        None => modes.into(),
+    }
+}

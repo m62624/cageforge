@@ -246,17 +246,7 @@ impl DiagnosticTraceSupport {
             .unwrap_or_default();
         #[cfg(not(target_os = "windows"))]
         let (file_policy, handle_policy, network_policy) = (None, None, None);
-        let file_open_limitation = backend.map(|backend| match backend {
-            TraceBackend::Linux => {
-                "On supported native GNU/Linux workloads the helper samples openat, openat2, connect, addressed sendto and failed socket calls. Paths are as requested and ENOENT can also mean a hidden path."
-            }
-            TraceBackend::Macos => {
-                "The macOS launcher receives process status. Endpoint Security file events require an entitled client."
-            }
-            TraceBackend::Windows => {
-                "Windows Security 4656 covers denied file handle requests. Security 4663 can record file reads or directory listings. With system Audit Handle Manipulation failure auditing disabled, Security 4656 denials may be absent. Per-user policy, object audit entries and log access also affect visibility. The trace omits object names."
-            }
-        });
+        let file_open_limitation = backend.map(TraceBackend::coverage_hint);
         Self {
             backend,
             collectors: TraceCollectors {
@@ -614,7 +604,7 @@ impl DiagnosticTrace {
             output.push_str(&format!("\n  exit status source: {label}"));
         }
         if let Some(scope) = self.file_open_limitation {
-            output.push_str(&format!("\n  file-open evidence: {scope}"));
+            output.push_str(&format!("\n  trace coverage: {scope}"));
         }
         for (label, policy) in [
             (
@@ -733,6 +723,30 @@ impl TraceCollectorAvailability {
 }
 
 impl TraceBackend {
+    /// Summarizes which observations a traced native run can produce.
+    pub const fn coverage_hint(self) -> &'static str {
+        match self {
+            Self::Linux
+                if cfg!(all(
+                    target_os = "linux",
+                    target_env = "gnu",
+                    any(target_arch = "x86_64", target_arch = "aarch64")
+                )) =>
+            {
+                "Linux: launch stages and exit status. Supervised commands can report file opens and socket calls with their results."
+            }
+            Self::Linux => {
+                "Linux: launch stages and exit status. Native file and socket tracing requires GNU/Linux x86-64 or AArch64."
+            }
+            Self::Macos => {
+                "macOS: launch stages and launcher exit status. File and network operations are unavailable."
+            }
+            Self::Windows => {
+                "Windows: launch stages and exit status. Security auditing can report file reads, denied opens and blocked outbound connections. File names are omitted."
+            }
+        }
+    }
+
     /// Returns the backend selected by this build, if one is available.
     pub const fn current() -> Option<Self> {
         #[cfg(target_os = "linux")]

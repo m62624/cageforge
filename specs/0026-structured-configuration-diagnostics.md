@@ -250,13 +250,16 @@ identifies its source. A launcher exit status alone cannot establish that the
 requested program entered user code.
 
 The optional `TraceSink` receives typed observations independently of the final
-report budget. CLI `--diagnostic-log PATH` appends JSON Lines to a local
+report budget. Rust `TraceJournal`, CLI `--diagnostic-log PATH`, Python
+`diagnostic_log` and JVM `diagnosticLog` use the same writer to append JSON Lines to a local
 regular file. Each record carries `schema_version`, `run_id`, `sequence`, and
 `type`. Event records contain `event`; loss records contain `count`. The
 writer assigns sequence numbers in delivery order within a run. Producers use
-bounded, nonblocking queues. The writer periodically flushes and drains on
+a nonblocking queue of 256 events per journal. The file has no Cageforge size limit. The writer periodically flushes and drains on
 orderly shutdown. A log delivery error is separate from the workload result.
 The bounded final report and human presentation remain independently selectable.
+CLI help describes the host collector. A human trace for a selected backend
+includes its coverage in the full output and in a compact failure report.
 
 Every event identifies its domain in `kind` as `lifecycle`, `filesystem`, or
 `network`. On supported GNU/Linux native ABIs, a supervised traced workload

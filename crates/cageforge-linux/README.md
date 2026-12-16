@@ -531,4 +531,4 @@ Use `--diagnostic-trace=full` to see requested file paths, open flags, socket
 destinations and syscall results for the workload and its children. A negative
 result contains the negated Linux errno. A failed socket creation can occur
 before a destination is supplied. The collector uses the existing supervisor
-and reports its availability for each execution.
+and reports its availability for each execution. A hidden file and a missing file can both produce `ENOENT`.
