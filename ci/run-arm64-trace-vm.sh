@@ -20,8 +20,9 @@ cat >user-data <<'CLOUD'
 runcmd:
   - |
     exec >/dev/ttyAMA0 2>&1
+    echo CFTRACE_BEGIN
     (
-      set -eu
+      set -eux
       test "$(uname -m)" = aarch64
       mount -o ro /dev/disk/by-label/CFTRACE /mnt
       install -m755 /mnt/bwrap /usr/bin/bwrap
@@ -30,6 +31,7 @@ runcmd:
       runuser -u ubuntu -- python3 /mnt/ci/service-startup-trace.py /mnt/cageforge-cli --linux-trace-fixture /mnt/config-reader
     )
     status=$?
+    echo "CFTRACE_END status=$status"
     echo "$status" > /dev/virtio-ports/cageforge.result
     poweroff
 CLOUD
@@ -44,8 +46,12 @@ timeout 12m qemu-system-aarch64 -machine virt "${accel[@]}" -m 2048 -smp 2 \
   -drive if=virtio,file=payload.iso,format=raw,readonly=on \
   -device virtio-serial-pci -chardev file,id=result,path=result \
   -device virtserialport,chardev=result,name=cageforge.result >console.log 2>&1 || {
-    tail -100 console.log
+    cat console.log >&2
     exit 1
   }
-tail -35 console.log
-test "$(cat result)" = 0
+status=$(cat result)
+if [[ "$status" != 0 ]]; then
+  echo "ARM64 trace guest returned status '${status:-missing}'" >&2
+  cat console.log >&2
+  exit 1
+fi
