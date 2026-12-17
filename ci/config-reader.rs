@@ -9,8 +9,24 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let config = args.next().expect("fixture mode or config path");
+    #[cfg(target_os = "linux")]
+    if config == "--child-open" {
+        let path = args.next().expect("child probe path");
+        assert_eq!(File::open(path).unwrap_err().kind(), ErrorKind::NotFound);
+        return ExitCode::SUCCESS;
+    }
     if config == "--live-trace" {
         let path = args.next().expect("file to probe");
+        #[cfg(target_os = "linux")]
+        {
+            let child_path = std::path::Path::new(&path).with_file_name("child-only-missing.ini");
+            let status = std::process::Command::new(std::env::args_os().next().unwrap())
+                .arg("--child-open")
+                .arg(child_path)
+                .status()
+                .expect("spawn file-opening descendant");
+            assert!(status.success());
+        }
         for i in 0..256 {
             let _ = File::open(&path);
             if i % 8 == 0 {

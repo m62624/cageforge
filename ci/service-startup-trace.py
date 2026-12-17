@@ -424,7 +424,13 @@ def check_live_trace(workspace, service, profile, *, windows_audit=False, endpoi
                     entries = [json.loads(raw) for raw in lines[1:]]
                     events = [e["event"] for e in entries if e["type"] == "event"]
                     if OS == "linux":
-                        seen = sum(e.get("linux_access", {}).get("target") == str(target) for e in events) > 128
+                        opens = [e["linux_access"] for e in events if e["kind"] == "filesystem"]
+                        parent = [op for op in opens if op.get("target") == str(target)]
+                        child_path = str(target.with_name("child-only-missing.ini"))
+                        child = [op for op in opens if op.get("target") == child_path]
+                        seen = (len(parent) > 128 and len(child) == 1
+                                and child[0]["result"] == -errno.ENOENT
+                                and child[0]["tid"] not in {op["tid"] for op in parent})
                         if endpoint:
                             seen = seen and any(e.get("linux_access", {}).get("target") == endpoint
                                                 and e["kind"] == "network" for e in events)
