@@ -201,7 +201,7 @@ mod tests {
     fn native_records_and_queue_overflow_are_visible_in_the_file() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("trace.jsonl");
-        let (events, rx) = mpsc::channel(2);
+        let (events, rx) = mpsc::channel(3);
         let dropped = Arc::new(AtomicU64::new(0));
         let sender = Arc::new(Sender {
             events,
@@ -217,6 +217,11 @@ mod tests {
                 result,
             })
         };
+        recorder.record_windows_file_open(crate::WindowsFileOpen {
+            pid: 37,
+            path: r"\Device\HarddiskVolume2\fixture.ini".into(),
+            ntstatus: 0xc000_0022,
+        });
         recorder.record_linux_accesses(
             &[
                 LinuxAccess::File(LinuxFileOpen {

@@ -10,7 +10,7 @@ mod windows_audit;
 pub use event::{
     DiagnosticTraceEvent, LinuxAccess, LinuxFileOpen, LinuxNetworkAccess, LinuxNetworkSyscall,
     LinuxOpenSyscall, TraceAttribution, TraceEventKind, TraceExit, TraceFailure, TraceOperation,
-    TraceOutcome,
+    TraceOutcome, WindowsFileOpen,
 };
 
 use std::io::{self, Write};
@@ -382,9 +382,29 @@ impl DiagnosticTraceRecorder {
             };
             self.record(operation, outcome);
         }
+        self.record_summary_drops(dropped);
+    }
+
+    /// Counts observations omitted from a bounded native summary.
+    pub fn record_summary_drops(&mut self, dropped: u64) {
         self.next_sequence = self.next_sequence.saturating_add(dropped);
         self.trace.dropped_events = self.trace.dropped_events.saturating_add(dropped);
         self.trace.truncated |= dropped != 0;
+    }
+
+    /// Records an attributed Kernel-File opening and its observed completion.
+    pub fn record_windows_file_open(&mut self, open: WindowsFileOpen) {
+        let outcome = if open.ntstatus as i32 >= 0 {
+            TraceOutcome::Completed
+        } else {
+            TraceOutcome::Failed
+        };
+        self.record(
+            TraceOperation::WindowsFileOpen {
+                windows_file_open: open,
+            },
+            outcome,
+        );
     }
 
     /// Adds only classified Windows Security records from the trusted backend.

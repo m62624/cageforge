@@ -418,3 +418,38 @@ fn linux_access_preserves_requested_target_and_never_becomes_a_cause() {
     assert!(trace.render_human().contains("missing\\nfile"));
     assert!(!trace.render_human().contains("missing\nfile"));
 }
+
+#[test]
+fn windows_file_open_preserves_native_status_and_escapes_terminal_text() {
+    use cageforge_backend_api::{TraceEventKind, WindowsFileOpen};
+    let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+    let path = "\\Device\\Volume\\line\nname";
+    for ntstatus in [0, 0x40000000, 0xc0000034, 0xc0000022] {
+        recorder.record_windows_file_open(WindowsFileOpen {
+            pid: 71,
+            path: path.into(),
+            ntstatus,
+        });
+    }
+    let trace = recorder.finish();
+    for (event, (status, outcome)) in trace.events.iter().zip([
+        (0_u32, TraceOutcome::Completed),
+        (0x40000000, TraceOutcome::Completed),
+        (0xc0000034, TraceOutcome::Failed),
+        (0xc0000022, TraceOutcome::Failed),
+    ]) {
+        assert_eq!(event.operation.kind(), TraceEventKind::Filesystem);
+        assert_eq!(event.attribution, TraceAttribution::Observation);
+        assert_eq!(event.outcome, outcome);
+        let json = serde_json::to_value(event).unwrap();
+        assert_eq!(json["operation"], "windows_file_open");
+        assert_eq!(
+            json["windows_file_open"],
+            serde_json::json!({"pid":71, "ntstatus":status, "path":path})
+        );
+    }
+    assert_eq!(trace.events.len(), 4);
+    let human = trace.render_human();
+    assert!(human.contains("NTSTATUS 0xc0000022"));
+    assert!(human.contains("line\\nname"));
+}

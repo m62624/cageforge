@@ -56,6 +56,11 @@ pub enum TraceOperation {
         /// Socket operation and result.
         linux_access: LinuxNetworkAccess,
     },
+    /// File open paired with its completion by the Windows Kernel-File collector.
+    WindowsFileOpen {
+        /// Native name, issuing process and completion status.
+        windows_file_open: WindowsFileOpen,
+    },
     /// Windows Security event 4656 with failure auditing for a file object.
     WindowsFileHandleRequest,
     /// Windows Security 4663 use of ReadData or ListDirectory.
@@ -78,6 +83,17 @@ pub enum TraceOperation {
         /// Classification supplied by the owning report.
         failure: TraceFailure,
     },
+}
+
+/// One Windows Kernel-File create/open observed through to completion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowsFileOpen {
+    /// Process that issued the open. Completion may run on another thread.
+    pub pid: u32,
+    /// Native path reported by ETW, which can use an NT device namespace.
+    pub path: String,
+    /// Raw 32-bit NTSTATUS returned for this operation.
+    pub ntstatus: u32,
 }
 
 /// Native Linux observation transferred from the helper.
@@ -245,6 +261,11 @@ impl std::fmt::Display for DiagnosticTraceEvent {
                 write_linux_target(f, network.tid, network.target.as_deref())?;
                 write_linux_result(f, network.result)
             }
+            TraceOperation::WindowsFileOpen { windows_file_open } => write!(
+                f,
+                ", pid {} {:?}, NTSTATUS {:#010x}",
+                windows_file_open.pid, windows_file_open.path, windows_file_open.ntstatus
+            ),
             TraceOperation::WindowsOutboundConnection {
                 windows_security_5157: block,
             } => {
@@ -283,6 +304,7 @@ impl TraceOperation {
     pub const fn kind(&self) -> TraceEventKind {
         match self {
             Self::LinuxFileOpen { .. }
+            | Self::WindowsFileOpen { .. }
             | Self::WindowsFileHandleRequest
             | Self::WindowsFileReadAccess => TraceEventKind::Filesystem,
             Self::LinuxNetworkAccess { .. } | Self::WindowsOutboundConnection { .. } => {
@@ -328,6 +350,7 @@ impl TraceOperation {
             Self::PrepareBackend => "prepare backend",
             Self::SpawnWorkload => "spawn workload",
             Self::Wait => "wait",
+            Self::WindowsFileOpen { .. } => "filesystem/open (Windows Kernel-File)",
             Self::WindowsFileHandleRequest => {
                 "request a file or directory handle (Windows Security 4656)"
             }
