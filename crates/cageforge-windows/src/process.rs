@@ -77,6 +77,7 @@ impl cageforge_backend_api::SandboxChild for WindowsChild {
         recorder: &mut cageforge_backend_api::DiagnosticTraceRecorder,
     ) {
         if let Some(session) = self.session.as_ref().filter(|session| session.finished()) {
+            session.collect_kernel_file(recorder);
             if self.live.is_some() {
                 recorder.summary_only(|r| audit::collect(session.verified_process(), r));
             } else {

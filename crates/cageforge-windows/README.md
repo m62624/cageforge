@@ -497,7 +497,7 @@ The report is also available through the `cageforge` facade and CLI.
 
 ## Windows diagnostic auditing
 
-Full traces can show audited reads, denied file opens and blocked outbound connections. File names are omitted. An empty event list can mean Windows delivered no matching audit records.
+Full traces can show Kernel-File open paths and completion results. Security audit records separately summarize audited reads, denied file opens and blocked outbound connections without disclosing their object names. An empty event list can mean Windows delivered no matching audit records.
 
 Use `cageforge-cli --diagnostic-trace run` with your usual profile and command.
 Add `--diagnostic-format json` before `run` to read the same observations as JSON.
@@ -512,6 +512,8 @@ The host needs read access to the Windows Security log. Cageforge checks the
 audit settings and leaves them unchanged.
 
 ### Windows file access auditing
+
+Windows setup installs an on-demand Kernel-File service for the installation owner. A traced run can stream file opens from the command and verified descendants to JSONL, including the path and completion NTSTATUS. Paths on mapped local volumes use drive letters. Other paths retain their native spelling. Short-lived descendants can exit before attribution. Ordinary runs leave the service idle. Setup uninstall removes the service and its executable.
 
 Ordinary sandbox runs and lifecycle traces work with the existing Windows audit
 policy. For additional evidence about a service opening a configuration file,

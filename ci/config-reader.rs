@@ -6,6 +6,50 @@ use std::fs::File;
 use std::io::{self, ErrorKind, Read};
 use std::process::ExitCode;
 
+#[cfg(windows)]
+fn job_members() -> Vec<usize> {
+    use std::ffi::c_void;
+    // JobObjectBasicProcessIdList contains two DWORD counts followed by pointer-sized IDs.
+    #[repr(C)]
+    struct ProcessList {
+        assigned: u32,
+        count: u32,
+        ids: [usize; 64],
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn QueryInformationJobObject(
+            job: *mut c_void,
+            class: i32,
+            output: *mut ProcessList,
+            size: u32,
+            written: *mut u32,
+        ) -> i32;
+    }
+    let mut list = ProcessList {
+        assigned: 0,
+        count: 0,
+        ids: [0; 64],
+    };
+    let result = unsafe {
+        QueryInformationJobObject(
+            std::ptr::null_mut(),
+            3,
+            &mut list,
+            size_of::<ProcessList>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_ne!(
+        result,
+        0,
+        "query fixture job: {}",
+        std::io::Error::last_os_error()
+    );
+    assert_eq!(list.assigned, list.count);
+    list.ids[..list.count as usize].to_vec()
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let config = args.next().expect("fixture mode or config path");
@@ -39,6 +83,41 @@ fn main() -> ExitCode {
         let mut line = String::new();
         io::stdin().read_line(&mut line).expect("wait for release");
         return ExitCode::from(7);
+    }
+    #[cfg(windows)]
+    if config == "--held-child" {
+        File::open("child.ini").expect("child file is readable");
+        let mut release = String::new();
+        io::stdin().read_line(&mut release).unwrap();
+        return ExitCode::SUCCESS;
+    }
+    #[cfg(windows)]
+    if config == "--isolated-read" {
+        use std::io::Write;
+        let own = args.next().expect("allowed file");
+        let expected = args.next().expect("file contents and exit code");
+        assert_eq!(std::fs::read_to_string(own).unwrap(), expected);
+        for denied in args {
+            let error = File::open(denied).expect_err("foreign file was readable");
+            assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+        }
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--held-child")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn held file reader");
+        print!("{} {}", std::process::id(), child.id());
+        for pid in job_members() {
+            print!(" {pid}");
+        }
+        println!();
+        io::stdout().flush().unwrap();
+        let mut line = String::new();
+        io::stdin().read_line(&mut line).unwrap();
+        assert_eq!(line.trim_end(), "release");
+        drop(child.stdin.take());
+        assert!(child.wait().unwrap().success());
+        return ExitCode::from(expected.parse::<u8>().unwrap());
     }
     if config == "--stdio" {
         let mut input = String::new();

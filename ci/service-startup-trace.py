@@ -116,7 +116,7 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
         assert exits[0]["attribution"] == "observation"
         assert all(e["outcome"] != "failed" for e in record["events"]
                    if e["kind"] == "lifecycle")
-    for private in ("secret-fixture-value", name if OS != "linux" else "", authored.decode().strip()):
+    for private in ("secret-fixture-value", name if OS == "macos" else "", authored.decode().strip()):
         if private:
             assert private not in trace
 
@@ -456,6 +456,88 @@ def check_live_trace(workspace, service, profile, *, windows_audit=False, endpoi
         assert any(r.get("event", {}).get("exit_code") == 7 for r in records)
 
 
+def check_windows_pair(cli, service, profile, evidence, root):
+    """Both workloads hold their grants while the other attempts its reads."""
+    from shutil import copy2
+
+    with ExitStack() as stack:
+        personal = root / "personal.ini"
+        personal.write_text("private")
+        commands = []
+        for code in (17, 23):
+            work = root / str(code)
+            work.mkdir()
+            copy2(service, work / "reader.exe")
+            copy2(profile, work / "sandbox.toml")
+            (work / "own.ini").write_text(str(code))
+            (work / "child.ini").write_text("child")
+        for code, peer in ((17, 23), (23, 17)):
+            work = root / str(code)
+            log = evidence / f"{code}.jsonl"
+            stdout = evidence / f"{code}.stdout"
+            out = stack.enter_context(stdout.open("wb"))
+            err = stack.enter_context((evidence / f"{code}.stderr").open("wb"))
+            proc = subprocess.Popen(
+                [cli, "--diagnostic-log", log, "run", "--approve", "--config", work / "sandbox.toml",
+                 "--permission-store", work / "store.json", "--", work / "reader.exe", "--isolated-read",
+                 work / "own.ini", str(code), root / str(peer) / "own.ini", personal],
+                cwd=work, stdin=subprocess.PIPE, stdout=out, stderr=err,
+            )
+            def stop(p=proc):
+                if p.poll() is None:
+                    p.stdin.close()
+                    try:
+                        p.wait(10)
+                    except subprocess.TimeoutExpired:
+                        p.kill()
+                        p.wait(5)
+                p.stdin.close()
+            stack.callback(stop)
+            commands.append((proc, code, stdout, log))
+        def file_events(records):
+            return [r["event"]["windows_file_open"] for r in records
+                    if r.get("event", {}).get("operation") == "windows_file_open"]
+
+        groups = {}
+        deadline = time.monotonic() + 60
+        while len(groups) != len(commands):
+            for proc, code, stdout, log in commands:
+                assert proc.poll() is None, ("command exited before release", code)
+                header = stdout.read_bytes()
+                if code in groups or not header.endswith(b"\n") or not log.exists():
+                    continue
+                parent, child, *members = map(int, header.split())
+                assert parent != child and {parent, child} <= set(members)
+                records = [json.loads(line) for line in log.read_bytes().split(b"\n")[:-1]]
+                opens = file_events(records)
+                observed = {(e["pid"], Path(e["path"]), e["ntstatus"]) for e in opens}
+                peer = 23 if code == 17 else 17
+                expected = {(parent, root / str(code) / "own.ini", 0),
+                            (child, root / str(code) / "child.ini", 0),
+                            (parent, root / str(peer) / "own.ini", 0xc0000022),
+                            (parent, personal, 0xc0000022)}
+                if expected <= observed:
+                    groups[code] = set(members)
+            assert time.monotonic() < deadline, ("missing live Kernel-File evidence", groups)
+            time.sleep(.05)
+        assert groups[17].isdisjoint(groups[23]), groups
+        for p, *_ in commands:
+            p.stdin.write(b"release\n")
+            p.stdin.flush()
+        ids = set()
+        for p, code, _, log in commands:
+            assert p.wait(30) == code
+            records = [json.loads(line) for line in log.read_bytes().splitlines()]
+            assert {e["pid"] for e in file_events(records)} <= groups[code]
+            run_ids = {r["run_id"] for r in records}
+            assert len(run_ids) == 1
+            ids.update(run_ids)
+            assert [r["sequence"] for r in records] == list(range(1, len(records) + 1))
+            assert {r["event"]["exit_code"] for r in records
+                    if "exit_code" in r.get("event", {})} == {code}
+        assert len(ids) == 2
+
+
 def main():
     if OS == "linux" and sys.argv[2:3] == ["--linux-trace-fixture"]:
         from shutil import copy2
@@ -492,6 +574,9 @@ def main():
         check_missing_executable(workspace, profile, runtime)
         check_stream_presentation(workspace, service, profile)
         check_live_trace(workspace, service, profile)
+        if OS == "windows":
+            with TemporaryDirectory() as logs, TemporaryDirectory() as pair_root:
+                check_windows_pair(CLI, service, profile, Path(logs), Path(pair_root).resolve())
         if OS == "linux":
             check_linux_network(workspace, service, profile)
             check_linux_trace_limit(workspace, service, profile)

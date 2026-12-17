@@ -270,7 +270,7 @@ with `--diagnostic-format json`; enable bounded lifecycle observations with
 | --- | --- |
 | GNU/Linux x86-64 and AArch64 | Supervised file opens and socket calls, their results, and available paths or destinations. |
 | macOS | Seatbelt launcher exit status. File and network operations are unavailable. |
-| Windows | Exit status and matching Security audit events for file access and blocked outbound connections. File names are omitted. |
+| Windows | Exit status, file paths and open results when Kernel-File is available, and matching Security audit events for file access and blocked outbound connections. |
 
 Use `--diagnostic-trace=full` to show all recorded events, including on success. Use `--diagnostic-file PATH` to keep CLI reports and traces separate from
 the program's inherited stdout and stderr. Use `--diagnostic-log PATH` for a live, append-only JSONL file. Configure human terminal colors

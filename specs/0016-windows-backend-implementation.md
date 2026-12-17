@@ -1273,6 +1273,8 @@ lifetime, and uninstall removes them only after exact state reconciliation.
 
 The pinned Codex Windows runner (`windows-sandbox-rs/src/elevated/runner_pipe.rs`) authenticates its own transport using the sandbox account and expected client PID. That control covers the runner connection. Cageforge separately checks the requested policy for user-created local pipes before starting the command.
 
+Windows setup installs an on-demand Kernel-File service for the installation owner. A traced run can stream file opens from the command and verified descendants to JSONL, including the path and completion NTSTATUS. Paths on mapped local volumes use drive letters. Other paths retain their native spelling. Short-lived descendants can exit before attribution. Ordinary runs leave the service idle. Setup uninstall removes the service and its executable.
+
 The runner creates the command suspended in the Job Object. The parent opens
 the reported process, verifies membership in its own Job Object and confirms
 the same process ID over the authenticated runner transport. Only then does the

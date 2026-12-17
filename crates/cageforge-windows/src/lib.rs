@@ -22,6 +22,7 @@ mod diagnostic;
 mod error;
 mod filesystem;
 mod firewall_contract;
+mod kernel_file;
 mod local_ipc;
 mod named_capability;
 mod native_strings;

@@ -56,6 +56,16 @@ pub enum TraceOperation {
         /// Socket operation and result.
         linux_access: LinuxNetworkAccess,
     },
+    /// Registration of a suspended workload with the Windows Kernel-File collector.
+    WindowsFileTraceAttach {
+        /// Verified workload process ID.
+        pid: u32,
+        /// Last registration step reached by the client.
+        step: &'static str,
+        /// Registration error when file observation is unavailable.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// File open paired with its completion by the Windows Kernel-File collector.
     WindowsFileOpen {
         /// Native name, issuing process and completion status.
@@ -90,7 +100,7 @@ pub enum TraceOperation {
 pub struct WindowsFileOpen {
     /// Process that issued the open. Completion may run on another thread.
     pub pid: u32,
-    /// Native path reported by ETW, which can use an NT device namespace.
+    /// Observed file path using a drive letter when the system volume mapping is known.
     pub path: String,
     /// Raw 32-bit NTSTATUS returned for this operation.
     pub ntstatus: u32,
@@ -261,6 +271,13 @@ impl std::fmt::Display for DiagnosticTraceEvent {
                 write_linux_target(f, network.tid, network.target.as_deref())?;
                 write_linux_result(f, network.result)
             }
+            TraceOperation::WindowsFileTraceAttach { pid, step, error } => {
+                write!(f, ", pid {pid}, {step}")?;
+                if let Some(error) = error {
+                    write!(f, ": {error}")?;
+                }
+                Ok(())
+            }
             TraceOperation::WindowsFileOpen { windows_file_open } => write!(
                 f,
                 ", pid {} {:?}, NTSTATUS {:#010x}",
@@ -310,7 +327,8 @@ impl TraceOperation {
             Self::LinuxNetworkAccess { .. } | Self::WindowsOutboundConnection { .. } => {
                 TraceEventKind::Network
             }
-            Self::ParseArguments
+            Self::WindowsFileTraceAttach { .. }
+            | Self::ParseArguments
             | Self::RunCommand
             | Self::LoadConfiguration
             | Self::ResolveProfile
@@ -340,6 +358,7 @@ impl TraceOperation {
                 LinuxNetworkSyscall::Sendto => "network/sendto",
                 LinuxNetworkSyscall::Socket => "network/socket",
             },
+            Self::WindowsFileTraceAttach { .. } => "attach Windows Kernel-File collector",
             Self::ParseArguments => "parse arguments",
             Self::RunCommand => "run command",
             Self::LoadConfiguration => "load configuration",

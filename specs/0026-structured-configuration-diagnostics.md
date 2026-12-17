@@ -271,6 +271,8 @@ nonblocking connect in progress does not establish connection success.
 Collection finishes on a normal helper status report. Tracing is opt-in,
 bounded per execution and independent of the authorization decision.
 
+Windows setup installs an on-demand Kernel-File service for the installation owner. A traced run can stream file opens from the command and verified descendants to JSONL, including the path and completion NTSTATUS. Paths on mapped local volumes use drive letters. Other paths retain their native spelling. Short-lived descendants can exit before attribution. Ordinary runs leave the service idle. Setup uninstall removes the service and its executable.
+
 The Windows collector may query existing Security records for a completed
 process. Event 4656 with the failure keyword records a denied file-object
 handle request. Event 4663 with the ReadData/ListDirectory access bit records

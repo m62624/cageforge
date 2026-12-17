@@ -113,6 +113,34 @@ pub(crate) enum RunnerHandleDuplicateError {
 
 impl BoundaryTerminator {
     #[allow(unsafe_code)]
+    pub(crate) fn trace_query_job(&self) -> std::io::Result<OwnedHandle> {
+        let guard = self
+            .job
+            .lock()
+            .map_err(|_| std::io::Error::other("job lock poisoned"))?;
+        let job = guard
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("job has ended"))?;
+        let mut duplicate = std::ptr::null_mut();
+        let current = unsafe { GetCurrentProcess() };
+        if unsafe {
+            DuplicateHandle(
+                current,
+                job.handle.as_raw_handle(),
+                current,
+                &mut duplicate,
+                windows_sys::Win32::System::SystemServices::JOB_OBJECT_QUERY,
+                0,
+                0,
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(unsafe { OwnedHandle::from_raw_handle(duplicate) })
+    }
+
+    #[allow(unsafe_code)]
     pub(crate) fn new(
         job: ParentJob,
         runner_process: &OwnedHandle,

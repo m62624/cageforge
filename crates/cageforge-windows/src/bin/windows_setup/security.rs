@@ -397,6 +397,95 @@ fn create_or_verify_directory(
     Ok(directory)
 }
 
+/// Keep the installed service outside all owner-writable setup directories.
+pub(super) fn collector_path(owner: &str) -> NativeSetupResult<std::path::PathBuf> {
+    if !owner.starts_with("S-1-")
+        || owner.len() > 184
+        || !owner[4..]
+            .split('-')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(NativeSetupFailure::new(
+            SetupStage::StateDirectory,
+            SetupFailureCode::InvalidStateDirectory,
+            None,
+            "invalid collector owner SID",
+        ));
+    }
+    let common = crate::setup_state_path::program_data_directory().map_err(|code| {
+        NativeSetupFailure::new(
+            SetupStage::StateDirectory,
+            SetupFailureCode::DirectoryAcl,
+            Some(code as u32),
+            "resolve ProgramData for collector",
+        )
+    })?;
+    let _ancestors = pin_existing_directory_chain(&common)?;
+    let protected = common.join("Cageforge");
+    let _dir = create_or_verify_directory(
+        &protected,
+        owner,
+        &ProtectedDescriptor::SharedStateDirectory,
+    )?;
+    Ok(protected.join(format!("Cageforge.KernelFile.{owner}.exe")))
+}
+pub(super) fn stage_collector(path: &Path, owner: &str, image: &[u8]) -> NativeSetupResult<()> {
+    replace_file_with_descriptor(
+        path,
+        owner,
+        &ProtectedDescriptor::SharedStateDirectory,
+        image,
+        &ProtectedFileWriteContext::new(
+            SetupStage::StateDirectory,
+            SetupFailureCode::DirectoryAcl,
+            SetupFailureCode::CommandRunnerInstall,
+            "Kernel-File collector",
+        ),
+    )
+}
+pub(super) fn collector_digest(path: &Path, owner: &str) -> NativeSetupResult<Option<String>> {
+    use sha2::{Digest, Sha256};
+    if !super::setup_path_exists(path)? {
+        return Ok(None);
+    }
+    let mut file = crate::setup_pinned_file::open_for_readback(path, true).map_err(|e| {
+        NativeSetupFailure::new(
+            SetupStage::StateDirectory,
+            SetupFailureCode::DirectoryAcl,
+            None,
+            e.to_string(),
+        )
+    })?;
+    verify_file_descriptor(
+        path,
+        &file,
+        owner,
+        &ProtectedDescriptor::SharedStateDirectory,
+    )?;
+    let mut digest = Sha256::new();
+    let mut buffer = [0; 8192];
+    loop {
+        let n = std::io::Read::read(&mut file, &mut buffer).map_err(|e| {
+            NativeSetupFailure::new(
+                SetupStage::StateDirectory,
+                SetupFailureCode::CommandRunnerInstall,
+                None,
+                e.to_string(),
+            )
+        })?;
+        if n == 0 {
+            break;
+        }
+        digest.update(&buffer[..n]);
+    }
+    Ok(Some(
+        digest
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    ))
+}
 pub(super) fn replace_owner_file(
     path: &Path,
     owner_sid: &str,

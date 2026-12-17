@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod read_access;
+
 use std::ffi::c_void;
 use std::mem::{align_of, offset_of, size_of, zeroed};
 
@@ -253,6 +255,7 @@ impl<T> Drop for WfpAllocation<T> {
 }
 
 pub(super) fn install_and_verify(
+    lease: &super::registry::OwnerSetupLease,
     owner_sid: &str,
     offline_account: &str,
     offline_sid: &str,
@@ -286,12 +289,17 @@ pub(super) fn install_and_verify(
         progress(SetupStage::Wfp, &format!("verifying filter {}", spec.name));
         verify_filter(&engine, spec, offline_sid)?;
     }
+    read_access::reconcile(&engine, lease, owner_sid, &specs, true)?;
     progress(SetupStage::Wfp, "completed WFP verification");
     Ok(guid_string(PROVIDER_KEY))
 }
 
 #[allow(unsafe_code)]
-pub(super) fn remove(owner_sid: &str, proxy_ports: &[u16]) -> NativeSetupResult<()> {
+pub(super) fn remove(
+    lease: &super::registry::OwnerSetupLease,
+    owner_sid: &str,
+    proxy_ports: &[u16],
+) -> NativeSetupResult<()> {
     let engine = Engine::open()?;
     let mut transaction = engine.begin_transaction()?;
     for spec in filter_specs(owner_sid, proxy_ports) {
@@ -303,7 +311,8 @@ pub(super) fn remove(owner_sid: &str, proxy_ports: &[u16]) -> NativeSetupResult<
             format!("failed to remove WFP filter {:?}", spec.name),
         )?;
     }
-    transaction.commit()
+    transaction.commit()?;
+    read_access::reconcile(&engine, lease, owner_sid, &[], false)
 }
 
 #[allow(unsafe_code)]

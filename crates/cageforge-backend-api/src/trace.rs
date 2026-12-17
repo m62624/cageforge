@@ -762,7 +762,7 @@ impl TraceBackend {
                 "macOS: launch stages and launcher exit status. File and network operations are unavailable."
             }
             Self::Windows => {
-                "Windows: launch stages and exit status. Security auditing can report file reads, denied opens and blocked outbound connections. File names are omitted."
+                "Windows: traced commands can report file-open paths and results through Kernel-File. Security auditing can report file reads, denied opens and blocked outbound connections."
             }
         }
     }

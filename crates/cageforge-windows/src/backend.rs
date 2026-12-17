@@ -143,6 +143,14 @@ impl WindowsBackend {
         &self,
         prepared: PreparedBackendRequest<'request, Self>,
     ) -> Result<WindowsChild, WindowsBackendError> {
+        self.spawn_inner(prepared, None)
+    }
+
+    fn spawn_inner<'request>(
+        &self,
+        prepared: PreparedBackendRequest<'request, Self>,
+        trace: Option<crate::kernel_file::TraceRequest<'_>>,
+    ) -> Result<WindowsChild, WindowsBackendError> {
         let mode = execution_mode(&prepared, self)?;
         let account = match mode {
             WindowsExecutionMode::Disabled | WindowsExecutionMode::ProxyRouted => {
@@ -204,20 +212,26 @@ impl WindowsBackend {
             account,
         )
         .map_err(WindowsBackendError::runner_launch)?;
-        let session =
-            match RunnerSession::start(launch, request, stdio, timeout, network_route.as_ref()) {
-                Ok(session) => session,
-                Err(failure) => {
-                    let error = failure.error;
-                    recover_failed_session_start(
-                        failure.boundary,
-                        network_route,
-                        enforcement,
-                        active_lease,
-                    );
-                    return Err(WindowsBackendError::runner_session(error));
-                }
-            };
+        let session = match RunnerSession::start(
+            launch,
+            request,
+            stdio,
+            timeout,
+            network_route.as_ref(),
+            trace,
+        ) {
+            Ok(session) => session,
+            Err(failure) => {
+                let error = failure.error;
+                recover_failed_session_start(
+                    failure.boundary,
+                    network_route,
+                    enforcement,
+                    active_lease,
+                );
+                return Err(WindowsBackendError::runner_session(error));
+            }
+        };
         Ok(WindowsChild::new(
             session,
             active_lease,
@@ -317,7 +331,11 @@ impl Sandbox for WindowsBackend {
         prepared: PreparedBackendRequest<'a, Self>,
         sink: Option<std::sync::Arc<dyn cageforge_backend_api::TraceSink>>,
     ) -> Result<Self::Child, Self::Error> {
-        let mut child = self.spawn(prepared)?;
+        let subscription = Some(crate::kernel_file::TraceRequest {
+            owner: self.setup.owner_sid(),
+            sink: sink.clone(),
+        });
+        let mut child = self.spawn_inner(prepared, subscription)?;
         if let Some(sink) = sink {
             child.start_live_audit(sink);
         }

@@ -32,6 +32,7 @@ const DISPATCHER_THREAD_NAME: &str = "cageforge-windows-lifecycle";
 const WATCHDOG_THREAD_NAME: &str = "cageforge-windows-timeout";
 
 pub(crate) struct RunnerSession {
+    kernel_file: Option<crate::kernel_file::KernelFileTrace>,
     launch: RunnerLaunch,
     process: OwnedHandle,
     process_id: u32,
@@ -147,9 +148,10 @@ impl RunnerSession {
         stdio_spec: StdioSpec,
         timeout: Option<Duration>,
         route: Option<&crate::network::WindowsProxyRoute>,
+        trace: Option<crate::kernel_file::TraceRequest<'_>>,
     ) -> Result<Self, RunnerSessionStartError> {
         let boundary = launch.boundary();
-        Self::start_inner(launch, request, stdio_spec, timeout, route)
+        Self::start_inner(launch, request, stdio_spec, timeout, route, trace)
             .map_err(|error| RunnerSessionStartError { error, boundary })
     }
 
@@ -159,6 +161,7 @@ impl RunnerSession {
         stdio_spec: StdioSpec,
         timeout: Option<Duration>,
         route: Option<&crate::network::WindowsProxyRoute>,
+        trace: Option<crate::kernel_file::TraceRequest<'_>>,
     ) -> Result<Self, RunnerSessionError> {
         let boundary = launch.boundary();
         let mut response_pipe = launch.take_response()?;
@@ -238,11 +241,14 @@ impl RunnerSession {
                 return Err(RunnerSessionError::UnexpectedHandshakeMessage { actual });
             }
         };
-        let confirm = || -> Result<OwnedHandle, RunnerSessionError> {
+        let confirm = || -> Result<_, RunnerSessionError> {
             let process = boundary.verified_child_process(process_id)?;
             if let Some(route) = route {
                 route.register_package(&process, &boundary)?;
             }
+            // Register the verified suspended process before its first user-mode instruction.
+            let kernel_file = trace
+                .map(|subscription| subscription.attach(process_id, &process, boundary.clone()));
             write_frame(
                 &mut request_pipe,
                 RunnerMessage::ResumeVerified { process_id },
@@ -255,14 +261,14 @@ impl RunnerSession {
             )? {
                 RunnerMessage::Spawned {
                     process_id: resumed,
-                } if resumed == process_id => Ok(process),
+                } if resumed == process_id => Ok((process, kernel_file)),
                 RunnerMessage::Failed { failure } => Err(runner_failure(failure)),
                 other => Err(RunnerSessionError::UnexpectedHandshakeMessage {
                     actual: other.kind(),
                 }),
             }
         };
-        let process = match confirm() {
+        let (process, kernel_file) = match confirm() {
             Ok(handle) => handle,
             Err(error) => {
                 let _ = boundary.terminate(125);
@@ -296,6 +302,7 @@ impl RunnerSession {
             })
             .map_err(|source| RunnerSessionError::DispatcherStart { source })?;
         Ok(Self {
+            kernel_file,
             launch,
             process,
             process_id,
@@ -309,6 +316,15 @@ impl RunnerSession {
             explicit_exit_code: None,
             finished: false,
         })
+    }
+
+    pub(crate) fn collect_kernel_file(
+        &self,
+        recorder: &mut cageforge_backend_api::DiagnosticTraceRecorder,
+    ) {
+        if let Some(trace) = &self.kernel_file {
+            trace.collect(recorder);
+        }
     }
 
     pub(crate) fn verified_process(&self) -> BorrowedHandle<'_> {

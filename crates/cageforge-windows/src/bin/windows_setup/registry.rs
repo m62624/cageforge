@@ -47,6 +47,32 @@ impl Drop for OwnerSetupLease {
 }
 
 impl OwnerSetupLease {
+    pub(super) fn read_grant(&self, name: &str) -> NativeSetupResult<Option<String>> {
+        read_string(self.key, name)?
+            .map(|v| {
+                v.into_string().map_err(|_| {
+                    registry_failure(
+                        SetupFailureCode::SetupRegistryRead,
+                        "invalid read-grant record",
+                    )
+                })
+            })
+            .transpose()
+    }
+    pub(super) fn record_grant(&self, name: &str, identity: &str) -> NativeSetupResult<()> {
+        write_string(self.key, name, OsStr::new(identity))
+    }
+    pub(super) fn forget_grant(&self, name: &str) -> NativeSetupResult<()> {
+        let status = unsafe { RegDeleteValueW(self.key, wide(name).as_ptr()) };
+        if status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND {
+            Ok(())
+        } else {
+            Err(registry_failure(
+                SetupFailureCode::SetupRegistryWrite,
+                format!("remove read-grant record: Windows error {status}"),
+            ))
+        }
+    }
     pub(super) fn clear(&self) -> NativeSetupResult<()> {
         let value = wide(STATE_DIRECTORY_VALUE);
         let status = unsafe { RegDeleteValueW(self.key, value.as_ptr()) };
@@ -169,7 +195,11 @@ fn open_registry_key(owner_sid: &str, mutex: &HANDLE) -> NativeSetupResult<HKEY>
 }
 
 fn read_state_directory(key: HKEY) -> NativeSetupResult<Option<PathBuf>> {
-    let value = wide(STATE_DIRECTORY_VALUE);
+    read_string(key, STATE_DIRECTORY_VALUE).map(|s| s.map(PathBuf::from))
+}
+
+fn read_string(key: HKEY, name: &str) -> NativeSetupResult<Option<OsString>> {
+    let value = wide(name);
     let mut kind = 0u32;
     let mut bytes = 0u32;
     let status = unsafe {
@@ -232,12 +262,15 @@ fn read_state_directory(key: HKEY) -> NativeSetupResult<Option<PathBuf>> {
             "owner setup binding is empty",
         ));
     }
-    Ok(Some(PathBuf::from(OsString::from_wide(&data[..length]))))
+    Ok(Some(OsString::from_wide(&data[..length])))
 }
 
 fn write_state_directory(key: HKEY, path: &std::path::Path) -> NativeSetupResult<()> {
-    let value = wide(STATE_DIRECTORY_VALUE);
-    let data = wide(path.as_os_str());
+    write_string(key, STATE_DIRECTORY_VALUE, path.as_os_str())
+}
+fn write_string(key: HKEY, name: &str, text: &OsStr) -> NativeSetupResult<()> {
+    let value = wide(name);
+    let data = wide(text);
     if data.len() > MAX_STATE_DIRECTORY_UNITS {
         return Err(registry_failure(
             SetupFailureCode::SetupRegistryWrite,

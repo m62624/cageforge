@@ -25,10 +25,12 @@ mod accounts;
 mod credentials;
 mod firewall;
 mod pinned;
+mod read_access;
 mod registry;
 mod resources;
 mod rights;
 mod security;
+mod trace_service;
 mod volume_sync;
 mod wfp;
 
@@ -136,6 +138,18 @@ fn install(
         "applying online account logon rights",
     );
     rights::apply_and_verify(&accounts.online_sid)?;
+    rights::owner_view(
+        &owner_setup_lease,
+        "OfflineAccountView",
+        &request.owner_sid,
+        Some(&accounts.offline_sid),
+    )?;
+    rights::owner_view(
+        &owner_setup_lease,
+        "OnlineAccountView",
+        &request.owner_sid,
+        Some(&accounts.online_sid),
+    )?;
     progress(
         SetupStage::Credentials,
         "writing protected sandbox credentials",
@@ -149,6 +163,7 @@ fn install(
         firewall::install_and_verify(request, &accounts.offline_sid, progress)?;
     progress(SetupStage::Wfp, "installing WFP policy");
     let wfp_provider_id = wfp::install_and_verify(
+        &owner_setup_lease,
         &request.owner_sid,
         &accounts.offline_name,
         &accounts.offline_sid,
@@ -158,6 +173,14 @@ fn install(
     )?;
     progress(SetupStage::Marker, "committing verified setup marker");
     let volume = volume_sync::Change::begin(&request.owner_sid, true)?;
+    if let Err(error) = trace_service::install(
+        &request.owner_sid,
+        &owner_setup_lease,
+        &resources.helper_bytes,
+    ) {
+        volume.rollback()?;
+        return Err(error);
+    }
     let result = write_marker(
         request,
         accounts,
@@ -168,6 +191,7 @@ fn install(
     );
     if result.is_err() {
         volume.rollback()?;
+        trace_service::remove(&request.owner_sid, &owner_setup_lease)?;
     }
     drop(lifecycle_guard);
     drop(owner_setup_lease);
@@ -547,12 +571,26 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
         Ok(guard) => guard,
     };
     require_completed_filesystem_cleanup(request)?;
+    trace_service::remove(&request.owner_sid, &owner_setup_lease)?;
     firewall::remove(&request.owner_sid)?;
     wfp::remove(
+        &owner_setup_lease,
         &request.owner_sid,
         &crate::firewall_contract::proxy_port_pair_for_state_directory(&request.state_directory),
     )?;
     volume_sync::Change::begin(&request.owner_sid, false)?;
+    rights::owner_view(
+        &owner_setup_lease,
+        "OfflineAccountView",
+        &request.owner_sid,
+        None,
+    )?;
+    rights::owner_view(
+        &owner_setup_lease,
+        "OnlineAccountView",
+        &request.owner_sid,
+        None,
+    )?;
     accounts::remove(request)?;
     for path in [
         request
