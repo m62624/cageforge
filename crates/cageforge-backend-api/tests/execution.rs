@@ -414,6 +414,48 @@ fn dynamic_child_preserves_detachable_streams_status_and_native_drop() {
 }
 
 #[test]
+fn shared_child_retries_failures_and_keeps_the_first_terminal_result() {
+    use cageforge_backend_api::{ChildCompletion, SharedChild};
+    let (command, effective, context) = inputs("shared");
+    let request = BackendRequest::new(&command, &effective);
+    let backend = backend(request);
+    let child = SharedChild::new(backend.launch(request, &context).unwrap());
+    assert_eq!(child.id(), 1);
+    assert!(child.streams().has_stdin().unwrap());
+    backend.state.fail_lifecycle.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        child.kill(),
+        Err(SandboxExecutionError::Kill { .. })
+    ));
+    assert!(matches!(
+        child.wait(),
+        Err(SandboxExecutionError::TryWait { .. })
+    ));
+    backend.state.fail_lifecycle.store(false, Ordering::SeqCst);
+    assert_eq!(child.try_wait().unwrap(), None);
+    thread::scope(|scope| {
+        let waiter = scope.spawn(|| child.wait().unwrap());
+        child.kill().unwrap();
+        assert_eq!(waiter.join().unwrap(), ChildCompletion::Terminated);
+    });
+    backend.state.fail_lifecycle.store(true, Ordering::SeqCst);
+    child.kill().unwrap();
+    assert_eq!(child.wait().unwrap().code(), None);
+    assert_eq!(child.try_wait().unwrap(), Some(ChildCompletion::Terminated));
+    drop(child);
+    assert_eq!(backend.state.dropped.load(Ordering::SeqCst), 1);
+
+    backend.state.fail_lifecycle.store(false, Ordering::SeqCst);
+    let mut finished = backend.launch(request, &context).unwrap();
+    finished.wait().unwrap();
+    let completed = SharedChild::new(finished);
+    assert_eq!(completed.wait().unwrap().code(), Some(0));
+    backend.state.fail_lifecycle.store(true, Ordering::SeqCst);
+    completed.kill().unwrap();
+    assert_eq!(completed.try_wait().unwrap().unwrap().code(), Some(0));
+}
+
+#[test]
 fn lifecycle_errors_retain_the_child_until_drop_or_retry() {
     let (command, effective, context) = inputs("lifecycle");
     let request = BackendRequest::new(&command, &effective);

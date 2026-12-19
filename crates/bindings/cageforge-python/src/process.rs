@@ -11,7 +11,8 @@ impl SandboxProcess {
     #[getter]
     fn warnings(&self) -> Vec<LaunchWarning> {
         self.state
-            .warnings
+            .child
+            .warnings()
             .iter()
             .map(|warning| LaunchWarning {
                 code: warning.code.to_owned(),
@@ -25,10 +26,7 @@ impl SandboxProcess {
         let state = Arc::clone(&self.state);
         py.detach(move || {
             let _operation = begin_operation(&state)?;
-            let child = state.child.lock().map_err(|_| {
-                ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
-            })?;
-            Ok(child.id())
+            Ok(state.child.id())
         })
         .map_err(process_call_error)
     }
@@ -64,7 +62,8 @@ impl SandboxProcess {
         py.detach(move || {
             let _operation = begin_operation(&state)?;
             state
-                .streams
+                .child
+                .streams()
                 .write_stdin(&data)
                 .map_err(ProcessCallError::Stream)
         })
@@ -76,7 +75,7 @@ impl SandboxProcess {
         let state = Arc::clone(&self.state);
         py.detach(move || {
             let _operation = begin_operation(&state)?;
-            state.streams.close_stdin();
+            state.child.streams().close_stdin();
             Ok(())
         })
         .map_err(process_call_error)
@@ -87,22 +86,15 @@ impl SandboxProcess {
         let state = Arc::clone(&self.state);
         py.detach(move || {
             let _operation = begin_operation(&state)?;
-            let mut child = state.child.lock().map_err(|_| {
-                ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
-            })?;
-            if let Some(status) = *state.completed_status.lock().map_err(|_| {
-                ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
-            })? {
-                return Ok(Some(ProcessResult { exit_code: status }));
-            }
-            let status = child.try_wait().map_err(ProcessCallError::Native)?;
-            if let Some(value) = status_value(status) {
-                *state.completed_status.lock().map_err(|_| {
-                    ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
-                })? = Some(value);
-                return Ok(Some(ProcessResult { exit_code: value }));
-            }
-            Ok(None)
+            state
+                .child
+                .try_wait()
+                .map(|result| {
+                    result.map(|status| ProcessResult {
+                        exit_code: status.code(),
+                    })
+                })
+                .map_err(ProcessCallError::Native)
         })
         .map_err(process_call_error)
     }
@@ -112,27 +104,13 @@ impl SandboxProcess {
         let state = Arc::clone(&self.state);
         py.detach(move || {
             let _operation = begin_operation(&state)?;
-            loop {
-                {
-                    let mut child = state.child.lock().map_err(|_| {
-                        ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
-                    })?;
-                    if let Some(status) = *state.completed_status.lock().map_err(|_| {
-                        ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
-                    })? {
-                        return Ok(ProcessResult { exit_code: status });
-                    }
-                    if let Some(value) =
-                        status_value(child.try_wait().map_err(ProcessCallError::Native)?)
-                    {
-                        *state.completed_status.lock().map_err(|_| {
-                            ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
-                        })? = Some(value);
-                        return Ok(ProcessResult { exit_code: value });
-                    }
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
+            state
+                .child
+                .wait()
+                .map(|status| ProcessResult {
+                    exit_code: status.code(),
+                })
+                .map_err(ProcessCallError::Native)
         })
         .map_err(process_call_error)
     }
@@ -142,7 +120,7 @@ impl SandboxProcess {
         let state = Arc::clone(&self.state);
         py.detach(move || {
             let _operation = begin_operation(&state)?;
-            terminate_child(&state)
+            state.child.kill().map_err(ProcessCallError::Native)
         })
         .map_err(process_call_error)
     }
@@ -165,7 +143,7 @@ impl SandboxProcess {
                 }
                 lifecycle.closing = true;
             }
-            let termination = terminate_child(&state);
+            let termination = state.child.kill().map_err(ProcessCallError::Native);
             let completion = (|| {
                 let mut lifecycle = state
                     .lifecycle
@@ -180,7 +158,7 @@ impl SandboxProcess {
                 // No new operation can start while closing. Release endpoints
                 // before notifying concurrent close callers.
                 drop(lifecycle);
-                state.streams.close();
+                state.child.streams().close();
                 let mut lifecycle = state
                     .lifecycle
                     .lock()
@@ -227,9 +205,9 @@ fn stream_present(py: Python<'_>, state: &Arc<ChildState>, stream: StreamKind) -
     py.detach(move || {
         let _operation = begin_operation(&state)?;
         match stream {
-            StreamKind::Stdin => state.streams.has_stdin(),
-            StreamKind::Stdout => state.streams.has_stdout(),
-            StreamKind::Stderr => state.streams.has_stderr(),
+            StreamKind::Stdin => state.child.streams().has_stdin(),
+            StreamKind::Stdout => state.child.streams().has_stdout(),
+            StreamKind::Stderr => state.child.streams().has_stderr(),
         }
         .map_err(ProcessCallError::Stream)
     })
@@ -248,23 +226,6 @@ fn begin_operation(state: &Arc<ChildState>) -> Result<OperationGuard, ProcessCal
     Ok(OperationGuard {
         state: Arc::clone(state),
     })
-}
-
-fn terminate_child(state: &Arc<ChildState>) -> Result<(), ProcessCallError> {
-    let mut child = state
-        .child
-        .lock()
-        .map_err(|_| ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable))?;
-    let mut completed_status = state
-        .completed_status
-        .lock()
-        .map_err(|_| ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable))?;
-    if completed_status.is_some() {
-        return Ok(());
-    }
-    child.kill().map_err(ProcessCallError::Native)?;
-    *completed_status = Some(None);
-    Ok(())
 }
 
 // Preserve independently returned failures without retrying or changing
@@ -303,8 +264,8 @@ fn read_stream(
                 .map_err(|_| ProcessCallError::Stream(ProcessAccessError::InvalidReadSize))?;
             bytes.resize(size, 0);
             let count = match stream {
-                StreamKind::Stdout => state.streams.read_stdout(&mut bytes),
-                StreamKind::Stderr => state.streams.read_stderr(&mut bytes),
+                StreamKind::Stdout => state.child.streams().read_stdout(&mut bytes),
+                StreamKind::Stderr => state.child.streams().read_stderr(&mut bytes),
                 StreamKind::Stdin => Err(ProcessAccessError::StreamDirectionUnsupported),
             }
             .map_err(ProcessCallError::Stream)?;

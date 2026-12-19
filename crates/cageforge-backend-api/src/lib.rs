@@ -23,6 +23,7 @@ mod execution;
 mod model;
 mod report;
 mod requirements;
+mod shared;
 mod streams;
 mod trace;
 
@@ -52,6 +53,7 @@ pub use report::{
     DiagnosticLocation, DiagnosticReport, DiagnosticResource, DiagnosticResourceKind,
     DiagnosticSourceExcerpt, DiagnosticStage, DiagnosticWorkloadState, NativeDiagnosticFact,
 };
+pub use shared::{ChildCompletion, SharedChild};
 pub use streams::ChildStreams;
 pub use trace::{
     DiagnosticTrace, DiagnosticTraceEvent, DiagnosticTraceOptions, DiagnosticTraceRecorder,

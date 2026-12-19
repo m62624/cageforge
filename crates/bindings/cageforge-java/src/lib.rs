@@ -11,9 +11,6 @@
 mod error;
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::thread;
-use std::time::Duration;
 
 use cageforge::{BackendDiagnostic, ProcessAccessError};
 use jni::objects::{JByteArray, JClass, JObjectArray, JString};
@@ -33,12 +30,7 @@ struct RuntimeState {
     source: cageforge::ProfileSourceContext,
 }
 
-struct ChildState {
-    warnings: Vec<cageforge::LaunchWarning>,
-    child: Mutex<Box<dyn cageforge::SandboxChild<Error = cageforge::SandboxExecutionError> + Send>>,
-    streams: cageforge::ChildStreams,
-    completed_status: Mutex<Option<jint>>,
-}
+type ChildState = cageforge::SharedChild;
 
 fn java_string(env: &mut Env<'_>, value: JString<'_>, name: &str) -> Result<String, BindingError> {
     value
@@ -1163,7 +1155,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunch<'caller>(
         }
         let backend_request = cageforge::BackendRequest::new(&request, &runtime.effective);
         let journal = open_journal(env, diagnostic_log)?;
-        let mut child = cageforge::launch_with_journal(
+        let child = cageforge::launch_with_journal(
             runtime.backend.as_ref(),
             backend_request,
             &runtime.context,
@@ -1172,12 +1164,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunch<'caller>(
         .map_err(|error| {
             BindingError::runtime(BindingErrorKind::Launch, &runtime.source, &request, &error)
         })?;
-        Ok(Box::into_raw(Box::new(ChildState {
-            warnings: child.warnings().to_vec(),
-            streams: cageforge::ChildStreams::take(child.as_mut()),
-            child: Mutex::new(child),
-            completed_status: Mutex::new(None),
-        })) as jlong)
+        Ok(Box::into_raw(Box::new(ChildState::new(child))) as jlong)
     })
 }
 
@@ -1216,7 +1203,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunchEscalated<'cal
             .unwrap_or_else(|| runtime.context.clone());
         let backend_request = cageforge::BackendRequest::new(&request, authorized.effective());
         let journal = open_journal(env, diagnostic_log)?;
-        let mut child = cageforge::launch_with_journal(
+        let child = cageforge::launch_with_journal(
             runtime.backend.as_ref(),
             backend_request,
             &context,
@@ -1230,12 +1217,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunchEscalated<'cal
                 &error,
             )
         })?;
-        Ok(Box::into_raw(Box::new(ChildState {
-            warnings: child.warnings().to_vec(),
-            streams: cageforge::ChildStreams::take(child.as_mut()),
-            child: Mutex::new(child),
-            completed_status: Mutex::new(None),
-        })) as jlong)
+        Ok(Box::into_raw(Box::new(ChildState::new(child))) as jlong)
     })
 }
 
@@ -1273,7 +1255,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWarnings<'caller>(
         java_string_array(
             env,
             child
-                .warnings
+                .warnings()
                 .iter()
                 .flat_map(|warning| [warning.code.to_owned(), warning.message.to_owned()]),
         )
@@ -1289,10 +1271,6 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeId<'caller>(
 ) -> jint {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |_env| {
         let child = child_ref(process).map_err(process_adapter_error)?;
-        let child = child
-            .child
-            .lock()
-            .map_err(|_| process_adapter_error(ProcessAccessError::ProcessStateUnavailable))?;
         Ok(child.id() as jint)
     })
 }
@@ -1300,9 +1278,9 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeId<'caller>(
 fn stream_is_piped(process: jlong, stream: StreamKind) -> Result<bool, ProcessAccessError> {
     let child = child_ref(process)?;
     match stream {
-        StreamKind::Stdin => child.streams.has_stdin(),
-        StreamKind::Stdout => child.streams.has_stdout(),
-        StreamKind::Stderr => child.streams.has_stderr(),
+        StreamKind::Stdin => child.streams().has_stdin(),
+        StreamKind::Stdout => child.streams().has_stdout(),
+        StreamKind::Stderr => child.streams().has_stderr(),
     }
 }
 
@@ -1349,11 +1327,15 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeHasStderr<'caller>(
     })
 }
 
-fn status_code(status: Option<std::process::ExitStatus>) -> jint {
-    match status {
-        None => -1,
-        Some(status) => status.code().map_or(-2, |code| code as jint),
-    }
+fn process_failure(error: cageforge::SandboxExecutionError) -> BindingError {
+    BindingError::with_report(
+        BindingErrorKind::Process,
+        cageforge::native_diagnostic_report(&error),
+    )
+}
+
+fn status_code(status: cageforge::ChildCompletion) -> jint {
+    status.code().unwrap_or(-2)
 }
 
 /// Checks process completion without waiting.
@@ -1365,29 +1347,10 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeTryWait<'caller>(
 ) -> jint {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |_env| {
         let child = child_ref(process).map_err(process_adapter_error)?;
-        let mut child_guard = child
-            .child
-            .lock()
-            .map_err(|_| process_adapter_error(ProcessAccessError::ProcessStateUnavailable))?;
-        if let Some(status) = *child
-            .completed_status
-            .lock()
-            .map_err(|_| process_adapter_error(ProcessAccessError::ProcessStateUnavailable))?
-        {
-            return Ok(status);
-        }
-        let status = child_guard.try_wait().map(status_code).map_err(|error| {
-            BindingError::with_report(
-                BindingErrorKind::Process,
-                cageforge::native_diagnostic_report(&error),
-            )
-        })?;
-        if status != -1 {
-            *child.completed_status.lock().map_err(|_| {
-                process_adapter_error(ProcessAccessError::ProcessStateUnavailable)
-            })? = Some(status);
-        }
-        Ok(status)
+        child
+            .try_wait()
+            .map(|status| status.map_or(-1, status_code))
+            .map_err(process_failure)
     })
 }
 
@@ -1400,36 +1363,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWait<'caller>(
 ) -> jint {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |_env| {
         let child = child_ref(process).map_err(process_adapter_error)?;
-        loop {
-            let status = {
-                let mut child_guard = child.child.lock().map_err(|_| {
-                    process_adapter_error(ProcessAccessError::ProcessStateUnavailable)
-                })?;
-                if let Some(status) = *child.completed_status.lock().map_err(|_| {
-                    process_adapter_error(ProcessAccessError::ProcessStateUnavailable)
-                })? {
-                    return Ok(status);
-                }
-                let status = child_guard.try_wait().map(status_code).map_err(|error| {
-                    BindingError::with_report(
-                        BindingErrorKind::Process,
-                        cageforge::native_diagnostic_report(&error),
-                    )
-                })?;
-                if status != -1 {
-                    *child.completed_status.lock().map_err(|_| {
-                        process_adapter_error(ProcessAccessError::ProcessStateUnavailable)
-                    })? = Some(status);
-                }
-                status
-            };
-            if status != -1 {
-                return Ok(status);
-            }
-            // Do not hold the child lifecycle mutex while waiting. This lets
-            // a concurrent nativeKill acquire the same per-process handle.
-            thread::sleep(Duration::from_millis(5));
-        }
+        child.wait().map(status_code).map_err(process_failure)
     })
 }
 
@@ -1442,39 +1376,10 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeKill<'caller>(
 ) {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |_env| {
         let child = child_ref(process).map_err(process_adapter_error)?;
-        let mut child_guard = child
-            .child
-            .lock()
-            .map_err(|_| process_adapter_error(ProcessAccessError::ProcessStateUnavailable))?;
-        if child
-            .completed_status
-            .lock()
-            .map_err(|_| process_adapter_error(ProcessAccessError::ProcessStateUnavailable))?
-            .is_some()
-        {
-            return Ok(());
-        }
-        child_guard.kill().map_err(|error| {
-            BindingError::with_report(
-                BindingErrorKind::Process,
-                cageforge::native_diagnostic_report(&error),
-            )
-        })?;
-        *child
-            .completed_status
-            .lock()
-            .map_err(|_| process_adapter_error(ProcessAccessError::ProcessStateUnavailable))? =
-            Some(-2);
-        Ok(())
+        child.kill().map_err(process_failure)
     });
 }
 
-/*
- * The child lifecycle and each detached standard stream have independent
- * locks. A blocking read or write must not prevent nativeKill from acquiring
- * the lifecycle lock; terminating the boundary closes the peer pipe and
- * releases the blocked I/O operation.
- */
 fn read_stream(
     child: &ChildState,
     stdout: bool,
@@ -1485,9 +1390,9 @@ fn read_stream(
     }
     let mut bytes = vec![0; size as usize];
     let read = if stdout {
-        child.streams.read_stdout(&mut bytes)?
+        child.streams().read_stdout(&mut bytes)?
     } else {
-        child.streams.read_stderr(&mut bytes)?
+        child.streams().read_stderr(&mut bytes)?
     };
     bytes.truncate(read);
     Ok(bytes)
@@ -1545,7 +1450,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWriteStdin<'caller>(
         let bytes = env.convert_byte_array(data)?;
         let child = child_ref(process).map_err(stream_adapter_error)?;
         child
-            .streams
+            .streams()
             .write_all_stdin(&bytes)
             .map_err(stream_adapter_error)?;
         Ok(bytes.len() as jint)
@@ -1562,7 +1467,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeCloseStdin<'caller>(
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |_env| {
         child_ref(process)
             .map_err(stream_adapter_error)?
-            .streams
+            .streams()
             .close_stdin();
         Ok(())
     });

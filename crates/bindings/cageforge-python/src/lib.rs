@@ -177,10 +177,7 @@ struct LifecycleState {
 }
 
 struct ChildState {
-    warnings: Vec<cageforge::LaunchWarning>,
-    child: Mutex<Box<dyn cageforge::SandboxChild<Error = cageforge::SandboxExecutionError> + Send>>,
-    streams: cageforge::ChildStreams,
-    completed_status: Mutex<Option<Option<i32>>>,
+    child: cageforge::SharedChild,
     lifecycle: Mutex<LifecycleState>,
     no_active_operations: Condvar,
 }
@@ -203,15 +200,10 @@ enum ProcessCallError {
 
 impl ChildState {
     fn new(
-        mut child: Box<
-            dyn cageforge::SandboxChild<Error = cageforge::SandboxExecutionError> + Send,
-        >,
+        child: Box<dyn cageforge::SandboxChild<Error = cageforge::SandboxExecutionError> + Send>,
     ) -> Self {
         Self {
-            warnings: child.warnings().to_vec(),
-            streams: cageforge::ChildStreams::take(child.as_mut()),
-            child: Mutex::new(child),
-            completed_status: Mutex::new(None),
+            child: cageforge::SharedChild::new(child),
             lifecycle: Mutex::new(LifecycleState {
                 closing: false,
                 closed: false,
@@ -895,10 +887,6 @@ fn command_request(
         None => cageforge::CommandRequest::from_argv(argv),
     }
     .map_err(|error| error.to_string())
-}
-
-fn status_value(status: Option<std::process::ExitStatus>) -> Option<Option<i32>> {
-    status.map(|value| value.code())
 }
 
 #[gen_stub_pymethods]
