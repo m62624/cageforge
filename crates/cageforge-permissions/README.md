@@ -1,9 +1,5 @@
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-This crate is a supporting component of the
-[`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust
-sandbox for running untrusted commands.
-
 # cageforge-permissions
 
 `cageforge-permissions` provides the typed, platform-neutral preflight contract
@@ -12,13 +8,11 @@ request into an auditable capability description, lets a trusted approver
 create an opaque grant, and persists approved grants in a versioned host-owned
 store.
 
-For programs that need paths beyond `minimal`, see [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
-
 ## Add the crate
 
 ```toml
 [dependencies]
-cageforge-permissions = "x.y.z"
+cageforge-permissions = "0.11"
 ```
 
 The crate is intentionally independent from the native Linux, macOS, and
@@ -213,18 +207,6 @@ use cageforge_permissions::StoreError;
 let error = StoreError::InvalidGrantId;
 assert_eq!(error.diagnostic_metadata().code, "permission_invalid_grant_id");
 ```
-
-## Integration
-
-The `cageforge` crate builds requests from resolved profiles and combines an
-approved grant with the effective policy before invoking the selected native
-backend. The Python and Java bindings expose the same request identity,
-approval scope, expiry, and structured permission-error semantics. The CLI
-uses the same flow when a profile selects preflight approval.
-
-See the [`cageforge` crate](https://crates.io/crates/cageforge) and the
-[configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
-for the complete profile-to-launch flow.
 
 ## Verify a host-owned directory
 

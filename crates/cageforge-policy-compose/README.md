@@ -1,10 +1,6 @@
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for running untrusted commands.
-
 # cageforge-policy-compose
-
-Read the shared [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md) for TOML profiles, local IPC, and [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
 
 `cageforge-policy-compose` narrows a requested Cageforge sandbox policy with a
 portable `PolicyCeiling`. It is the reusable policy-limiting layer for projects
@@ -23,32 +19,6 @@ remain inside the configured ceiling roots.
 The composition crate works with the public types from `cageforge-policy` and
 `cageforge-command`, so an integrating project declares those crates directly
 alongside `cageforge-policy-compose`.
-
-## When to use it
-
-Use this crate when the requested permissions must be narrowed by another
-independent limit: for example, an application-wide default, a workspace
-boundary, a tenant restriction, or a caller-provided safety policy.
-
-Do not use it merely to construct a policy. If there is no outer limit,
-`cageforge-policy` is enough. Do not treat it as a backend abstraction: it
-does not know how Linux, macOS, or Windows will enforce the result.
-
-## Workspace role
-
-`cageforge-policy-compose` is the optional policy-narrowing layer.
-
-| Crate | Role in the relationship |
-|---|---|
-| `cageforge-policy` | Supplies filesystem and network constraints to compose. |
-| `cageforge-command` | Supplies the environment specification used during composition. |
-| `cageforge-config` | Optionally provides requested values from TOML; it is not a dependency of this crate. |
-| `cageforge` | Re-exports composition types for the application-facing sandbox flow. |
-| Backend integrations | Inspect effective constraints and lower them to native execution APIs. |
-
-The dependency direction keeps composition independent of configuration
-formats and backends. An application can use TOML, JSON, Rust builders, or its
-own configuration system and pass the same validated values here.
 
 ## Example
 

@@ -1,10 +1,6 @@
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for running untrusted commands.
-
 # cageforge-backend-api
-
-Read the shared [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md) for TOML profiles, local IPC, and [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
 
 `cageforge-backend-api` is the contract layer between Cageforge's portable
 execution values and a native Linux, macOS, or Windows backend. It defines the
@@ -16,6 +12,18 @@ preflight contract. `BackendRequest::prepare_for` accepts a request built from
 `CommandRequest` and `EffectiveSandbox`, verifies every required capability,
 and returns a prepared request or a typed error that identifies the failed
 requirement.
+
+## Share a dynamic child
+
+Use `SharedChild::new` with the child returned by `DynSandbox::launch`.
+Share it with `Arc`. `wait` lets another thread call `kill` between polls.
+Both callers observe the first confirmed terminal result. A failed poll or
+kill leaves the child available for a retry.
+
+`streams()` exposes independent pipes. Use `write_stdin` for a single write
+or `write_all_stdin` for the entire buffer. `close_stdin` sends EOF after
+any active write. Drain stdout and stderr concurrently when both are piped.
+Terminate the child to interrupt blocked peers.
 
 ## The handoff model
 
@@ -171,21 +179,6 @@ error.
 
 `cageforge` provides the ergonomic library API and target-specific backend
 selection that connect this contract to a concrete execution flow.
-
-## Workspace role
-
-| Crate | Role in the relationship |
-| --- | --- |
-| `cageforge-command` | Supplies validated command and environment intent. |
-| `cageforge-policy-compose` | Supplies the narrowed `EffectiveSandbox`. |
-| `cageforge-policy` | Supplies portable policy values and decision types used during lowering. |
-| `cageforge-path` | Supplies the shared lexical path semantics used by policy and native integrations. |
-| `cageforge-config` | Produces validated TOML-backed command and policy values for the handoff. |
-| `cageforge` | Re-exports this contract and exposes the common `Sandbox` launch shape. |
-| `cageforge-linux`, `cageforge-macos`, `cageforge-windows` | Implement OS enforcement and process launch after preflight. |
-
-The complete API is documented on
-[docs.rs](https://docs.rs/cageforge-backend-api/latest/cageforge_backend_api/).
 
 ## Structured diagnostics and lifecycle observations
 

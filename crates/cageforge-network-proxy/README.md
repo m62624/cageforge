@@ -1,10 +1,6 @@
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for running untrusted commands.
-
 # cageforge-network-proxy
-
-Read the shared [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md) for TOML profiles, local IPC, and [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
 
 `cageforge-network-proxy` provides the shared outbound network gateway used by
 Cageforge native sandbox backends. It handles HTTP proxy requests, HTTP
@@ -17,21 +13,6 @@ it an authenticated private stream and separately prevents the sandboxed
 process from reaching the network directly. Linux uses this with an isolated
 network namespace and a private loopback-to-Unix bridge; macOS and Windows can
 attach their own native ingress boundaries to the same gateway.
-
-## Workspace role
-
-| Crate | Role in the relationship |
-| --- | --- |
-| `cageforge-policy` | Defines domain, local-address, and exact resolved-target semantics |
-| `cageforge-policy-compose` | Produces the mandatory requested-policy ∩ ceiling network value |
-| `cageforge-network-proxy` | Parses proxy traffic and performs exact authorized outbound connects |
-| Native backend crates | Own private ingress, OS isolation, launch, and lifecycle |
-| `cageforge` | Provides the target-selected high-level sandbox API |
-
-Start with [`NetworkGateway`](https://docs.rs/cageforge-network-proxy/latest/cageforge_network_proxy/struct.NetworkGateway.html),
-[`GatewayConfig`](https://docs.rs/cageforge-network-proxy/latest/cageforge_network_proxy/struct.GatewayConfig.html),
-and [`SystemResolver`](https://docs.rs/cageforge-network-proxy/latest/cageforge_network_proxy/struct.SystemResolver.html).
-The crate-level documentation contains the complete integration sequence.
 
 ## Constructing a gateway
 

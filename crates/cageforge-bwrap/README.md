@@ -1,10 +1,6 @@
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for running untrusted commands.
-
 # cageforge-bwrap
-
-Read the shared [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md) for TOML profiles, local IPC, and [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
 
 `cageforge-bwrap` builds the official upstream Bubblewrap executable used as
 the bundled Linux resource for Cageforge and provides the reviewed
@@ -21,11 +17,10 @@ only need filesystem layout changes. Cageforge does not pass that option:
 Bubblewrap setup failures remain fatal because Cageforge uses it as a security
 boundary.
 
-The `build-from-source` feature is the release-builder mode. On Linux it
-requires a C compiler, `pkg-config`, and the development files for `libcap`.
-Set `CAGEFORGE_BWRAP_SOURCE_DIR` to build from another reviewed Bubblewrap
-source checkout; otherwise the pinned vendor snapshot is used. This mode is
-used by Cageforge's native CI and release tooling.
+The default `build-from-source` feature builds the executable and its digest.
+On Linux install a C compiler, `pkg-config` and the `libcap` development files.
+Set `CAGEFORGE_BWRAP_SOURCE_DIR` only for a different reviewed source checkout.
+To use the staged resource alone, disable default features and enable `embedded`.
 
 The `embedded` feature supplies the prebuilt target resource selected by
 `target_arch`; it does not invoke a C compiler. The supported Linux resources

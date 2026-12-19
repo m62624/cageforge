@@ -1,25 +1,11 @@
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for running untrusted commands.
-
 # cageforge-cli
 
-`cageforge-cli` runs an explicitly selected program inside the native Cageforge
-sandbox for the current operating system.
-
-The user lists the required access in a TOML profile: for example, read-only
-system runtime paths, one writable application directory, selected environment
-variables, an exact network policy, and a timeout. The CLI does not guess which
-files or hosts a program needs. The command after `--` is passed as native argv;
-it is never interpreted as shell text.
-
-The [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
-contains one runnable profile for Linux, macOS, and Windows and explains the
-platform-specific `minimal` runtime scope.
-
-For programs that need paths beyond `minimal`, see [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
-
-Browse the [portable and platform-specific TOML examples](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#choose-a-policy) for runnable commands, filesystem rules, networking and approval.
+`cageforge-cli` runs one command and its descendants under a TOML profile.
+Pass the program and arguments after `--`. The CLI keeps each argument intact.
+Use the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
+to select runtime files, workspace access, local IPC and network rules.
 
 ## Install the CLI
 
@@ -145,20 +131,10 @@ killed. After confirmed termination it removes the per-launch registration and
 known files; unfamiliar or replaced files are left untouched. There are no
 persistent sandbox accounts to uninstall on macOS.
 
-## Build from source
-
-The backend is selected from the target OS. The CLI enables its configuration
-layer by default:
-
-```toml
-[dependencies]
-cageforge-cli = "x.y.z"
-```
-
-The only optional native packaging feature is
-`linux-bundled-bubblewrap`; the CLI enables its `config` feature by default
-for normal installs. It never falls back to an unsandboxed process on an
-unsupported target.
+The default `config` feature enables profiles, schema output and permission
+management. With defaults disabled, enable `config` or
+`linux-bundled-bubblewrap` for these commands. Otherwise they return
+`cli_config_feature_required` with exit status 2.
 
 ## Diagnostic reports
 
@@ -394,17 +370,11 @@ rejected.
 
 For an HTTPS Git clone and a Cargo build with a workspace-local cache, see the [build profile and setup](https://github.com/m62624/cageforge#clone-and-build-in-a-sandbox) and its [shared TOML example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/build.toml).
 
-## Execution flow and backend guides
+## Platform guides
 
-The execution sequence is `Config::from_file` → profile resolution → policy
-composition → `native_sandbox_with` → `DynSandbox::launch` → child lifecycle.
-The shared launch operation performs native preparation and spawn. The CLI
-passes its configured gateway and platform resources through the `cageforge` crate.
-
-For native behavior and host requirements, see the [Linux backend README](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/README.md),
-[Windows backend README](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/README.md),
-and [macOS backend README](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/README.md).
-The library is published as the [`cageforge` crate](https://crates.io/crates/cageforge).
+Check the host requirements for [Linux](../cageforge-linux/README.md),
+[macOS](../cageforge-macos/README.md) or [Windows](../cageforge-windows/README.md)
+before your first launch. For application integration use the [Rust facade](../cageforge/README.md).
 
 ## Windows named pipes
 

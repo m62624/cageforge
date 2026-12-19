@@ -1,57 +1,11 @@
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for running untrusted commands.
-
 # cageforge-policy
 
-Read the shared [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md) for TOML profiles, local IPC, and [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
-
-`cageforge-policy` is the platform-independent policy model for Cageforge. It
-describes filesystem and network boundaries, validates them, resolves symbolic
-path scopes against a caller-provided runtime context, and evaluates access for
-concrete paths and network destinations.
-
-Use it directly in a Rust project when permissions need to travel from a
-configuration or orchestration layer to an execution backend. The same policy
-values can be read from TOML through `cageforge-config`, narrowed with
-`cageforge-policy-compose`, and then passed to a Linux, macOS, or Windows
-backend.
-
-## When to use it
-
-Use this crate when your application needs a typed description of what a
-process may access. It is the portable policy layer, so it can be used with
-TOML, JSON, Rust builders, or an application-specific configuration system.
-
-The normal sequence is:
-
-1. Build a `SandboxPolicy` with validated filesystem and network rules.
-2. Give symbolic filesystem selectors a runtime `PathResolutionContext`;
-   include `with_current_directory` when a command uses a relative cwd.
-3. Query policy values for preparation and capability checks.
-4. If an outer limit exists, pass the policy through
-   `cageforge-policy-compose`.
-5. Give the resulting constraints to a native backend.
-
-A native backend must perform the final enforcement step. This crate makes
-portable lexical and policy decisions; filesystem I/O, DNS resolution, and
-operating-system sandbox setup belong to the backend.
-
-## Workspace role
-
-`cageforge-policy` is the portable filesystem and network policy layer.
-
-| Crate | Role in the relationship |
-|---|---|
-| `cageforge-path` | Supplies shared lexical path equality, containment, and case semantics. |
-| `cageforge-config` | Builds validated policies from a configuration format. |
-| `cageforge-policy-compose` | Narrows policy decisions with an outer policy ceiling. |
-| `cageforge` | Re-exports the policy model for the unified application-facing API. |
-| Backend integrations | Consume the validated policy and lower it to native enforcement. |
-
-The crate is the shared policy value between those layers. A project can pair
-it with its own configuration format and backend while keeping the same
-validated policy semantics.
+`cageforge-policy` describes filesystem, network and local IPC access.
+Construct a `SandboxPolicy` directly or resolve one from `cageforge-config`.
+A host can narrow the request with `cageforge-policy-compose`.
+Only the selected native backend enforces the result.
 
 ## Library API and ownership
 
