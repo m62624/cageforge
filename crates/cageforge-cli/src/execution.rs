@@ -572,18 +572,22 @@ fn command_from_args(
     profile: &cageforge::ResolvedProfile,
     command: Vec<OsString>,
 ) -> Result<cageforge::CommandRequest, CliError> {
-    if command.is_empty() {
-        return profile
-            .command()
-            .cloned()
-            .map(|request| request.with_stdio(cageforge::StdioSpec::inherited()))
-            .ok_or(CliError::MissingCommand);
-    }
-    let request = match profile.command() {
-        Some(template) => template.with_argv(command)?,
-        None => cageforge::CommandRequest::from_argv(command)?,
+    let request = match (profile.command(), command.is_empty()) {
+        (Some(template), true) => template.clone(),
+        (Some(template), false) => template.with_argv(command)?,
+        (None, false) => cageforge::CommandRequest::from_argv(command)?,
+        (None, true) => return Err(CliError::MissingCommand),
     };
-    Ok(request.with_stdio(cageforge::StdioSpec::inherited()))
+    // Only change the child request. The host still reads preflight approval
+    // from its own terminal before launch.
+    let request = request.with_stdio(cageforge::StdioSpec::inherited());
+    Ok(
+        if profile.configured_stdin() == Some(cageforge::StdioMode::Null) {
+            request.without_stdin()
+        } else {
+            request
+        },
+    )
 }
 
 #[cfg(feature = "config")]
@@ -772,6 +776,49 @@ fn execute_schema() -> Result<i32, CliError> {
 #[cfg(all(test, feature = "config"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_null_stdin_survives_profile_and_argv_selection() {
+        use cageforge::{Config, PlatformId, StdioMode, StdioSpec};
+
+        let config = Config::from_toml(
+            r#"
+[profiles.default.command]
+program = "tool"
+[profiles.default.command.stdio]
+stdout = "pipe"
+[profiles.batch]
+inherits = ["default"]
+[profiles.batch.command.stdio]
+stdin = "null"
+[profiles.child]
+inherits = ["batch"]
+[profiles.child.platforms.linux.command.stdio]
+stdin = "inherit"
+[profiles.child.platforms.windows.command.stdio]
+stderr = "null"
+"#,
+        )
+        .unwrap();
+
+        for (name, platform, stdin) in [
+            ("default", PlatformId::Linux, StdioMode::Inherit),
+            ("batch", PlatformId::Linux, StdioMode::Null),
+            ("child", PlatformId::Macos, StdioMode::Null),
+            ("child", PlatformId::Linux, StdioMode::Inherit),
+            ("child", PlatformId::Windows, StdioMode::Null),
+        ] {
+            let profile = config.resolve_for_platform(name, platform).unwrap();
+            for argv in [vec![], vec!["replacement".into()]] {
+                let request = command_from_args(&profile, argv).unwrap();
+                assert_eq!(
+                    request.stdio(),
+                    StdioSpec::inherited().with_stdin(stdin),
+                    "{name} on {platform}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn explicit_store_path_has_priority() {

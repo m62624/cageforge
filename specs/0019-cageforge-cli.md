@@ -37,6 +37,13 @@ This option cannot expand the profile. Only a profile with persistent
 approval saves the grant for later runs. The CLI supports `disabled` and `preflight`.
 Use a host integration for on-demand requests.
 
+### Standard input
+
+The CLI honors explicit `stdin = "null"` in the resolved command, including
+an inherited value or platform override. With `inherit`, `pipe` or no setting,
+it connects the child to CLI stdin. The CLI always connects both output
+streams to its own. See [stream modes](0008-command-model.md#program-and-arguments).
+
 ### Platform overlays
 
 See [local IPC](0023-local-ipc-capability.md) for Unix socket rules and
@@ -127,8 +134,8 @@ The adapter performs this sequence:
 The CLI returns the program's numeric exit code on normal completion.
 It returns 2 for usage, profile, approval and sandbox errors. The program
 itself can also return 2. Use a separate diagnostic file to distinguish a
-Cageforge report from child output. The child inherits the CLI's standard
-streams. If no exit code is available, the CLI returns 1.
+Cageforge report from child output. If no exit code is available, the CLI
+returns 1.
 
 ## Embedding
 

@@ -23,8 +23,13 @@ another round of shell expansion.
 
 Omit the program to run the command defined in the profile. An explicit
 program replaces that command and its arguments. The profile still controls
-the working directory, environment and timeout. The CLI connects the
-program to its own standard input, output and error streams.
+the working directory, environment and timeout.
+
+The CLI passes its input to the child by default. To give the child EOF,
+set `stdin = "null"` in the profile's `command.stdio` table. This also applies
+after `--`. You can still answer approval prompts. The CLI forwards stdout
+and stderr to its own streams. Use a binding or the Rust API for separate
+pipes.
 
 ## Canonical model
 
@@ -87,9 +92,11 @@ representation.
 ### `StdioSpec`
 
 Each of stdin, stdout, and stderr independently uses `Inherit`, `Null`, or
-`Pipe`. The default is closed stdin with piped stdout/stderr, suitable for a
-non-interactive harness. PTY allocation and terminal resizing remain backend or
-adapter concerns.
+`Pipe`. The Rust, Python and JVM defaults are null stdin and piped stdout
+and stderr. `CommandRequest::without_stdin()` selects the null device and
+keeps both output modes. It only controls standard input. A later
+`with_stdio` call replaces all three modes. PTY allocation and terminal
+resizing remain backend or adapter concerns.
 
 ### `TimeoutPolicy`
 

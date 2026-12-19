@@ -23,8 +23,12 @@ another round of shell expansion.
 
 Omit the program to run the command defined in the profile. An explicit
 program replaces that command and its arguments. The profile still controls
-the working directory, environment and timeout. The CLI connects the program
-to its own standard input, output and error streams."#,
+the working directory, environment and timeout.
+
+The CLI passes its input to the child by default. To give the child EOF, set
+stdin = "null" in the profile's command.stdio table. This also applies after
+--. You can still answer approval prompts. The CLI forwards stdout and
+stderr to its own streams. Use a binding or the Rust API for separate pipes."#,
     ),
     // 0006 - Checking access
     (
@@ -206,7 +210,7 @@ need a compatible desktop."#,
         r#"The CLI returns the program's numeric exit code on normal completion. It
 returns 2 for usage, profile, approval and sandbox errors. The program
 itself can also return 2. Use a separate diagnostic file to distinguish a
-Cageforge report from child output. The child inherits the CLI's standard
-streams. If no exit code is available, the CLI returns 1."#,
+Cageforge report from child output. If no exit code is available, the CLI
+returns 1."#,
     ),
 ];

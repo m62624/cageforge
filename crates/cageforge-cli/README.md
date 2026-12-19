@@ -353,9 +353,11 @@ Run separate invocations for separate independent instances. To put several
 steps in one instance, explicitly launch a shell and pass its arguments after
 `--`.
 
-The CLI uses inherited standard streams so interactive programs and build
-output remain visible. Applications that need captured streams should use the
-typed `SandboxChild` API from the `cageforge` crate directly.
+By default, the program can read the CLI's stdin. To prevent this, set
+`stdin = "null"` in the profile as shown below. The program reads EOF even
+when you replace it after `--`. You can still answer approval prompts.
+The CLI passes stdout and stderr through. For separate pipes, use the
+Rust, Python or JVM API.
 
 ## Profile example
 
@@ -375,17 +377,29 @@ rules = [
 [profiles.isolated.network]
 mode = "disabled"
 
+[profiles.isolated.command]
+program = "/bin/echo"
+args = ["ready"]
+
+[profiles.isolated.platforms.windows.command]
+program = 'C:\Windows\System32\cmd.exe'
+args = ["/d", "/c", "echo", "ready"]
+
+[profiles.isolated.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+
+[profiles.isolated.command.stdio]
+stdin = "null"
+
 [profiles.isolated.command.timeout]
 mode = "limit"
 milliseconds = 600000
 ```
 
-This profile is portable because it uses symbolic `minimal` and
-`workspace-root` selectors. The CLI supplies the platform-specific runtime
-paths; use the matching runnable profile in the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
-when the executable itself must also be selected per OS. A profile without a
-command can be paired with argv after `--`; a profile without either is
-rejected.
+The profile prints `ready`. On Windows, the overlay selects `cmd.exe` and
+delegates named-pipe access to the sandbox token and pipe ACLs. Check the
+system path on your host. For separate profiles, see the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md).
+A profile without a command needs argv after `--`.
 
 `cageforge-cli schema` prints the configuration schema for editor tooling.
 

@@ -18,6 +18,16 @@ fn main() -> ExitCode {
             std::thread::sleep(Duration::from_secs(seconds));
             ExitCode::SUCCESS
         }
+        Some("stdin-probe") => {
+            let mut line = String::new();
+            match io::stdin().read_line(&mut line).expect("read test input") {
+                0 => println!("eof"),
+                _ if line.trim_end() == "host" => println!("host"),
+                _ => return ExitCode::from(8),
+            }
+            eprintln!("probe-error");
+            ExitCode::SUCCESS
+        }
         Some("stdin-eof") => {
             let mut bytes = Vec::new();
             io::stdin()
@@ -29,6 +39,6 @@ fn main() -> ExitCode {
                 ExitCode::from(7)
             }
         }
-        _ => panic!("expected sleep or stdin-eof"),
+        _ => panic!("expected sleep, stdin-probe or stdin-eof"),
     }
 }

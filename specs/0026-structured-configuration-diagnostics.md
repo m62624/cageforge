@@ -173,10 +173,9 @@ operations (green); details use the default color. A nonzero workload exit
 or signal is a child result rather than a Cageforge failure. Auto colors only
 supported terminals and honors `NO_COLOR`; always explicitly forces color
 and never disables it. JSON, schema, diagnostic files and tabular permission
-lists are uncolored. Styling applies only to Cageforge-owned presentation; the
-inherited standard input, output and error streams of the workload are not
-processed or recolored by the CLI. Child stderr is preserved; without a
-dedicated sink, a merged transcript can contain child bytes.
+lists are uncolored. The CLI styles its own messages and preserves the
+child's stream routing. Without a dedicated sink, a merged transcript
+can contain child stderr.
 Existing helper and elevated-setup wire protocols retain their structured
 channels and framing. Human/JSON rendering belongs to the user-facing
 boundary; structured facts are not recovered from a helper's console.

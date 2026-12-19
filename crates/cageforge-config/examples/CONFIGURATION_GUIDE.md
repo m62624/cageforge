@@ -280,6 +280,25 @@ working directory is the workspace.
   authorization; and
 - `inherits` composes named profiles, with semantic child overrides.
 
+### Standard input
+
+To run without host input, add this table to a profile with a command.
+Replace `build` with your profile name. See [build.toml](build.toml).
+
+```toml
+[profiles.build.command.stdio]
+stdin = "null"
+```
+
+The command reads EOF, including when you replace its arguments. The CLI
+can still ask you to approve the launch. It inherits stdin for all other
+settings and always forwards stdout and stderr.
+
+Rust, Python and JVM requests default to null stdin and piped stdout and
+stderr. Use `stdin = "pipe"` to send data from the host through a pipe.
+Close the pipe to send EOF. Use `stdin = "inherit"` only if the child
+can read the host's standard input.
+
 ### Preflight approval and the permission request
 
 The TOML controls the policy and approval behavior; it does not contain a
