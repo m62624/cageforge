@@ -162,8 +162,13 @@ raise `CageforgeEscalationException`.
 ## Process and error handling
 
 `SandboxProcess` provides `tryWait`, `waitFor`, `waitForAsync`, `kill`, and
-`close`, plus nullable `stdin`, `stdout`, and `stderr` streams. The standard
-streams are captured by default. `waitForAsync()` uses the JVM common pool when
+`close`, plus nullable `stdin`, `stdout`, and `stderr` streams. The default
+is null stdin with piped stdout and stderr. Set `stdin = "null"` in
+`[profiles.smoke.command.stdio]` to override a parent profile. The child
+reads EOF and `getStdin()` returns `null`. Use `stdin = "pipe"` for a writable
+stream. Both `launch()` and `launch(argv)` keep these settings.
+
+`waitForAsync()` uses the JVM common pool when
 no executor is supplied; applications can pass a bounded executor of their own.
 Cancelling the returned future terminates the process boundary.
 

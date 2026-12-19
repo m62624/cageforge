@@ -386,6 +386,31 @@ def test_unavailable_windows_network_reports_offline_option(tmp_path: Path) -> N
         assert json.loads(failure.value.diagnostic_json)["stage"] == "prepare"
 
 
+def test_null_stdin_keeps_output_pipes(tmp_path: Path, windows_process_fixture: Path | None) -> None:
+    require_linux_guest()
+    ensure_windows_setup()
+    context = runtime_context(tmp_path)
+    if windows_process_fixture is None:
+        argv = ["/bin/sh", "-c", "if read -r line; then exit 8; fi; echo eof; echo probe-error >&2"]
+    else:
+        binary = shutil.copyfile(windows_process_fixture, tmp_path / windows_process_fixture.name)
+        argv = [str(binary), "stdin-probe"]
+    toml = toml_for_argv(argv) + """
+[profiles.smoke.command.stdio]
+stdin = "null"
+stdout = "pipe"
+stderr = "pipe"
+"""
+    with Cageforge.from_toml(toml, context=context, grant=smoke_grant(toml, context)) as runtime:
+        for override in (None, argv):
+            with runtime.launch(override) as process:
+                assert not process.has_stdin()
+                assert process.has_stdout() and process.has_stderr()
+                assert process.wait().exit_code == 0
+                assert process.read_stdout(4096).strip() == b"eof"
+                assert b"probe-error" in process.read_stderr(4096)
+
+
 def test_native_profile_launch_and_streams(tmp_path: Path) -> None:
     require_linux_guest()
     ensure_windows_setup()

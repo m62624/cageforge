@@ -164,6 +164,12 @@ as well as `read_stdout`, `read_stderr`, `write_stdin`, and `close_stdin`. The
 `wait_for` method is a compatibility alias for `wait`. Blocking native waits
 and stream operations release the GIL.
 
+The default is null stdin with piped stdout and stderr. Set `stdin = "null"`
+in `[profiles.smoke.command.stdio]` to keep input disabled even if a parent
+profile enables it. The child reads EOF and `process.has_stdin()` returns
+`False`. Use `stdin = "pipe"` for `write_stdin`. Both `launch()` and
+`launch(argv)` keep these settings.
+
 For asyncio applications, `wait_for_async(process)` waits in a worker thread
 so the event loop remains responsive. Cancelling the coroutine terminates the
 process boundary and then propagates `asyncio.CancelledError`.

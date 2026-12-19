@@ -639,6 +639,9 @@ impl Cageforge {
     }
 
     /// Launches the profile command, or an explicit argv when supplied.
+    /// Both forms keep the profile's stream modes. With `stdin = "null"` in
+    /// `command.stdio`, the child reads EOF and `process.has_stdin()` is false.
+    /// Use `stdin = "pipe"` only when the host needs to write to the child.
     #[pyo3(signature = (argv=None, *, diagnostic_log=None))]
     fn launch(
         &self,

@@ -94,6 +94,10 @@ wait, status, termination, and stream operations; blocking methods release
 the GIL. Async waiting delegates to a worker without polling from the Python
 event loop, and cancellation terminates the native boundary.
 
+Both the profile command and an explicit argv keep the resolved stream
+modes. With `stdin = "null"`, the child reads EOF and `has_stdin()` returns
+`False`. Only `pipe` creates a host stream for the binding.
+
 `SandboxProcess.warnings` exposes the ordered preparation warnings for a
 successful launch, each with a stable `code` and a human-readable `message`.
 

@@ -113,7 +113,8 @@ The binding must keep these invariants from the Rust facade:
 4. Commands use argv values and do not implicitly invoke a shell.
 5. The resolved command `StdioSpec` is preserved. JVM stream properties are
    present only for `pipe` streams; `inherit` and `null` remain native routing
-   choices and are not silently converted to captured pipes.
+   choices. With `stdin = "null"`, reads return EOF and `SandboxProcess.stdin`
+   is null. Supplying argv preserves all three modes.
 6. Native backend feature selection is exact per target OS. The binding does
    not enable or load another OS backend on the host.
 7. Windows setup is explicit, verified, owner-scoped, and may require UAC.

@@ -18,7 +18,11 @@ class Cageforge private constructor(
             { CageforgeException("Cageforge runtime is closed") },
         )
 
-    /** Launches the profile command, or an explicit argv when supplied. */
+    /**
+     * Launches the profile command or the supplied argv with the same stream modes.
+     * With `stdin = "null"` in `command.stdio`, the child reads EOF and
+     * [SandboxProcess.stdin] is null. Use `stdin = "pipe"` to send input.
+     */
     @JvmOverloads
     fun launch(
         argv: List<String> = emptyList(),
