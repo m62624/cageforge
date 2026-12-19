@@ -10,17 +10,6 @@ use proptest::prelude::*;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-#[cfg(windows)]
-fn native_path(path: &str) -> PathBuf {
-    let suffix = path.strip_prefix('/').unwrap_or(path).replace('/', "\\");
-    PathBuf::from(format!(r"C:\{suffix}"))
-}
-
-#[cfg(not(windows))]
-fn native_path(path: &str) -> PathBuf {
-    PathBuf::from(path)
-}
-
 struct PropertyBackend {
     capabilities: BackendCapabilities,
 }
@@ -34,6 +23,17 @@ impl SandboxBackend for PropertyBackend {
     fn capabilities(&self) -> BackendCapabilities {
         self.capabilities.clone()
     }
+}
+
+#[cfg(windows)]
+fn native_path(path: &str) -> PathBuf {
+    let suffix = path.strip_prefix('/').unwrap_or(path).replace('/', "\\");
+    PathBuf::from(format!(r"C:\{suffix}"))
+}
+
+#[cfg(not(windows))]
+fn native_path(path: &str) -> PathBuf {
+    PathBuf::from(path)
 }
 
 fn request() -> (CommandRequest, cageforge_policy_compose::EffectiveSandbox) {

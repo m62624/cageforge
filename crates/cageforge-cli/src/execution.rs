@@ -73,23 +73,28 @@ pub(crate) fn execute_inner(
     presentation: &mut Presentation,
 ) -> Result<i32, CliError> {
     let operation = match &cli.command {
-        Command::Run(_) => TraceOperation::RunCommand,
-        Command::Schema => TraceOperation::Schema,
-        Command::Permissions(_) => TraceOperation::PermissionStore,
+        Command::Run(_) => Some(TraceOperation::RunCommand),
+        Command::Schema => Some(TraceOperation::Schema),
+        Command::Permissions(_) => Some(TraceOperation::PermissionStore),
         #[cfg(target_os = "windows")]
-        Command::Setup(_) => TraceOperation::Setup,
+        Command::Setup(_) => Some(TraceOperation::Setup),
+        Command::Manual { .. } => None,
     };
-    if let Some(recorder) = trace.as_deref_mut() {
+    if let (Some(recorder), Some(operation)) = (trace.as_deref_mut(), &operation) {
         recorder.record(operation.clone(), TraceOutcome::Started);
     }
     let result = match cli.command {
         Command::Run(args) => execute_run(args, trace.as_deref_mut(), presentation),
         Command::Schema => execute_schema(),
+        Command::Manual { format } => {
+            crate::manual::write(std::io::stdout().lock(), format)?;
+            Ok(0)
+        }
         Command::Permissions(command) => execute_permissions(command, presentation),
         #[cfg(target_os = "windows")]
         Command::Setup(operation) => execute_setup(operation, presentation),
     };
-    if let Some(recorder) = trace {
+    if let (Some(recorder), Some(operation)) = (trace, operation) {
         recorder.record(
             operation,
             if result.is_ok() {
@@ -240,7 +245,9 @@ fn execute_run(
         .clone()
         .with_command(command.command().program().to_string_lossy().into_owned());
     let current_directory = std::env::current_dir()?;
-    let workspace_roots = resolve_workspace_roots(&current_directory, profile.workspace_roots())?;
+    let workspace_roots = profile
+        .resolve_workspace_roots(&current_directory)
+        .map_err(cageforge::RuntimeInputError::from)?;
     let context = runtime_context(
         &current_directory,
         &workspace_roots,
@@ -337,8 +344,6 @@ fn execute_run(
         gateway: profile.network_gateway().clone(),
         source,
     };
-    #[cfg(target_os = "windows")]
-    warn_if_windows_setup_is_unavailable(presentation);
     execute_native(invocation, trace, presentation)
 }
 
@@ -414,33 +419,6 @@ fn store_path_in(state_directory: PathBuf) -> PathBuf {
     state_directory
         .join(CAGEFORGE_STATE_DIRECTORY)
         .join(PERMISSION_STORE_FILE)
-}
-
-#[cfg(all(test, feature = "config"))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn explicit_store_path_has_priority() {
-        let explicit = Path::new("/tmp/cageforge-test/permissions.json");
-        assert_eq!(permission_store_path(Some(explicit)).unwrap(), explicit);
-    }
-
-    #[test]
-    fn default_store_path_uses_the_native_cageforge_suffix() {
-        let path = permission_store_path(None).unwrap();
-        assert!(path.ends_with(Path::new("cageforge/permissions.json")));
-    }
-
-    #[test]
-    fn environment_store_roots_must_be_absolute() {
-        let error = absolute_environment_path(std::ffi::OsString::from("relative/state"))
-            .expect_err("relative environment path must be rejected");
-        assert!(matches!(
-            error,
-            CliError::PermissionStorePathNotAbsolute { .. }
-        ));
-    }
 }
 
 #[cfg(feature = "config")]
@@ -553,20 +531,30 @@ fn execute_setup(operation: SetupCommand, presentation: &Presentation) -> Result
 }
 
 #[cfg(all(feature = "config", target_os = "windows"))]
-fn warn_if_windows_setup_is_unavailable(presentation: &mut Presentation) {
-    let setup = cageforge::WindowsSetup::new(cageforge::WindowsSetupConfig::new());
-    match setup.status() {
-        Ok(cageforge::WindowsSetupStatus::Missing { .. }) => {
-            presentation.warning(
-                "Windows Cageforge setup is not installed; run `cageforge-cli setup install` before running a sandbox"
-            );
-        }
-        Ok(cageforge::WindowsSetupStatus::Stale { .. }) => {
-            presentation.warning(
-                "Windows Cageforge setup is stale; run `cageforge-cli setup install` to reconcile it"
-            );
-        }
-        Ok(cageforge::WindowsSetupStatus::Ready(_)) | Err(_) => {}
+fn warn_if_windows_setup_is_unavailable(
+    error: &cageforge::NativeSandboxError,
+    presentation: &mut Presentation,
+) {
+    use cageforge::{NativeSandboxError, WindowsBackendError, WindowsSetupError};
+
+    // Report the verification that actually blocked this launch. A separate
+    // status probe can disagree with it when setup changes concurrently.
+    let NativeSandboxError::Initialization { source } = error else {
+        return;
+    };
+    let Some(WindowsBackendError::Setup(error)) = source.downcast_ref() else {
+        return;
+    };
+    match error {
+        WindowsSetupError::Missing { .. } => presentation.warning(
+            "Windows Cageforge setup is not installed; run `cageforge-cli setup install` before running a sandbox",
+        ),
+        WindowsSetupError::VersionMismatch { .. }
+        | WindowsSetupError::OwnerMismatch { .. }
+        | WindowsSetupError::AccountIdentityMismatch => presentation.warning(
+            "Windows Cageforge setup is stale; run `cageforge-cli setup install` to reconcile it",
+        ),
+        _ => {}
     }
 }
 
@@ -584,42 +572,22 @@ fn command_from_args(
     profile: &cageforge::ResolvedProfile,
     command: Vec<OsString>,
 ) -> Result<cageforge::CommandRequest, CliError> {
-    if command.is_empty() {
-        return profile
-            .command()
-            .cloned()
-            .map(|request| request.with_stdio(cageforge::StdioSpec::inherited()))
-            .ok_or(CliError::MissingCommand);
-    }
-    let mut parts = command.into_iter();
-    let program = parts.next().ok_or(CliError::InvalidCommand)?;
-    let command_spec = cageforge::CommandSpec::new(program)?.with_args(parts)?;
-    let mut request =
-        cageforge::CommandRequest::new(command_spec).with_stdio(cageforge::StdioSpec::inherited());
-    if let Some(template) = profile.command() {
-        request = request
-            .with_environment(template.environment().clone())
-            .with_timeout_policy(template.timeout_policy());
-        if let Some(directory) = template.working_directory() {
-            request = request.with_working_directory(directory.to_path_buf())?;
-        }
-    }
-    Ok(request)
-}
-
-#[cfg(feature = "config")]
-fn resolve_workspace_roots(
-    current_directory: &Path,
-    declarations: &[PathBuf],
-) -> Result<Vec<PathBuf>, CliError> {
-    declarations
-        .iter()
-        .map(|declaration| {
-            cageforge::resolve_lexical_path(current_directory, declaration)
-                .map_err(cageforge::RuntimeInputError::from)
-                .map_err(CliError::from)
-        })
-        .collect()
+    let request = match (profile.command(), command.is_empty()) {
+        (Some(template), true) => template.clone(),
+        (Some(template), false) => template.with_argv(command)?,
+        (None, false) => cageforge::CommandRequest::from_argv(command)?,
+        (None, true) => return Err(CliError::MissingCommand),
+    };
+    // Only change the child request. The host still reads preflight approval
+    // from its own terminal before launch.
+    let request = request.with_stdio(cageforge::StdioSpec::inherited());
+    Ok(
+        if profile.configured_stdin() == Some(cageforge::StdioMode::Null) {
+            request.without_stdin()
+        } else {
+            request
+        },
+    )
 }
 
 #[cfg(feature = "config")]
@@ -734,7 +702,11 @@ fn execute_native_inner(
     #[cfg(target_os = "macos")]
     let config = config.with_helper_executable(std::env::current_exe()?)?;
     let backend = observe(&mut trace, TraceOperation::InitializeBackend, || {
-        cageforge::native_sandbox_with(config)
+        let backend = cageforge::native_sandbox_with(config);
+        #[cfg(target_os = "windows")]
+        let backend =
+            backend.inspect_err(|error| warn_if_windows_setup_is_unavailable(error, presentation));
+        backend
     })?;
     let request = cageforge::BackendRequest::new(&invocation.command, &invocation.effective);
     let mut child = backend.launch_with_warnings(
@@ -799,4 +771,74 @@ fn execute_schema() -> Result<i32, CliError> {
 #[cfg(not(feature = "config"))]
 fn execute_schema() -> Result<i32, CliError> {
     Err(CliError::ConfigFeatureRequired)
+}
+
+#[cfg(all(test, feature = "config"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explicit_null_stdin_survives_profile_and_argv_selection() {
+        use cageforge::{Config, PlatformId, StdioMode, StdioSpec};
+
+        let config = Config::from_toml(
+            r#"
+[profiles.default.command]
+program = "tool"
+[profiles.default.command.stdio]
+stdout = "pipe"
+[profiles.batch]
+inherits = ["default"]
+[profiles.batch.command.stdio]
+stdin = "null"
+[profiles.child]
+inherits = ["batch"]
+[profiles.child.platforms.linux.command.stdio]
+stdin = "inherit"
+[profiles.child.platforms.windows.command.stdio]
+stderr = "null"
+"#,
+        )
+        .unwrap();
+
+        for (name, platform, stdin) in [
+            ("default", PlatformId::Linux, StdioMode::Inherit),
+            ("batch", PlatformId::Linux, StdioMode::Null),
+            ("child", PlatformId::Macos, StdioMode::Null),
+            ("child", PlatformId::Linux, StdioMode::Inherit),
+            ("child", PlatformId::Windows, StdioMode::Null),
+        ] {
+            let profile = config.resolve_for_platform(name, platform).unwrap();
+            for argv in [vec![], vec!["replacement".into()]] {
+                let request = command_from_args(&profile, argv).unwrap();
+                assert_eq!(
+                    request.stdio(),
+                    StdioSpec::inherited().with_stdin(stdin),
+                    "{name} on {platform}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_store_path_has_priority() {
+        let explicit = Path::new("/tmp/cageforge-test/permissions.json");
+        assert_eq!(permission_store_path(Some(explicit)).unwrap(), explicit);
+    }
+
+    #[test]
+    fn default_store_path_uses_the_native_cageforge_suffix() {
+        let path = permission_store_path(None).unwrap();
+        assert!(path.ends_with(Path::new("cageforge/permissions.json")));
+    }
+
+    #[test]
+    fn environment_store_roots_must_be_absolute() {
+        let error = absolute_environment_path(std::ffi::OsString::from("relative/state"))
+            .expect_err("relative environment path must be rejected");
+        assert!(matches!(
+            error,
+            CliError::PermissionStorePathNotAbsolute { .. }
+        ));
+    }
 }

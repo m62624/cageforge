@@ -1,19 +1,22 @@
 # Specification 0025: Dynamic Permission Escalation
 
-Status: active implementation contract
+Use on-demand approval in a trusted host when an operation needs
+additional access. Review the specific capability change before starting
+a replacement command. A grant cannot modify a running process.
+The [CLI](0019-cageforge-cli.md#approval) supports initial preflight only.
 
-## 1. Purpose
+- Require an on-demand mode, a reason and at least one new capability.
+- Bind approval to the expanded request and preserve the original capabilities.
+- Stop the old boundary before relaunch. Do not start a command when authorization fails.
 
-Cageforge may allow a trusted host to request additional capabilities for a
-new launch when a running tool needs a resource that was not part of its
-original sandbox. This is an orchestration API, not an in-place mutation of a
-native sandbox.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge-permissions/lib.rs`](../crates/cageforge-permissions/src/lib.rs) | Escalation request and grant |
+| [`cageforge/preflight.rs`](../crates/cageforge/src/preflight.rs) | Composition and authorization |
+| [`cageforge-python/grants.rs`](../crates/bindings/cageforge-python/src/grants.rs) | Python requests |
+| [`cageforge-java/grants.rs`](../crates/bindings/cageforge-java/src/grants.rs) | JVM requests |
 
-The public model is independent of Codex protocols. Codex's dynamic
-permission flow is a behavioral reference only; Cageforge uses its own
-request, grant, error, and relaunch types.
-
-## 2. Security contract
+## Security contract
 
 - A `PermissionEscalationRequest` names the immutable base request, the new
   capabilities, and a human-readable reason.
@@ -32,9 +35,9 @@ request, grant, error, and relaunch types.
   `preflight-and-on-demand` approval modes. `disabled` and `preflight` do not
   enable it.
 
-## 3. Capability scope
+## Capability scope
 
-The first implementation supports explicit filesystem read/write and
+Cageforge supports explicit filesystem read/write and
 map-executable roots, plus explicit domain and local-IPC endpoints. It rejects
 unrestricted sentinels, deny-only additions, malformed paths, and child
 process changes that cannot be represented by the relaunch policy. The
@@ -44,7 +47,7 @@ Dynamic requests do not contain credentials, bearer tokens, or authentication
 material. A reason is diagnostic metadata and must not be used as an
 authorization decision.
 
-## 4. Binding contract
+## Binding contract
 
 Rust, Python, and Java expose the same lifecycle:
 

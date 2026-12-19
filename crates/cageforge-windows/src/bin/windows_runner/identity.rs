@@ -23,7 +23,7 @@ use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessId, OpenProcessToken};
 
 use crate::account_identity::ManagedAccountNames;
-use crate::runner_manifest::{RUNNER_MANIFEST_NAME, RUNNER_MANIFEST_VERSION, RunnerManifest};
+use crate::runner_installation::{RUNNER_MANIFEST_NAME, RUNNER_MANIFEST_VERSION, RunnerManifest};
 use crate::runner_protocol::{RunnerAccount, RunnerBootstrapStage};
 use crate::runner_resource_security::{
     RunnerResourceKind, RunnerResourceSecurityError, verify_open_runner_resource,
@@ -32,29 +32,9 @@ use crate::runner_resource_security::{
 use super::sid_fits_buffer;
 use crate::native_strings::local_sid_string;
 
-pub(super) struct InstalledRunnerIdentity {
-    manifest: RunnerManifest,
-}
-
 pub(super) struct AuthenticatedRunnerAccount {
     kind: RunnerAccountKind,
     sid: String,
-}
-
-#[derive(PartialEq, Eq)]
-enum RunnerAccountKind {
-    Offline,
-    Online,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PipeDirection {
-    Read,
-    Write,
-}
-
-struct ProcessTokenIdentity {
-    user_sid: String,
 }
 
 #[derive(Debug, Error)]
@@ -141,6 +121,117 @@ pub(super) enum RunnerAuthenticationError {
     RunnerAccountMismatch,
     #[error("pipe server process is not executing as the setup owner")]
     ServerOwnerMismatch,
+}
+
+#[derive(PartialEq, Eq)]
+enum RunnerAccountKind {
+    Offline,
+    Online,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PipeDirection {
+    Read,
+    Write,
+}
+
+pub(super) struct InstalledRunnerIdentity {
+    manifest: RunnerManifest,
+}
+
+struct ProcessTokenIdentity {
+    user_sid: String,
+}
+
+impl AuthenticatedRunnerAccount {
+    pub(super) const fn matches(&self, requested: RunnerAccount) -> bool {
+        matches!(
+            (&self.kind, requested),
+            (RunnerAccountKind::Offline, RunnerAccount::Offline)
+                | (RunnerAccountKind::Online, RunnerAccount::Online)
+        )
+    }
+
+    pub(super) fn sid(&self) -> &str {
+        &self.sid
+    }
+}
+
+impl RunnerAuthenticationError {
+    pub(super) const fn bootstrap_stage(&self) -> RunnerBootstrapStage {
+        match self {
+            Self::CurrentExecutable { .. }
+            | Self::MissingInstallDirectory
+            | Self::ManifestLocationMismatch
+            | Self::ManifestRead { .. }
+            | Self::ExecutableRead { .. }
+            | Self::ManifestDecode { .. }
+            | Self::ManifestVersion
+            | Self::ManifestAccountBinding
+            | Self::InstalledResourceSecurity { .. }
+            | Self::RunnerDigestMismatch => RunnerBootstrapStage::InstalledIdentity,
+            Self::PipeOpen {
+                direction: PipeDirection::Read,
+                ..
+            } => RunnerBootstrapStage::RequestPipe,
+            Self::PipeOpen {
+                direction: PipeDirection::Write,
+                ..
+            } => RunnerBootstrapStage::ResponsePipe,
+            Self::MissingPipeArguments
+            | Self::UnexpectedArgument
+            | Self::NonUnicodePipeName
+            | Self::InvalidPipeName => RunnerBootstrapStage::Arguments,
+            Self::PipeServerPidRead { .. }
+            | Self::PipeServerMismatch
+            | Self::ParentIdentityFrame { .. }
+            | Self::ParentIdentityMessage { .. }
+            | Self::ParentIdentityHandle { .. }
+            | Self::ParentIdentityPidMismatch { .. }
+            | Self::ParentIdentityToken { .. }
+            | Self::InvalidPipeServerPid
+            | Self::RunnerTokenOpen { .. }
+            | Self::TokenUserRead { .. }
+            | Self::InvalidTokenUser
+            | Self::TokenUserFormat { .. }
+            | Self::RunnerAccountMismatch
+            | Self::ServerOwnerMismatch => RunnerBootstrapStage::TransportAuthentication,
+        }
+    }
+
+    pub(super) const fn native_code(&self) -> Option<u32> {
+        match self {
+            Self::PipeOpen { code, .. }
+            | Self::PipeServerPidRead { code, .. }
+            | Self::ParentIdentityHandle { code }
+            | Self::ParentIdentityToken { code }
+            | Self::RunnerTokenOpen { code }
+            | Self::TokenUserRead { code }
+            | Self::TokenUserFormat { code } => Some(*code),
+            Self::MissingPipeArguments
+            | Self::UnexpectedArgument
+            | Self::NonUnicodePipeName
+            | Self::InvalidPipeName
+            | Self::CurrentExecutable { .. }
+            | Self::MissingInstallDirectory
+            | Self::ManifestLocationMismatch
+            | Self::ManifestRead { .. }
+            | Self::ExecutableRead { .. }
+            | Self::ManifestDecode { .. }
+            | Self::ManifestVersion
+            | Self::ManifestAccountBinding
+            | Self::InstalledResourceSecurity { .. }
+            | Self::RunnerDigestMismatch
+            | Self::PipeServerMismatch
+            | Self::ParentIdentityFrame { .. }
+            | Self::ParentIdentityMessage { .. }
+            | Self::ParentIdentityPidMismatch { .. }
+            | Self::InvalidPipeServerPid
+            | Self::InvalidTokenUser
+            | Self::RunnerAccountMismatch
+            | Self::ServerOwnerMismatch => None,
+        }
+    }
 }
 
 impl InstalledRunnerIdentity {
@@ -256,97 +347,6 @@ fn runner_resources_are_adjacent(executable: &Path, manifest: &Path) -> bool {
     };
     paths_equal(executable_directory, manifest_directory)
         && paths_equal(Path::new(manifest_name), Path::new(RUNNER_MANIFEST_NAME))
-}
-
-impl AuthenticatedRunnerAccount {
-    pub(super) const fn matches(&self, requested: RunnerAccount) -> bool {
-        matches!(
-            (&self.kind, requested),
-            (RunnerAccountKind::Offline, RunnerAccount::Offline)
-                | (RunnerAccountKind::Online, RunnerAccount::Online)
-        )
-    }
-
-    pub(super) fn sid(&self) -> &str {
-        &self.sid
-    }
-}
-
-impl RunnerAuthenticationError {
-    pub(super) const fn bootstrap_stage(&self) -> RunnerBootstrapStage {
-        match self {
-            Self::CurrentExecutable { .. }
-            | Self::MissingInstallDirectory
-            | Self::ManifestLocationMismatch
-            | Self::ManifestRead { .. }
-            | Self::ExecutableRead { .. }
-            | Self::ManifestDecode { .. }
-            | Self::ManifestVersion
-            | Self::ManifestAccountBinding
-            | Self::InstalledResourceSecurity { .. }
-            | Self::RunnerDigestMismatch => RunnerBootstrapStage::InstalledIdentity,
-            Self::PipeOpen {
-                direction: PipeDirection::Read,
-                ..
-            } => RunnerBootstrapStage::RequestPipe,
-            Self::PipeOpen {
-                direction: PipeDirection::Write,
-                ..
-            } => RunnerBootstrapStage::ResponsePipe,
-            Self::MissingPipeArguments
-            | Self::UnexpectedArgument
-            | Self::NonUnicodePipeName
-            | Self::InvalidPipeName => RunnerBootstrapStage::Arguments,
-            Self::PipeServerPidRead { .. }
-            | Self::PipeServerMismatch
-            | Self::ParentIdentityFrame { .. }
-            | Self::ParentIdentityMessage { .. }
-            | Self::ParentIdentityHandle { .. }
-            | Self::ParentIdentityPidMismatch { .. }
-            | Self::ParentIdentityToken { .. }
-            | Self::InvalidPipeServerPid
-            | Self::RunnerTokenOpen { .. }
-            | Self::TokenUserRead { .. }
-            | Self::InvalidTokenUser
-            | Self::TokenUserFormat { .. }
-            | Self::RunnerAccountMismatch
-            | Self::ServerOwnerMismatch => RunnerBootstrapStage::TransportAuthentication,
-        }
-    }
-
-    pub(super) const fn native_code(&self) -> Option<u32> {
-        match self {
-            Self::PipeOpen { code, .. }
-            | Self::PipeServerPidRead { code, .. }
-            | Self::ParentIdentityHandle { code }
-            | Self::ParentIdentityToken { code }
-            | Self::RunnerTokenOpen { code }
-            | Self::TokenUserRead { code }
-            | Self::TokenUserFormat { code } => Some(*code),
-            Self::MissingPipeArguments
-            | Self::UnexpectedArgument
-            | Self::NonUnicodePipeName
-            | Self::InvalidPipeName
-            | Self::CurrentExecutable { .. }
-            | Self::MissingInstallDirectory
-            | Self::ManifestLocationMismatch
-            | Self::ManifestRead { .. }
-            | Self::ExecutableRead { .. }
-            | Self::ManifestDecode { .. }
-            | Self::ManifestVersion
-            | Self::ManifestAccountBinding
-            | Self::InstalledResourceSecurity { .. }
-            | Self::RunnerDigestMismatch
-            | Self::PipeServerMismatch
-            | Self::ParentIdentityFrame { .. }
-            | Self::ParentIdentityMessage { .. }
-            | Self::ParentIdentityPidMismatch { .. }
-            | Self::InvalidPipeServerPid
-            | Self::InvalidTokenUser
-            | Self::RunnerAccountMismatch
-            | Self::ServerOwnerMismatch => None,
-        }
-    }
 }
 
 #[allow(unsafe_code)]
@@ -567,7 +567,7 @@ mod tests {
         FILE_APPEND_DATA, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES,
         PipeDirection, client_pipe_access, runner_resources_are_adjacent,
     };
-    use crate::runner_manifest::COMMAND_RUNNER_NAME;
+    use crate::runner_installation::COMMAND_RUNNER_NAME;
 
     fn command_runner_path() -> PathBuf {
         PathBuf::from(r"\\?\C:\ProgramData\Cageforge\bin").join(COMMAND_RUNNER_NAME)

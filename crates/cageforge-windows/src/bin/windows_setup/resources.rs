@@ -3,12 +3,12 @@
 use sha2::{Digest, Sha256};
 use std::fs;
 
-use crate::runner_manifest::{RUNNER_MANIFEST_NAME, RUNNER_MANIFEST_VERSION, RunnerManifest};
-use crate::setup_protocol::{SetupFailureCode, SetupRequest, SetupStage};
+use crate::runner_installation::{
+    COMMAND_RUNNER_NAME, RUNNER_MANIFEST_NAME, RUNNER_MANIFEST_VERSION, RunnerManifest,
+};
+use crate::setup_protocol::{SETUP_HELPER_NAME, SetupFailureCode, SetupRequest, SetupStage};
 
 use super::{NativeSetupFailure, NativeSetupResult, ProvisionedAccounts, security};
-use crate::runner_manifest::COMMAND_RUNNER_NAME;
-use crate::setup_protocol::SETUP_HELPER_NAME;
 
 pub(super) struct VerifiedResources {
     pub(super) helper_bytes: Vec<u8>,

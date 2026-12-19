@@ -11,7 +11,6 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use windows_sys::Win32::Foundation::{
     DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_DATA,
@@ -39,37 +38,13 @@ use crate::runner_protocol::{
 };
 
 use crate::native_strings::local_sid_string;
-use crate::runner_manifest::CREDENTIALS_VERSION;
+use crate::runner_installation::{CREDENTIALS_VERSION, ProtectedCredentials};
 
 const SE_GROUP_LOGON_ID: u32 = 0xc000_0000;
 
-struct BootstrapArguments {
-    report_pipe: String,
-    parent_process_id: u32,
-    credential_path: PathBuf,
-    credential_sha256: String,
-    account_name: String,
-    request_pipe: String,
-    response_pipe: String,
-    working_directory: String,
-}
-
-struct SuspendedRunner {
-    process: OwnedHandle,
-    thread: OwnedHandle,
-    process_id: u32,
-    released: bool,
-}
-
-struct TokenBuffer(Vec<u8>);
-
-#[derive(Deserialize)]
-struct ProtectedCredentials {
-    version: u32,
-    offline_name: String,
-    offline_password: Vec<u8>,
-    online_name: String,
-    online_password: Vec<u8>,
+enum BootstrapRunError {
+    Reported,
+    Unreported(BootstrapFailure),
 }
 
 #[derive(Debug)]
@@ -123,236 +98,25 @@ enum BootstrapCredentialReadError {
     Io(#[source] std::io::Error),
 }
 
-enum BootstrapRunError {
-    Reported,
-    Unreported(BootstrapFailure),
+struct BootstrapArguments {
+    report_pipe: String,
+    parent_process_id: u32,
+    credential_path: PathBuf,
+    credential_sha256: String,
+    account_name: String,
+    request_pipe: String,
+    response_pipe: String,
+    working_directory: String,
 }
 
-impl BootstrapArguments {
-    #[allow(unsafe_code)]
-    fn parse(
-        mut arguments: impl Iterator<Item = std::ffi::OsString>,
-    ) -> Result<Self, BootstrapFailure> {
-        let report_pipe = argument(&mut arguments)?;
-        let parent_process_id = argument(&mut arguments)?
-            .parse()
-            .map_err(|_| BootstrapFailure::Arguments)?;
-        let credential_path = PathBuf::from(argument(&mut arguments)?);
-        let credential_sha256 = argument(&mut arguments)?;
-        let account_name = argument(&mut arguments)?;
-        let request_pipe = argument(&mut arguments)?;
-        let response_pipe = argument(&mut arguments)?;
-        let working_directory = argument(&mut arguments)?;
-        if arguments.next().is_some()
-            || report_pipe.contains('\0')
-            || parent_process_id == 0
-            || credential_path.as_os_str().is_empty()
-            || credential_path.as_os_str().to_string_lossy().contains('\0')
-            || credential_sha256.contains('\0')
-            || account_name.contains('\0')
-            || request_pipe.contains('\0')
-            || response_pipe.contains('\0')
-            || working_directory.contains('\0')
-            || !report_pipe.starts_with(r"\\.\pipe\Cageforge-bootstrap-")
-            || !request_pipe.starts_with(r"\\.\pipe\Cageforge-runner-")
-            || !response_pipe.starts_with(r"\\.\pipe\Cageforge-runner-")
-        {
-            return Err(BootstrapFailure::Arguments);
-        }
-        Ok(Self {
-            report_pipe,
-            parent_process_id,
-            credential_path,
-            credential_sha256,
-            account_name,
-            request_pipe,
-            response_pipe,
-            working_directory,
-        })
-    }
+struct SuspendedRunner {
+    process: OwnedHandle,
+    thread: OwnedHandle,
+    process_id: u32,
+    released: bool,
 }
 
-impl SuspendedRunner {
-    #[allow(unsafe_code)]
-    fn start(arguments: &BootstrapArguments) -> Result<Self, BootstrapFailure> {
-        let password = credential_password(
-            &arguments.credential_path,
-            &arguments.credential_sha256,
-            &arguments.account_name,
-        )?;
-        let runner =
-            std::env::current_exe().map_err(|source| BootstrapFailure::RunnerPath { source })?;
-        let runner = runner
-            .to_str()
-            .ok_or(BootstrapFailure::RunnerPathEncoding)?;
-        let command_line = [runner, &arguments.request_pipe, &arguments.response_pipe]
-            .into_iter()
-            .map(quote_argument)
-            .collect::<Vec<_>>()
-            .join(" ");
-        let application = wide(runner);
-        let mut command_line = wide(&command_line);
-        let working_directory = wide(&arguments.working_directory);
-        let username = wide(&arguments.account_name);
-        let domain = wide(".");
-        let startup = STARTUPINFOW {
-            cb: size_of::<STARTUPINFOW>() as u32,
-            ..Default::default()
-        };
-        let mut process = PROCESS_INFORMATION::default();
-        if unsafe {
-            CreateProcessWithLogonW(
-                username.as_ptr(),
-                domain.as_ptr(),
-                password.as_ptr(),
-                windows_sys::Win32::System::Threading::LOGON_WITH_PROFILE,
-                application.as_ptr(),
-                command_line.as_mut_ptr(),
-                CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
-                std::ptr::null(),
-                working_directory.as_ptr(),
-                &startup,
-                &mut process,
-            )
-        } == 0
-        {
-            return Err(BootstrapFailure::RunnerStart(unsafe { GetLastError() }));
-        }
-        if process.hProcess.is_null() || process.hThread.is_null() || process.dwProcessId == 0 {
-            if !process.hProcess.is_null() {
-                unsafe { windows_sys::Win32::Foundation::CloseHandle(process.hProcess) };
-            }
-            if !process.hThread.is_null() {
-                unsafe { windows_sys::Win32::Foundation::CloseHandle(process.hThread) };
-            }
-            return Err(BootstrapFailure::RunnerInformation);
-        }
-        Ok(Self {
-            process: unsafe { OwnedHandle::from_raw_handle(process.hProcess as RawHandle) },
-            thread: unsafe { OwnedHandle::from_raw_handle(process.hThread as RawHandle) },
-            process_id: process.dwProcessId,
-            released: false,
-        })
-    }
-
-    #[allow(unsafe_code)]
-    fn logon_sid(&self) -> Result<String, BootstrapFailure> {
-        let mut token = std::ptr::null_mut();
-        if unsafe { OpenProcessToken(self.process.as_raw_handle() as _, TOKEN_QUERY, &mut token) }
-            == 0
-        {
-            return Err(BootstrapFailure::RunnerToken(unsafe { GetLastError() }));
-        }
-        let token = unsafe { OwnedHandle::from_raw_handle(token as RawHandle) };
-        let buffer = token_groups(token.as_raw_handle() as _)?;
-        let offset = offset_of!(TOKEN_GROUPS, Groups);
-        if buffer.0.len() < offset {
-            return Err(BootstrapFailure::RunnerLogonSid);
-        }
-        let count = unsafe { std::ptr::read_unaligned(buffer.0.as_ptr().cast::<u32>()) } as usize;
-        if count > (buffer.0.len() - offset) / size_of::<SID_AND_ATTRIBUTES>() {
-            return Err(BootstrapFailure::RunnerLogonSid);
-        }
-        let entries = unsafe { buffer.0.as_ptr().add(offset).cast::<SID_AND_ATTRIBUTES>() };
-        let mut logon = Vec::new();
-        for index in 0..count {
-            let entry = unsafe { std::ptr::read_unaligned(entries.add(index)) };
-            if entry.Attributes & SE_GROUP_LOGON_ID == SE_GROUP_LOGON_ID {
-                if !sid_fits_buffer(&buffer.0, entry.Sid) {
-                    return Err(BootstrapFailure::RunnerLogonSid);
-                }
-                logon.push(entry.Sid);
-            }
-        }
-        if logon.len() != 1 {
-            return Err(BootstrapFailure::RunnerLogonSid);
-        }
-        sid_string(logon[0])
-    }
-
-    #[allow(unsafe_code)]
-    fn duplicate_into_parent(
-        &self,
-        parent_process_id: u32,
-    ) -> Result<(u64, u64), BootstrapFailure> {
-        let process = duplicate_into_parent(self.process.as_raw_handle() as _, parent_process_id)?;
-        let thread = duplicate_into_parent(self.thread.as_raw_handle() as _, parent_process_id)?;
-        Ok((process, thread))
-    }
-}
-
-#[allow(unsafe_code)]
-impl Drop for SuspendedRunner {
-    fn drop(&mut self) {
-        if !self.released {
-            unsafe { TerminateProcess(self.process.as_raw_handle() as _, 125) };
-        }
-    }
-}
-
-pub(super) fn run(arguments: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
-    match run_inner(arguments) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(BootstrapRunError::Reported) => ExitCode::from(125),
-        Err(BootstrapRunError::Unreported(error)) => {
-            eprintln!(
-                "{} bootstrap: {error:?}",
-                crate::runner_manifest::COMMAND_RUNNER_NAME
-            );
-            ExitCode::from(125)
-        }
-    }
-}
-
-#[allow(unsafe_code)]
-fn run_inner(arguments: impl Iterator<Item = std::ffi::OsString>) -> Result<(), BootstrapRunError> {
-    let arguments = BootstrapArguments::parse(arguments).map_err(BootstrapRunError::Unreported)?;
-    let mut report = open_report_pipe(&arguments).map_err(BootstrapRunError::Unreported)?;
-    let result: Result<(), BootstrapFailure> = (|| {
-        let mut runner = SuspendedRunner::start(&arguments)?;
-        let logon_sid = runner.logon_sid()?;
-        let (process_handle, thread_handle) =
-            runner.duplicate_into_parent(arguments.parent_process_id)?;
-        write_bootstrap_report(
-            &mut report,
-            RunnerMessage::BootstrapRunner {
-                process_id: runner.process_id,
-                process_handle,
-                thread_handle,
-                logon_sid,
-            },
-        )
-        .map_err(|source| BootstrapFailure::ReportWrite { source })?;
-        runner.released = true;
-        Ok(())
-    })();
-    match result {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            write_bootstrap_report(
-                &mut report,
-                RunnerMessage::Failed {
-                    failure: error.typed_failure(),
-                },
-            )
-            .map_err(|source| {
-                BootstrapRunError::Unreported(BootstrapFailure::ReportWrite { source })
-            })?;
-            Err(BootstrapRunError::Reported)
-        }
-    }
-}
-
-// Keep the one-shot client connected until the parent has authenticated its PID
-// and consumed the frame. File::flush alone does not drain a Windows pipe.
-fn write_bootstrap_report(
-    pipe: &mut File,
-    message: RunnerMessage,
-) -> Result<(), crate::runner_protocol::WindowsRunnerProtocolError> {
-    write_frame(pipe, message)?;
-    pipe.sync_all()
-        .map_err(|source| crate::runner_protocol::WindowsRunnerProtocolError::Write { source })
-}
+struct TokenBuffer(Vec<u8>);
 
 impl BootstrapFailure {
     fn typed_failure(&self) -> WindowsRunnerFailure {
@@ -525,6 +289,232 @@ impl BootstrapFailure {
             detail,
         }
     }
+}
+
+impl BootstrapArguments {
+    #[allow(unsafe_code)]
+    fn parse(
+        mut arguments: impl Iterator<Item = std::ffi::OsString>,
+    ) -> Result<Self, BootstrapFailure> {
+        let report_pipe = argument(&mut arguments)?;
+        let parent_process_id = argument(&mut arguments)?
+            .parse()
+            .map_err(|_| BootstrapFailure::Arguments)?;
+        let credential_path = PathBuf::from(argument(&mut arguments)?);
+        let credential_sha256 = argument(&mut arguments)?;
+        let account_name = argument(&mut arguments)?;
+        let request_pipe = argument(&mut arguments)?;
+        let response_pipe = argument(&mut arguments)?;
+        let working_directory = argument(&mut arguments)?;
+        if arguments.next().is_some()
+            || report_pipe.contains('\0')
+            || parent_process_id == 0
+            || credential_path.as_os_str().is_empty()
+            || credential_path.as_os_str().to_string_lossy().contains('\0')
+            || credential_sha256.contains('\0')
+            || account_name.contains('\0')
+            || request_pipe.contains('\0')
+            || response_pipe.contains('\0')
+            || working_directory.contains('\0')
+            || !report_pipe.starts_with(r"\\.\pipe\Cageforge-bootstrap-")
+            || !request_pipe.starts_with(r"\\.\pipe\Cageforge-runner-")
+            || !response_pipe.starts_with(r"\\.\pipe\Cageforge-runner-")
+        {
+            return Err(BootstrapFailure::Arguments);
+        }
+        Ok(Self {
+            report_pipe,
+            parent_process_id,
+            credential_path,
+            credential_sha256,
+            account_name,
+            request_pipe,
+            response_pipe,
+            working_directory,
+        })
+    }
+}
+
+impl SuspendedRunner {
+    #[allow(unsafe_code)]
+    fn start(arguments: &BootstrapArguments) -> Result<Self, BootstrapFailure> {
+        let password = credential_password(
+            &arguments.credential_path,
+            &arguments.credential_sha256,
+            &arguments.account_name,
+        )?;
+        let runner =
+            std::env::current_exe().map_err(|source| BootstrapFailure::RunnerPath { source })?;
+        let runner = runner
+            .to_str()
+            .ok_or(BootstrapFailure::RunnerPathEncoding)?;
+        let command_line = [runner, &arguments.request_pipe, &arguments.response_pipe]
+            .into_iter()
+            .map(quote_argument)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let application = wide(runner);
+        let mut command_line = wide(&command_line);
+        let working_directory = wide(&arguments.working_directory);
+        let username = wide(&arguments.account_name);
+        let domain = wide(".");
+        let startup = STARTUPINFOW {
+            cb: size_of::<STARTUPINFOW>() as u32,
+            ..Default::default()
+        };
+        let mut process = PROCESS_INFORMATION::default();
+        if unsafe {
+            CreateProcessWithLogonW(
+                username.as_ptr(),
+                domain.as_ptr(),
+                password.as_ptr(),
+                windows_sys::Win32::System::Threading::LOGON_WITH_PROFILE,
+                application.as_ptr(),
+                command_line.as_mut_ptr(),
+                CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+                std::ptr::null(),
+                working_directory.as_ptr(),
+                &startup,
+                &mut process,
+            )
+        } == 0
+        {
+            return Err(BootstrapFailure::RunnerStart(unsafe { GetLastError() }));
+        }
+        if process.hProcess.is_null() || process.hThread.is_null() || process.dwProcessId == 0 {
+            if !process.hProcess.is_null() {
+                unsafe { windows_sys::Win32::Foundation::CloseHandle(process.hProcess) };
+            }
+            if !process.hThread.is_null() {
+                unsafe { windows_sys::Win32::Foundation::CloseHandle(process.hThread) };
+            }
+            return Err(BootstrapFailure::RunnerInformation);
+        }
+        Ok(Self {
+            process: unsafe { OwnedHandle::from_raw_handle(process.hProcess as RawHandle) },
+            thread: unsafe { OwnedHandle::from_raw_handle(process.hThread as RawHandle) },
+            process_id: process.dwProcessId,
+            released: false,
+        })
+    }
+
+    #[allow(unsafe_code)]
+    fn logon_sid(&self) -> Result<String, BootstrapFailure> {
+        let mut token = std::ptr::null_mut();
+        if unsafe { OpenProcessToken(self.process.as_raw_handle() as _, TOKEN_QUERY, &mut token) }
+            == 0
+        {
+            return Err(BootstrapFailure::RunnerToken(unsafe { GetLastError() }));
+        }
+        let token = unsafe { OwnedHandle::from_raw_handle(token as RawHandle) };
+        let buffer = token_groups(token.as_raw_handle() as _)?;
+        let offset = offset_of!(TOKEN_GROUPS, Groups);
+        if buffer.0.len() < offset {
+            return Err(BootstrapFailure::RunnerLogonSid);
+        }
+        let count = unsafe { std::ptr::read_unaligned(buffer.0.as_ptr().cast::<u32>()) } as usize;
+        if count > (buffer.0.len() - offset) / size_of::<SID_AND_ATTRIBUTES>() {
+            return Err(BootstrapFailure::RunnerLogonSid);
+        }
+        let entries = unsafe { buffer.0.as_ptr().add(offset).cast::<SID_AND_ATTRIBUTES>() };
+        let mut logon = Vec::new();
+        for index in 0..count {
+            let entry = unsafe { std::ptr::read_unaligned(entries.add(index)) };
+            if entry.Attributes & SE_GROUP_LOGON_ID == SE_GROUP_LOGON_ID {
+                if !sid_fits_buffer(&buffer.0, entry.Sid) {
+                    return Err(BootstrapFailure::RunnerLogonSid);
+                }
+                logon.push(entry.Sid);
+            }
+        }
+        if logon.len() != 1 {
+            return Err(BootstrapFailure::RunnerLogonSid);
+        }
+        sid_string(logon[0])
+    }
+
+    #[allow(unsafe_code)]
+    fn duplicate_into_parent(
+        &self,
+        parent_process_id: u32,
+    ) -> Result<(u64, u64), BootstrapFailure> {
+        let process = duplicate_into_parent(self.process.as_raw_handle() as _, parent_process_id)?;
+        let thread = duplicate_into_parent(self.thread.as_raw_handle() as _, parent_process_id)?;
+        Ok((process, thread))
+    }
+}
+
+#[allow(unsafe_code)]
+impl Drop for SuspendedRunner {
+    fn drop(&mut self) {
+        if !self.released {
+            unsafe { TerminateProcess(self.process.as_raw_handle() as _, 125) };
+        }
+    }
+}
+
+pub(super) fn run(arguments: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
+    match run_inner(arguments) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(BootstrapRunError::Reported) => ExitCode::from(125),
+        Err(BootstrapRunError::Unreported(error)) => {
+            eprintln!(
+                "{} bootstrap: {error:?}",
+                crate::runner_installation::COMMAND_RUNNER_NAME
+            );
+            ExitCode::from(125)
+        }
+    }
+}
+
+#[allow(unsafe_code)]
+fn run_inner(arguments: impl Iterator<Item = std::ffi::OsString>) -> Result<(), BootstrapRunError> {
+    let arguments = BootstrapArguments::parse(arguments).map_err(BootstrapRunError::Unreported)?;
+    let mut report = open_report_pipe(&arguments).map_err(BootstrapRunError::Unreported)?;
+    let result: Result<(), BootstrapFailure> = (|| {
+        let mut runner = SuspendedRunner::start(&arguments)?;
+        let logon_sid = runner.logon_sid()?;
+        let (process_handle, thread_handle) =
+            runner.duplicate_into_parent(arguments.parent_process_id)?;
+        write_bootstrap_report(
+            &mut report,
+            RunnerMessage::BootstrapRunner {
+                process_id: runner.process_id,
+                process_handle,
+                thread_handle,
+                logon_sid,
+            },
+        )
+        .map_err(|source| BootstrapFailure::ReportWrite { source })?;
+        runner.released = true;
+        Ok(())
+    })();
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            write_bootstrap_report(
+                &mut report,
+                RunnerMessage::Failed {
+                    failure: error.typed_failure(),
+                },
+            )
+            .map_err(|source| {
+                BootstrapRunError::Unreported(BootstrapFailure::ReportWrite { source })
+            })?;
+            Err(BootstrapRunError::Reported)
+        }
+    }
+}
+
+// Keep the one-shot client connected until the parent has authenticated its PID
+// and consumed the frame. File::flush alone does not drain a Windows pipe.
+fn write_bootstrap_report(
+    pipe: &mut File,
+    message: RunnerMessage,
+) -> Result<(), crate::runner_protocol::WindowsRunnerProtocolError> {
+    write_frame(pipe, message)?;
+    pipe.sync_all()
+        .map_err(|source| crate::runner_protocol::WindowsRunnerProtocolError::Write { source })
 }
 
 fn native_code(error: &(dyn Error + 'static)) -> Option<u32> {

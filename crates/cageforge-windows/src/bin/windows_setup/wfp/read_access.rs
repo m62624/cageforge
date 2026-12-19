@@ -24,6 +24,15 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::core::GUID;
 
+struct Object {
+    key: GUID,
+    get: Get,
+    set: Set,
+    // Filter objects are deleted in their entirety by uninstall. Only a grant
+    // inserted by this installation on a shared object needs a journal entry.
+    record: Option<&'static str>,
+}
+
 type Get = unsafe extern "system" fn(
     HANDLE,
     *const GUID,
@@ -34,6 +43,7 @@ type Get = unsafe extern "system" fn(
     *mut *mut ACL,
     *mut PSECURITY_DESCRIPTOR,
 ) -> u32;
+
 type Set = unsafe extern "system" fn(
     HANDLE,
     *const GUID,
@@ -43,14 +53,6 @@ type Set = unsafe extern "system" fn(
     *const ACL,
     *const ACL,
 ) -> u32;
-struct Object {
-    key: GUID,
-    get: Get,
-    set: Set,
-    // Filter objects are deleted in their entirety by uninstall. Only a grant
-    // inserted by this installation on a shared object needs a journal entry.
-    record: Option<&'static str>,
-}
 
 impl Object {
     fn dacl(&self, engine: &Engine, removing: bool) -> NativeSetupResult<Option<Dacl>> {

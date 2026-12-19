@@ -60,15 +60,6 @@ pub(super) enum PrivateDesktopError {
     DescriptorMismatch,
 }
 
-#[allow(unsafe_code)]
-impl Drop for PrivateDesktop {
-    fn drop(&mut self) {
-        if !self.handle.is_null() {
-            unsafe { CloseDesktop(self.handle) };
-        }
-    }
-}
-
 impl PrivateDesktop {
     #[allow(unsafe_code)]
     pub(super) fn create(token: &RestrictedPrimaryToken) -> Result<Self, PrivateDesktopError> {
@@ -145,6 +136,15 @@ impl PrivateDesktop {
 
     pub(super) fn startup_name(&self) -> &[u16] {
         &self.startup_name
+    }
+}
+
+#[allow(unsafe_code)]
+impl Drop for PrivateDesktop {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            unsafe { CloseDesktop(self.handle) };
+        }
     }
 }
 

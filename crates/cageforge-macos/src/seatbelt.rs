@@ -268,11 +268,23 @@ pub(crate) struct SeatbeltProfile {
     definitions: Vec<SeatbeltDefinition>,
 }
 
+struct ProfileBuilder {
+    denial_modifier: String,
+    policy: String,
+    definitions: Vec<SeatbeltDefinition>,
+}
+
 /// One trusted path passed to Seatbelt as a separate `-D` argument.
 #[derive(Debug)]
 pub(crate) struct SeatbeltDefinition {
     name: String,
     value: PathBuf,
+}
+
+#[derive(Clone, Copy)]
+enum SeatbeltPathMatch {
+    Literal,
+    Subpath,
 }
 
 impl SeatbeltProfile {
@@ -311,28 +323,6 @@ impl SeatbeltProfile {
     pub(crate) fn definitions(&self) -> &[SeatbeltDefinition] {
         &self.definitions
     }
-}
-
-impl SeatbeltDefinition {
-    pub(crate) fn name(&self) -> &str {
-        &self.name
-    }
-
-    pub(crate) fn value(&self) -> &Path {
-        &self.value
-    }
-}
-
-struct ProfileBuilder {
-    denial_modifier: String,
-    policy: String,
-    definitions: Vec<SeatbeltDefinition>,
-}
-
-#[derive(Clone, Copy)]
-enum SeatbeltPathMatch {
-    Literal,
-    Subpath,
 }
 
 impl ProfileBuilder {
@@ -707,6 +697,16 @@ impl ProfileBuilder {
     }
 }
 
+impl SeatbeltDefinition {
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn value(&self) -> &Path {
+        &self.value
+    }
+}
+
 fn path_match_for_root(path: &Path) -> Result<SeatbeltPathMatch, SeatbeltProfileError> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
@@ -976,3 +976,7 @@ fn escape_regex_literal(value: &str) -> String {
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "seatbelt_tests.rs"]
+mod tests;

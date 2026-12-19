@@ -46,7 +46,35 @@ def run_example(cli, root, workspace, name, posix, windows, *, replacements=(),
     return store
 
 
+def check_child_stdin(cli, root):
+    # Windows can create a protected .git in a writable workspace. The metadata
+    # example needs to create its own .git under a different policy.
+    work = root / "stdin-workspace"
+    work.mkdir()
+    source = (EXAMPLES / "runnable" / PLATFORM / "smoke.toml").read_text(encoding="utf-8")
+    if WINDOWS:
+        binary = work / "stdin-probe.exe"
+        subprocess.run(["rustc", "--edition=2024", Path(__file__).with_name("binding-process-fixture.rs"),
+                        "-o", binary], check=True)
+        command = [binary, "stdin-probe"]
+    else:
+        command = ["/bin/sh", "-c",
+                   'if IFS= read -r line; then echo "$line"; else echo eof; fi; echo probe-error >&2']
+
+    # A positive control catches a test launcher that already discards stdin.
+    config = root / "stdin.toml"
+    args = [cli, "run", "--config", config, "--permission-store", root / "stdin.json"]
+    for settings, expected in [("", "host"), ('\n[profiles.smoke.command.stdio]\nstdin = "null"\n', "eof")]:
+        config.write_text(source + settings, encoding="utf-8")
+        result = subprocess.run([*args, "--approve", "--", *command], cwd=work, input="host\n",
+                                capture_output=True, text=True, errors="replace", timeout=90)
+        assert result.returncode == 0 and result.stdout.strip() == expected, result
+        assert "probe-error" in result.stderr, result
+    print(f"{PLATFORM}: inherited and null child stdin verified", flush=True)
+
+
 def offline(cli, root, work):
+    check_child_stdin(cli, root)
     (work / "input.txt").write_text("verified\n", encoding="ascii")
     run_example(cli, root, work, "minimal-policy",
                 "cat input.txt && ! (echo changed >input.txt)", "(echo changed)>input.txt || type input.txt")

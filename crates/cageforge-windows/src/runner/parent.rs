@@ -33,10 +33,6 @@ pub(crate) struct BoundaryTerminator {
     runner_process: OwnedHandle,
 }
 
-pub(crate) struct ParentJob {
-    handle: OwnedHandle,
-}
-
 #[derive(Debug, Error)]
 pub(crate) enum ParentBoundaryError {
     #[error(transparent)]
@@ -65,6 +61,10 @@ pub(crate) enum ParentBoundaryError {
     ChildJobQuery { process_id: u32, code: u32 },
     #[error("reported sandbox process {process_id} is not a member of the parent-owned Job Object")]
     ChildOutsideJob { process_id: u32 },
+}
+
+pub(crate) struct ParentJob {
+    handle: OwnedHandle,
 }
 
 #[derive(Debug, Error)]

@@ -29,6 +29,7 @@ expected_markers=(
     'close-kill=ok'
     'async-cancel=ok'
     'stdin-eof=ok'
+    'null-stdin=ok'
     'stdio-routing=ok'
 )
 

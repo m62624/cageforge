@@ -5,8 +5,8 @@
 use std::fs::File;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle, RawHandle};
 
+use crate::WindowsStandardStreamError;
 use cageforge_command::{StdioMode, StdioSpec};
-use thiserror::Error;
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -20,13 +20,6 @@ use windows_sys::Win32::System::Pipes::CreatePipe;
 use crate::runner::parent::{BoundaryTerminator, RunnerHandleDuplicateError};
 use crate::runner::protocol::{RunnerStandardHandles, STDERR_NAME, STDIN_NAME, STDOUT_NAME};
 
-pub(crate) struct ParentStdio {
-    handles: RunnerStandardHandles,
-    stdin: Option<File>,
-    stdout: Option<File>,
-    stderr: Option<File>,
-}
-
 struct PreparedStream {
     child_source: StandardSource,
     parent_endpoint: Option<OwnedHandle>,
@@ -37,94 +30,11 @@ enum StandardSource {
     Borrowed(RawHandle),
 }
 
-/// Failure while preparing one explicit Windows standard-stream handle.
-#[derive(Debug, Error)]
-pub enum WindowsStandardStreamError {
-    /// Windows could not create an anonymous pipe for the requested stream.
-    #[error("failed to create the parent-owned {stream} pipe: Windows error {code}")]
-    PipeCreate {
-        /// Standard-stream name.
-        stream: &'static str,
-        /// Native Windows error code.
-        code: u32,
-    },
-    /// Windows returned an incomplete anonymous pipe pair.
-    #[error("Windows returned an invalid parent-owned {stream} pipe pair")]
-    InvalidPipe {
-        /// Standard-stream name.
-        stream: &'static str,
-    },
-    /// The current process has no handle associated with an inherited stream.
-    #[error("the parent process has no inherited {stream} handle")]
-    MissingInheritedHandle {
-        /// Standard-stream name.
-        stream: &'static str,
-    },
-    /// Windows rejected the inherited standard-handle query.
-    #[error("failed to query the parent process {stream} handle: Windows error {code}")]
-    InheritedHandleQuery {
-        /// Standard-stream name.
-        stream: &'static str,
-        /// Native Windows error code.
-        code: u32,
-    },
-    /// Windows could not open `NUL` with the direction required by the stream.
-    #[error("failed to open NUL for child {stream}: Windows error {code}")]
-    NullOpen {
-        /// Standard-stream name.
-        stream: &'static str,
-        /// Native Windows error code.
-        code: u32,
-    },
-    /// Windows could not duplicate the prepared handle into the pinned runner process.
-    #[error(
-        "failed to duplicate child {stream} into the authenticated runner: Windows error {code}"
-    )]
-    HandleDuplicate {
-        /// Standard-stream name.
-        stream: &'static str,
-        /// Native Windows error code.
-        code: u32,
-    },
-    /// Windows reported success without returning a target-process handle value.
-    #[error("Windows returned an invalid child {stream} handle in the authenticated runner")]
-    InvalidHandleDuplicate {
-        /// Standard-stream name.
-        stream: &'static str,
-    },
-}
-
-impl ParentStdio {
-    pub(crate) fn prepare(
-        spec: StdioSpec,
-        boundary: &BoundaryTerminator,
-    ) -> Result<Self, WindowsStandardStreamError> {
-        let stdin = PreparedStream::input(spec.stdin())?;
-        let stdout = PreparedStream::output(STDOUT_NAME, STD_OUTPUT_HANDLE, spec.stdout())?;
-        let stderr = PreparedStream::output(STDERR_NAME, STD_ERROR_HANDLE, spec.stderr())?;
-        let handles = RunnerStandardHandles {
-            stdin: duplicate_source(boundary, STDIN_NAME, &stdin.child_source)?,
-            stdout: duplicate_source(boundary, STDOUT_NAME, &stdout.child_source)?,
-            stderr: duplicate_source(boundary, STDERR_NAME, &stderr.child_source)?,
-        };
-        Ok(Self {
-            handles,
-            stdin: stdin.into_parent_file(),
-            stdout: stdout.into_parent_file(),
-            stderr: stderr.into_parent_file(),
-        })
-    }
-
-    pub(crate) fn into_parts(
-        self,
-    ) -> (
-        RunnerStandardHandles,
-        Option<File>,
-        Option<File>,
-        Option<File>,
-    ) {
-        (self.handles, self.stdin, self.stdout, self.stderr)
-    }
+pub(crate) struct ParentStdio {
+    handles: RunnerStandardHandles,
+    stdin: Option<File>,
+    stdout: Option<File>,
+    stderr: Option<File>,
 }
 
 impl PreparedStream {
@@ -185,6 +95,39 @@ impl StandardSource {
             Self::Owned(handle) => handle.as_raw_handle(),
             Self::Borrowed(handle) => *handle,
         }
+    }
+}
+
+impl ParentStdio {
+    pub(crate) fn prepare(
+        spec: StdioSpec,
+        boundary: &BoundaryTerminator,
+    ) -> Result<Self, WindowsStandardStreamError> {
+        let stdin = PreparedStream::input(spec.stdin())?;
+        let stdout = PreparedStream::output(STDOUT_NAME, STD_OUTPUT_HANDLE, spec.stdout())?;
+        let stderr = PreparedStream::output(STDERR_NAME, STD_ERROR_HANDLE, spec.stderr())?;
+        let handles = RunnerStandardHandles {
+            stdin: duplicate_source(boundary, STDIN_NAME, &stdin.child_source)?,
+            stdout: duplicate_source(boundary, STDOUT_NAME, &stdout.child_source)?,
+            stderr: duplicate_source(boundary, STDERR_NAME, &stderr.child_source)?,
+        };
+        Ok(Self {
+            handles,
+            stdin: stdin.into_parent_file(),
+            stdout: stdout.into_parent_file(),
+            stderr: stderr.into_parent_file(),
+        })
+    }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        RunnerStandardHandles,
+        Option<File>,
+        Option<File>,
+        Option<File>,
+    ) {
+        (self.handles, self.stdin, self.stdout, self.stderr)
     }
 }
 

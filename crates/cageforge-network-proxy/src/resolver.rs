@@ -8,6 +8,12 @@ use std::net::SocketAddr;
 
 use hickory_resolver::TokioResolver;
 
+/// DNS resolver built from the operating system's resolver configuration.
+#[derive(Clone)]
+pub struct SystemResolver {
+    inner: TokioResolver,
+}
+
 /// Resolves one host and port into the complete candidate snapshot.
 ///
 /// Implementations supply candidates only; they cannot grant access. The
@@ -23,20 +29,6 @@ pub trait NetworkResolver: Send + Sync + 'static {
     ) -> impl Future<Output = io::Result<Vec<SocketAddr>>> + Send;
 }
 
-/// DNS resolver built from the operating system's resolver configuration.
-#[derive(Clone)]
-pub struct SystemResolver {
-    inner: TokioResolver,
-}
-
-impl std::fmt::Debug for SystemResolver {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("SystemResolver")
-            .finish_non_exhaustive()
-    }
-}
-
 impl SystemResolver {
     /// Builds a resolver from the current operating-system configuration.
     pub fn new() -> io::Result<Self> {
@@ -45,6 +37,14 @@ impl SystemResolver {
             .build()
             .map_err(io::Error::other)?;
         Ok(Self { inner })
+    }
+}
+
+impl std::fmt::Debug for SystemResolver {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SystemResolver")
+            .finish_non_exhaustive()
     }
 }
 

@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Package only the user-facing specification sections in the CLI crate."""
+
+import argparse
+from pathlib import Path
+import re
+import textwrap
+
+ROOT = Path(__file__).resolve().parents[1]
+OUTPUT = ROOT / "crates/cageforge-cli/src/manual/topics.rs"
+# Specification, exact heading, manual section, optional compilation target.
+TOPICS = (
+    (9, "Choosing a profile", "PROFILES", None),
+    (8, "Program and arguments", "ARGUMENTS", None),
+    (6, "Checking access", "ACCESS", None),
+    (14, "First run", "LINUX", "linux"),
+    (17, "First run", "MACOS", "macos"),
+    (16, "First run", "WINDOWS", "windows"),
+    (23, "Linux sockets", "LOCAL SOCKETS", "linux"),
+    (23, "macOS sockets", "LOCAL SOCKETS", "macos"),
+    (23, "Windows pipes", "NAMED PIPES", "windows"),
+    (24, "Loading programs", "EXECUTABLE ROOTS", "macos"),
+    (19, "Approval", "APPROVAL", None),
+    (22, "CLI grants", "PERSISTENT GRANTS", None),
+    (22, "Linux store", "FILES", "linux"),
+    (22, "macOS store", "FILES", "macos"),
+    (22, "Windows store", "FILES", "windows"),
+    (19, "Diagnostic options", "DIAGNOSTICS", None),
+    (26, "Reading a failure", "TROUBLESHOOTING", None),
+    (19, "Resource and compatibility boundary", "LIMITS", None),
+    (19, "Exit status", "EXIT STATUS", None),
+)
+
+
+def section(number, heading):
+    paths = list((ROOT / "specs").glob(f"{number:04}-*.md"))
+    if len(paths) != 1:
+        raise SystemExit(f"Expected exactly one specification {number:04}")
+    source = paths[0]
+    text = source.read_text(encoding="utf-8")
+    if not text.startswith(f"# Specification {number:04}: "):
+        raise SystemExit(f"Incorrect specification number in {source}")
+    blocks = re.split(r"^#{1,6} (.+)$", text, flags=re.MULTILINE)
+    matches = [
+        body.strip()
+        for title, body in zip(blocks[1::2], blocks[2::2])
+        if title == heading
+    ]
+    if len(matches) != 1 or not matches[0]:
+        raise SystemExit(f"{source}: expected one nonempty section {heading!r}")
+    # Only paragraphs and inline code are eligible. Never pass Markdown
+    # blocks, raw strings or markup through to the terminal or to roff.
+    body = matches[0]
+    if (
+        re.search(r"(?m)^(?:[-*#>|]|[0-9]+[.]) |[<>\[\]|]|`{2}", body)
+        or body.count("`") % 2
+        or any(not c.isprintable() and c != "\n" for c in body)
+    ):
+        raise SystemExit(f"{source}: unsupported markup in {heading!r}")
+    paragraphs = []
+    for paragraph in body.split("\n\n"):
+        # Keep paths and commands on one line, including spaces inside code spans.
+        text = " ".join(paragraph.split())
+        protected = re.sub(r"`([^`]+)`", lambda m: m[1].replace(" ", "\u00a0"), text)
+        wrapped = textwrap.fill(protected, 76, break_long_words=False, break_on_hyphens=False)
+        paragraphs.append(wrapped.replace("\u00a0", " "))
+    rendered = "\n\n".join(paragraphs)
+    if '"#' in rendered or "`" in rendered:
+        raise SystemExit(f"{source}: invalid inline text in {heading!r}")
+    return rendered
+
+
+def generate():
+    lines = [
+        "// SPDX-License-Identifier: Apache-2.0",
+        "",
+        "//! Generated from the specifications by ci/cli-manual.py --write.",
+        "",
+        "pub(super) const TOPICS: &[(&str, &str)] = &[",
+    ]
+    for number, heading, title, target in TOPICS:
+        lines.append(f"    // {number:04} - {heading}")
+        if target:
+            lines.append(f'    #[cfg(target_os = "{target}")]')
+        body = section(number, heading)
+        lines.extend(["    (", f'        "{title}",', f'        r#"{body}"#,', "    ),"])
+    return "\n".join([*lines, "];", ""])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--write", action="store_true")
+    text = generate()
+    if parser.parse_args().write:
+        OUTPUT.parent.mkdir(exist_ok=True)
+        OUTPUT.write_bytes(text.encode())
+    elif not OUTPUT.is_file() or OUTPUT.read_text(encoding="utf-8") != text:
+        raise SystemExit("Stale CLI manual. Run python3 ci/cli-manual.py --write")

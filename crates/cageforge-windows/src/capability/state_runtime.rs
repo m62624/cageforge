@@ -109,6 +109,56 @@ pub(crate) enum CapabilityStateTransitionError {
     InvalidMaterializationRemoval,
 }
 
+impl MaterializationEvidence {
+    pub(crate) fn new(
+        identity: PersistedFileIdentity,
+        descriptor: PersistedDacl,
+        marker_identity: PersistedFileIdentity,
+        marker_descriptor: PersistedDacl,
+        marker_nonce: [u8; 32],
+    ) -> Self {
+        Self {
+            identity,
+            descriptor,
+            marker_identity,
+            marker_descriptor,
+            marker_nonce,
+        }
+    }
+}
+
+impl PendingMaterializationView<'_> {
+    pub(crate) fn path(&self) -> &Path {
+        self.path
+    }
+
+    pub(crate) const fn descriptor(&self) -> &PersistedDacl {
+        self.descriptor
+    }
+
+    pub(crate) fn marker_path(&self) -> &Path {
+        self.marker_path
+    }
+
+    pub(crate) const fn marker_descriptor(&self) -> &PersistedDacl {
+        self.marker_descriptor
+    }
+
+    pub(crate) const fn marker_nonce(&self) -> &[u8; 32] {
+        self.marker_nonce
+    }
+}
+
+impl PendingMaterializationRemovalView<'_> {
+    pub(crate) const fn object(&self) -> &MaterializedObject {
+        self.object
+    }
+
+    pub(crate) const fn phase(&self) -> MaterializationRemovalPhase {
+        self.phase
+    }
+}
+
 impl CapabilityState {
     pub(crate) fn ensure_authority(
         &mut self,
@@ -697,56 +747,6 @@ impl MaterializedObject {
 
     pub(crate) const fn marker_nonce(&self) -> &[u8; 32] {
         &self.marker_nonce
-    }
-}
-
-impl MaterializationEvidence {
-    pub(crate) fn new(
-        identity: PersistedFileIdentity,
-        descriptor: PersistedDacl,
-        marker_identity: PersistedFileIdentity,
-        marker_descriptor: PersistedDacl,
-        marker_nonce: [u8; 32],
-    ) -> Self {
-        Self {
-            identity,
-            descriptor,
-            marker_identity,
-            marker_descriptor,
-            marker_nonce,
-        }
-    }
-}
-
-impl PendingMaterializationView<'_> {
-    pub(crate) fn path(&self) -> &Path {
-        self.path
-    }
-
-    pub(crate) const fn descriptor(&self) -> &PersistedDacl {
-        self.descriptor
-    }
-
-    pub(crate) fn marker_path(&self) -> &Path {
-        self.marker_path
-    }
-
-    pub(crate) const fn marker_descriptor(&self) -> &PersistedDacl {
-        self.marker_descriptor
-    }
-
-    pub(crate) const fn marker_nonce(&self) -> &[u8; 32] {
-        self.marker_nonce
-    }
-}
-
-impl PendingMaterializationRemovalView<'_> {
-    pub(crate) const fn object(&self) -> &MaterializedObject {
-        self.object
-    }
-
-    pub(crate) const fn phase(&self) -> MaterializationRemovalPhase {
-        self.phase
     }
 }
 

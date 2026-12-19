@@ -122,7 +122,7 @@ pub(super) fn verify(details: &WindowsSetupDetails) -> Result<(), WindowsSetupVe
     let program = details
         .state_directory()
         .join("bin")
-        .join(crate::runner::manifest::COMMAND_RUNNER_NAME);
+        .join(crate::runner::installation::COMMAND_RUNNER_NAME);
     crate::peer_firewall::PeerRule::new(
         details.owner_sid(),
         details.accounts().offline_sid(),

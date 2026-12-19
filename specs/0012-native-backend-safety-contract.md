@@ -1,20 +1,20 @@
 # Specification 0012: Native Backend Safety Contract
 
-Status: accepted; required by native backend implementations
+Check the native requirements for the machine that runs the command.
+[Linux](0014-linux-backend-implementation.md#first-run), [macOS](0017-macos-backend-implementation.md#first-run)
+and [Windows](0016-windows-backend-implementation.md#first-run) use different
+mechanisms. Every backend must enforce the prepared policy when the OS
+uses a resource.
 
-## Purpose
+- Bind filesystem checks to a stable object. A lexical check alone cannot establish its identity.
+- Authorize the resolved address at connect time.
+- Reject the request if the OS cannot enforce the constraints.
 
-The portable crates make lexical policy decisions. They do not have enough
-information or operating-system authority to enforce filesystem object
-identity, mount boundaries, or connection races. Every native backend must
-close those gaps before it launches a restricted process or performs a
-restricted file operation.
-
-Before lowering, the backend must consume the complete immutable filesystem
-and network lowering views from the prepared backend request. A view contains
-both sides of policy composition and is a mandatory conjunction, not a choice
-between requested and ceiling rules. Dropping a layer is a policy-widening
-error even when the combined decision helpers appear permissive.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge-linux/backend.rs`](../crates/cageforge-linux/src/backend.rs) | Linux preparation |
+| [`cageforge-macos/backend.rs`](../crates/cageforge-macos/src/backend.rs) | macOS preparation |
+| [`cageforge-windows/backend.rs`](../crates/cageforge-windows/src/backend.rs) | Windows preparation |
 
 ## Filesystem contract
 

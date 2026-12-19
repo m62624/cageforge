@@ -40,6 +40,22 @@ struct DiagnosticClassification {
     platform: Option<&'static str>,
 }
 
+/// Supplies stable presentation metadata for a concrete backend error.
+///
+/// Implement this for the backend's public top-level error and for nested
+/// error types when callers may receive them directly. The implementation is
+/// responsible for preserving the backend-specific typed error; this trait is
+/// only an adapter-facing classification layer.
+pub trait BackendDiagnostic {
+    /// Classifies this error without replacing or flattening the typed error.
+    fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata;
+
+    /// Produces a portable report without replacing the original typed error.
+    fn diagnostic_report(&self) -> DiagnosticReport {
+        self.diagnostic_metadata().diagnostic_report()
+    }
+}
+
 impl BackendDiagnosticMetadata {
     /// Creates metadata for a backend failure.
     pub const fn new(code: &'static str, field: Option<&'static str>) -> Self {
@@ -157,22 +173,6 @@ impl BackendDiagnosticMetadata {
     /// Returns the portable configuration field associated with the failure.
     pub const fn field(self) -> Option<&'static str> {
         self.field
-    }
-}
-
-/// Supplies stable presentation metadata for a concrete backend error.
-///
-/// Implement this for the backend's public top-level error and for nested
-/// error types when callers may receive them directly. The implementation is
-/// responsible for preserving the backend-specific typed error; this trait is
-/// only an adapter-facing classification layer.
-pub trait BackendDiagnostic {
-    /// Classifies this error without replacing or flattening the typed error.
-    fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata;
-
-    /// Produces a portable report without replacing the original typed error.
-    fn diagnostic_report(&self) -> DiagnosticReport {
-        self.diagnostic_metadata().diagnostic_report()
     }
 }
 

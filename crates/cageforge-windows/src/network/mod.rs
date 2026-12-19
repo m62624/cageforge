@@ -40,7 +40,10 @@ use windows_sys::Win32::Networking::WinSock::{
 };
 use windows_sys::Win32::Networking::WinSock::{WSACleanup, WSADATA, WSAStartup};
 
-use crate::network::attribution::WindowsNetworkAttributionError;
+use crate::error::{
+    WindowsNetworkAttributionError, WindowsNetworkGatewayError, WindowsNetworkRuntimeError,
+    WindowsNetworkRuntimeFailure,
+};
 
 const MAX_PRE_ATTRIBUTION_CONNECTIONS: usize = 256;
 const MAX_ROUTE_SID_ATTEMPTS: usize = 64;
@@ -54,6 +57,22 @@ const SHARED_INGRESS_STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
 const INGRESS_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const INGRESS_SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
+static SHARED_INGRESSES: LazyLock<(Mutex<SharedIngressRegistry>, Condvar)> =
+    LazyLock::new(|| (Mutex::new(SharedIngressRegistry::default()), Condvar::new()));
+
+pub(crate) struct WindowsProxyRoute {
+    sid: String,
+    services: Arc<RouteServices>,
+    ingress: Arc<WindowsProxyIngress>,
+}
+
+#[derive(Default)]
+struct SharedIngressRegistry {
+    ingresses: HashMap<IngressIdentity, Weak<WindowsProxyIngress>>,
+    retiring_ports: HashSet<u16>,
+    starting: HashSet<IngressIdentity>,
+}
+
 pub(crate) struct WindowsProxyIngress {
     identity: IngressIdentity,
     routes: RouteRegistry,
@@ -62,17 +81,19 @@ pub(crate) struct WindowsProxyIngress {
     winsock: Option<WinsockSession>,
 }
 
-pub(crate) struct WindowsProxyRoute {
-    sid: String,
-    services: Arc<RouteServices>,
-    ingress: Arc<WindowsProxyIngress>,
-}
+type RouteRegistry = Arc<Mutex<HashMap<String, Arc<RouteServices>>>>;
 
 struct RouteServices {
     package: std::sync::OnceLock<LaunchIdentity>,
     gateway: NetworkGateway<SystemResolver>,
     ingress_key: GatewayIngressKey,
     handshake_timeout: Duration,
+}
+
+struct WindowsIngressRecovery {
+    thread: Option<JoinHandle<Result<(), WindowsNetworkRuntimeFailure>>>,
+    port: u16,
+    winsock: Option<WinsockSession>,
 }
 
 struct LaunchIdentity {
@@ -82,242 +103,14 @@ struct LaunchIdentity {
 
 struct WinsockSession;
 
-#[cfg(test)]
-struct RawSocketGuard(SOCKET);
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct IngressIdentity {
     owner_sid: String,
     address: SocketAddrV4,
 }
 
-type RouteRegistry = Arc<Mutex<HashMap<String, Arc<RouteServices>>>>;
-
-#[derive(Default)]
-struct SharedIngressRegistry {
-    ingresses: HashMap<IngressIdentity, Weak<WindowsProxyIngress>>,
-    retiring_ports: HashSet<u16>,
-    starting: HashSet<IngressIdentity>,
-}
-
-struct WindowsIngressRecovery {
-    thread: Option<JoinHandle<Result<(), WindowsNetworkRuntimeFailure>>>,
-    port: u16,
-    winsock: Option<WinsockSession>,
-}
-
-/// Failure while constructing the shared Windows ingress or one isolated route.
-#[derive(Debug, Error)]
-pub enum WindowsNetworkGatewayError {
-    /// The verified offline-account receiver could not be started.
-    #[error("failed to start the Windows proxy receiver: {source}")]
-    PeerStart {
-        /// Runner or receiver setup failure.
-        source: io::Error,
-    },
-    /// Setup did not provide exactly one fixed port.
-    #[error("Windows proxy ingress requires one non-zero port, found {ports:?}")]
-    InvalidProxyPorts {
-        /// Rejected setup ports.
-        ports: Vec<u16>,
-    },
-    /// The process-wide ingress registry was poisoned by a panic.
-    #[error("process-wide Windows proxy ingress registry is poisoned")]
-    SharedRegistryPoisoned,
-    /// Another verified setup in this process already owns one required port.
-    #[error("Windows proxy ingress port {port} is already owned by another setup identity")]
-    PortOwnedByDifferentSetup {
-        /// Conflicting fixed loopback port.
-        port: u16,
-    },
-    /// Winsock initialization failed.
-    #[error("failed to initialize Winsock 2.2 for Windows proxy ingress: error {code}")]
-    WinsockInitialization {
-        /// Native Winsock code.
-        code: i32,
-    },
-    /// Winsock returned a different runtime version.
-    #[error("Winsock 2.2 is unavailable; runtime reported version {actual:#06x}")]
-    WinsockVersion {
-        /// Version returned in `WSADATA`.
-        actual: u16,
-    },
-    /// Creating an ingress socket failed.
-    #[error("failed to create the Windows {protocol} proxy ingress socket: error {code}")]
-    ListenerSocket {
-        /// HTTP or SOCKS5 listener.
-        protocol: &'static str,
-        /// Native Winsock code.
-        code: i32,
-    },
-    /// The listener could not require exclusive address ownership.
-    #[error(
-        "failed to require exclusive ownership for Windows {protocol} proxy ingress: error {code}"
-    )]
-    ListenerExclusiveAddress {
-        /// HTTP or SOCKS5 listener.
-        protocol: &'static str,
-        /// Native Winsock code.
-        code: i32,
-    },
-    /// Binding an exact fixed listener failed.
-    #[error("failed to bind Windows {protocol} proxy ingress at {address}: error {code}")]
-    ListenerBind {
-        /// HTTP or SOCKS5 listener.
-        protocol: &'static str,
-        /// Exact fixed loopback address.
-        address: SocketAddrV4,
-        /// Native Winsock code.
-        code: i32,
-    },
-    /// Starting the native listener backlog failed.
-    #[error("failed to listen on Windows {protocol} proxy ingress at {address}: error {code}")]
-    ListenerListen {
-        /// HTTP or SOCKS5 listener.
-        protocol: &'static str,
-        /// Exact fixed loopback address.
-        address: SocketAddrV4,
-        /// Native Winsock code.
-        code: i32,
-    },
-    /// Switching the listener to asynchronous mode failed.
-    #[error("failed to configure Windows {protocol} proxy ingress at {address}: {source}")]
-    ListenerNonblocking {
-        /// HTTP or SOCKS5 listener.
-        protocol: &'static str,
-        /// Exact fixed loopback address.
-        address: SocketAddrV4,
-        /// Operating-system failure.
-        #[source]
-        source: io::Error,
-    },
-    /// Starting the dedicated ingress thread failed.
-    #[error("failed to start the Windows proxy ingress thread: {source}")]
-    ThreadSpawn {
-        /// Operating-system failure.
-        #[source]
-        source: io::Error,
-    },
-    /// The runtime failed before publishing readiness.
-    #[error("Windows proxy ingress failed during startup: {source}")]
-    RuntimeStartup {
-        /// Exact runtime startup failure.
-        #[source]
-        source: WindowsNetworkRuntimeFailure,
-    },
-    /// The startup channel closed without a typed readiness result.
-    #[error("Windows proxy ingress startup channel closed unexpectedly")]
-    StartupChannelClosed,
-    /// Another caller's ingress startup did not publish a result in time.
-    #[error("timed out waiting for another caller to publish the shared Windows proxy ingress")]
-    StartupWaitTimeout,
-    /// The dedicated runtime did not acknowledge readiness after peer startup.
-    #[error("Windows proxy runtime did not acknowledge startup within the readiness deadline")]
-    RuntimeReadyTimeout,
-    /// The ingress thread panicked during startup.
-    #[error("Windows proxy ingress thread panicked during startup")]
-    StartupThreadPanicked,
-    /// The already-shared ingress is no longer healthy.
-    #[error("shared Windows proxy ingress is unavailable: {source}")]
-    ExistingRuntime {
-        /// Runtime health failure.
-        #[source]
-        source: WindowsNetworkRuntimeError,
-    },
-    /// Constructing the exact-target gateway failed.
-    #[error("failed to initialize the Windows policy gateway: {source}")]
-    GatewayInitialization {
-        /// Portable gateway failure.
-        #[source]
-        source: GatewayError,
-    },
-    /// Generating a random route SID failed.
-    #[error("failed to generate a Windows proxy route SID: {source}")]
-    RouteSidGeneration {
-        /// Operating-system randomness failure.
-        #[source]
-        source: getrandom::Error,
-    },
-    /// Every bounded random candidate collided with an active route.
-    #[error("all {attempts} generated Windows proxy route SIDs collided")]
-    RouteSidCollisionLimit {
-        /// Number of generated candidates.
-        attempts: usize,
-    },
-    /// The per-ingress route registry was poisoned by a panic.
-    #[error("Windows proxy route registry is poisoned")]
-    RouteRegistryPoisoned,
-}
-
-/// Failure detected while a shared Windows ingress is serving active children.
-#[derive(Debug, Error)]
-pub enum WindowsNetworkRuntimeError {
-    /// The runtime thread state lock was poisoned.
-    #[error("Windows proxy ingress runtime state is poisoned")]
-    StatePoisoned,
-    /// The shared ingress stopped with a typed native failure.
-    #[error("Windows proxy ingress runtime failed: {source}")]
-    Failed {
-        /// Exact runtime failure.
-        #[source]
-        source: WindowsNetworkRuntimeFailure,
-    },
-    /// The ingress stopped cleanly while a sandbox still depended on it.
-    #[error("Windows proxy ingress stopped before the sandboxed process")]
-    StoppedBeforeProcess,
-    /// The ingress runtime thread panicked.
-    #[error("Windows proxy ingress runtime thread panicked")]
-    Panicked,
-    /// The ingress runtime did not finish shutting down within the bounded
-    /// cleanup interval. Its owner must retain the runtime and retry cleanup.
-    #[error("Windows proxy ingress did not shut down within {timeout_ms} ms")]
-    ShutdownTimeout {
-        /// Maximum time allowed for one ingress shutdown attempt.
-        timeout_ms: u128,
-    },
-}
-
-/// A typed failure produced by the process-wide Windows ingress thread.
-#[derive(Debug, Error)]
-pub enum WindowsNetworkRuntimeFailure {
-    /// The private transport to the named receiver failed.
-    #[error("Windows proxy receiver channel failed: {source}")]
-    PeerChannel {
-        /// Native channel or protocol failure.
-        source: io::Error,
-    },
-    /// Tokio could not construct the dedicated runtime.
-    #[error("failed to construct the Windows proxy ingress runtime: {source}")]
-    RuntimeConstruction {
-        /// Runtime construction failure.
-        #[source]
-        source: io::Error,
-    },
-    /// A reserved listener could not be registered with Tokio.
-    #[error("failed to register the Windows {protocol} proxy listener: {source}")]
-    ListenerRegistration {
-        /// HTTP or SOCKS5 listener.
-        protocol: &'static str,
-        /// Listener registration failure.
-        #[source]
-        source: io::Error,
-    },
-    /// Startup readiness could not reach the constructing thread.
-    #[error("Windows proxy ingress startup receiver closed")]
-    StartupReceiverClosed,
-    /// A listener failed after startup.
-    #[error("Windows {protocol} proxy listener failed after startup: {source}")]
-    Listener {
-        /// HTTP or SOCKS5 listener.
-        protocol: &'static str,
-        /// Listener failure.
-        #[source]
-        source: io::Error,
-    },
-    /// One connection task panicked instead of failing closed normally.
-    #[error("Windows proxy ingress connection task panicked")]
-    ConnectionTaskPanicked,
-}
+#[cfg(test)]
+struct RawSocketGuard(SOCKET);
 
 #[derive(Debug, Error)]
 pub(crate) enum WindowsNetworkIngressError {
@@ -363,8 +156,53 @@ pub(crate) enum WindowsNetworkIngressError {
     AttributionWorker,
 }
 
-static SHARED_INGRESSES: LazyLock<(Mutex<SharedIngressRegistry>, Condvar)> =
-    LazyLock::new(|| (Mutex::new(SharedIngressRegistry::default()), Condvar::new()));
+impl WindowsProxyRoute {
+    pub(crate) fn register_package(
+        &self,
+        process: &std::os::windows::io::OwnedHandle,
+        boundary: &Arc<crate::runner::parent::BoundaryTerminator>,
+    ) -> Result<(), WindowsNetworkIngressError> {
+        let package = attribution::package_for_process(process)?;
+        let routes = self
+            .ingress
+            .routes
+            .lock()
+            .map_err(|_| WindowsNetworkIngressError::RouteRegistryPoisoned)?;
+        if routes.values().any(|route| {
+            route
+                .package
+                .get()
+                .is_some_and(|id| id.package_sid == package)
+        }) {
+            return Err(WindowsNetworkIngressError::RouteDuplicate);
+        }
+        self.services
+            .package
+            .set(LaunchIdentity {
+                package_sid: package,
+                boundary: Arc::downgrade(boundary),
+            })
+            .map_err(|_| WindowsNetworkIngressError::RouteDuplicate)
+    }
+
+    pub(crate) fn sid(&self) -> &str {
+        &self.sid
+    }
+
+    pub(crate) fn address(&self) -> SocketAddrV4 {
+        self.ingress.address()
+    }
+
+    pub(crate) fn check_health(&self) -> Result<(), WindowsNetworkRuntimeError> {
+        self.ingress.check_health()
+    }
+}
+
+impl Drop for WindowsProxyRoute {
+    fn drop(&mut self) {
+        remove_route_if_owned(&self.ingress.routes, &self.sid, &self.services);
+    }
+}
 
 impl WindowsProxyIngress {
     pub(crate) fn for_setup(
@@ -659,26 +497,6 @@ impl WindowsProxyIngress {
     }
 }
 
-fn wait_for_starting_ingress<'registry>(
-    ready: &Condvar,
-    shared: MutexGuard<'registry, SharedIngressRegistry>,
-    identity: &IngressIdentity,
-    elapsed: Duration,
-) -> Result<MutexGuard<'registry, SharedIngressRegistry>, WindowsNetworkGatewayError> {
-    let remaining = SHARED_INGRESS_STARTUP_TIMEOUT.saturating_sub(elapsed);
-    if remaining.is_zero() {
-        return Err(WindowsNetworkGatewayError::StartupWaitTimeout);
-    }
-    let (shared, result) = ready
-        .wait_timeout_while(shared, remaining, |state| state.starting.contains(identity))
-        .map_err(|_| WindowsNetworkGatewayError::SharedRegistryPoisoned)?;
-    if result.timed_out() && shared.starting.contains(identity) {
-        Err(WindowsNetworkGatewayError::StartupWaitTimeout)
-    } else {
-        Ok(shared)
-    }
-}
-
 impl Drop for WindowsProxyIngress {
     fn drop(&mut self) {
         let port = self.identity.address.port();
@@ -706,27 +524,6 @@ impl Drop for WindowsProxyIngress {
     }
 }
 
-fn retain_ingress_thread(
-    thread: JoinHandle<Result<(), WindowsNetworkRuntimeFailure>>,
-    port: u16,
-    winsock: Option<WinsockSession>,
-) {
-    // The ingress thread owns the listeners and may still accept connections.
-    // Keep its Winsock session and reserved port names alive until the thread
-    // has exited, otherwise a replacement could impersonate the old gateway.
-    if let Ok(mut registry) = SHARED_INGRESSES.0.lock() {
-        registry.retiring_ports.insert(port);
-    }
-    let recovery = WindowsIngressRecovery {
-        thread: Some(thread),
-        port,
-        winsock,
-    };
-    let _ = std::thread::Builder::new()
-        .name(PROXY_INGRESS_RECOVERY_THREAD_NAME.to_owned())
-        .spawn(move || recovery.join());
-}
-
 impl WindowsIngressRecovery {
     fn join(mut self) {
         if let Some(thread) = self.thread.take() {
@@ -750,52 +547,73 @@ impl Drop for WindowsIngressRecovery {
     }
 }
 
-impl WindowsProxyRoute {
-    pub(crate) fn register_package(
-        &self,
-        process: &std::os::windows::io::OwnedHandle,
-        boundary: &Arc<crate::runner::parent::BoundaryTerminator>,
-    ) -> Result<(), WindowsNetworkIngressError> {
-        let package = attribution::package_for_process(process)?;
-        let routes = self
-            .ingress
-            .routes
-            .lock()
-            .map_err(|_| WindowsNetworkIngressError::RouteRegistryPoisoned)?;
-        if routes.values().any(|route| {
-            route
-                .package
-                .get()
-                .is_some_and(|id| id.package_sid == package)
-        }) {
-            return Err(WindowsNetworkIngressError::RouteDuplicate);
+#[allow(unsafe_code)]
+impl Drop for WinsockSession {
+    fn drop(&mut self) {
+        unsafe {
+            WSACleanup();
         }
-        self.services
-            .package
-            .set(LaunchIdentity {
-                package_sid: package,
-                boundary: Arc::downgrade(boundary),
-            })
-            .map_err(|_| WindowsNetworkIngressError::RouteDuplicate)
-    }
-
-    pub(crate) fn sid(&self) -> &str {
-        &self.sid
-    }
-
-    pub(crate) fn address(&self) -> SocketAddrV4 {
-        self.ingress.address()
-    }
-
-    pub(crate) fn check_health(&self) -> Result<(), WindowsNetworkRuntimeError> {
-        self.ingress.check_health()
     }
 }
 
-impl Drop for WindowsProxyRoute {
-    fn drop(&mut self) {
-        remove_route_if_owned(&self.ingress.routes, &self.sid, &self.services);
+#[cfg(test)]
+impl RawSocketGuard {
+    fn take(&mut self) -> SOCKET {
+        std::mem::replace(&mut self.0, INVALID_SOCKET)
     }
+}
+
+#[allow(unsafe_code)]
+#[cfg(test)]
+impl Drop for RawSocketGuard {
+    fn drop(&mut self) {
+        if self.0 != INVALID_SOCKET {
+            unsafe {
+                closesocket(self.0);
+            }
+        }
+    }
+}
+
+fn wait_for_starting_ingress<'registry>(
+    ready: &Condvar,
+    shared: MutexGuard<'registry, SharedIngressRegistry>,
+    identity: &IngressIdentity,
+    elapsed: Duration,
+) -> Result<MutexGuard<'registry, SharedIngressRegistry>, WindowsNetworkGatewayError> {
+    let remaining = SHARED_INGRESS_STARTUP_TIMEOUT.saturating_sub(elapsed);
+    if remaining.is_zero() {
+        return Err(WindowsNetworkGatewayError::StartupWaitTimeout);
+    }
+    let (shared, result) = ready
+        .wait_timeout_while(shared, remaining, |state| state.starting.contains(identity))
+        .map_err(|_| WindowsNetworkGatewayError::SharedRegistryPoisoned)?;
+    if result.timed_out() && shared.starting.contains(identity) {
+        Err(WindowsNetworkGatewayError::StartupWaitTimeout)
+    } else {
+        Ok(shared)
+    }
+}
+
+fn retain_ingress_thread(
+    thread: JoinHandle<Result<(), WindowsNetworkRuntimeFailure>>,
+    port: u16,
+    winsock: Option<WinsockSession>,
+) {
+    // The ingress thread owns the listeners and may still accept connections.
+    // Keep its Winsock session and reserved port names alive until the thread
+    // has exited, otherwise a replacement could impersonate the old gateway.
+    if let Ok(mut registry) = SHARED_INGRESSES.0.lock() {
+        registry.retiring_ports.insert(port);
+    }
+    let recovery = WindowsIngressRecovery {
+        thread: Some(thread),
+        port,
+        winsock,
+    };
+    let _ = std::thread::Builder::new()
+        .name(PROXY_INGRESS_RECOVERY_THREAD_NAME.to_owned())
+        .spawn(move || recovery.join());
 }
 
 fn remove_route_if_owned(
@@ -824,34 +642,6 @@ fn ingress_address(ports: &[u16]) -> Result<SocketAddrV4, WindowsNetworkGatewayE
         _ => Err(WindowsNetworkGatewayError::InvalidProxyPorts {
             ports: ports.to_vec(),
         }),
-    }
-}
-
-#[allow(unsafe_code)]
-impl Drop for WinsockSession {
-    fn drop(&mut self) {
-        unsafe {
-            WSACleanup();
-        }
-    }
-}
-
-#[allow(unsafe_code)]
-#[cfg(test)]
-impl Drop for RawSocketGuard {
-    fn drop(&mut self) {
-        if self.0 != INVALID_SOCKET {
-            unsafe {
-                closesocket(self.0);
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-impl RawSocketGuard {
-    fn take(&mut self) -> SOCKET {
-        std::mem::replace(&mut self.0, INVALID_SOCKET)
     }
 }
 

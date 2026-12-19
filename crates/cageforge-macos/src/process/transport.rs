@@ -6,6 +6,7 @@
 
 #![allow(unsafe_code)]
 
+use crate::{MacosHelperFieldError as FieldError, MacosHelperFieldKind as FieldKind};
 use block2::{Block, RcBlock};
 use std::{
     ffi::{CStr, c_void},
@@ -16,7 +17,6 @@ use std::{
     sync::mpsc::{self, SyncSender},
     time::Duration,
 };
-use thiserror::Error;
 
 pub(crate) const PROTOCOL_VERSION: u64 = 1;
 pub(crate) const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -29,55 +29,12 @@ pub enum Event {
 }
 
 pub struct Connection(Object);
+
 pub struct Request(Object);
+
 pub struct Message(Object);
+
 struct Object(*mut c_void);
-
-/// Invalid native field in an authenticated macOS helper message.
-#[derive(Debug, Error)]
-pub enum FieldError {
-    /// A required field was absent.
-    #[error("helper message is missing field {key:?}")]
-    Missing {
-        /// Required protocol field.
-        key: &'static CStr,
-    },
-    /// A field had a different native XPC type.
-    #[error("helper message field {key:?} must be {expected:?}")]
-    WrongType {
-        /// Rejected protocol field.
-        key: &'static CStr,
-        /// Required native field type.
-        expected: FieldKind,
-    },
-    /// A byte payload exceeded the checked IPC bound.
-    #[error("helper message field {key:?} has {actual} bytes, exceeding {maximum}")]
-    TooLarge {
-        /// Rejected protocol field.
-        key: &'static CStr,
-        /// Received or attempted payload length.
-        actual: usize,
-        /// Maximum payload length.
-        maximum: usize,
-    },
-    /// A nonempty native byte object lacked backing storage.
-    #[error("helper message field {key:?} has a null data pointer for {length} bytes")]
-    InvalidDataPointer {
-        /// Rejected protocol field.
-        key: &'static CStr,
-        /// Reported native payload length.
-        length: usize,
-    },
-}
-
-/// Native XPC type required for a helper control field.
-#[derive(Debug)]
-pub enum FieldKind {
-    /// An explicitly encoded unsigned 64-bit integer.
-    UnsignedInteger,
-    /// An immutable byte buffer.
-    Data,
-}
 
 unsafe extern "C" {
     static _xpc_type_connection: u8;
@@ -129,10 +86,6 @@ unsafe extern "C" {
     fn xpc_dictionary_create_reply(message: *mut c_void) -> *mut c_void;
     fn xpc_dictionary_get_remote_connection(message: *mut c_void) -> *mut c_void;
 }
-
-// Retained XPC references may move between threads. No Rust reference to
-// mutable dictionary state is shared; incoming dictionaries are read-only.
-unsafe impl Send for Object {}
 
 impl Connection {
     pub fn client(name: &CStr) -> io::Result<Self> {
@@ -360,6 +313,10 @@ impl Message {
             .map_err(receive_error)
     }
 }
+
+// Retained XPC references may move between threads. No Rust reference to
+// mutable dictionary state is shared; incoming dictionaries are read-only.
+unsafe impl Send for Object {}
 
 impl Drop for Object {
     fn drop(&mut self) {

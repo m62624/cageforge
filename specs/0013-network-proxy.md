@@ -1,82 +1,23 @@
 # Specification 0013: Network Proxy
 
-Status: accepted; implemented for the current gateway contract
+Use `GatewayConfig` to set connection and relay limits for routed HTTP,
+CONNECT and SOCKS5 traffic. The backend establishes the route. The gateway
+checks each destination before connecting. These limits apply only to
+traffic that passes through the gateway.
 
-## 1. Purpose
+- Authenticate ingress when required. Bind each route to its launch.
+- Resolve once and authorize the exact address before each connection.
+- Release the task registry lock before abort or join.
 
-`cageforge-network-proxy` is the platform-independent outbound gateway used by
-native Cageforge backends. It accepts proxy protocol connections from an
-already isolated command, resolves requested hosts, applies the complete
-effective network policy, and opens only the exact socket address authorized
-by that policy.
-
-The crate is independently implemented. Its behavior is reviewed against the
-portable security boundaries in OpenAI Codex `network-proxy`, especially its
-policy, connect-policy, HTTP proxy, SOCKS5, upstream connector, and Linux proxy
-routing consumers. Product MITM, credentials, attribution, telemetry, remote
-configuration, and managed control-plane behavior are not part of Cageforge.
-
-## 2. Responsibility boundary
-
-The shared crate owns:
-
-- HTTP/1.1 forward-proxy request handling;
-- HTTP `CONNECT` tunneling;
-- SOCKS5 `CONNECT` with no unauthenticated protocol extensions;
-- one DNS resolution snapshot per outbound connection attempt;
-- construction of `ResolvedNetworkTarget` from every resolved address;
-- immediate exact-address authorization through the composed policy;
-- connection using only the consumed `AuthorizedSocketAddr`;
-- bounded handshakes, request counts, concurrency, DNS, connect, and relay
-  lifetimes; and
-- typed protocol, policy, resolver, connection, and resource-limit errors.
-
-The crate does not own an operating-system sandbox boundary. A native backend
-must supply a private ingress and make direct network access impossible. The
-backend-specific responsibilities are:
-
-| Backend | Native responsibility |
+| File or module | Responsibility |
 | --- | --- |
-| Linux | Isolated network namespace, private loopback-to-Unix bridge, forced proxy endpoints, and no direct host route |
-| macOS | Seatbelt network/socket rules and a private proxy ingress |
-| Windows | Restricted process/network boundary and an authenticated private proxy ingress |
+| [`cageforge-network-proxy/gateway.rs`](../crates/cageforge-network-proxy/src/gateway.rs) | Runtime and shutdown |
+| [`cageforge-network-proxy/connect.rs`](../crates/cageforge-network-proxy/src/connect.rs) | Address checks |
+| [`cageforge-network-proxy/http.rs`](../crates/cageforge-network-proxy/src/http.rs) | HTTP forwarding and tasks |
+| [`cageforge-network-proxy/socks5.rs`](../crates/cageforge-network-proxy/src/socks5.rs) | SOCKS5 framing |
+| [`cageforge-network-proxy/error.rs`](../crates/cageforge-network-proxy/src/error.rs) | Configuration and gateway failures |
 
-Unix-socket destination policy remains a native backend concern. The shared
-gateway opens outbound TCP sockets only.
-
-## 3. Dependency and handoff contract
-
-The dependency direction is:
-
-```text
-cageforge-policy
-        ↓
-cageforge-policy-compose
-        ↓
-cageforge-network-proxy
-        ↓
-cageforge-linux / cageforge-macos / cageforge-windows
-        ↓
-cageforge
-```
-
-`GatewayConfig` and `GatewayConfigError` are available without the crate's
-default `runtime` feature. `cageforge-config` uses this feature-disabled model
-to build the same validated value from TOML without depending on Tokio, Hyper,
-the DNS resolver, or policy composition. Native backends enable `runtime` and
-receive the protocol gateway APIs as well.
-
-The gateway accepts an owned `EffectiveNetworkPolicy`. It must never accept a
-raw `SandboxPolicy`, one `NetworkPolicy` layer, a hostname-only
-`NetworkDecision`, a caller-created `AuthorizedSocketAddr`, or a connector
-callback that can ignore exact-address authorization.
-
-`EffectiveNetworkPolicy` retains requested policy and `PolicyCeiling` as one
-mandatory conjunction. Its public authorization operation is the only route
-from a resolved address to an outbound connection. A native backend obtains
-the effective policy only from its backend-bound `PreparedBackendRequest`.
-
-## 4. Public API shape
+## Public API shape
 
 The public API consists of these concepts:
 
@@ -130,7 +71,7 @@ ceiling; the explicit string `"unlimited"` calls the named API that removes
 it. Gateway fields inherit independently, while permission rules remain in the
 surrounding `network` section.
 
-## 5. Protocol contract
+## Protocol contract
 
 ### HTTP forward proxy
 
@@ -166,7 +107,7 @@ The gateway supports version 5, no-authentication negotiation, and TCP
 lengths, and invalid UTF-8 domains receive a protocol failure. Domain requests
 use the resolver; IPv4 and IPv6 literals create an exact one-address snapshot.
 
-## 6. Exact-address invariant
+## Exact-address invariant
 
 For every outbound connection:
 
@@ -184,7 +125,7 @@ or domain policy, the effective policy fails closed for the target. A failed
 connect may try another address from the same snapshot, but every attempt
 requires a fresh exact authorization.
 
-## 7. Resource and lifecycle contract
+## Resource and lifecycle contract
 
 Secure defaults must bound parser buffers, concurrent connections, requests
 per ingress connection, DNS snapshot size, DNS duration, total candidate
@@ -205,7 +146,7 @@ connections and wait for or cancel active handlers before deleting bridge
 resources. Multiple gateway instances have independent immutable policies and
 semaphores; no global mutable allowlist is permitted.
 
-## 8. Errors
+## Errors
 
 `GatewayError` must keep these failure classes distinguishable:
 
@@ -224,26 +165,3 @@ semaphores; no global mutable allowlist is permitted.
 Protocol responses may translate these errors to HTTP or SOCKS status codes,
 but the Rust API must retain the typed cause where the connection lifecycle
 can report it.
-
-## 9. Verification
-
-Black-box integration tests must cover:
-
-- ordinary HTTP requests authorize every request separately;
-- HTTP `CONNECT` and SOCKS5 use the same exact-address flow;
-- allow and deny domain patterns;
-- public, private, loopback, current special-purpose IPv4/IPv6, NAT64-embedded,
-  and empty DNS snapshots;
-- a candidate outside the captured snapshot cannot be connected;
-- malformed HTTP, authority, SOCKS version, command, and address input;
-- missing, malformed, and cross-instance ingress authentication;
-- DNS, connect, handshake, and relay timeout paths;
-- HTTP request and response backpressure that stops body polling;
-- connection, request, and optional byte limits;
-- concurrent gateway instances with different policies do not share state;
-- dropping a handler closes resources; and
-- all public examples compile as doctests.
-
-Property tests should generate malformed authorities and SOCKS frames, but
-must stay bounded for normal CI. Coverage for this crate must remain at least
-90 percent before it is connected to a native backend.

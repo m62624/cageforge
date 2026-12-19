@@ -38,9 +38,6 @@ const NETWORK_GATEWAY_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const NETWORK_GATEWAY_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const NETWORK_GATEWAY_SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
-#[derive(Clone)]
-struct BridgeIngressToken(Arc<[u8; BRIDGE_TOKEN_BYTES]>);
-
 /// One independently budgeted host gateway owned by one launched process.
 pub(crate) struct GatewayRuntime {
     directory: Option<TempDir>,
@@ -48,11 +45,6 @@ pub(crate) struct GatewayRuntime {
     socket_directory: PathBuf,
     bridge_token: BridgeIngressToken,
     shutdown: Option<oneshot::Sender<()>>,
-    thread: Option<JoinHandle<Result<(), NetworkGatewayRuntimeFailure>>>,
-}
-
-struct GatewayThreadRecovery {
-    directory: Option<TempDir>,
     thread: Option<JoinHandle<Result<(), NetworkGatewayRuntimeFailure>>>,
 }
 
@@ -65,55 +57,18 @@ struct GatewayServer {
     pre_authentication_limit: usize,
 }
 
+#[derive(Clone)]
+struct BridgeIngressToken(Arc<[u8; BRIDGE_TOKEN_BYTES]>);
+
 #[derive(Debug, Clone, Copy)]
 struct GatewayTimeouts {
     handshake: Duration,
     relay_idle: Duration,
 }
 
-impl BridgeIngressToken {
-    fn generate() -> Result<Self, LinuxBackendError> {
-        let mut bytes = [0; BRIDGE_TOKEN_BYTES];
-        getrandom::fill(&mut bytes)
-            .map_err(|source| LinuxBackendError::NetworkBridgeTokenGeneration { source })?;
-        Ok(Self(Arc::new(bytes)))
-    }
-
-    fn write_to(&self, writer: &mut impl Write) -> io::Result<()> {
-        writer.write_all(self.0.as_slice())
-    }
-
-    async fn verify<S: AsyncRead + Unpin>(
-        &self,
-        stream: &mut S,
-    ) -> Result<(), NetworkGatewayIngressError> {
-        let mut supplied = [0; BRIDGE_TOKEN_BYTES];
-        stream
-            .read_exact(&mut supplied)
-            .await
-            .map_err(|source| NetworkGatewayIngressError::TokenRead { source })?;
-        let difference = self
-            .0
-            .iter()
-            .zip(supplied)
-            .fold(0_u8, |difference, (expected, supplied)| {
-                difference | (expected ^ supplied)
-            });
-        if difference == 0 {
-            Ok(())
-        } else {
-            Err(NetworkGatewayIngressError::TokenMismatch)
-        }
-    }
-}
-
-impl std::fmt::Debug for GatewayRuntime {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("GatewayRuntime")
-            .field("socket_directory", &self.socket_directory)
-            .finish_non_exhaustive()
-    }
+struct GatewayThreadRecovery {
+    directory: Option<TempDir>,
+    thread: Option<JoinHandle<Result<(), NetworkGatewayRuntimeFailure>>>,
 }
 
 impl GatewayRuntime {
@@ -304,6 +259,15 @@ impl GatewayRuntime {
     }
 }
 
+impl std::fmt::Debug for GatewayRuntime {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GatewayRuntime")
+            .field("socket_directory", &self.socket_directory)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Drop for GatewayRuntime {
     fn drop(&mut self) {
         if self.shutdown().is_err()
@@ -314,20 +278,40 @@ impl Drop for GatewayRuntime {
     }
 }
 
-fn retain_gateway_thread(
-    thread: JoinHandle<Result<(), NetworkGatewayRuntimeFailure>>,
-    directory: Option<TempDir>,
-) {
-    // The gateway thread owns the listener and the socket directory until it
-    // exits. Keep both in a recovery owner instead of deleting the directory
-    // while a live runtime may still accept authenticated connections.
-    let recovery = GatewayThreadRecovery {
-        directory,
-        thread: Some(thread),
-    };
-    let _ = thread::Builder::new()
-        .name(NETWORK_GATEWAY_RECOVERY_THREAD_NAME.to_owned())
-        .spawn(move || recovery.join());
+impl BridgeIngressToken {
+    fn generate() -> Result<Self, LinuxBackendError> {
+        let mut bytes = [0; BRIDGE_TOKEN_BYTES];
+        getrandom::fill(&mut bytes)
+            .map_err(|source| LinuxBackendError::NetworkBridgeTokenGeneration { source })?;
+        Ok(Self(Arc::new(bytes)))
+    }
+
+    fn write_to(&self, writer: &mut impl Write) -> io::Result<()> {
+        writer.write_all(self.0.as_slice())
+    }
+
+    async fn verify<S: AsyncRead + Unpin>(
+        &self,
+        stream: &mut S,
+    ) -> Result<(), NetworkGatewayIngressError> {
+        let mut supplied = [0; BRIDGE_TOKEN_BYTES];
+        stream
+            .read_exact(&mut supplied)
+            .await
+            .map_err(|source| NetworkGatewayIngressError::TokenRead { source })?;
+        let difference = self
+            .0
+            .iter()
+            .zip(supplied)
+            .fold(0_u8, |difference, (expected, supplied)| {
+                difference | (expected ^ supplied)
+            });
+        if difference == 0 {
+            Ok(())
+        } else {
+            Err(NetworkGatewayIngressError::TokenMismatch)
+        }
+    }
 }
 
 impl GatewayThreadRecovery {
@@ -348,6 +332,22 @@ impl Drop for GatewayThreadRecovery {
             std::mem::forget(self.directory.take());
         }
     }
+}
+
+fn retain_gateway_thread(
+    thread: JoinHandle<Result<(), NetworkGatewayRuntimeFailure>>,
+    directory: Option<TempDir>,
+) {
+    // The gateway thread owns the listener and the socket directory until it
+    // exits. Keep both in a recovery owner instead of deleting the directory
+    // while a live runtime may still accept authenticated connections.
+    let recovery = GatewayThreadRecovery {
+        directory,
+        thread: Some(thread),
+    };
+    let _ = thread::Builder::new()
+        .name(NETWORK_GATEWAY_RECOVERY_THREAD_NAME.to_owned())
+        .spawn(move || recovery.join());
 }
 
 fn thread_failure(

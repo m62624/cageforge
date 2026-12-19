@@ -107,27 +107,6 @@ pub enum TraceOperation {
     },
 }
 
-/// Operation name reported by Seatbelt, grouped by its native prefix.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(untagged)]
-pub enum MacosSandboxAction {
-    /// A file operation, for example file-read-data.
-    File(String),
-    /// A socket operation, for example network-outbound.
-    Network(String),
-}
-
-/// One Windows Kernel-File create/open observed through to completion.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WindowsFileOpen {
-    /// Process that issued the open. Completion may run on another thread.
-    pub pid: u32,
-    /// Observed file path using a drive letter when the system volume mapping is known.
-    pub path: String,
-    /// Raw 32-bit NTSTATUS returned for this operation.
-    pub ntstatus: u32,
-}
-
 /// Native Linux observation transferred from the helper.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -169,6 +148,27 @@ pub struct LinuxNetworkAccess {
     pub target: Option<String>,
     /// Raw syscall result, including negated errno.
     pub result: i64,
+}
+
+/// Operation name reported by Seatbelt, grouped by its native prefix.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum MacosSandboxAction {
+    /// A file operation, for example file-read-data.
+    File(String),
+    /// A socket operation, for example network-outbound.
+    Network(String),
+}
+
+/// One Windows Kernel-File create/open observed through to completion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowsFileOpen {
+    /// Process that issued the open. Completion may run on another thread.
+    pub pid: u32,
+    /// Observed file path using a drive letter when the system volume mapping is known.
+    pub path: String,
+    /// Raw 32-bit NTSTATUS returned for this operation.
+    pub ntstatus: u32,
 }
 
 /// Pathname operations covered by the Linux collector.
@@ -220,18 +220,6 @@ pub struct TraceFailure {
     pub stage: DiagnosticStage,
 }
 
-/// Domain of one observation in the trace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TraceEventKind {
-    /// Command preparation, launch, wait or reporting.
-    Lifecycle,
-    /// Observed filesystem operation.
-    Filesystem,
-    /// Observed socket operation.
-    Network,
-}
-
 /// Public operation outcome, independent of child exit-code semantics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -254,6 +242,18 @@ pub enum TraceAttribution {
     ConfirmedCause,
     /// The causal relationship is unknown.
     Unknown,
+}
+
+/// Domain of one observation in the trace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TraceEventKind {
+    /// Command preparation, launch, wait or reporting.
+    Lifecycle,
+    /// Observed filesystem operation.
+    Filesystem,
+    /// Observed socket operation.
+    Network,
 }
 
 impl std::fmt::Display for DiagnosticTraceEvent {

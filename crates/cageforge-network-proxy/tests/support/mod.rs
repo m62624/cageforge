@@ -26,20 +26,6 @@ pub struct StaticResolver {
     calls: Arc<AtomicUsize>,
 }
 
-pub fn effective_external_network() -> EffectiveNetworkPolicy {
-    let requested = SandboxPolicy::new(FilesystemPolicy::unrestricted(), NetworkPolicy::external());
-    let ceiling_policy =
-        SandboxPolicy::new(FilesystemPolicy::unrestricted(), NetworkPolicy::external());
-    let environment = EnvironmentSpec::empty();
-    let owner = ExternalOwner::new();
-    let ceiling =
-        PolicyCeiling::new(ceiling_policy, environment.clone()).with_external_owner(owner.clone());
-    compose(CompositionRequest::new(&requested, &environment, &ceiling).with_external_owner(owner))
-        .expect("matching external network owners compose")
-        .network()
-        .clone()
-}
-
 impl StaticResolver {
     pub fn one(host: &str, address: SocketAddr) -> Self {
         Self {
@@ -65,6 +51,20 @@ impl NetworkResolver for StaticResolver {
         self.calls.fetch_add(1, Ordering::Relaxed);
         Ok(self.answers.get(host).cloned().unwrap_or_default())
     }
+}
+
+pub fn effective_external_network() -> EffectiveNetworkPolicy {
+    let requested = SandboxPolicy::new(FilesystemPolicy::unrestricted(), NetworkPolicy::external());
+    let ceiling_policy =
+        SandboxPolicy::new(FilesystemPolicy::unrestricted(), NetworkPolicy::external());
+    let environment = EnvironmentSpec::empty();
+    let owner = ExternalOwner::new();
+    let ceiling =
+        PolicyCeiling::new(ceiling_policy, environment.clone()).with_external_owner(owner.clone());
+    compose(CompositionRequest::new(&requested, &environment, &ceiling).with_external_owner(owner))
+        .expect("matching external network owners compose")
+        .network()
+        .clone()
 }
 
 pub fn effective_network(

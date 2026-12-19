@@ -23,19 +23,18 @@ mod process;
 mod runtime;
 mod seatbelt;
 
-#[cfg(test)]
-mod seatbelt_tests;
-
 pub use backend::MacosBackend;
-pub use config::{MacosBackendConfig, MacosBackendConfigError};
-pub use error::{MacosBackendError, MacosFilesystemError, MacosNetworkError, SeatbeltProfileError};
+pub use config::MacosBackendConfig;
+pub use error::{
+    CoalitionError as MacosCoalitionError, FieldError as MacosHelperFieldError,
+    FieldKind as MacosHelperFieldKind, LaunchError as MacosHelperError, MacosBackendConfigError,
+    MacosBackendError, MacosFilesystemError, MacosNetworkError,
+    ProtocolError as MacosHelperProtocolError, SeatbeltProfileError,
+    StorageError as MacosHelperStorageError,
+};
 pub use process::MacosChild;
-pub use process::coalition::CoalitionError as MacosCoalitionError;
+
 pub use process::launchd::{
-    LaunchError as MacosHelperError, MACOS_HELPER_ARGUMENT, Operation as MacosHelperOperation,
-    StorageError as MacosHelperStorageError, helper_entry as run_macos_helper,
+    MACOS_HELPER_ARGUMENT, Operation as MacosHelperOperation, helper_entry as run_macos_helper,
 };
-pub use process::protocol::{ProtocolError as MacosHelperProtocolError, Stage as MacosHelperStage};
-pub use process::transport::{
-    FieldError as MacosHelperFieldError, FieldKind as MacosHelperFieldKind,
-};
+pub use process::protocol::Stage as MacosHelperStage;

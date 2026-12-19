@@ -1,39 +1,30 @@
 # Specification 0009: Cageforge Config Model
 
-Status: accepted; portable implementation complete
+`Config` reads a trusted TOML document. Resolution produces one platform-specific profile and keeps the source context for diagnostics.
 
-## Purpose
+- Reject unknown fields and invalid inheritance graphs.
+- Linearize inheritance once. Apply the platform overlay and validate the profile.
+- Resolve workspace roots against an absolute directory with `ResolvedProfile::resolve_workspace_roots`.
+- Use one schema for the CLI and host integrations.
 
-`cageforge-config` is the strict TOML boundary for Cageforge. It resolves
-named profiles into validated `SandboxPolicy`, optional `CommandRequest`, and
-outbound `GatewayConfig` values.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge-config/model.rs`](../crates/cageforge-config/src/model.rs) | TOML input |
+| [`cageforge-config/merge.rs`](../crates/cageforge-config/src/merge.rs) | Canonical merge |
+| [`cageforge-config/resolve.rs`](../crates/cageforge-config/src/resolve.rs) | Profile and source context |
+| [`cageforge-config/resolve/validation.rs`](../crates/cageforge-config/src/resolve/validation.rs) | Validation |
+| [`cageforge-config/schema.rs`](../crates/cageforge-config/src/schema.rs) | JSON Schema |
+| [`cageforge-config/error.rs`](../crates/cageforge-config/src/error.rs) | Typed failures and source context |
 
-The design was informed by the Codex `config` crate and its permission-profile
-resolution, but this crate has its own schema and API. Codex legacy names and
-aliases are not accepted.
+## Choosing a profile
 
-## Dependency boundary
+Point `--config PATH` at a trusted TOML file. You can set `CAGEFORGE_CONFIG`
+instead. A command-line path takes priority. Select a profile with
+`--profile NAME`. If you omit the name, the file must set `default_profile`.
 
-```text
-cageforge-config
-    ├── cageforge-policy
-    ├── cageforge-command
-    └── cageforge-network-proxy (runtime feature disabled)
-```
-
-The workspace declares these local crates in `[workspace.dependencies]`. The
-config crate consumes their public APIs and never reaches into their private
-modules. It produces requested values; it does not apply a `PolicyCeiling`.
-The feature-disabled proxy dependency exposes only `GatewayConfig` and its
-typed validation error, so config parsing does not pull in Tokio, Hyper, DNS,
-or policy-composition runtime code.
-
-Configuration is trusted application input. Resolution uses an iterative
-depth-first traversal to produce one parent-before-child order, applies shared
-ancestors once, and keeps indexed canonical merge state instead of cloning a
-materialized profile at every level. No arbitrary size or depth limit is
-imposed by this crate; callers handling an untrusted wire format must apply an
-input-size boundary before parsing.
+Use `cageforge-cli schema` to get the JSON Schema for your installed version.
+Check field names against it. A matching schema does not guarantee that
+the host can enforce the selected policy.
 
 ## TOML shape
 
@@ -115,8 +106,10 @@ Network modes are `disabled`, `enabled`, and `external`. Domain and Unix
 socket defaults are `disabled`, `enabled`, or `restricted`.
 `local_network_access` is `deny` by default and can be explicitly set to
 `allow` for resolved non-public destinations. Command stdio
-modes are `inherit`, `null`, and `pipe`; timeout modes are
-`backend-default`, `limit`, and `disabled`.
+modes are `inherit`, `null`, and `pipe`. `ResolvedProfile::configured_stdin()`
+distinguishes an omitted setting from an explicit mode after all merges.
+See [CLI input](0008-command-model.md#program-and-arguments) for the
+interactive default. Timeout modes are `backend-default`, `limit`, and `disabled`.
 
 Domain patterns are passed through `cageforge-policy` host normalization:
 matching is case-insensitive, trailing dots are removed, exact ports and inclusive port ranges are preserved,
@@ -250,17 +243,3 @@ The crate exposes:
 Fields in the parsed representation remain private. Callers receive shared
 references to resolved values and cannot mutate a profile into an unchecked
 state.
-
-## Testing
-
-Black-box integration tests in `crates/cageforge-config/tests/` cover parsing,
-strict unknown-field handling, inheritance order, cycle and unknown-profile
-errors, all profile section modes, command/environment/stdio/timeout mapping,
-environment filtering, protected metadata, profile metadata, workspace-root inheritance, schema and
-diagnostic serialization, policy validation failures, and a policy-only
-profile. Bounded `proptest` suites additionally generate every filesystem
-target and missing-path mode, absolute/workspace paths and globs, host forms
-with ports/IPv6/wildcards/trailing dots, Unix-socket paths, profile metadata,
-file loading, schema-valid documents, diagnostics, unknown-profile/default
-errors, and invalid enum/string values. The crate must maintain at least 90%
-line coverage.

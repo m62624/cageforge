@@ -94,7 +94,7 @@ windows = { workspace = true, features = [
     "Win32_System_Variant",
 ] }
 
-[dev-dependencies]
+[target.'cfg(target_os = "windows")'.dev-dependencies]
 cageforge-config.workspace = true
 cageforge-permissions.workspace = true
 pretty_assertions.workspace = true

@@ -1,12 +1,17 @@
 # Specification 0022: Persistent Grant Management
 
-Status: draft
+The host-owned permission store supports lookup, bounded inspection and revocation of persistent grants.
 
-## Purpose
+- Bind each grant to the complete request and target.
+- Require an absolute host-owned store path. Validate the latest document under lock.
+- Revoke future approvals without changing an active sandbox.
 
-The host-owned persistent permission store provides bounded inspection and
-addressed revocation without exposing the stored capability payload or
-changing an already-running sandbox.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge-permissions/lib.rs`](../crates/cageforge-permissions/src/lib.rs) | Identity and grants |
+| [`cageforge-permissions/store.rs`](../crates/cageforge-permissions/src/store.rs) | Persistence, pagination and revocation |
+| [`cageforge-permissions/owner_directory/mod.rs`](../crates/cageforge-permissions/src/owner_directory/mod.rs) | Directory checks |
+| [`cageforge-permissions/error.rs`](../crates/cageforge-permissions/src/error.rs) | Grant, store and owner directory failures |
 
 ## Stable identities
 
@@ -32,17 +37,38 @@ Opening it validates the schema, canonical grant keys, and repeated request
 digests, then indexes records by their digest in a `BTreeMap`. Lookup and
 pagination operate on that index; no binary search over raw JSON is used.
 
-JSONL is intentionally not the canonical format. An append-only journal would
-still require replay, an index, revoke tombstones, partial-tail recovery, and
-compaction. If the control-plane store ever becomes large or high-frequency,
-`PermissionStore` may gain a transactional backend behind the same API; that
-is a separate storage decision.
+For writes and revocation, acquire the OS lock, reread the latest document
+and stage the replacement in the same directory. Sync the data before
+atomic replacement. A failed replacement drops only its own temporary file.
+The existing store remains intact. Release the lock between page calls.
 
-Writes and revokes acquire the operating-system lock, reread the latest
-document, and atomically replace it through a synced temporary file. The
-current JSON document is indexed in memory only for the duration of the
-operation; the OS lock is the cross-process coordination mechanism. The lock
-is never held between page calls, and no userspace retry loop is used.
+## CLI grants
+
+Use `permissions list` to inspect saved approvals. Pass its cursor to
+`--cursor` for the next page. If the store changes, restart at the first
+page. Use an absolute `--permission-store PATH` to override the current
+user's native store.
+
+Use `permissions revoke --id GRANT_ID` to remove one approval. Use
+`permissions revoke-all --yes` to clear all saved approvals. Revocation
+affects future runs. It does not stop a running process.
+
+### Linux store
+
+The default file is `$XDG_STATE_HOME/cageforge/permissions.json`. If
+`XDG_STATE_HOME` is empty or unset, the CLI uses
+`$HOME/.local/state/cageforge/permissions.json`.
+
+### macOS store
+
+The default file is
+`$HOME/Library/Application Support/cageforge/permissions.json`.
+Quote this path if you pass it to a shell.
+
+### Windows store
+
+The default file is `%LOCALAPPDATA%\cageforge\permissions.json`.
+In PowerShell, use `$env:LOCALAPPDATA` to find the parent directory.
 
 ## Listing and revocation
 

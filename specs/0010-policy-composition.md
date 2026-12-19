@@ -1,38 +1,30 @@
 # Specification 0010: Effective Policy Composition
 
-Status: accepted; `cageforge-policy-compose` implemented
+Call `compose` when the host sets a limit independent of the requested
+profile. For example, a workspace requested for writing can remain
+read-only under the host policy. Pass the resulting `EffectiveSandbox`
+to the backend.
 
-## Purpose
+- Apply both layers to every decision. A request cannot expand its ceiling.
+- Require matching ownership for external constraints.
+- Expose immutable lowering views. Preserve constraints that cannot be flattened.
 
-`cageforge-config` resolves a requested profile. It is not the final security
-authority. `cageforge-policy-compose` narrows that request against a neutral
-portable `PolicyCeiling`. `cageforge-backend-api` then checks native
-capabilities and lowers the effective constraints for a selected backend.
-
-```text
-requested profile ──┐
-                    ├─ cageforge-policy-compose ── effective constraints
-policy ceiling ─────┘                                      │
-                                                           v
-                                             cageforge-backend-api
-                                                           │
-                                                           v
-                                                native OS backend
-```
-
-The ceiling is deliberately not named after a harness. It can be supplied by
-an application, an embedding library, a remote executor, or another policy
-layer without making this crate depend on any of them.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge-policy-compose/compose.rs`](../crates/cageforge-policy-compose/src/compose.rs) | Intersection and validation |
+| [`cageforge-policy-compose/context.rs`](../crates/cageforge-policy-compose/src/context.rs) | Runtime roots |
+| [`cageforge-policy-compose/environment.rs`](../crates/cageforge-policy-compose/src/environment.rs) | Environment narrowing |
+| [`cageforge-policy-compose/lowering.rs`](../crates/cageforge-policy-compose/src/lowering.rs) | Backend views |
+| [`cageforge-policy-compose/error.rs`](../crates/cageforge-policy-compose/src/error.rs) | Composition failures |
 
 ## Composition contract
 
 `compose(CompositionRequest)` validates both policies and returns an
 `EffectiveSandbox`. The result retains the requested and ceiling policies as
 private components and exposes combined decision and requirement accessors
-plus immutable lowering views. It does not concatenate policy rules into a new
-allowlist: that
-would be unsafe because a restricted policy with no entries means deny-all,
-and concatenating it with another policy could accidentally grant access.
+plus immutable lowering views. Evaluate both layers independently.
+A restricted policy with no entries denies all access. Concatenating its
+rules with another list could grant access by mistake.
 
 - Filesystem decisions are evaluated against both policies. `Deny` is stronger
   than `Read`, and `Read` is stronger than `Write`.
@@ -116,31 +108,6 @@ It does not own:
 Those responsibilities remain in `cageforge-config`,
 `cageforge-command`, `cageforge-backend-api`, or native backend crates as
 appropriate.
-
-## Required tests
-
-The crate's black-box integration suite covers:
-
-- requested filesystem write narrowed to read and deny;
-- independent network narrowing for domains and external ownership;
-- requested roots outside a configured ceiling rejected with a typed error;
-- nested roots retained and duplicate declarations removed;
-- parent-traversal root declarations rejected;
-- environment base narrowing, exclusion precedence, and prevention of
-  ceiling-only variable additions;
-- default `.git` protection surviving an ordinary writable request;
-- explicit external/local ownership mismatch errors;
-- matching external ownership remaining externally enforced;
-- unrelated external owner proofs rejected;
-- workspace-root ceilings enforced by the generated effective path context;
-- effective deny-glob decisions and conservative glob scan depth;
-- broader-than-effective environment inputs rejected;
-- runtime root, minimal, temporary-directory, and `/tmp` context values
-  preserved while workspace roots are narrowed.
-
-Portable composition logic must retain at least 90% line coverage. Native
-capability and enforcement tests are added to each backend crate on its native
-CI runner; they are not simulated in this crate.
 
 ## Backend safety contracts
 

@@ -36,6 +36,7 @@ const GENERIC_ALL: u32 = 0x1000_0000;
 const SE_GROUP_LOGON_ID: u32 = 0xc000_0000;
 const WRITE_RESTRICTED: u32 = 0x0000_0008;
 const EVERYONE_SID: &str = "S-1-1-0";
+
 pub(super) struct RestrictedPrimaryToken {
     handle: OwnedHandle,
     capability_sids: Vec<String>,
@@ -101,28 +102,6 @@ pub(super) enum TokenHardeningError {
     TokenUserMismatch,
     #[error("restricted-token SID set differs from the complete requested restriction set")]
     RestrictingSidMismatch,
-}
-
-#[allow(unsafe_code)]
-impl Drop for LocalSid {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                LocalFree(self.0 as HLOCAL);
-            }
-        }
-    }
-}
-
-#[allow(unsafe_code)]
-impl Drop for LocalAcl {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                LocalFree(self.0 as HLOCAL);
-            }
-        }
-    }
 }
 
 impl RestrictedPrimaryToken {
@@ -236,6 +215,28 @@ impl LocalSid {
             });
         }
         Ok(Self(sid))
+    }
+}
+
+#[allow(unsafe_code)]
+impl Drop for LocalSid {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                LocalFree(self.0 as HLOCAL);
+            }
+        }
+    }
+}
+
+#[allow(unsafe_code)]
+impl Drop for LocalAcl {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                LocalFree(self.0 as HLOCAL);
+            }
+        }
     }
 }
 

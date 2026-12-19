@@ -8,15 +8,44 @@ use cageforge_path::contains_parent_traversal;
 
 use crate::PolicyError;
 
-/// A validated absolute filesystem path used as a local-IPC endpoint.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct AbsolutePath(PathBuf);
-
 /// A platform-neutral local-IPC endpoint.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum LocalIpcEndpoint {
     /// A Unix-domain socket pathname.
     UnixSocket(AbsolutePath),
+}
+
+/// A validated absolute filesystem path used as a local-IPC endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AbsolutePath(PathBuf);
+
+impl LocalIpcEndpoint {
+    /// Creates a Unix-socket endpoint.
+    pub fn unix_socket(path: impl Into<PathBuf>) -> Result<Self, PolicyError> {
+        Ok(Self::UnixSocket(AbsolutePath::new(path)?))
+    }
+
+    /// Returns the Unix path, if this is a Unix-socket endpoint.
+    pub fn unix_path(&self) -> Option<&Path> {
+        match self {
+            Self::UnixSocket(path) => Some(path.as_path()),
+        }
+    }
+
+    /// Validates endpoint-specific invariants again at a policy boundary.
+    pub fn validate(&self) -> Result<(), PolicyError> {
+        match self {
+            Self::UnixSocket(path) => {
+                if contains_parent_traversal(path.as_path()) {
+                    return Err(PolicyError::InvalidLocalIpcEndpoint {
+                        endpoint: path.as_path().display().to_string(),
+                        reason: "parent traversal is not allowed",
+                    });
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 impl AbsolutePath {
@@ -47,34 +76,5 @@ impl AbsolutePath {
     /// Consumes the wrapper and returns its path.
     pub fn into_path(self) -> PathBuf {
         self.0
-    }
-}
-
-impl LocalIpcEndpoint {
-    /// Creates a Unix-socket endpoint.
-    pub fn unix_socket(path: impl Into<PathBuf>) -> Result<Self, PolicyError> {
-        Ok(Self::UnixSocket(AbsolutePath::new(path)?))
-    }
-
-    /// Returns the Unix path, if this is a Unix-socket endpoint.
-    pub fn unix_path(&self) -> Option<&Path> {
-        match self {
-            Self::UnixSocket(path) => Some(path.as_path()),
-        }
-    }
-
-    /// Validates endpoint-specific invariants again at a policy boundary.
-    pub fn validate(&self) -> Result<(), PolicyError> {
-        match self {
-            Self::UnixSocket(path) => {
-                if contains_parent_traversal(path.as_path()) {
-                    return Err(PolicyError::InvalidLocalIpcEndpoint {
-                        endpoint: path.as_path().display().to_string(),
-                        reason: "parent traversal is not allowed",
-                    });
-                }
-                Ok(())
-            }
-        }
     }
 }

@@ -18,7 +18,7 @@ targets = []
 
 [features]
 default = ["build-from-source"]
-build-from-source = ["dep:cc", "dep:pkg-config"]
+build-from-source = ["dep:cc", "dep:pkg-config", "dep:sha2"]
 embedded = []
 
 [lib]
@@ -34,9 +34,10 @@ cc = { workspace = true, optional = true }
 pkg-config = { workspace = true, optional = true }
 
 [dependencies]
-sha2 = { workspace = true }
+sha2 = { workspace = true, optional = true }
 
-[dev-dependencies]
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+sha2.workspace = true
 tempfile = { workspace = true }
 
 [lints]

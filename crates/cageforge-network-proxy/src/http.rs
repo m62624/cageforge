@@ -33,23 +33,23 @@ use crate::{GatewayError, NetworkGateway, NetworkResolver};
 const KEEP_ALIVE: HeaderName = HeaderName::from_static("keep-alive");
 const PROXY_CONNECTION: HeaderName = HeaderName::from_static("proxy-connection");
 
+struct TrackedIo<T> {
+    inner: T,
+    activity: HttpActivity,
+}
+
 #[derive(Clone)]
 struct ProtocolTasks {
     inner: Arc<ProtocolTasksInner>,
 }
 
-struct ProtocolTasksInner {
-    handles: Mutex<Vec<JoinHandle<Result<(), GatewayError>>>>,
-}
-
-struct ProtocolTaskWaiter {
-    handles: Vec<JoinHandle<Result<(), GatewayError>>>,
-    current: Option<JoinHandle<Result<(), GatewayError>>>,
-}
-
 #[derive(Clone)]
 struct HttpActivity {
     inner: Arc<HttpActivityInner>,
+}
+
+struct ProtocolTasksInner {
+    handles: Mutex<Vec<JoinHandle<Result<(), GatewayError>>>>,
 }
 
 struct HttpActivityInner {
@@ -58,9 +58,210 @@ struct HttpActivityInner {
     changed: Notify,
 }
 
-struct TrackedIo<T> {
-    inner: T,
-    activity: HttpActivity,
+struct ProtocolTaskWaiter {
+    handles: Vec<JoinHandle<Result<(), GatewayError>>>,
+    current: Option<JoinHandle<Result<(), GatewayError>>>,
+}
+
+impl<T> TrackedIo<T> {
+    fn new(inner: T, activity: HttpActivity) -> Self {
+        Self { inner, activity }
+    }
+}
+
+impl<T: AsyncRead + Unpin> AsyncRead for TrackedIo<T> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let filled = buffer.filled().len();
+        let result = Pin::new(&mut self.inner).poll_read(context, buffer);
+        if matches!(result, Poll::Ready(Ok(()))) && buffer.filled().len() > filled {
+            self.activity.record();
+        }
+        result
+    }
+}
+
+impl<T: AsyncWrite + Unpin> AsyncWrite for TrackedIo<T> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let result = Pin::new(&mut self.inner).poll_write(context, buffer);
+        if matches!(result, Poll::Ready(Ok(written)) if written > 0) {
+            self.activity.record();
+        }
+        result
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffers: &[IoSlice<'_>],
+    ) -> Poll<std::io::Result<usize>> {
+        let result = Pin::new(&mut self.inner).poll_write_vectored(context, buffers);
+        if matches!(result, Poll::Ready(Ok(written)) if written > 0) {
+            self.activity.record();
+        }
+        result
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
+    }
+
+    fn poll_flush(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(context)
+    }
+
+    fn poll_shutdown(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(context)
+    }
+}
+
+impl ProtocolTasks {
+    fn new() -> Self {
+        Self {
+            inner: Arc::new(ProtocolTasksInner {
+                handles: Mutex::new(Vec::new()),
+            }),
+        }
+    }
+
+    fn spawn<F>(&self, future: F)
+    where
+        F: Future<Output = Result<(), GatewayError>> + Send + 'static,
+    {
+        let handle = tokio::spawn(future);
+        self.inner
+            .handles
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(handle);
+    }
+
+    fn take_handles(&self) -> Vec<JoinHandle<Result<(), GatewayError>>> {
+        let mut handles = self
+            .inner
+            .handles
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::mem::take(&mut *handles)
+    }
+
+    async fn finish(self) -> Result<(), GatewayError> {
+        let mut waiter = ProtocolTaskWaiter {
+            handles: self.take_handles(),
+            current: None,
+        };
+        while !waiter.handles.is_empty() {
+            waiter.current = waiter.handles.pop();
+            let Some(handle) = waiter.current.as_mut() else {
+                break;
+            };
+            let result = handle.await;
+            waiter.current = None;
+            result.map_err(|source| GatewayError::ProtocolTask { source })??;
+        }
+        Ok(())
+    }
+
+    fn abort(&self) {
+        for handle in self.take_handles() {
+            handle.abort();
+        }
+    }
+}
+
+impl HttpActivity {
+    fn new() -> Self {
+        Self {
+            inner: Arc::new(HttpActivityInner {
+                armed: AtomicBool::new(false),
+                last_transfer: Mutex::new(Instant::now()),
+                changed: Notify::new(),
+            }),
+        }
+    }
+
+    fn arm(&self) {
+        if !self.inner.armed.swap(true, Ordering::AcqRel) {
+            self.record();
+        }
+    }
+
+    fn record(&self) {
+        *self
+            .inner
+            .last_transfer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Instant::now();
+        self.inner.changed.notify_one();
+    }
+
+    async fn wait_until_idle(&self, idle_timeout: std::time::Duration) {
+        loop {
+            let changed = self.inner.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if !self.inner.armed.load(Ordering::Acquire) {
+                changed.await;
+                continue;
+            }
+            let deadline = *self
+                .inner
+                .last_transfer
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                + idle_timeout;
+            tokio::select! {
+                () = tokio::time::sleep_until(deadline) => {
+                    let current_deadline = *self
+                        .inner
+                        .last_transfer
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        + idle_timeout;
+                    if current_deadline <= Instant::now() {
+                        return;
+                    }
+                },
+                () = &mut changed => {}
+            }
+        }
+    }
+}
+
+impl Drop for ProtocolTasksInner {
+    fn drop(&mut self) {
+        let handles = self
+            .handles
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for handle in handles.drain(..) {
+            handle.abort();
+        }
+    }
+}
+
+impl Drop for ProtocolTaskWaiter {
+    fn drop(&mut self) {
+        if let Some(handle) = self.current.take() {
+            handle.abort();
+        }
+        for handle in self.handles.drain(..) {
+            handle.abort();
+        }
+    }
 }
 
 pub(crate) async fn serve<R, S>(gateway: &NetworkGateway<R>, stream: S) -> Result<(), GatewayError>
@@ -431,211 +632,6 @@ fn error_response(status: StatusCode, message: &'static str, close: bool) -> Res
             .insert(CONNECTION, HeaderValue::from_static("close"));
     }
     response
-}
-
-impl ProtocolTasks {
-    fn new() -> Self {
-        Self {
-            inner: Arc::new(ProtocolTasksInner {
-                handles: Mutex::new(Vec::new()),
-            }),
-        }
-    }
-
-    fn spawn<F>(&self, future: F)
-    where
-        F: Future<Output = Result<(), GatewayError>> + Send + 'static,
-    {
-        let handle = tokio::spawn(future);
-        self.inner
-            .handles
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(handle);
-    }
-
-    async fn finish(self) -> Result<(), GatewayError> {
-        let handles = {
-            let mut guard = self
-                .inner
-                .handles
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            std::mem::take(&mut *guard)
-        };
-        let mut waiter = ProtocolTaskWaiter {
-            handles,
-            current: None,
-        };
-        while !waiter.handles.is_empty() {
-            waiter.current = waiter.handles.pop();
-            let Some(handle) = waiter.current.as_mut() else {
-                break;
-            };
-            let result = handle.await;
-            waiter.current = None;
-            result.map_err(|source| GatewayError::ProtocolTask { source })??;
-        }
-        Ok(())
-    }
-
-    fn abort(&self) {
-        let mut handles = self
-            .inner
-            .handles
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for handle in handles.drain(..) {
-            handle.abort();
-        }
-    }
-}
-
-impl HttpActivity {
-    fn new() -> Self {
-        Self {
-            inner: Arc::new(HttpActivityInner {
-                armed: AtomicBool::new(false),
-                last_transfer: Mutex::new(Instant::now()),
-                changed: Notify::new(),
-            }),
-        }
-    }
-
-    fn arm(&self) {
-        if !self.inner.armed.swap(true, Ordering::AcqRel) {
-            self.record();
-        }
-    }
-
-    fn record(&self) {
-        *self
-            .inner
-            .last_transfer
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Instant::now();
-        self.inner.changed.notify_one();
-    }
-
-    async fn wait_until_idle(&self, idle_timeout: std::time::Duration) {
-        loop {
-            let changed = self.inner.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            if !self.inner.armed.load(Ordering::Acquire) {
-                changed.await;
-                continue;
-            }
-            let deadline = *self
-                .inner
-                .last_transfer
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                + idle_timeout;
-            tokio::select! {
-                () = tokio::time::sleep_until(deadline) => {
-                    let current_deadline = *self
-                        .inner
-                        .last_transfer
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        + idle_timeout;
-                    if current_deadline <= Instant::now() {
-                        return;
-                    }
-                },
-                () = &mut changed => {}
-            }
-        }
-    }
-}
-
-impl<T> TrackedIo<T> {
-    fn new(inner: T, activity: HttpActivity) -> Self {
-        Self { inner, activity }
-    }
-}
-
-impl<T: AsyncRead + Unpin> AsyncRead for TrackedIo<T> {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-        buffer: &mut ReadBuf<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        let filled = buffer.filled().len();
-        let result = Pin::new(&mut self.inner).poll_read(context, buffer);
-        if matches!(result, Poll::Ready(Ok(()))) && buffer.filled().len() > filled {
-            self.activity.record();
-        }
-        result
-    }
-}
-
-impl<T: AsyncWrite + Unpin> AsyncWrite for TrackedIo<T> {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-        buffer: &[u8],
-    ) -> Poll<std::io::Result<usize>> {
-        let result = Pin::new(&mut self.inner).poll_write(context, buffer);
-        if matches!(result, Poll::Ready(Ok(written)) if written > 0) {
-            self.activity.record();
-        }
-        result
-    }
-
-    fn poll_write_vectored(
-        mut self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-        buffers: &[IoSlice<'_>],
-    ) -> Poll<std::io::Result<usize>> {
-        let result = Pin::new(&mut self.inner).poll_write_vectored(context, buffers);
-        if matches!(result, Poll::Ready(Ok(written)) if written > 0) {
-            self.activity.record();
-        }
-        result
-    }
-
-    fn is_write_vectored(&self) -> bool {
-        self.inner.is_write_vectored()
-    }
-
-    fn poll_flush(
-        mut self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.inner).poll_flush(context)
-    }
-
-    fn poll_shutdown(
-        mut self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.inner).poll_shutdown(context)
-    }
-}
-
-impl Drop for ProtocolTasksInner {
-    fn drop(&mut self) {
-        let handles = self
-            .handles
-            .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for handle in handles.drain(..) {
-            handle.abort();
-        }
-    }
-}
-
-impl Drop for ProtocolTaskWaiter {
-    fn drop(&mut self) {
-        if let Some(handle) = self.current.take() {
-            handle.abort();
-        }
-        for handle in self.handles.drain(..) {
-            handle.abort();
-        }
-    }
 }
 
 #[cfg(test)]

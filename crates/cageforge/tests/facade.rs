@@ -311,3 +311,103 @@ fn journal_delivers_before_finish_and_appends_independent_runs() {
     }
     assert_ne!(ids[0], ids[1]);
 }
+
+#[cfg(feature = "config")]
+#[test]
+fn profile_inputs_bind_the_program_and_require_the_configured_grant() {
+    use cageforge::{
+        Config, GrantAuthority, PlatformId, PreflightAccessError, PreflightIdentity, ProfileInputs,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let config = Config::from_toml(
+        r#"
+        [profiles.tool]
+        workspace_roots = { "." = true }
+        [profiles.tool.command]
+        program = "test-tool"
+        [profiles.tool.approval]
+        mode = "preflight"
+    "#,
+    )
+    .unwrap();
+    let profile = config.resolve("tool").unwrap();
+    let inputs = ProfileInputs::resolve(&profile, directory.path(), None).unwrap();
+    assert_eq!(inputs.context().workspace_roots(), &[directory.path()]);
+    let plan = inputs
+        .preflight(PreflightIdentity::new(
+            "tool",
+            "1",
+            "a".repeat(64),
+            "b".repeat(64),
+            PlatformId::current().unwrap(),
+            std::env::consts::ARCH,
+        ))
+        .unwrap();
+    assert_eq!(
+        plan.request().capabilities().child_processes()[0].program(),
+        "test-tool"
+    );
+    assert!(matches!(
+        inputs.into_base(),
+        Err(PreflightAccessError::GrantRequired)
+    ));
+    let approved = plan
+        .authorize(GrantAuthority::new().approve(plan.request()))
+        .unwrap();
+    assert_eq!(
+        approved.context().unwrap().workspace_roots(),
+        &[directory.path()]
+    );
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn profile_inputs_validate_paths_before_exposing_the_base_policy() {
+    use cageforge::{Config, ProfileInputs, RuntimeInputError};
+    use std::path::Path;
+
+    let profile = Config::from_toml("[profiles.tool]")
+        .unwrap()
+        .resolve("tool")
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    for bad in [
+        Path::new("relative"),
+        Path::new(".."),
+        Path::new("bad\0path"),
+    ] {
+        assert!(matches!(
+            ProfileInputs::resolve(&profile, bad, None),
+            Err(RuntimeInputError::Policy(_))
+        ));
+        assert!(matches!(
+            ProfileInputs::resolve(&profile, directory.path(), Some(bad)),
+            Err(RuntimeInputError::Policy(_))
+        ));
+    }
+    let inputs =
+        ProfileInputs::resolve(&profile, directory.path(), Some(directory.path())).unwrap();
+    assert!(
+        inputs
+            .context()
+            .minimal_paths()
+            .contains(&directory.path().to_path_buf())
+    );
+    assert!(inputs.into_base().is_ok());
+}
+
+#[test]
+fn packaged_sandbox_rejects_invalid_directories_before_initialization() {
+    let parent = tempfile::tempdir().unwrap();
+    for path in [
+        std::path::PathBuf::from("relative"),
+        parent.path().join(".."),
+        parent.path().join("bad\0name"),
+    ] {
+        let result = cageforge::packaged_sandbox(&path, cageforge::GatewayConfig::new());
+        assert!(
+            matches!(result, Err(cageforge::NativeSandboxError::Initialization { source })
+            if source.is::<cageforge::PolicyError>())
+        );
+    }
+}

@@ -36,15 +36,8 @@ pub(super) struct OwnerSetupLease {
     key: HKEY,
 }
 
-impl Drop for OwnerSetupLease {
-    fn drop(&mut self) {
-        unsafe {
-            RegCloseKey(self.key);
-            ReleaseMutex(self.mutex);
-            CloseHandle(self.mutex);
-        }
-    }
-}
+// Serialize the read-modify-write across setup helpers belonging to different owners.
+pub(super) struct VolumeLease(HANDLE);
 
 impl OwnerSetupLease {
     pub(super) fn read_grant(&self, name: &str) -> NativeSetupResult<Option<String>> {
@@ -83,6 +76,25 @@ impl OwnerSetupLease {
                 SetupFailureCode::SetupRegistryWrite,
                 format!("failed to clear the owner setup binding: Windows error {status}"),
             ))
+        }
+    }
+}
+
+impl Drop for OwnerSetupLease {
+    fn drop(&mut self) {
+        unsafe {
+            RegCloseKey(self.key);
+            ReleaseMutex(self.mutex);
+            CloseHandle(self.mutex);
+        }
+    }
+}
+
+impl Drop for VolumeLease {
+    fn drop(&mut self) {
+        unsafe {
+            ReleaseMutex(self.0);
+            CloseHandle(self.0);
         }
     }
 }
@@ -309,16 +321,6 @@ fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
         .collect()
 }
 
-// Serialize the read-modify-write across setup helpers belonging to different owners.
-pub(super) struct VolumeLease(HANDLE);
-impl Drop for VolumeLease {
-    fn drop(&mut self) {
-        unsafe {
-            ReleaseMutex(self.0);
-            CloseHandle(self.0);
-        }
-    }
-}
 pub(super) fn volume_lease() -> NativeSetupResult<VolumeLease> {
     acquire_mutex("volume-sync-setup").map(VolumeLease)
 }

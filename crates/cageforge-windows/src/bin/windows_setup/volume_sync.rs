@@ -20,14 +20,7 @@ pub(super) struct Change<'a> {
     owner: &'a str,
     inserted: bool,
 }
-fn failure(error: io::Error) -> NativeSetupFailure {
-    NativeSetupFailure::new(
-        SetupStage::CapabilityState,
-        SetupFailureCode::DirectoryAcl,
-        error.raw_os_error().map(|n| n as u32),
-        format!("system volume synchronize rule: {error}"),
-    )
-}
+
 impl<'a> Change<'a> {
     pub(super) fn begin(owner: &'a str, present: bool) -> NativeSetupResult<Self> {
         let lease = registry::volume_lease()?;
@@ -69,6 +62,16 @@ impl<'a> Change<'a> {
         Ok(true)
     }
 }
+
+fn failure(error: io::Error) -> NativeSetupFailure {
+    NativeSetupFailure::new(
+        SetupStage::CapabilityState,
+        SetupFailureCode::DirectoryAcl,
+        error.raw_os_error().map(|n| n as u32),
+        format!("system volume synchronize rule: {error}"),
+    )
+}
+
 fn write(root: &SystemVolume, rule: &RootRule) -> io::Result<()> {
     let size = size_of::<windows_sys::Win32::Security::ACL>()
         + rule.aces.iter().map(Vec::len).sum::<usize>();

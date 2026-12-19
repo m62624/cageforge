@@ -18,6 +18,7 @@ if [[ "$(uname -s)" == Linux ]]; then
     service_test=service_startup_trace_preserves_config_read_outcomes
     cargo clippy "${bundled[@]}" --all-targets -- -D warnings
     cargo test "${bundled[@]}" -- --skip "$service_test"
-    cargo test "${bundled[@]}" --test cli "$service_test" -- --exact
+    cargo test "${bundled[@]}" --test cli "$service_test" -- --exact --color never --format pretty |
+        awk '{ print } /^test result: ok[.] 1 passed; 0 failed; 0 ignored;/ { passed++ } END { exit (passed != 1) }'
     cargo doc "${bundled[@]}" --no-deps
 fi

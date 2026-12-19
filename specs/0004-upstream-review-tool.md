@@ -1,25 +1,24 @@
 # Specification 0004: Upstream Review Tool
 
-Status: accepted
+Use the review tool to compare a local upstream revision with the
+recorded baseline. Run `check` to validate the configuration before
+supplying a checkout. Run `status` and `diff` to review a local revision.
 
-## Purpose
+- Resolve refs to commit IDs before running a diff.
+- Read only configured path scopes and adjacent module directories.
+- Keep the reviewed baseline fixed until a separate review approves a change.
 
-The cageforge-upstream-review tool is an internal, read-only tool for tracking
-the exact OpenAI Codex commit used as a behavioral reference by Cageforge's
-independent implementation.
-
-The tool does not vendor the Codex repository, add Codex as a Rust dependency,
-copy source files, create branches, create pull requests, or update the
-tracked commit. Porting remains a manual change to the independent Cageforge
-workspace.
+| File or module | Responsibility |
+| --- | --- |
+| [`upstream-review.toml`](../upstream-review.toml) | Baseline and path scopes |
+| [`tools/cageforge-upstream-review/main.rs`](../tools/cageforge-upstream-review/src/main.rs) | Validation and Git commands |
 
 ## Configuration
 
-The repository root contains upstream-review.toml. It records:
+The root [configuration](../upstream-review.toml) records the following inputs.
 
-- upstream repository, checkout path, and branch;
-- the external upstream checkout used for local Git operations;
-- the full commit SHA represented by the current Cageforge adaptation;
+- upstream repository, branch and path to the local Git checkout
+- the full commit SHA represented by the current Cageforge adaptation
 - explicit upstream scopes and their local Cageforge destinations.
 
 Scope paths are validated in two places: local destinations must exist in the
@@ -45,9 +44,9 @@ and an explicit configuration change.
 
 ## Commands
 
-- status prints the configuration and locally available upstream ref;
-- check validates configuration and local path scopes without an upstream checkout;
-- diff prints a Git stat, changed-file list, and patch for configured scopes.
+- `status` prints the configuration and locally available upstream ref;
+- `check` validates configuration and local path scopes without an upstream checkout;
+- `diff` prints a Git stat, changed-file list, and patch for configured scopes.
 
 The tool never fetches automatically. The caller updates the external Codex
 checkout manually. Status and diff use the path from the configuration, or an

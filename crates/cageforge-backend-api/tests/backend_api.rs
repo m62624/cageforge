@@ -20,21 +20,6 @@ use cageforge_policy_compose::{
 use pretty_assertions::assert_eq;
 use std::sync::{OnceLock, RwLock};
 
-#[cfg(windows)]
-fn native_path(path: &str) -> PathBuf {
-    let suffix = path.strip_prefix('/').unwrap_or(path).replace('/', "\\");
-    PathBuf::from(format!(r"C:\{suffix}"))
-}
-
-#[cfg(not(windows))]
-fn native_path(path: &str) -> PathBuf {
-    PathBuf::from(path)
-}
-
-fn native_path_string(path: &str) -> String {
-    native_path(path).to_string_lossy().into_owned()
-}
-
 struct TestBackend {
     capabilities: BackendCapabilities,
 }
@@ -96,6 +81,21 @@ impl SandboxBackend for MutableBackend {
     fn capabilities(&self) -> BackendCapabilities {
         self.capabilities.read().unwrap().clone()
     }
+}
+
+#[cfg(windows)]
+fn native_path(path: &str) -> PathBuf {
+    let suffix = path.strip_prefix('/').unwrap_or(path).replace('/', "\\");
+    PathBuf::from(format!(r"C:\{suffix}"))
+}
+
+#[cfg(not(windows))]
+fn native_path(path: &str) -> PathBuf {
+    PathBuf::from(path)
+}
+
+fn native_path_string(path: &str) -> String {
+    native_path(path).to_string_lossy().into_owned()
 }
 
 fn effective_request() -> (CommandRequest, cageforge_policy_compose::EffectiveSandbox) {

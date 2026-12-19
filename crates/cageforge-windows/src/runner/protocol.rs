@@ -2,10 +2,10 @@
 
 //! Bounded versioned transport shared by the backend and command runner.
 
-use std::io::{self, Read, Write};
+use std::io::{Read, Write};
 
+pub(crate) use crate::WindowsRunnerProtocolError;
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 pub(crate) const BOOTSTRAP_MODE: &str = "--cageforge-bootstrap";
 pub(crate) const STDIN_NAME: &str = "stdin";
@@ -90,6 +90,15 @@ pub(crate) struct RunnerSpawnRequest {
     pub(crate) job_handle: u64,
 }
 
+/// Structured failure returned by the authenticated Windows command runner.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WindowsRunnerFailure {
+    pub(crate) stage: WindowsRunnerFailureStage,
+    pub(crate) code: WindowsRunnerFailureCode,
+    pub(crate) native_code: Option<u32>,
+    pub(crate) detail: String,
+}
+
 #[derive(Serialize, Deserialize)]
 pub(crate) struct RunnerProxyRoute {
     pub(crate) sid: String,
@@ -108,17 +117,6 @@ pub(crate) struct RunnerStandardHandles {
 pub(crate) enum RunnerAccount {
     Offline,
     Online,
-}
-
-/// Fixed pre-transport command-runner bootstrap phase.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RunnerBootstrapStage {
-    Arguments = 125,
-    InstalledIdentity = 126,
-    RequestPipe = 127,
-    ResponsePipe = 128,
-    TransportAuthentication = 129,
 }
 
 /// Native command-runner stage that rejected or failed an operation.
@@ -237,77 +235,15 @@ pub enum WindowsRunnerFailureCode {
     BootstrapHandleTransfer,
 }
 
-/// Structured failure returned by the authenticated Windows command runner.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct WindowsRunnerFailure {
-    pub(crate) stage: WindowsRunnerFailureStage,
-    pub(crate) code: WindowsRunnerFailureCode,
-    pub(crate) native_code: Option<u32>,
-    pub(crate) detail: String,
-}
-
-/// Failure while encoding or decoding the bounded command-runner protocol.
-#[derive(Debug, Error)]
-pub enum WindowsRunnerProtocolError {
-    /// The encoded frame exceeds the protocol memory bound.
-    #[error("Windows runner frame is too large: {actual} bytes exceeds {maximum}")]
-    FrameTooLarge {
-        /// Encoded payload size.
-        actual: usize,
-        /// Maximum accepted payload size.
-        maximum: usize,
-    },
-    /// A frame could not be serialized.
-    #[error("failed to encode Windows runner frame: {source}")]
-    Encode {
-        /// JSON failure.
-        #[source]
-        source: serde_json::Error,
-    },
-    /// A frame length could not be read completely.
-    #[error("failed to read Windows runner frame length: {source}")]
-    LengthRead {
-        /// Transport failure.
-        #[source]
-        source: io::Error,
-    },
-    /// A frame payload could not be read completely.
-    #[error("failed to read Windows runner frame payload: {source}")]
-    PayloadRead {
-        /// Transport failure.
-        #[source]
-        source: io::Error,
-    },
-    /// A complete frame payload was not valid JSON.
-    #[error("failed to decode Windows runner frame: {source}")]
-    Decode {
-        /// JSON failure.
-        #[source]
-        source: serde_json::Error,
-    },
-    /// A frame could not be written completely.
-    #[error("failed to write Windows runner frame: {source}")]
-    Write {
-        /// Transport failure.
-        #[source]
-        source: io::Error,
-    },
-    /// The peer uses another protocol version.
-    #[error("Windows runner protocol version mismatch: expected {expected}, found {actual}")]
-    VersionMismatch {
-        /// Supported protocol version.
-        expected: u32,
-        /// Received protocol version.
-        actual: u32,
-    },
-    /// The peer sent a message invalid for the current protocol phase.
-    #[error("unexpected Windows runner message during {phase}: {actual}")]
-    UnexpectedMessage {
-        /// Stable handshake or lifecycle phase.
-        phase: &'static str,
-        /// Received message kind.
-        actual: &'static str,
-    },
+/// Fixed pre-transport command-runner bootstrap phase.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RunnerBootstrapStage {
+    Arguments = 125,
+    InstalledIdentity = 126,
+    RequestPipe = 127,
+    ResponsePipe = 128,
+    TransportAuthentication = 129,
 }
 
 impl RunnerMessage {

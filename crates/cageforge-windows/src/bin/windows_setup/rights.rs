@@ -24,6 +24,21 @@ struct LocalSid(*mut c_void);
 
 struct LsaMemory(*mut LSA_UNICODE_STRING);
 
+// These LSA account-object methods operate on an account security descriptor;
+// the public policy functions for adding logon rights do not expose its DACL.
+#[allow(unsafe_code)]
+#[link(name = "advapi32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn LsaOpenAccount(
+        policy: LSA_HANDLE,
+        sid: *mut c_void,
+        access: u32,
+        account: *mut LSA_HANDLE,
+    ) -> i32;
+    fn LsaQuerySecurityObject(account: LSA_HANDLE, info: u32, descriptor: *mut *mut c_void) -> i32;
+    fn LsaSetSecurityObject(account: LSA_HANDLE, info: u32, descriptor: *const c_void) -> i32;
+}
+
 #[allow(unsafe_code)]
 impl Drop for PolicyHandle {
     fn drop(&mut self) {
@@ -273,21 +288,6 @@ fn wide_without_nul(value: &str) -> Vec<u16> {
 
 fn wide_with_nul(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-// These LSA account-object methods operate on an account security descriptor;
-// the public policy functions for adding logon rights do not expose its DACL.
-#[allow(unsafe_code)]
-#[link(name = "advapi32", kind = "raw-dylib")]
-unsafe extern "system" {
-    fn LsaOpenAccount(
-        policy: LSA_HANDLE,
-        sid: *mut c_void,
-        access: u32,
-        account: *mut LSA_HANDLE,
-    ) -> i32;
-    fn LsaQuerySecurityObject(account: LSA_HANDLE, info: u32, descriptor: *mut *mut c_void) -> i32;
-    fn LsaSetSecurityObject(account: LSA_HANDLE, info: u32, descriptor: *const c_void) -> i32;
 }
 
 #[allow(unsafe_code)]

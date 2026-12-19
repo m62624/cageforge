@@ -1,13 +1,21 @@
 # Specification 0005: Shared Path and Network Target Semantics
 
-Status: accepted; portable implementation complete
+Use a lexical path key to compare declarations without touching the
+filesystem. Use a resolved target to carry one DNS result set to the
+connection. The [native backend](0012-native-backend-safety-contract.md)
+must still check the object or address it actually uses.
 
-## Purpose
+- Validate paths before normalization. Preserve native encodings.
+- Use the same key for containment, duplicate detection and lookup.
+- Check the selected socket address immediately before use. Do not resolve the name again.
 
-Several Cageforge crates accept paths, but none of them should invent its own
-Windows comparison rules. `cageforge-path` is the small shared crate for those
-lexical operations. It is intentionally independent of policy, configuration,
-process launching, DNS, and native enforcement.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge-path/native.rs`](../crates/cageforge-path/src/native.rs) | Host-specific path identity |
+| [`cageforge-policy/path.rs`](../crates/cageforge-policy/src/path.rs) | Selectors and patterns |
+| [`cageforge-policy/network.rs`](../crates/cageforge-policy/src/network.rs) | Address authorization |
+| [`cageforge-network-proxy/connect.rs`](../crates/cageforge-network-proxy/src/connect.rs) | Connection handoff |
+| [`cageforge-path/error.rs`](../crates/cageforge-path/src/error.rs) | Invalid lexical paths |
 
 ## Shared path contract
 
@@ -132,17 +140,6 @@ platform capability errors to the native network backend.
 `[profiles.<name>.network].local_network_access` to this typed policy value.
 The field defaults to `deny`; `allow` must be an explicit profile choice.
 Profile inheritance treats it as a scalar child override.
-
-## Verification
-
-Black-box tests cover component-aware containment, Windows case behavior,
-parent-traversal rejection, path deduplication, native protected-metadata case
-behavior, character-class and range globs, public/private/mixed/empty DNS
-results, IPv4/IPv6 targets, `localhost` DNS spoofing resistance, exact literal
-opt-in, explicit local-network opt-in, composition narrowing, config mapping,
-and config inheritance.
-Bounded property tests exercise these combinations without performing DNS or
-network I/O, so CI remains deterministic and short.
 
 ## Responsibility boundaries
 

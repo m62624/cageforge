@@ -153,37 +153,6 @@ pub(crate) enum RunnerLaunchError {
     ResponsePipeUnavailable,
 }
 
-#[allow(unsafe_code)]
-impl Drop for SuspendedRunner {
-    fn drop(&mut self) {
-        if self.released {
-            return;
-        }
-        unsafe {
-            TerminateProcess(self.process.as_raw_handle() as _, 125);
-            WaitForSingleObject(self.process.as_raw_handle() as _, 5_000);
-        }
-    }
-}
-
-#[allow(unsafe_code)]
-impl Drop for LocalSecurityDescriptor {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe { LocalFree(self.0 as HLOCAL) };
-        }
-    }
-}
-
-#[allow(unsafe_code)]
-impl Drop for LocalWideString {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe { LocalFree(self.0 as HLOCAL) };
-        }
-    }
-}
-
 impl RunnerLaunch {
     pub(crate) fn start(
         runner_resources: &PinnedRunnerResources,
@@ -385,6 +354,37 @@ impl SuspendedRunner {
             });
         }
         Ok(Some(exit_code))
+    }
+}
+
+#[allow(unsafe_code)]
+impl Drop for SuspendedRunner {
+    fn drop(&mut self) {
+        if self.released {
+            return;
+        }
+        unsafe {
+            TerminateProcess(self.process.as_raw_handle() as _, 125);
+            WaitForSingleObject(self.process.as_raw_handle() as _, 5_000);
+        }
+    }
+}
+
+#[allow(unsafe_code)]
+impl Drop for LocalSecurityDescriptor {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { LocalFree(self.0 as HLOCAL) };
+        }
+    }
+}
+
+#[allow(unsafe_code)]
+impl Drop for LocalWideString {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { LocalFree(self.0 as HLOCAL) };
+        }
     }
 }
 

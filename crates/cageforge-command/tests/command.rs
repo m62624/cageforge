@@ -701,3 +701,59 @@ fn windows_native_working_directories_are_preserved() {
         Some(std::path::Path::new(r"C:\work\empty"))
     );
 }
+
+#[test]
+fn argv_replacement_keeps_request_settings_and_native_arguments() {
+    let template = CommandRequest::from_argv(["old", "discard"])
+        .unwrap()
+        .with_working_directory("work")
+        .unwrap()
+        .with_environment(EnvironmentSpec::empty())
+        .with_stdio(StdioSpec::inherited())
+        .disable_timeout();
+    let replaced = template.with_argv(["new", "", "a b", "$PATH"]).unwrap();
+    assert_eq!(replaced.command().program(), OsStr::new("new"));
+    assert_eq!(replaced.command().args(), &["", "a b", "$PATH"]);
+    assert_eq!(template.command().program(), OsStr::new("old"));
+    assert_eq!(replaced.environment(), template.environment());
+    assert_eq!(replaced.working_directory(), template.working_directory());
+    assert_eq!(replaced.stdio(), template.stdio());
+    assert_eq!(replaced.timeout_policy(), TimeoutPolicy::Disabled);
+}
+
+#[test]
+fn argv_constructors_share_command_validation() {
+    let template = CommandRequest::from_argv(["tool"]).unwrap();
+    for (argv, expected) in [
+        (vec![], CommandError::EmptyProgram),
+        (vec![""], CommandError::EmptyProgram),
+        (vec!["bad\0"], CommandError::ProgramContainsNul),
+        (vec!["tool", "\0"], CommandError::ArgumentContainsNul),
+    ] {
+        assert_eq!(CommandRequest::from_argv(&argv).unwrap_err(), expected);
+        assert_eq!(template.with_argv(&argv).unwrap_err(), expected);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn argv_accepts_non_utf8_native_values() {
+    use std::os::unix::ffi::OsStringExt;
+    let arg = OsString::from_vec(vec![0xfe, 0x80]);
+    let request = CommandRequest::from_argv([OsString::from("tool"), arg.clone()]).unwrap();
+    assert_eq!(request.command().args(), &[arg]);
+}
+
+#[test]
+fn without_stdin_keeps_both_output_modes_across_argv_changes() {
+    for stdin in [StdioMode::Inherit, StdioMode::Pipe, StdioMode::Null] {
+        let streams = StdioSpec::new(stdin, StdioMode::Pipe, StdioMode::Inherit);
+        let request = CommandRequest::from_argv(["tool"])
+            .unwrap()
+            .with_stdio(streams)
+            .without_stdin();
+        let expected = streams.with_stdin(StdioMode::Null);
+        assert_eq!(request.stdio(), expected);
+        assert_eq!(request.with_argv(["other"]).unwrap().stdio(), expected);
+    }
+}

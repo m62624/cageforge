@@ -1,25 +1,32 @@
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for running untrusted commands.
-
 # cageforge-cli
 
-`cageforge-cli` runs an explicitly selected program inside the native Cageforge
-sandbox for the current operating system.
+`cageforge-cli` runs one command and its descendants under a TOML profile.
+Pass the program and arguments after `--`. The CLI keeps each argument intact.
+Use the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
+to select runtime files, workspace access, local IPC and network rules.
 
-The user lists the required access in a TOML profile: for example, read-only
-system runtime paths, one writable application directory, selected environment
-variables, an exact network policy, and a timeout. The CLI does not guess which
-files or hosts a program needs. The command after `--` is passed as native argv;
-it is never interpreted as shell text.
+## Offline help
 
-The [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
-contains one runnable profile for Linux, macOS, and Windows and explains the
-platform-specific `minimal` runtime scope.
+Use `cageforge-cli --help` for a summary and `cageforge-cli run --help` for
+one command. Use `cageforge-cli manual` for the full offline reference for
+your system. It reads no profile and starts no sandbox.
 
-For programs that need paths beyond `minimal`, see [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
+On Linux or macOS, save the manual in a directory that `man` can search.
+Regenerate it after upgrading the CLI.
 
-Browse the [portable and platform-specific TOML examples](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#choose-a-policy) for runnable commands, filesystem rules, networking and approval.
+```sh
+mkdir -p "$HOME/.local/share/man/man1"
+cageforge-cli manual --format man > "$HOME/.local/share/man/man1/cageforge-cli.1"
+man -M "$HOME/.local/share/man" 1 cageforge-cli
+```
+
+On Windows, page through the text in PowerShell.
+
+```powershell
+cageforge-cli manual | Out-Host -Paging
+```
 
 ## Install the CLI
 
@@ -109,8 +116,8 @@ not installed.
 
 ### Windows first-time setup
 
-Windows requires one administrator-approved provisioning step before the first
-sandbox run:
+Only the Windows CLI includes `setup`. Before the first sandbox run, install
+the Windows resources once with administrator approval.
 
 ```console
 > cageforge-cli setup install
@@ -120,8 +127,8 @@ sandbox run:
 `setup install` may show a UAC prompt. It creates or verifies the persistent
 Windows sandbox accounts, ACLs, firewall/WFP rules, protected state, and helper
 resources. Later `cageforge-cli run` invocations only verify that setup and do
-not request UAC for every command. If setup is missing or stale, `run` prints a
-warning and then returns the typed Windows setup error.
+not request UAC for every command. If setup is missing or stale, the CLI stops before launch. Human output
+suggests `cageforge-cli setup install`. JSON output keeps the typed diagnostic.
 
 A Windows command requesting Direct or proxy networking can fail before launch with `windows_psec_unavailable`. Use a Windows build with the required PSEC capabilities, or choose a profile with `network.mode = "disabled"` when the command can work offline.
 
@@ -145,20 +152,10 @@ killed. After confirmed termination it removes the per-launch registration and
 known files; unfamiliar or replaced files are left untouched. There are no
 persistent sandbox accounts to uninstall on macOS.
 
-## Build from source
-
-The backend is selected from the target OS. The CLI enables its configuration
-layer by default:
-
-```toml
-[dependencies]
-cageforge-cli = "x.y.z"
-```
-
-The only optional native packaging feature is
-`linux-bundled-bubblewrap`; the CLI enables its `config` feature by default
-for normal installs. It never falls back to an unsandboxed process on an
-unsupported target.
+The default `config` feature enables profiles, schema output and permission
+management. With defaults disabled, enable `config` or
+`linux-bundled-bubblewrap` for these commands. Otherwise they return
+`cli_config_feature_required` with exit status 2.
 
 ## Diagnostic reports
 
@@ -356,9 +353,11 @@ Run separate invocations for separate independent instances. To put several
 steps in one instance, explicitly launch a shell and pass its arguments after
 `--`.
 
-The CLI uses inherited standard streams so interactive programs and build
-output remain visible. Applications that need captured streams should use the
-typed `SandboxChild` API from the `cageforge` crate directly.
+By default, the program can read the CLI's stdin. To prevent this, set
+`stdin = "null"` in the profile as shown below. The program reads EOF even
+when you replace it after `--`. You can still answer approval prompts.
+The CLI passes stdout and stderr through. For separate pipes, use the
+Rust, Python or JVM API.
 
 ## Profile example
 
@@ -378,33 +377,39 @@ rules = [
 [profiles.isolated.network]
 mode = "disabled"
 
+[profiles.isolated.command]
+program = "/bin/echo"
+args = ["ready"]
+
+[profiles.isolated.platforms.windows.command]
+program = 'C:\Windows\System32\cmd.exe'
+args = ["/d", "/c", "echo", "ready"]
+
+[profiles.isolated.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+
+[profiles.isolated.command.stdio]
+stdin = "null"
+
 [profiles.isolated.command.timeout]
 mode = "limit"
 milliseconds = 600000
 ```
 
-This profile is portable because it uses symbolic `minimal` and
-`workspace-root` selectors. The CLI supplies the platform-specific runtime
-paths; use the matching runnable profile in the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
-when the executable itself must also be selected per OS. A profile without a
-command can be paired with argv after `--`; a profile without either is
-rejected.
+The profile prints `ready`. On Windows, the overlay selects `cmd.exe` and
+delegates named-pipe access to the sandbox token and pipe ACLs. Check the
+system path on your host. For separate profiles, see the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md).
+A profile without a command needs argv after `--`.
 
 `cageforge-cli schema` prints the configuration schema for editor tooling.
 
 For an HTTPS Git clone and a Cargo build with a workspace-local cache, see the [build profile and setup](https://github.com/m62624/cageforge#clone-and-build-in-a-sandbox) and its [shared TOML example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/build.toml).
 
-## Execution flow and backend guides
+## Platform guides
 
-The execution sequence is `Config::from_file` → profile resolution → policy
-composition → `native_sandbox_with` → `DynSandbox::launch` → child lifecycle.
-The shared launch operation performs native preparation and spawn. The CLI
-passes its configured gateway and platform resources through the `cageforge` crate.
-
-For native behavior and host requirements, see the [Linux backend README](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/README.md),
-[Windows backend README](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/README.md),
-and [macOS backend README](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/README.md).
-The library is published as the [`cageforge` crate](https://crates.io/crates/cageforge).
+Check the host requirements for [Linux](../cageforge-linux/README.md),
+[macOS](../cageforge-macos/README.md) or [Windows](../cageforge-windows/README.md)
+before your first launch. For application integration use the [Rust facade](../cageforge/README.md).
 
 ## Windows named pipes
 

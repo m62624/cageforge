@@ -1,17 +1,22 @@
 # Specification 0001: Cageforge Project Charter and Licensing
 
-Status: draft
+Cageforge runs a command and its descendants under a native policy on
+Linux, macOS or Windows. Start with the [CLI](0019-cageforge-cli.md)
+to run a profile or the [Rust facade](0018-cageforge-facade.md) to embed it.
+This charter defines the rights and responsibilities that apply when
+changing or distributing Cageforge.
 
-## 1. Purpose
+- Keep the public policy model independent of the host application.
+- Record the origin and license of each imported component.
+- Preserve upstream notices and identify local adaptations.
 
-Cageforge is an independent Rust workspace for reusable process sandboxing.
-Applications use it to execute untrusted or semi-trusted commands with explicit
-filesystem, process, and network restrictions.
+| File or module | Responsibility |
+| --- | --- |
+| [`NOTICE`](../NOTICE) | Project attribution |
+| [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) | Component licenses |
+| [`UPSTREAM.md`](../UPSTREAM.md) | Source and review records |
 
-Cageforge must provide a small, platform-neutral public API with native
-implementations for Linux, macOS, and Windows. Applications can use the same policy model with each supported backend.
-
-## 2. Relationship to OpenAI Codex
+## Relationship to OpenAI Codex
 
 The current implementation is independently authored in Cageforge. Its
 portable sandbox design and security boundaries are reviewed against relevant
@@ -28,16 +33,16 @@ The behavioral reference areas include:
 - `codex-rs/vendor/bubblewrap` for behavior comparison; the bundled source is
   taken directly from the Bubblewrap upstream project
 
-**Cageforge is not a fork of the Codex product and must not expose Codex as a
+Cageforge is not a fork of the Codex product and must not expose Codex as a
 runtime dependency or as part of its public API. The current crates are
 independent reimplementations with their own APIs and boundaries; they do not
 contain copied Codex source. If a future crate copies or substantially adapts
-an upstream file, the provenance and license rules in `specs/0002` become
+an upstream file, the provenance and license rules in the [file header policy](0002-source-provenance-and-file-headers.md) become
 mandatory for that file.
 
-Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.**
+Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-## 3. Public naming and trademark policy
+## Public naming and trademark policy
 
 The public project and crate names are Cageforge. New public symbols should
 not use `codex_`, `Codex`, or OpenAI product names unless a compatibility or
@@ -55,10 +60,10 @@ The following locations may contain the origin reference:
 - source-file provenance headers for derived files;
 - documentation sections that explain the project's origin.
 
-## 4. Provenance and upstream tracking
+## Provenance and upstream tracking
 
 Every imported or substantially adapted source file must be traceable to an
-upstream repository path and commit. The repository will maintain an
+upstream repository path and commit. The repository maintains an
 `UPSTREAM.md` file containing:
 
 - the upstream repository URL;
@@ -93,7 +98,7 @@ New Cageforge code that is not source-derived should use only its Cageforge
 SPDX header. The header must not claim Apache-2.0 for a file that contains
 third-party code under a different license.
 
-## 5. Licensing policy
+## Licensing policy
 
 The intended license for Cageforge-authored code is Apache-2.0. Before the
 first source-derived release, the repository must contain:
@@ -129,7 +134,7 @@ The exact notice must be reviewed against the files actually included in each
 release. Attribution that does not apply to a release should not be copied
 into that release's notice.
 
-## 6. Third-party components
+## Third-party components
 
 Third-party components must remain separately identified. In particular:
 
@@ -144,51 +149,19 @@ bubblewrap binary or compiles bubblewrap sources into a helper, the release
 process must include the corresponding LGPL source and notices. Cageforge must
 never represent bundled bubblewrap as wholly Apache-2.0 code.
 
-## 7. Architecture boundary
+## Architecture
 
-The current workspace is organized as:
+The [Rust facade](0018-cageforge-facade.md), [CLI](0019-cageforge-cli.md), [JVM](0020-cageforge-java-binding.md) and [Python](0021-cageforge-python-binding.md) adapters use one
+[policy model](0006-policy-model.md) and [command model](0008-command-model.md). The [composer](0010-policy-composition.md) applies the host
+ceiling. The [backend API](0011-backend-api-contract.md) binds preparation to one backend. Only a
+native backend can install and confirm the OS boundary.
 
-```text
-cageforge-policy      platform-independent policy values and invariants
-cageforge-config      TOML loading and named-profile resolution
-cageforge-command     command, environment, and working-directory requests
-cageforge-backend-api backend capability and execution contracts
-cageforge-linux       Bubblewrap, namespaces, mounts, and seccomp
-cageforge-macos       Seatbelt policy generation and process launch
-cageforge-windows     restricted tokens, ACLs, WFP, and Windows process launch
-cageforge             ergonomic facade and backend selection
-```
+A policy can request restricted, unrestricted or externally owned access.
+An owner identity alone cannot prove external enforcement. Unsupported
+restrictions fail before the command starts. Each launch owns its child,
+descendants, timeout, network resources and cleanup.
 
-`cageforge-policy` is deliberately smaller than the facade and contains only
-platform-independent policy semantics; it does not parse TOML or launch
-processes. See the [policy model](0006-policy-model.md).
-
-`cageforge` must not depend on Codex crates. The facade API must not expose
-Codex `PermissionProfile`, Codex network-proxy types, Codex PTY types, Codex
-telemetry, or Codex-specific error and protocol structures.
-
-Platform crates may depend on platform APIs and focused Rust dependencies, but
-they must keep product-specific concerns out of the sandbox boundary. The network gateway enforces routed access for the native backends. Applications
-own PTY integration, telemetry, and orchestration around the sandbox lifecycle.
-
-## 8. Required policy model
-
-The public API must make the security-relevant choices explicit. It should
-model at least:
-
-- command and working directory;
-- readable, writable, and denied filesystem roots;
-- network mode and explicit proxy endpoints, if supported;
-- environment handling;
-- TTY or pipe requirements as an integration concern;
-- backend capability and unsupported-policy errors;
-- process lifecycle and cancellation behavior.
-
-Boolean or ambiguous positional options must be avoided in public APIs.
-Configuration types should use named builders, enums, or dedicated option
-types so call sites remain self-documenting.
-
-## 9. Release and repository gates
+## Release and repository gates
 
 No source-derived code should be published until all of the following are
 complete:
@@ -207,7 +180,7 @@ Git dependencies are acceptable during development. A crates.io release must
 not rely on unpublished path-only or external Git dependencies; dependencies
 intended for publication must have a publishable version strategy.
 
-## 10. Importing source
+## Importing source
 
 Each import must be accompanied by an
 upstream commit reference, a file-level modification notice where applicable,

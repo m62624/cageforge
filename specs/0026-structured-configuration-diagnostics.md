@@ -1,18 +1,30 @@
 # Specification 0026: Structured Diagnostics
 
-Status: active implementation contract
+Structured reports describe public failures from profile loading through process cleanup. Traces add bounded observations when the host requests them.
 
-## Purpose
+- Keep the typed failure and its causes. Use stable categories independently of message language.
+- Redact input values and distinguish observed events from causal evidence.
+- Preserve the command's exit status and standard streams when diagnostics fail.
 
-Cageforge exposes structured diagnostics for failures in configuration,
-composition, setup, authorization, process execution, and other public
-operations. The diagnostic contract applies whether the caller uses a TOML
-profile or the programmatic API.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge-backend-api/report.rs`](../crates/cageforge-backend-api/src/report.rs) | Versioned report |
+| [`cageforge-backend-api/trace.rs`](../crates/cageforge-backend-api/src/trace.rs) | Trace events and limits |
+| [`cageforge-config/diagnostics.rs`](../crates/cageforge-config/src/diagnostics.rs) | Source evidence |
+| [`cageforge/journal.rs`](../crates/cageforge/src/journal.rs) | Live JSONL delivery |
+| [`cageforge-cli/presentation.rs`](../crates/cageforge-cli/src/presentation.rs) | Human and JSON rendering |
 
-Rust retains the typed error and its causes. The CLI renders a human-readable
-or JSON report. Python and Java/Kotlin expose the same structured report
-through their public exception types. Portable categories have the same meaning on every host. Detailed codes
-retain platform-specific distinctions independently of the native message locale.
+## Reading a failure
+
+Check the reported stage and code first. For a profile error, inspect the
+field and source location if present. For a launch error, check the host
+requirements before changing the profile. A denied operation in a trace
+may be an optional probe. It does not prove that the program needs more
+access.
+
+Use `--diagnostic-file PATH` if you need to separate reports from the
+program's own stderr. A program can print text that looks like a report.
+Read the code and stage from the separate JSON report in automation.
 
 ## Configuration boundary
 
@@ -161,45 +173,12 @@ operations (green); details use the default color. A nonzero workload exit
 or signal is a child result rather than a Cageforge failure. Auto colors only
 supported terminals and honors `NO_COLOR`; always explicitly forces color
 and never disables it. JSON, schema, diagnostic files and tabular permission
-lists are uncolored. Styling applies only to Cageforge-owned presentation; the
-inherited standard input, output and error streams of the workload are not
-processed or recolored by the CLI. Child stderr is preserved; without a
-dedicated sink, a merged transcript can contain child bytes.
+lists are uncolored. The CLI styles its own messages and preserves the
+child's stream routing. Without a dedicated sink, a merged transcript
+can contain child stderr.
 Existing helper and elevated-setup wire protocols retain their structured
 channels and framing. Human/JSON rendering belongs to the user-facing
 boundary; structured facts are not recovered from a helper's console.
-
-For example, a launch failure with a native status but no established
-authorization cause has the following human and JSON representations:
-
-```text
-[native_spawn_failed] Sandbox launch failed. The exact authorization cause is not established.
-  stage: create process
-  platform: windows
-  operation: launch
-  decision source: operating system
-  native: Win32 5
-```
-
-```json
-{
-  "category": "launch",
-  "code": "native_spawn_failed",
-  "decision_source": "os",
-  "message": "Sandbox launch failed. The exact authorization cause is not established.",
-  "native": [
-    {
-      "code": 5,
-      "domain": "win32"
-    }
-  ],
-  "operation": "launch",
-  "platform": "windows",
-  "schema_version": 1,
-  "severity": "error",
-  "stage": "spawn"
-}
-```
 
 ## Binding contract
 

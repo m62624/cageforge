@@ -2,21 +2,6 @@
 
 //! Exercise the public facade against real native filesystem objects.
 
-use cageforge::{OwnerDirectoryError, OwnerDirectoryPolicy, verify_owner_directory};
-use std::fs;
-use tempfile::tempdir;
-
-use OwnerDirectoryPolicy::{ExclusiveAccess, ExclusiveWrite};
-
-#[test]
-fn rejects_a_regular_file() {
-    let file = tempfile::tempfile().unwrap();
-    assert!(matches!(
-        verify_owner_directory(&file, ExclusiveAccess),
-        Err(OwnerDirectoryError::NotDirectory)
-    ));
-}
-
 #[cfg(unix)]
 mod unix {
     use super::*;
@@ -51,6 +36,21 @@ mod unix {
             }
         }
     }
+}
+
+use cageforge::{OwnerDirectoryError, OwnerDirectoryPolicy, verify_owner_directory};
+use std::fs;
+use tempfile::tempdir;
+
+use OwnerDirectoryPolicy::{ExclusiveAccess, ExclusiveWrite};
+
+#[test]
+fn rejects_a_regular_file() {
+    let file = tempfile::tempfile().unwrap();
+    assert!(matches!(
+        verify_owner_directory(&file, ExclusiveAccess),
+        Err(OwnerDirectoryError::NotDirectory)
+    ));
 }
 
 #[test]

@@ -1,10 +1,6 @@
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for running untrusted commands.
-
 # cageforge-path
-
-Read the shared [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md) for TOML profiles, local IPC, and [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
 
 `cageforge-path` centralizes the small set of path comparisons that must agree
 across Cageforge crates. It treats path components case-sensitively on POSIX
@@ -30,22 +26,6 @@ containment checks.
 Use a native executor for filesystem enforcement. This crate answers lexical
 questions such as "is this path below that path?"; the executor adds symlink,
 junction/reparse-point, mount, and TOCTOU-safe checks before opening a file.
-
-## Workspace role
-
-`cageforge-path` is the shared lexical path-semantics layer.
-
-| Crate | Role in the relationship |
-|---|---|
-| `cageforge-policy` | Uses component-aware equality, containment, and path-pattern comparison. |
-| `cageforge-command` | Validates command working-directory traversal. |
-| `cageforge-config` | Validates configured workspace-root declarations. |
-| `cageforge-policy-compose` | Deduplicates and compares effective workspace roots. |
-| `cageforge-upstream-review` | Validates repository-relative review paths. |
-| `cageforge` | Re-exports the path model through the application-facing crate. |
-
-The helpers define lexical relationships only. A backend still owns filesystem
-I/O, symlink resolution, canonicalization, and platform capability checks.
 
 ## Case semantics
 

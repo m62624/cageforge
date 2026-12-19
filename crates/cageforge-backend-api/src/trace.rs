@@ -26,15 +26,6 @@ const MAX_EVENTS: usize = 128;
 const MAX_EVENT_BYTES: usize = 32 * 1024;
 static NEXT_EXECUTION: AtomicU64 = AtomicU64::new(1);
 
-/// A per-run destination for live typed events. Implementations enqueue without
-/// waiting for storage. Sequence numbers in a combined stream are assigned by its writer.
-pub trait TraceSink: Send + Sync + std::fmt::Debug {
-    /// Offers one observation independently of the final report budget.
-    fn emit(&self, event: &DiagnosticTraceEvent);
-    /// Accounts for observations dropped before reaching this sink.
-    fn dropped(&self, count: u64);
-}
-
 /// A per-execution recorder. It retains only typed, fixed-size operation
 /// labels and outcomes, never arguments, environment values or stream data.
 #[derive(Debug)]
@@ -116,6 +107,15 @@ pub struct DiagnosticTraceSupport {
     pub windows_filtering_platform_connection_audit_policy: Option<WindowsFileAuditPolicy>,
 }
 
+/// Explicit observability contract for the selected trace scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct TraceCollectors {
+    /// Public API lifecycle observations.
+    pub lifecycle: TraceCollectorAvailability,
+    /// Native operation collector, which may be unavailable.
+    pub native_operations: TraceCollectorAvailability,
+}
+
 /// Result of reading the system-wide Windows File System audit subcategory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
@@ -163,19 +163,6 @@ pub struct WindowsNetworkAuditResult {
     pub win32_error: Option<u32>,
 }
 
-/// Outbound destination and blocking WFP filter reported by Security event 5157.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct WindowsNetworkDenial {
-    /// Numerical IP address from the OS record.
-    pub destination_address: std::net::IpAddr,
-    /// Destination port from the OS record.
-    pub destination_port: u16,
-    /// IP protocol number (6 for TCP, 17 for UDP).
-    pub protocol: u8,
-    /// Run-time WFP filter identifier. Its owner is unknown.
-    pub filter_id: u64,
-}
-
 /// Limits for a trace. Event JSON bytes and count are bounded separately
 /// from the fixed-size trace envelope. Values above the hard maxima clamp
 /// down; zero retains no events and reports the dropped count.
@@ -183,15 +170,6 @@ pub struct WindowsNetworkDenial {
 pub struct DiagnosticTraceOptions {
     max_events: usize,
     max_event_bytes: usize,
-}
-
-/// Explicit observability contract for the selected trace scope.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct TraceCollectors {
-    /// Public API lifecycle observations.
-    pub lifecycle: TraceCollectorAvailability,
-    /// Native operation collector, which may be unavailable.
-    pub native_operations: TraceCollectorAvailability,
 }
 
 /// Availability of a collector; this is not a failure of the workload.
@@ -232,50 +210,26 @@ pub enum TraceExitStatusSource {
     WindowsRunnerStatus,
 }
 
-impl DiagnosticTraceSupport {
-    /// Queries the built-in trace coverage without starting a workload.
-    pub fn current() -> Self {
-        Self::for_backend(TraceBackend::current())
-    }
+/// Outbound destination and blocking WFP filter reported by Security event 5157.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct WindowsNetworkDenial {
+    /// Numerical IP address from the OS record.
+    pub destination_address: std::net::IpAddr,
+    /// Destination port from the OS record.
+    pub destination_port: u16,
+    /// IP protocol number (6 for TCP, 17 for UDP).
+    pub protocol: u8,
+    /// Run-time WFP filter identifier. Its owner is unknown.
+    pub filter_id: u64,
+}
 
-    fn for_backend(backend: Option<TraceBackend>) -> Self {
-        #[cfg(target_os = "windows")]
-        let (file_policy, handle_policy, network_policy) = backend
-            .filter(|b| *b == TraceBackend::Windows)
-            .map(|_| windows_audit::policies())
-            .unwrap_or_default();
-        #[cfg(not(target_os = "windows"))]
-        let (file_policy, handle_policy, network_policy) = (None, None, None);
-        let file_open_limitation = backend.map(TraceBackend::coverage_hint);
-        Self {
-            backend,
-            collectors: TraceCollectors {
-                lifecycle: TraceCollectorAvailability::Available,
-                native_operations: if matches!(
-                    backend,
-                    Some(TraceBackend::Windows | TraceBackend::Macos)
-                ) || (backend == Some(TraceBackend::Linux)
-                    && cfg!(all(
-                        target_os = "linux",
-                        target_env = "gnu",
-                        any(target_arch = "x86_64", target_arch = "aarch64")
-                    ))) {
-                    TraceCollectorAvailability::Conditional
-                } else {
-                    TraceCollectorAvailability::Unavailable
-                },
-            },
-            file_open_limitation,
-            windows_file_audit_policy: file_policy,
-            windows_handle_manipulation_audit_policy: handle_policy,
-            windows_filtering_platform_connection_audit_policy: network_policy,
-        }
-    }
-
-    /// Serializes the same coverage for foreign-language callers.
-    pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(self)
-    }
+/// A per-run destination for live typed events. Implementations enqueue without
+/// waiting for storage. Sequence numbers in a combined stream are assigned by its writer.
+pub trait TraceSink: Send + Sync + std::fmt::Debug {
+    /// Offers one observation independently of the final report budget.
+    fn emit(&self, event: &DiagnosticTraceEvent);
+    /// Accounts for observations dropped before reaching this sink.
+    fn dropped(&self, count: u64);
 }
 
 impl DiagnosticTraceRecorder {
@@ -716,6 +670,52 @@ impl DiagnosticTrace {
             output.push_str("\n  Trace truncated by the configured event budget.");
         }
         output
+    }
+}
+
+impl DiagnosticTraceSupport {
+    /// Queries the built-in trace coverage without starting a workload.
+    pub fn current() -> Self {
+        Self::for_backend(TraceBackend::current())
+    }
+
+    fn for_backend(backend: Option<TraceBackend>) -> Self {
+        #[cfg(target_os = "windows")]
+        let (file_policy, handle_policy, network_policy) = backend
+            .filter(|b| *b == TraceBackend::Windows)
+            .map(|_| windows_audit::policies())
+            .unwrap_or_default();
+        #[cfg(not(target_os = "windows"))]
+        let (file_policy, handle_policy, network_policy) = (None, None, None);
+        let file_open_limitation = backend.map(TraceBackend::coverage_hint);
+        Self {
+            backend,
+            collectors: TraceCollectors {
+                lifecycle: TraceCollectorAvailability::Available,
+                native_operations: if matches!(
+                    backend,
+                    Some(TraceBackend::Windows | TraceBackend::Macos)
+                ) || (backend == Some(TraceBackend::Linux)
+                    && cfg!(all(
+                        target_os = "linux",
+                        target_env = "gnu",
+                        any(target_arch = "x86_64", target_arch = "aarch64")
+                    ))) {
+                    TraceCollectorAvailability::Conditional
+                } else {
+                    TraceCollectorAvailability::Unavailable
+                },
+            },
+            file_open_limitation,
+            windows_file_audit_policy: file_policy,
+            windows_handle_manipulation_audit_policy: handle_policy,
+            windows_filtering_platform_connection_audit_policy: network_policy,
+        }
+    }
+
+    /// Serializes the same coverage for foreign-language callers.
+    pub fn to_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(self)
     }
 }
 

@@ -2,16 +2,6 @@
 
 //! Exhaustive portable capability-report contract, with no native execution.
 
-use std::collections::BTreeSet;
-
-use cageforge::{
-    BackendCapabilities, BackendCapability, BackendContractError, BackendDiagnostic,
-    DiagnosticCategory, DiagnosticResourceKind, DiagnosticStage, SandboxExecutionError,
-};
-use cageforge_cli::CliError;
-
-use super::snapshot;
-
 // One test-only list defines both iteration and an exhaustive match. A new
 // BackendCapability variant cannot be added without extending this mapping.
 macro_rules! matrix {
@@ -22,6 +12,16 @@ macro_rules! matrix {
         }
     };
 }
+
+use std::collections::BTreeSet;
+
+use cageforge::{
+    BackendCapabilities, BackendCapability, BackendContractError, BackendDiagnostic,
+    DiagnosticCategory, DiagnosticResourceKind, DiagnosticStage, SandboxExecutionError,
+};
+use cageforge_cli::CliError;
+
+use super::snapshot;
 
 matrix! {
     CommandExecution => "Command execution",

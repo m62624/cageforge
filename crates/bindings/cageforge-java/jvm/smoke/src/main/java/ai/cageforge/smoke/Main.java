@@ -546,6 +546,28 @@ public final class Main {
                 }
                 System.out.println("stdin-eof=ok");
             }
+            System.out.println("stage=null-stdin");
+            String nullInputToml = toml + """
+
+                    [profiles.smoke.command.stdio]
+                    stdin = "null"
+                    """;
+            List<String> probe = windows
+                    ? List.of(processFixture.toString(), "stdin-probe")
+                    : List.of("/bin/sh", "-c", "if read -r line; then exit 8; fi; echo eof; echo probe-error >&2");
+            try (Cageforge runtime = openRuntime(nullInputToml, context, probe.get(0));
+                 SandboxProcess process = runtime.launch(probe)) {
+                if (process.getStdin() != null || process.getStdout() == null || process.getStderr() == null) {
+                    throw new CageforgeException("an explicit null stdin must keep inherited output pipes");
+                }
+                Integer status = process.waitForAsync().get(WAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS).getExitCode();
+                String output = new String(process.getStdout().readAllBytes(), StandardCharsets.UTF_8);
+                String error = new String(process.getStderr().readAllBytes(), StandardCharsets.UTF_8);
+                if (!Integer.valueOf(0).equals(status) || !output.strip().equals("eof") || !error.contains("probe-error")) {
+                    throw new CageforgeException("unexpected child streams with null stdin");
+                }
+                System.out.println("null-stdin=ok");
+            }
             System.out.println("stage=stdio-routing");
             String nonPipedToml = toml + """
 

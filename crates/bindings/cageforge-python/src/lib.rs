@@ -11,12 +11,15 @@
 #![deny(missing_docs)]
 #![deny(unsafe_code)]
 
-use std::io::{Read, Write};
+mod error;
+mod grants;
+mod process;
+mod setup;
+
+use error::*;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
-
-#[cfg(target_os = "linux")]
-use std::time::Duration;
 
 use cageforge::{BackendDiagnostic, ProcessAccessError};
 use pyo3::PyTypeInfo;
@@ -159,89 +162,34 @@ create_exception!(
     "The requested Cageforge operation is unavailable on this platform."
 );
 
-struct RuntimeState {
-    backend: Box<dyn cageforge::DynSandbox>,
-    context: cageforge::PathResolutionContext,
-    effective: cageforge::EffectiveSandbox,
-    profile_command: Option<cageforge::CommandRequest>,
-    preflight_required: bool,
-    approved_program: Option<String>,
-    preflight_plan: Option<cageforge::PreflightPlan>,
-    source: cageforge::ProfileSourceContext,
-}
-
-struct LifecycleState {
-    closing: bool,
-    closed: bool,
-    active_operations: usize,
-}
-
-struct ChildState {
-    warnings: Vec<cageforge::LaunchWarning>,
-    child: Mutex<Box<dyn cageforge::SandboxChild<Error = cageforge::SandboxExecutionError> + Send>>,
-    stdin: Mutex<Option<Box<dyn Write + Send>>>,
-    stdout: Mutex<Option<Box<dyn Read + Send>>>,
-    stderr: Mutex<Option<Box<dyn Read + Send>>>,
-    completed_status: Mutex<Option<Option<i32>>>,
-    lifecycle: Mutex<LifecycleState>,
-    no_active_operations: Condvar,
-}
-
 struct OperationGuard {
     state: Arc<ChildState>,
 }
 
-// Keep native errors typed until the detached operation has released its
-// locks. Construct Python exceptions and attach reports only afterwards.
-enum ProcessCallError {
-    Process(ProcessAccessError),
-    Stream(ProcessAccessError),
-    Native(cageforge::SandboxExecutionError),
-    CloseWithRelated {
-        primary: Box<Self>,
-        secondary: ProcessAccessError,
-    },
-}
-
-impl Drop for OperationGuard {
-    fn drop(&mut self) {
-        let Ok(mut lifecycle) = self.state.lifecycle.lock() else {
-            return;
-        };
-        lifecycle.active_operations = lifecycle.active_operations.saturating_sub(1);
-        if lifecycle.active_operations == 0 {
-            self.state.no_active_operations.notify_all();
-        }
-    }
-}
-
-/// Runtime paths deliberately supplied by the host application.
+/// One bounded page of persistent-grant metadata.
+#[gen_stub_pyclass]
+#[pyclass(frozen, skip_from_py_object, module = "cageforge._cageforge")]
 #[derive(Clone)]
-#[gen_stub_pyclass]
-#[pyclass(frozen, get_all, skip_from_py_object, module = "cageforge._cageforge")]
-pub struct RuntimeContext {
-    /// Absolute process current directory.
-    pub current_directory: PathBuf,
-    /// Optional absolute replacement for the platform minimal path.
-    pub minimal_path: Option<PathBuf>,
+pub struct GrantPage {
+    /// Page entries.
+    #[pyo3(get)]
+    pub entries: Vec<GrantSummary>,
+    /// Cursor for the next page, if any.
+    #[pyo3(get)]
+    pub next_cursor: Option<GrantPageCursor>,
 }
 
-/// An advisory from preparation of this launch.
+/// A launched sandbox process and its detached standard streams.
 #[gen_stub_pyclass]
-#[pyclass(frozen, get_all, module = "cageforge._cageforge")]
-pub struct LaunchWarning {
-    /// Stable machine-readable identifier.
-    pub code: String,
-    /// Short user-facing explanation.
-    pub message: String,
+#[pyclass(module = "cageforge._cageforge")]
+pub struct SandboxProcess {
+    state: Arc<ChildState>,
 }
 
-/// The result of a completed sandbox process.
-#[gen_stub_pyclass]
-#[pyclass(frozen, get_all, module = "cageforge._cageforge")]
-pub struct ProcessResult {
-    /// The exit code, or `None` when the OS reports signal-style termination.
-    pub exit_code: Option<i32>,
+struct ChildState {
+    child: cageforge::SharedChild,
+    lifecycle: Mutex<LifecycleState>,
+    no_active_operations: Condvar,
 }
 
 /// A reusable resolved Cageforge runtime.
@@ -249,39 +197,6 @@ pub struct ProcessResult {
 #[pyclass(module = "cageforge._cageforge")]
 pub struct Cageforge {
     state: Arc<Mutex<Option<Arc<RuntimeState>>>>,
-}
-
-/// A structured, non-authoritative permission request for one launch plan.
-#[gen_stub_pyclass]
-#[pyclass(module = "cageforge._cageforge")]
-pub struct PermissionRequest {
-    inner: Option<cageforge::PermissionRequest>,
-}
-
-/// One typed local-IPC endpoint requested by a preflight plan.
-#[gen_stub_pyclass]
-#[pyclass(frozen, get_all, module = "cageforge._cageforge")]
-pub struct LocalIpcEndpoint {
-    /// Unix socket endpoint kind (`unix_socket`).
-    pub kind: String,
-    /// Validated native endpoint value without the transport prefix.
-    pub value: String,
-}
-
-/// Stable identity of one exact permission request.
-#[gen_stub_pyclass]
-#[pyclass(frozen, from_py_object, module = "cageforge._cageforge")]
-#[derive(Clone)]
-pub struct GrantId {
-    inner: cageforge::GrantId,
-}
-
-/// Opaque cursor for one permission-store snapshot.
-#[gen_stub_pyclass]
-#[pyclass(frozen, from_py_object, module = "cageforge._cageforge")]
-#[derive(Clone)]
-pub struct GrantPageCursor {
-    inner: cageforge::GrantPageCursor,
 }
 
 /// Safe metadata for one persistent permission grant.
@@ -315,17 +230,95 @@ pub struct GrantSummary {
     pub expires_at: Option<u64>,
 }
 
-/// One bounded page of persistent-grant metadata.
+struct RuntimeState {
+    backend: Box<dyn cageforge::DynSandbox>,
+    context: cageforge::PathResolutionContext,
+    effective: cageforge::EffectiveSandbox,
+    profile_command: Option<cageforge::CommandRequest>,
+    preflight_required: bool,
+    approved_program: Option<String>,
+    preflight_plan: Option<cageforge::PreflightPlan>,
+    source: cageforge::ProfileSourceContext,
+}
+
+struct LifecycleState {
+    closing: bool,
+    closed: bool,
+    active_operations: usize,
+}
+
+/// Stable identity of one exact permission request.
 #[gen_stub_pyclass]
-#[pyclass(frozen, skip_from_py_object, module = "cageforge._cageforge")]
+#[pyclass(frozen, from_py_object, module = "cageforge._cageforge")]
 #[derive(Clone)]
-pub struct GrantPage {
-    /// Page entries.
-    #[pyo3(get)]
-    pub entries: Vec<GrantSummary>,
-    /// Cursor for the next page, if any.
-    #[pyo3(get)]
-    pub next_cursor: Option<GrantPageCursor>,
+pub struct GrantId {
+    inner: cageforge::GrantId,
+}
+
+/// Opaque cursor for one permission-store snapshot.
+#[gen_stub_pyclass]
+#[pyclass(frozen, from_py_object, module = "cageforge._cageforge")]
+#[derive(Clone)]
+pub struct GrantPageCursor {
+    inner: cageforge::GrantPageCursor,
+}
+
+// Keep native errors typed until the detached operation has released its
+// locks. Construct Python exceptions and attach reports only afterwards.
+enum ProcessCallError {
+    Process(ProcessAccessError),
+    Stream(ProcessAccessError),
+    Native(cageforge::SandboxExecutionError),
+    CloseWithRelated {
+        primary: Box<Self>,
+        secondary: ProcessAccessError,
+    },
+}
+
+/// Runtime paths deliberately supplied by the host application.
+#[derive(Clone)]
+#[gen_stub_pyclass]
+#[pyclass(frozen, get_all, skip_from_py_object, module = "cageforge._cageforge")]
+pub struct RuntimeContext {
+    /// Absolute process current directory.
+    pub current_directory: PathBuf,
+    /// Optional absolute replacement for the platform minimal path.
+    pub minimal_path: Option<PathBuf>,
+}
+
+/// An advisory from preparation of this launch.
+#[gen_stub_pyclass]
+#[pyclass(frozen, get_all, module = "cageforge._cageforge")]
+pub struct LaunchWarning {
+    /// Stable machine-readable identifier.
+    pub code: String,
+    /// Short user-facing explanation.
+    pub message: String,
+}
+
+/// The result of a completed sandbox process.
+#[gen_stub_pyclass]
+#[pyclass(frozen, get_all, module = "cageforge._cageforge")]
+pub struct ProcessResult {
+    /// The exit code, or `None` when the OS reports signal-style termination.
+    pub exit_code: Option<i32>,
+}
+
+/// A structured, non-authoritative permission request for one launch plan.
+#[gen_stub_pyclass]
+#[pyclass(module = "cageforge._cageforge")]
+pub struct PermissionRequest {
+    inner: Option<cageforge::PermissionRequest>,
+}
+
+/// One typed local-IPC endpoint requested by a preflight plan.
+#[gen_stub_pyclass]
+#[pyclass(frozen, get_all, module = "cageforge._cageforge")]
+pub struct LocalIpcEndpoint {
+    /// Unix socket endpoint kind (`unix_socket`).
+    pub kind: String,
+    /// Validated native endpoint value without the transport prefix.
+    pub value: String,
 }
 
 /// Result of removing one persistent grant.
@@ -363,772 +356,49 @@ pub struct PermissionStore {
     path: PathBuf,
 }
 
-/// A launched sandbox process and its detached standard streams.
-#[gen_stub_pyclass]
-#[pyclass(module = "cageforge._cageforge")]
-pub struct SandboxProcess {
-    state: Arc<ChildState>,
-}
-
 /// Explicit Windows setup operations, matching the JVM binding.
 #[gen_stub_pyclass]
 #[pyclass(module = "cageforge._cageforge")]
 pub struct WindowsSetup;
 
-fn configuration_error(error: impl ToString) -> PyErr {
-    CageforgeConfigurationError::new_err(error.to_string())
+/// Access required on the directory being inspected.
+#[pyo3_stub_gen::derive::gen_stub_pyclass_enum]
+#[pyclass(eq, frozen, skip_from_py_object, module = "cageforge._cageforge")]
+#[derive(Clone, Copy, PartialEq)]
+pub enum OwnerDirectoryPolicy {
+    /// Other accounts may read and traverse the directory.
+    #[pyo3(name = "EXCLUSIVE_WRITE")]
+    ExclusiveWrite,
+    /// Only trusted principals may access the directory.
+    #[pyo3(name = "EXCLUSIVE_ACCESS")]
+    ExclusiveAccess,
 }
 
-fn runtime_input_error(error: cageforge::RuntimeInputError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgeConfigurationError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-fn configuration_diagnostic_error(error: impl Into<cageforge::ReportedConfigError>) -> PyErr {
-    let error = error.into();
-    let diagnostic = error.error().diagnostic();
-    let report = error.report();
-    let exception = CageforgeConfigurationError::new_err(report.render_human());
-    Python::attach(|py| {
-        let value = exception.value(py);
-        let set_result = (|| -> PyResult<()> {
-            value.setattr("diagnostic_json", report.to_json().ok())?;
-            value.setattr("code", diagnostic.code())?;
-            value.setattr("category", diagnostic.category())?;
-            value.setattr("hint", diagnostic.hint())?;
-            value.setattr(
-                "config_path",
-                diagnostic
-                    .config_path()
-                    .map(|path| path.display().to_string()),
-            )?;
-            value.setattr("profile", diagnostic.profile())?;
-            value.setattr(
-                "platform",
-                diagnostic.platform().map(|platform| platform.as_str()),
-            )?;
-            value.setattr("field", diagnostic.field())?;
-            value.setattr("command", diagnostic.command())?;
-            value.setattr("line", diagnostic.location().map(|location| location.line))?;
-            value.setattr(
-                "column",
-                diagnostic.location().map(|location| location.column),
-            )?;
-            Ok(())
-        })();
-        if let Err(attribute_error) = set_result {
-            return attribute_error;
-        }
-        exception
-    })
-}
-
-fn initialization_error(error: impl ToString) -> PyErr {
-    CageforgeInitializationError::new_err(error.to_string())
-}
-
-fn initialization_diagnostic_error(error: cageforge::NativeSandboxError) -> PyErr {
-    let report = cageforge::native_diagnostic_report(&error);
-    attach_diagnostic_report(
-        CageforgeInitializationError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-fn launch_error(error: impl ToString) -> PyErr {
-    CageforgeLaunchError::new_err(error.to_string())
-}
-
-fn launch_diagnostic_error(
-    source: &cageforge::ProfileSourceContext,
-    command: &cageforge::CommandRequest,
-    error: &(dyn std::error::Error + 'static),
-) -> PyErr {
-    let report = cageforge::native_diagnostic_report_with_source(
-        source,
-        Some(command.command().program()),
-        error,
-    );
-    let command = display_command(command);
-    let diagnostic =
-        cageforge::config_diagnostic_for_runtime_failure(source, Some(&command), error);
-    let exception = CageforgeLaunchError::new_err(report.render_human());
-    Python::attach(|py| {
-        let value = exception.value(py);
-        let set_result = (|| -> PyResult<()> {
-            value.setattr("diagnostic_json", report.to_json().ok())?;
-            value.setattr("code", diagnostic.code())?;
-            value.setattr("category", diagnostic.category())?;
-            value.setattr("hint", diagnostic.hint())?;
-            value.setattr(
-                "config_path",
-                diagnostic
-                    .config_path()
-                    .map(|path| path.display().to_string()),
-            )?;
-            value.setattr("profile", diagnostic.profile())?;
-            value.setattr(
-                "platform",
-                diagnostic.platform().map(|platform| platform.as_str()),
-            )?;
-            value.setattr("field", diagnostic.field())?;
-            value.setattr("command", diagnostic.command())?;
-            value.setattr("line", diagnostic.location().map(|location| location.line))?;
-            value.setattr(
-                "column",
-                diagnostic.location().map(|location| location.column),
-            )?;
-            Ok(())
-        })();
-        if let Err(attribute_error) = set_result {
-            return attribute_error;
-        }
-        exception
-    })
-}
-
-fn permission_error(error: impl ToString) -> PyErr {
-    CageforgePermissionError::new_err(error.to_string())
-}
-
-fn permission_model_error(error: cageforge::PermissionError) -> PyErr {
-    let report = cageforge::permission_diagnostic_report(&error);
-    attach_diagnostic_report(
-        CageforgePermissionError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-fn preflight_permission_error(error: cageforge::PreflightError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgePermissionError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-fn preflight_permission_access_error(error: cageforge::PreflightAccessError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgePermissionError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-fn preflight_escalation_access_error(error: cageforge::PreflightAccessError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgeEscalationError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-fn escalation_model_error(error: cageforge::PermissionError) -> PyErr {
-    let report = cageforge::permission_diagnostic_report(&error);
-    attach_diagnostic_report(
-        CageforgeEscalationError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-fn preflight_escalation_error(error: cageforge::PreflightError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgeEscalationError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-fn escalation_error(error: impl ToString) -> PyErr {
-    CageforgeEscalationError::new_err(error.to_string())
-}
-
-fn store_error(error: cageforge::StoreError) -> PyErr {
-    let report = cageforge::store_diagnostic_report(&error);
-    let message = report.render_human();
-    let exception = match error {
-        cageforge::StoreError::PathNotAbsolute { .. } => CageforgeStorePathError::new_err(message),
-        cageforge::StoreError::GrantNotFound => CageforgeGrantNotFoundError::new_err(message),
-        cageforge::StoreError::ListingSnapshotExpired => {
-            CageforgeListingSnapshotExpiredError::new_err(message)
-        }
-        cageforge::StoreError::InvalidGrantId => CageforgeInvalidGrantIdError::new_err(message),
-        cageforge::StoreError::InvalidCursor => CageforgeInvalidCursorError::new_err(message),
-        cageforge::StoreError::InvalidPageSize { .. } => {
-            CageforgeInvalidPageSizeError::new_err(message)
-        }
-        cageforge::StoreError::StoreLocked { .. } => CageforgeStoreLockedError::new_err(message),
-        cageforge::StoreError::Read { .. } => CageforgeStoreReadError::new_err(message),
-        cageforge::StoreError::Write { .. } => CageforgeStoreWriteError::new_err(message),
-        cageforge::StoreError::Format { .. } => CageforgeStoreFormatError::new_err(message),
-        cageforge::StoreError::UnsupportedSchema(_)
-        | cageforge::StoreError::Poisoned
-        | cageforge::StoreError::GrantMismatch
-        | cageforge::StoreError::NonPersistentGrant => CageforgeStoreError::new_err(message),
-    };
-    attach_diagnostic_report(exception, &report)
-}
-
-fn attach_diagnostic_report(exception: PyErr, report: &cageforge::DiagnosticReport) -> PyErr {
-    Python::attach(|py| {
-        match exception
-            .value(py)
-            .setattr("diagnostic_json", report.to_json().ok())
-        {
-            Ok(()) => exception,
-            Err(error) => error,
-        }
-    })
-}
-
-fn open_journal(path: Option<&Path>) -> PyResult<Option<cageforge::TraceJournal>> {
-    path.map(cageforge::TraceJournal::open)
-        .transpose()
-        .map_err(|error| {
-            let report = cageforge::diagnostic_log_open_report(&error);
-            attach_diagnostic_report(
-                CageforgeStreamError::new_err(report.render_human()),
-                &report,
-            )
-        })
-}
-
-fn process_call_error(error: ProcessCallError) -> PyErr {
-    let report = process_call_report(&error);
-    let message = report.render_human();
-    let exception = if matches!(error, ProcessCallError::Stream(_)) {
-        CageforgeStreamError::new_err(message)
-    } else {
-        CageforgeProcessError::new_err(message)
-    };
-    attach_diagnostic_report(exception, &report)
-}
-
-fn process_call_report(error: &ProcessCallError) -> cageforge::DiagnosticReport {
-    match error {
-        ProcessCallError::Process(error) | ProcessCallError::Stream(error) => {
-            error.diagnostic_report()
-        }
-        ProcessCallError::Native(error) => cageforge::native_diagnostic_report(error),
-        ProcessCallError::CloseWithRelated { primary, secondary } => {
-            process_call_report(primary).with_related(secondary.diagnostic_report())
-        }
-    }
-}
-
-fn process_error(error: ProcessAccessError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgeProcessError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-fn display_command(command: &cageforge::CommandRequest) -> String {
-    std::iter::once(command.command().program())
-        .chain(
-            command
-                .command()
-                .args()
-                .iter()
-                .map(std::ffi::OsString::as_os_str),
-        )
-        .map(|part| part.to_string_lossy().into_owned())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn permission_set_from_parts(
-    filesystem: Vec<(String, String)>,
-    network: Vec<String>,
-) -> Result<cageforge::PermissionSet, cageforge::PermissionError> {
-    let mut permissions = cageforge::PermissionSet::new();
-    for (operation, path) in filesystem {
-        let operation = match operation.as_str() {
-            "read" => cageforge::FilesystemOperation::Read,
-            "write" => cageforge::FilesystemOperation::Write,
-            "map-executable" => cageforge::FilesystemOperation::MapExecutable,
-            _ => {
-                return Err(cageforge::PermissionError::InvalidCapability {
-                    value: "unknown filesystem operation".to_owned(),
-                });
-            }
+impl Drop for OperationGuard {
+    fn drop(&mut self) {
+        let Ok(mut lifecycle) = self.state.lifecycle.lock() else {
+            return;
         };
-        permissions =
-            permissions.with_filesystem(cageforge::FilesystemCapability::new(operation, path)?);
-    }
-    for endpoint in network {
-        permissions = permissions.with_network(cageforge::NetworkCapability::new(endpoint)?);
-    }
-    Ok(permissions)
-}
-
-#[cfg(target_os = "windows")]
-fn setup_error(error: impl cageforge::BackendDiagnostic) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgeWindowsSetupError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-fn permission_scope(value: &str) -> Result<cageforge::PermissionScope, cageforge::PermissionError> {
-    cageforge::PermissionScope::parse(value)
-}
-
-fn closed_permission_error(kind: &str) -> PyErr {
-    permission_error(format!("Cageforge {kind} is closed"))
-}
-
-fn request_inner(value: &PermissionRequest) -> PyResult<&cageforge::PermissionRequest> {
-    value
-        .inner
-        .as_ref()
-        .ok_or_else(|| closed_permission_error("permission request"))
-}
-
-fn grant_inner(value: &PermissionGrant) -> PyResult<&cageforge::PermissionGrant> {
-    value
-        .inner
-        .as_ref()
-        .ok_or_else(|| closed_permission_error("permission grant"))
-}
-
-fn escalation_inner(
-    value: &PermissionEscalationRequest,
-) -> PyResult<&cageforge::PermissionEscalationPlan> {
-    value
-        .inner
-        .as_ref()
-        .ok_or_else(|| closed_permission_error("permission escalation request"))
-}
-
-fn store_inner(value: &PermissionStore) -> PyResult<&Arc<cageforge::PermissionStore>> {
-    value
-        .inner
-        .as_ref()
-        .ok_or_else(|| closed_permission_error("permission store"))
-}
-
-fn absolute_path(path: PathBuf, name: &str) -> PyResult<PathBuf> {
-    if !path.is_absolute() {
-        return Err(configuration_error(format!(
-            "{name} must be absolute: {path:?}"
-        )));
-    }
-    Ok(path)
-}
-
-fn resolve_workspace_roots(
-    current_directory: &Path,
-    declarations: &[PathBuf],
-) -> Result<Vec<PathBuf>, cageforge::PathResolutionError> {
-    declarations
-        .iter()
-        .map(|declaration| cageforge::resolve_lexical_path(current_directory, declaration))
-        .collect()
-}
-
-fn platform_root(current_directory: &Path) -> PathBuf {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        let _ = current_directory;
-        PathBuf::from("/")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::env::var_os("SystemRoot")
-            .map(PathBuf::from)
-            .and_then(|system_root| system_root.parent().map(Path::to_path_buf))
-            .filter(|root| root.is_absolute())
-            .or_else(|| current_directory.ancestors().last().map(Path::to_path_buf))
-            .unwrap_or_else(|| PathBuf::from(r"C:\"))
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    {
-        current_directory.to_path_buf()
-    }
-}
-
-fn platform_minimal_root(current_directory: &Path) -> PathBuf {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        let _ = current_directory;
-        PathBuf::from("/usr")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        platform_root(current_directory).join(r"Windows\System32")
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    {
-        current_directory.to_path_buf()
-    }
-}
-
-fn runtime_context(
-    current_directory: &Path,
-    workspace_roots: &[PathBuf],
-    minimal_path: Option<&Path>,
-    executable_roots: &[PathBuf],
-) -> Result<cageforge::PathResolutionContext, cageforge::PolicyError> {
-    let mut context = cageforge::PathResolutionContext::new()
-        .with_root(platform_root(current_directory))?
-        .with_minimal_path(
-            minimal_path
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| platform_minimal_root(current_directory)),
-        )?
-        .with_current_directory(current_directory.to_path_buf())?;
-
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        context = context
-            .with_tmpdir(std::env::temp_dir())?
-            .with_slash_tmp(PathBuf::from("/tmp"))?;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        for path in cageforge::linux_minimal_runtime_aliases() {
-            context = context.with_minimal_path(path)?;
+        lifecycle.active_operations = lifecycle.active_operations.saturating_sub(1);
+        if lifecycle.active_operations == 0 {
+            self.state.no_active_operations.notify_all();
         }
     }
-    #[cfg(target_os = "windows")]
-    {
-        context = context.with_tmpdir(std::env::temp_dir())?;
-    }
-    for root in workspace_roots {
-        context = context.with_workspace_root(root.clone())?;
-    }
-    for root in executable_roots {
-        context = context.with_executable_root(root.clone())?;
-    }
-    Ok(context)
 }
 
-fn runtime_inputs(
-    profile: &cageforge::ResolvedProfile,
-    current_directory: &Path,
-    minimal_path: Option<&Path>,
-) -> Result<
-    (
-        cageforge::PathResolutionContext,
-        cageforge::EffectiveSandbox,
-    ),
-    cageforge::RuntimeInputError,
-> {
-    let (context, effective, _, _) =
-        runtime_inputs_with_ceiling(profile, current_directory, minimal_path)?;
-    Ok((context, effective))
-}
-
-fn runtime_inputs_with_ceiling(
-    profile: &cageforge::ResolvedProfile,
-    current_directory: &Path,
-    minimal_path: Option<&Path>,
-) -> Result<
-    (
-        cageforge::PathResolutionContext,
-        cageforge::EffectiveSandbox,
-        cageforge::EnvironmentSpec,
-        cageforge::PolicyCeiling,
-    ),
-    cageforge::RuntimeInputError,
-> {
-    let workspace_roots = resolve_workspace_roots(current_directory, profile.workspace_roots())?;
-    let context = runtime_context(
-        current_directory,
-        &workspace_roots,
-        minimal_path,
-        profile.executable_roots(),
-    )?;
-    let environment = profile
-        .command()
-        .map(|command| command.environment().clone())
-        .unwrap_or_default();
-    let ceiling_policy = if matches!(
-        profile.approval().mode(),
-        cageforge::PermissionMode::OnDemand | cageforge::PermissionMode::PreflightAndOnDemand
-    ) {
-        cageforge::SandboxPolicy::full_access()
-            .with_windows_named_pipe_mode(profile.policy().network().windows_named_pipe_mode())?
-    } else {
-        profile.policy().clone()
-    };
-    let mut ceiling = cageforge::PolicyCeiling::new(ceiling_policy, environment.clone());
-    if !workspace_roots.is_empty() {
-        ceiling = ceiling.with_workspace_roots(workspace_roots.clone())?;
-    }
-    let mut composition =
-        cageforge::CompositionRequest::new(profile.policy(), &environment, &ceiling);
-    if !workspace_roots.is_empty() {
-        composition = composition.with_workspace_roots(workspace_roots)?;
-    }
-    let effective = cageforge::compose(composition)?;
-    Ok((context, effective, environment, ceiling))
-}
-
-fn native_backend(
-    native_directory: &Path,
-    network_gateway: cageforge::GatewayConfig,
-) -> Result<Box<dyn cageforge::DynSandbox>, cageforge::NativeSandboxError> {
-    #[cfg(target_os = "linux")]
-    {
-        let config = cageforge::NativeSandboxConfig::new()
-            .with_system_then_bundled_bubblewrap()
-            .with_resource_directory(native_directory.to_path_buf())
-            .with_hardening_helper_path(native_directory.join("cageforge-linux-helper"))
-            .with_network_gateway(network_gateway)
-            .with_default_timeout(Duration::from_secs(300))
-            .map_err(|source| cageforge::NativeSandboxError::Initialization {
-                source: Box::new(source),
-            })?;
-        return cageforge::native_sandbox_with(config);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let config = cageforge::NativeSandboxConfig::new()
-            .with_helper_executable(native_directory.join("cageforge-macos-helper"))
-            .map_err(|source| cageforge::NativeSandboxError::Initialization {
-                source: Box::new(source),
-            })?
-            .with_network_gateway(network_gateway);
-        return cageforge::native_sandbox_with(config);
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let setup = cageforge::WindowsSetupConfig::new()
-            .with_setup_helper_path(native_directory.join("cageforge-windows-setup.exe"))
-            .map_err(|source| cageforge::NativeSandboxError::Initialization {
-                source: Box::new(source),
-            })?
-            .with_command_runner_path(native_directory.join("cageforge-windows-command-runner.exe"))
-            .map_err(|source| cageforge::NativeSandboxError::Initialization {
-                source: Box::new(source),
-            })?;
-        return cageforge::native_sandbox_with(
-            cageforge::NativeSandboxConfig::new()
-                .with_setup(setup)
-                .with_network_gateway(network_gateway),
-        );
-    }
-    #[allow(unreachable_code)]
-    {
-        let _ = native_directory;
-        let _ = network_gateway;
-        Err(cageforge::NativeSandboxError::UnsupportedPlatform {
-            target_os: std::env::consts::OS,
-        })
-    }
-}
-
-fn native_target_value() -> String {
-    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
-}
-
-fn native_directory(module: &Bound<'_, PyModule>) -> PyResult<PathBuf> {
-    if let Some(override_path) = std::env::var_os("CAGEFORGE_NATIVE_DIR") {
-        let directory = absolute_path(PathBuf::from(override_path), "CAGEFORGE_NATIVE_DIR")?;
-        validate_native_resources(&directory)?;
-        return Ok(directory);
-    }
-    let filename = module
-        .filename()
-        .map_err(initialization_error)?
-        .to_str()
-        .map_err(|_| initialization_error("extension filename is not valid UTF-8"))?
-        .to_owned();
-    let package_directory = Path::new(&filename)
-        .parent()
-        .ok_or_else(|| initialization_error("extension has no package directory"))?;
-    let directory = package_directory.join("native").join(native_target_value());
-    validate_native_resources(&directory)?;
-    Ok(directory)
-}
-
-fn validate_native_resources(directory: &Path) -> PyResult<()> {
-    use cageforge::PackagedNativeResource as Resource;
-    let resources: &[Resource] = if cfg!(target_os = "linux") {
-        &[
-            Resource::LinuxHelper,
-            Resource::Bubblewrap,
-            Resource::BubblewrapDigest,
-            Resource::BubblewrapLicense,
-        ]
-    } else if cfg!(target_os = "macos") {
-        &[Resource::MacosHelper]
-    } else if cfg!(target_os = "windows") {
-        &[Resource::WindowsSetup, Resource::WindowsRunner]
-    } else {
-        &[]
-    };
-    for &resource in resources {
-        if !directory.join(resource.file_name()).is_file() {
-            return Err(initialization_diagnostic_error(
-                cageforge::NativeSandboxError::Initialization {
-                    source: Box::new(cageforge::NativeResourceError::Unavailable { resource }),
-                },
-            ));
+impl ChildState {
+    fn new(
+        child: Box<dyn cageforge::SandboxChild<Error = cageforge::SandboxExecutionError> + Send>,
+    ) -> Self {
+        Self {
+            child: cageforge::SharedChild::new(child),
+            lifecycle: Mutex::new(LifecycleState {
+                closing: false,
+                closed: false,
+                active_operations: 0,
+            }),
+            no_active_operations: Condvar::new(),
         }
-    }
-    Ok(())
-}
-
-fn module_native_directory(py: Python<'_>) -> PyResult<PathBuf> {
-    let imported = py
-        .import("cageforge._cageforge")
-        .map_err(initialization_error)?;
-    let module = imported
-        .cast_into::<PyModule>()
-        .map_err(|error| initialization_error(error.to_string()))?;
-    native_directory(&module)
-}
-
-fn config_from_toml(toml: &str) -> Result<cageforge::Config, cageforge::ReportedConfigError> {
-    cageforge::Config::from_toml_reported(toml)
-}
-
-fn normalize_toml_source(toml: String) -> String {
-    toml.replace("\r\n", "\n").replace('\r', "\n")
-}
-
-fn build_preflight_request(
-    toml: &str,
-    profile_name: Option<&str>,
-    context: &(PathBuf, Option<PathBuf>),
-    tool_id: String,
-    tool_version: String,
-    manifest_digest: String,
-    config_digest: String,
-) -> PyResult<cageforge::PermissionRequest> {
-    let config = config_from_toml(toml).map_err(configuration_diagnostic_error)?;
-    let profile = resolve_profile(&config, profile_name).map_err(configuration_diagnostic_error)?;
-    let (resolution, effective, environment, ceiling) =
-        runtime_inputs_with_ceiling(&profile, &context.0, context.1.as_deref())
-            .map_err(runtime_input_error)?;
-    let identity = cageforge::PreflightIdentity::new(
-        tool_id,
-        tool_version,
-        manifest_digest,
-        config_digest,
-        cageforge::PlatformId::current().map_err(|error| configuration_error(error.to_string()))?,
-        std::env::consts::ARCH,
-    );
-    let plan = cageforge::PreflightPlan::from_policy_with_ceiling(
-        profile.policy(),
-        &resolution,
-        effective,
-        &environment,
-        &ceiling,
-        identity,
-    )
-    .map_err(preflight_permission_error)?;
-    if let Some(command) = profile.command() {
-        return plan
-            .with_process_program(command.command().program().to_string_lossy().into_owned())
-            .map(|plan| plan.request().clone())
-            .map_err(preflight_permission_error);
-    }
-    Ok(plan.request().clone())
-}
-
-fn preflight_identity(
-    request: Option<&cageforge::PermissionRequest>,
-    toml: &str,
-) -> Result<cageforge::PreflightIdentity, String> {
-    if let Some(request) = request {
-        return Ok(cageforge::PreflightIdentity::new(
-            request.tool_id(),
-            request.tool_version(),
-            request.manifest_digest(),
-            request.config_digest(),
-            request.platform(),
-            request.architecture(),
-        ));
-    }
-    Ok(cageforge::PreflightIdentity::new(
-        "cageforge-python",
-        env!("CARGO_PKG_VERSION"),
-        cageforge::sha256_digest(b"cageforge-python"),
-        cageforge::sha256_digest(toml.as_bytes()),
-        cageforge::PlatformId::current().map_err(|error| error.to_string())?,
-        std::env::consts::ARCH,
-    ))
-}
-
-fn resolve_profile(
-    config: &cageforge::Config,
-    profile_name: Option<&str>,
-) -> Result<cageforge::ResolvedProfile, cageforge::ReportedConfigError> {
-    let platform =
-        cageforge::PlatformId::current().map_err(|error| cageforge::ConfigError::InvalidValue {
-            profile: profile_name.unwrap_or("default").to_owned(),
-            field: "platform".to_owned(),
-            value: error.to_string(),
-            context: None,
-        })?;
-    match profile_name {
-        Some(name) if !name.is_empty() => config.resolve_for_platform(name, platform),
-        _ => config.resolve_default_for_platform(platform),
-    }
-    .map_err(|error| config.report_error(error))
-}
-
-fn command_request(
-    state: &RuntimeState,
-    argv: Vec<String>,
-) -> Result<cageforge::CommandRequest, String> {
-    if argv.is_empty() {
-        return state
-            .profile_command
-            .clone()
-            .ok_or_else(|| "profile has no command; pass a non-empty argv".to_string());
-    }
-    let mut parts = argv.into_iter();
-    let Some(program) = parts.next() else {
-        return Err("command argv must not be empty".to_string());
-    };
-    let spec = cageforge::CommandSpec::new(program)
-        .and_then(|spec| spec.with_args(parts))
-        .map_err(|error| error.to_string())?;
-    let mut request =
-        cageforge::CommandRequest::new(spec).with_stdio(cageforge::StdioSpec::captured());
-    if let Some(template) = &state.profile_command {
-        request = request
-            .with_environment(template.environment().clone())
-            .with_stdio(template.stdio())
-            .with_timeout_policy(template.timeout_policy());
-        if let Some(directory) = template.working_directory() {
-            request = request
-                .with_working_directory(directory.to_path_buf())
-                .map_err(|error| error.to_string())?;
-        }
-    }
-    Ok(request)
-}
-
-fn status_value(status: Option<std::process::ExitStatus>) -> Option<Option<i32>> {
-    status.map(|value| value.code())
-}
-
-#[gen_stub_pymethods]
-#[pymethods]
-impl RuntimeContext {
-    #[new]
-    #[pyo3(signature = (current_directory=None, minimal_path=None))]
-    fn new(current_directory: Option<PathBuf>, minimal_path: Option<PathBuf>) -> PyResult<Self> {
-        let current_directory = current_directory
-            .or_else(|| std::env::current_dir().ok())
-            .ok_or_else(|| configuration_error("cannot determine current directory"))?;
-        Ok(Self {
-            current_directory: absolute_path(current_directory, "current_directory")?,
-            minimal_path: minimal_path
-                .map(|path| absolute_path(path, "minimal_path"))
-                .transpose()?,
-        })
     }
 }
 
@@ -1201,7 +471,7 @@ impl Cageforge {
                 let config = config_from_toml(&toml).map_err(configuration_diagnostic_error)?;
                 let profile = resolve_profile(&config, profile_name.as_deref())
                     .map_err(configuration_diagnostic_error)?;
-                runtime_inputs(&profile, &context.0, context.1.as_deref())
+                cageforge::ProfileInputs::resolve(&profile, &context.0, context.1.as_deref())
                     .map(|_| ())
                     .map_err(runtime_input_error)
             })
@@ -1252,16 +522,22 @@ impl Cageforge {
             let config = config_from_toml(&toml).map_err(configuration_diagnostic_error)?;
             let profile = resolve_profile(&config, profile_name.as_deref())
                 .map_err(configuration_diagnostic_error)?;
-            let (resolution, effective, environment, ceiling) =
-                runtime_inputs_with_ceiling(&profile, &context.0, context.1.as_deref())
+            let inputs =
+                cageforge::ProfileInputs::resolve(&profile, &context.0, context.1.as_deref())
                     .map_err(runtime_input_error)?;
+            let resolution = inputs.context().clone();
             if profile.approval().mode() == cageforge::PermissionMode::Disabled {
-                let backend = native_backend(&module_directory, profile.network_gateway().clone())
-                    .map_err(initialization_diagnostic_error)?;
+                let backend = cageforge::packaged_sandbox(
+                    &module_directory,
+                    profile.network_gateway().clone(),
+                )
+                .map_err(initialization_diagnostic_error)?;
                 return Ok::<_, PyErr>(RuntimeState {
                     backend,
                     context: resolution,
-                    effective: effective.clone(),
+                    effective: inputs
+                        .into_base()
+                        .map_err(preflight_permission_access_error)?,
                     profile_command: profile.command().cloned(),
                     preflight_required: false,
                     approved_program: None,
@@ -1271,23 +547,9 @@ impl Cageforge {
             }
             let identity =
                 preflight_identity(request.as_ref(), &toml).map_err(configuration_error)?;
-            let plan = cageforge::PreflightPlan::from_policy_with_ceiling(
-                profile.policy(),
-                &resolution,
-                effective.clone(),
-                &environment,
-                &ceiling,
-                identity,
-            )
-            .map_err(preflight_permission_error)?;
-            let plan = if let Some(command) = profile.command() {
-                plan.with_process_program(
-                    command.command().program().to_string_lossy().into_owned(),
-                )
-                .map_err(preflight_permission_error)?
-            } else {
-                plan
-            };
+            let plan = inputs
+                .preflight(identity)
+                .map_err(preflight_permission_error)?;
             let mode = profile.approval().mode();
             let requires_grant = matches!(
                 mode,
@@ -1300,18 +562,16 @@ impl Cageforge {
                     .map_err(preflight_permission_error)?
                     .effective()
                     .clone(),
-                None if !requires_grant => effective,
-                None => {
-                    return Err(preflight_permission_access_error(
-                        cageforge::PreflightAccessError::GrantRequired,
-                    ));
-                }
+                None => inputs
+                    .into_base()
+                    .map_err(preflight_permission_access_error)?,
             };
             let approved_program = profile
                 .command()
                 .map(|command| command.command().program().to_string_lossy().into_owned());
-            let backend = native_backend(&module_directory, profile.network_gateway().clone())
-                .map_err(initialization_diagnostic_error)?;
+            let backend =
+                cageforge::packaged_sandbox(&module_directory, profile.network_gateway().clone())
+                    .map_err(initialization_diagnostic_error)?;
             Ok::<_, PyErr>(RuntimeState {
                 backend,
                 context: resolution,
@@ -1379,6 +639,9 @@ impl Cageforge {
     }
 
     /// Launches the profile command, or an explicit argv when supplied.
+    /// Both forms keep the profile's stream modes. With `stdin = "null"` in
+    /// `command.stdio`, the child reads EOF and `process.has_stdin()` is false.
+    /// Use `stdin = "pipe"` only when the host needs to write to the child.
     #[pyo3(signature = (argv=None, *, diagnostic_log=None))]
     fn launch(
         &self,
@@ -1411,27 +674,14 @@ impl Cageforge {
             let backend_request = cageforge::BackendRequest::new(&request, &runtime.effective);
             let source = runtime.source.clone();
             let journal = open_journal(diagnostic_log.as_deref())?;
-            let mut child = cageforge::launch_with_journal(
+            let child = cageforge::launch_with_journal(
                 runtime.backend.as_ref(),
                 backend_request,
                 &runtime.context,
                 journal,
             )
             .map_err(|error| launch_diagnostic_error(&source, &request, &error))?;
-            Ok::<_, PyErr>(ChildState {
-                warnings: child.warnings().to_vec(),
-                stdin: Mutex::new(child.take_stdin()),
-                stdout: Mutex::new(child.take_stdout()),
-                stderr: Mutex::new(child.take_stderr()),
-                child: Mutex::new(child),
-                completed_status: Mutex::new(None),
-                lifecycle: Mutex::new(LifecycleState {
-                    closing: false,
-                    closed: false,
-                    active_operations: 0,
-                }),
-                no_active_operations: Condvar::new(),
-            })
+            Ok::<_, PyErr>(ChildState::new(child))
         })?;
         Ok(SandboxProcess {
             state: Arc::new(child),
@@ -1518,27 +768,14 @@ impl Cageforge {
             let backend_request = cageforge::BackendRequest::new(&request, authorized.effective());
             let source = runtime.source.clone();
             let journal = open_journal(diagnostic_log.as_deref())?;
-            let mut child = cageforge::launch_with_journal(
+            let child = cageforge::launch_with_journal(
                 runtime.backend.as_ref(),
                 backend_request,
                 &context,
                 journal,
             )
             .map_err(|error| launch_diagnostic_error(&source, &request, &error))?;
-            Ok::<_, PyErr>(ChildState {
-                warnings: child.warnings().to_vec(),
-                stdin: Mutex::new(child.take_stdin()),
-                stdout: Mutex::new(child.take_stdout()),
-                stderr: Mutex::new(child.take_stderr()),
-                child: Mutex::new(child),
-                completed_status: Mutex::new(None),
-                lifecycle: Mutex::new(LifecycleState {
-                    closing: false,
-                    closed: false,
-                    active_operations: 0,
-                }),
-                no_active_operations: Condvar::new(),
-            })
+            Ok::<_, PyErr>(ChildState::new(child))
         })?;
         Ok(SandboxProcess {
             state: Arc::new(child),
@@ -1577,906 +814,274 @@ impl Cageforge {
 
 #[gen_stub_pymethods]
 #[pymethods]
-impl PermissionRequest {
-    /// Returns the stable JSON representation used by host adapters.
-    fn json(&self) -> PyResult<String> {
-        serde_json::to_string(request_inner(self)?).map_err(permission_error)
-    }
-
-    /// Returns the requesting tool identifier.
-    fn tool_id(&self) -> PyResult<&str> {
-        Ok(request_inner(self)?.tool_id())
-    }
-    /// Returns the tool version.
-    fn tool_version(&self) -> PyResult<&str> {
-        Ok(request_inner(self)?.tool_version())
-    }
-    /// Returns the selected platform.
-    fn platform(&self) -> PyResult<&str> {
-        Ok(request_inner(self)?.platform().as_str())
-    }
-    /// Returns the request digest.
-    fn digest(&self) -> PyResult<String> {
-        Ok(request_inner(self)?.digest())
-    }
-
-    /// Returns the stable ID used by the persistent grant store.
-    fn grant_id(&self) -> PyResult<GrantId> {
-        Ok(GrantId {
-            inner: request_inner(self)?.grant_id(),
-        })
-    }
-    /// Returns filesystem capabilities as `(operation, path)` pairs. Operation
-    /// labels are `read`, `write`, `deny`, and `map-executable`.
-    fn filesystem(&self) -> PyResult<Vec<(String, String)>> {
-        Ok(request_inner(self)?
-            .capabilities()
-            .filesystem()
-            .iter()
-            .map(|capability| {
-                (
-                    capability.operation().as_str().to_owned(),
-                    capability.path().to_owned(),
-                )
-            })
-            .collect())
-    }
-    /// Returns requested network endpoints.
-    fn network(&self) -> PyResult<Vec<String>> {
-        Ok(request_inner(self)?
-            .capabilities()
-            .network()
-            .iter()
-            .map(|capability| capability.endpoint().to_owned())
-            .collect())
-    }
-
-    /// Returns typed local-IPC endpoint declarations.
-    fn local_ipc(&self) -> PyResult<Vec<LocalIpcEndpoint>> {
-        Ok(request_inner(self)?
-            .capabilities()
-            .network()
-            .iter()
-            .map(|capability| capability.endpoint())
-            .filter_map(|endpoint| {
-                endpoint
-                    .strip_prefix("unix:")
-                    .map(|value| LocalIpcEndpoint {
-                        kind: "unix_socket".to_owned(),
-                        value: value.to_owned(),
-                    })
-            })
-            .collect())
-    }
-
-    /// Releases the request and makes later operations fail closed.
-    fn close(&mut self) {
-        self.inner = None;
-    }
-
-    fn __enter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
-        slf
-    }
-
-    fn __exit__(
-        &mut self,
-        _ty: Option<Py<PyAny>>,
-        _value: Option<Py<PyAny>>,
-        _traceback: Option<Py<PyAny>>,
-    ) -> PyResult<bool> {
-        self.close();
-        Ok(false)
-    }
-}
-
-#[gen_stub_pymethods]
-#[pymethods]
-impl PermissionEscalationRequest {
-    /// Returns the exact expanded request sent to the trusted host.
-    fn json(&self) -> PyResult<String> {
-        serde_json::to_string(escalation_inner(self)?.request()).map_err(escalation_error)
-    }
-
-    /// Returns the human-readable reason for the requested expansion.
-    fn reason(&self) -> PyResult<&str> {
-        Ok(escalation_inner(self)?.reason())
-    }
-
-    /// Returns additional filesystem capabilities as `(operation, path)`.
-    fn filesystem(&self) -> PyResult<Vec<(String, String)>> {
-        Ok(escalation_inner(self)?
-            .additional()
-            .filesystem()
-            .iter()
-            .map(|capability| {
-                (
-                    capability.operation().as_str().to_owned(),
-                    capability.path().to_owned(),
-                )
-            })
-            .collect())
-    }
-
-    /// Returns additional network and local-IPC endpoints.
-    fn network(&self) -> PyResult<Vec<String>> {
-        Ok(escalation_inner(self)?
-            .additional()
-            .network()
-            .iter()
-            .map(|capability| capability.endpoint().to_owned())
-            .collect())
-    }
-
-    /// Releases the request and makes later operations fail closed.
-    fn close(&mut self) {
-        self.inner = None;
-    }
-
-    fn __enter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
-        slf
-    }
-
-    fn __exit__(
-        &mut self,
-        _ty: Option<Py<PyAny>>,
-        _value: Option<Py<PyAny>>,
-        _traceback: Option<Py<PyAny>>,
-    ) -> PyResult<bool> {
-        self.close();
-        Ok(false)
-    }
-}
-
-#[gen_stub_pymethods]
-#[pymethods]
-impl PermissionApprover {
-    /// Creates a session-scoped grant for the complete request.
+impl RuntimeContext {
     #[new]
-    fn new() -> Self {
-        Self
-    }
-
-    /// Approves the complete request through the trusted host capability.
-    #[pyo3(signature = (request, scope="session", expires_at=None))]
-    fn approve(
-        &self,
-        request: &PermissionRequest,
-        scope: &str,
-        expires_at: Option<u64>,
-    ) -> PyResult<PermissionGrant> {
-        let scope = permission_scope(scope).map_err(permission_model_error)?;
-        let request = request_inner(request)?;
-        let inner = cageforge::GrantAuthority::new()
-            .approve_with(request, request.capabilities().clone(), scope, expires_at)
-            .map_err(permission_model_error)?;
-        Ok(PermissionGrant { inner: Some(inner) })
-    }
-
-    /// Approves all additional capabilities, or an explicit subset, for a
-    /// new sandbox relaunch.
-    #[pyo3(signature = (request, filesystem=None, network=None, scope="session", expires_at=None))]
-    fn approve_escalation(
-        &self,
-        request: &PermissionEscalationRequest,
-        filesystem: Option<Vec<(String, String)>>,
-        network: Option<Vec<String>>,
-        scope: &str,
-        expires_at: Option<u64>,
-    ) -> PyResult<PermissionGrant> {
-        let request = escalation_inner(request)?;
-        let approved = match (filesystem, network) {
-            (None, None) => request.additional().clone(),
-            (filesystem, network) => permission_set_from_parts(
-                filesystem.unwrap_or_default(),
-                network.unwrap_or_default(),
-            )
-            .map_err(escalation_model_error)?,
-        };
-        let scope = permission_scope(scope).map_err(escalation_model_error)?;
-        let inner = cageforge::GrantAuthority::new()
-            .approve_escalation(request.request(), approved, scope, expires_at)
-            .map_err(escalation_model_error)?;
-        Ok(PermissionGrant { inner: Some(inner) })
-    }
-}
-
-#[gen_stub_pymethods]
-#[pymethods]
-impl PermissionStore {
-    /// Opens a host-owned permission store at an absolute path.
-    #[staticmethod]
-    fn open(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
-        Self::new(py, path)
-    }
-
-    /// Opens a host-owned permission store at an absolute path.
-    #[new]
-    fn new(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
-        let open_path = path.clone();
-        let inner =
-            py.detach(move || cageforge::PermissionStore::open(open_path).map_err(store_error))?;
+    #[pyo3(signature = (current_directory=None, minimal_path=None))]
+    fn new(current_directory: Option<PathBuf>, minimal_path: Option<PathBuf>) -> PyResult<Self> {
+        let current_directory = current_directory
+            .or_else(|| std::env::current_dir().ok())
+            .ok_or_else(|| configuration_error("cannot determine current directory"))?;
         Ok(Self {
-            inner: Some(Arc::new(inner)),
-            path,
+            current_directory: absolute_path(current_directory, "current_directory")?,
+            minimal_path: minimal_path
+                .map(|path| absolute_path(path, "minimal_path"))
+                .transpose()?,
         })
-    }
-
-    /// Returns the configured store path.
-    fn path(&self) -> PathBuf {
-        self.path.clone()
-    }
-
-    /// Returns a valid persisted grant for the exact request, if present.
-    fn get(
-        &self,
-        py: Python<'_>,
-        request: &PermissionRequest,
-    ) -> PyResult<Option<PermissionGrant>> {
-        let store = store_inner(self)?.clone();
-        let request = request_inner(request)?.clone();
-        py.detach(move || {
-            store
-                .get(&request)
-                .map(|grant| grant.map(|inner| PermissionGrant { inner: Some(inner) }))
-                .map_err(store_error)
-        })
-    }
-
-    /// Persists a persistent grant after validating it against the request.
-    fn put(
-        &self,
-        py: Python<'_>,
-        grant: &PermissionGrant,
-        request: &PermissionRequest,
-    ) -> PyResult<()> {
-        let store = store_inner(self)?.clone();
-        let grant = grant_inner(grant)?.clone();
-        let request = request_inner(request)?.clone();
-        py.detach(move || store.put(&grant, &request).map_err(store_error))
-    }
-
-    /// Lists one bounded page of safe persistent-grant summaries.
-    #[pyo3(signature = (page_size=50, cursor=None))]
-    fn list_page(
-        &self,
-        py: Python<'_>,
-        page_size: usize,
-        cursor: Option<&GrantPageCursor>,
-    ) -> PyResult<GrantPage> {
-        let store = store_inner(self)?.clone();
-        let cursor = cursor.map(|value| value.inner.clone());
-        py.detach(move || {
-            let request =
-                cageforge::GrantPageRequest::new(page_size, cursor).map_err(store_error)?;
-            let page = store.list_page(request).map_err(store_error)?;
-            Ok(GrantPage {
-                entries: page
-                    .entries()
-                    .iter()
-                    .map(|entry| GrantSummary {
-                        id: GrantId { inner: entry.id },
-                        tool_id: entry.tool_id.clone(),
-                        tool_version: entry.tool_version.clone(),
-                        platform: entry.platform.as_str().to_owned(),
-                        architecture: entry.architecture.clone(),
-                        scope: format!("{:?}", entry.scope).to_lowercase(),
-                        issued_at: entry.issued_at,
-                        expires_at: entry.expires_at,
-                    })
-                    .collect(),
-                next_cursor: page
-                    .next_cursor()
-                    .cloned()
-                    .map(|inner| GrantPageCursor { inner }),
-            })
-        })
-    }
-
-    /// Revokes one persistent grant for future launches.
-    fn revoke(&self, py: Python<'_>, id: &GrantId) -> PyResult<RevokeResult> {
-        let store = store_inner(self)?.clone();
-        let id = id.inner;
-        py.detach(move || {
-            store
-                .revoke(id)
-                .map(|result| RevokeResult {
-                    value: match result {
-                        cageforge::RevokeResult::Revoked => "revoked".to_owned(),
-                        cageforge::RevokeResult::NotFound => "not-found".to_owned(),
-                    },
-                })
-                .map_err(store_error)
-        })
-    }
-
-    /// Revokes all persistent grants while retaining the store file.
-    fn revoke_all(&self, py: Python<'_>) -> PyResult<()> {
-        let store = store_inner(self)?.clone();
-        py.detach(move || store.revoke_all().map_err(store_error))
-    }
-
-    /// Releases the store and makes later operations fail closed.
-    fn close(&mut self) {
-        self.inner = None;
-    }
-
-    fn __enter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
-        slf
-    }
-
-    fn __exit__(
-        &mut self,
-        _ty: Option<Py<PyAny>>,
-        _value: Option<Py<PyAny>>,
-        _traceback: Option<Py<PyAny>>,
-    ) -> PyResult<bool> {
-        self.close();
-        Ok(false)
     }
 }
 
-#[gen_stub_pymethods]
-#[pymethods]
-impl PermissionGrant {
-    /// Returns the digest of the request this grant authorizes.
-    fn request_digest(&self) -> PyResult<&str> {
-        Ok(grant_inner(self)?.request_digest())
-    }
-
-    /// Returns the grant lifetime as `launch`, `session`, or `persistent`.
-    fn scope(&self) -> PyResult<String> {
-        Ok(format!("{:?}", grant_inner(self)?.scope()).to_lowercase())
-    }
-
-    /// Returns the optional Unix expiration timestamp.
-    fn expires_at(&self) -> PyResult<Option<u64>> {
-        Ok(grant_inner(self)?.expires_at())
-    }
-
-    /// Releases the grant and makes later operations fail closed.
-    fn close(&mut self) {
-        self.inner = None;
-    }
-
-    fn __enter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
-        slf
-    }
-
-    fn __exit__(
-        &mut self,
-        _ty: Option<Py<PyAny>>,
-        _value: Option<Py<PyAny>>,
-        _traceback: Option<Py<PyAny>>,
-    ) -> PyResult<bool> {
-        self.close();
-        Ok(false)
-    }
-}
-
-#[gen_stub_pymethods]
-#[pymethods]
-impl GrantId {
-    /// Parses a stable hexadecimal grant ID.
-    #[staticmethod]
-    fn from_hex(value: &str) -> PyResult<Self> {
-        cageforge::GrantId::from_hex(value)
-            .map(|inner| Self { inner })
-            .map_err(|error| {
-                let report = cageforge::permission_diagnostic_report(&error);
-                attach_diagnostic_report(
-                    CageforgeInvalidGrantIdError::new_err(report.render_human()),
-                    &report,
-                )
-            })
-    }
-
-    /// Returns the canonical lowercase hexadecimal ID.
-    fn hex(&self) -> String {
-        self.inner.to_hex()
-    }
-
-    fn __str__(&self) -> String {
-        self.hex()
-    }
-}
-
-#[gen_stub_pymethods]
-#[pymethods]
-impl GrantPageCursor {
-    /// Returns the opaque cursor token.
-    fn token(&self) -> String {
-        self.inner.to_token()
-    }
-
-    /// Parses a cursor token returned by a previous page.
-    #[staticmethod]
-    fn from_token(value: &str) -> PyResult<Self> {
-        cageforge::GrantPageCursor::from_token(value)
-            .map(|inner| Self { inner })
-            .map_err(store_error)
-    }
-}
-
-#[gen_stub_pymethods]
-#[pymethods]
-impl RevokeResult {
-    /// Returns `revoked` or `not-found`.
-    fn value(&self) -> &str {
-        &self.value
-    }
-
-    fn __str__(&self) -> &str {
-        &self.value
-    }
-}
-
-#[gen_stub_pymethods]
-#[pymethods]
-impl SandboxProcess {
-    /// Advisories for this launch in reporting order.
-    #[getter]
-    fn warnings(&self) -> Vec<LaunchWarning> {
-        self.state
-            .warnings
-            .iter()
-            .map(|warning| LaunchWarning {
-                code: warning.code.to_owned(),
-                message: warning.message.to_owned(),
-            })
-            .collect()
-    }
-
-    /// Returns the native process identifier.
-    fn id(&self, py: Python<'_>) -> PyResult<u32> {
-        let state = Arc::clone(&self.state);
-        py.detach(move || {
-            let _operation = begin_operation(&state)?;
-            let child = state.child.lock().map_err(|_| {
-                ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
-            })?;
-            Ok(child.id())
+fn open_journal(path: Option<&Path>) -> PyResult<Option<cageforge::TraceJournal>> {
+    path.map(cageforge::TraceJournal::open)
+        .transpose()
+        .map_err(|error| {
+            let report = cageforge::diagnostic_log_open_report(&error);
+            attach_diagnostic_report(
+                CageforgeStreamError::new_err(report.render_human()),
+                &report,
+            )
         })
-        .map_err(process_call_error)
-    }
+}
 
-    /// Returns whether stdin is connected to a pipe.
-    fn has_stdin(&self, py: Python<'_>) -> PyResult<bool> {
-        stream_present(py, &self.state, StreamKind::Stdin)
-    }
+fn display_command(command: &cageforge::CommandRequest) -> String {
+    std::iter::once(command.command().program())
+        .chain(
+            command
+                .command()
+                .args()
+                .iter()
+                .map(std::ffi::OsString::as_os_str),
+        )
+        .map(|part| part.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
-    /// Returns whether stdout is connected to a pipe.
-    fn has_stdout(&self, py: Python<'_>) -> PyResult<bool> {
-        stream_present(py, &self.state, StreamKind::Stdout)
-    }
-
-    /// Returns whether stderr is connected to a pipe.
-    fn has_stderr(&self, py: Python<'_>) -> PyResult<bool> {
-        stream_present(py, &self.state, StreamKind::Stderr)
-    }
-
-    /// Reads up to `size` bytes from stdout.
-    fn read_stdout(&self, py: Python<'_>, size: usize) -> PyResult<Py<PyBytes>> {
-        read_stream(py, &self.state, StreamKind::Stdout, size)
-    }
-
-    /// Reads up to `size` bytes from stderr.
-    fn read_stderr(&self, py: Python<'_>, size: usize) -> PyResult<Py<PyBytes>> {
-        read_stream(py, &self.state, StreamKind::Stderr, size)
-    }
-
-    /// Writes bytes to stdin and returns the number written.
-    fn write_stdin(&self, py: Python<'_>, data: Vec<u8>) -> PyResult<usize> {
-        let state = Arc::clone(&self.state);
-        py.detach(move || {
-            let _operation = begin_operation(&state)?;
-            let mut stream = state
-                .stdin
-                .lock()
-                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
-                .take()
-                .ok_or_else(|| ProcessCallError::Stream(ProcessAccessError::StreamUnavailable))?;
-            let result = stream.write(&data).map_err(|source| {
-                ProcessCallError::Stream(ProcessAccessError::WriteFailed { source })
-            });
-            state
-                .stdin
-                .lock()
-                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
-                .replace(stream);
-            result
-        })
-        .map_err(process_call_error)
-    }
-
-    /// Closes the stdin pipe.
-    fn close_stdin(&self, py: Python<'_>) -> PyResult<()> {
-        let state = Arc::clone(&self.state);
-        py.detach(move || {
-            let _operation = begin_operation(&state)?;
-            state
-                .stdin
-                .lock()
-                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
-                .take();
-            Ok(())
-        })
-        .map_err(process_call_error)
-    }
-
-    /// Returns the result without waiting, or `None` while running.
-    fn try_wait(&self, py: Python<'_>) -> PyResult<Option<ProcessResult>> {
-        let state = Arc::clone(&self.state);
-        py.detach(move || {
-            let _operation = begin_operation(&state)?;
-            let mut child = state.child.lock().map_err(|_| {
-                ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
-            })?;
-            if let Some(status) = *state.completed_status.lock().map_err(|_| {
-                ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
-            })? {
-                return Ok(Some(ProcessResult { exit_code: status }));
+fn permission_set_from_parts(
+    filesystem: Vec<(String, String)>,
+    network: Vec<String>,
+) -> Result<cageforge::PermissionSet, cageforge::PermissionError> {
+    let mut permissions = cageforge::PermissionSet::new();
+    for (operation, path) in filesystem {
+        let operation = match operation.as_str() {
+            "read" => cageforge::FilesystemOperation::Read,
+            "write" => cageforge::FilesystemOperation::Write,
+            "map-executable" => cageforge::FilesystemOperation::MapExecutable,
+            _ => {
+                return Err(cageforge::PermissionError::InvalidCapability {
+                    value: "unknown filesystem operation".to_owned(),
+                });
             }
-            let status = child.try_wait().map_err(ProcessCallError::Native)?;
-            if let Some(value) = status_value(status) {
-                *state.completed_status.lock().map_err(|_| {
-                    ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
-                })? = Some(value);
-                return Ok(Some(ProcessResult { exit_code: value }));
-            }
-            Ok(None)
-        })
-        .map_err(process_call_error)
-    }
-
-    /// Waits until the process exits or its configured timeout fires.
-    fn wait(&self, py: Python<'_>) -> PyResult<ProcessResult> {
-        let state = Arc::clone(&self.state);
-        py.detach(move || {
-            let _operation = begin_operation(&state)?;
-            loop {
-                {
-                    let mut child = state.child.lock().map_err(|_| {
-                        ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
-                    })?;
-                    if let Some(status) = *state.completed_status.lock().map_err(|_| {
-                        ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
-                    })? {
-                        return Ok(ProcessResult { exit_code: status });
-                    }
-                    if let Some(value) =
-                        status_value(child.try_wait().map_err(ProcessCallError::Native)?)
-                    {
-                        *state.completed_status.lock().map_err(|_| {
-                            ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
-                        })? = Some(value);
-                        return Ok(ProcessResult { exit_code: value });
-                    }
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-        })
-        .map_err(process_call_error)
-    }
-
-    /// Terminates and confirms the complete sandbox boundary.
-    fn kill(&self, py: Python<'_>) -> PyResult<()> {
-        let state = Arc::clone(&self.state);
-        py.detach(move || {
-            let _operation = begin_operation(&state)?;
-            terminate_child(&state)
-        })
-        .map_err(process_call_error)
-    }
-
-    /// Terminates the process if needed and releases its native streams.
-    fn close(&self, py: Python<'_>) -> PyResult<()> {
-        let state = Arc::clone(&self.state);
-        py.detach(move || {
-            {
-                let mut lifecycle = state.lifecycle.lock().map_err(|_| {
-                    ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
-                })?;
-                while lifecycle.closing && !lifecycle.closed {
-                    lifecycle = state.no_active_operations.wait(lifecycle).map_err(|_| {
-                        ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
-                    })?;
-                }
-                if lifecycle.closed {
-                    return Ok(());
-                }
-                lifecycle.closing = true;
-            }
-            let termination = terminate_child(&state);
-            let completion = (|| {
-                let mut lifecycle = state
-                    .lifecycle
-                    .lock()
-                    .map_err(|_| ProcessAccessError::ProcessStateUnavailable)?;
-                while lifecycle.active_operations != 0 {
-                    lifecycle = state
-                        .no_active_operations
-                        .wait(lifecycle)
-                        .map_err(|_| ProcessAccessError::ProcessStateUnavailable)?;
-                }
-                lifecycle.closed = true;
-                lifecycle.closing = false;
-                state.no_active_operations.notify_all();
-                Ok(())
-            })();
-            combine_close_results(termination, completion)
-        })
-        .map_err(process_call_error)
-    }
-
-    /// Compatibility alias for `wait()`.
-    fn wait_for(&self, py: Python<'_>) -> PyResult<ProcessResult> {
-        self.wait(py)
-    }
-
-    fn __enter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
-        slf
-    }
-
-    fn __exit__(
-        &self,
-        _ty: Option<Py<PyAny>>,
-        _value: Option<Py<PyAny>>,
-        _traceback: Option<Py<PyAny>>,
-    ) -> PyResult<bool> {
-        Python::attach(|py| self.close(py))?;
-        Ok(false)
-    }
-}
-
-#[derive(Clone, Copy)]
-enum StreamKind {
-    Stdin,
-    Stdout,
-    Stderr,
-}
-
-fn stream_present(py: Python<'_>, state: &Arc<ChildState>, stream: StreamKind) -> PyResult<bool> {
-    let state = Arc::clone(state);
-    py.detach(move || {
-        let _operation = begin_operation(&state)?;
-        let present = match stream {
-            StreamKind::Stdin => state
-                .stdin
-                .lock()
-                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
-                .is_some(),
-            StreamKind::Stdout => state
-                .stdout
-                .lock()
-                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
-                .is_some(),
-            StreamKind::Stderr => state
-                .stderr
-                .lock()
-                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
-                .is_some(),
         };
-        Ok(present)
-    })
-    .map_err(process_call_error)
+        permissions =
+            permissions.with_filesystem(cageforge::FilesystemCapability::new(operation, path)?);
+    }
+    for endpoint in network {
+        permissions = permissions.with_network(cageforge::NetworkCapability::new(endpoint)?);
+    }
+    Ok(permissions)
 }
 
-fn begin_operation(state: &Arc<ChildState>) -> Result<OperationGuard, ProcessCallError> {
-    let mut lifecycle = state
-        .lifecycle
-        .lock()
-        .map_err(|_| ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable))?;
-    if lifecycle.closing || lifecycle.closed {
-        return Err(ProcessCallError::Process(ProcessAccessError::ProcessClosed));
-    }
-    lifecycle.active_operations += 1;
-    Ok(OperationGuard {
-        state: Arc::clone(state),
-    })
+fn permission_scope(value: &str) -> Result<cageforge::PermissionScope, cageforge::PermissionError> {
+    cageforge::PermissionScope::parse(value)
 }
 
-fn terminate_child(state: &Arc<ChildState>) -> Result<(), ProcessCallError> {
-    let mut child = state
-        .child
-        .lock()
-        .map_err(|_| ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable))?;
-    let mut completed_status = state
-        .completed_status
-        .lock()
-        .map_err(|_| ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable))?;
-    if completed_status.is_some() {
-        return Ok(());
+fn closed_permission_error(kind: &str) -> PyErr {
+    permission_error(format!("Cageforge {kind} is closed"))
+}
+
+fn request_inner(value: &PermissionRequest) -> PyResult<&cageforge::PermissionRequest> {
+    value
+        .inner
+        .as_ref()
+        .ok_or_else(|| closed_permission_error("permission request"))
+}
+
+fn grant_inner(value: &PermissionGrant) -> PyResult<&cageforge::PermissionGrant> {
+    value
+        .inner
+        .as_ref()
+        .ok_or_else(|| closed_permission_error("permission grant"))
+}
+
+fn escalation_inner(
+    value: &PermissionEscalationRequest,
+) -> PyResult<&cageforge::PermissionEscalationPlan> {
+    value
+        .inner
+        .as_ref()
+        .ok_or_else(|| closed_permission_error("permission escalation request"))
+}
+
+fn store_inner(value: &PermissionStore) -> PyResult<&Arc<cageforge::PermissionStore>> {
+    value
+        .inner
+        .as_ref()
+        .ok_or_else(|| closed_permission_error("permission store"))
+}
+
+fn absolute_path(path: PathBuf, name: &str) -> PyResult<PathBuf> {
+    if !path.is_absolute() {
+        return Err(configuration_error(format!(
+            "{name} must be absolute: {path:?}"
+        )));
     }
-    child.kill().map_err(ProcessCallError::Native)?;
-    *completed_status = Some(None);
+    Ok(path)
+}
+
+fn native_target_value() -> String {
+    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+fn native_directory(module: &Bound<'_, PyModule>) -> PyResult<PathBuf> {
+    if let Some(override_path) = std::env::var_os("CAGEFORGE_NATIVE_DIR") {
+        let directory = absolute_path(PathBuf::from(override_path), "CAGEFORGE_NATIVE_DIR")?;
+        validate_native_resources(&directory)?;
+        return Ok(directory);
+    }
+    let filename = module
+        .filename()
+        .map_err(initialization_error)?
+        .to_str()
+        .map_err(|_| initialization_error("extension filename is not valid UTF-8"))?
+        .to_owned();
+    let package_directory = Path::new(&filename)
+        .parent()
+        .ok_or_else(|| initialization_error("extension has no package directory"))?;
+    let directory = package_directory.join("native").join(native_target_value());
+    validate_native_resources(&directory)?;
+    Ok(directory)
+}
+
+fn validate_native_resources(directory: &Path) -> PyResult<()> {
+    use cageforge::PackagedNativeResource as Resource;
+    let resources: &[Resource] = if cfg!(target_os = "linux") {
+        &[
+            Resource::LinuxHelper,
+            Resource::Bubblewrap,
+            Resource::BubblewrapDigest,
+            Resource::BubblewrapLicense,
+        ]
+    } else if cfg!(target_os = "macos") {
+        &[Resource::MacosHelper]
+    } else if cfg!(target_os = "windows") {
+        &[Resource::WindowsSetup, Resource::WindowsRunner]
+    } else {
+        &[]
+    };
+    for &resource in resources {
+        if !directory.join(resource.file_name()).is_file() {
+            return Err(initialization_diagnostic_error(
+                cageforge::NativeSandboxError::Initialization {
+                    source: Box::new(cageforge::NativeResourceError::Unavailable { resource }),
+                },
+            ));
+        }
+    }
     Ok(())
 }
 
-// Preserve independently returned failures without retrying or changing
-// either operation. Lifecycle completion follows the termination attempt.
-fn combine_close_results(
-    termination: Result<(), ProcessCallError>,
-    completion: Result<(), ProcessAccessError>,
-) -> Result<(), ProcessCallError> {
-    match (termination, completion) {
-        (Err(primary), Err(secondary)) => Err(ProcessCallError::CloseWithRelated {
-            primary: Box::new(primary),
-            secondary,
-        }),
-        (Err(primary), Ok(())) => Err(primary),
-        (Ok(()), Err(secondary)) => Err(ProcessCallError::Process(secondary)),
-        (Ok(()), Ok(())) => Ok(()),
-    }
+fn module_native_directory(py: Python<'_>) -> PyResult<PathBuf> {
+    let imported = py
+        .import("cageforge._cageforge")
+        .map_err(initialization_error)?;
+    let module = imported
+        .cast_into::<PyModule>()
+        .map_err(|error| initialization_error(error.to_string()))?;
+    native_directory(&module)
 }
 
-fn read_stream(
-    py: Python<'_>,
-    state: &Arc<ChildState>,
-    stream: StreamKind,
-    size: usize,
-) -> PyResult<Py<PyBytes>> {
-    if size == 0 {
-        return Ok(PyBytes::new(py, &[]).unbind());
-    }
-    let state = Arc::clone(state);
-    let bytes = py
-        .detach(move || {
-            let _operation = begin_operation(&state)?;
-            let target = match stream {
-                StreamKind::Stdout => &state.stdout,
-                StreamKind::Stderr => &state.stderr,
-                StreamKind::Stdin => {
-                    return Err(ProcessCallError::Stream(
-                        ProcessAccessError::StreamDirectionUnsupported,
-                    ));
-                }
-            };
-            let mut stream = target
-                .lock()
-                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
-                .take()
-                .ok_or_else(|| ProcessCallError::Stream(ProcessAccessError::StreamUnavailable))?;
-            let result = (|| {
-                let mut bytes = vec![0_u8; size];
-                let count = stream.read(&mut bytes).map_err(|source| {
-                    ProcessCallError::Stream(ProcessAccessError::ReadFailed { source })
-                })?;
-                bytes.truncate(count);
-                Ok::<_, ProcessCallError>(bytes)
-            })();
-            target
-                .lock()
-                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
-                .replace(stream);
-            result
-        })
-        .map_err(process_call_error)?;
-    Ok(PyBytes::new(py, &bytes).unbind())
+fn config_from_toml(toml: &str) -> Result<cageforge::Config, cageforge::ReportedConfigError> {
+    cageforge::Config::from_toml_reported(toml)
 }
 
-#[gen_stub_pymethods]
-#[pymethods]
-impl WindowsSetup {
-    /// Returns whether this interpreter runs on Windows.
-    #[staticmethod]
-    fn is_supported() -> bool {
-        cfg!(target_os = "windows")
-    }
-
-    /// Installs or reconciles the owner-scoped Windows boundary.
-    #[staticmethod]
-    fn install(py: Python<'_>) -> PyResult<()> {
-        windows_setup_call(py, WindowsSetupOperation::Install)
-    }
-
-    /// Returns `"missing"`, `"stale"`, or `"ready"` without provisioning.
-    #[staticmethod]
-    fn status(py: Python<'_>) -> PyResult<String> {
-        windows_setup_status(py)
-    }
-
-    /// Verifies the complete owner-scoped Windows setup.
-    #[staticmethod]
-    fn verify(py: Python<'_>) -> PyResult<()> {
-        windows_setup_call(py, WindowsSetupOperation::Verify)
-    }
-
-    /// Removes the owner-scoped Windows boundary.
-    #[staticmethod]
-    fn uninstall(py: Python<'_>) -> PyResult<()> {
-        windows_setup_call(py, WindowsSetupOperation::Uninstall)
-    }
+fn normalize_toml_source(toml: String) -> String {
+    toml.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-enum WindowsSetupOperation {
-    Install,
-    Verify,
-    Uninstall,
+fn build_preflight_request(
+    toml: &str,
+    profile_name: Option<&str>,
+    context: &(PathBuf, Option<PathBuf>),
+    tool_id: String,
+    tool_version: String,
+    manifest_digest: String,
+    config_digest: String,
+) -> PyResult<cageforge::PermissionRequest> {
+    let config = config_from_toml(toml).map_err(configuration_diagnostic_error)?;
+    let profile = resolve_profile(&config, profile_name).map_err(configuration_diagnostic_error)?;
+    let inputs = cageforge::ProfileInputs::resolve(&profile, &context.0, context.1.as_deref())
+        .map_err(runtime_input_error)?;
+    let identity = cageforge::PreflightIdentity::new(
+        tool_id,
+        tool_version,
+        manifest_digest,
+        config_digest,
+        cageforge::PlatformId::current().map_err(|error| configuration_error(error.to_string()))?,
+        std::env::consts::ARCH,
+    );
+    let plan = inputs
+        .preflight(identity)
+        .map_err(preflight_permission_error)?;
+    Ok(plan.request().clone())
 }
 
-fn windows_setup_call(py: Python<'_>, operation: WindowsSetupOperation) -> PyResult<()> {
-    if !cfg!(target_os = "windows") {
-        return Err(UnsupportedPlatformError::new_err(
-            "Windows setup is available only on Windows",
+fn preflight_identity(
+    request: Option<&cageforge::PermissionRequest>,
+    toml: &str,
+) -> Result<cageforge::PreflightIdentity, String> {
+    if let Some(request) = request {
+        return Ok(cageforge::PreflightIdentity::new(
+            request.tool_id(),
+            request.tool_version(),
+            request.manifest_digest(),
+            request.config_digest(),
+            request.platform(),
+            request.architecture(),
         ));
     }
-    let native_directory = module_native_directory(py)?;
-    py.detach(move || {
-        #[cfg(target_os = "windows")]
-        {
-            let setup_config = cageforge::WindowsSetupConfig::new()
-                .with_setup_helper_path(native_directory.join("cageforge-windows-setup.exe"))
-                .map_err(setup_error)?
-                .with_command_runner_path(
-                    native_directory.join("cageforge-windows-command-runner.exe"),
-                )
-                .map_err(setup_error)?;
-            let setup = cageforge::WindowsSetup::new(setup_config);
-            match operation {
-                WindowsSetupOperation::Install => setup.install().map(|_| ()),
-                WindowsSetupOperation::Verify => setup.verify().map(|_| ()),
-                WindowsSetupOperation::Uninstall => setup.uninstall(),
-            }
-            .map_err(setup_error)
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            let _ = native_directory;
-            let _ = operation;
-            Err(UnsupportedPlatformError::new_err(
-                "Windows setup is available only on Windows",
-            ))
-        }
-    })
+    Ok(cageforge::PreflightIdentity::new(
+        "cageforge-python",
+        env!("CARGO_PKG_VERSION"),
+        cageforge::sha256_digest(b"cageforge-python"),
+        cageforge::sha256_digest(toml.as_bytes()),
+        cageforge::PlatformId::current().map_err(|error| error.to_string())?,
+        std::env::consts::ARCH,
+    ))
 }
 
-fn windows_setup_status(py: Python<'_>) -> PyResult<String> {
-    if !cfg!(target_os = "windows") {
-        return Err(UnsupportedPlatformError::new_err(
-            "Windows setup is available only on Windows",
-        ));
+fn resolve_profile(
+    config: &cageforge::Config,
+    profile_name: Option<&str>,
+) -> Result<cageforge::ResolvedProfile, cageforge::ReportedConfigError> {
+    let platform =
+        cageforge::PlatformId::current().map_err(|error| cageforge::ConfigError::InvalidValue {
+            profile: profile_name.unwrap_or("default").to_owned(),
+            field: "platform".to_owned(),
+            value: error.to_string(),
+            context: None,
+        })?;
+    match profile_name {
+        Some(name) if !name.is_empty() => config.resolve_for_platform(name, platform),
+        _ => config.resolve_default_for_platform(platform),
     }
-    let native_directory = module_native_directory(py)?;
-    py.detach(move || {
-        #[cfg(target_os = "windows")]
-        {
-            let setup_config = cageforge::WindowsSetupConfig::new()
-                .with_setup_helper_path(native_directory.join("cageforge-windows-setup.exe"))
-                .map_err(setup_error)?
-                .with_command_runner_path(
-                    native_directory.join("cageforge-windows-command-runner.exe"),
-                )
-                .map_err(setup_error)?;
-            match cageforge::WindowsSetup::new(setup_config)
-                .status()
-                .map_err(setup_error)?
-            {
-                cageforge::WindowsSetupStatus::Missing { .. } => Ok("missing".to_string()),
-                cageforge::WindowsSetupStatus::Stale { .. } => Ok("stale".to_string()),
-                cageforge::WindowsSetupStatus::Ready(_) => Ok("ready".to_string()),
-            }
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            let _ = native_directory;
-            Err(UnsupportedPlatformError::new_err(
-                "Windows setup is available only on Windows",
-            ))
-        }
-    })
+    .map_err(|error| config.report_error(error))
 }
 
-/// Access required on the directory being inspected.
-#[pyo3_stub_gen::derive::gen_stub_pyclass_enum]
-#[pyclass(eq, frozen, skip_from_py_object, module = "cageforge._cageforge")]
-#[derive(Clone, Copy, PartialEq)]
-pub enum OwnerDirectoryPolicy {
-    /// Other accounts may read and traverse the directory.
-    #[pyo3(name = "EXCLUSIVE_WRITE")]
-    ExclusiveWrite,
-    /// Only trusted principals may access the directory.
-    #[pyo3(name = "EXCLUSIVE_ACCESS")]
-    ExclusiveAccess,
+fn command_request(
+    state: &RuntimeState,
+    argv: Vec<String>,
+) -> Result<cageforge::CommandRequest, String> {
+    if argv.is_empty() {
+        return state
+            .profile_command
+            .clone()
+            .ok_or_else(|| "profile has no command; pass a non-empty argv".to_string());
+    }
+    match &state.profile_command {
+        Some(template) => template.with_argv(argv),
+        None => cageforge::CommandRequest::from_argv(argv),
+    }
+    .map_err(|error| error.to_string())
 }
 
 /// Check an absolute native directory path at the time of the call.
@@ -2621,61 +1226,3 @@ fn _cageforge(module: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 pyo3_stub_gen::define_stub_info_gatherer!(stub_info);
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn close_result_retains_independently_returned_failures() {
-        // Pure typed results exercise the private presentation contract, not
-        // native lifecycle behavior or any mechanism for inducing failure.
-        let primary = || {
-            ProcessCallError::Native(cageforge::SandboxExecutionError::Kill {
-                source: Box::new(std::io::Error::other("fixture")),
-            })
-        };
-        let secondary = || ProcessAccessError::ProcessStateUnavailable;
-        let Err(combined) = combine_close_results(Err(primary()), Err(secondary())) else {
-            panic!("expected both failures");
-        };
-        let first = process_call_report(&primary());
-        let second = secondary().diagnostic_report();
-        let report = process_call_report(&combined);
-        assert_eq!(report, first.clone().with_related(second.clone()));
-        assert_eq!(report.related.len(), 1);
-        Python::initialize();
-        Python::attach(|py| {
-            let exception = process_call_error(combined);
-            assert!(exception.is_instance_of::<CageforgeProcessError>(py));
-            let json: String = exception
-                .value(py)
-                .getattr("diagnostic_json")
-                .unwrap()
-                .extract()
-                .unwrap();
-            assert_eq!(
-                serde_json::from_str::<serde_json::Value>(&json).unwrap(),
-                serde_json::to_value(&report).unwrap()
-            );
-        });
-
-        let Err(first_only) = combine_close_results(Err(primary()), Ok(())) else {
-            panic!("expected primary failure");
-        };
-        assert_eq!(process_call_report(&first_only), first);
-        let Err(second_only) = combine_close_results(Ok(()), Err(secondary())) else {
-            panic!("expected secondary failure");
-        };
-        assert_eq!(process_call_report(&second_only), second);
-        assert!(combine_close_results(Ok(()), Ok(())).is_ok());
-        let Err(repeated) = combine_close_results(
-            Err(ProcessCallError::Process(secondary())),
-            Err(secondary()),
-        ) else {
-            panic!("expected repeated failures");
-        };
-        let repeated_report = process_call_report(&repeated);
-        assert_eq!(repeated_report.code, repeated_report.related[0].code);
-    }
-}

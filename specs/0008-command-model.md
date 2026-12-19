@@ -1,41 +1,35 @@
 # Specification 0008: Portable Command Model
 
-Status: accepted; portable implementation complete
+`CommandRequest` describes one program, its native arguments and its execution settings.
 
-## Purpose
+- `from_argv` takes a nonempty sequence. The first value is the program. Empty arguments are valid.
+- `with_argv` returns a new request and preserves cwd, environment, standard streams and timeout.
+- Reject NUL and parent traversal at the relevant constructor. No builder interprets shell text.
+- The host selects the environment base. Apply filters before explicit overrides.
 
-`cageforge-command` describes portable command-execution intent. It is a small
-request crate that can be reused by applications and later passed through the
-policy-composition and backend layers.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge-command/command.rs`](../crates/cageforge-command/src/command.rs) | Program and argument validation |
+| [`cageforge-command/request.rs`](../crates/cageforge-command/src/request.rs) | Request builders and timeout policy |
+| [`cageforge-command/environment.rs`](../crates/cageforge-command/src/environment.rs) | Environment transformations |
+| [`cageforge-command/stdio.rs`](../crates/cageforge-command/src/stdio.rs) | Stream routing |
+| [`cageforge-command/error.rs`](../crates/cageforge-command/src/error.rs) | Argument and environment failures |
 
-The crate does not launch processes, parse TOML, apply sandbox restrictions,
-allocate PTYs, manage process sessions, or expose a harness protocol.
-Working-directory validation uses the shared `cageforge-path` crate so its
-lexical parent-traversal and Windows path semantics match policy, config, and
-composition layers.
+## Program and arguments
 
-## Upstream design inputs
+Pass the program and its arguments after `--`. Quote each argument for your
+terminal. Cageforge passes the resulting values to the program without
+another round of shell expansion.
 
-The design was checked against the frozen Codex baseline recorded in
-[UPSTREAM.md](../UPSTREAM.md), especially:
+Omit the program to run the command defined in the profile. An explicit
+program replaces that command and its arguments. The profile still controls
+the working directory, environment and timeout.
 
-- `codex-rs/sandboxing/src/spawn.rs` for argv, cwd, environment, stdio intent,
-  and timeout-adjacent launch inputs;
-- `codex-rs/core/src/sandboxing/mod.rs` and `codex-rs/core/src/spawn.rs` for
-  the execution boundary that consumes those launch inputs;
-- `codex-rs/app-server-protocol/src/protocol/v2/command_exec.rs` for command,
-  cwd, environment overrides, output/streaming controls, and timeout concepts;
-- `codex-rs/protocol/src/models.rs` for the product-bound local shell request;
-- `codex-rs/protocol/src/config_types.rs` for environment inheritance and
-  filtering semantics.
-- `codex-rs/protocol/src/shell_environment.rs` and
-  `codex-rs/core/src/exec_env.rs` for the final environment application
-  boundary, excluding Codex-only context-variable scrubbing.
-
-This is a behavioral boundary specification, not a source import. The
-Cageforge implementation uses new types and a new API; it does not expose
-Codex protocol types, legacy configuration names, approval state, proxy state,
-telemetry, PTY handles, or Codex process/session identifiers.
+The CLI passes its input to the child by default. To give the child EOF,
+set `stdin = "null"` in the profile's `command.stdio` table. This also applies
+after `--`. You can still answer approval prompts. The CLI forwards stdout
+and stderr to its own streams. Use a binding or the Rust API for separate
+pipes.
 
 ## Canonical model
 
@@ -98,9 +92,11 @@ representation.
 ### `StdioSpec`
 
 Each of stdin, stdout, and stderr independently uses `Inherit`, `Null`, or
-`Pipe`. The default is closed stdin with piped stdout/stderr, suitable for a
-non-interactive harness. PTY allocation and terminal resizing remain backend or
-adapter concerns.
+`Pipe`. The Rust, Python and JVM defaults are null stdin and piped stdout
+and stderr. `CommandRequest::without_stdin()` selects the null device and
+keeps both output modes. It only controls standard input. A later
+`with_stdio` call replaces all three modes. PTY allocation and terminal
+resizing remain backend or adapter concerns.
 
 ### `TimeoutPolicy`
 
@@ -124,40 +120,32 @@ parent-traversing working directories are rejected; relative working-directory
 resolution is otherwise deliberately deferred to the backend boundary, where
 the execution context and policy are available.
 
-## Dependency boundary
+## Upstream design inputs
 
-`cageforge-command` has no runtime dependency on `cageforge-policy` or any OS
-crate. The current graph is:
+The design was checked against the frozen Codex baseline recorded in
+[UPSTREAM.md](../UPSTREAM.md), especially:
 
-```text
-cageforge-policy       cageforge-command
-         \               /
-       cageforge-policy-compose
-                |
-       cageforge-backend-api
-```
+- `codex-rs/sandboxing/src/spawn.rs` for argv, cwd, environment, stdio intent,
+  and timeout-adjacent launch inputs;
+- `codex-rs/core/src/sandboxing/mod.rs` and `codex-rs/core/src/spawn.rs` for
+  the execution boundary that consumes those launch inputs;
+- `codex-rs/app-server-protocol/src/protocol/v2/command_exec.rs` for command,
+  cwd, environment overrides, output/streaming controls, and timeout concepts;
+- `codex-rs/protocol/src/models.rs` for the product-bound local shell request;
+- `codex-rs/protocol/src/config_types.rs` for environment inheritance and
+  filtering semantics.
+- `codex-rs/protocol/src/shell_environment.rs` and
+  `codex-rs/core/src/exec_env.rs` for the final environment application
+  boundary, excluding Codex-only context-variable scrubbing.
 
-This avoids putting enforcement or process-launch assumptions into the
-portable request type. `cageforge-config` parses user profiles and produces
-both a `CommandRequest` and a `SandboxPolicy`; `cageforge-policy-compose`
-narrows the policy and environment against a `PolicyCeiling`, while the
-backend API combines the resulting constraints with command execution and
-native capability checks.
+This is a behavioral boundary specification, not a source import. The
+Cageforge implementation uses new types and a new API; it does not expose
+Codex protocol types, legacy configuration names, approval state, proxy state,
+telemetry, PTY handles, or Codex process/session identifiers.
 
-## Required tests
+## Integration
 
-The public integration suite covers:
-
-- empty and NUL-containing program rejection;
-- native arguments, including empty arguments and NUL rejection;
-- all/core/none environments, deterministic overrides, set/remove distinction,
-  case-insensitive canonical include/exclude filtering, ordered environment
-  application, and invalid names/values/patterns;
-- explicit and default stdio modes;
-- optional native cwd, NUL and parent-traversal rejection, and timeout
-  replacement/removal;
-- complete object equality and error display.
-
-Portable command logic must retain at least 90% Tarpaulin coverage. Native
-process and sandbox behavior is tested later in each backend crate on its
-native runner.
+[Profile resolution](0009-config-model.md) creates the request. [Composition](0010-policy-composition.md) limits the
+environment. [Preparation](0011-backend-api-contract.md) checks what the backend can enforce. The portable
+command suite has a 90% coverage target. Native CI exercises
+process behavior.

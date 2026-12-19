@@ -2,34 +2,21 @@
 
 # cageforge
 
-`cageforge` is a cross-platform Rust sandbox for running untrusted commands.
-It provides one execution API for Linux, macOS, and Windows, with portable types for commands, policies, environment handling, and backend
-capabilities. The crate also offers a host-selected dynamic interface when an
-application should select its backend at runtime.
-
-The sandbox isolates processes using the host operating system's native
-enforcement mechanisms. Its guarantees depend on a correct host OS, correct
-native enforcement, and a correct Cageforge implementation.
-
-Use this crate as a library when sandboxed execution is part of your Rust
-application. If you need a ready-to-use terminal wrapper for launching an
-explicit program, install `cageforge-cli`; it uses this crate and the same
-native backend instead of implementing a separate sandbox.
-
-Browse the [portable and platform-specific TOML examples](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#choose-a-policy) for runnable commands, filesystem rules, networking and approval.
+Use `cageforge` to run commands in a native sandbox on Linux, macOS or Windows.
+The host provides the execution policy. Each child and its descendants receive
+a separate boundary. For a terminal wrapper, use `cageforge-cli`.
 
 ## Add the crate
 
+For the API in this checkout, point Cargo at the local crate. Adjust the
+path to match your application directory.
+
 ```toml
 [dependencies]
-cageforge = { version = "x.y.z", features = ["config"] }
+cageforge = { path = "../cageforge/crates/cageforge", features = ["config"] }
 ```
 
-The `cageforge` crate selects `cageforge-linux`, `cageforge-windows`, or
-`cageforge-macos` automatically from the compilation target. The portable
-model and native backend are therefore available without an OS feature. Add
-`config` when the application wants to load TOML profiles. The standalone network gateway is
-available through the optional `network-runtime` feature.
+Cargo selects the target backend. The default feature set is empty.
 
 For the complete TOML flow and separate runnable profiles for each operating
 system, see the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md).
@@ -40,21 +27,25 @@ The owner can select `windows_named_pipe_mode = "os_policy"` to use the
 sandbox token and each pipe's existing Windows permissions. See the
 [Windows pipe modes](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/README.md#windows-named-pipes).
 
-On Linux, `linux-bundled-bubblewrap` is an optional alternative when you do
-not want to build or provide Bubblewrap separately. It includes Cageforge's
-verified, fixed Bubblewrap `v0.13.1` resource; the embedded version is not
-selected dynamically.
-
-The feature surface is small and intentional:
-
 | Feature | Adds | Use it when |
 | --- | --- | --- |
 | `linux-bundled-bubblewrap` | Embedded verified Bubblewrap resource | The Linux binary should carry its fallback resource |
 | `config` | TOML profile API | Configuration is supplied as named profiles |
 | `network-runtime` | Gateway and resolver runtime | The application uses the standalone gateway API |
 
-The default feature set is empty. `linux-bundled-bubblewrap` changes only how
-the Linux Bubblewrap resource is packaged; it is not a backend selector.
+Linux packaging uses the pinned Bubblewrap v0.13.1 resource.
+The host still needs to support the required namespaces and system calls.
+
+## Build a request
+
+Use `CommandRequest::from_argv` when the caller already has an executable
+and arguments. Use `template.with_argv` to preserve existing execution settings.
+
+With `config`, `ProfileInputs::resolve` applies the profile to the host
+directory. Keep the context for launch. Call `into_base` for a profile
+that allows a launch without prior approval. If the profile requires approval,
+use `preflight` and authorize the exact request before launch.
+See the [runnable profile example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs).
 
 For an HTTPS Git clone and a Cargo build with a workspace-local cache, see the [build profile and setup](https://github.com/m62624/cageforge#clone-and-build-in-a-sandbox) and its [shared TOML example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/build.toml).
 
@@ -87,6 +78,9 @@ The [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/c
 explains the platform defaults used by the CLI and bindings.
 The backend checks the effective policy before starting the command.
 The child exposes standard streams, `try_wait`, `wait`, and `kill`.
+New requests use null stdin. To disable input on a request that inherits
+streams, call `request.without_stdin()`. The child reads EOF and keeps
+its stdout and stderr settings.
 
 <details>
 <summary>When does a command need files beyond minimal?</summary>
@@ -102,29 +96,19 @@ system baseline also needs an executable root.
 
 </details>
 
-The static flow is also available when an application needs concrete backend
-configuration: create the matching backend, compose the policy, call
-`prepare`, then call `spawn`. Windows setup is documented in the
-[cageforge-windows](https://crates.io/crates/cageforge-windows),
-[cageforge-linux](https://crates.io/crates/cageforge-linux), and
-[cageforge-macos](https://crates.io/crates/cageforge-macos) crates describe
-their native requirements and
-configuration.
+Reuse `native_sandbox()` across launches. Use `native_sandbox_with` for
+native settings. For a packaged helper directory, pass an absolute path and
+a `GatewayConfig` to `packaged_sandbox`. On Windows, install `WindowsSetup`
+explicitly before constructing the backend. On macOS supply the helper
+beside your application or configure its absolute path.
 
-Create the backend once when running several commands. Each thread can supply
-its own command and effective policy to `launch`; every returned child owns an
-independent sandbox instance and native state.
+The concrete `Sandbox` API exposes `prepare` and `spawn` separately.
+`NativeSandboxError` reports initialization failure. `SandboxExecutionError`
+retains the native source of a failed operation.
 
-Use `native_sandbox_with(NativeSandboxConfig::new())` for custom native
-settings. `NativeSandboxConfig` exposes the matching backend's existing
-configuration builders, including Linux/macOS helper selection and Windows setup
-location. On Windows, explicitly install setup through `WindowsSetup` first;
-backend construction verifies that installation without requesting UAC.
-macOS uses a per-launch unprivileged helper beside the application, or at the
-explicitly configured path; the CLI embeds it and requires no setup command.
-Unsupported targets or native prerequisites produce `NativeSandboxError`.
-`SandboxExecutionError` identifies the failed execution operation and retains
-the concrete native error in its source chain.
+To wait and terminate from separate threads, wrap a dynamic child in
+`Arc<SharedChild>`. Use `streams()` for independent pipe access. Closing
+stdin prevents new writes. An active write releases the pipe when it returns.
 
 ## Rust preflight integration
 
@@ -222,49 +206,6 @@ and an opaque cursor; `PermissionStore::revoke` removes one future approval
 without changing an already-running sandbox. The CLI, Python, and Java
 bindings expose the same page and revoke semantics. Summary values contain
 only safe audit metadata, never approved capability payloads or secrets.
-
-## How a sandbox instance works
-
-Each call to `spawn` starts one root command inside a new sandbox instance. The
-instance applies the effective filesystem, environment, network, timeout, and
-process-tree policy to that command and to every descendant it creates:
-
-```text
-your application
-└── root command
-    ├── child process
-    ├── helper or worker
-    └── another descendant
-```
-
-The operating system carries the native restrictions through the process tree.
-The descendants can use their normal command-line options and APIs, but they
-cannot use them to grant themselves permissions outside the effective policy.
-When the root command exits, the child handle reports its typed status and the
-crate closes the instance's native resources. A timeout or explicit
-termination applies to the complete descendant tree.
-
-To run several independent operations, call `spawn` separately for each
-top-level command. Every call gets its own process boundary, timeout, and
-native enforcement state. If one root command deliberately starts a shell and
-runs several commands inside that shell, those commands share the same
-instance and policy.
-
-For example, an application can start Cargo through the crate in the same way
-it starts any other program:
-
-```text
-application
-└── cargo build --release       <- one sandbox instance
-    ├── rustc
-    ├── build script
-    └── linker
-```
-
-Cargo and its children retain their normal behavior while inheriting the
-permissions selected for that instance. A CLI can expose the same flow as
-`my-tool cargo test`: it builds a `CommandRequest`, prepares it with the
-selected policy, and starts it through `spawn`.
 
 ## Re-exported API
 

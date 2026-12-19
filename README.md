@@ -7,14 +7,10 @@
 [Isolation model](#isolation-model-and-references) ·
 [License](#license)**
 
-## What Cageforge is
-
-Cageforge runs a program and its descendants in a native Linux, macOS, or
-Windows sandbox. A policy specifies which files the program can read or
-write, which network connections it can make, and which environment it receives.
-
-Use the CLI to run a command from a TOML profile. Applications can use the
-same sandbox through Rust, Python, or Java/Kotlin.
+Cageforge runs a program and its descendants in a native Linux, macOS or
+Windows sandbox. Choose the files, network destinations and environment
+that the program can use. The CLI, Rust, Python and JVM APIs share the same
+TOML profiles.
 
 ## Choose your platform
 
@@ -59,170 +55,64 @@ See [how to grant an extra file or runtime directory on your OS](crates/cageforg
 For application integration, use the [Rust facade](crates/cageforge/README.md),
 [Python package](crates/bindings/cageforge-python/README.md), or
 [Java/Kotlin binding](crates/bindings/cageforge-java/README.md).
-The facade selects the native backend automatically. The three platform guides
-above cover host-specific requirements and access controls.
-
-Choose a [TOML example by platform and task](crates/cageforge-config/examples/README.md) for an offline command, a restricted build, local IPC or approval.
 
 ## Start with the cageforge crate
 
-Most applications should begin with [`cageforge`](https://crates.io/crates/cageforge).
+For this example, put your application next to the Cageforge checkout.
+Add the [local facade](crates/cageforge/README.md) to its `Cargo.toml`. Cargo selects
+the backend for your target. Enable `config` to load TOML profiles.
+
 ```toml
 [dependencies]
-cageforge = "x.y.z"
+cageforge = { path = "../cageforge/crates/cageforge", features = ["config"] }
 ```
 
-The `cageforge` crate selects `cageforge-linux`, `cageforge-windows`, or
-`cageforge-macos` automatically from the compilation target. Add `config` only
-when profiles should come from TOML.
+Build a request from native arguments. Use a template to keep the original
+directory, environment, standard streams and timeout when you change argv.
 
-On Linux, `linux-bundled-bubblewrap` is an optional alternative when the
-application should carry its Bubblewrap resource. It includes Cageforge's
-pinned Bubblewrap `v0.13.1` resource; the embedded version is fixed at build
-time.
+```rust
+use cageforge::{CommandError, CommandRequest};
 
-`native_sandbox()` chooses the backend for the current OS, returning
-`Box<dyn DynSandbox>`. The command-running part of an
-application uses the same API on all three operating systems:
-
-```rust,ignore
-let sandbox = cageforge::native_sandbox()?;
-let mut child = sandbox.launch(
-    cageforge::BackendRequest::new(&command, &effective_policy),
-    &context,
-)?;
-let status = child.wait()?;
+fn main() -> Result<(), CommandError> {
+    let check = CommandRequest::from_argv(["cargo", "check"])?;
+    let metadata = check.with_argv(["cargo", "metadata", "--no-deps"])?;
+    assert_eq!(metadata.command().args().len(), 2);
+    Ok(())
+}
 ```
 
-`command`, `effective_policy`, and `context` come from Cageforge's portable
-builders or a resolved TOML profile. Use `native_sandbox_with(config)` for
-native configuration and `Arc<dyn DynSandbox>` to share one reusable backend
-between threads. Windows provisioning remains an explicit preceding step.
-The [`cageforge` README](crates/cageforge/README.md) includes examples and the
-concrete `prepare`/`spawn` API.
+Try the [profile example](crates/cageforge/examples/profile.rs) in this
+checkout. It resolves read-only workspace access and builds a request
+without starting the program.
 
-The execution flow is:
-
-```text
-CommandRequest + SandboxPolicy
-             │
-             ▼
-       policy composition
-             │
-             ▼
-   launch(request, context)
-       prepare → spawn
-             │
-             ▼
-  one boundary for the command
-  and all of its descendants
+```sh
+cargo run --locked -p cageforge --features config --example profile
 ```
 
-Each `launch` or concrete `spawn` creates an independent sandbox instance. A reusable backend and
-policy can prepare several commands, while every instance owns its own native
-process boundary, timeout, lifecycle, and network state. If Cargo starts
-`rustc`, `build.rs`, or a linker, those descendants remain inside the same
-boundary as Cargo.
-
-The `cageforge` crate is synchronous. An application with an async runtime can execute
-blocking preparation, spawning, and waiting in its blocking-task facility.
+For execution, pass the request and runtime context to `DynSandbox::launch`.
+Each child owns a separate boundary. You can reuse one backend across
+threads. Run blocking operations on a worker if your application is async.
+See the [launch example](crates/cageforge/README.md#unified-execution-api)
+and [approval flow](crates/cageforge/README.md#rust-preflight-integration).
 
 ## Install the command-line adapter
 
-Applications can embed the `cageforge` crate directly, or install
-`cageforge-cli` when a standalone wrapper is more convenient. The CLI accepts a
-TOML profile that names the files, environment, network destinations, and
-timeout a program needs, then runs one explicit argv command inside the
-matching OS sandbox.
+The [CLI guide](crates/cageforge-cli/README.md#install-the-cli) covers
+Homebrew, installers, MSI, Cargo and removal. Use this command from a workspace checkout.
 
-CLI releases are built for Linux, macOS, and Windows on x86_64 and ARM64 on
-every tagged release. Choose one installation method; each method installs the
-same `cageforge-cli` binary. The release page contains target-labelled
-archives, checksums, shell and PowerShell installers, and Windows `.msi`
-packages.
-
-### Homebrew (macOS / Linux)
-
-From the [`m62624/homebrew-cageforge`](https://github.com/m62624/homebrew-cageforge)
-tap:
-
-```console
-$ brew install m62624/cageforge/cageforge-cli
+```sh
+cargo install --locked --path crates/cageforge-cli
 ```
 
-### Installer script (no Rust toolchain)
+Linux needs a compatible system Bubblewrap or the verified resource selected
+by `--features linux-bundled-bubblewrap`. Linux and macOS CLI binaries embed
+their launch helpers. On Windows, complete
+[first-time setup](crates/cageforge-cli/README.md#windows-first-time-setup)
+before running a command.
 
-`latest` points to the newest published release:
-
-```console
-# Linux / macOS (POSIX sh)
-$ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.sh | sh
-```
-
-```powershell
-# Windows (PowerShell), alternative to the .msi
-> powershell -ExecutionPolicy Bypass -c "irm https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.ps1 | iex"
-```
-
-### Windows `.msi`
-
-Download `cageforge-cli-*.msi` from the
-[Cageforge releases page](https://github.com/m62624/cageforge/releases). Double-click
-the installer; Windows registers it for normal upgrades and uninstalls.
-
-### `cargo binstall`
-
-After the first crates.io release, [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall)
-can download the prebuilt binary instead of compiling it:
-
-```console
-$ cargo binstall cageforge-cli
-```
-
-### From source
-
-Source installation requires a Rust toolchain. The native backend is selected
-automatically for the target operating system:
-
-```console
-# Linux, using a system Bubblewrap
-$ cargo install --locked cageforge-cli
-
-# Linux, with the verified embedded Bubblewrap resource
-$ cargo install --locked cageforge-cli --no-default-features --features linux-bundled-bubblewrap
-
-# Windows and macOS use the same command on their respective runners.
-```
-
-From a local Cageforge checkout, replace the package name with the path:
-
-```console
-$ cargo install --path crates/cageforge-cli --locked
-```
-
-`linux-bundled-bubblewrap` is the only platform-specific build option: it
-embeds the verified Bubblewrap resource in a Linux binary. There is no
-unsandboxed fallback on an unsupported target.
-
-### Uninstall
-
-```console
-$ cargo uninstall cageforge-cli
-```
-
-For Homebrew use `brew uninstall cageforge-cli`. For an MSI, uninstall
-`Cageforge CLI` from Windows Installed apps. Shell and PowerShell installers do
-not install an uninstaller; remove the installed binary manually from
-`~/.cargo/bin/cageforge-cli` on Linux/macOS or
-`%USERPROFILE%\.cargo\bin\cageforge-cli.exe` on Windows.
-
-The Linux and macOS release binaries embed their native helper entry points, so
-a separate helper executable is not installed. macOS registers an unprivileged
-per-launch service and requires no administrative setup. Windows requires the
-explicit first-time `cageforge-cli setup install` step described in the
-[CLI README](crates/cageforge-cli/README.md#windows-first-time-setup).
-
-For the CLI command reference, see the [`cageforge-cli` README](crates/cageforge-cli/README.md).
+Run `cageforge-cli manual` for examples and the requirements for this OS.
+The [offline guide](crates/cageforge-cli/README.md#offline-help) shows how to
+save a man page or read the text in PowerShell.
 
 ## Clone and build in a sandbox
 
@@ -296,14 +186,8 @@ and [structured diagnostics specification](specs/0026-structured-configuration-d
 
 ## Workspace packages
 
-The public Rust entry point is [`cageforge`](crates/cageforge/README.md).
-For platform-specific APIs use [`cageforge-linux`](crates/cageforge-linux/README.md),
-[`cageforge-macos`](crates/cageforge-macos/README.md), or
-[`cageforge-windows`](crates/cageforge-windows/README.md).
-
 <details>
 <summary>All workspace packages and their roles</summary>
-
 
 | Package | Role | Native target or feature |
 | --- | --- | --- |
@@ -327,41 +211,12 @@ For platform-specific APIs use [`cageforge-linux`](crates/cageforge-linux/README
 
 </details>
 
-## Policy and command boundaries
-
-Filesystem and network restrictions are explicit. Restricted policies start
-from denial and add only validated scopes or destinations. An outer
-`PolicyCeiling` can narrow a request further; native lowering consumes the
-complete effective result rather than reconstructing a broader request.
-
-Network authorization is bound to the exact resolved `SocketAddr` that a
-backend is about to connect to. Filesystem policy is combined with native
-symlink, mount, reparse-point, and TOCTOU-safe enforcement by the selected
-backend. Unsupported native requirements become typed errors before launch.
-
-Commands launched outside an application’s Cageforge integration are not
-automatically sandboxed. A CLI can wrap the `cageforge` crate, for example:
-
-```text
-my-tool cargo test --workspace
-```
-
-The wrapper constructs a `CommandRequest`, applies its policy, and starts
-Cargo through `spawn`.
-
 ## Isolation model and references
 
-At runtime, the application supplies the command and policy to `prepare`,
-which validates the request and narrows it with the optional safety ceiling.
-`spawn` then asks the selected native backend to create the boundary around the
-root process and every descendant it creates.
-
-Unlike a virtual machine, Cageforge uses the host kernel rather than booting a
-guest operating system. Unlike a Docker container, it starts no container
-daemon and builds no image. The library uses the host's process, filesystem,
-and network controls, so the host OS and its security configuration remain part
-of the trust boundary. A program must be started through Cageforge for the
-boundary to apply.
+Only commands started through Cageforge enter a sandbox. The host kernel and
+the native controls are part of the trust boundary. The effective policy
+combines the request with the host's ceiling. If the OS cannot enforce an
+access requirement, launch fails.
 
 Cageforge's sandbox model was reviewed against the open-source
 [Codex](https://github.com/openai/codex) sandbox and the native enforcement
@@ -379,31 +234,19 @@ not expose Codex product protocols or runtime integrations.
 | Local IPC | Linux and macOS accept Unix-socket path rules. Windows rejects strict pipe isolation before launch. An owner can select `os_policy` to delegate pipe access to Windows. |
 | Lifecycle | Timeouts and termination apply to the complete process tree, and native resources are released only after the boundary reaches a confirmed terminal state. |
 | Descriptors and handles | Only explicitly authorized standard streams and other transport handles cross the launch boundary. |
-| Native enforcement | Linux uses namespaces, mounts, seccomp, and Bubblewrap; Windows uses restricted tokens, ACLs, Job Objects, and firewall/WFP; macOS uses Seatbelt profiles and native process controls. |
 
-This is an OS-enforced library boundary, not a promise that every possible
-host or application failure is harmless. Its guarantees depend on a correct
-host OS, functioning native mechanisms, and a correct Cageforge
-implementation.
-
-The TOML examples are in
-[`crates/cageforge-config/examples`](crates/cageforge-config/examples/README.md).
+See the [Linux](specs/0014-linux-backend-implementation.md),
+[macOS](specs/0017-macos-backend-implementation.md) and
+[Windows](specs/0016-windows-backend-implementation.md) mechanisms.
 The [configuration guide](crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
-shows which profile to run on Linux, macOS, or Windows and how `minimal` maps
-to each native runtime.
-The [local IPC example](crates/cageforge-config/examples/local-ipc-platforms.toml)
-selects Unix-socket paths on Linux and macOS and `os_policy` on Windows.
-See [Windows named pipes](crates/cageforge-windows/README.md#windows-named-pipes)
-for the strict default and the effect of delegating access.
+covers [local IPC](specs/0023-local-ipc-capability.md) and
+[macOS runtime roots](specs/0024-macos-executable-runtime-roots.md).
+Hosts can also request [additional permissions](specs/0025-dynamic-permission-escalation.md)
+and collect [diagnostics](specs/0026-structured-configuration-diagnostics.md).
 
-The legal and provenance records are maintained in
-[`specs/0001-project-charter-and-licensing.md`](specs/0001-project-charter-and-licensing.md),
-[`specs/0023-local-ipc-capability.md`](specs/0023-local-ipc-capability.md),
-[`specs/0024-macos-executable-runtime-roots.md`](specs/0024-macos-executable-runtime-roots.md),
-[`specs/0025-dynamic-permission-escalation.md`](specs/0025-dynamic-permission-escalation.md),
-[`specs/0026-structured-configuration-diagnostics.md`](specs/0026-structured-configuration-diagnostics.md),
-[`NOTICE`](NOTICE), [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md), and
-[`UPSTREAM.md`](UPSTREAM.md).
+The [charter](specs/0001-project-charter-and-licensing.md), [NOTICE](NOTICE),
+[third-party notices](THIRD_PARTY_NOTICES.md) and [upstream record](UPSTREAM.md)
+document the source and license of each component.
 
 ## License
 

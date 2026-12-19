@@ -1,7 +1,5 @@
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for running untrusted commands.
-
 # cageforge-config
 
 `cageforge-config` is the strict TOML boundary for Cageforge. It resolves
@@ -30,35 +28,15 @@ match is among the expected schema fields. If an application
 already has a typed configuration model, it can build `cageforge-policy` and
 `cageforge-command` values directly instead.
 
-Configuration flows from source text to a resolved profile:
-
-```text
-TOML text/file
-     │
-     ▼
-Config::from_toml / Config::from_file
-     │
-     ▼
-Config::resolve / resolve_default
-     │
-     ▼
-ResolvedProfile
-    ├── policy()  -> SandboxPolicy
-    ├── command() -> CommandRequest
-    ├── network_gateway() -> GatewayConfig
-    ├── workspace_roots() -> backend declarations
-    └── executable_roots() -> macOS runtime declarations
-```
-
-`ResolvedProfile` is an owned, validated result. It does not discover paths or
-launch anything. A backend or harness resolves declared workspace roots in its
-runtime context, and an optional policy-composition layer can narrow the
-result before execution.
+Use `Config::from_toml` or `Config::from_file`, then call `resolve` or
+`resolve_default`. The owned result includes an optional command. Use
+`resolve_workspace_roots` to anchor relative paths in a trusted absolute
+directory. The facade's `ProfileInputs::resolve` also builds the runtime
+context and policy ceiling.
 
 For a portable profile with host-specific paths, keep the common declaration at
-the profile root and add a platform overlay. The resolver selects the current
-host explicitly through `resolve_for_platform`; it does not merge Linux paths
-into a macOS or Windows launch:
+the profile root and add a platform overlay. Use `resolve_for_platform` for an explicit target.
+A Linux overlay cannot add paths to a macOS or Windows launch.
 
 ```toml
 [profiles.tool]
@@ -123,22 +101,6 @@ resources, arbitrary files, TCP loopback, or unrelated local IPC. The
 [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md) and
 [`local-ipc-platforms.toml`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/local-ipc-platforms.toml) show the
 complete Linux/macOS/Windows shape.
-
-## Workspace role
-
-`cageforge-config` is the strict configuration adapter.
-
-| Crate | Role in the relationship |
-|---|---|
-| `cageforge-policy` | Supplies the validated filesystem and network policy model. |
-| `cageforge-command` | Supplies the validated command and environment request model. |
-| `cageforge-network-proxy` | Supplies gateway runtime settings without enabling its async runtime in this dependency path. |
-| `cageforge-policy-compose` | Optionally narrows resolved values with an outer policy ceiling. |
-| `cageforge` | Re-exports the resolved values and passes them to the selected native backend. |
-| Backend integrations | Resolve declared roots and consume the resulting policy and command values. |
-
-The config crate consumes only the public APIs of the model crates. It does not
-own process launching or native filesystem or network enforcement.
 
 ## Configuration example
 

@@ -14,6 +14,7 @@ use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
 use windows_sys::Win32::Security::{ACL, IsValidAcl, IsValidSid};
 
 use crate::native_strings::local_sid_string;
+
 pub(crate) const CAPABILITY_STATE_NAME: &str = "capabilities.json";
 pub(crate) const CAPABILITY_LOCK_NAME: &str = "capabilities.lock";
 pub(crate) const CAPABILITY_STATE_VERSION: u32 = 1;
@@ -34,12 +35,19 @@ pub(crate) struct CapabilityState {
     pub(crate) pending_materialization_removal: Option<PendingMaterializationRemoval>,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct FilesystemCapability {
-    pub(crate) profile_sha256: String,
-    pub(crate) role: CapabilityRole,
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct PendingAclMutation {
     pub(crate) path: PathBuf,
-    pub(crate) sid: String,
+    pub(crate) identity: PersistedFileIdentity,
+    pub(crate) before: PersistedDacl,
+    pub(crate) after: PersistedDacl,
+    pub(crate) prior: Option<ManagedAclObject>,
+    pub(crate) next: Option<ManagedAclObject>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct PendingInheritedAclRelease {
+    pub(crate) object: ManagedAclObject,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -50,6 +58,20 @@ pub(crate) struct ManagedAclObject {
     pub(crate) current: PersistedDacl,
     #[serde(default)]
     pub(crate) restore_parent: Option<ManagedAclParent>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct PendingMaterializationRemoval {
+    pub(crate) object: MaterializedObject,
+    pub(crate) phase: MaterializationRemovalPhase,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct FilesystemCapability {
+    pub(crate) profile_sha256: String,
+    pub(crate) role: CapabilityRole,
+    pub(crate) path: PathBuf,
+    pub(crate) sid: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -73,21 +95,6 @@ pub(crate) struct NamedPipeAclObject {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct PendingAclMutation {
-    pub(crate) path: PathBuf,
-    pub(crate) identity: PersistedFileIdentity,
-    pub(crate) before: PersistedDacl,
-    pub(crate) after: PersistedDacl,
-    pub(crate) prior: Option<ManagedAclObject>,
-    pub(crate) next: Option<ManagedAclObject>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct PendingInheritedAclRelease {
-    pub(crate) object: ManagedAclObject,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct MaterializedObject {
     pub(crate) path: PathBuf,
     pub(crate) identity: PersistedFileIdentity,
@@ -105,12 +112,6 @@ pub(crate) struct PendingMaterialization {
     pub(crate) marker_path: PathBuf,
     pub(crate) marker_descriptor: PersistedDacl,
     pub(crate) marker_nonce: [u8; 32],
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct PendingMaterializationRemoval {
-    pub(crate) object: MaterializedObject,
-    pub(crate) phase: MaterializationRemovalPhase,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -321,68 +322,6 @@ impl CapabilityState {
     }
 }
 
-impl ManagedAclObject {
-    pub(crate) fn validate(&self) -> Result<(), CapabilityStateError> {
-        validate_root(&self.path)?;
-        self.original.validate()?;
-        self.current.validate()?;
-        if self.original == self.current {
-            return Err(CapabilityStateError::RedundantAclObject);
-        }
-        if let Some(parent) = &self.restore_parent {
-            parent.validate(&self.path, &self.identity)?;
-        }
-        Ok(())
-    }
-}
-
-impl NamedPipeAclObject {
-    fn validate(&self) -> Result<(), CapabilityStateError> {
-        let prefix = "\\\\.\\pipe\\";
-        let valid_name = self.name.len() > prefix.len()
-            && self.name.is_ascii()
-            && self.name[..prefix.len()].eq_ignore_ascii_case(prefix)
-            && !self.name[prefix.len()..]
-                .chars()
-                .any(|character| matches!(character, '\\' | '/' | ':' | '\0'))
-            && &self.name[prefix.len()..] != "."
-            && &self.name[prefix.len()..] != ".."
-            && self.name.encode_utf16().count() <= 256;
-        if !valid_name || self.name != self.name.to_ascii_lowercase() {
-            return Err(CapabilityStateError::InvalidNamedPipe {
-                name: self.name.clone(),
-            });
-        }
-        if canonical_sid(&self.capability_sid)? != self.capability_sid {
-            return Err(CapabilityStateError::NonCanonicalSid);
-        }
-        self.original.validate()?;
-        self.current.validate()?;
-        if self.original == self.current {
-            return Err(CapabilityStateError::InvalidNamedPipeAcl);
-        }
-        Ok(())
-    }
-}
-
-impl ManagedAclParent {
-    fn validate(
-        &self,
-        child_path: &Path,
-        child_identity: &PersistedFileIdentity,
-    ) -> Result<(), CapabilityStateError> {
-        validate_root(&self.path)?;
-        self.release_descriptor.validate()?;
-        if paths_equal(child_path, &self.path)
-            || !is_within(child_path, &self.path)
-            || &self.identity == child_identity
-        {
-            return Err(CapabilityStateError::InvalidInheritedAclDependency);
-        }
-        Ok(())
-    }
-}
-
 impl PendingAclMutation {
     fn validate(&self, objects: &[ManagedAclObject]) -> Result<(), CapabilityStateError> {
         validate_root(&self.path)?;
@@ -443,6 +382,83 @@ impl PendingInheritedAclRelease {
     }
 }
 
+impl ManagedAclObject {
+    pub(crate) fn validate(&self) -> Result<(), CapabilityStateError> {
+        validate_root(&self.path)?;
+        self.original.validate()?;
+        self.current.validate()?;
+        if self.original == self.current {
+            return Err(CapabilityStateError::RedundantAclObject);
+        }
+        if let Some(parent) = &self.restore_parent {
+            parent.validate(&self.path, &self.identity)?;
+        }
+        Ok(())
+    }
+}
+
+impl PendingMaterializationRemoval {
+    fn validate(&self, objects: &[MaterializedObject]) -> Result<(), CapabilityStateError> {
+        self.object.validate()?;
+        let key = NativePathKey::new(&self.object.path);
+        if objects
+            .iter()
+            .find(|object| NativePathKey::new(&object.path) == key)
+            != Some(&self.object)
+        {
+            return Err(CapabilityStateError::InvalidMaterializationRemoval);
+        }
+        Ok(())
+    }
+}
+
+impl ManagedAclParent {
+    fn validate(
+        &self,
+        child_path: &Path,
+        child_identity: &PersistedFileIdentity,
+    ) -> Result<(), CapabilityStateError> {
+        validate_root(&self.path)?;
+        self.release_descriptor.validate()?;
+        if paths_equal(child_path, &self.path)
+            || !is_within(child_path, &self.path)
+            || &self.identity == child_identity
+        {
+            return Err(CapabilityStateError::InvalidInheritedAclDependency);
+        }
+        Ok(())
+    }
+}
+
+impl NamedPipeAclObject {
+    fn validate(&self) -> Result<(), CapabilityStateError> {
+        let prefix = "\\\\.\\pipe\\";
+        let valid_name = self.name.len() > prefix.len()
+            && self.name.is_ascii()
+            && self.name[..prefix.len()].eq_ignore_ascii_case(prefix)
+            && !self.name[prefix.len()..]
+                .chars()
+                .any(|character| matches!(character, '\\' | '/' | ':' | '\0'))
+            && &self.name[prefix.len()..] != "."
+            && &self.name[prefix.len()..] != ".."
+            && self.name.encode_utf16().count() <= 256;
+        if !valid_name || self.name != self.name.to_ascii_lowercase() {
+            return Err(CapabilityStateError::InvalidNamedPipe {
+                name: self.name.clone(),
+            });
+        }
+        if canonical_sid(&self.capability_sid)? != self.capability_sid {
+            return Err(CapabilityStateError::NonCanonicalSid);
+        }
+        self.original.validate()?;
+        self.current.validate()?;
+        if self.original == self.current {
+            return Err(CapabilityStateError::InvalidNamedPipeAcl);
+        }
+        Ok(())
+    }
+}
+
 impl MaterializedObject {
     pub(crate) fn validate(&self) -> Result<(), CapabilityStateError> {
         validate_materialization_paths(&self.path, &self.marker_path)?;
@@ -467,21 +483,6 @@ impl PendingMaterialization {
                 .any(|object| NativePathKey::new(&object.path) == NativePathKey::new(&self.path))
         {
             return Err(CapabilityStateError::InvalidMaterialization);
-        }
-        Ok(())
-    }
-}
-
-impl PendingMaterializationRemoval {
-    fn validate(&self, objects: &[MaterializedObject]) -> Result<(), CapabilityStateError> {
-        self.object.validate()?;
-        let key = NativePathKey::new(&self.object.path);
-        if objects
-            .iter()
-            .find(|object| NativePathKey::new(&object.path) == key)
-            != Some(&self.object)
-        {
-            return Err(CapabilityStateError::InvalidMaterializationRemoval);
         }
         Ok(())
     }

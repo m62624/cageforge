@@ -1,18 +1,19 @@
 # Specification 0019: Cageforge CLI
 
-Status: implementation contract
+`cageforge-cli` translates command-line arguments into a profile, command request and native launch.
 
-## Purpose
+- Keep argv literal after `--`. Replace the profile command through `with_argv` when a template exists.
+- Load only the selected configuration. Require the configured approval before launch.
+- Keep command output separate from reports and traces. Preserve the native exit status.
 
-`cageforge-cli` is a small executable adapter over the public `cageforge`
-facade. It lets a user run one explicitly named program through the native
-sandbox without writing a new launcher. The caller specifies the filesystem and network
-permissions the command requires.
-
-The CLI is not another sandbox implementation. It must not duplicate policy
-evaluation, path handling, native setup, process ownership, or network
-enforcement. Those remain in the existing model, composition, facade, and
-native backend crates.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge-cli/cli.rs`](../crates/cageforge-cli/src/cli.rs) | Argument model |
+| [`cageforge-cli/execution.rs`](../crates/cageforge-cli/src/execution.rs) | Command dispatch |
+| [`cageforge-cli/presentation.rs`](../crates/cageforge-cli/src/presentation.rs) | Output and exit diagnostics |
+| [`cageforge-cli/main.rs`](../crates/cageforge-cli/src/main.rs) | Binary entry point |
+| [`cageforge-cli/manual.rs`](../crates/cageforge-cli/src/manual.rs) | Offline text and man output |
+| [`cageforge-cli/error.rs`](../crates/cageforge-cli/src/error.rs) | Command errors and usage reports |
 
 ## User contract
 
@@ -22,47 +23,79 @@ The user supplies a TOML profile and an explicit command:
 cageforge-cli run --config cageforge.toml --profile isolated -- untrusted-program --safe-mode
 ```
 
-The profile enumerates the filesystem scopes, network rules, local IPC
-endpoints, environment, workspace roots, gateway bounds, and timeout. Local
-IPC follows the platform-overlay contract in Specification 0023: Linux and
-macOS profiles name absolute Unix sockets. Windows profiles select a pipe mode.
-An explicit pipe list is a configuration error when resolving for Windows.
-The command after `--` is argv, not shell
-text; shell syntax is not interpreted. If a profile contains a command, it can
-be used when the command after `--` is omitted. A run without an explicit
-profile command is rejected rather than inferred from the host.
+See [profile selection](0009-config-model.md#choosing-a-profile) and
+[argument handling](0008-command-model.md#program-and-arguments). Each run
+creates a new sandbox around the program and all descendants. It does not
+affect unrelated processes.
 
-One `run` invocation creates one sandbox instance around the top-level
-program and all descendants. A caller can invoke the CLI repeatedly or an
-integrating program can reuse one backend and create several independent
-instances. The CLI does not intercept programs started outside it.
+### Approval
+
+A profile with `approval.mode = "preflight"` requires approval before launch.
+Review the request at the terminal. Without a saved grant or a terminal,
+the CLI refuses the request unless a trusted host supplies `--approve`.
+This option cannot expand the profile. Only a profile with persistent
+approval saves the grant for later runs. The CLI supports `disabled` and `preflight`.
+Use a host integration for on-demand requests.
+
+### Standard input
+
+The CLI honors explicit `stdin = "null"` in the resolved command, including
+an inherited value or platform override. With `inherit`, `pipe` or no setting,
+it connects the child to CLI stdin. The CLI always connects both output
+streams to its own. See [stream modes](0008-command-model.md#program-and-arguments).
+
+### Platform overlays
+
+See [local IPC](0023-local-ipc-capability.md) for Unix socket rules and
+Windows pipe modes. An explicit pipe list fails resolution on Windows.
 
 ### Diagnostic options
 
-The global `--diagnostic-format human|json` selects the report format
-(default `human`). `--diagnostic-trace` explicitly requests bounded lifecycle
-observations. `--diagnostic-file PATH` selects a new file instead of stderr
-for Cageforge reports and traces. `--color auto|always|never` selects human
-terminal styling (default `auto`). These flags apply to every user-facing
-subcommand before the explicit child `--` argument boundary.
+Use `--diagnostic-format json` to parse a report. By default, reports go to
+stderr. Use `--diagnostic-file PATH` to create a separate, uncolored file
+when output is available. An existing file is never overwritten. A delivery
+failure produces a warning on stderr and preserves the command result.
 
-Compact human tracing emits a single cause and a short sequence of lifecycle
-stages on a Cageforge error. A returned workload status, including nonzero,
-produces no compact trace. Full human tracing (`--diagnostic-trace=full`)
-and opt-in JSON tracing deliver all recorded events for either outcome.
-A JSON error attaches the trace to its report. The selected file is created only when
-there is diagnostic output, never overwrites an existing file, and remains
-plain text or JSON regardless of the color setting. A diagnostic-file failure
-is reported as a warning on stderr and does not change the command result.
-After successful native preparation, the CLI reports each launch warning once
-before spawning the command. Human output uses a colored `warning:` label when
-color is enabled. JSON output includes `severity`, `code`, and `message`.
-Warnings follow the configured diagnostic destination.
-Interactive preflight questions stay on stderr and require terminal stdin and
-stderr; system prompts and native helper messages keep their existing routing.
-The flags do not change native policy, child standard streams, or the original
-exit status. The shared report and observability contract is
-[Specification 0026](0026-structured-configuration-diagnostics.md).
+Use `--diagnostic-trace` for the stages leading to a failure. Use
+`--diagnostic-trace=full` for a complete trace even on success.
+A nonzero child exit alone does not trigger a compact human trace.
+JSON tracing includes recorded events for both outcomes. Use
+`--diagnostic-log PATH` to append live events as JSON Lines.
+
+### Presentation
+
+Global options precede the child argument boundary. Launch warnings appear
+once before spawn and use the selected destination. JSON warnings contain
+`severity`, `code` and `message`. Preflight questions require terminal stdin
+and stderr. Helpers and system prompts keep their own routing. See
+[diagnostics](0026-structured-configuration-diagnostics.md) for details.
+
+## Offline manual
+
+`manual` prints text. `manual --format man` writes a section 1 manual page.
+Both use the compiled Clap command tree and the target's host requirements.
+They work without a profile, installation privileges or network access.
+The CLI package embeds the selected paragraphs. Run
+`python3 ci/cli-manual.py --write` after editing these sections. The default
+check rejects missing, duplicated or stale sections.
+
+[The generator](../ci/cli-manual.py) selects the following sources.
+Each platform receives only its own first-run instructions, IPC rules
+and grant store location.
+
+| Manual topic | Contract |
+| --- | --- |
+| Profiles, arguments, access | [Selection](0009-config-model.md#choosing-a-profile), [argv](0008-command-model.md#program-and-arguments), [access](0006-policy-model.md#checking-access) |
+| First run | [Linux](0014-linux-backend-implementation.md#first-run), [macOS](0017-macos-backend-implementation.md#first-run), [Windows](0016-windows-backend-implementation.md#first-run) |
+| Local services | [Linux sockets](0023-local-ipc-capability.md#linux-sockets), [macOS sockets](0023-local-ipc-capability.md#macos-sockets), [Windows pipes](0023-local-ipc-capability.md#windows-pipes) |
+| macOS executable roots | [Loading programs](0024-macos-executable-runtime-roots.md#loading-programs) |
+| Permission requests and storage | [Approval](#approval), [grants](0022-permission-store-management.md#cli-grants), [Linux](0022-permission-store-management.md#linux-store), [macOS](0022-permission-store-management.md#macos-store), [Windows](0022-permission-store-management.md#windows-store) |
+| Reports and failures | [Diagnostics](#diagnostic-options), [troubleshooting](0026-structured-configuration-diagnostics.md#reading-a-failure) |
+| Limits and status | [Resource limits](#resource-and-compatibility-boundary), [exit status](#exit-status) |
+
+Code that matches on `cageforge_cli::Command` handles the
+`Command::Manual { format }` variant or delegates the command to `execute`.
+The manual needs no native setup. Its output goes to stdout in both formats.
 
 ## Backend selection and features
 
@@ -76,16 +109,9 @@ The CLI enables `config` by default. The compilation target selects the native b
 `linux-bundled-bubblewrap` enables both `config` and the embedded Linux resource.
 With `--no-default-features`, profile-based execution requires explicitly enabling one of these features.
 
-The CLI uses the platform-native backend selected for its target. A Windows
-build does not compile Linux or macOS enforcement, and a Linux build does not
-compile Windows or macOS enforcement. Linux's bundled
-Bubblewrap option is explicit and keeps the same fixed verified resource
-contract as `cageforge-linux`.
-A strict Windows pipe request causes `run` to exit before starting the program. Its diagnostic identifies the [owner-controlled profile setting](0023-local-ipc-capability.md#windows-command-policy).
-
-The CLI reports a typed unsupported-capability error when a profile requests an
-endpoint kind that the target backend cannot enforce; it never widens the
-network policy or launches without the requested boundary.
+Without `config`, commands that require profiles, schema generation or
+permission management report `cli_config_feature_required` and exit with
+status 2. The CLI retains the native setup commands on Windows.
 
 ## Execution sequence
 
@@ -103,55 +129,45 @@ The adapter performs this sequence:
    preparation and spawn on the same instance; and
 6. wait for the common child result with the native error preserved as a source.
 
-The CLI reports configuration, composition, missing-configuration-feature,
-and native backend failures to stderr and returns a nonzero exit code. A child that
-exits normally returns its exit code, including its complete 32-bit Windows
-status. A signal or native lifecycle failure is reported without parsing
-human display strings as a protocol.
+## Exit status
 
-The CLI uses inherited standard streams so interactive tools and build output
-remain visible. Applications needing captured output should use
-`CommandRequest` and `SandboxChild` directly.
+The CLI returns the program's numeric exit code on normal completion.
+It returns 2 for usage, profile, approval and sandbox errors. The program
+itself can also return 2. Use a separate diagnostic file to distinguish a
+Cageforge report from child output. If no exit code is available, the CLI
+returns 1.
 
-On Windows, the CLI exposes `setup install`, `setup status`, and
-`setup uninstall` for a Windows target. `setup install` is the explicit
-administrator-approved provisioning
-step and may request UAC; it creates or reconciles the persistent
-owner-scoped Windows accounts, ACLs, firewall/WFP state, protected resources,
-and setup marker. `run` verifies that setup but never provisions it implicitly.
-When setup is missing or stale, `run` prints a warning and returns the typed
-Windows setup error. `setup uninstall` removes only Cageforge-owned setup
-objects after active backends and children have been released; it does not
-uninstall the CLI executable. Linux and macOS builds do not expose these
-subcommands.
+## Embedding
+
+The standalone executable preserves the full native exit code. The Rust
+embedding helpers return an eight-bit status for compatibility.
+
+## Platform setup
+
+Only Windows has a `setup` command. See the [Windows
+requirements](0016-windows-backend-implementation.md#first-run) for
+provisioning and removal.
 
 ## Resource and compatibility boundary
 
-The CLI can enforce the existing command timeout and network gateway bounds,
-but the current portable API does not expose a general CPU, RAM, process-count,
-thread-count, write-byte, disk-quota, or direct-network-bandwidth quota. A
-program may therefore consume resources available to its allowed filesystem
-and process boundary until the timeout or native lifecycle policy terminates
-it. Adding such quotas requires a separate cross-platform specification and
-native implementation; the CLI must not pretend that access control is a
-resource quota.
+The default command timeout is 300 seconds. To set a different limit,
+use `mode = "limit"` and a positive `milliseconds` value in the profile's
+`command.timeout` table. The approval timeout is separate.
 
-Programs that need kernel drivers, raw devices, mount/namespace administration,
-host IPC, unrestricted filesystem access, or permissions outside the profile
-may fail by design. A program and its descendants can run when their dependencies fit the selected
-OS policy. Graphical programs also require a compatible native desktop.
+The profile can limit elapsed time and bound gateway resources. It does
+not set general CPU, memory, process, thread, disk, write or direct network
+bandwidth quotas. A program can consume the resources its policy allows.
 
-## Release and CI
+A command can fail if it depends on kernel drivers, raw devices, privileged
+mounts, host IPC or paths outside the profile. Graphical applications also
+need a compatible desktop.
 
-The CLI is a workspace crate and is checked with all supported feature
-combinations. Common checks build the portable no-native surface and each
-target-specific feature. Native sandbox jobs remain responsible for native
-black-box enforcement and run the CLI check after the relevant backend check.
-On `main`, all target lanes run. On pull requests, the changes job selects the
-CLI when `cageforge-cli` or any crate in its dependency closure changes; a
-native sandbox is selected independently when its own implementation or
-dependency closure changes. Workflow concurrency cancels superseded runs for
-the same PR or ref.
+## Release
+
+The workflow builds the matching helper resources with each CLI artifact.
+The version comes from the workspace release process. Native CI checks the
+runnable profiles on each host. The Linux service stress case uses the
+bundled feature. The config-only binary has no bundled service fixture.
 
 The release workflow follows the workspace release sequence: it prepares a
 versioned RC branch, runs reusable CI against that branch, creates the final
@@ -207,18 +223,6 @@ The release CI also runs `cargo publish --workspace --dry-run --locked` before
 the release workflow reaches the publication stage. This checks that every
 publishable workspace package can be packaged and verified from its registry
 form; it does not replace the OIDC exchange or a real publication.
-
-## Testing requirements
-
-Black-box CLI tests must cover profile loading, explicit command and argv
-handling, missing profile/command failures, unsupported feature behavior,
-child exit-code propagation, local IPC endpoint parsing, unsupported endpoint
-failure, and the no-shell-parsing boundary. Native CI must exercise the CLI
-with the matching backend feature on each supported OS and run the corresponding
-checked-in runnable profile through the shared runner. The profile suite must
-execute a real command and verify its marker; parsing every other example is a
-separate configuration-crate contract.
-Tests must not weaken the backend API or add test-only public escape hatches.
 
 ## Relationship to upstream
 

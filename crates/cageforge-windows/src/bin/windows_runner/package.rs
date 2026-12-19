@@ -37,6 +37,7 @@ pub(super) struct Profile {
 }
 
 struct PackageSid(*mut c_void);
+
 struct RegistrationLock<'a>(&'a OwnedHandle);
 
 impl Profile {
@@ -163,6 +164,7 @@ impl Profile {
         }
     }
 }
+
 impl Drop for Profile {
     fn drop(&mut self) {
         let _ = self.release_registration();
@@ -210,6 +212,36 @@ impl PackageSid {
         Ok(())
     }
 }
+
+#[allow(unsafe_code)]
+impl Drop for PackageSid {
+    fn drop(&mut self) {
+        unsafe {
+            FreeSid(self.0);
+        }
+    }
+}
+
+#[allow(unsafe_code)]
+impl<'a> RegistrationLock<'a> {
+    fn acquire(mutex: &'a OwnedHandle) -> Result<Self, u32> {
+        match unsafe { WaitForSingleObject(mutex.as_raw_handle(), 15000) } {
+            WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Self(mutex)),
+            WAIT_FAILED => Err(unsafe { GetLastError() }),
+            other => Err(other),
+        }
+    }
+}
+
+#[allow(unsafe_code)]
+impl Drop for RegistrationLock<'_> {
+    fn drop(&mut self) {
+        unsafe {
+            ReleaseMutex(self.0.as_raw_handle());
+        }
+    }
+}
+
 #[allow(unsafe_code)]
 pub(super) fn process_identity(process: HANDLE) -> Result<Vec<u8>, u32> {
     let mut token = null_mut();
@@ -266,33 +298,7 @@ pub(super) fn process_identity(process: HANDLE) -> Result<Vec<u8>, u32> {
         .map(<[u8]>::to_vec)
         .ok_or(ERROR_INVALID_DATA)
 }
-#[allow(unsafe_code)]
-impl Drop for PackageSid {
-    fn drop(&mut self) {
-        unsafe {
-            FreeSid(self.0);
-        }
-    }
-}
 
-#[allow(unsafe_code)]
-impl<'a> RegistrationLock<'a> {
-    fn acquire(mutex: &'a OwnedHandle) -> Result<Self, u32> {
-        match unsafe { WaitForSingleObject(mutex.as_raw_handle(), 15000) } {
-            WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Self(mutex)),
-            WAIT_FAILED => Err(unsafe { GetLastError() }),
-            other => Err(other),
-        }
-    }
-}
-#[allow(unsafe_code)]
-impl Drop for RegistrationLock<'_> {
-    fn drop(&mut self) {
-        unsafe {
-            ReleaseMutex(self.0.as_raw_handle());
-        }
-    }
-}
 #[allow(unsafe_code)]
 fn owned(handle: HANDLE) -> Result<OwnedHandle, u32> {
     if handle.is_null() {

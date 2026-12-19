@@ -39,48 +39,11 @@ enum PathSelectorKind {
 /// A validated path glob used by a filesystem rule.
 #[derive(Debug, Clone)]
 pub struct PathPattern {
-    raw: String,
+    raw: Box<str>,
     absolute: bool,
     prefix: Option<String>,
     components: Vec<String>,
     matchers: Vec<GlobMatcher>,
-}
-
-impl PartialEq for PathSelector {
-    fn eq(&self, other: &Self) -> bool {
-        selectors_equal(self, other)
-    }
-}
-
-impl Eq for PathSelector {}
-
-impl Hash for PathSelector {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        selector_kind_rank(&self.kind).hash(state);
-        if let Some(path) = self.path() {
-            NativePathKey::new(path).hash(state);
-        }
-    }
-}
-
-impl PartialOrd for PathSelector {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for PathSelector {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let kind_order = selector_kind_rank(&self.kind).cmp(&selector_kind_rank(&other.kind));
-        if kind_order != Ordering::Equal {
-            return kind_order;
-        }
-        match (self.path(), other.path()) {
-            (Some(left), Some(right)) => NativePathKey::new(left).cmp(&NativePathKey::new(right)),
-            (None, None) => Ordering::Equal,
-            _ => Ordering::Equal,
-        }
-    }
 }
 
 impl PathSelector {
@@ -241,29 +204,40 @@ impl PathSelector {
     }
 }
 
-impl PartialEq for PathPattern {
+impl PartialEq for PathSelector {
     fn eq(&self, other: &Self) -> bool {
-        self.semantic_key() == other.semantic_key()
+        selectors_equal(self, other)
     }
 }
 
-impl Eq for PathPattern {}
+impl Eq for PathSelector {}
 
-impl Hash for PathPattern {
+impl Hash for PathSelector {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.semantic_key().hash(state);
+        selector_kind_rank(&self.kind).hash(state);
+        if let Some(path) = self.path() {
+            NativePathKey::new(path).hash(state);
+        }
     }
 }
 
-impl PartialOrd for PathPattern {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+impl PartialOrd for PathSelector {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl Ord for PathPattern {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.semantic_key().cmp(&other.semantic_key())
+impl Ord for PathSelector {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let kind_order = selector_kind_rank(&self.kind).cmp(&selector_kind_rank(&other.kind));
+        if kind_order != Ordering::Equal {
+            return kind_order;
+        }
+        match (self.path(), other.path()) {
+            (Some(left), Some(right)) => NativePathKey::new(left).cmp(&NativePathKey::new(right)),
+            (None, None) => Ordering::Equal,
+            _ => Ordering::Equal,
+        }
     }
 }
 
@@ -296,7 +270,7 @@ impl PathPattern {
     /// an absolute root-only prefix must be rejected by backends that cannot
     /// safely scan the complete filesystem.
     pub fn literal_prefix(&self) -> PathBuf {
-        let normalized = normalize_lexical_path(Path::new(&self.raw));
+        let normalized = normalize_lexical_path(Path::new(self.raw.as_ref()));
         let mut prefix = PathBuf::new();
         for component in normalized.components() {
             match component {
@@ -419,12 +393,38 @@ impl PathPattern {
             });
         }
         Ok(Self {
-            raw,
+            raw: raw.into_boxed_str(),
             absolute,
             prefix,
             components,
             matchers,
         })
+    }
+}
+
+impl PartialEq for PathPattern {
+    fn eq(&self, other: &Self) -> bool {
+        self.semantic_key() == other.semantic_key()
+    }
+}
+
+impl Eq for PathPattern {}
+
+impl Hash for PathPattern {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.semantic_key().hash(state);
+    }
+}
+
+impl PartialOrd for PathPattern {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for PathPattern {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.semantic_key().cmp(&other.semantic_key())
     }
 }
 

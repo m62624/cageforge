@@ -13,17 +13,15 @@
 #![cfg_attr(feature = "runtime", doc = include_str!("../README.md"))]
 #![deny(missing_docs)]
 
-mod config;
-
 #[cfg(feature = "runtime")]
 mod authentication;
 #[cfg(feature = "runtime")]
 mod authority;
 #[cfg(feature = "runtime")]
 mod body;
+mod config;
 #[cfg(feature = "runtime")]
 mod connect;
-#[cfg(feature = "runtime")]
 mod error;
 #[cfg(feature = "runtime")]
 mod gateway;
@@ -38,7 +36,8 @@ mod socks5;
 
 #[cfg(feature = "runtime")]
 pub use authentication::GatewayIngressKey;
-pub use config::{GatewayConfig, GatewayConfigDiagnosticMetadata, GatewayConfigError};
+pub use config::GatewayConfig;
+pub use error::{GatewayConfigDiagnosticMetadata, GatewayConfigError};
 #[cfg(feature = "runtime")]
 pub use error::{GatewayError, UnsupportedNetworkRequirement};
 #[cfg(feature = "runtime")]

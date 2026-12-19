@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use thiserror::Error;
+use crate::error::StorageError;
 
 pub(super) const PLIST_NAME: &str = "helper.plist";
 pub(super) const LOG_NAME: &str = "helper.log";
@@ -27,37 +27,6 @@ pub(super) struct Directory {
     path: PathBuf,
     name: CString,
     files: Vec<(CString, File)>,
-}
-
-/// Failure to acquire or remove the exact files belonging to a macOS helper.
-#[derive(Debug, Error)]
-pub enum StorageError {
-    /// A native filesystem operation failed without deleting unknown contents.
-    #[error("macOS helper storage operation failed for {path:?}: {source}")]
-    Io {
-        /// Path associated with the failed operation.
-        path: PathBuf,
-        /// Original operating-system failure.
-        source: io::Error,
-    },
-    /// The registration directory was not a private directory owned by this user.
-    #[error("macOS helper storage is not a private owner directory: {path:?}")]
-    NotPrivate {
-        /// Rejected registration directory.
-        path: PathBuf,
-    },
-    /// An entry was replaced after its ownership had been acquired.
-    #[error("macOS helper storage entry was replaced: {path:?}")]
-    Replaced {
-        /// Entry left untouched because its identity changed.
-        path: PathBuf,
-    },
-    /// A path could not be represented as a native directory entry.
-    #[error("macOS helper storage path is invalid: {path:?}")]
-    InvalidPath {
-        /// Invalid registration path.
-        path: PathBuf,
-    },
 }
 
 impl Directory {

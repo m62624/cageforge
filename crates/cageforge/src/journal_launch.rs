@@ -11,37 +11,12 @@ use crate::{
     native_diagnostic_report,
 };
 
-type Child = Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>;
-
 struct LoggedChild {
     child: Child,
     trace: Option<(DiagnosticTraceRecorder, TraceJournal)>,
 }
 
-/// Launches with an optional JSONL journal owned by this command. A successful
-/// wait drains the journal. Native launch and process errors keep their types.
-pub fn launch_with_journal(
-    backend: &dyn DynSandbox,
-    request: BackendRequest<'_>,
-    context: &PathResolutionContext,
-    journal: Option<TraceJournal>,
-) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError> {
-    let Some(journal) = journal else {
-        return backend.launch(request, context);
-    };
-    let mut recorder =
-        DiagnosticTraceRecorder::new(DiagnosticTraceOptions::new(0, 0)).with_sink(journal.sink());
-    match backend.launch_with_trace(request, context, &mut recorder) {
-        Ok(child) => Ok(Box::new(LoggedChild {
-            child,
-            trace: Some((recorder, journal)),
-        })),
-        Err(error) => {
-            recorder.record_failure(&native_diagnostic_report(&error));
-            Err(error)
-        }
-    }
-}
+type Child = Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>;
 
 impl LoggedChild {
     fn completed(&mut self, status: ExitStatus) {
@@ -111,5 +86,30 @@ impl SandboxChild for LoggedChild {
         self.child
             .kill()
             .inspect_err(|err| self.observed_error(err))
+    }
+}
+
+/// Launches with an optional JSONL journal owned by this command. A successful
+/// wait drains the journal. Native launch and process errors keep their types.
+pub fn launch_with_journal(
+    backend: &dyn DynSandbox,
+    request: BackendRequest<'_>,
+    context: &PathResolutionContext,
+    journal: Option<TraceJournal>,
+) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError> {
+    let Some(journal) = journal else {
+        return backend.launch(request, context);
+    };
+    let mut recorder =
+        DiagnosticTraceRecorder::new(DiagnosticTraceOptions::new(0, 0)).with_sink(journal.sink());
+    match backend.launch_with_trace(request, context, &mut recorder) {
+        Ok(child) => Ok(Box::new(LoggedChild {
+            child,
+            trace: Some((recorder, journal)),
+        })),
+        Err(error) => {
+            recorder.record_failure(&native_diagnostic_report(&error));
+            Err(error)
+        }
     }
 }

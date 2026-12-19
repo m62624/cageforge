@@ -1,14 +1,25 @@
 # Specification 0024: macOS Executable Runtime Roots
 
-Status: active implementation contract
+`runtime.executable_roots` grants macOS executable mapping access to explicitly configured runtime locations.
 
-## Purpose
+- Validate absolute roots and their native paths.
+- Keep mapping authority separate from file reads and writes.
+- Bind the `map-executable` capability to approval and the active macOS policy.
 
-macOS Seatbelt separates filesystem reads from `file-map-executable`. A
-restricted process that needs to start a Mach-O executable from a user-owned
-runtime directory must therefore declare both permissions explicitly. This
-specification defines the portable configuration and permission contract for
-that case while keeping native enforcement macOS-specific.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge-config/resolve.rs`](../crates/cageforge-config/src/resolve.rs) | Selected runtime roots |
+| [`cageforge-macos/runtime.rs`](../crates/cageforge-macos/src/runtime.rs) | Platform baseline |
+| [`cageforge-macos/seatbelt.rs`](../crates/cageforge-macos/src/seatbelt.rs) | Executable mappings |
+| [`cageforge/preflight.rs`](../crates/cageforge/src/preflight.rs) | Grant binding |
+
+## Loading programs
+
+If a program outside the system runtime fails with
+`ProgramRequiresExecutableRoot`, check its absolute path. The profile must
+allow reads and include its runtime directory in `runtime.executable_roots`.
+Choose a directory that exists and has no symlinked ancestors. A mapping
+grant alone does not grant permission to read or write the files.
 
 ## Configuration
 

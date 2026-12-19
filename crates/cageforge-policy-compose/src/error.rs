@@ -8,15 +8,6 @@ use cageforge_command::{CommandError, EnvironmentBase};
 use cageforge_policy::PolicyError;
 use thiserror::Error;
 
-/// The policy boundary involved in a composition error.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CompositionBoundary {
-    /// The filesystem policy boundary.
-    Filesystem,
-    /// The network policy boundary.
-    Network,
-}
-
 /// An error raised while narrowing a requested policy.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum CompositionError {
@@ -103,6 +94,15 @@ pub enum CompositionError {
     },
 }
 
+/// The policy boundary involved in a composition error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompositionBoundary {
+    /// The filesystem policy boundary.
+    Filesystem,
+    /// The network policy boundary.
+    Network,
+}
+
 /// Stable presentation metadata for a typed policy compose error.
 /// The original typed error remains the failure contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,15 +116,6 @@ pub struct CompositionDiagnosticMetadata {
     pub summary: &'static str,
     /// Whether the typed composition error establishes a policy denial.
     pub policy_denied: bool,
-}
-
-impl std::fmt::Display for CompositionBoundary {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Filesystem => formatter.write_str("filesystem"),
-            Self::Network => formatter.write_str("network"),
-        }
-    }
 }
 
 impl CompositionError {
@@ -203,6 +194,15 @@ impl CompositionError {
                 summary: "A component policy could not be evaluated; a policy denial is not established by this error.",
                 policy_denied: false,
             },
+        }
+    }
+}
+
+impl std::fmt::Display for CompositionBoundary {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Filesystem => formatter.write_str("filesystem"),
+            Self::Network => formatter.write_str("network"),
         }
     }
 }

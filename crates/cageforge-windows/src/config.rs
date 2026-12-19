@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::error::WindowsBackendConfigError;
 use cageforge_network_proxy::GatewayConfig;
-use thiserror::Error;
 
 /// Immutable settings for one Windows backend instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,42 +57,6 @@ pub enum CommandRunnerSource {
     Explicit(PathBuf),
 }
 
-/// Invalid Windows backend configuration.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum WindowsBackendConfigError {
-    /// A backend-default timeout of zero cannot bound a process.
-    #[error("Windows backend default timeout must be greater than zero")]
-    ZeroDefaultTimeout,
-    /// A state directory must be an absolute Windows path.
-    #[error("Windows setup state directory must be absolute: {path:?}")]
-    RelativeStateDirectory {
-        /// Rejected directory.
-        path: PathBuf,
-    },
-    /// A setup-helper path must be an absolute Windows path.
-    #[error("Windows setup helper path must be absolute: {path:?}")]
-    RelativeSetupHelper {
-        /// Rejected helper path.
-        path: PathBuf,
-    },
-    /// A command-runner path must be an absolute Windows path.
-    #[error("Windows command runner path must be absolute: {path:?}")]
-    RelativeCommandRunner {
-        /// Rejected command-runner path.
-        path: PathBuf,
-    },
-}
-
-impl Default for WindowsBackendConfig {
-    fn default() -> Self {
-        Self {
-            setup: WindowsSetupConfig::default(),
-            default_timeout: Duration::from_secs(300),
-            network_gateway: GatewayConfig::new(),
-        }
-    }
-}
-
 impl WindowsBackendConfig {
     /// Creates the secure default configuration.
     pub fn new() -> Self {
@@ -139,12 +103,12 @@ impl WindowsBackendConfig {
     }
 }
 
-impl Default for WindowsSetupConfig {
+impl Default for WindowsBackendConfig {
     fn default() -> Self {
         Self {
-            state_directory: WindowsStateDirectorySource::ProgramData,
-            setup_helper: default_setup_helper_source(),
-            command_runner: default_command_runner_source(),
+            setup: WindowsSetupConfig::default(),
+            default_timeout: Duration::from_secs(300),
+            network_gateway: GatewayConfig::new(),
         }
     }
 }
@@ -256,6 +220,16 @@ impl WindowsSetupConfig {
         match &self.command_runner {
             CommandRunnerSource::Bundled | CommandRunnerSource::Sibling => None,
             CommandRunnerSource::Explicit(path) => Some(path),
+        }
+    }
+}
+
+impl Default for WindowsSetupConfig {
+    fn default() -> Self {
+        Self {
+            state_directory: WindowsStateDirectorySource::ProgramData,
+            setup_helper: default_setup_helper_source(),
+            command_runner: default_command_runner_source(),
         }
     }
 }

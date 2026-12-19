@@ -25,7 +25,6 @@ mod environment;
 mod error;
 mod request;
 mod stdio;
-mod timeout;
 
 pub use command::CommandSpec;
 pub use environment::{
@@ -33,6 +32,5 @@ pub use environment::{
     EnvironmentNameKey, EnvironmentOverride, EnvironmentPattern, EnvironmentSpec,
 };
 pub use error::{CommandDiagnosticMetadata, CommandError};
-pub use request::CommandRequest;
+pub use request::{CommandRequest, TimeoutPolicy};
 pub use stdio::{StdioMode, StdioSpec};
-pub use timeout::TimeoutPolicy;

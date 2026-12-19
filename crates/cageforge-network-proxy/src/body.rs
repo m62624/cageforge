@@ -18,13 +18,7 @@ use tokio::time::{Instant, Sleep};
 
 use crate::GatewayError;
 
-pub(crate) type BoxError = Box<dyn Error + Send + Sync>;
 pub(crate) type ProxyBody = UnsyncBoxBody<Bytes, BoxError>;
-
-pub(crate) struct TransferBudget {
-    transferred: AtomicU64,
-    limit: Option<NonZeroU64>,
-}
 
 struct GuardedBody<B> {
     inner: Pin<Box<B>>,
@@ -33,37 +27,11 @@ struct GuardedBody<B> {
     budget: Arc<TransferBudget>,
 }
 
-impl TransferBudget {
-    pub(crate) fn new(limit: Option<NonZeroU64>) -> Arc<Self> {
-        Arc::new(Self {
-            transferred: AtomicU64::new(0),
-            limit,
-        })
-    }
+pub(crate) type BoxError = Box<dyn Error + Send + Sync>;
 
-    fn add(&self, amount: u64) -> Result<(), GatewayError> {
-        let Some(limit) = self.limit else {
-            return Ok(());
-        };
-        let mut current = self.transferred.load(Ordering::Relaxed);
-        loop {
-            let Some(updated) = current.checked_add(amount) else {
-                return Err(GatewayError::RelayByteLimitExceeded { limit: limit.get() });
-            };
-            if updated > limit.get() {
-                return Err(GatewayError::RelayByteLimitExceeded { limit: limit.get() });
-            }
-            match self.transferred.compare_exchange_weak(
-                current,
-                updated,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => return Ok(()),
-                Err(actual) => current = actual,
-            }
-        }
-    }
+pub(crate) struct TransferBudget {
+    transferred: AtomicU64,
+    limit: Option<NonZeroU64>,
 }
 
 impl<B> GuardedBody<B> {
@@ -119,6 +87,39 @@ where
     }
 }
 
+impl TransferBudget {
+    pub(crate) fn new(limit: Option<NonZeroU64>) -> Arc<Self> {
+        Arc::new(Self {
+            transferred: AtomicU64::new(0),
+            limit,
+        })
+    }
+
+    fn add(&self, amount: u64) -> Result<(), GatewayError> {
+        let Some(limit) = self.limit else {
+            return Ok(());
+        };
+        let mut current = self.transferred.load(Ordering::Relaxed);
+        loop {
+            let Some(updated) = current.checked_add(amount) else {
+                return Err(GatewayError::RelayByteLimitExceeded { limit: limit.get() });
+            };
+            if updated > limit.get() {
+                return Err(GatewayError::RelayByteLimitExceeded { limit: limit.get() });
+            }
+            match self.transferred.compare_exchange_weak(
+                current,
+                updated,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Ok(()),
+                Err(actual) => current = actual,
+            }
+        }
+    }
+}
+
 pub(crate) fn guarded<B>(body: B, idle_timeout: Duration, budget: Arc<TransferBudget>) -> ProxyBody
 where
     B: Body<Data = Bytes> + Send + 'static,
@@ -140,5 +141,71 @@ pub(crate) fn text(message: &'static str) -> ProxyBody {
 }
 
 #[cfg(test)]
-#[path = "body_tests.rs"]
-mod tests;
+mod tests {
+    use std::convert::Infallible;
+    use std::num::NonZeroU64;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use bytes::Bytes;
+    use http_body_util::{BodyExt, Full};
+    use pretty_assertions::assert_eq;
+
+    use super::{TransferBudget, guarded};
+
+    #[derive(Debug)]
+    struct PendingBody;
+
+    impl hyper::body::Body for PendingBody {
+        type Data = Bytes;
+        type Error = Infallible;
+
+        fn poll_frame(
+            self: std::pin::Pin<&mut Self>,
+            _context: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+            std::task::Poll::Pending
+        }
+    }
+
+    #[tokio::test]
+    async fn guarded_body_preserves_frames_below_or_without_a_limit() {
+        for limit in [None, NonZeroU64::new(4)] {
+            let mut body = guarded(
+                Full::<Bytes>::from("data"),
+                Duration::from_secs(1),
+                TransferBudget::new(limit),
+            );
+            let frame = body.frame().await.unwrap().unwrap();
+            assert_eq!(frame.into_data().unwrap(), Bytes::from_static(b"data"));
+            assert!(body.frame().await.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn guarded_body_shares_one_bidirectional_byte_budget() {
+        let budget = TransferBudget::new(NonZeroU64::new(5));
+        let mut first = guarded(
+            Full::<Bytes>::from("abc"),
+            Duration::from_secs(1),
+            Arc::clone(&budget),
+        );
+        let mut second = guarded(Full::<Bytes>::from("def"), Duration::from_secs(1), budget);
+        first.frame().await.unwrap().unwrap();
+        let error = second.frame().await.unwrap().unwrap_err();
+        assert!(error.to_string().contains("5-byte limit"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn guarded_body_times_out_while_a_frame_is_stalled() {
+        let mut body = guarded(
+            PendingBody,
+            Duration::from_secs(1),
+            TransferBudget::new(None),
+        );
+        let frame = tokio::spawn(async move { body.frame().await });
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let error = frame.await.unwrap().unwrap().unwrap_err();
+        assert!(error.to_string().contains("inactivity"));
+    }
+}

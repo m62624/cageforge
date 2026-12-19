@@ -7,11 +7,12 @@
 //! process handle. Policy composition and native process ownership happen in
 //! adjacent layers.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::command::contains_nul;
-use crate::{CommandError, CommandSpec, EnvironmentSpec, StdioSpec, TimeoutPolicy};
+use crate::{CommandError, CommandSpec, EnvironmentSpec, StdioMode, StdioSpec};
 use cageforge_path::contains_parent_traversal;
 
 /// A complete portable request to execute one command.
@@ -29,6 +30,23 @@ pub struct CommandRequest {
     timeout: TimeoutPolicy,
 }
 
+/// Timeout intent for one command request.
+///
+/// The three variants preserve the distinction used by the execution
+/// boundary: use the backend's configured default, impose an explicit limit,
+/// or run without an automatic timeout. Cancellation is a separate lifecycle
+/// concern and may still terminate a command in any variant.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TimeoutPolicy {
+    /// Use the default timeout selected by the backend or resolved profile.
+    #[default]
+    BackendDefault,
+    /// Terminate the command after the given duration.
+    Limit(Duration),
+    /// Do not apply an automatic timeout.
+    Disabled,
+}
+
 impl CommandRequest {
     /// Creates a request with the captured-stdio and inherited-environment
     /// defaults.
@@ -40,6 +58,32 @@ impl CommandRequest {
             stdio: StdioSpec::default(),
             timeout: TimeoutPolicy::default(),
         }
+    }
+
+    /// Builds a request from an executable followed by its arguments.
+    /// Empty arguments are preserved. No shell parsing takes place.
+    pub fn from_argv<I, S>(argv: I) -> Result<Self, CommandError>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<OsString>,
+    {
+        command_from_argv(argv).map(Self::new)
+    }
+
+    /// Replaces the executable and arguments. Keeps the working directory,
+    /// environment, stream routing and timeout of this request.
+    pub fn with_argv<I, S>(&self, argv: I) -> Result<Self, CommandError>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<OsString>,
+    {
+        Ok(Self {
+            command: command_from_argv(argv)?,
+            working_directory: self.working_directory.clone(),
+            environment: self.environment.clone(),
+            stdio: self.stdio,
+            timeout: self.timeout,
+        })
     }
 
     /// Sets the working directory.
@@ -81,6 +125,30 @@ impl CommandRequest {
     /// Replaces standard stream routing.
     pub fn with_stdio(mut self, stdio: StdioSpec) -> Self {
         self.stdio = stdio;
+        self
+    }
+
+    /// Connects the child's standard input to the null device. Reads return EOF.
+    ///
+    /// New requests already use null stdin. Call this after selecting inherited
+    /// streams or loading a profile if the child must not read host input through
+    /// stdin. This leaves stdout and stderr unchanged. [`Self::with_argv`]
+    /// keeps the setting. A later [`Self::with_stdio`] replaces all three modes.
+    ///
+    /// ```
+    /// use cageforge_command::{CommandRequest, StdioMode, StdioSpec};
+    ///
+    /// let request = CommandRequest::from_argv(["build"])?
+    ///     .with_stdio(StdioSpec::inherited())
+    ///     .without_stdin();
+    /// assert_eq!(request.stdio().stdin(), StdioMode::Null);
+    /// assert_eq!(request.stdio().stdout(), StdioMode::Inherit);
+    /// assert_eq!(request.stdio().stderr(), StdioMode::Inherit);
+    /// # Ok::<(), cageforge_command::CommandError>(())
+    /// ```
+    #[must_use]
+    pub fn without_stdin(mut self) -> Self {
+        self.stdio = self.stdio.with_stdin(StdioMode::Null);
         self
     }
 
@@ -133,4 +201,13 @@ impl CommandRequest {
     pub fn timeout_policy(&self) -> TimeoutPolicy {
         self.timeout
     }
+}
+
+fn command_from_argv<I, S>(argv: I) -> Result<CommandSpec, CommandError>
+where
+    I: IntoIterator<Item = S>,
+    S: Into<OsString>,
+{
+    let mut parts = argv.into_iter();
+    CommandSpec::new(parts.next().ok_or(CommandError::EmptyProgram)?)?.with_args(parts)
 }

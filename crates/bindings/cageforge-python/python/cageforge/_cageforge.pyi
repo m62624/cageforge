@@ -94,6 +94,9 @@ class Cageforge:
     def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
         r"""
         Launches the profile command, or an explicit argv when supplied.
+        Both forms keep the profile's stream modes. With `stdin = "null"` in
+        `command.stdio`, the child reads EOF and `process.has_stdin()` is false.
+        Use `stdin = "pipe"` only when the host needs to write to the child.
         """
     def request_escalation(self, filesystem: typing.Sequence[tuple[builtins.str, builtins.str]], network: typing.Sequence[builtins.str], reason: builtins.str) -> PermissionEscalationRequest:
         r"""

@@ -16,12 +16,6 @@ use crate::error::LinuxBackendError;
 const MAX_GLOB_MATCHES: usize = 8_192;
 const MAX_GLOB_SCAN_ENTRIES: usize = 100_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct DirectoryIdentity {
-    device: u64,
-    inode: u64,
-}
-
 struct GlobScanner<'a> {
     pattern: &'a PathPattern,
     context: &'a EffectivePathContext,
@@ -31,13 +25,10 @@ struct GlobScanner<'a> {
     ancestors: Vec<DirectoryIdentity>,
 }
 
-impl DirectoryIdentity {
-    fn from_metadata(metadata: &fs::Metadata) -> Self {
-        Self {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-        }
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DirectoryIdentity {
+    device: u64,
+    inode: u64,
 }
 
 impl GlobScanner<'_> {
@@ -119,6 +110,15 @@ impl GlobScanner<'_> {
         }
         self.ancestors.pop();
         Ok(())
+    }
+}
+
+impl DirectoryIdentity {
+    fn from_metadata(metadata: &fs::Metadata) -> Self {
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        }
     }
 }
 

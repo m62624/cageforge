@@ -2,11 +2,6 @@
 
 //! Linux child lifecycle and timeout handling.
 
-use std::os::unix::net::UnixStream;
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, ExitStatus};
-use std::thread;
-use std::time::{Duration, Instant};
-
 #[path = "process/timeout.rs"]
 pub(crate) mod timeout;
 
@@ -15,6 +10,10 @@ use crate::filesystem::protected_create::ProtectedCreateMonitor;
 use crate::filesystem::synthetic::SyntheticMountTarget;
 use crate::network::GatewayRuntime;
 use crate::status_transport::{HelperExecutionResult, read_status};
+use std::os::unix::net::UnixStream;
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, ExitStatus};
+use std::thread;
+use std::time::{Duration, Instant};
 use timeout::TimeoutWatchdog;
 
 const BOUNDARY_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -36,74 +35,6 @@ pub struct LinuxChild {
     delivered_live: bool,
     access_report: Option<crate::access_transport::AccessReport>,
     recovery_attempted: bool,
-}
-
-impl cageforge_backend_api::SandboxChild for LinuxChild {
-    type Error = LinuxBackendError;
-
-    fn id(&self) -> u32 {
-        LinuxChild::id(self)
-    }
-
-    fn stdin(&mut self) -> Option<&mut dyn std::io::Write> {
-        LinuxChild::stdin(self).map(|stream| stream as &mut dyn std::io::Write)
-    }
-
-    fn stdout(&mut self) -> Option<&mut dyn std::io::Read> {
-        LinuxChild::stdout(self).map(|stream| stream as &mut dyn std::io::Read)
-    }
-
-    fn stderr(&mut self) -> Option<&mut dyn std::io::Read> {
-        LinuxChild::stderr(self).map(|stream| stream as &mut dyn std::io::Read)
-    }
-
-    fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
-        LinuxChild::take_stdin(self)
-            .map(|stream| Box::new(stream) as Box<dyn std::io::Write + Send>)
-    }
-
-    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
-        LinuxChild::take_stdout(self)
-            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
-    }
-
-    fn take_stderr(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
-        LinuxChild::take_stderr(self)
-            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
-    }
-
-    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
-        LinuxChild::try_wait(self)
-    }
-
-    fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
-        LinuxChild::wait(self)
-    }
-
-    fn collect_completed_trace(
-        &self,
-        recorder: &mut cageforge_backend_api::DiagnosticTraceRecorder,
-    ) {
-        if let Some(report) = &self.access_report {
-            let collect = |r: &mut cageforge_backend_api::DiagnosticTraceRecorder| {
-                r.record_linux_accesses(&report.events, report.dropped, report.available)
-            };
-            if self.delivered_live {
-                if let Some(sink) = recorder.sink() {
-                    sink.dropped(report.live_dropped);
-                }
-                recorder.summary_only(collect);
-            } else {
-                collect(recorder);
-            }
-        } else if self.observe_access {
-            recorder.record_linux_accesses(&[], 0, false);
-        }
-    }
-
-    fn kill(&mut self) -> Result<(), Self::Error> {
-        LinuxChild::kill(self)
-    }
 }
 
 impl LinuxChild {
@@ -412,6 +343,74 @@ impl LinuxChild {
             }
             thread::sleep(BOUNDARY_RECOVERY_INTERVAL);
         }
+    }
+}
+
+impl cageforge_backend_api::SandboxChild for LinuxChild {
+    type Error = LinuxBackendError;
+
+    fn id(&self) -> u32 {
+        LinuxChild::id(self)
+    }
+
+    fn stdin(&mut self) -> Option<&mut dyn std::io::Write> {
+        LinuxChild::stdin(self).map(|stream| stream as &mut dyn std::io::Write)
+    }
+
+    fn stdout(&mut self) -> Option<&mut dyn std::io::Read> {
+        LinuxChild::stdout(self).map(|stream| stream as &mut dyn std::io::Read)
+    }
+
+    fn stderr(&mut self) -> Option<&mut dyn std::io::Read> {
+        LinuxChild::stderr(self).map(|stream| stream as &mut dyn std::io::Read)
+    }
+
+    fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
+        LinuxChild::take_stdin(self)
+            .map(|stream| Box::new(stream) as Box<dyn std::io::Write + Send>)
+    }
+
+    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        LinuxChild::take_stdout(self)
+            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
+    }
+
+    fn take_stderr(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        LinuxChild::take_stderr(self)
+            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
+    }
+
+    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+        LinuxChild::try_wait(self)
+    }
+
+    fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
+        LinuxChild::wait(self)
+    }
+
+    fn collect_completed_trace(
+        &self,
+        recorder: &mut cageforge_backend_api::DiagnosticTraceRecorder,
+    ) {
+        if let Some(report) = &self.access_report {
+            let collect = |r: &mut cageforge_backend_api::DiagnosticTraceRecorder| {
+                r.record_linux_accesses(&report.events, report.dropped, report.available)
+            };
+            if self.delivered_live {
+                if let Some(sink) = recorder.sink() {
+                    sink.dropped(report.live_dropped);
+                }
+                recorder.summary_only(collect);
+            } else {
+                collect(recorder);
+            }
+        } else if self.observe_access {
+            recorder.record_linux_accesses(&[], 0, false);
+        }
+    }
+
+    fn kill(&mut self) -> Result<(), Self::Error> {
+        LinuxChild::kill(self)
     }
 }
 

@@ -38,6 +38,10 @@ windows_named_pipe_mode = "os_policy"
 program = "cargo"
 args = ["build", "--locked"]
 
+# Keep host input private even when the CLI runs a replacement command.
+[profiles.build.command.stdio]
+stdin = "null"
+
 [profiles.build.command.environment]
 inherit = "core"
 set = { CARGO_HOME = ".cargo-home", GIT_CONFIG_NOSYSTEM = "1", GIT_TERMINAL_PROMPT = "0" }

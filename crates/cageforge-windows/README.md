@@ -1,33 +1,18 @@
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for running untrusted commands.
-
-The sandbox isolates processes using the host operating system's native
-enforcement mechanisms. Its guarantees depend on a correct host OS, correct
-native enforcement, and a correct Cageforge implementation.
-
 # cageforge-windows
 
-`cageforge-windows` is the Windows-native backend for Cageforge's library API.
-It provides an OS-enforced sandbox for applications that need to run
-potentially untrusted commands. A
-caller gives it a validated command, a composed effective policy, and the
-runtime paths needed to resolve that policy; the backend returns a
-backend-bound prepared request or a typed error before the command starts. The
-backend turns one backend-bound `PreparedBackendRequest` into a restricted Windows
-process tree with account, token, ACL, desktop, Job Object, handle-inheritance,
-firewall/WFP, and per-process network-route enforcement.
+`cageforge-windows` runs commands on Windows with dedicated accounts, restricted tokens, ACLs and a Job Object.
+Use the [Rust facade](https://crates.io/crates/cageforge) for automatic backend
+selection. Use this crate directly for platform-specific preparation and errors.
 
-For most applications, start with [`cageforge`](https://crates.io/crates/cageforge),
-the unified library API for Linux, macOS, and Windows. The `cageforge` crate selects this
-backend automatically when compiled for Windows while retaining the native
-configuration options. You can also use `cageforge-windows` directly, as shown
-below.
+Pass a validated command, an effective policy and its runtime context to
+`prepare`. Use the same backend for `spawn`. Each child owns its process
+tree and cleanup. The host must support all required native controls.
+The [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
+explains `minimal` and additional runtime paths.
 
-For copyable TOML profiles and the Linux/macOS/Windows meaning of the symbolic
-`minimal` target, see the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md).
-
-### Windows builds for network access
+## Windows builds for network access
 
 Microsoft lists the following first Windows 11 builds with native process isolation (PSEC). Run `winver` to see your release and full build number.
 
@@ -43,57 +28,6 @@ Cageforge checks the capabilities required by the selected route before starting
 If the required capability is missing, preparation returns `windows_psec_unavailable`. For an offline command, explicitly select `network.mode = "disabled"`. This mode works without PSEC and keeps IP networking blocked. Named-pipe policy applies independently of these build numbers.
 
 Browse the [Windows TOML examples](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#windows) for runnable commands, filesystem rules, networking and approval.
-
-## Sandbox model
-
-Each `spawn` creates one sandbox boundary around one command and its complete
-descendant process tree. The boundary:
-
-- limits access to files and the working directory;
-- limits network access and routing;
-- isolates child processes;
-- applies timeouts and terminates the complete process tree;
-- passes only explicitly authorized file descriptors or handles; and
-- supports multiple independent instances at the same time.
-
-`WindowsBackend` and the policy can be reused for several commands, while every
-spawn receives its own process boundary, lifecycle, and native enforcement
-state. Multiple backend instances and launches can run simultaneously with
-different filesystem and network policies without sharing their route or
-capability authority.
-
-For an HTTPS Git clone and a Cargo build with a workspace-local cache, see the [build profile and setup](https://github.com/m62624/cageforge#clone-and-build-in-a-sandbox) and its [shared TOML example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/build.toml).
-
-## Workspace role
-
-| Crate | Role in the relationship |
-|---|---|
-| `cageforge-config` | Optionally resolves TOML profiles into validated command, policy, environment, and gateway values. |
-| `cageforge-command` | Supplies validated argv, cwd, stdio, timeout, and environment intent. |
-| `cageforge-policy` | Supplies portable filesystem and network rules. |
-| `cageforge-policy-compose` | Produces the `EffectiveSandbox` formed by the requested policy and its outer ceiling. |
-| `cageforge-backend-api` | Binds preflight output to this backend instance and verifies every required capability. |
-| `cageforge-network-proxy` | Enforces exact resolved-target HTTP and SOCKS5 gateway policy. |
-| `cageforge-windows` | Applies the Windows-native setup, ACL, token, process, Job Object, desktop, firewall/WFP, and route boundary. |
-| `cageforge` | Provides the target-selecting library API over native backends. |
-
-The integration sequence is:
-
-```text
-command + requested policy + PolicyCeiling + runtime paths
-                              │
-                              ▼
-                     EffectiveSandbox
-                              │
-                              ▼
-              WindowsBackend::prepare
-                              │
-                              ▼
-             backend-bound prepared request
-                              │
-                              ▼
-                WindowsBackend::spawn
-```
 
 ## Windows requirements and setup
 

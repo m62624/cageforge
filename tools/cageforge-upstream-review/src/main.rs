@@ -18,6 +18,14 @@ use serde::Deserialize;
 
 const DEFAULT_CONFIG: &str = "upstream-review.toml";
 
+#[derive(Debug)]
+struct Repository {
+    cageforge_root: PathBuf,
+    config_path: PathBuf,
+    config: Config,
+    upstream_path_override: Option<PathBuf>,
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "cageforge-review",
@@ -35,6 +43,14 @@ struct Cli {
 
     #[command(subcommand)]
     command: CommandKind,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    upstream: Upstream,
+    #[serde(default)]
+    scope: Vec<Scope>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -57,14 +73,6 @@ enum CommandKind {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Config {
-    upstream: Upstream,
-    #[serde(default)]
-    scope: Vec<Scope>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Upstream {
     repository: String,
     path: PathBuf,
@@ -80,44 +88,6 @@ struct Scope {
     upstream_paths: Vec<String>,
     #[serde(default)]
     local_paths: Vec<String>,
-}
-
-#[derive(Debug)]
-struct Repository {
-    cageforge_root: PathBuf,
-    config_path: PathBuf,
-    config: Config,
-    upstream_path_override: Option<PathBuf>,
-}
-
-impl CommandKind {
-    fn execute(self, repository: &Repository) -> Result<(), String> {
-        match self {
-            Self::Status => status(repository),
-            Self::Check => check(repository),
-            Self::Diff { to, scopes } => diff(repository, to, scopes),
-        }
-    }
-}
-
-fn main() -> ExitCode {
-    let cli = Cli::parse();
-
-    match run(cli) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("error: {error}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
-fn run(cli: Cli) -> Result<(), String> {
-    let repository = Repository::load(&cli.config, cli.upstream_path)?;
-    validate_config(&repository.config)?;
-    validate_local_paths(&repository)?;
-
-    cli.command.execute(&repository)
 }
 
 impl Repository {
@@ -183,6 +153,36 @@ impl Repository {
     fn upstream_ref(&self) -> String {
         self.config.upstream.branch.clone()
     }
+}
+
+impl CommandKind {
+    fn execute(self, repository: &Repository) -> Result<(), String> {
+        match self {
+            Self::Status => status(repository),
+            Self::Check => check(repository),
+            Self::Diff { to, scopes } => diff(repository, to, scopes),
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+
+    match run(cli) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<(), String> {
+    let repository = Repository::load(&cli.config, cli.upstream_path)?;
+    validate_config(&repository.config)?;
+    validate_local_paths(&repository)?;
+
+    cli.command.execute(&repository)
 }
 
 fn validate_config(config: &Config) -> Result<(), String> {
@@ -488,10 +488,6 @@ fn run_git_diff(
     Ok(())
 }
 
-#[cfg(test)]
-#[path = "main_tests.rs"]
-mod tests;
-
 fn git_output<I, S>(directory: &Path, arguments: I) -> Result<String, String>
 where
     I: IntoIterator<Item = S>,
@@ -506,4 +502,102 @@ where
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repository_relative_paths_reject_empty_absolute_and_parent_paths() {
+        assert!(validate_repo_relative_path("", "path").is_err());
+        for path in [
+            "/absolute",
+            "\\absolute",
+            "C:/absolute",
+            "C:\\absolute",
+            "C:relative",
+            "nested/../escape",
+            "nested\\..\\escape",
+        ] {
+            assert!(
+                validate_repo_relative_path(path, "path").is_err(),
+                "path should be rejected: {path}"
+            );
+        }
+        assert!(validate_repo_relative_path("codex-rs/config/src", "path").is_ok());
+    }
+
+    #[test]
+    fn diff_targets_are_resolved_to_commits_before_git_diff() {
+        let repository_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let commit = resolve_commit(repository_root, "HEAD").expect("HEAD is a commit");
+        assert_eq!(commit.len(), 40);
+        assert!(resolve_commit(repository_root, "--output=/tmp/cageforge-review").is_err());
+    }
+
+    #[test]
+    fn upstream_review_configuration_rejects_unknown_fields() {
+        let result = toml::from_str::<Config>(
+            r#"
+    [upstream]
+    repository = "https://example.invalid/repository"
+    path = "../upstream"
+    branch = "main"
+    unexpected = true
+
+    [[scope]]
+    name = "policy"
+    upstream_paths = ["src/policy.rs"]
+    "#,
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn scope_pathspecs_watch_possible_rust_module_directories() {
+        let scope = Scope {
+            name: "config".to_owned(),
+            upstream_paths: vec!["codex-rs/config/src/permissions_toml.rs".to_owned()],
+            local_paths: Vec::new(),
+        };
+
+        assert_eq!(
+            scope_pathspecs(&[&scope]),
+            [
+                "codex-rs/config/src/permissions_toml".to_owned(),
+                "codex-rs/config/src/permissions_toml.rs".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn scope_pathspecs_watch_the_parent_of_mod_rs() {
+        let scope = Scope {
+            name: "sandboxing".to_owned(),
+            upstream_paths: vec!["codex-rs/core/src/sandboxing/mod.rs".to_owned()],
+            local_paths: Vec::new(),
+        };
+
+        assert_eq!(
+            scope_pathspecs(&[&scope]),
+            [
+                "codex-rs/core/src/sandboxing".to_owned(),
+                "codex-rs/core/src/sandboxing/mod.rs".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn git_diff_uses_literal_pathspecs_as_a_global_option() {
+        let repository_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        run_git_diff(
+            repository_root,
+            "HEAD",
+            "HEAD",
+            &["Cargo.toml".to_owned()],
+            &["--stat"],
+        )
+        .expect("literal pathspec diff should execute");
+    }
 }

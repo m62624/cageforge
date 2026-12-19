@@ -34,16 +34,6 @@ pub struct MacosBackend {
     identity: BackendIdentity,
 }
 
-impl std::fmt::Debug for MacosBackend {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("MacosBackend")
-            .field("config", &self.config)
-            .field("identity", &self.identity)
-            .finish_non_exhaustive()
-    }
-}
-
 impl MacosBackend {
     /// Constructs a backend after validating the fixed Seatbelt executable.
     pub fn new(config: MacosBackendConfig) -> Result<Self, MacosBackendError> {
@@ -219,6 +209,16 @@ impl MacosBackend {
             }
             EnvironmentBase::None => Ok(EnvironmentInput::empty()),
         }
+    }
+}
+
+impl std::fmt::Debug for MacosBackend {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("MacosBackend")
+            .field("config", &self.config)
+            .field("identity", &self.identity)
+            .finish_non_exhaustive()
     }
 }
 

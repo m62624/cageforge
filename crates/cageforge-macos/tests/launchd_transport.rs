@@ -5,6 +5,97 @@
 
 #![cfg(target_os = "macos")]
 
+#[allow(unsafe_code)]
+mod native {
+    use std::{io, os::fd::RawFd};
+    const PROC_PIDUNIQIDENTIFIERINFO: libc::c_int = 17;
+    #[repr(C)]
+    #[derive(Default)]
+    struct NativeIdentity {
+        uuid: [u8; 16],
+        unique_id: u64,
+        parent_unique_id: u64,
+        version: i32,
+        reserved: u32,
+        reserved_more: [u64; 2],
+    }
+
+    pub fn own_identity() -> io::Result<(u32, u32)> {
+        process_identity(std::process::id())?.ok_or_else(|| io::ErrorKind::NotFound.into())
+    }
+
+    pub fn process_identity(pid: u32) -> io::Result<Option<(u32, u32)>> {
+        let mut info = NativeIdentity::default();
+        let size = std::mem::size_of::<NativeIdentity>() as libc::c_int;
+        let written = unsafe {
+            libc::proc_pidinfo(
+                pid as libc::pid_t,
+                PROC_PIDUNIQIDENTIFIERINFO,
+                0,
+                (&mut info as *mut NativeIdentity).cast(),
+                size,
+            )
+        };
+        if written <= 0 {
+            let error = io::Error::last_os_error();
+            return if error.raw_os_error() == Some(libc::ESRCH) {
+                Ok(None)
+            } else {
+                Err(error)
+            };
+        }
+        if written != size {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(Some((pid, info.version as u32)))
+    }
+
+    pub fn user_id() -> u32 {
+        unsafe { libc::geteuid() }
+    }
+
+    pub fn make_inheritable(fd: RawFd) -> io::Result<()> {
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    pub fn is_close_on_exec(fd: RawFd) -> io::Result<bool> {
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        if flags < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(flags & libc::FD_CLOEXEC != 0)
+    }
+    pub fn has_unrelated_fd(message: &super::transport::Message) -> bool {
+        let fd = RawFd::try_from(
+            message
+                .number(c"unrelated-fd")
+                .expect("fixture metadata number"),
+        )
+        .expect("fixture FD number");
+        let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+        if unsafe { libc::fstat(fd, stat.as_mut_ptr()) } != 0 {
+            return false;
+        }
+        let stat = unsafe { stat.assume_init() };
+        // An unrelated object reusing the same numeric FD is not a leak.
+        stat.st_dev as u64
+            == message
+                .number(c"unrelated-device")
+                .expect("fixture metadata number")
+            && stat.st_ino
+                == message
+                    .number(c"unrelated-inode")
+                    .expect("fixture metadata number")
+    }
+}
+
+#[path = "../src/process/transport.rs"]
+mod transport;
+
 use std::{
     ffi::CString,
     fs::{self, File},
@@ -19,14 +110,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use cageforge_macos::{MacosHelperFieldError, MacosHelperFieldKind};
 use tempfile::TempDir;
+use transport::{EXCHANGE_TIMEOUT, PROTOCOL_VERSION};
 
 const SERVICE_ENV: &str = "CAGEFORGE_TRANSPORT_TEST_SERVICE";
 const OWNER_ENV: &str = "CAGEFORGE_TRANSPORT_TEST_OWNER";
 const ROOT_ENV: &str = "CAGEFORGE_TRANSPORT_TEST_ROOT";
-#[path = "../src/process/transport.rs"]
-mod transport;
-use transport::{EXCHANGE_TIMEOUT, PROTOCOL_VERSION};
+
 const TEST_TIMEOUT: Duration = EXCHANGE_TIMEOUT;
 const ACCEPTED: u64 = 1;
 const REJECTED: u64 = 2;
@@ -548,92 +639,4 @@ fn xml_text(value: &str) -> String {
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
-}
-
-#[allow(unsafe_code)]
-mod native {
-    use std::{io, os::fd::RawFd};
-    const PROC_PIDUNIQIDENTIFIERINFO: libc::c_int = 17;
-    #[repr(C)]
-    #[derive(Default)]
-    struct NativeIdentity {
-        uuid: [u8; 16],
-        unique_id: u64,
-        parent_unique_id: u64,
-        version: i32,
-        reserved: u32,
-        reserved_more: [u64; 2],
-    }
-
-    pub fn own_identity() -> io::Result<(u32, u32)> {
-        process_identity(std::process::id())?.ok_or_else(|| io::ErrorKind::NotFound.into())
-    }
-
-    pub fn process_identity(pid: u32) -> io::Result<Option<(u32, u32)>> {
-        let mut info = NativeIdentity::default();
-        let size = std::mem::size_of::<NativeIdentity>() as libc::c_int;
-        let written = unsafe {
-            libc::proc_pidinfo(
-                pid as libc::pid_t,
-                PROC_PIDUNIQIDENTIFIERINFO,
-                0,
-                (&mut info as *mut NativeIdentity).cast(),
-                size,
-            )
-        };
-        if written <= 0 {
-            let error = io::Error::last_os_error();
-            return if error.raw_os_error() == Some(libc::ESRCH) {
-                Ok(None)
-            } else {
-                Err(error)
-            };
-        }
-        if written != size {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        Ok(Some((pid, info.version as u32)))
-    }
-
-    pub fn user_id() -> u32 {
-        unsafe { libc::geteuid() }
-    }
-
-    pub fn make_inheritable(fd: RawFd) -> io::Result<()> {
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-        if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) } < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
-    }
-
-    pub fn is_close_on_exec(fd: RawFd) -> io::Result<bool> {
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-        if flags < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(flags & libc::FD_CLOEXEC != 0)
-    }
-    pub fn has_unrelated_fd(message: &super::transport::Message) -> bool {
-        let fd = RawFd::try_from(
-            message
-                .number(c"unrelated-fd")
-                .expect("fixture metadata number"),
-        )
-        .expect("fixture FD number");
-        let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
-        if unsafe { libc::fstat(fd, stat.as_mut_ptr()) } != 0 {
-            return false;
-        }
-        let stat = unsafe { stat.assume_init() };
-        // An unrelated object reusing the same numeric FD is not a leak.
-        stat.st_dev as u64
-            == message
-                .number(c"unrelated-device")
-                .expect("fixture metadata number")
-            && stat.st_ino
-                == message
-                    .number(c"unrelated-inode")
-                    .expect("fixture metadata number")
-    }
 }

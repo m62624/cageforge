@@ -7,13 +7,10 @@ applications on Linux, macOS, and Windows. It loads a TOML profile, supplies the
 host paths that the profile leaves symbolic, launches a command, and manages
 the complete descendant process boundary.
 
-The binding uses the native Cageforge backend selected for the running
-platform. The published [cageforge crate](https://crates.io/crates/cageforge)
-is the project-level reference for the sandbox API. Platform-specific
-configuration files and the meaning of `minimal` are covered in the shared
-[configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md).
-
-For programs that need paths beyond `minimal`, see [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
+Use the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
+for runtime paths and platform settings. Source builds of the Rust JNI adapter
+include TOML support. Omit `--features config`. Only Linux builds that package
+Bubblewrap need `--features linux-bundled-bubblewrap`.
 
 ## Install
 
@@ -165,8 +162,13 @@ raise `CageforgeEscalationException`.
 ## Process and error handling
 
 `SandboxProcess` provides `tryWait`, `waitFor`, `waitForAsync`, `kill`, and
-`close`, plus nullable `stdin`, `stdout`, and `stderr` streams. The standard
-streams are captured by default. `waitForAsync()` uses the JVM common pool when
+`close`, plus nullable `stdin`, `stdout`, and `stderr` streams. The default
+is null stdin with piped stdout and stderr. Set `stdin = "null"` in
+`[profiles.smoke.command.stdio]` to override a parent profile. The child
+reads EOF and `getStdin()` returns `null`. Use `stdin = "pipe"` for a writable
+stream. Both `launch()` and `launch(argv)` keep these settings.
+
+`waitForAsync()` uses the JVM common pool when
 no executor is supplied; applications can pass a bounded executor of their own.
 Cancelling the returned future terminates the process boundary.
 

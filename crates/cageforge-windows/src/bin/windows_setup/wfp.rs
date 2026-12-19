@@ -56,6 +56,11 @@ struct FilterSpec {
     conditions: Vec<ConditionSpec>,
 }
 
+struct Transaction<'a> {
+    engine: &'a Engine,
+    committed: bool,
+}
+
 enum ConditionSpec {
     User,
     Protocol(u8),
@@ -65,11 +70,6 @@ enum ConditionSpec {
 
 struct Engine {
     handle: HANDLE,
-}
-
-struct Transaction<'a> {
-    engine: &'a Engine,
-    committed: bool,
 }
 
 struct UserCondition {
@@ -87,11 +87,27 @@ struct AclBounds {
     end: usize,
 }
 
+impl Transaction<'_> {
+    #[allow(unsafe_code)]
+    fn commit(&mut self) -> NativeSetupResult<()> {
+        let status = unsafe { FwpmTransactionCommit0(self.engine.handle) };
+        wfp_status(
+            status,
+            SetupFailureCode::WfpTransaction,
+            "failed to commit the WFP setup transaction",
+        )?;
+        self.committed = true;
+        Ok(())
+    }
+}
+
 #[allow(unsafe_code)]
-impl Drop for Engine {
+impl Drop for Transaction<'_> {
     fn drop(&mut self) {
-        unsafe {
-            FwpmEngineClose0(self.handle);
+        if !self.committed {
+            unsafe {
+                FwpmTransactionAbort0(self.engine.handle);
+            }
         }
     }
 }
@@ -140,37 +156,10 @@ impl Engine {
 }
 
 #[allow(unsafe_code)]
-impl Drop for Transaction<'_> {
+impl Drop for Engine {
     fn drop(&mut self) {
-        if !self.committed {
-            unsafe {
-                FwpmTransactionAbort0(self.engine.handle);
-            }
-        }
-    }
-}
-
-impl Transaction<'_> {
-    #[allow(unsafe_code)]
-    fn commit(&mut self) -> NativeSetupResult<()> {
-        let status = unsafe { FwpmTransactionCommit0(self.engine.handle) };
-        wfp_status(
-            status,
-            SetupFailureCode::WfpTransaction,
-            "failed to commit the WFP setup transaction",
-        )?;
-        self.committed = true;
-        Ok(())
-    }
-}
-
-#[allow(unsafe_code)]
-impl Drop for UserCondition {
-    fn drop(&mut self) {
-        if !self.descriptor.is_null() {
-            unsafe {
-                LocalFree(self.descriptor as HLOCAL);
-            }
+        unsafe {
+            FwpmEngineClose0(self.handle);
         }
     }
 }
@@ -220,11 +209,11 @@ impl UserCondition {
 }
 
 #[allow(unsafe_code)]
-impl Drop for LocalSid {
+impl Drop for UserCondition {
     fn drop(&mut self) {
-        if !self.0.is_null() {
+        if !self.descriptor.is_null() {
             unsafe {
-                LocalFree(self.0 as HLOCAL);
+                LocalFree(self.descriptor as HLOCAL);
             }
         }
     }
@@ -239,6 +228,17 @@ impl LocalSid {
             None
         } else {
             Some(Self(sid))
+        }
+    }
+}
+
+#[allow(unsafe_code)]
+impl Drop for LocalSid {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                LocalFree(self.0 as HLOCAL);
+            }
         }
     }
 }

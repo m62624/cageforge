@@ -11,6 +11,20 @@ use cageforge_backend_api::{
     TraceOperation, TraceOutcome,
 };
 
+struct BrokenSink;
+
+impl io::Write for BrokenSink {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "sink unavailable",
+        ))
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 #[test]
 fn observation_preserves_original_result_and_does_not_repeat_the_action() {
     let calls = AtomicUsize::new(0);
@@ -122,20 +136,6 @@ fn sink_error_is_independent_of_command_result() {
     let error = trace.write_json_line(&mut BrokenSink).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
     assert_eq!(result, Ok(42));
-}
-
-struct BrokenSink;
-
-impl io::Write for BrokenSink {
-    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-        Err(io::Error::new(
-            io::ErrorKind::BrokenPipe,
-            "sink unavailable",
-        ))
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 #[cfg(any(unix, windows))]

@@ -2,6 +2,9 @@
 
 //! Per-launch unprivileged launchd service and authenticated process owner.
 
+#[path = "launchd/storage.rs"]
+mod storage;
+
 use std::{
     ffi::{CStr, CString},
     fs::{self, File},
@@ -11,7 +14,7 @@ use std::{
         fs::{OpenOptionsExt, PermissionsExt},
         process::{CommandExt, ExitStatusExt},
     },
-    path::{Path, PathBuf},
+    path::Path,
     process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitCode, ExitStatus, Stdio},
     sync::mpsc,
     thread,
@@ -19,17 +22,14 @@ use std::{
 };
 
 use cageforge_command::{StdioMode, StdioSpec};
-use thiserror::Error;
 
-#[path = "launchd/storage.rs"]
-mod storage;
-pub use storage::StorageError;
+use crate::error::LaunchError;
 
 use super::{
-    coalition::{Coalition, CoalitionError},
+    coalition::Coalition,
     identity::ProcessIdentity,
-    protocol::{self, Launch, ProtocolError, Request, Response, Stage},
-    transport::{self, Connection, FieldError, Message},
+    protocol::{self, Launch, Request, Response, Stage},
+    transport::{self, Connection, Message},
 };
 use crate::network::GatewayRuntime;
 
@@ -74,80 +74,6 @@ struct Job {
     removed: bool,
 }
 
-struct HelperBoundary {
-    coalition: Coalition,
-    child: Option<std::process::Child>,
-    reservation: Option<File>,
-    deadline: Option<Instant>,
-    completion: Option<(i32, bool)>,
-    stopping: bool,
-    cleaned: bool,
-}
-
-/// Failure while registering, authenticating, or supervising a per-launch helper.
-#[derive(Debug, Error)]
-pub enum LaunchError {
-    /// Owned registration files could not be acquired or safely removed.
-    #[error(transparent)]
-    Storage(#[from] StorageError),
-    /// A native operation failed with its original operating-system error.
-    #[error("macOS helper {operation:?} failed: {source}")]
-    Io {
-        /// Operation being performed.
-        operation: Operation,
-        /// Original operating-system failure.
-        source: io::Error,
-    },
-    /// Command framing or portable validation failed.
-    #[error(transparent)]
-    Protocol(#[from] ProtocolError),
-    /// The native XPC message had a missing, mistyped, or oversized field.
-    #[error(transparent)]
-    Field(#[from] FieldError),
-    /// Kernel ownership acquisition, accounting, or termination failed.
-    #[error(transparent)]
-    Coalition(#[from] CoalitionError),
-    /// A per-instance gateway failed; its resources remain owned until cleanup.
-    #[error(transparent)]
-    Gateway(#[from] crate::error::MacosNetworkError),
-    /// The selected helper could not be safely registered with launchd.
-    #[error("helper executable path is not a UTF-8 regular absolute file: {path:?}")]
-    HelperPath {
-        /// Rejected executable path.
-        path: PathBuf,
-    },
-    /// The launchd control program reported failure.
-    #[error("launchctl {operation:?} failed: {status}")]
-    Launchctl {
-        /// Registration or removal operation.
-        operation: Operation,
-        /// Native control-program exit status.
-        status: ExitStatus,
-    },
-    /// A bounded setup, transport, or cleanup operation did not complete.
-    #[error("macOS helper {operation:?} exceeded its deadline")]
-    Timeout {
-        /// Operation whose deadline expired.
-        operation: Operation,
-    },
-    /// The helper response was incompatible with the current launch phase.
-    #[error("macOS helper returned a response incompatible with the current launch phase")]
-    UnexpectedResponse,
-    /// The authenticated helper reported an operational failure.
-    #[error("macOS helper failed at {stage:?} (native code {native_code:?}): {detail}")]
-    Remote {
-        /// Failed helper lifecycle stage.
-        stage: Stage,
-        /// Original native errno, when the failure came from an OS call.
-        native_code: Option<i32>,
-        /// Supplemental diagnostic; it is not interpreted as authorization.
-        detail: String,
-    },
-    /// Ownership has moved to the recovery worker.
-    #[error("the macOS helper command is owned by recovery")]
-    RecoveryOwned,
-}
-
 /// Native operation associated with a macOS helper error.
 #[derive(Debug)]
 pub enum Operation {
@@ -169,6 +95,16 @@ pub enum Operation {
     ProcessWait,
     /// Terminate all coalition members and release enforcement resources.
     Cleanup,
+}
+
+struct HelperBoundary {
+    coalition: Coalition,
+    child: Option<std::process::Child>,
+    reservation: Option<File>,
+    deadline: Option<Instant>,
+    completion: Option<(i32, bool)>,
+    stopping: bool,
+    cleaned: bool,
 }
 
 impl Session {

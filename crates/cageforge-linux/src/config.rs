@@ -5,15 +5,18 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::error::LinuxBackendConfigError;
 use cageforge_network_proxy::GatewayConfig;
-use thiserror::Error;
 
-/// Invalid Linux backend construction settings.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum LinuxBackendConfigError {
-    /// A zero default timeout would make default-timed commands expire immediately.
-    #[error("default command timeout must be greater than zero")]
-    ZeroDefaultTimeout,
+/// Configuration for one Linux enforcement instance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinuxBackendConfig {
+    bubblewrap: BubblewrapSource,
+    resource_directory: ResourceDirectorySource,
+    hardening_helper: HardeningHelperSource,
+    proc_mount: ProcMountPolicy,
+    default_timeout: Duration,
+    network_gateway: GatewayConfig,
 }
 
 /// How the backend obtains Bubblewrap.
@@ -58,30 +61,6 @@ pub enum ProcMountPolicy {
     Required,
     /// Replace `/proc` with an empty read-only mount instead of exposing host procfs.
     Disabled,
-}
-
-/// Configuration for one Linux enforcement instance.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LinuxBackendConfig {
-    bubblewrap: BubblewrapSource,
-    resource_directory: ResourceDirectorySource,
-    hardening_helper: HardeningHelperSource,
-    proc_mount: ProcMountPolicy,
-    default_timeout: Duration,
-    network_gateway: GatewayConfig,
-}
-
-impl Default for LinuxBackendConfig {
-    fn default() -> Self {
-        Self {
-            bubblewrap: BubblewrapSource::SystemThenBundled,
-            resource_directory: ResourceDirectorySource::Sibling,
-            hardening_helper: HardeningHelperSource::SiblingThenResource,
-            proc_mount: ProcMountPolicy::Required,
-            default_timeout: Duration::from_secs(300),
-            network_gateway: GatewayConfig::new(),
-        }
-    }
 }
 
 impl LinuxBackendConfig {
@@ -230,6 +209,19 @@ impl LinuxBackendConfig {
     /// Returns the restricted-network gateway settings.
     pub fn network_gateway_config(&self) -> &GatewayConfig {
         &self.network_gateway
+    }
+}
+
+impl Default for LinuxBackendConfig {
+    fn default() -> Self {
+        Self {
+            bubblewrap: BubblewrapSource::SystemThenBundled,
+            resource_directory: ResourceDirectorySource::Sibling,
+            hardening_helper: HardeningHelperSource::SiblingThenResource,
+            proc_mount: ProcMountPolicy::Required,
+            default_timeout: Duration::from_secs(300),
+            network_gateway: GatewayConfig::new(),
+        }
     }
 }
 

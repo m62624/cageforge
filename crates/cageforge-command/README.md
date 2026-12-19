@@ -1,59 +1,27 @@
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-This crate is a supporting component of the [`cageforge`](https://crates.io/crates/cageforge) crate, a cross-platform Rust sandbox for running untrusted commands.
-
 # cageforge-command
 
-Read the shared [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md) for TOML profiles, local IPC, and [additional file and runtime permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
+`cageforge-command` validates an executable, native arguments, working directory,
+environment, stream routing and timeout. Pass the request to an execution
+adapter or the [Cageforge facade](https://crates.io/crates/cageforge).
 
-`cageforge-command` is a small, platform-independent command request model for
-Cageforge. It describes argv, the working directory, environment construction,
-standard stream routing, and timeout intent. Other crates can use the same
-validated request model when they need to prepare a command for a sandboxed or
-ordinary process launch.
+## Build from argv
 
-## When to use it
+```rust
+use cageforge_command::{CommandError, CommandRequest};
 
-Use this crate when one part of an application describes a process and another
-part launches it. Applications can also use it for ordinary process execution;
-the request model carries no backend or harness dependency.
-
-The usual handoff is:
-
-```text
-CommandSpec + EnvironmentSpec + StdioSpec + TimeoutPolicy
-                              │
-                              ▼
-                       CommandRequest
-                              │
-                              ▼
-                 application-owned process adapter
+let check = CommandRequest::from_argv(["cargo", "check"])?;
+let build = check.with_argv(["cargo", "build", "--offline"])?;
+assert_eq!(build.command().args().len(), 2);
+assert_eq!(check.command().args().len(), 1);
+# Ok::<(), CommandError>(())
 ```
 
-The adapter chooses how to map stdio and timeout intent to its process API.
-The command crate validates the request but does not spawn a process, allocate
-a PTY, stream output, or terminate a process.
-
-## Workspace role
-
-`cageforge-command` is the command-intent layer.
-
-| Crate | Role in the relationship |
-|---|---|
-| `cageforge-config` | Builds validated `CommandRequest` and `EnvironmentSpec` values from TOML. |
-| `cageforge-policy-compose` | Composes `EnvironmentSpec` with an outer policy ceiling. |
-| Backend integrations | Consume the request alongside policy values before process launch. |
-
-The crate is also useful on its own in projects that need validated command
-inputs without using Cageforge's configuration format.
-
-## Library API and ownership
-
-Command fields are private. Queries return shared references or copyable values,
-while `with_*` methods consume and return updated values. The API does not
-expose mutable argv or environment collections, so callers cannot bypass NUL
-and environment-name validation. `CommandSpec::into_parts` is the explicit
-owned handoff for a process backend.
+The first value must be a nonempty program name. Each later value is one
+argument, including empty strings and names with spaces. Neither constructor
+starts a shell. `with_argv` borrows the template and copies its execution
+settings. Use `CommandSpec::into_parts` to take ownership of native argv.
 
 ## Public API
 
@@ -162,6 +130,9 @@ be passed to `into_variables()` at the process boundary.
 while stdout and stderr are piped for the caller. `StdioSpec::inherited()`
 passes all three streams through. `StdioSpec::new` and the three `with_*`
 methods support independent routing with `Inherit`, `Null`, or `Pipe`.
+
+Use `request.without_stdin()` to give the child EOF and keep both output
+modes. Apply it after `with_stdio`. Replacing argv keeps this setting.
 
 `TimeoutPolicy` has three states:
 

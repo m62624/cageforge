@@ -3,6 +3,20 @@
 //! Encode the named-peer and unrestricted Direct PSEC network policies.
 //! File access remains subject to the launch's policy capability and filesystem ACLs.
 
+// FlatBuffers vtable offsets for the four tables/fields used from the SDK schema.
+mod schema {
+    pub const VERSION: u16 = 4;
+    pub const CAPABILITIES: u16 = 6;
+    pub const NETWORK_POLICY: u16 = 18;
+    pub const PROXY: u16 = 4;
+    pub const ALLOWED_APPCONTAINER_PEER: u16 = 8;
+    pub const EGRESS: u16 = 6;
+    pub const INGRESS: u16 = 10;
+    pub const DEFAULT_ACTION: u16 = 4;
+    pub const HOST_LOOPBACK: u16 = 6;
+    pub const PROXY_URL: u16 = 4;
+}
+
 use std::num::NonZeroU16;
 
 use flatbuffers::{FlatBufferBuilder, Push};
@@ -21,20 +35,6 @@ impl Push for Version {
         destination[..2].copy_from_slice(&self.major.to_le_bytes());
         destination[2..4].copy_from_slice(&self.minor.to_le_bytes());
     }
-}
-
-// FlatBuffers vtable offsets for the four tables/fields used from the SDK schema.
-mod schema {
-    pub const VERSION: u16 = 4;
-    pub const CAPABILITIES: u16 = 6;
-    pub const NETWORK_POLICY: u16 = 18;
-    pub const PROXY: u16 = 4;
-    pub const ALLOWED_APPCONTAINER_PEER: u16 = 8;
-    pub const EGRESS: u16 = 6;
-    pub const INGRESS: u16 = 10;
-    pub const DEFAULT_ACTION: u16 = 4;
-    pub const HOST_LOOPBACK: u16 = 6;
-    pub const PROXY_URL: u16 = 4;
 }
 
 fn valid_launch_tags(desktop: &str, file: &str) -> bool {

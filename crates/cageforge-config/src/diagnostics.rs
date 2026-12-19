@@ -15,6 +15,8 @@ use serde::Serialize;
 use std::fmt;
 use std::path::Path;
 
+const MAX_EXCERPT_COLUMNS: usize = 160;
+
 /// A stable, machine-readable description of a configuration problem.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ConfigDiagnostic {
@@ -37,13 +39,6 @@ pub struct ConfigDiagnostic {
     platform: Option<cageforge_permissions::PlatformId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     command: Option<String>,
-}
-
-/// An original typed configuration error accompanied by its safe source report.
-/// The original error remains available through the error source chain.
-pub struct ReportedConfigError {
-    error: ConfigError,
-    report: Box<DiagnosticReport>,
 }
 
 /// Severity of a configuration diagnostic.
@@ -177,62 +172,6 @@ impl ConfigDiagnostic {
 impl fmt::Display for ConfigDiagnostic {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.render_human())
-    }
-}
-
-impl ReportedConfigError {
-    pub(crate) fn with_source(error: ConfigError, source: &str) -> Self {
-        let report = error.diagnostic_report_with_source(source);
-        Self {
-            error,
-            report: Box::new(report),
-        }
-    }
-
-    /// Returns the original configuration error.
-    pub fn error(&self) -> &ConfigError {
-        &self.error
-    }
-
-    /// Returns the portable report including source context when available.
-    pub fn report(&self) -> &DiagnosticReport {
-        &self.report
-    }
-
-    /// Recovers the original typed error for legacy callers.
-    pub fn into_error(self) -> ConfigError {
-        self.error
-    }
-}
-
-impl From<ConfigError> for ReportedConfigError {
-    fn from(error: ConfigError) -> Self {
-        let report = error.diagnostic_report();
-        Self {
-            error,
-            report: Box::new(report),
-        }
-    }
-}
-
-impl fmt::Debug for ReportedConfigError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ReportedConfigError")
-            .field("report", &self.report)
-            .finish_non_exhaustive()
-    }
-}
-
-impl fmt::Display for ReportedConfigError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.report.render_human())
-    }
-}
-
-impl std::error::Error for ReportedConfigError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.error)
     }
 }
 
@@ -404,8 +343,6 @@ impl ConfigError {
         }
     }
 }
-
-const MAX_EXCERPT_COLUMNS: usize = 160;
 
 fn source_excerpt(
     source: &str,

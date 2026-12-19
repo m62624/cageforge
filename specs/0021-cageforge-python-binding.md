@@ -1,19 +1,25 @@
 # Specification 0021: Cageforge Python Binding and Version Contract
 
-Status: implementation contract
+Use the [Python binding](../crates/bindings/cageforge-python/README.md)
+to check a TOML profile with `Cageforge.check_toml`. For preflight, review
+`Cageforge.permission_request` before approving it. Nest the process
+context manager inside the sandbox context so the process closes first.
+The CPython package includes the native PyO3 adapter and TOML support.
 
-## 1. Purpose and package boundary
+- Build one resource set per wheel target. Use `linux-bundled-bubblewrap` only for the Linux resource.
+- Release the GIL for blocking calls. Keep errors typed until the detached operation finishes.
+- Generate the type stub from the same API that ships in the wheel.
 
-The `cageforge-python` workspace package provides the published `cageforge`
-CPython package. It is a PyO3 adapter over the public Cageforge facade and
-uses the native backend selected by the installed target resource. Policy
-parsing, composition, capability negotiation, and native enforcement remain
-owned by the Cageforge crates; Python is not a second policy implementation.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge-python/lib.rs`](../crates/bindings/cageforge-python/src/lib.rs) | Module and runtime |
+| [`cageforge-python/grants.rs`](../crates/bindings/cageforge-python/src/grants.rs) | Permission objects |
+| [`cageforge-python/error.rs`](../crates/bindings/cageforge-python/src/error.rs) | Exception mapping |
+| [`cageforge-python/process.rs`](../crates/bindings/cageforge-python/src/process.rs) | Operations and close |
+| [`cageforge-python/setup.rs`](../crates/bindings/cageforge-python/src/setup.rs) | Windows setup |
+| [`cageforge-python/bin/stub_gen.rs`](../crates/bindings/cageforge-python/src/bin/stub_gen.rs) | Type stub generation |
 
-The binding supports CPython on Linux, macOS, and Windows. PyPy, Jython,
-IronPython, and non-CPython interpreter ABIs are outside this contract.
-
-## 2. Interpreter and ABI contract
+## Interpreter and ABI contract
 
 The package metadata declares `requires-python = ">=3.10"`. This is the
 minimum supported interpreter for the public package and the lower bound used
@@ -37,7 +43,7 @@ termination, and standard-stream I/O. The native Rust implementation must
 not retain a Python callback, Python lock, or GIL while waiting for a child,
 performing blocking I/O, or entering another foreign-language boundary.
 
-## 3. Version source and package identity
+## Version source and package identity
 
 The Cargo workspace version is the single release version for
 `cageforge-python`. `Cargo.toml` uses `version.workspace = true`, while
@@ -50,7 +56,7 @@ tag. It must reject a missing or inconsistent version rather than introducing
 a Python-only fallback. The wheel and sdist metadata therefore identify the
 same version as the workspace release.
 
-## 4. Native resource layout
+## Native resource layout
 
 Each wheel contains exactly one target-specific resource directory:
 
@@ -70,7 +76,7 @@ license/attribution files but no target-specific native resources. A clean
 machine builds or installs the native artifact from the declared package
 inputs; it does not depend on a development checkout's resource path.
 
-## 5. Public error and lifecycle contract
+## Public error and lifecycle contract
 
 Expected failures are exposed through the structured `CageforgeError`
 hierarchy: configuration, initialization, launch, permission, process,
@@ -88,6 +94,10 @@ wait, status, termination, and stream operations; blocking methods release
 the GIL. Async waiting delegates to a worker without polling from the Python
 event loop, and cancellation terminates the native boundary.
 
+Both the profile command and an explicit argv keep the resolved stream
+modes. With `stdin = "null"`, the child reads EOF and `has_stdin()` returns
+`False`. Only `pipe` creates a host stream for the binding.
+
 `SandboxProcess.warnings` exposes the ordered preparation warnings for a
 successful launch, each with a stable `code` and a human-readable `message`.
 
@@ -101,7 +111,15 @@ Unsupported endpoint kinds and native setup failures use stable exception
 categories before child creation; Python does not encode transports as an
 unvalidated string or widen a denied network policy.
 
-## 6. Validation contract
+## Close ordering
+
+Reject new operations when close starts. Terminate through
+[SharedChild](0011-backend-api-contract.md), wait for active operations and release detached pipes
+before notifying other callers. A write that finishes after `close_stdin`
+cannot restore its pipe. Preserve the primary error and attach any separate
+close error as a related report.
+
+## Validation contract
 
 Every target row runs Rust formatting, Clippy, stub generation, strict mypy,
 Ruff, and Python tests. macOS and Windows rows execute native smoke tests
@@ -116,11 +134,3 @@ language surface without adding a separate CLI runnable-smoke step.
 The generated `_cageforge.pyi` file is a checked-in release artifact. Any
 public binding change must regenerate it and fail CI if the committed stub is
 out of date.
-
-## 7. Relationship to other specifications
-
-This specification depends on the portable command, configuration, facade,
-backend, native safety, and local IPC contracts in Specifications 0008-0019
-and 0023. It defines the Python ABI and distribution boundary only; native
-security behavior stays in the selected Linux, macOS, or Windows backend
-specification.

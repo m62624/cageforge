@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//! Check the private profile text and glob translation before Seatbelt consumes them.
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 

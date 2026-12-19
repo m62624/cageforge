@@ -3,6 +3,72 @@
 //! Shared portable report fixture contract. Each child suite checks its
 //! typed error on its own platform, without launching a workload.
 
+macro_rules! report_case {
+    ($platform:literal, $name:literal, $code:literal, $class:expr, $operation:literal, $summary:literal, $evidence:literal; $error:expr, $wrap:path, $cli:path, $direct:path) => {{
+        report_case!($platform, $name, $code, $class, $operation, $summary, $evidence; $error, $wrap, $cli);
+        #[cfg(target_os = $platform)]
+        {
+            let expected = $crate::platform_extended::contract($platform, $code, $class, $operation, $summary, $evidence);
+            assert_eq!($direct($error).diagnostic_report(), expected, "{}", $name);
+        }
+    }};
+    ($platform:literal, $name:literal, $code:literal, $class:expr, $operation:literal, $summary:literal, $evidence:literal; $error:expr) => {{
+        let expected = $crate::platform_extended::contract($platform, $code, $class, $operation, $summary, $evidence);
+        $crate::platform_extended::check_registry(&expected);
+        $crate::snapshot($name, &expected);
+        #[cfg(target_os = $platform)]
+        {
+            use cageforge::BackendDiagnostic;
+            let error = $error;
+            let owner = error.diagnostic_report();
+            assert_eq!(owner, expected, "{}", $name);
+            assert_eq!(cageforge::native_diagnostic_report(&error), owner);
+            assert!(!owner.to_json().unwrap().contains("private-fixture-value"));
+            assert!(!owner.render_human().contains("private-fixture-value"));
+        }
+    }};
+
+    ($platform:literal, $name:literal, $code:literal, $class:expr, $operation:literal, $summary:literal, $evidence:literal; $error:expr, $wrap:path, $cli:path) => {{
+        let expected = $crate::platform_extended::contract(
+            $platform, $code, $class, $operation, $summary, $evidence,
+        );
+        $crate::platform_extended::check_registry(&expected);
+        $crate::snapshot($name, &expected);
+        #[cfg(target_os = $platform)]
+        {
+            use cageforge::BackendDiagnostic;
+            let error = $error;
+            let owner = error.diagnostic_report();
+            assert_eq!(owner, expected, "{}", $name);
+            assert_eq!(cageforge::native_diagnostic_report(&error), owner);
+            let wrapped = $wrap(error);
+            assert_eq!(wrapped.diagnostic_report(), owner);
+            assert_eq!(cageforge::native_diagnostic_report(&wrapped), owner);
+            assert_eq!($cli(wrapped).diagnostic_report(), owner);
+            assert!(!owner.to_json().unwrap().contains("private-fixture-value"));
+            assert!(!owner.render_human().contains("private-fixture-value"));
+        }
+    }};
+    ($platform:literal, $name:literal, $code:literal, $class:expr, $operation:literal, $summary:literal, $evidence:literal; $error:expr, $cli:path) => {{
+        let expected = $crate::platform_extended::contract(
+            $platform, $code, $class, $operation, $summary, $evidence,
+        );
+        $crate::platform_extended::check_registry(&expected);
+        $crate::snapshot($name, &expected);
+        #[cfg(target_os = $platform)]
+        {
+            use cageforge::BackendDiagnostic;
+            let error = $error;
+            let owner = error.diagnostic_report();
+            assert_eq!(owner, expected, "{}", $name);
+            assert_eq!(cageforge::native_diagnostic_report(&error), owner);
+            assert_eq!($cli(error).diagnostic_report(), owner);
+            assert!(!owner.to_json().unwrap().contains("private-fixture-value"));
+            assert!(!owner.render_human().contains("private-fixture-value"));
+        }
+    }};
+}
+
 #[path = "platform_extended/macos.rs"]
 mod macos;
 #[path = "platform_extended/macos_components.rs"]
@@ -180,71 +246,3 @@ fn check_registry(report: &DiagnosticReport) {
         "Missing registry row: {row}"
     );
 }
-
-macro_rules! report_case {
-    ($platform:literal, $name:literal, $code:literal, $class:expr, $operation:literal, $summary:literal, $evidence:literal; $error:expr, $wrap:path, $cli:path, $direct:path) => {{
-        report_case!($platform, $name, $code, $class, $operation, $summary, $evidence; $error, $wrap, $cli);
-        #[cfg(target_os = $platform)]
-        {
-            let expected = $crate::platform_extended::contract($platform, $code, $class, $operation, $summary, $evidence);
-            assert_eq!($direct($error).diagnostic_report(), expected, "{}", $name);
-        }
-    }};
-    ($platform:literal, $name:literal, $code:literal, $class:expr, $operation:literal, $summary:literal, $evidence:literal; $error:expr) => {{
-        let expected = $crate::platform_extended::contract($platform, $code, $class, $operation, $summary, $evidence);
-        $crate::platform_extended::check_registry(&expected);
-        $crate::snapshot($name, &expected);
-        #[cfg(target_os = $platform)]
-        {
-            use cageforge::BackendDiagnostic;
-            let error = $error;
-            let owner = error.diagnostic_report();
-            assert_eq!(owner, expected, "{}", $name);
-            assert_eq!(cageforge::native_diagnostic_report(&error), owner);
-            assert!(!owner.to_json().unwrap().contains("private-fixture-value"));
-            assert!(!owner.render_human().contains("private-fixture-value"));
-        }
-    }};
-
-    ($platform:literal, $name:literal, $code:literal, $class:expr, $operation:literal, $summary:literal, $evidence:literal; $error:expr, $wrap:path, $cli:path) => {{
-        let expected = $crate::platform_extended::contract(
-            $platform, $code, $class, $operation, $summary, $evidence,
-        );
-        $crate::platform_extended::check_registry(&expected);
-        $crate::snapshot($name, &expected);
-        #[cfg(target_os = $platform)]
-        {
-            use cageforge::BackendDiagnostic;
-            let error = $error;
-            let owner = error.diagnostic_report();
-            assert_eq!(owner, expected, "{}", $name);
-            assert_eq!(cageforge::native_diagnostic_report(&error), owner);
-            let wrapped = $wrap(error);
-            assert_eq!(wrapped.diagnostic_report(), owner);
-            assert_eq!(cageforge::native_diagnostic_report(&wrapped), owner);
-            assert_eq!($cli(wrapped).diagnostic_report(), owner);
-            assert!(!owner.to_json().unwrap().contains("private-fixture-value"));
-            assert!(!owner.render_human().contains("private-fixture-value"));
-        }
-    }};
-    ($platform:literal, $name:literal, $code:literal, $class:expr, $operation:literal, $summary:literal, $evidence:literal; $error:expr, $cli:path) => {{
-        let expected = $crate::platform_extended::contract(
-            $platform, $code, $class, $operation, $summary, $evidence,
-        );
-        $crate::platform_extended::check_registry(&expected);
-        $crate::snapshot($name, &expected);
-        #[cfg(target_os = $platform)]
-        {
-            use cageforge::BackendDiagnostic;
-            let error = $error;
-            let owner = error.diagnostic_report();
-            assert_eq!(owner, expected, "{}", $name);
-            assert_eq!(cageforge::native_diagnostic_report(&error), owner);
-            assert_eq!($cli(error).diagnostic_report(), owner);
-            assert!(!owner.to_json().unwrap().contains("private-fixture-value"));
-            assert!(!owner.render_human().contains("private-fixture-value"));
-        }
-    }};
-}
-
-use report_case;

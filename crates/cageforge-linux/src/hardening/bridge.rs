@@ -20,6 +20,24 @@ const LOOPBACK_INTERFACE_NAME: &[u8] = b"lo";
 const BRIDGE_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const NETWORK_BRIDGE_THREAD_NAME: &str = "cageforge-network-bridge";
 
+const HTTP_PROXY_ENV_KEYS: &[&str] = &[
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "WS_PROXY",
+    "WSS_PROXY",
+    "FTP_PROXY",
+    "YARN_HTTP_PROXY",
+    "YARN_HTTPS_PROXY",
+    "NPM_CONFIG_HTTP_PROXY",
+    "NPM_CONFIG_HTTPS_PROXY",
+    "NPM_CONFIG_PROXY",
+    "BUNDLE_HTTP_PROXY",
+    "BUNDLE_HTTPS_PROXY",
+    "PIP_PROXY",
+    "DOCKER_HTTP_PROXY",
+    "DOCKER_HTTPS_PROXY",
+];
+
 pub(super) struct LocalGatewayBridge {
     port: u16,
     pid: libc::pid_t,
@@ -175,24 +193,6 @@ fn wait_for_readable(file: &File, timeout: Duration) -> Result<(), LinuxBridgeEr
         }
     }
 }
-
-const HTTP_PROXY_ENV_KEYS: &[&str] = &[
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "WS_PROXY",
-    "WSS_PROXY",
-    "FTP_PROXY",
-    "YARN_HTTP_PROXY",
-    "YARN_HTTPS_PROXY",
-    "NPM_CONFIG_HTTP_PROXY",
-    "NPM_CONFIG_HTTPS_PROXY",
-    "NPM_CONFIG_PROXY",
-    "BUNDLE_HTTP_PROXY",
-    "BUNDLE_HTTPS_PROXY",
-    "PIP_PROXY",
-    "DOCKER_HTTP_PROXY",
-    "DOCKER_HTTPS_PROXY",
-];
 
 fn run_bridge(
     socket_path: &Path,
@@ -549,5 +549,48 @@ fn terminate_bridge(pid: libc::pid_t) {
 }
 
 #[cfg(test)]
-#[path = "bridge_tests.rs"]
-mod tests;
+mod tests {
+    use std::fs::File;
+    use std::io::Write;
+    use std::os::fd::FromRawFd;
+    use std::time::Duration;
+
+    use crate::error::LinuxBridgeError;
+
+    use super::read_ready_port;
+
+    #[test]
+    fn readiness_wait_has_a_bounded_deadline() {
+        let mut descriptors = [0; 2];
+        #[allow(unsafe_code)]
+        let result = unsafe { libc::pipe(descriptors.as_mut_ptr()) };
+        assert_eq!(result, 0);
+        #[allow(unsafe_code)]
+        let mut reader = unsafe { File::from_raw_fd(descriptors[0]) };
+        #[allow(unsafe_code)]
+        let _writer = unsafe { File::from_raw_fd(descriptors[1]) };
+
+        assert!(matches!(
+            read_ready_port(&mut reader, Duration::from_millis(10)),
+            Err(LinuxBridgeError::StartupTimedOut)
+        ));
+    }
+
+    #[test]
+    fn readiness_port_requires_the_complete_frame() {
+        let mut descriptors = [0; 2];
+        #[allow(unsafe_code)]
+        let result = unsafe { libc::pipe(descriptors.as_mut_ptr()) };
+        assert_eq!(result, 0);
+        #[allow(unsafe_code)]
+        let mut reader = unsafe { File::from_raw_fd(descriptors[0]) };
+        #[allow(unsafe_code)]
+        let mut writer = unsafe { File::from_raw_fd(descriptors[1]) };
+        writer.write_all(&[0x12, 0x34]).expect("readiness frame");
+
+        assert!(matches!(
+            read_ready_port(&mut reader, Duration::from_secs(1)),
+            Ok(0x1234)
+        ));
+    }
+}

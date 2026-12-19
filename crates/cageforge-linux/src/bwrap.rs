@@ -21,7 +21,8 @@ use crate::config::{
 use crate::error::{
     BubblewrapFlag, ExecutableSnapshotOperation, LinuxBackendError, LinuxExecutable, LinuxNamespace,
 };
-use crate::resource_names::HARDENING_HELPER_NAME;
+
+const HARDENING_HELPER_NAME: &str = "cageforge-linux-helper";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const PROBE_OUTPUT_LIMIT_BYTES: usize = 256 * 1024;
 const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(5);
@@ -833,10 +834,6 @@ fn set_nonblocking(fd: std::os::fd::RawFd) -> io::Result<()> {
     }
 }
 
-#[cfg(test)]
-#[path = "bwrap_tests.rs"]
-mod tests;
-
 pub(crate) fn namespace_args(
     _proc_mount: ProcMountPolicy,
     network_isolated: bool,
@@ -857,3 +854,7 @@ pub(crate) fn namespace_args(
     }
     args
 }
+
+#[cfg(test)]
+#[path = "bwrap_tests.rs"]
+mod tests;

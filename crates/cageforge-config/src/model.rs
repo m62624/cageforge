@@ -14,6 +14,205 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub(crate) struct RawConfig {
+    #[serde(default)]
+    pub(crate) default_profile: Option<String>,
+    #[serde(default)]
+    pub(crate) profiles: BTreeMap<String, RawProfile>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub(crate) struct RawProfile {
+    #[serde(default)]
+    pub(crate) description: Option<String>,
+    #[serde(default)]
+    pub(crate) inherits: Vec<String>,
+    #[serde(default)]
+    pub(crate) workspace_roots: BTreeMap<String, bool>,
+    pub(crate) filesystem: Option<RawFilesystem>,
+    pub(crate) network: Option<RawNetwork>,
+    pub(crate) local_ipc: Option<RawLocalIpc>,
+    pub(crate) command: Option<RawCommand>,
+    pub(crate) approval: Option<RawApproval>,
+    pub(crate) runtime: Option<RawRuntime>,
+    #[serde(default)]
+    pub(crate) platforms: BTreeMap<PlatformId, RawPlatformProfile>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub(crate) struct RawPlatformProfile {
+    #[serde(default)]
+    pub(crate) description: Option<String>,
+    #[serde(default)]
+    pub(crate) workspace_roots: BTreeMap<String, bool>,
+    pub(crate) filesystem: Option<RawFilesystem>,
+    pub(crate) network: Option<RawNetwork>,
+    pub(crate) local_ipc: Option<RawLocalIpc>,
+    pub(crate) command: Option<RawCommand>,
+    pub(crate) approval: Option<RawApproval>,
+    pub(crate) runtime: Option<RawRuntime>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub(crate) struct RawFilesystem {
+    pub(crate) mode: Option<RawFilesystemMode>,
+    #[schemars(range(min = 1))]
+    pub(crate) glob_scan_max_depth: Option<usize>,
+    #[serde(default)]
+    pub(crate) additional_protected_paths: Vec<String>,
+    pub(crate) security: Option<RawFilesystemSecurity>,
+    #[serde(default)]
+    pub(crate) rules: Vec<RawFilesystemRule>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub(crate) struct RawNetwork {
+    pub(crate) mode: Option<RawNetworkMode>,
+    pub(crate) domain_mode: Option<RawDomainMode>,
+    pub(crate) unix_socket_mode: Option<RawUnixSocketMode>,
+    pub(crate) local_network_access: Option<RawLocalNetworkAccess>,
+    pub(crate) gateway: Option<RawGatewayConfig>,
+    #[serde(default)]
+    pub(crate) domains: Vec<RawDomainRule>,
+    #[serde(default)]
+    pub(crate) unix_sockets: Vec<RawUnixSocketRule>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub(crate) struct RawFilesystemRule {
+    pub(crate) target: RawFilesystemTarget,
+    pub(crate) path: Option<String>,
+    pub(crate) pattern: Option<String>,
+    pub(crate) access: RawAccessMode,
+    pub(crate) missing_path: Option<RawMissingPathBehavior>,
+    #[serde(default)]
+    pub(crate) read_only_subpaths: Vec<RawSelector>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub(crate) struct RawGatewayConfig {
+    #[schemars(range(min = 1))]
+    pub(crate) handshake_timeout_ms: Option<u64>,
+    #[schemars(range(min = 1))]
+    pub(crate) dns_timeout_ms: Option<u64>,
+    #[schemars(range(min = 1))]
+    pub(crate) connect_timeout_ms: Option<u64>,
+    #[schemars(range(min = 1))]
+    pub(crate) response_header_timeout_ms: Option<u64>,
+    #[schemars(range(min = 1))]
+    pub(crate) relay_idle_timeout_ms: Option<u64>,
+    #[schemars(range(min = 1))]
+    pub(crate) max_concurrent_connections: Option<u64>,
+    #[schemars(range(min = 1))]
+    pub(crate) max_requests_per_connection: Option<u64>,
+    #[schemars(range(min = 1))]
+    pub(crate) max_resolved_addresses: Option<u64>,
+    #[schemars(range(min = 1))]
+    pub(crate) http_header_bytes: Option<u64>,
+    pub(crate) relay_byte_limit: Option<RawRelayByteLimit>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub(crate) struct RawCommand {
+    pub(crate) program: Option<String>,
+    pub(crate) args: Option<Vec<String>>,
+    pub(crate) working_directory: Option<String>,
+    pub(crate) environment: Option<RawEnvironment>,
+    pub(crate) stdio: Option<RawStdio>,
+    pub(crate) timeout: Option<RawTimeout>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub(crate) struct RawSelector {
+    pub(crate) target: RawFilesystemTarget,
+    pub(crate) path: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub(crate) struct RawLocalIpc {
+    pub(crate) windows_named_pipe_mode: Option<RawWindowsNamedPipeMode>,
+    #[serde(default)]
+    pub(crate) unix_sockets: Vec<String>,
+    // Recognize the retired field for a targeted error after platform selection.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub(crate) named_pipes: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub(crate) enum RawRelayByteLimit {
+    Bytes(u64),
+    Mode(RawRelayByteLimitMode),
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub(crate) struct RawDomainRule {
+    pub(crate) pattern: String,
+    pub(crate) access: RawDomainAccess,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub(crate) struct RawUnixSocketRule {
+    pub(crate) path: String,
+    pub(crate) access: RawDomainAccess,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub(crate) struct RawEnvironment {
+    pub(crate) inherit: Option<RawEnvironmentBase>,
+    #[serde(default)]
+    pub(crate) filters: BTreeMap<String, RawEnvironmentFilterAction>,
+    #[serde(default)]
+    pub(crate) set: BTreeMap<String, String>,
+    #[serde(default)]
+    pub(crate) remove: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub(crate) struct RawStdio {
+    pub(crate) stdin: Option<RawStdioMode>,
+    pub(crate) stdout: Option<RawStdioMode>,
+    pub(crate) stderr: Option<RawStdioMode>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub(crate) struct RawTimeout {
+    pub(crate) mode: Option<RawTimeoutMode>,
+    pub(crate) milliseconds: Option<u64>,
+}
+
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum RawFilesystemMode {
@@ -130,52 +329,6 @@ pub(crate) enum RawMissingPathBehavior {
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
-pub(crate) struct RawConfig {
-    #[serde(default)]
-    pub(crate) default_profile: Option<String>,
-    #[serde(default)]
-    pub(crate) profiles: BTreeMap<String, RawProfile>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
-pub(crate) struct RawProfile {
-    #[serde(default)]
-    pub(crate) description: Option<String>,
-    #[serde(default)]
-    pub(crate) inherits: Vec<String>,
-    #[serde(default)]
-    pub(crate) workspace_roots: BTreeMap<String, bool>,
-    pub(crate) filesystem: Option<RawFilesystem>,
-    pub(crate) network: Option<RawNetwork>,
-    pub(crate) local_ipc: Option<RawLocalIpc>,
-    pub(crate) command: Option<RawCommand>,
-    pub(crate) approval: Option<RawApproval>,
-    pub(crate) runtime: Option<RawRuntime>,
-    #[serde(default)]
-    pub(crate) platforms: BTreeMap<PlatformId, RawPlatformProfile>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
-pub(crate) struct RawPlatformProfile {
-    #[serde(default)]
-    pub(crate) description: Option<String>,
-    #[serde(default)]
-    pub(crate) workspace_roots: BTreeMap<String, bool>,
-    pub(crate) filesystem: Option<RawFilesystem>,
-    pub(crate) network: Option<RawNetwork>,
-    pub(crate) local_ipc: Option<RawLocalIpc>,
-    pub(crate) command: Option<RawCommand>,
-    pub(crate) approval: Option<RawApproval>,
-    pub(crate) runtime: Option<RawRuntime>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
 pub(crate) struct RawRuntime {
     #[serde(default)]
     pub(crate) executable_roots: Vec<String>,
@@ -194,166 +347,13 @@ pub(crate) struct RawApproval {
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
-pub(crate) struct RawFilesystem {
-    pub(crate) mode: Option<RawFilesystemMode>,
-    #[schemars(range(min = 1))]
-    pub(crate) glob_scan_max_depth: Option<usize>,
-    #[serde(default)]
-    pub(crate) additional_protected_paths: Vec<String>,
-    pub(crate) security: Option<RawFilesystemSecurity>,
-    #[serde(default)]
-    pub(crate) rules: Vec<RawFilesystemRule>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
 pub(crate) struct RawFilesystemSecurity {
     #[serde(default)]
     pub(crate) dangerously_allow_git_write: Option<bool>,
-}
-
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
-pub(crate) struct RawFilesystemRule {
-    pub(crate) target: RawFilesystemTarget,
-    pub(crate) path: Option<String>,
-    pub(crate) pattern: Option<String>,
-    pub(crate) access: RawAccessMode,
-    pub(crate) missing_path: Option<RawMissingPathBehavior>,
-    #[serde(default)]
-    pub(crate) read_only_subpaths: Vec<RawSelector>,
-}
-
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
-pub(crate) struct RawSelector {
-    pub(crate) target: RawFilesystemTarget,
-    pub(crate) path: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
-pub(crate) struct RawNetwork {
-    pub(crate) mode: Option<RawNetworkMode>,
-    pub(crate) domain_mode: Option<RawDomainMode>,
-    pub(crate) unix_socket_mode: Option<RawUnixSocketMode>,
-    pub(crate) local_network_access: Option<RawLocalNetworkAccess>,
-    pub(crate) gateway: Option<RawGatewayConfig>,
-    #[serde(default)]
-    pub(crate) domains: Vec<RawDomainRule>,
-    #[serde(default)]
-    pub(crate) unix_sockets: Vec<RawUnixSocketRule>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
-pub(crate) struct RawLocalIpc {
-    pub(crate) windows_named_pipe_mode: Option<RawWindowsNamedPipeMode>,
-    #[serde(default)]
-    pub(crate) unix_sockets: Vec<String>,
-    // Recognize the retired field for a targeted error after platform selection.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub(crate) named_pipes: Option<Vec<String>>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
-pub(crate) struct RawGatewayConfig {
-    #[schemars(range(min = 1))]
-    pub(crate) handshake_timeout_ms: Option<u64>,
-    #[schemars(range(min = 1))]
-    pub(crate) dns_timeout_ms: Option<u64>,
-    #[schemars(range(min = 1))]
-    pub(crate) connect_timeout_ms: Option<u64>,
-    #[schemars(range(min = 1))]
-    pub(crate) response_header_timeout_ms: Option<u64>,
-    #[schemars(range(min = 1))]
-    pub(crate) relay_idle_timeout_ms: Option<u64>,
-    #[schemars(range(min = 1))]
-    pub(crate) max_concurrent_connections: Option<u64>,
-    #[schemars(range(min = 1))]
-    pub(crate) max_requests_per_connection: Option<u64>,
-    #[schemars(range(min = 1))]
-    pub(crate) max_resolved_addresses: Option<u64>,
-    #[schemars(range(min = 1))]
-    pub(crate) http_header_bytes: Option<u64>,
-    pub(crate) relay_byte_limit: Option<RawRelayByteLimit>,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub(crate) enum RawRelayByteLimit {
-    Bytes(u64),
-    Mode(RawRelayByteLimitMode),
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum RawRelayByteLimitMode {
     Unlimited,
-}
-
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
-pub(crate) struct RawDomainRule {
-    pub(crate) pattern: String,
-    pub(crate) access: RawDomainAccess,
-}
-
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
-pub(crate) struct RawUnixSocketRule {
-    pub(crate) path: String,
-    pub(crate) access: RawDomainAccess,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
-pub(crate) struct RawCommand {
-    pub(crate) program: Option<String>,
-    pub(crate) args: Option<Vec<String>>,
-    pub(crate) working_directory: Option<String>,
-    pub(crate) environment: Option<RawEnvironment>,
-    pub(crate) stdio: Option<RawStdio>,
-    pub(crate) timeout: Option<RawTimeout>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
-pub(crate) struct RawEnvironment {
-    pub(crate) inherit: Option<RawEnvironmentBase>,
-    #[serde(default)]
-    pub(crate) filters: BTreeMap<String, RawEnvironmentFilterAction>,
-    #[serde(default)]
-    pub(crate) set: BTreeMap<String, String>,
-    #[serde(default)]
-    pub(crate) remove: Vec<String>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
-pub(crate) struct RawStdio {
-    pub(crate) stdin: Option<RawStdioMode>,
-    pub(crate) stdout: Option<RawStdioMode>,
-    pub(crate) stderr: Option<RawStdioMode>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
-pub(crate) struct RawTimeout {
-    pub(crate) mode: Option<RawTimeoutMode>,
-    pub(crate) milliseconds: Option<u64>,
 }

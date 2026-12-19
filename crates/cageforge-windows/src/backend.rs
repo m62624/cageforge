@@ -56,21 +56,6 @@ enum WindowsExecutionMode {
     Direct,
 }
 
-impl fmt::Debug for WindowsBackend {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("WindowsBackend")
-            .field("config", &self.config)
-            .field("setup", &self.setup)
-            .field(
-                "command_runner",
-                &self.runner_resources.command_runner_path(),
-            )
-            .field("identity", &self.identity)
-            .finish_non_exhaustive()
-    }
-}
-
 impl WindowsBackend {
     /// Constructs a backend after verifying the complete elevated setup.
     pub fn new(config: WindowsBackendConfig) -> Result<Self, WindowsBackendError> {
@@ -272,40 +257,19 @@ impl WindowsBackend {
     }
 }
 
-fn windows_capabilities() -> BackendCapabilities {
-    BackendCapabilities::from_capabilities([
-        BackendCapability::CommandExecution,
-        BackendCapability::WorkingDirectory,
-        BackendCapability::StdioInherit,
-        BackendCapability::StdioNull,
-        BackendCapability::StdioPipe,
-        BackendCapability::TimeoutBackendDefault,
-        BackendCapability::TimeoutLimit,
-        BackendCapability::TimeoutDisabled,
-        BackendCapability::FilesystemRestricted,
-        BackendCapability::FilesystemScopes,
-        BackendCapability::FilesystemAbsoluteScopes,
-        BackendCapability::FilesystemWorkspaceScopes,
-        BackendCapability::FilesystemRootScopes,
-        BackendCapability::FilesystemMinimalScopes,
-        BackendCapability::FilesystemTmpdirScopes,
-        BackendCapability::FilesystemReadOnlySubpaths,
-        BackendCapability::FilesystemGlobs,
-        BackendCapability::FilesystemGlobScanDepth,
-        BackendCapability::FilesystemMissingPathBehavior,
-        BackendCapability::FilesystemProtectedPaths,
-        BackendCapability::NetworkDisabled,
-        BackendCapability::NetworkEnabled,
-        BackendCapability::NetworkDomainRules,
-        BackendCapability::NetworkLocalAddressRestrictions,
-        BackendCapability::NetworkResolvedTargets,
-        BackendCapability::NetworkWindowsNamedPipeOsPolicy,
-        BackendCapability::EnvironmentAll,
-        BackendCapability::EnvironmentCore,
-        BackendCapability::EnvironmentNone,
-        BackendCapability::EnvironmentFilters,
-        BackendCapability::EnvironmentOverrides,
-    ])
+impl fmt::Debug for WindowsBackend {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("WindowsBackend")
+            .field("config", &self.config)
+            .field("setup", &self.setup)
+            .field(
+                "command_runner",
+                &self.runner_resources.command_runner_path(),
+            )
+            .field("identity", &self.identity)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Sandbox for WindowsBackend {
@@ -351,6 +315,42 @@ impl SandboxBackend for WindowsBackend {
     fn capabilities(&self) -> BackendCapabilities {
         windows_capabilities()
     }
+}
+
+fn windows_capabilities() -> BackendCapabilities {
+    BackendCapabilities::from_capabilities([
+        BackendCapability::CommandExecution,
+        BackendCapability::WorkingDirectory,
+        BackendCapability::StdioInherit,
+        BackendCapability::StdioNull,
+        BackendCapability::StdioPipe,
+        BackendCapability::TimeoutBackendDefault,
+        BackendCapability::TimeoutLimit,
+        BackendCapability::TimeoutDisabled,
+        BackendCapability::FilesystemRestricted,
+        BackendCapability::FilesystemScopes,
+        BackendCapability::FilesystemAbsoluteScopes,
+        BackendCapability::FilesystemWorkspaceScopes,
+        BackendCapability::FilesystemRootScopes,
+        BackendCapability::FilesystemMinimalScopes,
+        BackendCapability::FilesystemTmpdirScopes,
+        BackendCapability::FilesystemReadOnlySubpaths,
+        BackendCapability::FilesystemGlobs,
+        BackendCapability::FilesystemGlobScanDepth,
+        BackendCapability::FilesystemMissingPathBehavior,
+        BackendCapability::FilesystemProtectedPaths,
+        BackendCapability::NetworkDisabled,
+        BackendCapability::NetworkEnabled,
+        BackendCapability::NetworkDomainRules,
+        BackendCapability::NetworkLocalAddressRestrictions,
+        BackendCapability::NetworkResolvedTargets,
+        BackendCapability::NetworkWindowsNamedPipeOsPolicy,
+        BackendCapability::EnvironmentAll,
+        BackendCapability::EnvironmentCore,
+        BackendCapability::EnvironmentNone,
+        BackendCapability::EnvironmentFilters,
+        BackendCapability::EnvironmentOverrides,
+    ])
 }
 
 fn execution_mode<'request>(

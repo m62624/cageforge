@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-pub(crate) const SETUP_BIN_DIR: &str = "bin";
-pub(crate) const SETUP_MARKER_FILE: &str = "setup.json";
-pub(crate) const CREDENTIALS_FILE: &str = "credentials.json.dpapi";
-pub(crate) const REQUEST_ARG: &str = "--request";
-pub(crate) const RESPONSE_ARG: &str = "--response";
-
 #[cfg(target_os = "windows")]
 mod windows {
     //! Versioned messages exchanged with the elevated setup helper.
@@ -22,6 +16,12 @@ mod windows {
     pub(crate) const SETUP_HELPER_NAME: &str = "cageforge-windows-setup.exe";
 
     #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+    pub(crate) struct SetupResponse {
+        pub(crate) version: u32,
+        pub(crate) outcome: SetupOutcome,
+    }
+
+    #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
     pub(crate) struct SetupRequest {
         pub(crate) version: u32,
         pub(crate) operation: SetupOperation,
@@ -31,19 +31,6 @@ mod windows {
         pub(crate) command_runner_source: PathBuf,
         pub(crate) command_runner_sha256: String,
         pub(crate) proxy_ports: Vec<u16>,
-    }
-
-    #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-    #[serde(rename_all = "snake_case")]
-    pub(crate) enum SetupOperation {
-        Install,
-        Uninstall,
-    }
-
-    #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
-    pub(crate) struct SetupResponse {
-        pub(crate) version: u32,
-        pub(crate) outcome: SetupOutcome,
     }
 
     #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -56,6 +43,13 @@ mod windows {
             native_code: Option<u32>,
             detail: String,
         },
+    }
+
+    #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+    #[serde(rename_all = "snake_case")]
+    pub(crate) enum SetupOperation {
+        Install,
+        Uninstall,
     }
 
     /// Elevated setup stage that failed.
@@ -266,3 +260,9 @@ pub(crate) use windows::{
     MAX_SETUP_MESSAGE_BYTES, SETUP_HELPER_NAME, SETUP_PROTOCOL_VERSION, SetupMessageReadError,
     SetupOperation, SetupOutcome, SetupRequest, SetupResponse, read_bounded_message,
 };
+
+pub(crate) const SETUP_BIN_DIR: &str = "bin";
+pub(crate) const SETUP_MARKER_FILE: &str = "setup.json";
+pub(crate) const CREDENTIALS_FILE: &str = "credentials.json.dpapi";
+pub(crate) const REQUEST_ARG: &str = "--request";
+pub(crate) const RESPONSE_ARG: &str = "--response";

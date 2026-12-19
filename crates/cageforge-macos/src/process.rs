@@ -2,30 +2,28 @@
 
 //! macOS process-group lifecycle for one Seatbelt child.
 
-use std::io;
+pub(crate) mod coalition;
+mod descriptors;
+pub(crate) mod identity;
+pub(crate) mod launchd;
+pub(crate) mod protocol;
+mod timeout;
+pub(crate) mod transport;
+
+use descriptors::close_inherited_fds_except;
 #[cfg(test)]
-use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::fd::{OwnedFd, RawFd};
+use descriptors::close_inherited_fds_with_query;
+
+use std::io;
+use std::os::fd::OwnedFd;
+#[cfg(test)]
+use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, ExitStatus};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::error::MacosBackendError;
 use crate::network::GatewayRuntime;
-
-#[path = "process/coalition.rs"]
-pub(crate) mod coalition;
-#[path = "process/identity.rs"]
-pub(crate) mod identity;
-#[path = "process/launchd.rs"]
-pub(crate) mod launchd;
-#[path = "process/protocol.rs"]
-pub(crate) mod protocol;
-#[path = "process/timeout.rs"]
-mod timeout;
-#[path = "process/transport.rs"]
-pub(crate) mod transport;
-
 use identity::ProcessIdentity;
 use timeout::TimeoutWatchdog;
 
@@ -72,59 +70,32 @@ struct ProcessGroupTerminationError {
     source: MacosBackendError,
 }
 
-impl cageforge_backend_api::SandboxChild for MacosChild {
-    type Error = MacosBackendError;
-
-    fn id(&self) -> u32 {
-        MacosChild::id(self)
-    }
-
-    fn stdin(&mut self) -> Option<&mut dyn std::io::Write> {
-        MacosChild::stdin(self).map(|stream| stream as &mut dyn std::io::Write)
-    }
-
-    fn stdout(&mut self) -> Option<&mut dyn std::io::Read> {
-        MacosChild::stdout(self).map(|stream| stream as &mut dyn std::io::Read)
-    }
-
-    fn stderr(&mut self) -> Option<&mut dyn std::io::Read> {
-        MacosChild::stderr(self).map(|stream| stream as &mut dyn std::io::Read)
-    }
-
-    fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
-        MacosChild::take_stdin(self)
-            .map(|stream| Box::new(stream) as Box<dyn std::io::Write + Send>)
-    }
-
-    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
-        MacosChild::take_stdout(self)
-            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
-    }
-
-    fn take_stderr(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
-        MacosChild::take_stderr(self)
-            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
-    }
-
-    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
-        MacosChild::try_wait(self)
-    }
-
-    fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
-        MacosChild::wait(self)
-    }
-
-    fn collect_completed_trace(
-        &self,
-        recorder: &mut cageforge_backend_api::DiagnosticTraceRecorder,
-    ) {
-        if let Some(collector) = &self.collector {
-            collector.report(recorder);
+#[cfg(test)]
+impl ParentDeathChannel {
+    #[allow(unsafe_code)]
+    pub(crate) fn new() -> io::Result<Self> {
+        let mut descriptors = [0; 2];
+        // SAFETY: pipe writes two owned descriptors into the stack buffer.
+        if unsafe { libc::pipe(descriptors.as_mut_ptr()) } == -1 {
+            return Err(io::Error::last_os_error());
         }
+        // SAFETY: pipe returned two distinct valid descriptors now owned by
+        // these OwnedFd values.
+        let read = unsafe { OwnedFd::from_raw_fd(descriptors[0]) };
+        let write = unsafe { OwnedFd::from_raw_fd(descriptors[1]) };
+        let read = move_fd_above_standard_streams(read)?;
+        let write = move_fd_above_standard_streams(write)?;
+        Ok(Self { read, write })
     }
 
-    fn kill(&mut self) -> Result<(), Self::Error> {
-        MacosChild::kill(self)
+    pub(crate) fn read_fd(&self) -> RawFd {
+        self.read.as_raw_fd()
+    }
+
+    pub(crate) fn into_writer(self) -> OwnedFd {
+        let Self { read, write } = self;
+        drop(read);
+        write
     }
 }
 
@@ -365,19 +336,76 @@ impl MacosChild {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn command_deadline(
-    timeout: Option<Duration>,
-) -> Result<Option<Instant>, MacosBackendError> {
-    timeout
-        .map(|timeout| {
-            Instant::now()
-                .checked_add(timeout)
-                .ok_or(MacosBackendError::TimeoutOutOfRange {
-                    timeout_ms: timeout.as_millis(),
-                })
-        })
-        .transpose()
+impl cageforge_backend_api::SandboxChild for MacosChild {
+    type Error = MacosBackendError;
+
+    fn id(&self) -> u32 {
+        MacosChild::id(self)
+    }
+
+    fn stdin(&mut self) -> Option<&mut dyn std::io::Write> {
+        MacosChild::stdin(self).map(|stream| stream as &mut dyn std::io::Write)
+    }
+
+    fn stdout(&mut self) -> Option<&mut dyn std::io::Read> {
+        MacosChild::stdout(self).map(|stream| stream as &mut dyn std::io::Read)
+    }
+
+    fn stderr(&mut self) -> Option<&mut dyn std::io::Read> {
+        MacosChild::stderr(self).map(|stream| stream as &mut dyn std::io::Read)
+    }
+
+    fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
+        MacosChild::take_stdin(self)
+            .map(|stream| Box::new(stream) as Box<dyn std::io::Write + Send>)
+    }
+
+    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        MacosChild::take_stdout(self)
+            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
+    }
+
+    fn take_stderr(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        MacosChild::take_stderr(self)
+            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
+    }
+
+    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+        MacosChild::try_wait(self)
+    }
+
+    fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
+        MacosChild::wait(self)
+    }
+
+    fn collect_completed_trace(
+        &self,
+        recorder: &mut cageforge_backend_api::DiagnosticTraceRecorder,
+    ) {
+        if let Some(collector) = &self.collector {
+            collector.report(recorder);
+        }
+    }
+
+    fn kill(&mut self) -> Result<(), Self::Error> {
+        MacosChild::kill(self)
+    }
+}
+
+impl Drop for MacosChild {
+    fn drop(&mut self) {
+        if self.session.is_some() {
+            return;
+        }
+        if self.child.is_none() {
+            let _ = self.cleanup_boundaries();
+            return;
+        }
+        if self.terminate_boundary().is_ok() && self.cleanup_boundaries().is_ok() {
+            return;
+        }
+        self.transfer_to_recovery();
+    }
 }
 
 impl MacosBoundaryRecovery {
@@ -448,20 +476,19 @@ impl Drop for MacosBoundaryRecovery {
     }
 }
 
-impl Drop for MacosChild {
-    fn drop(&mut self) {
-        if self.session.is_some() {
-            return;
-        }
-        if self.child.is_none() {
-            let _ = self.cleanup_boundaries();
-            return;
-        }
-        if self.terminate_boundary().is_ok() && self.cleanup_boundaries().is_ok() {
-            return;
-        }
-        self.transfer_to_recovery();
-    }
+#[cfg(test)]
+pub(crate) fn command_deadline(
+    timeout: Option<Duration>,
+) -> Result<Option<Instant>, MacosBackendError> {
+    timeout
+        .map(|timeout| {
+            Instant::now()
+                .checked_add(timeout)
+                .ok_or(MacosBackendError::TimeoutOutOfRange {
+                    timeout_ms: timeout.as_millis(),
+                })
+        })
+        .transpose()
 }
 
 #[allow(unsafe_code)]
@@ -503,35 +530,6 @@ pub(crate) fn configure_process_group(command: &mut std::process::Command, paren
     }
 }
 
-#[cfg(test)]
-impl ParentDeathChannel {
-    #[allow(unsafe_code)]
-    pub(crate) fn new() -> io::Result<Self> {
-        let mut descriptors = [0; 2];
-        // SAFETY: pipe writes two owned descriptors into the stack buffer.
-        if unsafe { libc::pipe(descriptors.as_mut_ptr()) } == -1 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: pipe returned two distinct valid descriptors now owned by
-        // these OwnedFd values.
-        let read = unsafe { OwnedFd::from_raw_fd(descriptors[0]) };
-        let write = unsafe { OwnedFd::from_raw_fd(descriptors[1]) };
-        let read = move_fd_above_standard_streams(read)?;
-        let write = move_fd_above_standard_streams(write)?;
-        Ok(Self { read, write })
-    }
-
-    pub(crate) fn read_fd(&self) -> RawFd {
-        self.read.as_raw_fd()
-    }
-
-    pub(crate) fn into_writer(self) -> OwnedFd {
-        let Self { read, write } = self;
-        drop(read);
-        write
-    }
-}
-
 #[allow(unsafe_code)]
 #[cfg(test)]
 fn move_fd_above_standard_streams(fd: OwnedFd) -> io::Result<OwnedFd> {
@@ -550,89 +548,6 @@ fn move_fd_above_standard_streams(fd: OwnedFd) -> io::Result<OwnedFd> {
     }
     drop(fd);
     Ok(unsafe { OwnedFd::from_raw_fd(relocated) })
-}
-
-#[allow(unsafe_code)]
-fn close_inherited_fds_except(preserved_fds: &[RawFd]) -> io::Result<()> {
-    close_inherited_fds_with_query(preserved_fds, |descriptors| {
-        // SAFETY: proc_pidinfo writes descriptor records into the stack-owned
-        // buffer and does not retain the pointer after returning.
-        unsafe {
-            libc::proc_pidinfo(
-                libc::getpid(),
-                libc::PROC_PIDLISTFDS,
-                0,
-                if descriptors.is_empty() {
-                    std::ptr::null_mut()
-                } else {
-                    descriptors.as_mut_ptr().cast()
-                },
-                std::mem::size_of_val(descriptors) as libc::c_int,
-            )
-        }
-    })
-}
-
-#[allow(unsafe_code)]
-fn close_inherited_fds_with_query(
-    preserved_fds: &[RawFd],
-    mut query: impl FnMut(&mut [libc::proc_fdinfo]) -> libc::c_int,
-) -> io::Result<()> {
-    let mut descriptors = [libc::proc_fdinfo {
-        proc_fd: 0,
-        proc_fdtype: 0,
-    }; 1024];
-    let bytes = query(&mut descriptors);
-    // libproc converts a failing proc_info syscall from -1 to zero and leaves
-    // errno intact. A zero result must not skip the sweep and permit exec.
-    if bytes <= 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let record_size = std::mem::size_of::<libc::proc_fdinfo>();
-    if !(bytes as usize).is_multiple_of(record_size) {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    let close_inheritable = |fd: RawFd| {
-        if fd <= libc::STDERR_FILENO || preserved_fds.contains(&fd) {
-            return;
-        }
-        // `std::process` keeps its CLOEXEC pipe open until exec so it can
-        // report a pre-exec failure to the parent.
-        // SAFETY: fcntl and close operate only on descriptors owned by this
-        // post-fork child process.
-        unsafe {
-            let flags = libc::fcntl(fd, libc::F_GETFD);
-            if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
-                libc::close(fd);
-            }
-        }
-    };
-
-    if (bytes as usize) < std::mem::size_of_val(&descriptors) {
-        let count = bytes as usize / std::mem::size_of::<libc::proc_fdinfo>();
-        for descriptor in descriptors.iter().take(count) {
-            close_inheritable(descriptor.proc_fd);
-        }
-        return Ok(());
-    }
-
-    // XNU's null-buffer query returns the allocated descriptor-table extent
-    // plus a margin, not just the number of occupied entries. Existing high
-    // descriptors remain valid even if RLIMIT_NOFILE was lowered afterwards.
-    // No other thread can extend this post-fork child's descriptor table.
-    let table_bytes = query(&mut []);
-    if table_bytes <= 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if table_bytes < bytes || !(table_bytes as usize).is_multiple_of(record_size) {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    // table_bytes is a positive c_int; dividing it cannot overflow RawFd.
-    let upper_bound = (table_bytes as usize / record_size) as RawFd;
-    for fd in libc::STDERR_FILENO + 1..upper_bound {
-        close_inheritable(fd);
-    }
-    Ok(())
 }
 
 fn terminate_process_group(

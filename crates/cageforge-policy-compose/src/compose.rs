@@ -32,79 +32,6 @@ trait EnforcementMode {
     fn delegates_enforcement(self) -> bool;
 }
 
-/// Computes a safe effective sandbox from a requested policy and a ceiling.
-///
-/// Every filesystem and network decision must be permitted by both inputs.
-/// The environment is narrowed in sequence and the inherited base is reduced
-/// to the least permissive choice. An external owner can only be composed with
-/// another external owner; silently combining external and local ownership
-/// would make the enforcement boundary ambiguous.
-pub fn compose(request: CompositionRequest<'_>) -> Result<EffectiveSandbox, CompositionError> {
-    let requested_policy = request
-        .requested_policy
-        .normalized()
-        .map_err(|source| CompositionError::InvalidRequestedPolicy { source })?;
-    let ceiling_policy = request
-        .ceiling
-        .policy()
-        .normalized()
-        .map_err(|source| CompositionError::InvalidCeiling { source })?;
-    validate_ownership(
-        requested_policy.filesystem().mode(),
-        ceiling_policy.filesystem().mode(),
-        CompositionBoundary::Filesystem,
-    )?;
-    validate_ownership(
-        requested_policy.network().mode(),
-        ceiling_policy.network().mode(),
-        CompositionBoundary::Network,
-    )?;
-    validate_external_owner(
-        requested_policy.filesystem().mode() == FilesystemMode::External,
-        request.external_owner.as_ref(),
-        request.ceiling.external_owner(),
-        CompositionBoundary::Filesystem,
-    )?;
-    validate_external_owner(
-        requested_policy.network().mode() == NetworkMode::External,
-        request.external_owner.as_ref(),
-        request.ceiling.external_owner(),
-        CompositionBoundary::Network,
-    )?;
-    if requested_policy.filesystem().mode() != FilesystemMode::External
-        && requested_policy.network().mode() != NetworkMode::External
-        && (request.external_owner.is_some() || request.ceiling.external_owner().is_some())
-    {
-        return Err(CompositionError::UnexpectedExternalOwner {
-            boundary: CompositionBoundary::Filesystem,
-        });
-    }
-
-    let workspace_roots = compose_workspace_roots(
-        request.requested_workspace_roots.as_deref(),
-        request.ceiling.workspace_roots(),
-    )?;
-    let context_identity = ContextIdentity::new();
-
-    Ok(EffectiveSandbox::new(
-        EffectiveFilesystemPolicy::new(
-            requested_policy.filesystem().clone(),
-            ceiling_policy.filesystem().clone(),
-            context_identity,
-        ),
-        EffectiveNetworkPolicy::new(
-            requested_policy.network().clone(),
-            ceiling_policy.network().clone(),
-        ),
-        EffectiveEnvironment::new(
-            request.requested_environment.clone(),
-            request.ceiling.environment().clone(),
-        ),
-        workspace_roots.selected,
-        workspace_roots.limit,
-    ))
-}
-
 impl EffectiveFilesystemPolicy {
     /// Evaluates a symbolic filesystem selector against both policies.
     ///
@@ -258,6 +185,91 @@ impl EffectiveNetworkPolicy {
     }
 }
 
+impl EnforcementMode for FilesystemMode {
+    fn delegates_enforcement(self) -> bool {
+        self == Self::External
+    }
+}
+
+impl EnforcementMode for NetworkMode {
+    fn delegates_enforcement(self) -> bool {
+        self == Self::External
+    }
+}
+
+/// Computes a safe effective sandbox from a requested policy and a ceiling.
+///
+/// Every filesystem and network decision must be permitted by both inputs.
+/// The environment is narrowed in sequence and the inherited base is reduced
+/// to the least permissive choice. An external owner can only be composed with
+/// another external owner; silently combining external and local ownership
+/// would make the enforcement boundary ambiguous.
+pub fn compose(request: CompositionRequest<'_>) -> Result<EffectiveSandbox, CompositionError> {
+    let requested_policy = request
+        .requested_policy
+        .normalized()
+        .map_err(|source| CompositionError::InvalidRequestedPolicy { source })?;
+    let ceiling_policy = request
+        .ceiling
+        .policy()
+        .normalized()
+        .map_err(|source| CompositionError::InvalidCeiling { source })?;
+    validate_ownership(
+        requested_policy.filesystem().mode(),
+        ceiling_policy.filesystem().mode(),
+        CompositionBoundary::Filesystem,
+    )?;
+    validate_ownership(
+        requested_policy.network().mode(),
+        ceiling_policy.network().mode(),
+        CompositionBoundary::Network,
+    )?;
+    validate_external_owner(
+        requested_policy.filesystem().mode() == FilesystemMode::External,
+        request.external_owner.as_ref(),
+        request.ceiling.external_owner(),
+        CompositionBoundary::Filesystem,
+    )?;
+    validate_external_owner(
+        requested_policy.network().mode() == NetworkMode::External,
+        request.external_owner.as_ref(),
+        request.ceiling.external_owner(),
+        CompositionBoundary::Network,
+    )?;
+    if requested_policy.filesystem().mode() != FilesystemMode::External
+        && requested_policy.network().mode() != NetworkMode::External
+        && (request.external_owner.is_some() || request.ceiling.external_owner().is_some())
+    {
+        return Err(CompositionError::UnexpectedExternalOwner {
+            boundary: CompositionBoundary::Filesystem,
+        });
+    }
+
+    let workspace_roots = compose_workspace_roots(
+        request.requested_workspace_roots.as_deref(),
+        request.ceiling.workspace_roots(),
+    )?;
+    let context_identity = ContextIdentity::new();
+
+    Ok(EffectiveSandbox::new(
+        EffectiveFilesystemPolicy::new(
+            requested_policy.filesystem().clone(),
+            ceiling_policy.filesystem().clone(),
+            context_identity,
+        ),
+        EffectiveNetworkPolicy::new(
+            requested_policy.network().clone(),
+            ceiling_policy.network().clone(),
+        ),
+        EffectiveEnvironment::new(
+            request.requested_environment.clone(),
+            request.ceiling.environment().clone(),
+        ),
+        workspace_roots.selected,
+        workspace_roots.limit,
+    ))
+}
+
 fn validate_ownership(
     requested: impl EnforcementMode,
     ceiling: impl EnforcementMode,
@@ -279,18 +291,6 @@ fn validate_external_owner(
         return Err(CompositionError::ExternalOwnerMismatch { boundary });
     }
     Ok(())
-}
-
-impl EnforcementMode for FilesystemMode {
-    fn delegates_enforcement(self) -> bool {
-        self == Self::External
-    }
-}
-
-impl EnforcementMode for NetworkMode {
-    fn delegates_enforcement(self) -> bool {
-        self == Self::External
-    }
 }
 
 fn combine_filesystem_decisions(

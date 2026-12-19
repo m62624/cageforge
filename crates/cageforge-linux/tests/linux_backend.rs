@@ -63,13 +63,6 @@ const KEY_SPEC_SESSION_KEYRING: libc::c_long = -3;
 const KEYCTL_UNLINK: libc::c_long = 9;
 const KEYCTL_READ: libc::c_long = 11;
 
-fn assert_send_sync<T: Send + Sync>() {}
-
-#[test]
-fn backend_can_be_shared_through_arc_between_threads() {
-    assert_send_sync::<Arc<LinuxBackend>>();
-}
-
 struct SysvSharedMemory {
     identifier: libc::c_int,
 }
@@ -79,15 +72,6 @@ struct SessionKey {
 }
 
 struct SyntheticOwnerProcess(Option<std::process::Child>);
-
-impl Drop for SyntheticOwnerProcess {
-    fn drop(&mut self) {
-        if let Some(child) = self.0.as_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
 
 impl SysvSharedMemory {
     fn new() -> Self {
@@ -141,6 +125,15 @@ impl SysvSharedMemory {
     }
 }
 
+impl Drop for SysvSharedMemory {
+    fn drop(&mut self) {
+        #[allow(unsafe_code)]
+        unsafe {
+            libc::shmctl(self.identifier, libc::IPC_RMID, std::ptr::null_mut());
+        }
+    }
+}
+
 impl SessionKey {
     fn new() -> Self {
         #[allow(unsafe_code)]
@@ -167,15 +160,6 @@ impl SessionKey {
     }
 }
 
-impl Drop for SysvSharedMemory {
-    fn drop(&mut self) {
-        #[allow(unsafe_code)]
-        unsafe {
-            libc::shmctl(self.identifier, libc::IPC_RMID, std::ptr::null_mut());
-        }
-    }
-}
-
 impl Drop for SessionKey {
     fn drop(&mut self) {
         #[allow(unsafe_code)]
@@ -188,6 +172,22 @@ impl Drop for SessionKey {
             );
         }
     }
+}
+
+impl Drop for SyntheticOwnerProcess {
+    fn drop(&mut self) {
+        if let Some(child) = self.0.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn assert_send_sync<T: Send + Sync>() {}
+
+#[test]
+fn backend_can_be_shared_through_arc_between_threads() {
+    assert_send_sync::<Arc<LinuxBackend>>();
 }
 
 fn backend() -> LinuxBackend {

@@ -10,13 +10,6 @@ use std::sync::Arc;
 
 use cageforge_policy::{PathPattern, PathResolutionContext, PathSelector};
 
-/// Identity shared by one effective sandbox and the contexts it creates.
-///
-/// The value is intentionally opaque. Pointer identity, rather than the
-/// value stored in the token, binds a context to its originating composition.
-#[derive(Debug, Clone)]
-pub(crate) struct ContextIdentity(Arc<()>);
-
 /// A runtime path context created by [`crate::EffectiveSandbox::path_context`].
 ///
 /// The constructor is intentionally private so a filesystem decision cannot
@@ -28,23 +21,12 @@ pub struct EffectivePathContext {
     identity: ContextIdentity,
 }
 
-impl ContextIdentity {
-    pub(crate) fn new() -> Self {
-        Self(Arc::new(()))
-    }
-
-    fn matches(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl PartialEq for ContextIdentity {
-    fn eq(&self, other: &Self) -> bool {
-        self.matches(other)
-    }
-}
-
-impl Eq for ContextIdentity {}
+/// Identity shared by one effective sandbox and the contexts it creates.
+///
+/// The value is intentionally opaque. Pointer identity, rather than the
+/// value stored in the token, binds a context to its originating composition.
+#[derive(Debug, Clone)]
+pub(crate) struct ContextIdentity(Arc<()>);
 
 impl EffectivePathContext {
     pub(crate) fn new(context: PathResolutionContext, identity: ContextIdentity) -> Self {
@@ -127,3 +109,21 @@ impl EffectivePathContext {
         &self.context
     }
 }
+
+impl ContextIdentity {
+    pub(crate) fn new() -> Self {
+        Self(Arc::new(()))
+    }
+
+    fn matches(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl PartialEq for ContextIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        self.matches(other)
+    }
+}
+
+impl Eq for ContextIdentity {}

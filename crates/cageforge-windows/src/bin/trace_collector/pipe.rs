@@ -19,10 +19,12 @@ use windows_sys::Win32::Security::Authorization::*;
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
 use windows_sys::Win32::System::Pipes::*;
+
 pub(super) struct Endpoint {
     name: Vec<u16>,
     acl: Local,
 }
+
 pub(super) struct Client {
     file: File,
     request: [u8; 24],
@@ -34,6 +36,7 @@ pub(super) struct Client {
     drain: Option<Instant>,
     ending: bool,
 }
+
 impl Endpoint {
     pub fn new(service: &str, owner: &str) -> io::Result<Self> {
         let mut sd = ptr::null_mut();
@@ -83,23 +86,7 @@ impl Endpoint {
         Ok(File::from(authority::handle(h)?))
     }
 }
-pub(super) fn connected(file: &File) -> io::Result<bool> {
-    if unsafe { ConnectNamedPipe(file.as_raw_handle(), ptr::null_mut()) } != 0 {
-        return Ok(true);
-    }
-    match io::Error::last_os_error().raw_os_error().map(|n| n as u32) {
-        Some(ERROR_PIPE_CONNECTED) => Ok(true),
-        Some(ERROR_PIPE_LISTENING) => Ok(false),
-        Some(ERROR_NO_DATA) => {
-            unsafe {
-                DisconnectNamedPipe(file.as_raw_handle());
-            }
-            Ok(false)
-        }
-        Some(n) => Err(io::Error::from_raw_os_error(n as i32)),
-        None => Err(io::ErrorKind::Other.into()),
-    }
-}
+
 impl Client {
     pub fn new(file: File) -> Self {
         Self {
@@ -228,5 +215,23 @@ impl Client {
             self.ending = true;
         }
         Ok(true)
+    }
+}
+
+pub(super) fn connected(file: &File) -> io::Result<bool> {
+    if unsafe { ConnectNamedPipe(file.as_raw_handle(), ptr::null_mut()) } != 0 {
+        return Ok(true);
+    }
+    match io::Error::last_os_error().raw_os_error().map(|n| n as u32) {
+        Some(ERROR_PIPE_CONNECTED) => Ok(true),
+        Some(ERROR_PIPE_LISTENING) => Ok(false),
+        Some(ERROR_NO_DATA) => {
+            unsafe {
+                DisconnectNamedPipe(file.as_raw_handle());
+            }
+            Ok(false)
+        }
+        Some(n) => Err(io::Error::from_raw_os_error(n as i32)),
+        None => Err(io::ErrorKind::Other.into()),
     }
 }

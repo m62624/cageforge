@@ -2,8 +2,6 @@
 
 #![cfg_attr(not(test), deny(clippy::expect_used, clippy::unwrap_used))]
 
-use std::process::ExitCode;
-
 #[cfg(target_os = "windows")]
 #[path = "../account_identity.rs"]
 mod account_identity;
@@ -20,11 +18,17 @@ mod native_strings;
 #[path = "../owner_identity.rs"]
 mod owner_identity;
 #[cfg(target_os = "windows")]
+#[path = "../error/pinned.rs"]
+mod pinned_error;
+#[cfg(target_os = "windows")]
+#[path = "../error/protocol.rs"]
+mod protocol_error;
+#[cfg(target_os = "windows")]
 #[path = "../psec.rs"]
 mod psec;
 #[cfg(target_os = "windows")]
-#[path = "../runner/manifest.rs"]
-mod runner_manifest;
+#[path = "../runner/installation.rs"]
+mod runner_installation;
 #[cfg(target_os = "windows")]
 #[path = "../runner/protocol.rs"]
 mod runner_protocol;
@@ -36,6 +40,12 @@ mod runner_resource_security;
 mod setup_pinned_file;
 #[cfg(target_os = "windows")]
 mod windows_runner;
+
+#[cfg(target_os = "windows")]
+use pinned_error::SetupPinnedFileError;
+#[cfg(target_os = "windows")]
+use protocol_error::WindowsRunnerProtocolError;
+use std::process::ExitCode;
 
 #[cfg(target_os = "windows")]
 fn main() -> ExitCode {

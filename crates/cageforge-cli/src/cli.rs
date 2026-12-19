@@ -13,30 +13,71 @@ use clap::{Parser, Subcommand};
     name = "cageforge-cli",
     version,
     about = "Run an explicit command inside a Cageforge OS sandbox",
-    long_about = LONG_ABOUT,
-    after_help = AFTER_HELP,
+    after_help = after_help(),
     subcommand_required = true,
     arg_required_else_help = true
 )]
 pub struct Cli {
-    /// Select human-readable or JSON diagnostic reports.
-    #[arg(long, global = true, value_enum, default_value_t = DiagnosticFormat::Human)]
+    /// Report as human or json.
+    #[arg(long, global = true, value_enum, hide_possible_values = true, value_name = "FORMAT", default_value_t = DiagnosticFormat::Human)]
     pub diagnostic_format: DiagnosticFormat,
-    /// Show stages on failure. Use =full for every event, including on success.
-    #[arg(long, global = true, value_enum, num_args = 0..=1, require_equals = true, default_missing_value = "compact", value_name = "MODE", long_help = trace_help())]
+    /// Trace failures (compact) or all events (full).
+    #[arg(long, global = true, value_enum, num_args = 0..=1, require_equals = true, default_missing_value = "compact", value_name = "MODE", hide_possible_values = true)]
     pub diagnostic_trace: Option<TraceDetail>,
-    /// Write Cageforge diagnostic reports and traces to a new file instead of stderr.
+    /// Write reports to a new file instead of stderr.
     #[arg(long, global = true, value_name = "PATH")]
     pub diagnostic_file: Option<PathBuf>,
-    /// Append live diagnostic events as JSON Lines while the command is running.
+    /// Append live events as JSON Lines.
     #[arg(long, global = true, value_name = "PATH")]
     pub diagnostic_log: Option<PathBuf>,
-    /// Control colors in human-readable Cageforge terminal messages.
-    #[arg(long, global = true, value_enum, default_value_t = ColorMode::Auto)]
+    /// Color (auto, always or never).
+    #[arg(long, global = true, value_enum, hide_possible_values = true, default_value_t = ColorMode::Auto)]
     pub color: ColorMode,
     #[command(subcommand)]
     /// The operation to perform.
     pub command: Command,
+}
+
+/// Supported CLI operations.
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Resolve a TOML profile and run one explicit program.
+    Run(RunArgs),
+    /// Print the JSON schema for Cageforge TOML profiles.
+    Schema,
+    /// Read the offline manual for this operating system.
+    Manual {
+        /// Select text for a terminal or man for a section 1 manual page.
+        #[arg(long, value_enum, default_value_t = ManualFormat::Text)]
+        format: ManualFormat,
+    },
+    /// Inspect and revoke host-owned persistent permission grants.
+    #[command(subcommand)]
+    Permissions(PermissionsCommand),
+    /// Provision, inspect, or remove the Windows-native Cageforge setup.
+    #[cfg(target_os = "windows")]
+    #[command(subcommand)]
+    Setup(SetupCommand),
+}
+
+/// Persistent permission-store management operations.
+#[derive(Debug, Subcommand)]
+pub enum PermissionsCommand {
+    /// List one page of safe grant summaries.
+    List(PermissionsListArgs),
+    /// Revoke one grant for future launches.
+    Revoke(PermissionsRevokeArgs),
+    /// Revoke every grant while retaining the store file.
+    RevokeAll(PermissionsRevokeAllArgs),
+}
+
+/// Output format for the offline command reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ManualFormat {
+    /// Plain text for terminals and pagers.
+    Text,
+    /// Roff source for the man formatter.
+    Man,
 }
 
 /// Detail level for human-readable CLI traces.
@@ -68,37 +109,10 @@ pub enum ColorMode {
     Never,
 }
 
-/// Supported CLI operations.
-#[derive(Debug, Subcommand)]
-pub enum Command {
-    /// Resolve a TOML profile and run one explicit program.
-    Run(RunArgs),
-    /// Print the JSON schema for Cageforge TOML profiles.
-    Schema,
-    /// Inspect and revoke host-owned persistent permission grants.
-    #[command(subcommand)]
-    Permissions(PermissionsCommand),
-    /// Provision, inspect, or remove the Windows-native Cageforge setup.
-    #[cfg(target_os = "windows")]
-    #[command(subcommand)]
-    Setup(SetupCommand),
-}
-
-/// Persistent permission-store management operations.
-#[derive(Debug, Subcommand)]
-pub enum PermissionsCommand {
-    /// List one page of safe grant summaries.
-    List(PermissionsListArgs),
-    /// Revoke one grant for future launches.
-    Revoke(PermissionsRevokeArgs),
-    /// Revoke every grant while retaining the store file.
-    RevokeAll(PermissionsRevokeAllArgs),
-}
-
 /// Arguments for one persistent-grant page.
 #[derive(Debug, clap::Args)]
 pub struct PermissionsListArgs {
-    /// Host-owned grant store; omitted uses the native per-user default.
+    /// Use an absolute path to override the per-user grant store.
     #[arg(long, value_name = "PATH")]
     pub permission_store: Option<PathBuf>,
     /// Number of summaries to return, from 1 through 1000.
@@ -112,7 +126,7 @@ pub struct PermissionsListArgs {
 /// Arguments for one persistent-grant revoke operation.
 #[derive(Debug, clap::Args)]
 pub struct PermissionsRevokeArgs {
-    /// Host-owned grant store; omitted uses the native per-user default.
+    /// Use an absolute path to override the per-user grant store.
     #[arg(long, value_name = "PATH")]
     pub permission_store: Option<PathBuf>,
     /// Stable 64-character hexadecimal grant ID.
@@ -123,7 +137,7 @@ pub struct PermissionsRevokeArgs {
 /// Arguments for the explicit all-grants revoke operation.
 #[derive(Debug, clap::Args)]
 pub struct PermissionsRevokeAllArgs {
-    /// Host-owned grant store; omitted uses the native per-user default.
+    /// Use an absolute path to override the per-user grant store.
     #[arg(long, value_name = "PATH")]
     pub permission_store: Option<PathBuf>,
     /// Required confirmation for removing every saved approval.
@@ -146,23 +160,19 @@ pub enum SetupCommand {
 /// Arguments for one sandbox instance.
 #[derive(Debug, clap::Args)]
 pub struct RunArgs {
-    /// TOML configuration file containing the requested profile. The profile
-    /// must list the filesystem and network access the command needs.
+    /// TOML file that defines the sandbox policy.
     #[arg(long, env = "CAGEFORGE_CONFIG", value_name = "PATH")]
     pub config: PathBuf,
 
-    /// Named profile; when omitted, the configuration's default profile is used.
+    /// Profile to use instead of the default.
     #[arg(long, value_name = "NAME")]
     pub profile: Option<String>,
 
-    /// Explicitly approve the displayed preflight request without reading
-    /// interactive input. This is intended for a caller that is itself the
-    /// trusted approval host.
+    /// Approve without prompting. Use only from a trusted host.
     #[arg(long)]
     pub approve: bool,
 
-    /// Host-owned grant store. When omitted, uses the current user's native
-    /// Cageforge state directory for the target operating system.
+    /// Grant store (defaults to the current user's state directory).
     #[arg(long, value_name = "PATH")]
     pub permission_store: Option<PathBuf>,
 
@@ -171,23 +181,32 @@ pub struct RunArgs {
     #[arg(
         trailing_var_arg = true,
         value_name = "PROGRAM [ARGS...]",
-        help = "Program and argv after `--`; no shell parsing is performed"
+        help = "Pass argv after -- without shell parsing"
     )]
     pub command: Vec<OsString>,
 }
 
-const LONG_ABOUT: &str = "Run one explicitly selected program inside the native Cageforge sandbox.\n\nThe TOML profile supplies the access policy: system paths to read, application paths to write, environment rules, network destinations, and timeout. The command after `--` is passed as argv. One invocation creates one boundary around the program and all of its descendants.\n\nThe native backend is selected automatically from the target OS. On Linux, `linux-bundled-bubblewrap` also embeds the verified Bubblewrap resource. There is no unsandboxed fallback.\n\nPreflight approval is disabled unless the selected TOML profile sets `approval.mode = \"preflight\"`. In preflight mode the CLI shows the exact command capabilities before launch. `--approve` is for a trusted host and never bypasses the policy ceiling; non-interactive runs without an approval fail closed. Persistent approvals are stored only when the profile selects persistent persistence.\n\nThe `permissions` subcommands list one bounded page or revoke host-owned persistent approvals without changing a running sandbox.\n\nDiagnostics use human-readable stderr by default. Select JSON with --diagnostic-format json or add --diagnostic-trace for more detail. Use --diagnostic-file PATH for a separate, uncolored report, and --color auto|always|never for human terminal messages. These options do not change policy, child streams or the command result.";
+fn after_help() -> String {
+    #[cfg(target_os = "windows")]
+    let (setup_example, setup_note) = (
+        "  cageforge-cli setup status\n",
+        "On Windows, run `cageforge-cli setup install` once before the first `run`. It may request UAC and keeps the setup for later launches.\n\n",
+    );
+    #[cfg(not(target_os = "windows"))]
+    let (setup_example, setup_note) = ("", "");
 
-#[cfg(target_os = "windows")]
-const AFTER_HELP: &str = "EXAMPLES:\n  cageforge-cli run --config sandbox.toml --profile isolated -- untrusted-program --safe-mode\n  cageforge-cli run --config sandbox.toml --profile build -- cargo test --workspace\n  cageforge-cli run --config permission-preflight.toml --approve --permission-store /path/to/permissions.json -- tool\n  cageforge-cli --diagnostic-format json permissions list --page-size 0\n  cageforge-cli --diagnostic-trace=full schema\n  cageforge-cli --diagnostic-trace --diagnostic-format json --diagnostic-file trace.json run --config sandbox.toml -- tool\n  cageforge-cli --color never --diagnostic-trace=full schema\n  cageforge-cli --diagnostic-trace --diagnostic-format json run --config sandbox.toml --profile isolated -- untrusted-program\n  cageforge-cli permissions list --page-size 50\n  cageforge-cli permissions revoke --id <grant-id>\n  cageforge-cli permissions revoke-all --yes\n  cageforge-cli setup status\n  cageforge-cli schema\n\n`--permission-store PATH` explicitly selects the host-owned persistent grant store and takes priority. Without it, the CLI uses the current user's native Cageforge state directory. The file is created only after a persistent approval; deleting it revokes saved approvals. Listing cursors are valid only while the store document remains unchanged.\n\nOn Windows, run `cageforge-cli setup install` once before the first `run`. It may request UAC and keeps the setup for later launches.\n\nThe CLI is a thin adapter. For native host requirements and the library API, see:\n  https://github.com/m62624/cageforge/tree/main/crates/cageforge-linux\n  https://github.com/m62624/cageforge/tree/main/crates/cageforge-windows\n  https://github.com/m62624/cageforge/tree/main/crates/cageforge-macos";
+    let coverage = cageforge::TraceBackend::current()
+        .map(cageforge::TraceBackend::coverage_hint)
+        .unwrap_or_default();
 
-#[cfg(not(target_os = "windows"))]
-const AFTER_HELP: &str = "EXAMPLES:\n  cageforge-cli run --config sandbox.toml --profile isolated -- untrusted-program --safe-mode\n  cageforge-cli run --config sandbox.toml --profile build -- cargo test --workspace\n  cageforge-cli run --config permission-preflight.toml --approve --permission-store /path/to/permissions.json -- tool\n  cageforge-cli --diagnostic-format json permissions list --page-size 0\n  cageforge-cli --diagnostic-trace=full schema\n  cageforge-cli --diagnostic-trace --diagnostic-format json --diagnostic-file trace.json run --config sandbox.toml -- tool\n  cageforge-cli --color never --diagnostic-trace=full schema\n  cageforge-cli --diagnostic-trace --diagnostic-format json run --config sandbox.toml --profile isolated -- untrusted-program\n  cageforge-cli permissions list --page-size 50\n  cageforge-cli permissions revoke --id <grant-id>\n  cageforge-cli permissions revoke-all --yes\n  cageforge-cli schema\n\n`--permission-store PATH` explicitly selects the host-owned persistent grant store and takes priority. Without it, the CLI uses the current user's native Cageforge state directory. The file is created only after a persistent approval; deleting it revokes saved approvals. Listing cursors are valid only while the store document remains unchanged.\n\nThe CLI is a thin adapter. For native host requirements and the library API, see:\n  https://github.com/m62624/cageforge/tree/main/crates/cageforge-linux\n  https://github.com/m62624/cageforge/tree/main/crates/cageforge-windows\n  https://github.com/m62624/cageforge/tree/main/crates/cageforge-macos";
+    format!(
+        r#"Examples:
+  cageforge-cli run --config sandbox.toml -- cargo test
+{setup_example}  cageforge-cli permissions list
 
-fn trace_help() -> String {
-    let modes = "Show stages on failure. Use =full for every event, including on success.";
-    match cageforge::TraceBackend::current() {
-        Some(backend) => format!("{modes}\n{}", backend.coverage_hint()),
-        None => modes.into(),
-    }
+{setup_note}With approval.mode = "preflight", review the request before launch.
+Use `permissions revoke-all --yes` to remove all persistent approvals.
+
+{coverage}"#
+    )
 }

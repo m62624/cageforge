@@ -20,7 +20,8 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
-use crate::filesystem::path::{ValidatedPath, ValidatedPathError};
+use crate::ValidatedPathError;
+use crate::filesystem::path::ValidatedPath;
 
 pub(crate) struct FilesystemPlan {
     profile_sha256: String,
@@ -28,6 +29,17 @@ pub(crate) struct FilesystemPlan {
     targets: Vec<FilesystemPlanTarget>,
     missing: Vec<MissingFilesystemTarget>,
     profile_anchor: PathBuf,
+}
+
+struct FilesystemPlanCollector<'scope, 'request, B: SandboxBackend> {
+    backend: &'scope B,
+    prepared: &'scope PreparedBackendRequest<'request, B>,
+    context: &'scope EffectivePathContext,
+    glob_scan_max_depth: Option<NonZeroUsize>,
+    pending: BTreeMap<NativePathKey, PendingFilesystemTarget>,
+    missing: BTreeMap<(MissingFilesystemTargetKind, NativePathKey), MissingFilesystemTarget>,
+    protected_relative_paths: BTreeMap<NativePathKey, PathBuf>,
+    readable_platform_base: bool,
 }
 
 pub(crate) struct FilesystemPlanTarget {
@@ -41,17 +53,6 @@ pub(crate) struct MissingFilesystemTarget {
     path: PathBuf,
     anchor: Option<ValidatedPath>,
     kind: MissingFilesystemTargetKind,
-}
-
-struct FilesystemPlanCollector<'scope, 'request, B: SandboxBackend> {
-    backend: &'scope B,
-    prepared: &'scope PreparedBackendRequest<'request, B>,
-    context: &'scope EffectivePathContext,
-    glob_scan_max_depth: Option<NonZeroUsize>,
-    pending: BTreeMap<NativePathKey, PendingFilesystemTarget>,
-    missing: BTreeMap<(MissingFilesystemTargetKind, NativePathKey), MissingFilesystemTarget>,
-    protected_relative_paths: BTreeMap<NativePathKey, PathBuf>,
-    readable_platform_base: bool,
 }
 
 struct PendingFilesystemTarget {
@@ -174,34 +175,6 @@ impl FilesystemPlan {
 
     pub(crate) fn missing_targets(&self) -> &[MissingFilesystemTarget] {
         &self.missing
-    }
-}
-
-impl FilesystemPlanTarget {
-    pub(crate) const fn access(&self) -> FilesystemPlanAccess {
-        self.access
-    }
-
-    pub(crate) fn path(&self) -> &ValidatedPath {
-        &self.path
-    }
-}
-
-impl MissingFilesystemTarget {
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
-    }
-
-    pub(crate) fn anchor(&self) -> Option<&ValidatedPath> {
-        self.anchor.as_ref()
-    }
-
-    pub(crate) fn is_protected_read_only(&self) -> bool {
-        self.protected_access == Some(FilesystemPlanAccess::ReadOnly)
-    }
-
-    pub(crate) const fn kind(&self) -> MissingFilesystemTargetKind {
-        self.kind
     }
 }
 
@@ -605,6 +578,34 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
             }
         }
         Ok(())
+    }
+}
+
+impl FilesystemPlanTarget {
+    pub(crate) const fn access(&self) -> FilesystemPlanAccess {
+        self.access
+    }
+
+    pub(crate) fn path(&self) -> &ValidatedPath {
+        &self.path
+    }
+}
+
+impl MissingFilesystemTarget {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn anchor(&self) -> Option<&ValidatedPath> {
+        self.anchor.as_ref()
+    }
+
+    pub(crate) fn is_protected_read_only(&self) -> bool {
+        self.protected_access == Some(FilesystemPlanAccess::ReadOnly)
+    }
+
+    pub(crate) const fn kind(&self) -> MissingFilesystemTargetKind {
+        self.kind
     }
 }
 

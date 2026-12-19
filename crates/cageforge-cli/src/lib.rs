@@ -13,6 +13,7 @@
 mod cli;
 mod error;
 mod execution;
+mod manual;
 mod presentation;
 
 use std::io::{self, IsTerminal};
@@ -25,8 +26,8 @@ use cageforge::{TraceOperation, TraceOutcome};
 #[cfg(target_os = "windows")]
 pub use cli::SetupCommand;
 pub use cli::{
-    Cli, ColorMode, Command, DiagnosticFormat, PermissionsCommand, PermissionsListArgs,
-    PermissionsRevokeAllArgs, PermissionsRevokeArgs, RunArgs, TraceDetail,
+    Cli, ColorMode, Command, DiagnosticFormat, ManualFormat, PermissionsCommand,
+    PermissionsListArgs, PermissionsRevokeAllArgs, PermissionsRevokeArgs, RunArgs, TraceDetail,
 };
 pub use error::CliError;
 pub use execution::{execute, execute_with_trace};

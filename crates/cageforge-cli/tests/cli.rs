@@ -94,6 +94,107 @@ fn help_and_version_succeed() {
     );
 }
 
+#[cfg(not(target_os = "windows"))]
+#[test]
+fn setup_is_absent_from_non_windows_help_and_parser() {
+    let help = Cli::try_parse_from(["cageforge-cli", "--help"]).unwrap_err();
+    assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
+    assert!(!help.to_string().contains("setup"));
+    for operation in ["install", "status", "uninstall"] {
+        let error = Cli::try_parse_from(["cageforge-cli", "setup", operation]).unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidSubcommand);
+    }
+}
+
+#[test]
+fn manual_covers_the_compiled_commands_without_loading_a_profile() {
+    use clap::CommandFactory;
+
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .arg("manual")
+        .env("CAGEFORGE_CONFIG", "never-echo-this-missing-profile.toml")
+        .output()
+        .expect("read offline manual");
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(!text.contains("never-echo-this-missing-profile"));
+    assert!(!text.contains("github.com"));
+    for section in [
+        "PROFILES",
+        "ARGUMENTS",
+        "ACCESS",
+        "APPROVAL",
+        "PERSISTENT GRANTS",
+        "FILES",
+        "DIAGNOSTICS",
+        "TROUBLESHOOTING",
+        "LIMITS",
+        "EXIT STATUS",
+        "COMMANDS",
+        "GLOBAL OPTIONS",
+    ] {
+        assert_eq!(
+            text.lines().filter(|line| *line == section).count(),
+            1,
+            "{section}"
+        );
+    }
+    let mut cli = Cli::command();
+    cli.build();
+    assert_manual_commands(&cli, "", &text);
+    assert_eq!(text.matches("--help").count(), 1);
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(text.contains("setup install"), cfg!(target_os = "windows"));
+    assert_eq!(text.contains("LOCALAPPDATA"), cfg!(target_os = "windows"));
+    assert_eq!(text.contains("named pipes"), cfg!(target_os = "windows"));
+    assert_eq!(text.contains("Bubblewrap"), cfg!(target_os = "linux"));
+    assert_eq!(text.contains("XDG_STATE_HOME"), cfg!(target_os = "linux"));
+    assert_eq!(text.contains("Landlock"), cfg!(target_os = "linux"));
+    assert_eq!(text.contains("Seatbelt"), cfg!(target_os = "macos"));
+    assert_eq!(
+        text.contains("Library/Application Support"),
+        cfg!(target_os = "macos")
+    );
+    assert_eq!(text.contains("executable_roots"), cfg!(target_os = "macos"));
+    assert_eq!(text.contains("This build lacks"), !cfg!(feature = "config"));
+}
+
+fn assert_manual_commands(command: &clap::Command, prefix: &str, text: &str) {
+    for arg in command.get_arguments().filter(|arg| !arg.is_hide_set()) {
+        if let Some(flag) = arg.get_long() {
+            assert!(text.contains(&format!("  --{flag}")), "missing --{flag}");
+        }
+    }
+    for child in command.get_subcommands() {
+        if child.get_name() != "help" && !child.is_hide_set() {
+            let name = format!("{prefix}{}", child.get_name());
+            assert!(text.contains(&format!("\n{name} - ")), "missing {name}");
+            assert_manual_commands(child, &format!("{name} "), text);
+        }
+    }
+}
+
+#[test]
+fn manual_exports_a_section_one_page_with_literal_option_names() {
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .args(["manual", "--format", "man"])
+        .output()
+        .expect("export man page");
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let page = String::from_utf8(output.stdout).unwrap();
+    assert!(page.starts_with(".TH CAGEFORGE-CLI 1 "));
+    assert!(page.contains(".SH SYNOPSIS\n"));
+    assert!(page.contains(".SS permissions list\n"));
+    assert!(page.contains(r"\-\-permission\-store"));
+    assert!(!page.contains('\x1b'));
+    assert_eq!(
+        page.contains(".SS setup install\n"),
+        cfg!(target_os = "windows")
+    );
+}
+
 #[test]
 fn help_output_is_snapshotted() {
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
@@ -124,6 +225,15 @@ fn help_output_is_snapshotted() {
     insta::assert_snapshot!(help);
 }
 
+fn assert_config_required(output: &std::process::Output) {
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr).trim_end(),
+        "cageforge-cli: [cli_config_feature_required] This command requires the config build feature.\n  stage: load configuration"
+    );
+}
+
 #[test]
 fn usage_error_is_snapshotted() {
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
@@ -131,7 +241,11 @@ fn usage_error_is_snapshotted() {
         .output()
         .expect("run cageforge-cli permissions revoke-all");
     assert_eq!(output.status.code(), Some(2));
-    insta::assert_snapshot!(String::from_utf8_lossy(&output.stderr));
+    if cfg!(feature = "config") {
+        insta::assert_snapshot!(String::from_utf8_lossy(&output.stderr));
+    } else {
+        assert_config_required(&output);
+    }
 }
 
 #[test]
@@ -170,6 +284,18 @@ fn permission_list_output_is_snapshotted() {
         ])
         .output()
         .expect("run permission list");
+    if !cfg!(feature = "config") {
+        assert_config_required(&output);
+        assert_eq!(
+            cageforge::PermissionStore::open(&store_path)
+                .unwrap()
+                .get(&request)
+                .unwrap()
+                .as_ref(),
+            Some(&grant)
+        );
+        return;
+    }
     assert!(output.status.success());
     let normalized = String::from_utf8_lossy(&output.stdout)
         .lines()
@@ -194,7 +320,11 @@ fn permission_revoke_validation_error_is_snapshotted() {
         .output()
         .expect("run permission revoke");
     assert_eq!(output.status.code(), Some(2));
-    insta::assert_snapshot!(String::from_utf8_lossy(&output.stderr));
+    if cfg!(feature = "config") {
+        insta::assert_snapshot!(String::from_utf8_lossy(&output.stderr));
+    } else {
+        assert_config_required(&output);
+    }
 }
 
 #[test]
@@ -220,7 +350,11 @@ fn configuration_error_is_rendered_with_source_context() {
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr)
         .replace(&config.display().to_string(), "<config.toml>");
-    insta::assert_snapshot!(stderr);
+    if cfg!(feature = "config") {
+        insta::assert_snapshot!(stderr);
+    } else {
+        assert_config_required(&output);
+    }
     let json = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
         .args(["--diagnostic-format", "json", "run", "--config"])
         .arg(&config)
@@ -1202,6 +1336,24 @@ fn live_log_appends_independent_runs_and_preserves_terminal_output() {
             .unwrap()
     };
     let quiet = invoke(false);
+    if !cfg!(feature = "config") {
+        assert_config_required(&quiet);
+        let first = std::fs::read(&path).unwrap();
+        assert!(first.starts_with(prefix));
+        let full = invoke(true);
+        assert_eq!(full.status.code(), Some(2));
+        assert!(full.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&full.stderr).contains("[cli_config_feature_required]"));
+        let both = std::fs::read(&path).unwrap();
+        assert!(both.starts_with(&first));
+        let run_id = |bytes: &[u8]| {
+            let event: serde_json::Value =
+                serde_json::from_slice(bytes.split(|&b| b == b'\n').next().unwrap()).unwrap();
+            event["run_id"].as_str().unwrap().to_owned()
+        };
+        assert_ne!(run_id(&first[prefix.len()..]), run_id(&both[first.len()..]));
+        return;
+    }
     assert!(quiet.status.success());
     assert!(quiet.stderr.is_empty());
     let first = std::fs::read(&path).unwrap();

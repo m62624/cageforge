@@ -402,75 +402,6 @@ impl Drop for SpawnedProcess {
     }
 }
 
-#[allow(unsafe_code)]
-fn reference_package(
-    environment: &super::security_environment::Environment,
-    token: &RestrictedPrimaryToken,
-    job: HANDLE,
-    desktop: &PrivateDesktop,
-) -> Result<Vec<u8>, ProcessStartError> {
-    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
-    use windows_sys::Win32::System::Threading::{
-        CREATE_SUSPENDED, TerminateProcess, WaitForSingleObject,
-    };
-    let mut directory = vec![0u16; 32768];
-    let n = unsafe { GetSystemDirectoryW(directory.as_mut_ptr(), directory.len() as u32) } as usize;
-    if n == 0 || n >= directory.len() {
-        return Err(ProcessStartError::SecurityEnvironment {
-            step: "resolve trusted System32",
-            code: unsafe { GetLastError() },
-        });
-    }
-    directory.truncate(n);
-    let mut image = directory.clone();
-    image.extend(r"\cmd.exe".encode_utf16().chain([0]));
-    directory.push(0);
-    let mut attributes = ProcessAttributeList::new(2)?;
-    attributes.apply_job(job)?;
-    environment.attach(attributes.as_mut_ptr())?;
-    let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
-    startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as _;
-    startup.StartupInfo.lpDesktop = desktop.startup_name().as_ptr() as _;
-    startup.lpAttributeList = attributes.as_mut_ptr();
-    let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-    if unsafe {
-        CreateProcessAsUserW(
-            token.raw(),
-            image.as_ptr(),
-            std::ptr::null_mut(),
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
-            std::ptr::null(),
-            directory.as_ptr(),
-            &startup.StartupInfo,
-            &mut pi,
-        )
-    } == 0
-    {
-        return Err(ProcessStartError::SecurityEnvironment {
-            step: "create suspended system witness",
-            code: unsafe { GetLastError() },
-        });
-    }
-    let process = unsafe { OwnedHandle::from_raw_handle(pi.hProcess) };
-    let _thread = unsafe { OwnedHandle::from_raw_handle(pi.hThread) };
-    let identity = super::package::process_identity(process.as_raw_handle());
-    if unsafe { TerminateProcess(process.as_raw_handle(), 125) } == 0
-        || unsafe { WaitForSingleObject(process.as_raw_handle(), 5000) } != 0
-    {
-        return Err(ProcessStartError::SecurityEnvironment {
-            step: "terminate suspended witness",
-            code: unsafe { GetLastError() },
-        });
-    }
-    identity.map_err(|code| ProcessStartError::SecurityEnvironment {
-        step: "read trusted witness package",
-        code,
-    })
-}
-
 impl PreparedStandardHandles {
     #[allow(unsafe_code)]
     fn new(handles: RunnerStandardHandles, job: usize) -> Result<Self, ProcessStartError> {
@@ -731,6 +662,75 @@ impl ProcessStartError {
             | Self::UnexpectedWait { .. } => None,
         }
     }
+}
+
+#[allow(unsafe_code)]
+fn reference_package(
+    environment: &super::security_environment::Environment,
+    token: &RestrictedPrimaryToken,
+    job: HANDLE,
+    desktop: &PrivateDesktop,
+) -> Result<Vec<u8>, ProcessStartError> {
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    use windows_sys::Win32::System::Threading::{
+        CREATE_SUSPENDED, TerminateProcess, WaitForSingleObject,
+    };
+    let mut directory = vec![0u16; 32768];
+    let n = unsafe { GetSystemDirectoryW(directory.as_mut_ptr(), directory.len() as u32) } as usize;
+    if n == 0 || n >= directory.len() {
+        return Err(ProcessStartError::SecurityEnvironment {
+            step: "resolve trusted System32",
+            code: unsafe { GetLastError() },
+        });
+    }
+    directory.truncate(n);
+    let mut image = directory.clone();
+    image.extend(r"\cmd.exe".encode_utf16().chain([0]));
+    directory.push(0);
+    let mut attributes = ProcessAttributeList::new(2)?;
+    attributes.apply_job(job)?;
+    environment.attach(attributes.as_mut_ptr())?;
+    let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
+    startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as _;
+    startup.StartupInfo.lpDesktop = desktop.startup_name().as_ptr() as _;
+    startup.lpAttributeList = attributes.as_mut_ptr();
+    let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe {
+        CreateProcessAsUserW(
+            token.raw(),
+            image.as_ptr(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+            std::ptr::null(),
+            directory.as_ptr(),
+            &startup.StartupInfo,
+            &mut pi,
+        )
+    } == 0
+    {
+        return Err(ProcessStartError::SecurityEnvironment {
+            step: "create suspended system witness",
+            code: unsafe { GetLastError() },
+        });
+    }
+    let process = unsafe { OwnedHandle::from_raw_handle(pi.hProcess) };
+    let _thread = unsafe { OwnedHandle::from_raw_handle(pi.hThread) };
+    let identity = super::package::process_identity(process.as_raw_handle());
+    if unsafe { TerminateProcess(process.as_raw_handle(), 125) } == 0
+        || unsafe { WaitForSingleObject(process.as_raw_handle(), 5000) } != 0
+    {
+        return Err(ProcessStartError::SecurityEnvironment {
+            step: "terminate suspended witness",
+            code: unsafe { GetLastError() },
+        });
+    }
+    identity.map_err(|code| ProcessStartError::SecurityEnvironment {
+        step: "read trusted witness package",
+        code,
+    })
 }
 
 fn standard_handle_value(

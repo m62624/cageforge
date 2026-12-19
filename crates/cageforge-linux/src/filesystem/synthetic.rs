@@ -19,12 +19,6 @@ const SHARED_SETUP_DIRECTORY: &str = "/tmp";
 const SETUP_LOCK_WAIT_TIMEOUT: Duration = Duration::from_secs(15);
 const SETUP_LOCK_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileIdentity {
-    device: u64,
-    inode: u64,
-}
-
 /// One host directory shared by active Bubblewrap launch instances.
 #[derive(Debug)]
 pub(crate) struct SyntheticMountTarget {
@@ -35,85 +29,16 @@ pub(crate) struct SyntheticMountTarget {
     active: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileIdentity {
+    device: u64,
+    inode: u64,
+}
+
 /// Serializes registry and mount-target mutations across Cageforge processes
 /// running under the same user.
 pub(crate) struct SetupLock {
     file: File,
-}
-
-impl SetupLock {
-    pub(crate) fn acquire() -> Result<Self, LinuxBackendError> {
-        let uid = effective_uid();
-        let state_root = shared_state_root_for(uid);
-        ensure_private_directory(&state_root, uid)?;
-        let path = state_root.join("setup.lock");
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .mode(0o600)
-            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
-            .open(&path)
-            .map_err(|source| LinuxBackendError::SetupLockFailed {
-                path: path.clone(),
-                source,
-            })?;
-        validate_private_file(&path, &file, uid)?;
-        let deadline = Instant::now() + SETUP_LOCK_WAIT_TIMEOUT;
-        loop {
-            #[allow(unsafe_code)]
-            let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-            if result == 0 {
-                break;
-            }
-            let source = std::io::Error::last_os_error();
-            if source.kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            if !matches!(source.raw_os_error(), Some(code) if code == libc::EAGAIN || code == libc::EWOULDBLOCK)
-            {
-                return Err(LinuxBackendError::SetupLockFailed { path, source });
-            }
-            if Instant::now() >= deadline {
-                return Err(LinuxBackendError::SetupLockTimeout {
-                    path,
-                    timeout_ms: SETUP_LOCK_WAIT_TIMEOUT.as_millis(),
-                });
-            }
-            thread::sleep(SETUP_LOCK_POLL_INTERVAL);
-        }
-        Ok(Self { file })
-    }
-}
-
-impl Drop for SetupLock {
-    fn drop(&mut self) {
-        #[allow(unsafe_code)]
-        unsafe {
-            libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
-        }
-    }
-}
-
-impl FileIdentity {
-    fn from_metadata(metadata: &fs::Metadata) -> Self {
-        Self {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-        }
-    }
-
-    fn encode(self) -> String {
-        format!("{}:{}", self.device, self.inode)
-    }
-
-    fn decode(value: &str) -> Option<Self> {
-        let (device, inode) = value.trim().split_once(':')?;
-        Some(Self {
-            device: device.parse().ok()?,
-            inode: inode.parse().ok()?,
-        })
-    }
 }
 
 impl SyntheticMountTarget {
@@ -264,6 +189,81 @@ impl Drop for SyntheticMountTarget {
     fn drop(&mut self) {
         if self.active {
             let _ = self.cleanup();
+        }
+    }
+}
+
+impl FileIdentity {
+    fn from_metadata(metadata: &fs::Metadata) -> Self {
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        }
+    }
+
+    fn encode(self) -> String {
+        format!("{}:{}", self.device, self.inode)
+    }
+
+    fn decode(value: &str) -> Option<Self> {
+        let (device, inode) = value.trim().split_once(':')?;
+        Some(Self {
+            device: device.parse().ok()?,
+            inode: inode.parse().ok()?,
+        })
+    }
+}
+
+impl SetupLock {
+    pub(crate) fn acquire() -> Result<Self, LinuxBackendError> {
+        let uid = effective_uid();
+        let state_root = shared_state_root_for(uid);
+        ensure_private_directory(&state_root, uid)?;
+        let path = state_root.join("setup.lock");
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
+            .open(&path)
+            .map_err(|source| LinuxBackendError::SetupLockFailed {
+                path: path.clone(),
+                source,
+            })?;
+        validate_private_file(&path, &file, uid)?;
+        let deadline = Instant::now() + SETUP_LOCK_WAIT_TIMEOUT;
+        loop {
+            #[allow(unsafe_code)]
+            let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+            if result == 0 {
+                break;
+            }
+            let source = std::io::Error::last_os_error();
+            if source.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            if !matches!(source.raw_os_error(), Some(code) if code == libc::EAGAIN || code == libc::EWOULDBLOCK)
+            {
+                return Err(LinuxBackendError::SetupLockFailed { path, source });
+            }
+            if Instant::now() >= deadline {
+                return Err(LinuxBackendError::SetupLockTimeout {
+                    path,
+                    timeout_ms: SETUP_LOCK_WAIT_TIMEOUT.as_millis(),
+                });
+            }
+            thread::sleep(SETUP_LOCK_POLL_INTERVAL);
+        }
+        Ok(Self { file })
+    }
+}
+
+impl Drop for SetupLock {
+    fn drop(&mut self) {
+        #[allow(unsafe_code)]
+        unsafe {
+            libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
         }
     }
 }
@@ -585,5 +585,26 @@ fn process_start_time(pid: u32) -> std::io::Result<u64> {
 }
 
 #[cfg(test)]
-#[path = "synthetic_tests.rs"]
-mod tests;
+mod tests {
+    use super::{parse_owner_marker, parse_owner_name, process_start_time};
+
+    #[test]
+    fn owner_marker_requires_pid_and_process_start_time() {
+        assert_eq!(parse_owner_marker("42:1234"), Some((42, 1234)));
+        assert_eq!(parse_owner_marker("active"), None);
+        assert_eq!(parse_owner_marker("42:not-a-number"), None);
+    }
+
+    #[test]
+    fn owner_name_uses_the_pid_prefix_only() {
+        assert_eq!(parse_owner_name("42-7"), Some(42));
+        assert_eq!(parse_owner_name("not-a-pid"), None);
+    }
+
+    #[test]
+    fn current_process_has_a_stable_start_time() {
+        let first = process_start_time(std::process::id()).expect("current process stat");
+        let second = process_start_time(std::process::id()).expect("current process stat");
+        assert_eq!(first, second);
+    }
+}

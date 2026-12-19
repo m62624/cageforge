@@ -42,7 +42,7 @@ tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "rt", "sync"] }
 
-[dev-dependencies]
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 cageforge-config.workspace = true
 cageforge-permissions.workspace = true
 pretty_assertions.workspace = true

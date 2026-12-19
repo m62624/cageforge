@@ -38,67 +38,6 @@ struct WindowsBoundaryRecovery {
     released: bool,
 }
 
-impl cageforge_backend_api::SandboxChild for WindowsChild {
-    type Error = WindowsBackendError;
-
-    fn id(&self) -> u32 {
-        WindowsChild::id(self)
-    }
-
-    fn stdin(&mut self) -> Option<&mut dyn std::io::Write> {
-        WindowsChild::stdin(self)
-    }
-
-    fn stdout(&mut self) -> Option<&mut dyn std::io::Read> {
-        WindowsChild::stdout(self)
-    }
-
-    fn stderr(&mut self) -> Option<&mut dyn std::io::Read> {
-        WindowsChild::stderr(self)
-    }
-
-    fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
-        WindowsChild::take_stdin(self)
-            .map(|stream| Box::new(stream) as Box<dyn std::io::Write + Send>)
-    }
-
-    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
-        WindowsChild::take_stdout(self)
-            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
-    }
-
-    fn take_stderr(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
-        WindowsChild::take_stderr(self)
-            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
-    }
-
-    fn collect_completed_trace(
-        &self,
-        recorder: &mut cageforge_backend_api::DiagnosticTraceRecorder,
-    ) {
-        if let Some(session) = self.session.as_ref().filter(|session| session.finished()) {
-            session.collect_kernel_file(recorder);
-            if self.live.is_some() {
-                recorder.summary_only(|r| audit::collect(session.verified_process(), r));
-            } else {
-                audit::collect(session.verified_process(), recorder);
-            }
-        }
-    }
-
-    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
-        WindowsChild::try_wait(self)
-    }
-
-    fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
-        WindowsChild::wait(self)
-    }
-
-    fn kill(&mut self) -> Result<(), Self::Error> {
-        WindowsChild::kill(self)
-    }
-}
-
 impl WindowsChild {
     pub(crate) fn start_live_audit(
         &mut self,
@@ -287,6 +226,84 @@ impl WindowsChild {
     }
 }
 
+impl cageforge_backend_api::SandboxChild for WindowsChild {
+    type Error = WindowsBackendError;
+
+    fn id(&self) -> u32 {
+        WindowsChild::id(self)
+    }
+
+    fn stdin(&mut self) -> Option<&mut dyn std::io::Write> {
+        WindowsChild::stdin(self)
+    }
+
+    fn stdout(&mut self) -> Option<&mut dyn std::io::Read> {
+        WindowsChild::stdout(self)
+    }
+
+    fn stderr(&mut self) -> Option<&mut dyn std::io::Read> {
+        WindowsChild::stderr(self)
+    }
+
+    fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
+        WindowsChild::take_stdin(self)
+            .map(|stream| Box::new(stream) as Box<dyn std::io::Write + Send>)
+    }
+
+    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        WindowsChild::take_stdout(self)
+            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
+    }
+
+    fn take_stderr(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        WindowsChild::take_stderr(self)
+            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
+    }
+
+    fn collect_completed_trace(
+        &self,
+        recorder: &mut cageforge_backend_api::DiagnosticTraceRecorder,
+    ) {
+        if let Some(session) = self.session.as_ref().filter(|session| session.finished()) {
+            session.collect_kernel_file(recorder);
+            if self.live.is_some() {
+                recorder.summary_only(|r| audit::collect(session.verified_process(), r));
+            } else {
+                audit::collect(session.verified_process(), recorder);
+            }
+        }
+    }
+
+    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+        WindowsChild::try_wait(self)
+    }
+
+    fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
+        WindowsChild::wait(self)
+    }
+
+    fn kill(&mut self) -> Result<(), Self::Error> {
+        WindowsChild::kill(self)
+    }
+}
+
+impl Drop for WindowsChild {
+    fn drop(&mut self) {
+        let Some(session) = self.session.take() else {
+            return;
+        };
+        let recovery = WindowsBoundaryRecovery {
+            boundary: Some(session.boundary()),
+            session: Some(session),
+            network_route: self.network_route.take(),
+            filesystem_enforcement: self.filesystem_enforcement.take(),
+            active_lease: self.active_lease.take(),
+            released: false,
+        };
+        recovery.start_or_retain();
+    }
+}
+
 impl WindowsBoundaryRecovery {
     fn start_or_retain(mut self) {
         if self.try_terminate() {
@@ -340,23 +357,6 @@ impl Drop for WindowsBoundaryRecovery {
         std::mem::forget(self.network_route.take());
         std::mem::forget(self.filesystem_enforcement.take());
         std::mem::forget(self.active_lease.take());
-    }
-}
-
-impl Drop for WindowsChild {
-    fn drop(&mut self) {
-        let Some(session) = self.session.take() else {
-            return;
-        };
-        let recovery = WindowsBoundaryRecovery {
-            boundary: Some(session.boundary()),
-            session: Some(session),
-            network_route: self.network_route.take(),
-            filesystem_enforcement: self.filesystem_enforcement.take(),
-            active_lease: self.active_lease.take(),
-            released: false,
-        };
-        recovery.start_or_retain();
     }
 }
 

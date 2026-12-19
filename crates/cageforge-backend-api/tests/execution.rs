@@ -15,9 +15,9 @@ use std::{
 };
 
 use cageforge_backend_api::{
-    BackendCapabilities, BackendContractError, BackendIdentity, BackendRequest,
-    DiagnosticTraceRecorder, DynSandbox, LaunchWarning, PreparedBackendRequest, Sandbox,
-    SandboxBackend, SandboxChild, SandboxExecutionError, TraceOperation, TraceOutcome,
+    BackendCapabilities, BackendContractError, BackendIdentity, BackendRequest, ChildStreams,
+    DiagnosticTraceRecorder, DynSandbox, LaunchWarning, PreparedBackendRequest, ProcessAccessError,
+    Sandbox, SandboxBackend, SandboxChild, SandboxExecutionError, TraceOperation, TraceOutcome,
 };
 use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec};
 use cageforge_policy::{PathResolutionContext, SandboxPolicy};
@@ -335,6 +335,41 @@ fn dynamic_launch_trace_observes_each_public_step_once() {
 }
 
 #[test]
+fn detached_streams_close_independently_and_stay_closed() {
+    let (command, effective, context) = inputs("selected-program");
+    let request = BackendRequest::new(&command, &effective);
+    let mut child = backend(request).launch(request, &context).expect("launch");
+    let streams = ChildStreams::take(child.as_mut());
+    assert!(streams.has_stdin().unwrap());
+    assert_eq!(streams.write_stdin(b"in").unwrap(), 2);
+    streams.write_all_stdin(b"put").unwrap();
+    streams.close_stdin();
+    assert!(!streams.has_stdin().unwrap());
+    assert!(matches!(
+        streams.write_stdin(b"x"),
+        Err(ProcessAccessError::StreamUnavailable)
+    ));
+    let mut bytes = [0; 32];
+    let count = streams.read_stdout(&mut bytes).unwrap();
+    assert_eq!(&bytes[..count], b"selected-program");
+    assert_eq!(streams.read_stdout(&mut bytes).unwrap(), 0);
+    let count = streams.read_stderr(&mut bytes).unwrap();
+    assert_eq!(&bytes[..count], b"fixture stderr");
+    streams.close();
+    streams.close();
+    assert!(!streams.has_stdout().unwrap());
+    assert!(!streams.has_stderr().unwrap());
+    assert!(matches!(
+        streams.read_stdout(&mut bytes),
+        Err(ProcessAccessError::StreamUnavailable)
+    ));
+    assert!(matches!(
+        streams.read_stderr(&mut bytes),
+        Err(ProcessAccessError::StreamUnavailable)
+    ));
+}
+
+#[test]
 fn dynamic_child_preserves_detachable_streams_status_and_native_drop() {
     let (command, effective, context) = inputs("selected-program");
     let request = BackendRequest::new(&command, &effective);
@@ -376,6 +411,48 @@ fn dynamic_child_preserves_detachable_streams_status_and_native_drop() {
     assert_eq!(state.dropped.load(Ordering::SeqCst), 0);
     drop(child);
     assert_eq!(state.dropped.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn shared_child_retries_failures_and_keeps_the_first_terminal_result() {
+    use cageforge_backend_api::{ChildCompletion, SharedChild};
+    let (command, effective, context) = inputs("shared");
+    let request = BackendRequest::new(&command, &effective);
+    let backend = backend(request);
+    let child = SharedChild::new(backend.launch(request, &context).unwrap());
+    assert_eq!(child.id(), 1);
+    assert!(child.streams().has_stdin().unwrap());
+    backend.state.fail_lifecycle.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        child.kill(),
+        Err(SandboxExecutionError::Kill { .. })
+    ));
+    assert!(matches!(
+        child.wait(),
+        Err(SandboxExecutionError::TryWait { .. })
+    ));
+    backend.state.fail_lifecycle.store(false, Ordering::SeqCst);
+    assert_eq!(child.try_wait().unwrap(), None);
+    thread::scope(|scope| {
+        let waiter = scope.spawn(|| child.wait().unwrap());
+        child.kill().unwrap();
+        assert_eq!(waiter.join().unwrap(), ChildCompletion::Terminated);
+    });
+    backend.state.fail_lifecycle.store(true, Ordering::SeqCst);
+    child.kill().unwrap();
+    assert_eq!(child.wait().unwrap().code(), None);
+    assert_eq!(child.try_wait().unwrap(), Some(ChildCompletion::Terminated));
+    drop(child);
+    assert_eq!(backend.state.dropped.load(Ordering::SeqCst), 1);
+
+    backend.state.fail_lifecycle.store(false, Ordering::SeqCst);
+    let mut finished = backend.launch(request, &context).unwrap();
+    finished.wait().unwrap();
+    let completed = SharedChild::new(finished);
+    assert_eq!(completed.wait().unwrap().code(), Some(0));
+    backend.state.fail_lifecycle.store(true, Ordering::SeqCst);
+    completed.kill().unwrap();
+    assert_eq!(completed.try_wait().unwrap().unwrap().code(), Some(0));
 }
 
 #[test]
