@@ -2001,3 +2001,36 @@ fn unrelated_unknown_fields_and_invalid_values_do_not_generate_suggestions() {
         assert!(!report.render_human().contains("private_token_identifier"));
     }
 }
+
+#[test]
+fn configured_stdin_distinguishes_profile_choices_from_sdk_defaults() {
+    let config = Config::from_toml(
+        r#"
+[profiles.policy]
+[profiles.tool.command]
+program = "tool"
+[profiles.batch]
+inherits = ["tool"]
+[profiles.batch.command.stdio]
+stdin = "null"
+[profiles.pipe]
+inherits = ["batch"]
+[profiles.pipe.command.stdio]
+stdin = "pipe"
+"#,
+    )
+    .unwrap();
+    assert_eq!(config.resolve("policy").unwrap().configured_stdin(), None);
+    let tool = config.resolve("tool").unwrap();
+    let batch = config.resolve("batch").unwrap();
+    assert_eq!(tool.configured_stdin(), None);
+    assert_eq!(batch.configured_stdin(), Some(StdioMode::Null));
+    assert_eq!(tool.command(), batch.command());
+    assert_ne!(tool, batch);
+    let request = batch.command().unwrap().with_argv(["other"]).unwrap();
+    assert_eq!(request.stdio(), StdioSpec::captured());
+    assert_eq!(
+        config.resolve("pipe").unwrap().configured_stdin(),
+        Some(StdioMode::Pipe)
+    );
+}

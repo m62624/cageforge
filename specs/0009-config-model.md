@@ -106,8 +106,10 @@ Network modes are `disabled`, `enabled`, and `external`. Domain and Unix
 socket defaults are `disabled`, `enabled`, or `restricted`.
 `local_network_access` is `deny` by default and can be explicitly set to
 `allow` for resolved non-public destinations. Command stdio
-modes are `inherit`, `null`, and `pipe`; timeout modes are
-`backend-default`, `limit`, and `disabled`.
+modes are `inherit`, `null`, and `pipe`. `ResolvedProfile::configured_stdin()`
+distinguishes an omitted setting from an explicit mode after all merges.
+See [CLI input](0008-command-model.md#program-and-arguments) for the
+interactive default. Timeout modes are `backend-default`, `limit`, and `disabled`.
 
 Domain patterns are passed through `cageforge-policy` host normalization:
 matching is case-insensitive, trailing dots are removed, exact ports and inclusive port ranges are preserved,

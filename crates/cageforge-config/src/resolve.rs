@@ -17,7 +17,7 @@ use crate::error::{
 
 use crate::merge::{MergedProfile, ProfileMerger};
 use crate::model::RawConfig;
-use cageforge_command::CommandRequest;
+use cageforge_command::{CommandRequest, StdioMode};
 use cageforge_network_proxy::GatewayConfig;
 use cageforge_permissions::{ApprovalConfig, PlatformId};
 use cageforge_policy::SandboxPolicy;
@@ -39,6 +39,7 @@ pub struct ResolvedProfile {
     executable_roots: Vec<PathBuf>,
     policy: SandboxPolicy,
     command: Option<CommandRequest>,
+    stdin_explicit: bool,
     network_gateway: GatewayConfig,
     approval: ApprovalConfig,
     source_context: ProfileSourceContext,
@@ -210,6 +211,11 @@ impl Config {
             name,
         )?;
         let command = build::build_command(merged.command.as_ref(), name)?;
+        let stdin_explicit = merged
+            .command
+            .as_ref()
+            .and_then(|command| command.stdio.as_ref())
+            .is_some_and(|stdio| stdio.stdin.is_some());
         let network_gateway = build::build_gateway_config(
             merged
                 .network
@@ -241,6 +247,7 @@ impl Config {
             executable_roots,
             policy,
             command,
+            stdin_explicit,
             network_gateway,
             approval,
             source_context,
@@ -435,6 +442,17 @@ impl ResolvedProfile {
         self.command.as_ref()
     }
 
+    /// Returns the stdin mode selected by the profile, its parents or a platform overlay.
+    ///
+    /// An omitted mode returns `None` even though [`Self::command`] defaults
+    /// to null stdin. Interactive adapters can then inherit input by default
+    /// while honoring an explicit `stdin = "null"`.
+    pub fn configured_stdin(&self) -> Option<StdioMode> {
+        self.command()
+            .filter(|_| self.stdin_explicit)
+            .map(|request| request.stdio().stdin())
+    }
+
     /// Returns the validated outbound gateway runtime configuration.
     pub fn network_gateway(&self) -> &GatewayConfig {
         &self.network_gateway
@@ -458,6 +476,7 @@ impl PartialEq for ResolvedProfile {
             && self.executable_roots == other.executable_roots
             && self.policy == other.policy
             && self.command == other.command
+            && self.stdin_explicit == other.stdin_explicit
             && self.network_gateway == other.network_gateway
             && self.approval == other.approval
     }
