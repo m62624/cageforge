@@ -1,13 +1,17 @@
 # Specification 0015: Bundled Bubblewrap Build and Resources
 
-Status: accepted; implemented build and resource contract
+`cageforge-bwrap` builds the pinned Bubblewrap executable. The Linux backend consumes the staged resource.
 
-## Purpose
+- Only `build-from-source` builds third-party C code. It also selects the digest builder.
+- `embedded` selects an architecture-specific executable and digest.
+- Reject a missing or invalid resource. The backend never downloads or builds a replacement.
 
-`cageforge-bwrap` is the single workspace component responsible for building
-the bundled Linux Bubblewrap executable and exposing its reviewed
-architecture-specific resources. The Linux backend consumes the resulting
-resource but does not compile third-party C source itself.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge-bwrap/build.rs`](../crates/cageforge-bwrap/build.rs) | Source build |
+| [`cageforge-bwrap/main.rs`](../crates/cageforge-bwrap/src/main.rs) | Output staging |
+| [`cageforge-bwrap/lib.rs`](../crates/cageforge-bwrap/src/lib.rs) | Embedded bytes |
+| [`cageforge-linux/bwrap.rs`](../crates/cageforge-linux/src/bwrap.rs) | Native verification |
 
 ## Source and licensing
 
