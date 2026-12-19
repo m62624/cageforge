@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//! Test executable discovery and probe failures without exposing them to callers.
+
 use std::{
     collections::HashSet,
     fs::{self, File},

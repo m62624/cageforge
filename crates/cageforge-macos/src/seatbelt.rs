@@ -976,3 +976,7 @@ fn escape_regex_literal(value: &str) -> String {
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "seatbelt_tests.rs"]
+mod tests;
