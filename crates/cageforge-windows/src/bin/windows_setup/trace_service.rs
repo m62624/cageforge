@@ -51,12 +51,14 @@ impl Drop for Handle {
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
+
 fn name(owner: &str) -> String {
     format!(
         "Cageforge.KernelFile.{}",
         crate::owner_identity::owner_key(owner)
     )
 }
+
 fn fail(e: io::Error) -> NativeSetupFailure {
     NativeSetupFailure::new(
         SetupStage::StateDirectory,
@@ -65,9 +67,11 @@ fn fail(e: io::Error) -> NativeSetupFailure {
         format!("Kernel-File service: {e}"),
     )
 }
+
 fn manager(access: u32) -> io::Result<Handle> {
     Handle::checked(unsafe { OpenSCManagerW(ptr::null(), ptr::null(), access) })
 }
+
 fn quoted(path: &Path) -> io::Result<Vec<u16>> {
     let units: Vec<_> = path.as_os_str().encode_wide().collect();
     if !path.is_absolute() || units.contains(&0) || units.contains(&34) {
@@ -80,6 +84,7 @@ fn quoted(path: &Path) -> io::Result<Vec<u16>> {
         .chain([0])
         .collect())
 }
+
 // An earlier installation can be repaired only when its registered binary and account match.
 fn verify(service: &Handle, expected: &[u16]) -> io::Result<()> {
     let mut bytes = 0;
@@ -116,6 +121,7 @@ fn verify(service: &Handle, expected: &[u16]) -> io::Result<()> {
     }
     Ok(())
 }
+
 fn grant_start(service: &Handle, owner: &str) -> io::Result<()> {
     if !owner.starts_with("S-1-5-") || !owner[6..].bytes().all(|b| b.is_ascii_digit() || b == b'-')
     {
@@ -145,6 +151,7 @@ fn grant_start(service: &Handle, owner: &str) -> io::Result<()> {
     }
     result
 }
+
 fn register(owner: &str, lease: &OwnerSetupLease, path: &Path) -> NativeSetupResult<()> {
     let service_name = name(owner);
     let n = wide(&service_name);
@@ -189,6 +196,7 @@ fn register(owner: &str, lease: &OwnerSetupLease, path: &Path) -> NativeSetupRes
     }
     result
 }
+
 fn unregister(owner: &str, lease: &OwnerSetupLease, path: &Path) -> NativeSetupResult<()> {
     let expected = name(owner);
     let Some(recorded) = lease.read_grant(RECORD)? else {
@@ -260,6 +268,7 @@ pub(super) fn install(owner: &str, lease: &OwnerSetupLease, bytes: &[u8]) -> Nat
     lease.record_grant(IMAGE_RECORD, &next)?;
     register(owner, lease, &path)
 }
+
 pub(super) fn remove(owner: &str, lease: &OwnerSetupLease) -> NativeSetupResult<()> {
     let Some(record) = lease.read_grant(IMAGE_RECORD)? else {
         return Ok(());

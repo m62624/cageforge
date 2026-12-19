@@ -131,6 +131,7 @@ impl BackendDiagnostic for MacosFilesystemError {
             Self::NonDenyGlob { .. } => macos_report("macos_filesystem_non_deny_glob", Category::Unsupported, Stage::Prepare, PREPARE_FILESYSTEM, "The requested filesystem pattern mode is not supported."),
         }
     }
+
     fn diagnostic_report(&self) -> DiagnosticReport {
         if let Self::BackendContract(error) = self {
             let mut report = error.diagnostic_report();

@@ -20,6 +20,7 @@ impl io::Write for BrokenSink {
             "sink unavailable",
         ))
     }
+
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }

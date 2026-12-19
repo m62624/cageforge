@@ -184,6 +184,7 @@ permission_request_string_getter!(
     Java_ai_cageforge_NativeBridge_nativePermissionRequestToolId,
     tool_id
 );
+
 permission_request_string_getter!(
     Java_ai_cageforge_NativeBridge_nativePermissionRequestToolVersion,
     tool_version

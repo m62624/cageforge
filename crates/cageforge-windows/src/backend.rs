@@ -290,6 +290,7 @@ impl Sandbox for WindowsBackend {
     ) -> Result<Self::Child, Self::Error> {
         WindowsBackend::spawn(self, prepared)
     }
+
     fn spawn_traced<'a>(
         &self,
         prepared: PreparedBackendRequest<'a, Self>,

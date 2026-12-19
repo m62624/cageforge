@@ -9,6 +9,7 @@
 mod native {
     use std::{io, os::fd::RawFd};
     const PROC_PIDUNIQIDENTIFIERINFO: libc::c_int = 17;
+
     #[repr(C)]
     #[derive(Default)]
     struct NativeIdentity {
@@ -69,6 +70,7 @@ mod native {
         }
         Ok(flags & libc::FD_CLOEXEC != 0)
     }
+
     pub fn has_unrelated_fd(message: &super::transport::Message) -> bool {
         let fd = RawFd::try_from(
             message

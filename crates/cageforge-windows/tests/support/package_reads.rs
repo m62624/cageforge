@@ -385,6 +385,7 @@ fn waiting_reader(
         .unwrap();
     backend.spawn(prepared).unwrap()
 }
+
 fn finish_reader(mut child: WindowsChild, marker: &str) {
     if let Err(error) = child.stdin().unwrap().write_all(b"release\r\n") {
         child.close_stdin().expect("close reader stdin");

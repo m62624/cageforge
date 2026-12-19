@@ -280,26 +280,32 @@ impl PermissionRequest {
     pub fn tool_id(&self) -> &str {
         &self.tool_id
     }
+
     /// Returns the tool version.
     pub fn tool_version(&self) -> &str {
         &self.tool_version
     }
+
     /// Returns the manifest digest.
     pub fn manifest_digest(&self) -> &str {
         &self.manifest_digest
     }
+
     /// Returns the configuration digest.
     pub fn config_digest(&self) -> &str {
         &self.config_digest
     }
+
     /// Returns the target platform.
     pub const fn platform(&self) -> PlatformId {
         self.platform
     }
+
     /// Returns the target architecture.
     pub fn architecture(&self) -> &str {
         &self.architecture
     }
+
     /// Returns the requested capabilities.
     pub fn capabilities(&self) -> &PermissionSet {
         &self.capabilities
@@ -321,18 +327,22 @@ impl PermissionGrant {
     pub fn request_digest(&self) -> &str {
         &self.request_digest
     }
+
     /// Returns the approved subset.
     pub fn approved(&self) -> &PermissionSet {
         &self.approved
     }
+
     /// Returns the lifetime selected by the trusted host.
     pub const fn scope(&self) -> PermissionScope {
         self.scope
     }
+
     /// Returns the optional Unix expiration timestamp.
     pub const fn expires_at(&self) -> Option<u64> {
         self.expires_at
     }
+
     /// Returns the issuance timestamp in Unix seconds.
     pub const fn issued_at(&self) -> u64 {
         self.issued_at
@@ -486,14 +496,17 @@ impl ApprovalConfig {
     pub const fn mode(self) -> PermissionMode {
         self.mode
     }
+
     /// Returns the approval timeout in milliseconds.
     pub const fn timeout_ms(self) -> u64 {
         self.timeout_ms
     }
+
     /// Returns the timeout action.
     pub const fn on_timeout(self) -> ApprovalTimeoutAction {
         self.on_timeout
     }
+
     /// Returns the persistence requested by the profile.
     pub const fn persistence(self) -> ApprovalPersistence {
         self.persistence

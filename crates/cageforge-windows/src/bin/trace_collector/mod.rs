@@ -48,12 +48,14 @@ pub(super) fn dispatch() -> io::Result<()> {
     }
     Ok(())
 }
+
 unsafe extern "system" fn control(code: u32, _: u32, _: *mut c_void, _: *mut c_void) -> u32 {
     if code == SERVICE_CONTROL_STOP || code == SERVICE_CONTROL_SHUTDOWN {
         STOP.store(true, Ordering::Release);
     }
     0
 }
+
 unsafe extern "system" fn entry(argc: u32, argv: *mut *mut u16) {
     if argc == 0 || argv.is_null() {
         return;
@@ -149,6 +151,7 @@ fn wait_access(owner: &str) -> io::Result<Vec<u8>> {
     })?;
     Ok(unsafe { std::slice::from_raw_parts(sid.0.cast(), GetLengthSid(sid.0) as usize) }.to_vec())
 }
+
 fn serve(ready: impl FnOnce()) -> io::Result<()> {
     let path = std::env::current_exe()?;
     let owner = path

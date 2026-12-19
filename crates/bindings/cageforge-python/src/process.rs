@@ -293,33 +293,43 @@ mod tests {
 
     impl cageforge::SandboxChild for TestChild {
         type Error = cageforge::SandboxExecutionError;
+
         fn id(&self) -> u32 {
             1
         }
+
         fn stdin(&mut self) -> Option<&mut dyn Write> {
             None
         }
+
         fn stdout(&mut self) -> Option<&mut dyn Read> {
             None
         }
+
         fn stderr(&mut self) -> Option<&mut dyn Read> {
             None
         }
+
         fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
             Some(Box::new(self.0.take()?))
         }
+
         fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
             Some(Box::new(self.1.take()?))
         }
+
         fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
             Some(Box::new(self.2.take()?))
         }
+
         fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
             Ok(None)
         }
+
         fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
             unreachable!()
         }
+
         fn kill(&mut self) -> Result<(), Self::Error> {
             Ok(())
         }
@@ -348,6 +358,7 @@ mod tests {
             }
             Ok(buf.len())
         }
+
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }

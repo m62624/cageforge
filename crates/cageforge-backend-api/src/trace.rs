@@ -228,6 +228,7 @@ pub struct WindowsNetworkDenial {
 pub trait TraceSink: Send + Sync + std::fmt::Debug {
     /// Offers one observation independently of the final report budget.
     fn emit(&self, event: &DiagnosticTraceEvent);
+
     /// Accounts for observations dropped before reaching this sink.
     fn dropped(&self, count: u64);
 }

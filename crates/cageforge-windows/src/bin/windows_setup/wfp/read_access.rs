@@ -90,6 +90,7 @@ impl Object {
             .map(Some)
             .map_err(|e| read_access::failure(SetupStage::Wfp, e))
     }
+
     fn update(
         &self,
         engine: &Engine,

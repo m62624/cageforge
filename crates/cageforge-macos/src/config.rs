@@ -53,6 +53,7 @@ impl MacosBackendConfig {
         }
         Ok(adjacent)
     }
+
     /// Creates the secure default configuration.
     pub fn new() -> Self {
         Self::default()

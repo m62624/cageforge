@@ -102,6 +102,7 @@ impl SystemModule {
         proc.ok_or_else(|| (step, unsafe { GetLastError() }))
     }
 }
+
 impl Drop for SystemModule {
     #[allow(unsafe_code)]
     fn drop(&mut self) {

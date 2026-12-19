@@ -996,6 +996,7 @@ mod tests {
             FilesystemDecision::Read
         );
     }
+
     #[test]
     fn windows_pipe_authority_is_bound_to_the_approved_permission_set() {
         use cageforge_policy::WindowsNamedPipeMode::{OsPolicy, Strict};
