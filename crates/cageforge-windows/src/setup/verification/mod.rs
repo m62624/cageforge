@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::error::WindowsSetupVerificationError;
-use crate::runner::manifest::COMMAND_RUNNER_NAME;
+use crate::runner::installation::COMMAND_RUNNER_NAME;
 use crate::setup::WindowsSetupDetails;
 use crate::setup::protocol::SETUP_HELPER_NAME;
 
@@ -34,7 +34,7 @@ impl PinnedRunnerResources {
             .join(crate::setup::protocol::SETUP_BIN_DIR);
         let command_runner_path = bin_directory.join(COMMAND_RUNNER_NAME);
         let runner_manifest_path =
-            bin_directory.join(crate::runner::manifest::RUNNER_MANIFEST_NAME);
+            bin_directory.join(crate::runner::installation::RUNNER_MANIFEST_NAME);
         let mut command_runner = paths::verify_runner_executable_dacl(
             &command_runner_path,
             details.owner_sid(),

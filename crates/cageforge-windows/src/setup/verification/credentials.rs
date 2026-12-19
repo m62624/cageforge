@@ -4,7 +4,6 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use serde::Deserialize;
 use windows_sys::Win32::Foundation::{ERROR_INVALID_DATA, GetLastError, HLOCAL, LocalFree};
 use windows_sys::Win32::Security::Cryptography::{
     CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData,
@@ -13,17 +12,8 @@ use windows_sys::Win32::System::Memory::LocalSize;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::WindowsSetupVerificationError;
-use crate::runner::manifest::CREDENTIALS_VERSION;
+use crate::runner::installation::{CREDENTIALS_VERSION, ProtectedCredentials};
 use crate::setup::WindowsSetupDetails;
-
-#[derive(Deserialize)]
-struct ProtectedCredentials {
-    version: u32,
-    offline_name: String,
-    offline_password: Vec<u8>,
-    online_name: String,
-    online_password: Vec<u8>,
-}
 
 pub(crate) struct SandboxCredentials {
     offline: AccountCredential,

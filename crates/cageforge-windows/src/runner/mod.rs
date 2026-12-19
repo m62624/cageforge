@@ -3,8 +3,8 @@
 //! Authenticated command-runner resources, transport, and lifecycle.
 
 pub(crate) mod bootstrap;
+pub(crate) mod installation;
 pub(crate) mod launch;
-pub(crate) mod manifest;
 pub(crate) mod parent;
 pub(crate) mod pipe;
 pub(crate) mod protocol;

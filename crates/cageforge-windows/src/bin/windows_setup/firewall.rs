@@ -129,7 +129,7 @@ pub(super) fn install_and_verify(
     let program = request
         .state_directory
         .join("bin")
-        .join(crate::runner_manifest::COMMAND_RUNNER_NAME);
+        .join(crate::runner_installation::COMMAND_RUNNER_NAME);
     crate::peer_firewall::PeerRule::new(
         &request.owner_sid,
         offline_sid,

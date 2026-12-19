@@ -23,7 +23,7 @@ use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessId, OpenProcessToken};
 
 use crate::account_identity::ManagedAccountNames;
-use crate::runner_manifest::{RUNNER_MANIFEST_NAME, RUNNER_MANIFEST_VERSION, RunnerManifest};
+use crate::runner_installation::{RUNNER_MANIFEST_NAME, RUNNER_MANIFEST_VERSION, RunnerManifest};
 use crate::runner_protocol::{RunnerAccount, RunnerBootstrapStage};
 use crate::runner_resource_security::{
     RunnerResourceKind, RunnerResourceSecurityError, verify_open_runner_resource,
@@ -567,7 +567,7 @@ mod tests {
         FILE_APPEND_DATA, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES,
         PipeDirection, client_pipe_access, runner_resources_are_adjacent,
     };
-    use crate::runner_manifest::COMMAND_RUNNER_NAME;
+    use crate::runner_installation::COMMAND_RUNNER_NAME;
 
     fn command_runner_path() -> PathBuf {
         PathBuf::from(r"\\?\C:\ProgramData\Cageforge\bin").join(COMMAND_RUNNER_NAME)

@@ -23,7 +23,7 @@ use crate::config::{
 use crate::error::WindowsSetupError;
 use crate::filesystem::acl::FilesystemAclEnforcement;
 use crate::filesystem::path::ValidatedPath;
-use crate::runner::manifest::COMMAND_RUNNER_NAME;
+use crate::runner::installation::COMMAND_RUNNER_NAME;
 use crate::setup::protocol::{
     MAX_SETUP_MESSAGE_BYTES, SETUP_HELPER_NAME, SETUP_PROTOCOL_VERSION, SetupMessageReadError,
     SetupOperation, SetupOutcome, SetupRequest, SetupResponse, read_bounded_message,

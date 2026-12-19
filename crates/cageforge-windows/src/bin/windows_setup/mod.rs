@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 
 use crate::capability_lock::{CapabilityLock, CapabilityLockError};
 use crate::native_strings::wide_path;
-use crate::runner_manifest::COMMAND_RUNNER_NAME;
+use crate::runner_installation::COMMAND_RUNNER_NAME;
 use crate::setup_protocol::SETUP_HELPER_NAME;
 use crate::setup_protocol::{SetupFailureCode, SetupOperation, SetupRequest, SetupStage};
 use crate::setup_state::{SETUP_STATE_VERSION, SetupMarker, SetupMarkerAccounts};
@@ -615,7 +615,7 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
         request
             .state_directory
             .join(crate::setup_protocol::SETUP_BIN_DIR)
-            .join(crate::runner_manifest::RUNNER_MANIFEST_NAME),
+            .join(crate::runner_installation::RUNNER_MANIFEST_NAME),
     ] {
         match fs::remove_file(&path) {
             Ok(()) => {}

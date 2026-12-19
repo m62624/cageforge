@@ -11,7 +11,6 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use windows_sys::Win32::Foundation::{
     DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_DATA,
@@ -39,7 +38,7 @@ use crate::runner_protocol::{
 };
 
 use crate::native_strings::local_sid_string;
-use crate::runner_manifest::CREDENTIALS_VERSION;
+use crate::runner_installation::{CREDENTIALS_VERSION, ProtectedCredentials};
 
 const SE_GROUP_LOGON_ID: u32 = 0xc000_0000;
 
@@ -62,15 +61,6 @@ struct SuspendedRunner {
 }
 
 struct TokenBuffer(Vec<u8>);
-
-#[derive(Deserialize)]
-struct ProtectedCredentials {
-    version: u32,
-    offline_name: String,
-    offline_password: Vec<u8>,
-    online_name: String,
-    online_password: Vec<u8>,
-}
 
 #[derive(Debug)]
 enum BootstrapFailure {
@@ -297,7 +287,7 @@ pub(super) fn run(arguments: impl Iterator<Item = std::ffi::OsString>) -> ExitCo
         Err(BootstrapRunError::Unreported(error)) => {
             eprintln!(
                 "{} bootstrap: {error:?}",
-                crate::runner_manifest::COMMAND_RUNNER_NAME
+                crate::runner_installation::COMMAND_RUNNER_NAME
             );
             ExitCode::from(125)
         }

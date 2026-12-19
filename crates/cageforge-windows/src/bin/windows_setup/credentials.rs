@@ -7,21 +7,10 @@ use windows_sys::Win32::Security::Cryptography::{
 };
 use windows_sys::Win32::System::Memory::LocalSize;
 
-use serde::Serialize;
-
-use crate::runner_manifest::CREDENTIALS_VERSION;
+use crate::runner_installation::{CREDENTIALS_VERSION, ProtectedCredentials};
 use crate::setup_protocol::{SetupFailureCode, SetupRequest, SetupStage};
 
 use super::{NativeSetupFailure, NativeSetupResult, ProvisionedAccounts, security};
-
-#[derive(Serialize)]
-struct ProtectedCredentials {
-    version: u32,
-    offline_name: String,
-    offline_password: Vec<u8>,
-    online_name: String,
-    online_password: Vec<u8>,
-}
 
 pub(super) fn write_protected(
     request: &SetupRequest,

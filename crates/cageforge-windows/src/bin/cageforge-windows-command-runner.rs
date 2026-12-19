@@ -23,8 +23,8 @@ mod owner_identity;
 #[path = "../psec.rs"]
 mod psec;
 #[cfg(target_os = "windows")]
-#[path = "../runner/manifest.rs"]
-mod runner_manifest;
+#[path = "../runner/installation.rs"]
+mod runner_installation;
 #[cfg(target_os = "windows")]
 #[path = "../runner/protocol.rs"]
 mod runner_protocol;
