@@ -1,0 +1,13 @@
+Use explain with the same profile and argv as run to see the selected
+program, directories, environment mode, stdin, approval and access rules.
+Argument and environment values stay hidden. Paths, domains and the program
+name remain visible. A policy preview cannot predict every native denial.
+
+Use check to resolve the inputs and attempt native preparation. A policy
+without a program uses a system program as a probe. Neither command runs the
+requested workload, opens the grant store or asks for approval. Omit
+--approve and --permission-store. A successful check cannot guarantee that a
+later launch will succeed.
+
+Run doctor to check backend resources on this host. Optional capabilities
+are reported separately. Review them for the profile you intend to run.

@@ -1,0 +1,4 @@
+Use a CLI with bundled Bubblewrap or install a compatible bwrap on the host.
+If launch fails, check the reported operation. The host must allow the
+sandbox to create namespaces, mount procfs and drop capabilities. WSL1 lacks
+the required isolation.

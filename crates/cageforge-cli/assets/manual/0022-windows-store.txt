@@ -1,0 +1,2 @@
+The default file is %LOCALAPPDATA%\cageforge\permissions.json. In
+PowerShell, use $env:LOCALAPPDATA to find the parent directory.

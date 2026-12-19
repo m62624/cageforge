@@ -1,0 +1,5 @@
+The CLI returns the program's numeric exit code on normal completion. It
+returns 2 for usage, profile, approval and sandbox errors. The program
+itself can also return 2. Use a separate diagnostic file to distinguish a
+Cageforge report from child output. If no exit code is available, the CLI
+returns 1.

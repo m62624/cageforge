@@ -1,0 +1,4 @@
+Run the CLI as your regular user. It starts a temporary launchd service to
+supervise the command and its descendants. No administrator installation is
+required. If launch fails, check that /usr/bin/sandbox-exec is available and
+the system accepts the Seatbelt profile.

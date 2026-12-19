@@ -558,11 +558,7 @@ impl SandboxBuilder {
     ) -> Result<(FilesystemPolicy, Option<CommandRequest>), RunError> {
         #[cfg(feature = "config")]
         if let Some(preset) = self.preset {
-            let profile = preset.resolve_inline(write_workspace)?;
-            return Ok((
-                profile.policy().filesystem().clone(),
-                profile.command().cloned(),
-            ));
+            return preset.inline_policy(write_workspace);
         }
         Ok((
             FilesystemPolicy::restricted([
@@ -626,6 +622,7 @@ mod tests {
             let resolved = preset.resolve().unwrap();
             let runtime = Cageforge::builder().preset(preset).build().unwrap();
             let plan = runtime.command("program").plan().unwrap();
+            assert_eq!(resolved.description(), Some(preset.description()));
             assert_eq!(plan.policy(), resolved.policy());
             assert_eq!(runtime.template(), resolved.command());
             assert_eq!(plan.approval().mode(), PermissionMode::Disabled);

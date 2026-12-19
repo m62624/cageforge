@@ -28,20 +28,8 @@ mod host {
         let actions = std::fs::read_to_string("/proc/sys/kernel/seccomp/actions_avail")?;
         writeln!(out, "Seccomp actions: {}", actions.trim())?;
         // Preparation probes the actual Landlock socket right, even on a backport.
-        let profile = Config::from_toml(
-            r#"
-            [profiles.probe]
-            workspace_roots = { "." = true }
-            [profiles.probe.filesystem]
-            mode = "restricted"
-            rules = [{target="minimal",access="read"}, {target="workspace-root",access="read"}]
-            [profiles.probe.network]
-            mode="disabled"
-            [profiles.probe.platforms.linux.local_ipc]
-            unix_sockets=["/run/cageforge-doctor.sock"]
-        "#,
-        )?
-        .resolve_for_platform("probe", cageforge::PlatformId::Linux)?;
+        let profile = Config::from_toml(include_str!("../assets/linux-doctor.toml"))?
+            .resolve_for_platform("probe", cageforge::PlatformId::Linux)?;
         let runtime = SandboxRuntime::from_profile(&profile, &std::env::current_dir()?, None)?;
         let support = runtime.plan(vec![probe_program()?])?.check(&backend);
         match support {

@@ -121,7 +121,7 @@ pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
     }
     for &(title, body) in topics::TOPICS {
         page.section(title)?;
-        for (index, paragraph) in body.split("\n\n").enumerate() {
+        for (index, paragraph) in body.trim_end().split("\n\n").enumerate() {
             if index > 0 {
                 match format {
                     ManualFormat::Text => writeln!(page.out)?,

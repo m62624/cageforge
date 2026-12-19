@@ -1,0 +1,17 @@
+Run profile list to see the names and profile show rust to inspect a policy.
+Save the exact TOML with profile export rust. Edit the saved file and pass
+it with --config. The exported file has its own default profile.
+
+All presets start offline. minimal reads the platform runtime and starts in
+its system directory. read-only also reads the workspace. workspace allows
+edits while protecting Git metadata. build grants writes in dist and rust in
+target. Create output directories before launch. python disables bytecode
+writes, node disables its compile cache and rust sets Cargo offline. These
+three include a default program. They do not discover language installations
+or grant access to home directories.
+
+Repeat --read PATH and --write PATH to add paths. Relative paths use the
+workspace and cannot contain parent traversal. Use --net HOST to allow a
+destination through the restricted gateway. Use --env NAME=VALUE for a
+variable. Command-line values may be visible to other processes. Avoid
+secrets. A file-based policy is required for explicit denies and approval.

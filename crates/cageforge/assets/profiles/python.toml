@@ -1,0 +1,22 @@
+default_profile = "python"
+
+[profiles.python]
+description = "Read the workspace without Python bytecode writes"
+workspace_roots = { "." = true }
+
+[profiles.python.filesystem]
+mode = "restricted"
+rules = [
+  { target = "minimal", access = "read" },
+  { target = "workspace-root", access = "read" },
+]
+
+[profiles.python.network]
+mode = "disabled"
+
+[profiles.python.command]
+program = "python3"
+
+[profiles.python.command.environment]
+inherit = "core"
+set = { PYTHONDONTWRITEBYTECODE = "1" }

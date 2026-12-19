@@ -1,0 +1,15 @@
+default_profile = "read-only"
+
+[profiles.read-only]
+description = "Read the workspace and platform runtime"
+workspace_roots = { "." = true }
+
+[profiles.read-only.filesystem]
+mode = "restricted"
+rules = [
+  { target = "minimal", access = "read" },
+  { target = "workspace-root", access = "read" },
+]
+
+[profiles.read-only.network]
+mode = "disabled"

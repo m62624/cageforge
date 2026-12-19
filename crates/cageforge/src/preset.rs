@@ -4,7 +4,10 @@
 
 use std::env;
 
-use crate::{Config, PlatformId, PreflightError, ResolvedProfile, RunError, SandboxRuntime};
+use crate::{
+    AccessMode, CommandRequest, Config, FilesystemPolicy, FilesystemRule, FilesystemTarget,
+    PathSelector, PlatformId, PreflightError, ResolvedProfile, RunError, SandboxRuntime,
+};
 
 /// A trusted, parsed document before platform and profile selection.
 pub struct ProfileFile(pub(crate) Config);
@@ -75,73 +78,55 @@ impl Preset {
         }
     }
 
-    /// Exports the complete standalone input to the profile resolver.
-    pub fn toml(self) -> String {
-        self.document(false)
+    /// Returns the same document the resolver uses without filesystem access.
+    pub const fn toml(self) -> &'static str {
+        match self {
+            Self::Minimal => include_str!("../assets/profiles/minimal.toml"),
+            Self::ReadOnly => include_str!("../assets/profiles/read-only.toml"),
+            Self::Workspace => include_str!("../assets/profiles/workspace.toml"),
+            Self::Build => include_str!("../assets/profiles/build.toml"),
+            Self::Python => include_str!("../assets/profiles/python.toml"),
+            Self::Node => include_str!("../assets/profiles/node.toml"),
+            Self::Rust => include_str!("../assets/profiles/rust.toml"),
+        }
     }
 
-    fn document(self, write_workspace: bool) -> String {
-        let name = self.name();
-        let description = self.description();
-        let mut text = format!(
-            r#"default_profile = "{name}"
-
-[profiles.{name}]
-description = "{description}"
-workspace_roots = {{ "." = true }}
-
-[profiles.{name}.filesystem]
-mode = "restricted"
-rules = [
-  {{ target = "minimal", access = "read" }},
-"#
-        );
-        if self != Self::Minimal || write_workspace {
-            let access = if self == Self::Workspace || write_workspace {
-                "write"
-            } else {
-                "read"
-            };
-            text.push_str(&format!(
-                "  {{ target = \"workspace-root\", access = \"{access}\" }},\n"
-            ));
+    pub(crate) fn inline_policy(
+        self,
+        write_workspace: bool,
+    ) -> Result<(FilesystemPolicy, Option<CommandRequest>), RunError> {
+        let profile = self.resolve()?;
+        let base = profile.policy().filesystem();
+        let command = profile.command().cloned();
+        if !write_workspace || self == Self::Workspace {
+            return Ok((base.clone(), command));
         }
-        if matches!(self, Self::Rust | Self::Build) {
-            let path = if self == Self::Rust { "target" } else { "dist" };
-            text.push_str(&format!(
-                "  {{ target = \"workspace\", path = \"{path}\", access = \"write\" }},\n"
-            ));
-        }
-        text.push_str(&format!(
-            "]\n\n[profiles.{name}.network]\nmode = \"disabled\"\n"
-        ));
-        let (program, key, value) = match self {
-            Self::Python => ("python3", "PYTHONDONTWRITEBYTECODE", "1"),
-            Self::Node => ("node", "NODE_DISABLE_COMPILE_CACHE", "1"),
-            Self::Rust => ("cargo", "CARGO_NET_OFFLINE", "true"),
-            _ => return text,
-        };
-        text.push_str(&format!(
-            r#"
-[profiles.{name}.command]
-program = "{program}"
 
-[profiles.{name}.command.environment]
-inherit = "core"
-set = {{ {key} = "{value}" }}
-"#
-        ));
-        text
+        // Replace only the implicit workspace read on an embedded policy.
+        // Keep the rule order and every restriction on narrower scopes.
+        let write = FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write);
+        let mut rules = base.entries().to_vec();
+        if let Some(rule) = rules.iter_mut().find(|rule| {
+            rule.target() == &FilesystemTarget::Scope(PathSelector::workspace_root())
+                && rule.access() == AccessMode::Read
+        }) {
+            *rule = write;
+        } else {
+            rules.push(write);
+        }
+        let mut fs = FilesystemPolicy::restricted(rules);
+        if let Some(depth) = base.glob_scan_max_depth() {
+            fs = fs.with_glob_scan_max_depth(depth)?;
+        }
+        for path in base.protected_relative_paths() {
+            fs = fs.with_additional_protected_relative_path(path)?;
+        }
+        Ok((fs, command))
     }
 
-    /// Resolves the same TOML that a user receives from `profile export`.
+    /// Resolves the document returned by `profile export`.
     pub fn resolve(self) -> Result<ResolvedProfile, RunError> {
-        self.resolve_inline(false)
-    }
-
-    pub(crate) fn resolve_inline(self, write_workspace: bool) -> Result<ResolvedProfile, RunError> {
         let platform = PlatformId::current().map_err(PreflightError::from)?;
-        Ok(Config::from_toml(&self.document(write_workspace))?
-            .resolve_default_for_platform(platform)?)
+        Ok(Config::from_toml(self.toml())?.resolve_default_for_platform(platform)?)
     }
 }

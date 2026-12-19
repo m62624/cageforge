@@ -262,14 +262,9 @@ fn after_help() -> String {
         .unwrap_or_default();
 
     format!(
-        r#"Examples:
-  cageforge-cli run --config sandbox.toml -- cargo test
-  cageforge-cli profile list
-{setup_example}  cageforge-cli permissions list
-
-{setup_note}With approval.mode = "preflight", review the request before launch.
-Use `permissions revoke-all --yes` to remove all persistent approvals.
-
-{coverage}"#
+        include_str!("../assets/after-help.txt"),
+        setup_example = setup_example,
+        setup_note = setup_note,
+        coverage = coverage,
     )
 }

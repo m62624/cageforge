@@ -1,0 +1,11 @@
+The default command timeout is 300 seconds. To set a different limit, use
+mode = "limit" and a positive milliseconds value in the profile's
+command.timeout table. The approval timeout is separate.
+
+The profile can limit elapsed time and bound gateway resources. It does not
+set general CPU, memory, process, thread, disk, write or direct network
+bandwidth quotas. A program can consume the resources its policy allows.
+
+A command can fail if it depends on kernel drivers, raw devices, privileged
+mounts, host IPC or paths outside the profile. Graphical applications also
+need a compatible desktop.

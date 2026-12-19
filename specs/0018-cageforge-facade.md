@@ -17,6 +17,7 @@ without starting a child.
 | [`cageforge/launch.rs`](../crates/cageforge/src/launch.rs) | Commands, plans and synchronous launches |
 | [`cageforge/runtime.rs`](../crates/cageforge/src/runtime.rs) | Host paths and composition |
 | [`cageforge/preset.rs`](../crates/cageforge/src/preset.rs) | Built-in policies and file selection |
+| [Built-in TOML profiles](../crates/cageforge/assets/profiles/) | Static inputs for export and policy resolution |
 | [`cageforge/profile.rs`](../crates/cageforge/src/profile.rs) | Profile context and ceiling |
 | [`cageforge/preflight.rs`](../crates/cageforge/src/preflight.rs) | Approval and relaunch |
 | [`cageforge/native.rs`](../crates/cageforge/src/native.rs) | Selection and packaged resources |

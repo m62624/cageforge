@@ -1,0 +1,10 @@
+Use --diagnostic-format json to parse a report. By default, reports go to
+stderr. Use --diagnostic-file PATH to create a separate, uncolored file when
+output is available. An existing file is never overwritten. A delivery
+failure produces a warning on stderr and preserves the command result.
+
+Use --diagnostic-trace for the stages leading to a failure. Use
+--diagnostic-trace=full for a complete trace even on success. A nonzero
+child exit alone does not trigger a compact human trace. JSON tracing
+includes recorded events for both outcomes. Use --diagnostic-log PATH to
+append live events as JSON Lines.

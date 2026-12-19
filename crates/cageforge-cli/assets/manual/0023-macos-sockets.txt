@@ -1,0 +1,3 @@
+For local services, name the exact absolute Unix socket path in your
+profile. Seatbelt checks the pathname. Access to the containing directory
+alone does not authorize a socket connection.

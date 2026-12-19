@@ -1,0 +1,8 @@
+Use permissions list to inspect saved approvals. Pass its cursor to --cursor
+for the next page. If the store changes, restart at the first page. Use an
+absolute --permission-store PATH to override the current user's native
+store.
+
+Use permissions revoke --id GRANT_ID to remove one approval. Use
+permissions revoke-all --yes to clear all saved approvals. Revocation
+affects future runs. It does not stop a running process.

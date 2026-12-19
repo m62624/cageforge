@@ -11,6 +11,7 @@
 | --- | --- |
 | [`cageforge-macos/backend.rs`](../crates/cageforge-macos/src/backend.rs) | Capability checks |
 | [`cageforge-macos/seatbelt.rs`](../crates/cageforge-macos/src/seatbelt.rs) | Profile construction |
+| [Seatbelt policies](../crates/cageforge-macos/assets/seatbelt/) | Fixed profile fragments embedded at compile time |
 | [`cageforge-macos/runtime.rs`](../crates/cageforge-macos/src/runtime.rs) | Fixed runtime roots |
 | [`cageforge-macos/network.rs`](../crates/cageforge-macos/src/network.rs) | Per-launch gateway |
 | [`cageforge-macos/process/launchd.rs`](../crates/cageforge-macos/src/process/launchd.rs) | Service registration |

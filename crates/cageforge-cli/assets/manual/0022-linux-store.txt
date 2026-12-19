@@ -1,0 +1,3 @@
+The default file is $XDG_STATE_HOME/cageforge/permissions.json. If
+XDG_STATE_HOME is empty or unset, the CLI uses
+$HOME/.local/state/cageforge/permissions.json.
