@@ -5,8 +5,8 @@
 - Repository: <https://github.com/openai/codex>
 - Tracking mechanism: `upstream-review.toml` and an externally maintained
   Codex checkout; no automatic pull or fetch is performed
-- Baseline commit: `c6058ccaa91ab17159cf805bf4d6d4edd87fe5fc`
-- Baseline date: 2026-08-17
+- Baseline commit: `8aedba0c4f5e0f52abb8e49388d9cc8b1f84ec1e`
+- Baseline date: 2026-12-19
 - Baseline state: frozen; future Codex updates require a deliberate manual review
 
 The machine-readable tracking configuration is upstream-review.toml. It stores
@@ -14,7 +14,27 @@ only the upstream location, configured source scopes, and the last adapted
 commit SHA. It does not store an upstream source snapshot in the Cageforge
 repository. The external checkout is updated manually before review.
 
-## Planned source areas
+## Native sandbox review
+
+The current baseline advances the native sandbox comparison from
+`c6058ccaa91ab17159cf805bf4d6d4edd87fe5fc` (2026-08-17). Use that
+earlier revision for historical comparisons of portable components outside
+this review. The intervening macOS review at
+`50d77959bf927293c4b5ddcca81d05331ae582ea` covered preference IPC, root
+replacement and protected ancestor renames.
+
+| Upstream behavior | Cageforge decision |
+| --- | --- |
+| Linux [x32 filtering](https://github.com/openai/codex/pull/61206) and [key requests](https://github.com/openai/codex/pull/61256) | Apply ABI-aware seccomp rules and restrict kernel key requests in Offline and Proxy. Retain Landlock for Unix socket policy. |
+| Linux [nested mounts](https://github.com/openai/codex/pull/69252) and [file mask parents](https://github.com/openai/codex/pull/69068) | Anchor nested write paths and verify pinned identities before releasing the child. |
+| macOS [descriptor controls](https://github.com/openai/codex/pull/46500) and [overlapping grants](https://github.com/openai/codex/pull/67096) | Restrict mutating file controls and exercise exclusions across explicit temporary and workspace roots. |
+| Windows [directory enumeration](https://github.com/openai/codex/pull/68448) and [ACL updates](https://github.com/openai/codex/pull/68439) | Test explicit directory grants, policy isolation and verified handle updates under a concurrent reader. No implicit user profile grant. |
+
+The comparison covers independently implemented behavior in the existing
+native backends. MXC, the Windows sandbox service, transparent TCP routing
+and TLS interception remain outside the adaptation.
+
+## Tracked source areas
 
 | Upstream path | Cageforge destination | Status |
 | --- | --- | --- |
@@ -62,7 +82,7 @@ repository. The external checkout is updated manually before review.
 | `codex-rs/sandboxing/src/seatbelt.rs` | `crates/cageforge-macos` | Seatbelt policy construction and per-command boundary behavior tracked for Specification 0017; independent implementation, not imported |
 | `codex-rs/sandboxing/src/seatbelt_base_policy.sbpl` | `crates/cageforge-macos` | Closed-by-default macOS baseline behavior tracked; policy text is independently re-authored |
 | `codex-rs/sandboxing/src/seatbelt_network_policy.sbpl` | `crates/cageforge-macos` | Required macOS network-service allowances tracked; policy text is independently re-authored |
-| `codex-rs/sandboxing/src/restricted_read_only_platform_defaults.sbpl` | `crates/cageforge-macos` | Minimal platform visibility tracked; policy text is independently re-authored |
+| `codex-rs/sandboxing/src/seatbelt_read_only_platform_defaults.sbpl` | `crates/cageforge-macos` | Minimal platform visibility tracked; policy text is independently re-authored |
 | `codex-rs/sandboxing/src/manager.rs`, `src/spawn.rs` | `crates/cageforge-macos` | Process handoff and lifecycle responsibilities tracked; Codex product and PTY protocols excluded |
 | `codex-rs/vendor/bubblewrap` | `crates/cageforge-bwrap/vendor/bubblewrap` | Behavior comparison only; not the source of the bundled component |
 
