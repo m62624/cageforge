@@ -219,6 +219,16 @@ fn twenty_proxy_file_policies_remain_distinct() {
 }
 
 #[test]
+fn direct_directory_listing_tracks_grants_with_an_open_reader() {
+    check_directory_listing(NetworkPolicy::unrestricted());
+}
+
+#[test]
+fn proxy_directory_listing_tracks_grants_with_an_open_reader() {
+    check_directory_listing(allowed_loopback_policy());
+}
+
+#[test]
 fn direct_file_grants_preserve_read_isolation_and_cleanup() {
     check_read_file_root_and_cleanup(NetworkPolicy::unrestricted());
 }

@@ -1850,6 +1850,77 @@ fn check_concurrent_native_commands(network: NetworkPolicy) {
 }
 
 #[test]
+fn directory_listing_tracks_grants_with_an_open_reader() {
+    check_directory_listing(NetworkPolicy::disabled());
+}
+
+fn check_directory_listing(network: NetworkPolicy) {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, FILE_SHARE_READ,
+    };
+
+    let profile = tempfile::tempdir().expect("private profile");
+    let directory = profile.path();
+    let file = directory.join("approved.txt");
+    fs::write(&file, b"approved").unwrap();
+    fs::write(directory.join("neighbor.txt"), b"neighbor").unwrap();
+    let original = volume_dacl::Snapshot::read(directory);
+    with_network_fixture(|backend, workspace, fixture| {
+        // Simulate a directory watcher which shares reads but not data writes.
+        // Keep it open across the first ACL update and both policy changes.
+        let _reader = fs::OpenOptions::new()
+            .access_mode(FILE_LIST_DIRECTORY)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(directory)
+            .expect("open directory reader");
+        let launch = |root: &Path, expectation: &str| {
+            let command = CommandSpec::new(fixture)
+                .unwrap()
+                .with_args([
+                    std::ffi::OsStr::new("--directory-listing-probe"),
+                    directory.as_os_str(),
+                    std::ffi::OsStr::new(expectation),
+                ])
+                .unwrap();
+            let filesystem = FilesystemPolicy::restricted([
+                FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+                FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+                FilesystemRule::new(PathSelector::absolute(root).unwrap(), AccessMode::Read),
+            ]);
+            let (request, effective, context) = request_with_filesystem_environment(
+                workspace,
+                filesystem,
+                network
+                    .clone()
+                    .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
+                    .unwrap(),
+                command,
+                EnvironmentSpec::inherit_core()
+                    .with_var("USERPROFILE", directory)
+                    .unwrap(),
+            );
+            let prepared = backend
+                .prepare(BackendRequest::new(&request, &effective), &context)
+                .expect("prepare directory listing probe");
+            let mut child = backend
+                .spawn(prepared)
+                .expect("launch directory listing probe");
+            probe_result(&mut child, expectation).unwrap();
+        };
+        launch(&file, "leaf");
+        assert_eq!(volume_dacl::Snapshot::read(directory), original);
+        launch(directory, "directory");
+        assert_ne!(volume_dacl::Snapshot::read(directory), original);
+        // The previous directory ACE can remain journaled until uninstall.
+        // The next file-only token must gain no access through it.
+        launch(&file, "leaf");
+    });
+    assert_eq!(volume_dacl::Snapshot::read(directory), original);
+}
+
+#[test]
 fn explicit_read_file_root_supports_launch_and_exact_acl_cleanup() {
     check_read_file_root_and_cleanup(NetworkPolicy::disabled());
 }
