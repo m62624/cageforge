@@ -1,6 +1,9 @@
 # Specification 0011: Backend API Contract
 
-The backend contract binds preparation, capability checks and process ownership to one backend instance.
+Use `DynSandbox::launch` to prepare and start one command. If you need to
+inspect the prepared request, use the separate `Sandbox` operations on the
+same backend instance. Retain the child until completion or confirmed
+termination.
 
 - Check all required capabilities before handing off a `PreparedBackendRequest`.
 - Preserve typed native causes and report preparation warnings before spawn.
@@ -13,6 +16,7 @@ The backend contract binds preparation, capability checks and process ownership 
 | [`cageforge-backend-api/execution.rs`](../crates/cageforge-backend-api/src/execution.rs) | Static and dynamic launch |
 | [`cageforge-backend-api/shared.rs`](../crates/cageforge-backend-api/src/shared.rs) | Concurrent process control |
 | [`cageforge-backend-api/streams.rs`](../crates/cageforge-backend-api/src/streams.rs) | Detached pipes |
+| [`cageforge-backend-api/error.rs`](../crates/cageforge-backend-api/src/error.rs) | Preparation, launch and stream errors |
 
 ## Public contract
 

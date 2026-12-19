@@ -1,6 +1,10 @@
 # Specification 0001: Cageforge Project Charter and Licensing
 
-Cageforge runs a command and its descendants under a native policy on Linux, macOS or Windows. This charter covers the workspace and its releases.
+Cageforge runs a command and its descendants under a native policy on
+Linux, macOS or Windows. Start with the [CLI](0019-cageforge-cli.md)
+to run a profile or the [Rust facade](0018-cageforge-facade.md) to embed it.
+This charter defines the rights and responsibilities that apply when
+changing or distributing Cageforge.
 
 - Keep the public policy model independent of the host application.
 - Record the origin and license of each imported component.
@@ -29,14 +33,14 @@ The behavioral reference areas include:
 - `codex-rs/vendor/bubblewrap` for behavior comparison; the bundled source is
   taken directly from the Bubblewrap upstream project
 
-**Cageforge is not a fork of the Codex product and must not expose Codex as a
+Cageforge is not a fork of the Codex product and must not expose Codex as a
 runtime dependency or as part of its public API. The current crates are
 independent reimplementations with their own APIs and boundaries; they do not
 contain copied Codex source. If a future crate copies or substantially adapts
-an upstream file, the provenance and license rules in `specs/0002` become
+an upstream file, the provenance and license rules in the [file header policy](0002-source-provenance-and-file-headers.md) become
 mandatory for that file.
 
-Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.**
+Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
 ## Public naming and trademark policy
 

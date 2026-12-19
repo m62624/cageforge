@@ -1,6 +1,8 @@
 # Specification 0007: Portable Sandbox Policy Boundary
 
-This specification maps reviewed upstream sandbox behavior to the portable policy model.
+Use this comparison when reviewing a change to the portable policy model.
+For the rules an application can request, see the [policy model](0006-policy-model.md).
+For the guarantees a host must enforce, see the [native contract](0012-native-backend-safety-contract.md).
 
 - Retain access constraints across platforms.
 - Keep product protocols, session state and telemetry outside the API.
@@ -32,7 +34,7 @@ The policy boundary is compared with the Codex commit recorded in
 This is a design boundary, not a source import. No Codex implementation code
 is included in Cageforge by this specification.
 
-## Details that must not be lost
+## Required behavior
 
 The policy and backend design must account for these upstream behaviors:
 
@@ -106,7 +108,7 @@ operating-system and process-launch dependencies. None of these details
 justify adding operating-system or process-launch dependencies to
 `cageforge-policy`.
 
-## Deliberate non-porting decisions
+## Integration boundaries
 
 Cageforge does not expose Codex's `PermissionProfile`, `SandboxPolicy`, or
 legacy `sandbox_workspace_write`/`sandbox_mode` configuration names. The

@@ -1,6 +1,10 @@
 # Specification 0018: Cageforge Facade Crate
 
-`cageforge` is the Rust entry point for building requests, resolving policy and starting a native sandbox.
+Use `cageforge` to embed the native sandbox in Rust. Start with
+`CommandRequest::from_argv` if the host supplies the command. Enable
+`config` and use [profile resolution](#resolve-a-profile) to load TOML.
+The [example](../crates/cageforge/examples/profile.rs) builds a request
+without starting a child.
 
 - Cargo selects one backend from the compilation target. There is no OS feature switch.
 - `native_sandbox` uses host defaults. `native_sandbox_with` takes the native configuration.
@@ -14,6 +18,7 @@
 | [`cageforge/preflight.rs`](../crates/cageforge/src/preflight.rs) | Approval and relaunch |
 | [`cageforge/native.rs`](../crates/cageforge/src/native.rs) | Selection and packaged resources |
 | [`cageforge/journal_launch.rs`](../crates/cageforge/src/journal_launch.rs) | Launch with diagnostics |
+| [`cageforge/error.rs`](../crates/cageforge/src/error.rs) | Profile, preflight and initialization failures |
 
 ## Cargo features and dependency boundaries
 

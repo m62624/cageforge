@@ -1,6 +1,8 @@
 # Specification 0004: Upstream Review Tool
 
-The review tool compares two commits in a local upstream checkout. The operator supplies and updates that checkout.
+Use the review tool to compare a local upstream revision with the
+recorded baseline. Run `check` to validate the configuration before
+supplying a checkout. Run `status` and `diff` to review a local revision.
 
 - Resolve refs to commit IDs before running a diff.
 - Read only configured path scopes and adjacent module directories.
@@ -13,11 +15,10 @@ The review tool compares two commits in a local upstream checkout. The operator 
 
 ## Configuration
 
-The repository root contains upstream-review.toml. It records:
+The root [configuration](../upstream-review.toml) records the following inputs.
 
-- upstream repository, checkout path, and branch;
-- the external upstream checkout used for local Git operations;
-- the full commit SHA represented by the current Cageforge adaptation;
+- upstream repository, branch and path to the local Git checkout
+- the full commit SHA represented by the current Cageforge adaptation
 - explicit upstream scopes and their local Cageforge destinations.
 
 Scope paths are validated in two places: local destinations must exist in the
@@ -43,9 +44,9 @@ and an explicit configuration change.
 
 ## Commands
 
-- status prints the configuration and locally available upstream ref;
-- check validates configuration and local path scopes without an upstream checkout;
-- diff prints a Git stat, changed-file list, and patch for configured scopes.
+- `status` prints the configuration and locally available upstream ref;
+- `check` validates configuration and local path scopes without an upstream checkout;
+- `diff` prints a Git stat, changed-file list, and patch for configured scopes.
 
 The tool never fetches automatically. The caller updates the external Codex
 checkout manually. Status and diff use the path from the configuration, or an

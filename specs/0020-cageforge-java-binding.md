@@ -1,6 +1,10 @@
 # Specification 0020: Cageforge JVM Binding
 
-The Java 17 and Kotlin/JVM API runs native Cageforge commands on desktop Linux, macOS and Windows. The private JNI crate ships inside the JVM artifact.
+Use the [JVM binding](../crates/bindings/cageforge-java/README.md) from
+Java 17 or Kotlin/JVM on desktop Linux, macOS and Windows. Check the
+profile with `Cageforge.checkToml`. For preflight, review
+`Cageforge.permissionRequest` before passing the request and its grant
+to `Cageforge.fromTomlFile`. Close the process before the sandbox.
 
 - Build the Rust adapter with profile support. The only optional adapter feature is `linux-bundled-bubblewrap`.
 - Validate handles and inputs at the JNI boundary. Map typed failures to stable exception categories.
@@ -10,6 +14,7 @@ The Java 17 and Kotlin/JVM API runs native Cageforge commands on desktop Linux, 
 | --- | --- |
 | [`cageforge-java/jvm/main/kotlin/ai/cageforge/Cageforge.kt`](../crates/bindings/cageforge-java/jvm/src/main/kotlin/ai/cageforge/Cageforge.kt) | Public entry point |
 | [`cageforge-java/lib.rs`](../crates/bindings/cageforge-java/src/lib.rs) | JNI runtime and launch |
+| [`cageforge-java/error.rs`](../crates/bindings/cageforge-java/src/error.rs) | Exception categories and typed causes |
 | [`cageforge-java/grants.rs`](../crates/bindings/cageforge-java/src/grants.rs) | Grant and store handles |
 | [`cageforge-java/process.rs`](../crates/bindings/cageforge-java/src/process.rs) | Child and stream calls |
 | [`cageforge-java/setup.rs`](../crates/bindings/cageforge-java/src/setup.rs) | Windows setup |

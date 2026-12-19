@@ -1,6 +1,9 @@
 # Specification 0015: Bundled Bubblewrap Build and Resources
 
-`cageforge-bwrap` builds the pinned Bubblewrap executable. The Linux backend consumes the staged resource.
+Choose system Bubblewrap or enable `linux-bundled-bubblewrap` on the
+Linux CLI or facade. Applications that use a staged executable can skip
+the source build. Packagers use `cageforge-bwrap` to build and verify the
+resource for the target architecture.
 
 - Only `build-from-source` builds third-party C code. It also selects the digest builder.
 - `embedded` selects an architecture-specific executable and digest.

@@ -1,6 +1,10 @@
 # Specification 0012: Native Backend Safety Contract
 
-Every backend enforces the prepared policy at the point where the OS uses a resource.
+Check the native requirements for the machine that runs the command.
+[Linux](0014-linux-backend-implementation.md#first-run), [macOS](0017-macos-backend-implementation.md#first-run)
+and [Windows](0016-windows-backend-implementation.md#first-run) use different
+mechanisms. Every backend must enforce the prepared policy when the OS
+uses a resource.
 
 - Bind filesystem checks to a stable object. A lexical check alone cannot establish its identity.
 - Authorize the resolved address at connect time.

@@ -1,6 +1,9 @@
 # Specification 0025: Dynamic Permission Escalation
 
-A trusted host can authorize more capabilities for a new launch. The existing process keeps its original boundary.
+Use on-demand approval in a trusted host when an operation needs
+additional access. Review the specific capability change before starting
+a replacement command. A grant cannot modify a running process.
+The [CLI](0019-cageforge-cli.md#approval) supports initial preflight only.
 
 - Require an on-demand mode, a reason and at least one new capability.
 - Bind approval to the expanded request and preserve the original capabilities.

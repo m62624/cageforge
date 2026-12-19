@@ -1,6 +1,8 @@
 # Specification 0002: Source Provenance and File Headers
 
-Use this policy to classify new and adapted files before import.
+Before adding a file, identify who wrote it and whether it contains
+upstream code. Use that history to choose a header and decide which
+notices must accompany the file.
 
 - Use the SPDX-only header for independent Cageforge Rust code.
 - Retain upstream licenses and record source revisions for derived code.
@@ -14,11 +16,9 @@ Use this policy to classify new and adapted files before import.
 
 ## Principle
 
-License attribution follows actual code lineage, not architectural similarity.
-The fact that Cageforge implements the same sandbox concepts as Codex does not
-make every Cageforge file source-derived. New Cageforge implementations keep
-the Cageforge SPDX header only. Codex is referenced in project provenance
-documents and audit records, not artificially attached to unrelated files.
+A shared design alone does not establish source lineage. Record design
+references in the project provenance documents. Keep the SPDX header
+on independent Cageforge implementations.
 
 The SPDX-only convention is intentional: a per-file copyright holder is not
 required for Cageforge-authored files, and the repository's `LICENSE` is the

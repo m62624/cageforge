@@ -1,6 +1,9 @@
 # Specification 0005: Shared Path and Network Target Semantics
 
-Path keys identify lexical filesystem scopes. Resolved targets bind network decisions to one DNS result set.
+Use a lexical path key to compare declarations without touching the
+filesystem. Use a resolved target to carry one DNS result set to the
+connection. The [native backend](0012-native-backend-safety-contract.md)
+must still check the object or address it actually uses.
 
 - Validate paths before normalization. Preserve native encodings.
 - Use the same key for containment, duplicate detection and lookup.
@@ -12,6 +15,7 @@ Path keys identify lexical filesystem scopes. Resolved targets bind network deci
 | [`cageforge-policy/path.rs`](../crates/cageforge-policy/src/path.rs) | Selectors and patterns |
 | [`cageforge-policy/network.rs`](../crates/cageforge-policy/src/network.rs) | Address authorization |
 | [`cageforge-network-proxy/connect.rs`](../crates/cageforge-network-proxy/src/connect.rs) | Connection handoff |
+| [`cageforge-path/error.rs`](../crates/cageforge-path/src/error.rs) | Invalid lexical paths |
 
 ## Shared path contract
 

@@ -1,6 +1,9 @@
 # Specification 0013: Network Proxy
 
-The gateway enforces routed HTTP, CONNECT and SOCKS5 traffic. The backend owns the route to the gateway.
+Use `GatewayConfig` to set connection and relay limits for routed HTTP,
+CONNECT and SOCKS5 traffic. The backend establishes the route. The gateway
+checks each destination before connecting. These limits apply only to
+traffic that passes through the gateway.
 
 - Authenticate ingress when required. Bind each route to its launch.
 - Resolve once and authorize the exact address before each connection.
@@ -12,6 +15,7 @@ The gateway enforces routed HTTP, CONNECT and SOCKS5 traffic. The backend owns t
 | [`cageforge-network-proxy/connect.rs`](../crates/cageforge-network-proxy/src/connect.rs) | Address checks |
 | [`cageforge-network-proxy/http.rs`](../crates/cageforge-network-proxy/src/http.rs) | HTTP forwarding and tasks |
 | [`cageforge-network-proxy/socks5.rs`](../crates/cageforge-network-proxy/src/socks5.rs) | SOCKS5 framing |
+| [`cageforge-network-proxy/error.rs`](../crates/cageforge-network-proxy/src/error.rs) | Configuration and gateway failures |
 
 ## Public API shape
 

@@ -1,6 +1,10 @@
 # Specification 0021: Cageforge Python Binding and Version Contract
 
-The CPython package exposes the native facade through PyO3. The private Rust adapter always includes TOML support.
+Use the [Python binding](../crates/bindings/cageforge-python/README.md)
+to check a TOML profile with `Cageforge.check_toml`. For preflight, review
+`Cageforge.permission_request` before approving it. Nest the process
+context manager inside the sandbox context so the process closes first.
+The CPython package includes the native PyO3 adapter and TOML support.
 
 - Build one resource set per wheel target. Use `linux-bundled-bubblewrap` only for the Linux resource.
 - Release the GIL for blocking calls. Keep errors typed until the detached operation finishes.

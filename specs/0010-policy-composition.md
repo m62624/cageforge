@@ -1,6 +1,9 @@
 # Specification 0010: Effective Policy Composition
 
-Composition binds a request to the policy, environment and workspace limits of its host.
+Call `compose` when the host sets a limit independent of the requested
+profile. For example, a workspace requested for writing can remain
+read-only under the host policy. Pass the resulting `EffectiveSandbox`
+to the backend.
 
 - Apply both layers to every decision. A request cannot expand its ceiling.
 - Require matching ownership for external constraints.
@@ -12,16 +15,16 @@ Composition binds a request to the policy, environment and workspace limits of i
 | [`cageforge-policy-compose/context.rs`](../crates/cageforge-policy-compose/src/context.rs) | Runtime roots |
 | [`cageforge-policy-compose/environment.rs`](../crates/cageforge-policy-compose/src/environment.rs) | Environment narrowing |
 | [`cageforge-policy-compose/lowering.rs`](../crates/cageforge-policy-compose/src/lowering.rs) | Backend views |
+| [`cageforge-policy-compose/error.rs`](../crates/cageforge-policy-compose/src/error.rs) | Composition failures |
 
 ## Composition contract
 
 `compose(CompositionRequest)` validates both policies and returns an
 `EffectiveSandbox`. The result retains the requested and ceiling policies as
 private components and exposes combined decision and requirement accessors
-plus immutable lowering views. It does not concatenate policy rules into a new
-allowlist: that
-would be unsafe because a restricted policy with no entries means deny-all,
-and concatenating it with another policy could accidentally grant access.
+plus immutable lowering views. Evaluate both layers independently.
+A restricted policy with no entries denies all access. Concatenating its
+rules with another list could grant access by mistake.
 
 - Filesystem decisions are evaluated against both policies. `Deny` is stronger
   than `Read`, and `Read` is stronger than `Write`.

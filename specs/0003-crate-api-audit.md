@@ -1,6 +1,10 @@
 # Specification 0003: Policy and Command API
 
-The Rust API separates construction, policy evaluation and native enforcement. These rules cover all public builders, constructors and re-exports.
+When adding a public constructor, check the same invariants through the
+builder, deserializer and language bindings. Each route must produce a
+request that the [host can compose](0010-policy-composition.md) and the
+[backend can prepare](0011-backend-api-contract.md) without guessing which
+checks the caller performed.
 
 - Validate every construction path before returning a value.
 - Keep fields private when direct mutation can bypass validation.
@@ -41,6 +45,15 @@ requests belong to the backend instance that checked them.
 Public accessors can have downstream callers outside this workspace.
 When changing a constructor, review every builder, adapter and deserialization
 path that can produce the same value.
+
+## Error paths
+
+Import public errors from the owning crate root. Each crate that defines
+public errors groups them in a private `error` module. A large module can
+separate domains such as network, setup or transport. Keep a private
+operation failure next to the code that interprets it. Preserve the
+typed source when adding context. The [reporting contract](0026-structured-configuration-diagnostics.md)
+defines which information may cross an adapter boundary.
 
 ## Design provenance
 
