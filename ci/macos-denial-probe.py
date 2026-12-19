@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Compare native denial and open observations for disposable Cageforge fixtures."""
+"""Check unprivileged Seatbelt denial observations for disposable Cageforge fixtures."""
 import concurrent.futures
 import contextlib
 import json
@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import re
 import selectors
-import signal
 import socket
 import subprocess
 import sys
@@ -21,7 +20,7 @@ PROFILE = ROOT / "crates/cageforge-config/examples/runnable/macos/smoke.toml"
 PREDICATE = '(processID == 0 AND senderImagePath CONTAINS "/Sandbox") OR subsystem == "com.apple.sandbox.reporting" OR process == "sandboxd"'
 
 @contextlib.contextmanager
-def observe(command, accept, *, privileged=False):
+def observe(command, accept):
     proc = subprocess.Popen(command, stdout=subprocess.PIPE, start_new_session=True)
     def drain():
         for line in proc.stdout:
@@ -35,10 +34,7 @@ def observe(command, accept, *, privileged=False):
         yield proc
     finally:
         if proc.poll() is None:
-            if privileged:
-                subprocess.run(["sudo", "-n", "/bin/kill", "-TERM", "--", f"-{proc.pid}"], check=False)
-            else:
-                proc.terminate()
+            proc.terminate()
         proc.wait(timeout=10)
         reader.join(timeout=5)
         proc.stdout.close()
@@ -128,21 +124,15 @@ def main():
                 if op.startswith("network-"):
                     with lock:
                         records.add(("log", int(pid), "network"))
-        def es(record):
-            path = record["event"]["open"]["file"]["path"]
-            if path.startswith(str(root) + "/"):
-                with lock:
-                    records.add(("es", record["process"]["audit_token"]["pid"], path))
         log = stack.enter_context(observe(["/usr/bin/log", "stream", "--style", "ndjson", "--predicate", PREDICATE], seatbelt))
-        eslog = stack.enter_context(observe(["sudo", "-n", "/usr/bin/eslogger", "open"], es, privileged=True))
         time.sleep(1)
         def report(parent, child, allowed, denied):
             with lock:
                 return {src: {key: (src, pid, path) in records for key, pid, path in
                     [("allowed",parent,str(allowed)), ("denied",parent,str(denied)),
-                     ("child_denied",child,str(denied)), ("network",parent,"network")]} for src in ("log","es")}
-        print("Native observer comparison:", json.dumps(run_pair(root, report)), flush=True)
-        print("Observer exit codes while sampling:", log.poll(), eslog.poll(), flush=True)
+                     ("child_denied",child,str(denied)), ("network",parent,"network")]} for src in ("log",)}
+        print("Unprivileged Seatbelt observations:", json.dumps(run_pair(root, report)), flush=True)
+        print("Observer exit code while sampling:", log.poll(), flush=True)
 
 if __name__ == "__main__":
     main()
