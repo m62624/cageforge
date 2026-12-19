@@ -94,7 +94,7 @@ impl ResolvedNetworkTarget {
             }
         }
         Ok(Self {
-            domain,
+            domain: domain.into_boxed_str(),
             addresses: unique_addresses,
         })
     }
@@ -162,7 +162,7 @@ impl DomainRule {
             }
         };
         Ok(Self {
-            pattern,
+            pattern: pattern.into_boxed_str(),
             access,
             matcher,
             ports,
@@ -492,15 +492,14 @@ impl NetworkPolicy {
     pub fn normalized(&self) -> Result<Self, PolicyError> {
         self.validate()?;
         let mut domains: Vec<DomainRule> = Vec::with_capacity(self.domains.len());
-        let mut domain_positions: HashMap<String, usize> =
-            HashMap::with_capacity(self.domains.len());
+        let mut domain_positions: HashMap<&str, usize> = HashMap::with_capacity(self.domains.len());
         for rule in &self.domains {
             if let Some(&index) = domain_positions.get(rule.pattern()) {
                 if rule.access() == DomainAccess::Deny {
                     domains[index].access = DomainAccess::Deny;
                 }
             } else {
-                domain_positions.insert(rule.pattern().to_owned(), domains.len());
+                domain_positions.insert(rule.pattern(), domains.len());
                 domains.push(rule.clone());
             }
         }

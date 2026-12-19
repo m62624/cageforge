@@ -71,7 +71,7 @@ impl EnvironmentPattern {
         Ok(Self {
             canonical: case_folded_text(&pattern),
             matcher: WildMatch::new_case_insensitive(&pattern),
-            original: pattern,
+            original: pattern.into_boxed_str(),
         })
     }
 

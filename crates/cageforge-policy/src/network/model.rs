@@ -44,14 +44,14 @@ impl WindowsNamedPipeMode {
 /// backend resolved for one connection attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedNetworkTarget {
-    pub(super) domain: String,
+    pub(super) domain: Box<str>,
     pub(super) addresses: Vec<SocketAddr>,
 }
 
 /// A normalized domain pattern and its access decision.
 #[derive(Debug, Clone)]
 pub struct DomainRule {
-    pub(super) pattern: String,
+    pub(super) pattern: Box<str>,
     pub(super) access: DomainAccess,
     pub(super) matcher: DomainMatcher,
     pub(super) ports: Option<std::ops::RangeInclusive<u16>>,

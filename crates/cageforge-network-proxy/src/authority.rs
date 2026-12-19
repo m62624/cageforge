@@ -11,7 +11,7 @@ use crate::GatewayError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Authority {
-    host: String,
+    host: Box<str>,
     port: u16,
 }
 
@@ -44,7 +44,7 @@ impl Authority {
             });
         }
         Ok(Self {
-            host: host.to_string(),
+            host: host.into(),
             port,
         })
     }

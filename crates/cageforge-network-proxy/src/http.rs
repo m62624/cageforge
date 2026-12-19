@@ -454,17 +454,18 @@ impl ProtocolTasks {
             .push(handle);
     }
 
+    fn take_handles(&self) -> Vec<JoinHandle<Result<(), GatewayError>>> {
+        let mut handles = self
+            .inner
+            .handles
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::mem::take(&mut *handles)
+    }
+
     async fn finish(self) -> Result<(), GatewayError> {
-        let handles = {
-            let mut guard = self
-                .inner
-                .handles
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            std::mem::take(&mut *guard)
-        };
         let mut waiter = ProtocolTaskWaiter {
-            handles,
+            handles: self.take_handles(),
             current: None,
         };
         while !waiter.handles.is_empty() {
@@ -480,12 +481,7 @@ impl ProtocolTasks {
     }
 
     fn abort(&self) {
-        let mut handles = self
-            .inner
-            .handles
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for handle in handles.drain(..) {
+        for handle in self.take_handles() {
             handle.abort();
         }
     }

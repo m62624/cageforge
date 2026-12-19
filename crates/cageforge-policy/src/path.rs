@@ -39,7 +39,7 @@ enum PathSelectorKind {
 /// A validated path glob used by a filesystem rule.
 #[derive(Debug, Clone)]
 pub struct PathPattern {
-    raw: String,
+    raw: Box<str>,
     absolute: bool,
     prefix: Option<String>,
     components: Vec<String>,
@@ -296,7 +296,7 @@ impl PathPattern {
     /// an absolute root-only prefix must be rejected by backends that cannot
     /// safely scan the complete filesystem.
     pub fn literal_prefix(&self) -> PathBuf {
-        let normalized = normalize_lexical_path(Path::new(&self.raw));
+        let normalized = normalize_lexical_path(Path::new(self.raw.as_ref()));
         let mut prefix = PathBuf::new();
         for component in normalized.components() {
             match component {
@@ -419,7 +419,7 @@ impl PathPattern {
             });
         }
         Ok(Self {
-            raw,
+            raw: raw.into_boxed_str(),
             absolute,
             prefix,
             components,

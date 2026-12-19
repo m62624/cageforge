@@ -32,14 +32,14 @@ pub struct Config {
 
 #[derive(Debug, Clone)]
 struct SourceDocument {
-    text: String,
+    text: Box<str>,
     path: Option<PathBuf>,
 }
 
 /// A fully resolved profile ready for a backend or harness adapter.
 #[derive(Debug, Clone)]
 pub struct ResolvedProfile {
-    description: Option<String>,
+    description: Option<Box<str>>,
     workspace_roots: Vec<PathBuf>,
     executable_roots: Vec<PathBuf>,
     policy: SandboxPolicy,
@@ -137,7 +137,10 @@ impl Config {
         })?;
         let config = Self {
             raw,
-            source: SourceDocument { text: source, path },
+            source: SourceDocument {
+                text: source.into_boxed_str(),
+                path,
+            },
         };
         validate_raw_config(&config.raw)
             .map_err(|error| config.report_error(config.decorate(error, None)))?;
@@ -246,7 +249,7 @@ impl Config {
         let approval = build_approval(merged.approval.as_ref(), name)?;
         let source_context = self.source_context(name, platform, command.as_ref());
         Ok(ResolvedProfile {
-            description: merged.description,
+            description: merged.description.map(String::into_boxed_str),
             workspace_roots,
             executable_roots,
             policy,

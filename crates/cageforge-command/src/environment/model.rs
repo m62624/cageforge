@@ -56,7 +56,7 @@ pub enum EnvironmentOverride {
 /// case-insensitive so the same policy is safe on POSIX and Windows hosts.
 #[derive(Debug, Clone)]
 pub struct EnvironmentPattern {
-    pub(super) original: String,
+    pub(super) original: Box<str>,
     pub(super) canonical: CaseFoldedText,
     pub(super) matcher: WildMatch,
 }
