@@ -1064,6 +1064,9 @@ jobs:
         run: |
           cargo build --locked -p cageforge-cli
           python3 ci/service-startup-trace.py target/debug/cageforge-cli
+      - name: Compare macOS sandbox diagnostics
+        timeout-minutes: 3
+        run: python3 ci/macos-denial-probe.py target/debug/cageforge-cli
       - name: Clone and build with the restricted build profile
         run: python3 ci/build-profile.py target/debug/cageforge-cli
       - name: Run the configuration examples on macOS
