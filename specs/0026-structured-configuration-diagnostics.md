@@ -1,18 +1,18 @@
 # Specification 0026: Structured Diagnostics
 
-Status: active implementation contract
+Structured reports describe public failures from profile loading through process cleanup. Traces add bounded observations when the host requests them.
 
-## Purpose
+- Keep the typed failure and its causes. Use stable categories independently of message language.
+- Redact input values and distinguish observed events from causal evidence.
+- Preserve the command's exit status and standard streams when diagnostics fail.
 
-Cageforge exposes structured diagnostics for failures in configuration,
-composition, setup, authorization, process execution, and other public
-operations. The diagnostic contract applies whether the caller uses a TOML
-profile or the programmatic API.
-
-Rust retains the typed error and its causes. The CLI renders a human-readable
-or JSON report. Python and Java/Kotlin expose the same structured report
-through their public exception types. Portable categories have the same meaning on every host. Detailed codes
-retain platform-specific distinctions independently of the native message locale.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge-backend-api/report.rs`](../crates/cageforge-backend-api/src/report.rs) | Versioned report |
+| [`cageforge-backend-api/trace.rs`](../crates/cageforge-backend-api/src/trace.rs) | Trace events and limits |
+| [`cageforge-config/diagnostics.rs`](../crates/cageforge-config/src/diagnostics.rs) | Source evidence |
+| [`cageforge/journal.rs`](../crates/cageforge/src/journal.rs) | Live JSONL delivery |
+| [`cageforge-cli/presentation.rs`](../crates/cageforge-cli/src/presentation.rs) | Human and JSON rendering |
 
 ## Configuration boundary
 
@@ -168,38 +168,6 @@ dedicated sink, a merged transcript can contain child bytes.
 Existing helper and elevated-setup wire protocols retain their structured
 channels and framing. Human/JSON rendering belongs to the user-facing
 boundary; structured facts are not recovered from a helper's console.
-
-For example, a launch failure with a native status but no established
-authorization cause has the following human and JSON representations:
-
-```text
-[native_spawn_failed] Sandbox launch failed. The exact authorization cause is not established.
-  stage: create process
-  platform: windows
-  operation: launch
-  decision source: operating system
-  native: Win32 5
-```
-
-```json
-{
-  "category": "launch",
-  "code": "native_spawn_failed",
-  "decision_source": "os",
-  "message": "Sandbox launch failed. The exact authorization cause is not established.",
-  "native": [
-    {
-      "code": 5,
-      "domain": "win32"
-    }
-  ],
-  "operation": "launch",
-  "platform": "windows",
-  "schema_version": 1,
-  "severity": "error",
-  "stage": "spawn"
-}
-```
 
 ## Binding contract
 

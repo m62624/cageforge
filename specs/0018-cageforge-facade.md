@@ -1,21 +1,19 @@
 # Specification 0018: Cageforge Facade Crate
 
-Status: accepted; implemented
+`cageforge` is the Rust entry point for building requests, resolving policy and starting a native sandbox.
 
-## Purpose
+- Cargo selects one backend from the compilation target. There is no OS feature switch.
+- `native_sandbox` uses host defaults. `native_sandbox_with` takes the native configuration.
+- `packaged_sandbox` accepts an absolute resource directory and gateway configuration.
+- Each launch creates a separate boundary. Sharing a backend shares no grants.
 
-The `cageforge` crate is the public entry point
-for applications that need to describe and launch sandboxed commands. It
-re-exports the portable Cageforge model crates, exposes one common execution
-trait over the native backends, and selects the target operating system's
-implementation automatically.
-
-An application explicitly selects a command and launches it through the facade.
-The command and its descendants run inside the same native sandbox boundary.
-
-## Package
-
-The Cargo package and library crate are both named `cageforge`.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge/lib.rs`](../crates/cageforge/src/lib.rs) | Public exports |
+| [`cageforge/profile.rs`](../crates/cageforge/src/profile.rs) | Profile context and ceiling |
+| [`cageforge/preflight.rs`](../crates/cageforge/src/preflight.rs) | Approval and relaunch |
+| [`cageforge/native.rs`](../crates/cageforge/src/native.rs) | Selection and packaged resources |
+| [`cageforge/journal_launch.rs`](../crates/cageforge/src/journal_launch.rs) | Launch with diagnostics |
 
 ## Cargo features and dependency boundaries
 
@@ -43,134 +41,35 @@ the supported x86_64 and AArch64 Linux, Windows, and macOS targets. Each
 target still receives only its matching native re-export through
 target-specific dependencies and guards.
 
-## Public re-exports
+## Resolve a profile
 
-The root module re-exports the public items of these portable crates under the
-same names:
+With `config`, call `ProfileInputs::resolve` with a resolved profile, the
+absolute host directory and an optional minimal root. Resolution includes
+workspace roots, runtime aliases, executable roots and the selected environment.
+An invalid path or composition returns `RuntimeInputError`. Capture the
+context before consuming the inputs.
 
-- `cageforge-path`;
-- `cageforge-command`;
-- `cageforge-policy`;
-- `cageforge-policy-compose`;
-- `cageforge-backend-api`; and
-- the configuration-only public API of `cageforge-network-proxy`.
+- `into_base` accepts disabled and on-demand approval. Preflight modes return
+  `GrantRequired`.
+- `preflight` binds the host identity and configured program to the original
+  composition. Check any program override against the authorized request.
+- Only on-demand modes permit an explicit [escalation](0025-dynamic-permission-escalation.md). A new grant
+  authorizes a separate launch.
 
-When `config` is enabled, it also re-exports the public `cageforge-config`
-types. When `network-runtime` is enabled, it re-exports the complete public
-network gateway API. Selecting a native backend does not implicitly make the
-standalone gateway API part of the facade's public feature surface. Native
-backend types, configuration, child types, and typed errors are
-re-exported only when their target is active. The root
-documentation links to each native crate README and docs.rs page for the
-platform-specific setup and enforcement details instead of repeating those
-implementation inventories.
+See the [profile example](../crates/cageforge/examples/profile.rs). For a
+separate host ceiling use the [composition API](0010-policy-composition.md) directly.
 
-`cageforge-bwrap` remains a separate Linux build and resource crate. It is not
-part of the application-facing facade API; `linux-bundled-bubblewrap` enables
-the Linux backend to consume its verified resource without exposing the
-third-party build surface through `cageforge`.
+## Execution
 
-## Unified execution contract
+`DynSandbox::launch` combines backend-bound preparation and spawn. The
+concrete `Sandbox` API exposes the two steps separately. A shared backend can
+serve independent requests concurrently. Use [SharedChild](0011-backend-api-contract.md) when control
+and pipe operations run on separate threads. The public API is synchronous.
 
-The facade re-exports `Sandbox` from `cageforge-backend-api`, implemented by each native
-backend. It extends the portable capability-discovery contract and provides
-the same `prepare` and `spawn` operation shape for Linux, Windows, and macOS.
-The associated child and error types remain native, so the facade does not
-erase useful platform-specific diagnostics or force incompatible OS process
-models into one fake type.
+The packaged constructor checks the resource directory before joining
+`PackagedNativeResource` filenames. Windows provisioning remains explicit.
+Missing helpers and unsupported platforms return typed errors. A facade call
+never starts the command outside the selected sandbox.
 
-The facade also re-exports `SandboxChild` for the common lifecycle operations:
-process identifier, standard streams, non-blocking status, blocking wait, and
-termination. All operations return the native backend's typed error.
-
-Rust callers select the [Windows command policy](0023-local-ipc-capability.md#windows-command-policy) with `WindowsNamedPipeMode`. The default is `Strict`.
-
-`LocalIpcEndpoint` represents Unix-socket paths. The Rust API selects Windows
-pipe access by mode only. Windows TOML resolution rejects explicit endpoint
-lists. The Windows backend refuses a strict request before launch.
-An explicit `OsPolicy` request delegates pipe access
-to Windows when permitted by the effective ceiling.
-
-Preparation remains a separate, synchronous, side-effect-free step. It takes
-`BackendRequest` and the runtime `PathResolutionContext`, returns a
-backend-bound prepared request, and must not bypass the effective policy or
-backend capability checks from Specification 0011. Native `spawn` performs
-the actual OS setup and creates one independent boundary.
-
-The public facade is synchronous. Native network gateways may use hidden
-Tokio tasks or helper threads, but the caller does not need a particular async
-runtime. Async applications may run the blocking facade calls in their own
-blocking-task facility.
-
-`DynSandbox` adds object-safe `launch` over the same static contract.
-`native_sandbox()` selects the host backend through `target_os` and returns
-`Box<dyn DynSandbox>`. `native_sandbox_with` accepts the host's
-existing configuration type, re-exported as `NativeSandboxConfig`, without
-duplicating its builders. Unsupported platforms and native initialization
-failures return separate `NativeSandboxError` variants.
-Windows setup remains explicit. `Arc<dyn DynSandbox>` allows backend sharing;
-each returned child retains its original native ownership and cleanup.
-
-## Ergonomic usage
-
-The README must present a short practical flow:
-
-1. add `cageforge` (and `config` only when TOML profiles are needed);
-2. create one reusable native backend;
-3. construct or load a command and policy;
-4. compose the requested policy with its ceiling;
-5. prepare and spawn the command; and
-6. wait for or poll the returned child.
-
-The example must use `cargo build` or `cargo test` to show that Cargo's
-`rustc`, build scripts, linker, and other descendants inherit the same
-boundary. It must explain that command-line options remain available, while
-filesystem, environment, and network access are limited by the effective
-policy. It must also explain that separate top-level `spawn` calls create
-separate instances, while several commands inside one explicitly launched
-shell share one instance.
-
-The README must describe the facade in plain technical language and link to
-the Linux, Windows, and macOS crate documentation. It must not reproduce the
-platform security inventories or discuss internal locks and synchronization.
-The configuration guide is the source for the TOML platform-overlay examples,
-including local IPC endpoints and the first-launch requirements of each
-native backend.
-
-## CI contract
-
-The existing sandbox CI jobs remain the authoritative native checks. After
-their platform-specific backend checks, each job runs the facade crate without
-an OS feature:
-
-- Linux native VM: `cargo test -p cageforge`;
-- Windows Server 2025 runner: `cargo test -p cageforge`; and
-- macOS runner: `cargo test -p cageforge`.
-
-Portable checks also run the facade with `config` and its supported portable
-feature combinations, including `network-runtime`. The Linux Bubblewrap source
-build remains in its existing dedicated job and is not duplicated by the
-facade check. TOML examples are checked through the Rust configuration API by
-`cageforge-config` and by the target-specific native crate integration tests;
-native backend jobs do not add a separate CLI runnable-smoke step.
-
-## Security and compatibility invariants
-
-The facade is only an ergonomic layer. It must preserve the existing native
-backend invariants: complete effective policy lowering, backend-bound
-preparation, exact network target authorization, native filesystem race
-handling, typed helper transport, complete descendant termination, and
-independent concurrent instances. Re-exporting an API must not expose a
-mutable representation or a constructor that bypasses those checks.
-
-The facade is not a transparent system-wide hook. Commands launched outside
-the facade are not automatically sandboxed. A program may use all of its
-normal command-line options inside the sandbox, but those options cannot
-expand the OS-enforced permissions granted by the effective policy.
-
-## Relationship to upstream
-
-The facade's boundaries are behaviorally informed by the execution boundary
-and process consumers reviewed from the frozen Codex baseline. The facade
-does not expose Codex product types, protocols, telemetry, PTY integration,
-or network-proxy implementation types.
+The design follows the execution boundary in the frozen Codex review.
+No product session, PTY or telemetry types cross the API.

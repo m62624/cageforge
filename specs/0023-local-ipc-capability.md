@@ -1,44 +1,22 @@
 # Specification 0023: Portable Local IPC Capability
 
-## Status
+`LocalIpcEndpoint::UnixSocket` identifies an absolute pathname socket. Windows uses a command-wide named-pipe policy.
 
-Active implementation contract.
+- Keep local IPC separate from IP networking.
+- Authorize exact pathname endpoints on Linux and macOS. Offline Linux grants require Landlock ABI 9.
+- Reject arbitrary commands in strict Windows mode. Only the owner may opt into `os_policy`.
 
-This is the cross-platform capability contract, not a Windows-only
-specification. The native details are recorded in
-[Specification 0014](0014-linux-backend-implementation.md),
-[Specification 0017](0017-macos-backend-implementation.md), and
-[Specification 0016](0016-windows-backend-implementation.md). Those backend
-specifications must implement this model without changing its public endpoint
-or fail-closed semantics.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge-policy/local_ipc.rs`](../crates/cageforge-policy/src/local_ipc.rs) | Endpoint validation |
+| [`cageforge-linux/hardening/offline_ipc.rs`](../crates/cageforge-linux/src/hardening/offline_ipc.rs) | Offline Linux grants |
+| [`cageforge-macos/seatbelt.rs`](../crates/cageforge-macos/src/seatbelt.rs) | Pathname rules |
+| [`cageforge-windows/local_ipc.rs`](../crates/cageforge-windows/src/local_ipc.rs) | Windows capability check |
 
-## Purpose
-
-`LocalIpcEndpoint::UnixSocket(AbsolutePath)` identifies a pathname socket on
-Linux and macOS. Windows profiles select a named-pipe mode for the entire command.
-
-## Configuration
-
-The following profile selects Unix-socket paths on Linux and macOS. On
-Windows the owner explicitly delegates local pipe access to Windows permissions.
-
-```toml
-[profiles.tool.platforms.linux.local_ipc]
-unix_sockets = ["/run/tool/service.sock"]
-
-[profiles.tool.platforms.macos.local_ipc]
-unix_sockets = ["/var/run/tool/service.sock"]
-
-[profiles.tool.platforms.windows.local_ipc]
-windows_named_pipe_mode = "os_policy"
-```
-
-Endpoint declarations are explicit, validated, deduplicated during profile
-merge, and immutable after native launch preparation. A pathname socket rule grants access to a local endpoint independently of IP
-networking. Under disabled networking the command may connect only to paths
-explicitly permitted by both the request and its ceiling. An omitted network
-mode defaults to disabled. An empty or denied socket grant leaves IP and
-pathname socket connections closed.
+See the [platform configuration](../crates/cageforge-config/examples/local-ipc-platforms.toml).
+The native implementations use [Linux socket controls](0014-linux-backend-implementation.md), [Seatbelt](0017-macos-backend-implementation.md)
+and [Windows token and ACL checks](0016-windows-backend-implementation.md). The OS contracts for
+[Unix sockets](https://man7.org/linux/man-pages/man7/unix.7.html) and [named-pipe security descriptors](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights) differ.
 
 ## Windows command policy
 
@@ -124,25 +102,3 @@ but LocalIpc consumers do not need to parse transport-prefixed strings.
 FFI boundaries must not return raw error strings, cross-language panics, or
 platform-specific path hacks. Python stubs and Java API documentation are
 generated/updated with the corresponding binding changes.
-
-## Verification
-
-Verify the default, explicit strict mode, rejection of the removed list field, pre-spawn refusal,
-absence of retry, incompatible rules and owner-ceiling precedence. In an
-explicit OS-policy launch, compare the child and a descendant against native
-Windows access to test-owned permitted and denied pipes. Check all other
-requested restrictions independently. Verify diagnostic parity for Rust,
-the CLI (human and JSON), Python and Java/Kotlin. Retain Unix-socket coverage.
-
-Every checked-in TOML example is loaded through the Rust configuration API.
-The configuration crate checks parsing, and each target-specific native crate
-repeats parsing and host-compatible profile resolution in its own integration
-tests on the matching Linux, macOS, or Windows runner. The same native test
-targets launch the matching `runnable/*/smoke.toml` profile through
-`Config` -> `ResolvedProfile` -> policy composition -> the native backend API
-and assert the command's output. Native backend tests then exercise the
-security enforcement itself; CI does not add a separate CLI runnable-smoke
-step. The profiles under `runnable/` remain copyable, platform-specific launch
-examples, while the other files intentionally
-describe a policy without a command, a placeholder executable, an external
-service, or host paths that must not be created by CI.
