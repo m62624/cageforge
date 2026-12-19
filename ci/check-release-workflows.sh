@@ -8,21 +8,22 @@ python_workflow=.github/workflows/python-release.yml
 release_workflow=.github/workflows/release.yml
 
 # Check the matrix cargo-dist will hand to Actions, including its build host.
-dist plan --output-format=json | jq --exit-status '
+plan=$(dist plan --output-format=json)
+jq --exit-status '
     [.ci.github.artifacts_matrix.include[] as $job | $job.targets[] |
         select(endswith("-apple-darwin")) | [., $job.runner, $job.host]] | sort == [
         ["aarch64-apple-darwin", "macos-26", "aarch64-apple-darwin"],
         ["x86_64-apple-darwin", "macos-26-intel", "x86_64-apple-darwin"]
     ]
-' >/dev/null || { echo "unexpected cargo-dist macOS release matrix" >&2; exit 1; }
+' <<<"$plan" >/dev/null || { echo "unexpected cargo-dist macOS release matrix" >&2; exit 1; }
 
-dist plan --output-format=json | jq --exit-status '
+jq --exit-status '
     [.ci.github.artifacts_matrix.include[] as $job | $job.targets[] |
         select(endswith("-pc-windows-msvc")) | [., $job.runner, $job.host]] | sort == [
         ["aarch64-pc-windows-msvc", "windows-11-arm", "aarch64-pc-windows-msvc"],
         ["x86_64-pc-windows-msvc", "windows-2025", "x86_64-pc-windows-msvc"]
     ]
-' >/dev/null || { echo "unexpected cargo-dist Windows release matrix" >&2; exit 1; }
+' <<<"$plan" >/dev/null || { echo "unexpected cargo-dist Windows release matrix" >&2; exit 1; }
 
 # Check cargo-dist's real formula template without publishing. Keep
 # simulated archives outside the real distribution directory.
@@ -30,17 +31,34 @@ dist plan --output-format=json | jq --exit-status '
     export CARGO_TARGET_DIR
     CARGO_TARGET_DIR=$(mktemp -d)
     trap 'rm -rf -- "$CARGO_TARGET_DIR"' EXIT
-    dist build --artifacts=lies --output-format=json > "$CARGO_TARGET_DIR/plan.json"
-    formula=$(jq -er '.artifacts["cageforge-cli.rb"].path' "$CARGO_TARGET_DIR/plan.json")
-    cp "$formula" "$CARGO_TARGET_DIR/original.rb"
-    ruby ci/homebrew-manual.rb "$formula"
+    # Include the plan manifest as the release job does when it merges artifacts.
+    mkdir -p "$CARGO_TARGET_DIR/distrib"
+    printf '%s\n' "$plan" > "$CARGO_TARGET_DIR/distrib/plan-dist-manifest.json"
+    dist build --artifacts=lies --output-format=json > "$CARGO_TARGET_DIR/dist-manifest.json"
+    expected="$CARGO_TARGET_DIR/distrib/cageforge-cli.rb"
+    cp "$expected" "$CARGO_TARGET_DIR/original.rb"
+
+    # A missing or ambiguous upload must fail before changing the formula.
+    for count in 0 2; do
+        jq -n --arg file "$expected" --argjson count "$count" \
+            '{upload_files: [range($count) | $file]}' > "$CARGO_TARGET_DIR/invalid.json"
+        if ruby ci/homebrew-manual.rb "$CARGO_TARGET_DIR/invalid.json" 2>"$CARGO_TARGET_DIR/error"; then
+            echo "unexpected success for $count formula uploads" >&2
+            exit 1
+        fi
+        grep -Fq "Expected one cageforge-cli.rb in upload_files, got $count" "$CARGO_TARGET_DIR/error"
+        cmp "$expected" "$CARGO_TARGET_DIR/original.rb"
+    done
+
+    formula=$(ruby ci/homebrew-manual.rb "$CARGO_TARGET_DIR/dist-manifest.json")
+    [[ "$formula" -ef "$expected" ]]
     ruby -c "$formula"
     grep -Fq 'cageforge-cli.1' "$formula"
     diff <(grep -E ' (url|sha256) "' "$CARGO_TARGET_DIR/original.rb") <(grep -E ' (url|sha256) "' "$formula")
     for target in {aarch64,x86_64}-{apple-darwin,unknown-linux-gnu}; do
         grep -Fq "cageforge-cli-$target.tar.xz" "$formula"
     done
-    grep -Fq 'ruby ci/homebrew-manual.rb "$formula"' .github/workflows/bin-release.yml
+    grep -Fq 'ruby ci/homebrew-manual.rb dist-manifest.json' .github/workflows/bin-release.yml
 )
 
 # The wheel audit is a heredoc script. The '-' is significant: without it,

@@ -20,7 +20,16 @@ module HomebrewManual
 end
 
 if $PROGRAM_NAME == __FILE__
-  path = ARGV.fetch(0)
+  require "json"
+
+  # Merged cargo-dist manifests can omit the path on the artifact record.
+  # Use the exact file the global job will upload.
+  manifest = JSON.parse(File.read(ARGV.fetch(0)))
+  files = manifest.fetch("upload_files").select { |file| File.basename(file) == "cageforge-cli.rb" }
+  abort "Expected one cageforge-cli.rb in upload_files, got #{files.length}" unless files.one?
+
+  path = files.first
   formula = HomebrewManual.add_to(File.read(path))
   File.write(path, formula)
+  puts path
 end
