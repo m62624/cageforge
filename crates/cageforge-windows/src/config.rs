@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::error::WindowsBackendConfigError;
 use cageforge_network_proxy::GatewayConfig;
-use thiserror::Error;
 
 /// Immutable settings for one Windows backend instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,32 +55,6 @@ pub enum CommandRunnerSource {
     Sibling,
     /// Use this explicitly selected command-runner executable.
     Explicit(PathBuf),
-}
-
-/// Invalid Windows backend configuration.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum WindowsBackendConfigError {
-    /// A backend-default timeout of zero cannot bound a process.
-    #[error("Windows backend default timeout must be greater than zero")]
-    ZeroDefaultTimeout,
-    /// A state directory must be an absolute Windows path.
-    #[error("Windows setup state directory must be absolute: {path:?}")]
-    RelativeStateDirectory {
-        /// Rejected directory.
-        path: PathBuf,
-    },
-    /// A setup-helper path must be an absolute Windows path.
-    #[error("Windows setup helper path must be absolute: {path:?}")]
-    RelativeSetupHelper {
-        /// Rejected helper path.
-        path: PathBuf,
-    },
-    /// A command-runner path must be an absolute Windows path.
-    #[error("Windows command runner path must be absolute: {path:?}")]
-    RelativeCommandRunner {
-        /// Rejected command-runner path.
-        path: PathBuf,
-    },
 }
 
 impl WindowsBackendConfig {

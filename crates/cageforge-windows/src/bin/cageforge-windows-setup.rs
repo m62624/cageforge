@@ -40,6 +40,9 @@ mod owner_identity;
 #[path = "../peer_firewall.rs"]
 mod peer_firewall;
 #[cfg(target_os = "windows")]
+#[path = "../error/pinned.rs"]
+mod pinned_error;
+#[cfg(target_os = "windows")]
 #[path = "../runner/installation.rs"]
 mod runner_installation;
 #[cfg(target_os = "windows")]
@@ -65,6 +68,8 @@ mod volume_acl;
 #[cfg(target_os = "windows")]
 mod windows_setup;
 
+#[cfg(target_os = "windows")]
+use pinned_error::SetupPinnedFileError;
 #[cfg(target_os = "windows")]
 use std::env;
 #[cfg(target_os = "windows")]

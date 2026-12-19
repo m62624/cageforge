@@ -13,9 +13,9 @@ use std::{
     time::Duration,
 };
 
-use cageforge_command::{CommandError, CommandRequest, CommandSpec, EnvironmentSpec};
+use crate::error::ProtocolError;
+use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use thiserror::Error;
 
 use super::transport::{MAX_HELPER_FRAME_BYTES, PROTOCOL_VERSION};
 
@@ -78,56 +78,6 @@ pub enum Stage {
 struct Frame<T> {
     version: u64,
     message: T,
-}
-
-/// Invalid or unrepresentable macOS helper command/control frame.
-#[derive(Debug, Error)]
-pub enum ProtocolError {
-    /// The encoded payload exceeds the IPC allocation budget.
-    #[error("helper command frame exceeds {maximum} bytes")]
-    TooLarge {
-        /// Maximum encoded payload length in bytes.
-        maximum: usize,
-    },
-    /// Serializing the control frame failed.
-    #[error("failed to encode helper frame: {source}")]
-    Encode {
-        /// Original encoder failure.
-        source: serde_json::Error,
-    },
-    /// The received bytes were not a complete supported control frame.
-    #[error("failed to decode helper frame: {source}")]
-    Decode {
-        /// Original decoder failure.
-        source: serde_json::Error,
-    },
-    /// The helper and application implement incompatible wire versions.
-    #[error("helper protocol version {actual} is incompatible with {expected}")]
-    Version {
-        /// Supported wire version.
-        expected: u64,
-        /// Received wire version.
-        actual: u64,
-    },
-    /// The shared command model rejected an executable, argument, path, or environment value.
-    #[error("helper command failed portable validation: {source}")]
-    Command {
-        /// Original portable validation failure.
-        #[from]
-        source: CommandError,
-    },
-    /// Environment assignments contained more than one declaration for a name.
-    #[error("helper command environment contains a duplicate name")]
-    DuplicateEnvironment,
-    /// The working directory was relative instead of fully resolved.
-    #[error("helper command working directory is not absolute")]
-    RelativeDirectory,
-    /// An environment removal was supplied instead of a complete resolved environment.
-    #[error("helper command contains an inherited environment removal")]
-    EnvironmentRemoval,
-    /// No explicit working directory accompanied the lowered command.
-    #[error("helper command has no explicit working directory")]
-    MissingDirectory,
 }
 
 struct LimitedBuffer {

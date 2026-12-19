@@ -98,7 +98,7 @@ pub enum LinuxHardeningError {
     LocalIpcFrame {
         /// Typed frame failure.
         #[source]
-        source: crate::local_ipc::LocalIpcFrameError,
+        source: super::LocalIpcFrameError,
     },
     /// A bridge could not be created.
     #[error("gateway bridge failed: {source}")]

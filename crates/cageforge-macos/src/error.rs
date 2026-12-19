@@ -2,6 +2,10 @@
 
 //! Typed macOS backend failures.
 
+mod helper;
+
+pub use helper::{CoalitionError, FieldError, FieldKind, LaunchError, ProtocolError, StorageError};
+
 use std::io;
 use std::path::PathBuf;
 
@@ -14,7 +18,7 @@ use thiserror::Error;
 pub enum MacosBackendError {
     /// Authenticated helper launch or complete-coalition cleanup failed.
     #[error(transparent)]
-    Helper(#[from] crate::process::launchd::LaunchError),
+    Helper(#[from] LaunchError),
     /// Portable capability or prepared-handoff validation failed.
     #[error(transparent)]
     Contract(#[from] BackendContractError),
@@ -368,5 +372,26 @@ pub enum SeatbeltProfileError {
     InvalidFragment {
         /// Bounded fragment description for diagnostics.
         fragment: &'static str,
+    },
+}
+
+/// Invalid macOS backend construction settings.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum MacosBackendConfigError {
+    /// The helper must be selected through an absolute path.
+    #[error("macOS helper path must be absolute: {path:?}")]
+    HelperNotAbsolute {
+        /// Rejected helper path.
+        path: PathBuf,
+    },
+    /// A zero default timeout would make default-timed commands expire
+    /// immediately.
+    #[error("default command timeout must be greater than zero")]
+    ZeroDefaultTimeout,
+    /// The selected Seatbelt executable must be an absolute path.
+    #[error("Seatbelt executable path must be absolute: {path:?}")]
+    SeatbeltExecutableNotAbsolute {
+        /// Rejected Seatbelt executable path.
+        path: PathBuf,
     },
 }

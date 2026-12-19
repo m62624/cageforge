@@ -22,7 +22,7 @@ mod environment_transport;
 mod error;
 mod filesystem;
 mod hardening;
-mod hardening_error;
+
 mod helper_protocol;
 mod local_ipc;
 mod network;
@@ -32,20 +32,20 @@ mod status_transport;
 
 pub use backend::LinuxBackend;
 pub use config::{
-    BubblewrapSource, HardeningHelperSource, LinuxBackendConfig, LinuxBackendConfigError,
-    ProcMountPolicy, ResourceDirectorySource, linux_minimal_runtime_aliases,
+    BubblewrapSource, HardeningHelperSource, LinuxBackendConfig, ProcMountPolicy,
+    ResourceDirectorySource, linux_minimal_runtime_aliases,
 };
 pub use error::{
     BubblewrapFlag, EnvironmentFrameError, ExecutableSnapshotOperation, FilesystemLoweringError,
-    FilesystemMetadataOperation, LinuxBackendError, LinuxBridgeError, LinuxBridgeOperation,
-    LinuxExecutable, LinuxHardeningError, LinuxHardeningOperation, LinuxHelperRuntimeFailure,
-    LinuxHelperRuntimeFailureKind, LinuxHelperSetupFailure, LinuxHelperSetupFailureKind,
-    LinuxNamespace, NetworkCombinationError, NetworkGatewayIngressError,
-    NetworkGatewayRuntimeError, NetworkGatewayRuntimeFailure, NetworkGatewaySetupError,
-    NetworkGatewayTransportError, NetworkLoweringError, PolicyLoweringExpectation,
-    SeccompBuildError, SetupHandshakeError, StatusFrameError,
+    FilesystemMetadataOperation, LinuxBackendConfigError, LinuxBackendError, LinuxBridgeError,
+    LinuxBridgeOperation, LinuxExecutable, LinuxHardeningError, LinuxHardeningOperation,
+    LinuxHelperRuntimeFailure, LinuxHelperRuntimeFailureKind, LinuxHelperSetupFailure,
+    LinuxHelperSetupFailureKind, LinuxNamespace, LocalIpcFrameError, NetworkCombinationError,
+    NetworkGatewayIngressError, NetworkGatewayRuntimeError, NetworkGatewayRuntimeFailure,
+    NetworkGatewaySetupError, NetworkGatewayTransportError, NetworkLoweringError,
+    PolicyLoweringExpectation, SeccompBuildError, SetupHandshakeError, StatusFrameError,
 };
-pub use local_ipc::LocalIpcFrameError;
+
 pub use process::LinuxChild;
 use std::ffi::OsString;
 use std::process::ExitCode;

@@ -22,6 +22,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     MOVEFILE_WRITE_THROUGH, MoveFileExW, READ_CONTROL, REPLACEFILE_WRITE_THROUGH, ReplaceFileW,
 };
 
+use crate::ValidatedPathError;
 use crate::capability::lock::{CapabilityLock, CapabilityLockError};
 use crate::capability::state::{
     CAPABILITY_LOCK_NAME, CAPABILITY_STATE_NAME, CapabilityRole, CapabilityState,
@@ -34,7 +35,7 @@ use crate::capability::state_runtime::{
     PendingMaterializationView,
 };
 use crate::error::WindowsSetupVerificationError;
-use crate::filesystem::path::{ValidatedPath, ValidatedPathError};
+use crate::filesystem::path::ValidatedPath;
 use crate::native_strings::wide_path;
 
 pub(crate) struct CapabilityStateSession<'store> {

@@ -110,6 +110,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use cageforge_macos::{MacosHelperFieldError, MacosHelperFieldKind};
 use tempfile::TempDir;
 use transport::{EXCHANGE_TIMEOUT, PROTOCOL_VERSION};
 

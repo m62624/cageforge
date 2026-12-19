@@ -20,7 +20,8 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
-use crate::filesystem::path::{ValidatedPath, ValidatedPathError};
+use crate::ValidatedPathError;
+use crate::filesystem::path::ValidatedPath;
 
 pub(crate) struct FilesystemPlan {
     profile_sha256: String,

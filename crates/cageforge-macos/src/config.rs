@@ -5,32 +5,11 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::error::MacosBackendConfigError;
 use cageforge_network_proxy::GatewayConfig;
-use thiserror::Error;
 
 /// The fixed native executable used to enter a macOS Seatbelt boundary.
 pub(crate) const DEFAULT_SEATBELT_EXECUTABLE: &str = "/usr/bin/sandbox-exec";
-
-/// Invalid macOS backend construction settings.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum MacosBackendConfigError {
-    /// The helper must be selected through an absolute path.
-    #[error("macOS helper path must be absolute: {path:?}")]
-    HelperNotAbsolute {
-        /// Rejected helper path.
-        path: PathBuf,
-    },
-    /// A zero default timeout would make default-timed commands expire
-    /// immediately.
-    #[error("default command timeout must be greater than zero")]
-    ZeroDefaultTimeout,
-    /// The selected Seatbelt executable must be an absolute path.
-    #[error("Seatbelt executable path must be absolute: {path:?}")]
-    SeatbeltExecutableNotAbsolute {
-        /// Rejected Seatbelt executable path.
-        path: PathBuf,
-    },
-}
 
 /// Configuration for one reusable macOS enforcement backend.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::error::LinuxBackendConfigError;
 use cageforge_network_proxy::GatewayConfig;
-use thiserror::Error;
 
 /// Configuration for one Linux enforcement instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,14 +61,6 @@ pub enum ProcMountPolicy {
     Required,
     /// Replace `/proc` with an empty read-only mount instead of exposing host procfs.
     Disabled,
-}
-
-/// Invalid Linux backend construction settings.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum LinuxBackendConfigError {
-    /// A zero default timeout would make default-timed commands expire immediately.
-    #[error("default command timeout must be greater than zero")]
-    ZeroDefaultTimeout,
 }
 
 impl LinuxBackendConfig {

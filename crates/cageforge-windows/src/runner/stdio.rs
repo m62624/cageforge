@@ -5,8 +5,8 @@
 use std::fs::File;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle, RawHandle};
 
+use crate::WindowsStandardStreamError;
 use cageforge_command::{StdioMode, StdioSpec};
-use thiserror::Error;
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -35,63 +35,6 @@ pub(crate) struct ParentStdio {
     stdin: Option<File>,
     stdout: Option<File>,
     stderr: Option<File>,
-}
-
-/// Failure while preparing one explicit Windows standard-stream handle.
-#[derive(Debug, Error)]
-pub enum WindowsStandardStreamError {
-    /// Windows could not create an anonymous pipe for the requested stream.
-    #[error("failed to create the parent-owned {stream} pipe: Windows error {code}")]
-    PipeCreate {
-        /// Standard-stream name.
-        stream: &'static str,
-        /// Native Windows error code.
-        code: u32,
-    },
-    /// Windows returned an incomplete anonymous pipe pair.
-    #[error("Windows returned an invalid parent-owned {stream} pipe pair")]
-    InvalidPipe {
-        /// Standard-stream name.
-        stream: &'static str,
-    },
-    /// The current process has no handle associated with an inherited stream.
-    #[error("the parent process has no inherited {stream} handle")]
-    MissingInheritedHandle {
-        /// Standard-stream name.
-        stream: &'static str,
-    },
-    /// Windows rejected the inherited standard-handle query.
-    #[error("failed to query the parent process {stream} handle: Windows error {code}")]
-    InheritedHandleQuery {
-        /// Standard-stream name.
-        stream: &'static str,
-        /// Native Windows error code.
-        code: u32,
-    },
-    /// Windows could not open `NUL` with the direction required by the stream.
-    #[error("failed to open NUL for child {stream}: Windows error {code}")]
-    NullOpen {
-        /// Standard-stream name.
-        stream: &'static str,
-        /// Native Windows error code.
-        code: u32,
-    },
-    /// Windows could not duplicate the prepared handle into the pinned runner process.
-    #[error(
-        "failed to duplicate child {stream} into the authenticated runner: Windows error {code}"
-    )]
-    HandleDuplicate {
-        /// Standard-stream name.
-        stream: &'static str,
-        /// Native Windows error code.
-        code: u32,
-    },
-    /// Windows reported success without returning a target-process handle value.
-    #[error("Windows returned an invalid child {stream} handle in the authenticated runner")]
-    InvalidHandleDuplicate {
-        /// Standard-stream name.
-        stream: &'static str,
-    },
 }
 
 impl PreparedStream {

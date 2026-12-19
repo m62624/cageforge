@@ -53,6 +53,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     SetFileInformationByHandle, WRITE_DAC, WRITE_OWNER,
 };
 
+use crate::ValidatedPathError;
 use crate::capability::state::{
     CapabilityRole, CapabilityStateError, ManagedAclObject, ManagedAclParent,
     MaterializationRemovalPhase, MaterializedObject, PersistedDacl, PersistedFileIdentity,
@@ -64,7 +65,7 @@ use crate::capability::state_runtime::{
 use crate::capability::store::{
     CapabilityStateSession, CapabilityStateStore, CapabilityStateStoreError,
 };
-use crate::filesystem::path::{ValidatedPath, ValidatedPathError};
+use crate::filesystem::path::ValidatedPath;
 use crate::filesystem::plan::{FilesystemPlan, FilesystemPlanAccess, MissingFilesystemTargetKind};
 use crate::native_strings::wide_path;
 

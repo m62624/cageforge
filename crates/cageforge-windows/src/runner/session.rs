@@ -16,6 +16,7 @@ use thiserror::Error;
 use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::System::Pipes::PeekNamedPipe;
 
+use crate::WindowsStandardStreamError;
 use crate::runner::launch::{RunnerBootstrapStatus, RunnerLaunch, RunnerLaunchError};
 use crate::runner::parent::{BoundaryTerminator, ParentBoundaryError};
 use crate::runner::protocol::{
@@ -23,7 +24,7 @@ use crate::runner::protocol::{
     RunnerStandardHandles, WindowsRunnerFailure, WindowsRunnerProtocolError, read_frame,
     write_frame,
 };
-use crate::runner::stdio::{ParentStdio, WindowsStandardStreamError};
+use crate::runner::stdio::ParentStdio;
 
 const SPAWN_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const RUNNER_EXIT_TIMEOUT: Duration = Duration::from_secs(5);

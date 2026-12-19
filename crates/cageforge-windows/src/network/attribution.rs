@@ -7,7 +7,7 @@ use std::mem::{offset_of, size_of};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 
-use thiserror::Error;
+use crate::error::WindowsNetworkAttributionError;
 use windows_sys::Win32::Foundation::{
     ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_DATA, FILETIME, GetLastError, NO_ERROR,
 };
@@ -27,136 +27,6 @@ use crate::native_strings::local_sid_string;
 
 const MAX_TCP_TABLE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_TCP_TABLE_READ_ATTEMPTS: usize = 8;
-
-/// Failure while attributing one accepted Windows loopback TCP connection.
-#[derive(Debug, Error)]
-pub enum WindowsNetworkAttributionError {
-    /// Only IPv4 listener and peer addresses are supported by this boundary.
-    #[error("Windows proxy attribution accepts only IPv4 connections")]
-    NonIpv4Connection,
-    /// The accepted listener address was not IPv4 loopback.
-    #[error("Windows proxy attribution received non-loopback listener address {address}")]
-    NonLoopbackListener {
-        /// Rejected accepted local address.
-        address: SocketAddrV4,
-    },
-    /// The accepted client address was not IPv4 loopback.
-    #[error("Windows proxy attribution received non-loopback peer address {address}")]
-    NonLoopbackPeer {
-        /// Rejected accepted peer address.
-        address: SocketAddrV4,
-    },
-    /// The TCP owner-table size query failed.
-    #[error("failed to query the Windows IPv4 TCP owner-table size: error {code}")]
-    TcpTableSize {
-        /// Native Win32 code.
-        code: u32,
-    },
-    /// Windows requested an unsafe or nonsensical owner-table allocation.
-    #[error("Windows IPv4 TCP owner-table size {actual} is outside 1..={maximum}")]
-    TcpTableSizeInvalid {
-        /// Returned byte count.
-        actual: usize,
-        /// Accepted allocation ceiling.
-        maximum: usize,
-    },
-    /// Reading the TCP owner table failed.
-    #[error("failed to read the Windows IPv4 TCP owner table: error {code}")]
-    TcpTableRead {
-        /// Native Win32 code.
-        code: u32,
-    },
-    /// The owner table kept changing size and could not be captured within the bound.
-    #[error("Windows IPv4 TCP owner table changed size during all {attempts} bounded reads")]
-    TcpTableUnstable {
-        /// Number of attempted table reads.
-        attempts: usize,
-    },
-    /// The returned owner table was truncated or internally inconsistent.
-    #[error("Windows returned a malformed IPv4 TCP owner table")]
-    TcpTableMalformed,
-    /// The accepted reversed four-tuple had no owner row.
-    #[error("accepted Windows proxy connection is absent from the IPv4 TCP owner table")]
-    ConnectionOwnerMissing,
-    /// The accepted reversed four-tuple had multiple owner rows.
-    #[error("accepted Windows proxy connection has multiple IPv4 TCP owner rows")]
-    ConnectionOwnerDuplicate,
-    /// The exact owner changed during process-handle acquisition.
-    #[error("accepted Windows proxy connection owner changed during attribution")]
-    ConnectionOwnerChanged,
-    /// Reading the attributed process creation time failed.
-    #[error("failed to read attributed Windows proxy client process times: error {code}")]
-    ProcessTimes {
-        /// Native Win32 code.
-        code: u32,
-    },
-    /// The process object was created after the TCP context attributed to its reused PID.
-    #[error(
-        "attributed Windows proxy client PID {process_id} was reused: process creation time {process_created} is newer than TCP context {connection_created}"
-    )]
-    ProcessIdentityMismatch {
-        /// PID selected from the TCP owner table.
-        process_id: u32,
-        /// Creation time read from the current process object.
-        process_created: u64,
-        /// Creation time recorded in the attributed TCP row.
-        connection_created: i64,
-    },
-    /// The attributed client process could not be opened.
-    #[error("failed to open attributed Windows proxy client process {process_id}: error {code}")]
-    ProcessOpen {
-        /// Attributed process identifier.
-        process_id: u32,
-        /// Native Win32 code.
-        code: u32,
-    },
-    /// The attributed process token could not be opened.
-    #[error("failed to open attributed Windows proxy client token: error {code}")]
-    TokenOpen {
-        /// Native Win32 code.
-        code: u32,
-    },
-    /// The size-only restricted-SID query unexpectedly succeeded.
-    #[error(
-        "Windows unexpectedly completed a size-only restricted-SID query with {byte_length} bytes"
-    )]
-    RestrictedSidSizeUnexpectedSuccess {
-        /// Byte count returned by Windows.
-        byte_length: u32,
-    },
-    /// Querying the restricted-SID buffer size failed.
-    #[error("failed to query attributed client restricted-SID size: error {code}")]
-    RestrictedSidSize {
-        /// Native Win32 code.
-        code: u32,
-    },
-    /// Windows requested an unsafe or nonsensical token allocation.
-    #[error("Windows restricted-SID buffer size {actual} is outside 1..={maximum}")]
-    RestrictedSidSizeInvalid {
-        /// Returned byte count.
-        actual: usize,
-        /// Accepted allocation ceiling.
-        maximum: usize,
-    },
-    /// Reading the attributed token restricted SIDs failed.
-    #[error("failed to read attributed client restricted SIDs: error {code}")]
-    RestrictedSidRead {
-        /// Native Win32 code.
-        code: u32,
-    },
-    /// The returned restricted-SID record was truncated or inconsistent.
-    #[error("Windows returned a malformed restricted-SID token record")]
-    RestrictedSidMalformed,
-    /// A returned token SID was invalid.
-    #[error("Windows returned an invalid restricted SID")]
-    RestrictedSidInvalid,
-    /// Formatting a restricted SID failed.
-    #[error("failed to format an attributed client restricted SID: error {code}")]
-    RestrictedSidFormat {
-        /// Native Win32 code.
-        code: u32,
-    },
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ConnectionOwner {

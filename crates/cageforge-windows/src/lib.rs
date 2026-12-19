@@ -41,26 +41,23 @@ pub(crate) use setup::pinned::file as setup_pinned_file;
 
 pub use backend::WindowsBackend;
 pub use config::{
-    CommandRunnerSource, SetupHelperSource, WindowsBackendConfig, WindowsBackendConfigError,
-    WindowsSetupConfig, WindowsStateDirectorySource,
+    CommandRunnerSource, SetupHelperSource, WindowsBackendConfig, WindowsSetupConfig,
+    WindowsStateDirectorySource,
 };
 pub use error::{
-    WindowsAccountLookupError, WindowsAccountVerificationError, WindowsBackendError,
-    WindowsElevationError, WindowsFilesystemShapeError, WindowsNetworkCombinationError,
-    WindowsSetupError, WindowsSetupVerificationError,
+    SetupPinnedFileError, ValidatedPathError, WindowsAccountLookupError,
+    WindowsAccountVerificationError, WindowsBackendConfigError, WindowsBackendError,
+    WindowsElevationError, WindowsFilesystemShapeError, WindowsNetworkAttributionError,
+    WindowsNetworkCombinationError, WindowsNetworkGatewayError, WindowsNetworkRuntimeError,
+    WindowsNetworkRuntimeFailure, WindowsRunnerProtocolError, WindowsSetupError,
+    WindowsSetupVerificationError, WindowsStandardStreamError,
 };
-pub use filesystem::path::ValidatedPathError;
-pub use network::attribution::WindowsNetworkAttributionError;
-pub use network::{
-    WindowsNetworkGatewayError, WindowsNetworkRuntimeError, WindowsNetworkRuntimeFailure,
-};
+
 pub use process::WindowsChild;
 pub use runner::protocol::{
     WindowsRunnerFailure, WindowsRunnerFailureCode, WindowsRunnerFailureStage,
-    WindowsRunnerProtocolError,
 };
-pub use runner::stdio::WindowsStandardStreamError;
-pub use setup::pinned::file::SetupPinnedFileError;
+
 pub use setup::protocol::{
     SetupFailureCode as WindowsSetupFailureCode, SetupStage as WindowsSetupStage,
 };
