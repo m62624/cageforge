@@ -214,8 +214,7 @@ jobs:
           echo "dist ran successfully"
 
           # Update the formula before uploading it to the release and tap.
-          formula=$(jq -er '.artifacts["cageforge-cli.rb"].path' dist-manifest.json)
-          ruby ci/homebrew-manual.rb "$formula"
+          formula=$(ruby ci/homebrew-manual.rb dist-manifest.json)
           ruby -c "$formula"
 
           # Parse out what we just built and upload it to scratch storage
