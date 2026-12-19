@@ -313,6 +313,11 @@ impl SeatbeltProfile {
             builder.push_raw(SEATBELT_PREFERENCES_POLICY);
         }
         builder.add_network(network)?;
+        if !filesystem.unrestricted() {
+            // F_MAKECOMPRESSED and F_TRANSFEREXTENTS have their own Seatbelt
+            // operation even when the caller opened the file read-only.
+            builder.deny("system-fcntl (fcntl-command 80 110)");
+        }
         Ok(builder.finish())
     }
 
