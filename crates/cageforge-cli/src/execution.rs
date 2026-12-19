@@ -84,7 +84,7 @@ pub(crate) fn execute_inner(
         #[cfg(target_os = "windows")]
         Command::Setup(_) => Some(TraceOperation::Setup),
         Command::Manual { .. }
-        | Command::Profile(_)
+        | Command::Profile { .. }
         | Command::Check(_)
         | Command::Explain(_)
         | Command::Doctor => None,
@@ -106,12 +106,12 @@ pub(crate) fn execute_inner(
         #[cfg(feature = "config")]
         Command::Doctor => crate::inspection::doctor(presentation),
         #[cfg(feature = "config")]
-        Command::Profile(command) => crate::inspection::profile(command, presentation),
+        Command::Profile { command } => crate::inspection::profile(command, presentation),
         #[cfg(not(feature = "config"))]
         Command::Run(_)
         | Command::Check(_)
         | Command::Explain(_)
-        | Command::Profile(_)
+        | Command::Profile { .. }
         | Command::Doctor => Err(CliError::ConfigFeatureRequired),
         Command::Schema => execute_schema(),
         Command::Manual { format } => {
@@ -274,14 +274,18 @@ fn execute_run(
         return Err(CliError::InvalidOptions);
     }
     let platform = cageforge::PlatformId::current().map_err(cageforge::PreflightError::from)?;
-    let (runtime, source, digest) = if let Some(path) = args.config.as_ref() {
+    let (runtime, source, digest) = if args.config.is_some() || args.saved.is_some() {
         // Enforce this at the adapter boundary as well as in clap. Embedders
         // can construct RunArgs directly without using the process parser.
         if crate::inspection::has_overrides(&args) {
             return Err(CliError::InvalidOptions);
         }
         let config = observe(&mut trace, TraceOperation::LoadConfiguration, || {
-            cageforge::Config::from_file_reported(path)
+            match (&args.config, &args.saved) {
+                (Some(path), None) => Ok(cageforge::Config::from_file_reported(path)?),
+                (None, Some(name)) => crate::saved::load(name),
+                _ => Err(CliError::InvalidOptions),
+            }
         })?;
         let profile = observe(&mut trace, TraceOperation::ResolveProfile, || {
             match args.profile.as_deref() {
@@ -348,7 +352,7 @@ fn execute_run(
     let approval = if let Some(digest) = digest {
         let executable_bytes = std::fs::read(std::env::current_exe()?)?;
         let identity = cageforge::PreflightIdentity::new(
-            "cageforge-cli",
+            crate::CLI_NAME,
             env!("CARGO_PKG_VERSION"),
             cageforge::sha256_digest(&executable_bytes),
             digest,
@@ -603,12 +607,12 @@ fn warn_if_windows_setup_is_unavailable(
     };
     match error {
         WindowsSetupError::Missing { .. } => presentation.warning(
-            "Windows Cageforge setup is not installed; run `cageforge-cli setup install` before running a sandbox",
+            &format!("Windows Cageforge setup is not installed; run `{} setup install` before running a sandbox", crate::CLI_NAME),
         ),
         WindowsSetupError::VersionMismatch { .. }
         | WindowsSetupError::OwnerMismatch { .. }
         | WindowsSetupError::AccountIdentityMismatch => presentation.warning(
-            "Windows Cageforge setup is stale; run `cageforge-cli setup install` to reconcile it",
+            &format!("Windows Cageforge setup is stale; run `{} setup install` to reconcile it", crate::CLI_NAME),
         ),
         _ => {}
     }

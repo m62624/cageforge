@@ -10,6 +10,10 @@ mod guidance;
 #[path = "cli/native_launch.rs"]
 mod native_launch;
 
+#[cfg(feature = "config")]
+#[path = "cli/saved.rs"]
+mod saved;
+
 use std::ffi::OsString;
 use std::process::Command as ProcessCommand;
 
@@ -57,7 +61,7 @@ fn parses_explicit_argv_without_shell_interpretation() {
 #[test]
 fn requires_a_config_path_for_run() {
     assert!(Cli::try_parse_from(["cageforge-cli", "run", "true"]).is_err());
-    // Selecting a file-owned profile still requires a configuration path.
+    // A profile within a file still requires --config or --saved.
     let result = Cli::try_parse_from([
         "cageforge-cli",
         "run",
@@ -159,10 +163,14 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
     assert!(output.stderr.is_empty());
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(!text.contains("never-echo-this-missing-profile"));
+    assert!(!text.contains("{cli}"));
+    assert!(text.contains("--saved") && text.contains("--replace"));
     assert!(!text.contains("github.com"));
     for section in [
         "PROFILES",
         "BUILT-IN PROFILES",
+        "SAVED CONFIGURATIONS",
+        "CONFIGURATION DIRECTORY",
         "INSPECTION",
         "ARGUMENTS",
         "ACCESS",

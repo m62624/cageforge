@@ -45,7 +45,7 @@ mod host {
                 writeln!(
                     out,
                     "Offline Unix sockets (optional): {}",
-                    MessageStyle::Warning.paint("unavailable")
+                    MessageStyle::Attention.paint("unavailable")
                 )?;
                 writeln!(out, "  {}", report.message)?;
             }
@@ -112,7 +112,7 @@ mod host {
             Err(e) => writeln!(
                 out,
                 "PSEC proxy preparation (optional): {}\n  {e}",
-                MessageStyle::Warning.paint("unavailable")
+                MessageStyle::Attention.paint("unavailable")
             )?,
         }
         Ok(())
@@ -135,12 +135,29 @@ fn preset(name: &str) -> Result<Preset, CliError> {
 }
 
 pub(crate) fn profile(
-    command: ProfileCommand,
+    command: Option<ProfileCommand>,
     presentation: &Presentation,
 ) -> Result<i32, CliError> {
     let mut out = presentation.terminal_stdout().lock();
+    let Some(command) = command else {
+        return crate::saved::overview(&mut out);
+    };
     match command {
-        ProfileCommand::List => {
+        ProfileCommand::Save {
+            path,
+            name,
+            replace,
+        } => {
+            crate::saved::save(&mut out, &path, name.as_deref(), replace)?;
+        }
+        ProfileCommand::List {
+            saved: true,
+            limit,
+            after,
+        } => {
+            crate::saved::list(&mut out, limit, after.as_deref())?;
+        }
+        ProfileCommand::List { saved: false, .. } => {
             for item in Preset::ALL {
                 writeln!(
                     out,
@@ -291,7 +308,7 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
         writeln!(
             out,
             "  {} On-demand approval needs a host application. CLI run and check cannot use this profile.",
-            MessageStyle::Warning.paint("Preview only.")
+            MessageStyle::Attention.paint("Preview only.")
         )?;
     }
     let label = MessageStyle::Info.paint("Network");
@@ -342,7 +359,7 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
                             .map_err(io::Error::other)?;
                         let access = match access {
                             cageforge::FilesystemDecision::Write => {
-                                MessageStyle::Warning.paint("Write")
+                                MessageStyle::Attention.paint("Write")
                             }
                             cageforge::FilesystemDecision::Deny => {
                                 MessageStyle::Error.paint("Deny")

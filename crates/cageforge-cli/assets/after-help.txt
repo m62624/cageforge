@@ -1,6 +1,6 @@
 Examples:
   {example}
-  cageforge-cli explain --config sandbox.toml
-  cageforge-cli profile list
+  {cli} explain --config sandbox.toml
+  {cli} profile list
 {setup_example}
-{setup_note}Use cageforge-cli run --help for launch options or cageforge-cli manual for the full guide.
+{setup_note}Use {cli} run --help for launch options or {cli} manual for the full guide.

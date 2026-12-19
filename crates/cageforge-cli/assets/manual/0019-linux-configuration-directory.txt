@@ -1,0 +1,2 @@
+Saved files live in $XDG_CONFIG_HOME/cageforge/profiles. If XDG_CONFIG_HOME
+is empty or unset, use $HOME/.config/cageforge/profiles.

@@ -16,6 +16,8 @@ mod execution;
 mod inspection;
 mod manual;
 mod presentation;
+#[cfg(feature = "config")]
+mod saved;
 
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
@@ -32,9 +34,14 @@ pub use cli::{
     TraceDetail,
 };
 pub use error::CliError;
+#[cfg(feature = "config")]
+pub use error::SavedConfigError;
 pub use execution::{execute, execute_with_trace};
 
 use presentation::{Presentation, PresentationOptions};
+
+// Cargo derives the default binary name from this package. Never trust argv[0] for examples.
+const CLI_NAME: &str = env!("CARGO_PKG_NAME");
 
 enum CliRunOutcome {
     Status(i32),

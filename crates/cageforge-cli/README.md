@@ -68,6 +68,47 @@ The CLI never discovers project files automatically. `--config` takes
 priority over `CAGEFORGE_CONFIG`. When either selects a file, put all
 permissions and environment settings in that file.
 
+## Save a configuration
+
+Run `cageforge-cli profile` to see the directory for your account. Save
+a trusted file once, then select it by name from any workspace.
+
+```sh
+cageforge-cli profile save sandbox.toml --name work
+cageforge-cli profile list --saved
+cageforge-cli explain --saved work
+cageforge-cli check --saved work
+cageforge-cli run --saved work -- tool arg
+```
+
+The copy keeps all profiles and comments. The original stays where it was.
+Relative workspace paths use the directory where you launch the command.
+Use `--profile NAME` to select a profile inside the file. Unset
+`CAGEFORGE_CONFIG` before using `--saved`.
+
+By default the name comes from the file stem. Use ASCII letters, digits,
+`-` and `_`, starting with a letter or digit. The built-ins `minimal`,
+`read-only`, `workspace` and `build` and Windows device names are reserved.
+For example, `profile save build.toml --name work` lets you use
+`explain --saved work --profile build`. Direct paths still work.
+
+If the name is taken, saving stops. Choose another `--name` to keep both
+copies. To update the saved copy, repeat the command with `--replace`.
+
+```sh
+cageforge-cli profile save sandbox.toml --name work --replace
+```
+
+Use `profile list --saved --limit 10` for a shorter page. Continue with
+`--after NAME` using the last name on the previous page. The default is
+25 names and the maximum is 100. Listing never parses the files.
+
+| Platform | Saved configuration directory |
+| --- | --- |
+| Linux | `$XDG_CONFIG_HOME/cageforge/profiles` or `$HOME/.config/cageforge/profiles` |
+| macOS | `$HOME/Library/Application Support/Cageforge/profiles` |
+| Windows | `%LOCALAPPDATA%\Cageforge\profiles` |
+
 ## Custom profiles
 
 Start with the exported `sandbox.toml` above. For example, append these

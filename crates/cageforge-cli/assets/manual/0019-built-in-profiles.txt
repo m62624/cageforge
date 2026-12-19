@@ -7,9 +7,10 @@ only need to write to dist, create that directory first and select build.
 
 Run profile list to see the names and profile show build to inspect a
 policy. To make a profile for your own tools, save the output of
-cageforge-cli profile export read-only to a trusted TOML file. Set the
+{cli} profile export read-only to a trusted TOML file. Set the
 program, environment and paths for your system in that file. Select it with
---config PATH and, for a named profile, --profile NAME.
+--config PATH or --saved NAME. Select a profile inside that file with
+--profile NAME.
 
 Repeat --read PATH and --write PATH to add paths. Relative paths use the
 workspace and cannot contain parent traversal. Use --net HOST to allow a

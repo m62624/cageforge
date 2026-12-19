@@ -144,6 +144,9 @@ All four built-ins start offline. With no configuration selected,
 `run -- PROGRAM` uses `read-only`. Edit the exported file to
 [create profiles for your tools](crates/cageforge-cli/README.md#custom-profiles).
 Select a trusted file with `--config` or `CAGEFORGE_CONFIG`.
+To [save a copy](crates/cageforge-cli/README.md#save-a-configuration),
+use `cageforge-cli profile save sandbox.toml --name work`. Preview it with
+`cageforge-cli explain --saved work`.
 The [CLI guide](crates/cageforge-cli/README.md#run-without-a-file) shows
 path grants, network destinations and Windows IPC options.
 

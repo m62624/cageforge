@@ -15,6 +15,10 @@ ASSETS = CLI / "assets/manual"
 TOPICS = (
     (9, "Choosing a profile", "PROFILES", None),
     (19, "Built-in profiles", "BUILT-IN PROFILES", None),
+    (19, "Saved configurations", "SAVED CONFIGURATIONS", None),
+    (19, "Linux configuration directory", "CONFIGURATION DIRECTORY", "linux"),
+    (19, "macOS configuration directory", "CONFIGURATION DIRECTORY", "macos"),
+    (19, "Windows configuration directory", "CONFIGURATION DIRECTORY", "windows"),
     (19, "Inspecting a launch", "INSPECTION", None),
     (8, "Program and arguments", "ARGUMENTS", None),
     (6, "Checking access", "ACCESS", None),
@@ -72,7 +76,9 @@ def section(number, heading):
     rendered = "\n\n".join(paragraphs)
     if '"#' in rendered or "`" in rendered:
         raise SystemExit(f"{source}: invalid inline text in {heading!r}")
-    return rendered
+    # Keep the public command spelling in the specs. The compiled manual
+    # supplies the package name in the same way as the CLI help templates.
+    return rendered.replace(CLI.name + " ", "{cli} ")
 
 
 def generate():

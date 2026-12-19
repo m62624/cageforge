@@ -1,14 +1,14 @@
-Run cageforge-cli setup install once. Check the administrator prompt before
+Run {cli} setup install once. Check the administrator prompt before
 approving it. This creates or repairs the sandbox accounts, file
 permissions, firewall rules, protected resources and installation marker.
-Use cageforge-cli setup status to check the result.
+Use {cli} setup status to check the result.
 
 A normal run verifies the installation without requesting elevation. If it
 is missing or stale, run the install command again. The terminal shows this
 instruction on failure. JSON output keeps the typed error.
 
 After all sandbox processes and backends stop, use
-cageforge-cli setup uninstall to remove Cageforge-owned resources. This
+{cli} setup uninstall to remove Cageforge-owned resources. This
 leaves the CLI executable in place.
 
 Direct and proxy networking require a compatible process security
