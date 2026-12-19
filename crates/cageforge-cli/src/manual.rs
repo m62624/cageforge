@@ -99,6 +99,14 @@ pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
     if cfg!(feature = "config") {
         page.section("EXAMPLES")?;
         page.entry(
+            "cageforge-cli explain --preset build -- tool",
+            "Preview the build policy without running the program.",
+        )?;
+        page.entry(
+            "cageforge-cli profile export rust",
+            "Write the built-in Cargo profile to stdout as TOML.",
+        )?;
+        page.entry(
             "cageforge-cli run --config sandbox.toml -- cargo test",
             "Run the test suite with the default profile in sandbox.toml.",
         )?;
@@ -108,7 +116,7 @@ pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
         )?;
     } else {
         page.paragraph(
-            "This build lacks the config feature. Run, schema and permissions require it.",
+            "This build lacks the config feature. Run, profile, check, explain, doctor, schema and permissions require it.",
         )?;
     }
     for &(title, body) in topics::TOPICS {

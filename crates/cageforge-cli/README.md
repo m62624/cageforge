@@ -2,10 +2,68 @@
 
 # cageforge-cli
 
-`cageforge-cli` runs one command and its descendants under a TOML profile.
+`cageforge-cli` runs one command and its descendants under a built-in or trusted TOML profile.
 Pass the program and arguments after `--`. The CLI keeps each argument intact.
 Use the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
 to select runtime files, workspace access, local IPC and network rules.
+
+## Run without a file
+
+Start with `cageforge-cli doctor` to check local prerequisites. With
+`CAGEFORGE_CONFIG` unset, these examples need no profile file.
+
+```sh
+# Linux or macOS with a system Python installation
+cageforge-cli run -- /bin/echo hello
+cageforge-cli run -- python3 script.py
+cageforge-cli run --read ./assets --write ./dist -- python3 build.py
+cageforge-cli explain --net api.github.com -- curl https://api.github.com
+cageforge-cli explain --env NODE_ENV=production -- node app.js
+```
+
+The default `read-only` profile grants read access to the current directory
+and platform runtime. It starts offline with core environment variables.
+Run from a directory whose contents the program may read. Path and network
+flags are repeatable. Create writable output directories before starting.
+`--net` adds a gateway destination. Command-line variables may be visible
+to other processes, so keep secrets out of `--env`.
+
+On Windows, [install the resources](#windows-first-time-setup) first.
+Strict pipe isolation blocks launch. If you accept the sandbox token and
+pipe ACLs as the boundary, opt in explicitly.
+
+```powershell
+cageforge-cli run --windows-os-pipes -- C:\Windows\System32\cmd.exe /d /c echo hello
+```
+
+A networked Windows command also needs `--windows-os-sockets` to delegate
+pathname socket access. Neither delegation is implicit in a preset.
+
+## Inspect and export profiles
+
+```sh
+cageforge-cli profile list
+cageforge-cli profile show rust
+cageforge-cli explain --preset rust -- cargo check
+cageforge-cli profile export rust > sandbox.toml
+cageforge-cli check --config sandbox.toml
+cageforge-cli run --config sandbox.toml -- cargo check
+```
+
+`minimal` reads only the platform runtime and starts in its system directory.
+`workspace` grants writes with Git metadata protected. `build` writes under
+`dist`. `python` and `node` disable bytecode writes and the compile cache,
+respectively. `rust` sets Cargo offline and allows writes under `target`.
+Presets do not search for toolchains or open home directories. For a build
+that needs extra SDKs or caches, export the profile and edit its paths.
+On Windows, set the [pipe policy](#windows-named-pipes) in the file.
+
+`explain` shows policy rules with argument and environment values hidden.
+`check` attempts native preparation without running the program or granting
+permission. A file without a command uses a system executable as a probe.
+The CLI never discovers project files automatically. `--config` takes
+priority over `CAGEFORGE_CONFIG`. When either selects a file, put all
+permissions and environment settings in that file.
 
 ## Offline help
 

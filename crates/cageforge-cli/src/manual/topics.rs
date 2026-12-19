@@ -6,13 +6,59 @@ pub(super) const TOPICS: &[(&str, &str)] = &[
     // 0009 - Choosing a profile
     (
         "PROFILES",
-        r#"Point --config PATH at a trusted TOML file. You can set CAGEFORGE_CONFIG
+        r#"If you supply only a command, cageforge-cli run -- PROGRAM uses the built-in
+read-only profile. Select another with --preset NAME. The CLI never searches
+the project for configuration files.
+
+Point --config PATH at a trusted TOML file. You can set CAGEFORGE_CONFIG
 instead. A command-line path takes priority. Select a profile with
 --profile NAME. If you omit the name, the file must set default_profile.
+
+A file supplies the entire policy. You cannot combine it with a preset,
+additional paths, network destinations or environment overrides on the
+command line. This also applies when CAGEFORGE_CONFIG selects the file.
 
 Use cageforge-cli schema to get the JSON Schema for your installed version.
 Check field names against it. A matching schema does not guarantee that the
 host can enforce the selected policy."#,
+    ),
+    // 0019 - Built-in profiles
+    (
+        "BUILT-IN PROFILES",
+        r#"Run profile list to see the names and profile show rust to inspect a policy.
+Save the exact TOML with profile export rust. Edit the saved file and pass
+it with --config. The exported file has its own default profile.
+
+All presets start offline. minimal reads the platform runtime and starts in
+its system directory. read-only also reads the workspace. workspace allows
+edits while protecting Git metadata. build grants writes in dist and rust in
+target. Create output directories before launch. python disables bytecode
+writes, node disables its compile cache and rust sets Cargo offline. These
+three include a default program. They do not discover language installations
+or grant access to home directories.
+
+Repeat --read PATH and --write PATH to add paths. Relative paths use the
+workspace and cannot contain parent traversal. Use --net HOST to allow a
+destination through the restricted gateway. Use --env NAME=VALUE for a
+variable. Command-line values may be visible to other processes. Avoid
+secrets. A file-based policy is required for explicit denies and approval."#,
+    ),
+    // 0019 - Inspecting a launch
+    (
+        "INSPECTION",
+        r#"Use explain with the same profile and argv as run to see the selected
+program, directories, environment mode, stdin, approval and access rules.
+Argument and environment values stay hidden. Paths, domains and the program
+name remain visible. A policy preview cannot predict every native denial.
+
+Use check to resolve the inputs and attempt native preparation. A policy
+without a program uses a system program as a probe. Neither command runs the
+requested workload, opens the grant store or asks for approval. Omit
+--approve and --permission-store. A successful check cannot guarantee that a
+later launch will succeed.
+
+Run doctor to check backend resources on this host. Optional capabilities
+are reported separately. Review them for the profile you intend to run."#,
     ),
     // 0008 - Program and arguments
     (
@@ -102,7 +148,13 @@ alone does not authorize a socket connection."#,
     #[cfg(target_os = "windows")]
     (
         "NAMED PIPES",
-        r#"The default strict mode blocks launch when the host cannot isolate named
+        r#"With built-in profiles, --windows-os-pipes explicitly delegates named pipes
+to the Windows token and pipe ACLs. Strict mode remains the default. A
+networked command also needs --windows-os-sockets to delegate pathname
+sockets to Windows. The latter option requires --net. Neither option can
+change a file-based profile.
+
+The default strict mode blocks launch when the host cannot isolate named
 pipes. Only the policy owner can select
 windows_named_pipe_mode = "os_policy". That mode permits any pipe the
 sandbox token can open under Windows permissions. It cannot enforce a list

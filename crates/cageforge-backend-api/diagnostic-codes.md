@@ -317,6 +317,8 @@ or advice is inferred from the fallback code itself.
 | cli_usage_error | configuration | config_load |
 | cli_config_feature_required | unsupported | config_load |
 | cli_missing_command | configuration | config_resolve |
+| cli_invalid_options | configuration | config_resolve |
+| cli_launch_rejected | configuration | config_resolve |
 | cli_invalid_command | configuration | config_resolve |
 | cli_invalid_workspace_root | configuration | config_resolve |
 | cli_store_path_unavailable | configuration | config_resolve |

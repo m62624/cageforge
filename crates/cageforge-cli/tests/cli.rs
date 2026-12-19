@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#[cfg(all(
+    feature = "config",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+#[path = "cli/native_launch.rs"]
+mod native_launch;
+
 use std::ffi::OsString;
 use std::process::Command as ProcessCommand;
 
@@ -46,8 +53,26 @@ fn parses_explicit_argv_without_shell_interpretation() {
 
 #[test]
 fn requires_a_config_path_for_run() {
-    let result = Cli::try_parse_from(["cageforge-cli", "run", "--", "true"]);
+    assert!(Cli::try_parse_from(["cageforge-cli", "run", "true"]).is_err());
+    // Selecting a file-owned profile still requires a configuration path.
+    let result = Cli::try_parse_from([
+        "cageforge-cli",
+        "run",
+        "--profile",
+        "isolated",
+        "--",
+        "true",
+    ]);
     assert!(result.is_err());
+    let cli = Cli::try_parse_from(["cageforge-cli", "run", "--", "true"]).unwrap();
+    assert!(matches!(
+        cli.command,
+        Command::Run(RunArgs {
+            config: None,
+            preset: None,
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -122,6 +147,8 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
     assert!(!text.contains("github.com"));
     for section in [
         "PROFILES",
+        "BUILT-IN PROFILES",
+        "INSPECTION",
         "ARGUMENTS",
         "ACCESS",
         "APPROVAL",
@@ -1391,4 +1418,179 @@ fn live_log_appends_independent_runs_and_preserves_terminal_output() {
         .collect::<Vec<_>>()
         .join("\n");
     insta::assert_snapshot!("live_trace_jsonl", lines);
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn profiles_export_the_exact_document_used_by_the_resolver() {
+    let profile = |args: &[&str]| {
+        let result = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .env("CAGEFORGE_CONFIG", "absent.toml")
+            .arg("profile")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let list = profile(&["list"]);
+    insta::assert_snapshot!("builtin_profiles", list);
+    for item in cageforge::Preset::ALL {
+        let name = item.name();
+        let exported = profile(&["export", name]);
+        assert_eq!(exported, item.toml());
+        let parsed = Config::from_toml(&exported)
+            .unwrap()
+            .resolve_default_for_platform(PlatformId::current().unwrap())
+            .unwrap();
+        assert_eq!(parsed.policy(), item.resolve().unwrap().policy());
+        let shown = profile(&["show", name]);
+        assert!(shown.contains(item.description()));
+        assert!(shown.contains(&exported));
+        if item == cageforge::Preset::Rust {
+            insta::assert_snapshot!("export_rust", exported);
+        }
+    }
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn inspection_ignores_project_files_and_hides_arguments_and_values() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("sandbox.toml");
+    std::fs::write(&path, "invalid").unwrap();
+    let result = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .current_dir(temp.path())
+        .env_remove("CAGEFORGE_CONFIG")
+        .args([
+            "explain",
+            "--read",
+            "assets",
+            "--write",
+            "dist",
+            "--net",
+            "example.org",
+            "--env",
+            "MODE=private-value",
+            "--",
+            "tool",
+            "private-arg",
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let text = String::from_utf8(result.stdout).unwrap();
+    for fragment in [
+        "tool",
+        "1 argument hidden",
+        "assets",
+        "dist",
+        "example.org",
+        "Restricted",
+        "Protected",
+        "Core",
+    ] {
+        assert!(text.contains(fragment), "{text}");
+    }
+    assert!(!text.contains("private-"));
+    assert!(result.stderr.is_empty());
+    let failing = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .arg("check")
+        .arg("--config")
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(!failing.status.success());
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn explicit_and_environment_selected_files_reject_inline_permissions() {
+    for operation in ["check", "run", "explain"] {
+        for pair in [
+            ["--read", "."],
+            ["--write", "out"],
+            ["--net", "example.org"],
+            ["--env", "TOKEN=private-value"],
+            ["--preset", "workspace"],
+        ] {
+            for environment in [true, false] {
+                let mut command = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"));
+                command.env_remove("CAGEFORGE_CONFIG").arg(operation);
+                if environment {
+                    command.env("CAGEFORGE_CONFIG", "absent.toml");
+                } else {
+                    command.args(["--config", "absent.toml"]);
+                }
+                let result = command
+                    .args(pair)
+                    .args(["--", "never-run"])
+                    .output()
+                    .unwrap();
+                assert_eq!(result.status.code(), Some(2), "{result:?}");
+                let text = String::from_utf8(result.stderr).unwrap();
+                assert!(text.contains("cli_usage_error"), "{text}");
+                assert!(!text.contains("private-value"));
+            }
+        }
+    }
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn malformed_presets_and_environment_inputs_return_safe_diagnostics() {
+    for pair in [["--preset", "private-value"], ["--env", "private-value"]] {
+        let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .env_remove("CAGEFORGE_CONFIG")
+            .args(["--diagnostic-format=json", "explain"])
+            .args(pair)
+            .args(["--", "tool"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(report["code"], "cli_invalid_options");
+        assert!(!report.to_string().contains("private-value"));
+    }
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn inspection_cannot_approve_or_open_a_store() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("policy.toml");
+    let store = temp.path().join("grants.json");
+    std::fs::write(
+        &path,
+        r#"
+        default_profile = "private"
+        [profiles.private.approval]
+        mode = "preflight"
+        [profiles.private.command]
+        program = "template"
+        [profiles.private.command.stdio]
+        stdin = "null"
+    "#,
+    )
+    .unwrap();
+    let mut cmd = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"));
+    cmd.arg("explain").arg("--config").arg(&path);
+    let result = cmd.args(["--", "override"]).output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let text = String::from_utf8(result.stdout).unwrap();
+    for keyword in ["override", "Preflight", "Null"] {
+        assert!(text.contains(keyword), "{text}");
+    }
+    assert!(!text.contains("template"));
+    for operation in ["check", "explain"] {
+        for flag in ["--approve", "--permission-store"] {
+            let mut cmd = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"));
+            cmd.arg(operation).arg("--config").arg(&path).arg(flag);
+            if flag == "--permission-store" {
+                cmd.arg(&store);
+            }
+            assert!(!cmd.output().unwrap().status.success());
+            assert!(!store.exists());
+        }
+    }
 }

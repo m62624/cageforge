@@ -2,10 +2,9 @@
 
 //! Thin command-line adapter for the public Cageforge facade.
 //!
-//! [`run`] loads an explicit TOML profile, accepts one explicit argv command,
-//! and sends it through the matching OS-native Cageforge backend. The crate
-//! owns CLI parsing and presentation only; policy, composition, and native
-//! enforcement remain in the existing Cageforge crates.
+//! [`run`] selects a built-in or explicit TOML profile and dispatches the
+//! command to the native backend. The CLI handles arguments and reporting.
+//! The Rust facade binds host paths, policy and approval to the command.
 
 #![doc = include_str!("../README.md")]
 #![deny(missing_docs)]
@@ -13,6 +12,8 @@
 mod cli;
 mod error;
 mod execution;
+#[cfg(feature = "config")]
+mod inspection;
 mod manual;
 mod presentation;
 
@@ -27,7 +28,8 @@ use cageforge::{TraceOperation, TraceOutcome};
 pub use cli::SetupCommand;
 pub use cli::{
     Cli, ColorMode, Command, DiagnosticFormat, ManualFormat, PermissionsCommand,
-    PermissionsListArgs, PermissionsRevokeAllArgs, PermissionsRevokeArgs, RunArgs, TraceDetail,
+    PermissionsListArgs, PermissionsRevokeAllArgs, PermissionsRevokeArgs, ProfileCommand, RunArgs,
+    TraceDetail,
 };
 pub use error::CliError;
 pub use execution::{execute, execute_with_trace};

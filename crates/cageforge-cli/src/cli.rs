@@ -41,8 +41,17 @@ pub struct Cli {
 /// Supported CLI operations.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Resolve a TOML profile and run one explicit program.
+    /// Run a program with a built-in or trusted TOML profile.
     Run(RunArgs),
+    /// Validate a profile and native preparation without running the program.
+    Check(RunArgs),
+    /// Show the selected command and resolved permissions without launching.
+    Explain(RunArgs),
+    /// Check the native backend and host prerequisites.
+    Doctor,
+    /// List, inspect or export built-in profiles.
+    #[command(subcommand)]
+    Profile(ProfileCommand),
     /// Print the JSON schema for Cageforge TOML profiles.
     Schema,
     /// Read the offline manual for this operating system.
@@ -58,6 +67,23 @@ pub enum Command {
     #[cfg(target_os = "windows")]
     #[command(subcommand)]
     Setup(SetupCommand),
+}
+
+/// Built-in profile operations. These never load a project configuration.
+#[derive(Debug, Subcommand)]
+pub enum ProfileCommand {
+    /// List available profiles.
+    List,
+    /// Describe a built-in profile and its rules.
+    Show {
+        /// Built-in name.
+        name: String,
+    },
+    /// Write a standalone TOML document to stdout.
+    Export {
+        /// Built-in name.
+        name: String,
+    },
 }
 
 /// Persistent permission-store management operations.
@@ -161,12 +187,48 @@ pub enum SetupCommand {
 #[derive(Debug, clap::Args)]
 pub struct RunArgs {
     /// TOML file that defines the sandbox policy.
-    #[arg(long, env = "CAGEFORGE_CONFIG", value_name = "PATH")]
-    pub config: PathBuf,
+    #[arg(
+        long,
+        env = "CAGEFORGE_CONFIG",
+        hide_env_values = true,
+        value_name = "PATH",
+        required_unless_present_any = ["command", "preset"]
+    )]
+    pub config: Option<PathBuf>,
 
-    /// Profile to use instead of the default.
-    #[arg(long, value_name = "NAME")]
+    /// Select a named profile from the file.
+    #[arg(long, requires = "config", value_name = "NAME")]
     pub profile: Option<String>,
+
+    /// Use a built-in policy (default read-only).
+    #[arg(long, conflicts_with = "config", value_name = "NAME")]
+    pub preset: Option<String>,
+
+    /// Grant read access to a path under a built-in policy.
+    #[arg(long, conflicts_with = "config", value_name = "PATH")]
+    pub read: Vec<PathBuf>,
+
+    /// Grant write access to a path under a built-in policy.
+    #[arg(long, conflicts_with = "config", value_name = "PATH")]
+    pub write: Vec<PathBuf>,
+
+    /// Allow an outbound domain pattern through the gateway.
+    #[arg(long, conflicts_with = "config", value_name = "HOST[:PORT]")]
+    pub net: Vec<String>,
+
+    /// Set one variable in a built-in profile.
+    #[arg(long, conflicts_with = "config", value_name = "NAME=VALUE")]
+    pub env: Vec<String>,
+
+    /// Delegate named pipes to the Windows token and pipe ACLs.
+    #[cfg(target_os = "windows")]
+    #[arg(long, conflicts_with = "config")]
+    pub windows_os_pipes: bool,
+
+    /// Delegate pathname sockets to Windows for networked commands.
+    #[cfg(target_os = "windows")]
+    #[arg(long, conflicts_with = "config", requires = "net")]
+    pub windows_os_sockets: bool,
 
     /// Approve without prompting. Use only from a trusted host.
     #[arg(long)]
@@ -179,7 +241,7 @@ pub struct RunArgs {
     /// Program and native argv values after `--`. Shell syntax is not
     /// interpreted; use an explicit shell executable when one is intended.
     #[arg(
-        trailing_var_arg = true,
+        last = true,
         value_name = "PROGRAM [ARGS...]",
         help = "Pass argv after -- without shell parsing"
     )]
@@ -202,6 +264,7 @@ fn after_help() -> String {
     format!(
         r#"Examples:
   cageforge-cli run --config sandbox.toml -- cargo test
+  cageforge-cli profile list
 {setup_example}  cageforge-cli permissions list
 
 {setup_note}With approval.mode = "preflight", review the request before launch.

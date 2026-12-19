@@ -12,6 +12,8 @@ OUTPUT = ROOT / "crates/cageforge-cli/src/manual/topics.rs"
 # Specification, exact heading, manual section, optional compilation target.
 TOPICS = (
     (9, "Choosing a profile", "PROFILES", None),
+    (19, "Built-in profiles", "BUILT-IN PROFILES", None),
+    (19, "Inspecting a launch", "INSPECTION", None),
     (8, "Program and arguments", "ARGUMENTS", None),
     (6, "Checking access", "ACCESS", None),
     (14, "First run", "LINUX", "linux"),

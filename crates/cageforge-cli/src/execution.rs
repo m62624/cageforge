@@ -3,15 +3,15 @@
 //! Translation from CLI values to the existing Cageforge execution API.
 
 #[cfg(feature = "config")]
-use std::ffi::OsString;
-#[cfg(feature = "config")]
 use std::io::{self, IsTerminal, Write};
 #[cfg(feature = "config")]
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "config")]
+use crate::cli::RunArgs;
 #[cfg(target_os = "windows")]
 use crate::cli::SetupCommand;
-use crate::cli::{Cli, Command, PermissionsCommand, RunArgs};
+use crate::cli::{Cli, Command, PermissionsCommand};
 #[cfg(feature = "config")]
 use crate::cli::{PermissionsListArgs, PermissionsRevokeAllArgs, PermissionsRevokeArgs};
 use crate::error::CliError;
@@ -42,12 +42,17 @@ const MACOS_LIBRARY_DIRECTORY: &str = "Library";
 const MACOS_APPLICATION_SUPPORT_DIRECTORY: &str = "Application Support";
 
 #[cfg(feature = "config")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Run,
+    Check,
+    Explain,
+}
+
+#[cfg(feature = "config")]
 struct Invocation {
-    command: cageforge::CommandRequest,
-    effective: cageforge::EffectiveSandbox,
-    context: cageforge::PathResolutionContext,
-    gateway: cageforge::GatewayConfig,
-    source: cageforge::ProfileSourceContext,
+    launch: cageforge::AuthorizedLaunch,
+    source: Option<cageforge::ProfileSourceContext>,
 }
 
 /// Executes a parsed CLI request and returns the historical eight-bit
@@ -78,13 +83,36 @@ pub(crate) fn execute_inner(
         Command::Permissions(_) => Some(TraceOperation::PermissionStore),
         #[cfg(target_os = "windows")]
         Command::Setup(_) => Some(TraceOperation::Setup),
-        Command::Manual { .. } => None,
+        Command::Manual { .. }
+        | Command::Profile(_)
+        | Command::Check(_)
+        | Command::Explain(_)
+        | Command::Doctor => None,
     };
     if let (Some(recorder), Some(operation)) = (trace.as_deref_mut(), &operation) {
         recorder.record(operation.clone(), TraceOutcome::Started);
     }
     let result = match cli.command {
-        Command::Run(args) => execute_run(args, trace.as_deref_mut(), presentation),
+        #[cfg(feature = "config")]
+        Command::Run(args) => execute_run(args, Action::Run, trace.as_deref_mut(), presentation),
+        #[cfg(feature = "config")]
+        Command::Explain(args) => {
+            execute_run(args, Action::Explain, trace.as_deref_mut(), presentation)
+        }
+        #[cfg(feature = "config")]
+        Command::Check(args) => {
+            execute_run(args, Action::Check, trace.as_deref_mut(), presentation)
+        }
+        #[cfg(feature = "config")]
+        Command::Doctor => crate::inspection::doctor(),
+        #[cfg(feature = "config")]
+        Command::Profile(command) => crate::inspection::profile(command),
+        #[cfg(not(feature = "config"))]
+        Command::Run(_)
+        | Command::Check(_)
+        | Command::Explain(_)
+        | Command::Profile(_)
+        | Command::Doctor => Err(CliError::ConfigFeatureRequired),
         Command::Schema => execute_schema(),
         Command::Manual { format } => {
             crate::manual::write(std::io::stdout().lock(), format)?;
@@ -218,130 +246,132 @@ fn execute_permissions_revoke_all(
 #[cfg(feature = "config")]
 fn execute_run(
     args: RunArgs,
+    action: Action,
     mut trace: Option<&mut DiagnosticTraceRecorder>,
     presentation: &mut Presentation,
 ) -> Result<i32, CliError> {
-    let config = observe(&mut trace, TraceOperation::LoadConfiguration, || {
-        cageforge::Config::from_file_reported(&args.config)
-    })?;
-    let platform = cageforge::PlatformId::current().map_err(|error| {
-        CliError::Config(cageforge::ConfigError::InvalidValue {
-            profile: args.profile.clone().unwrap_or_else(|| "default".to_owned()),
-            field: "platform".to_owned(),
-            value: error.to_string(),
-            context: None,
+    use cageforge::{PermissionMode, SandboxRuntime};
+    if action != Action::Run && (args.approve || args.permission_store.is_some()) {
+        return Err(CliError::InvalidOptions);
+    }
+    let platform = cageforge::PlatformId::current().map_err(cageforge::PreflightError::from)?;
+    let (runtime, source, digest) = if let Some(path) = args.config.as_ref() {
+        // Enforce this at the adapter boundary as well as in clap. Embedders
+        // can construct RunArgs directly without using the process parser.
+        if crate::inspection::has_overrides(&args) {
+            return Err(CliError::InvalidOptions);
+        }
+        let config = observe(&mut trace, TraceOperation::LoadConfiguration, || {
+            cageforge::Config::from_file_reported(path)
+        })?;
+        let profile = observe(&mut trace, TraceOperation::ResolveProfile, || {
+            match args.profile.as_deref() {
+                Some(name) => config.resolve_for_platform(name, platform),
+                None => config.resolve_default_for_platform(platform),
+            }
         })
-    })?;
-    let profile = observe(&mut trace, TraceOperation::ResolveProfile, || {
-        match args.profile.as_deref() {
-            Some(name) => config.resolve_for_platform(name, platform),
-            None => config.resolve_default_for_platform(platform),
+        .map_err(|error| config.report_error(error))?;
+        let cwd = std::env::current_dir()?;
+        let minimal = platform_minimal_root(&cwd)?;
+        let runtime = observe(&mut trace, TraceOperation::ComposePolicy, || {
+            SandboxRuntime::from_profile(&profile, &cwd, Some(&minimal))
+        })?;
+        let digest = (profile.approval().mode() == PermissionMode::Preflight)
+            .then(|| config.source_fingerprint(cageforge::sha256_digest));
+        (runtime, Some(profile.source_context().clone()), digest)
+    } else {
+        if args.profile.is_some() {
+            return Err(CliError::InvalidOptions);
         }
-    })
-    .map_err(|error| config.report_error(error))?;
-    let command = command_from_args(&profile, args.command)?;
-    let source = profile
-        .source_context()
-        .clone()
-        .with_command(command.command().program().to_string_lossy().into_owned());
-    let current_directory = std::env::current_dir()?;
-    let workspace_roots = profile
-        .resolve_workspace_roots(&current_directory)
-        .map_err(cageforge::RuntimeInputError::from)?;
-    let context = runtime_context(
-        &current_directory,
-        &workspace_roots,
-        profile.executable_roots(),
-    )?;
-    let environment = command.environment().clone();
-    let mut ceiling = cageforge::PolicyCeiling::new(profile.policy().clone(), environment.clone());
-    if !workspace_roots.is_empty() {
-        ceiling = ceiling.with_workspace_roots(workspace_roots.clone())?;
+        let runtime = observe(&mut trace, TraceOperation::ComposePolicy, || {
+            crate::inspection::builtin(&args)
+        })?;
+        (runtime, None, None)
+    };
+    let mut argv = args.command;
+    let missing = argv.is_empty() && runtime.template().is_none();
+    if missing {
+        if action == Action::Run {
+            return Err(CliError::MissingCommand);
+        }
+        argv.push(crate::inspection::probe_program()?);
     }
-    let mut composition =
-        cageforge::CompositionRequest::new(profile.policy(), &environment, &ceiling);
-    if !workspace_roots.is_empty() {
-        composition = composition.with_workspace_roots(workspace_roots)?;
+    let launch = runtime.plan(argv)?.terminal();
+    let source = source.map(|s| {
+        s.with_command(
+            launch
+                .command()
+                .command()
+                .program()
+                .to_string_lossy()
+                .into_owned(),
+        )
+    });
+    let settings = launch.approval();
+    if !matches!(
+        settings.mode(),
+        PermissionMode::Disabled | PermissionMode::Preflight
+    ) {
+        return Err(cageforge::PreflightError::UnsupportedMode(settings.mode()).into());
     }
-    let effective = observe(&mut trace, TraceOperation::ComposePolicy, || {
-        cageforge::compose(composition)
-    })?;
-    let effective = match profile.approval().mode() {
-        cageforge::PermissionMode::Disabled => effective,
-        cageforge::PermissionMode::Preflight => {
-            let config_bytes = std::fs::read(&args.config)?;
-            let executable_bytes = std::fs::read(std::env::current_exe()?)?;
-            let program = command.command().program().to_string_lossy().into_owned();
-            let identity = cageforge::PreflightIdentity::new(
-                "cageforge-cli",
-                env!("CARGO_PKG_VERSION"),
-                cageforge::sha256_digest(&executable_bytes),
-                cageforge::sha256_digest(&config_bytes),
-                platform,
-                std::env::consts::ARCH,
-            );
-            let plan = cageforge::PreflightPlan::from_policy_with_ceiling(
-                profile.policy(),
-                &context,
-                effective,
-                &environment,
-                &ceiling,
-                identity,
-            )?
-            .with_process_program(program)?;
-            let store_path = permission_store_path(args.permission_store.as_deref())?;
-            let store = cageforge::PermissionStore::open(store_path)?;
-            let grant = match store.get(plan.request())? {
-                Some(grant) => grant,
-                None => {
-                    if args.approve
-                        || prompt_for_approval(
-                            plan.request(),
-                            profile.approval().timeout_ms(),
-                            presentation,
-                        )?
-                    {
-                        let scope = match profile.approval().persistence() {
-                            cageforge::ApprovalPersistence::Launch => {
-                                cageforge::PermissionScope::Launch
-                            }
-                            cageforge::ApprovalPersistence::Session => {
-                                cageforge::PermissionScope::Session
-                            }
-                            cageforge::ApprovalPersistence::Persistent => {
-                                cageforge::PermissionScope::Persistent
-                            }
-                        };
-                        let grant = cageforge::GrantAuthority::new()
-                            .approve_with(
-                                plan.request(),
-                                plan.request().capabilities().clone(),
-                                scope,
-                                None,
-                            )
-                            .map_err(cageforge::PreflightError::from)?;
-                        if scope == cageforge::PermissionScope::Persistent {
-                            store.put(&grant, plan.request())?;
+    match action {
+        Action::Explain => return crate::inspection::explain(&launch, missing),
+        Action::Check => return crate::inspection::check(&launch, missing),
+        Action::Run => {}
+    }
+    let approval = if let Some(digest) = digest {
+        let executable_bytes = std::fs::read(std::env::current_exe()?)?;
+        let identity = cageforge::PreflightIdentity::new(
+            "cageforge-cli",
+            env!("CARGO_PKG_VERSION"),
+            cageforge::sha256_digest(&executable_bytes),
+            digest,
+            platform,
+            std::env::consts::ARCH,
+        );
+        let plan = launch.preflight(identity.clone())?;
+        let store_path = permission_store_path(args.permission_store.as_deref())?;
+        let store = cageforge::PermissionStore::open(store_path)?;
+        let grant = match store.get(plan.request())? {
+            Some(grant) => grant,
+            None => {
+                if args.approve
+                    || prompt_for_approval(plan.request(), settings.timeout_ms(), presentation)?
+                {
+                    let scope = match settings.persistence() {
+                        cageforge::ApprovalPersistence::Launch => {
+                            cageforge::PermissionScope::Launch
                         }
-                        grant
-                    } else {
-                        return Err(CliError::PermissionDenied);
+                        cageforge::ApprovalPersistence::Session => {
+                            cageforge::PermissionScope::Session
+                        }
+                        cageforge::ApprovalPersistence::Persistent => {
+                            cageforge::PermissionScope::Persistent
+                        }
+                    };
+                    let grant = cageforge::GrantAuthority::new()
+                        .approve_with(
+                            plan.request(),
+                            plan.request().capabilities().clone(),
+                            scope,
+                            None,
+                        )
+                        .map_err(cageforge::PreflightError::from)?;
+                    if scope == cageforge::PermissionScope::Persistent {
+                        store.put(&grant, plan.request())?;
                     }
+                    grant
+                } else {
+                    return Err(CliError::PermissionDenied);
                 }
-            };
-            plan.authorize(grant)?.effective().clone()
-        }
-        mode => {
-            return Err(CliError::Preflight(
-                cageforge::PreflightError::UnsupportedMode(mode),
-            ));
-        }
+            }
+        };
+        Some((identity, grant))
+    } else {
+        None
     };
     let invocation = Invocation {
-        command,
-        effective,
-        context,
-        gateway: profile.network_gateway().clone(),
+        launch: launch.into_authorized(approval)?,
         source,
     };
     execute_native(invocation, trace, presentation)
@@ -558,96 +588,8 @@ fn warn_if_windows_setup_is_unavailable(
     }
 }
 
-#[cfg(not(feature = "config"))]
-fn execute_run(
-    _args: RunArgs,
-    _trace: Option<&mut DiagnosticTraceRecorder>,
-    _presentation: &mut Presentation,
-) -> Result<i32, CliError> {
-    Err(CliError::ConfigFeatureRequired)
-}
-
 #[cfg(feature = "config")]
-fn command_from_args(
-    profile: &cageforge::ResolvedProfile,
-    command: Vec<OsString>,
-) -> Result<cageforge::CommandRequest, CliError> {
-    let request = match (profile.command(), command.is_empty()) {
-        (Some(template), true) => template.clone(),
-        (Some(template), false) => template.with_argv(command)?,
-        (None, false) => cageforge::CommandRequest::from_argv(command)?,
-        (None, true) => return Err(CliError::MissingCommand),
-    };
-    // Only change the child request. The host still reads preflight approval
-    // from its own terminal before launch.
-    let request = request.with_stdio(cageforge::StdioSpec::inherited());
-    Ok(
-        if profile.configured_stdin() == Some(cageforge::StdioMode::Null) {
-            request.without_stdin()
-        } else {
-            request
-        },
-    )
-}
-
-#[cfg(feature = "config")]
-fn runtime_context(
-    current_directory: &Path,
-    workspace_roots: &[PathBuf],
-    executable_roots: &[PathBuf],
-) -> Result<cageforge::PathResolutionContext, CliError> {
-    let mut context = cageforge::PathResolutionContext::new()
-        .with_root(platform_root(current_directory))?
-        .with_minimal_path(platform_minimal_root(current_directory)?)?
-        .with_current_directory(current_directory.to_path_buf())?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        context = context
-            .with_tmpdir(std::env::temp_dir())?
-            .with_slash_tmp(PathBuf::from("/tmp"))?;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        for path in cageforge::linux_minimal_runtime_aliases() {
-            context = context.with_minimal_path(path)?;
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        context = context.with_tmpdir(std::env::temp_dir())?;
-    }
-    for root in workspace_roots {
-        context = context.with_workspace_root(root.clone())?;
-    }
-    for root in executable_roots {
-        context = context.with_executable_root(root.clone())?;
-    }
-    Ok(context)
-}
-
-#[cfg(feature = "config")]
-fn platform_root(current_directory: &Path) -> PathBuf {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        let _ = current_directory;
-        PathBuf::from("/")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        current_directory
-            .ancestors()
-            .last()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from(r"C:\"))
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    {
-        current_directory.to_path_buf()
-    }
-}
-
-#[cfg(feature = "config")]
-fn platform_minimal_root(current_directory: &Path) -> Result<PathBuf, CliError> {
+pub(crate) fn platform_minimal_root(current_directory: &Path) -> Result<PathBuf, CliError> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         let _ = current_directory;
@@ -680,8 +622,10 @@ fn execute_native(
     presentation: &mut Presentation,
 ) -> Result<i32, CliError> {
     let source = invocation.source.clone();
-    execute_native_inner(invocation, trace, presentation)
-        .map_err(|error| enrich_native_error(source, error))
+    execute_native_inner(invocation, trace, presentation).map_err(|error| match source {
+        Some(source) => enrich_native_error(source, error),
+        None => error,
+    })
 }
 
 #[cfg(all(
@@ -696,11 +640,7 @@ fn execute_native_inner(
     if let (Some(recorder), Some(backend)) = (trace.as_deref_mut(), TraceBackend::current()) {
         recorder.set_backend(backend);
     }
-    let config = cageforge::NativeSandboxConfig::new().with_network_gateway(invocation.gateway);
-    #[cfg(target_os = "linux")]
-    let config = config.with_hardening_helper_path(std::env::current_exe()?);
-    #[cfg(target_os = "macos")]
-    let config = config.with_helper_executable(std::env::current_exe()?)?;
+    let config = crate::inspection::native_config(invocation.launch.gateway().clone())?;
     let backend = observe(&mut trace, TraceOperation::InitializeBackend, || {
         let backend = cageforge::native_sandbox_with(config);
         #[cfg(target_os = "windows")]
@@ -708,10 +648,9 @@ fn execute_native_inner(
             backend.inspect_err(|error| warn_if_windows_setup_is_unavailable(error, presentation));
         backend
     })?;
-    let request = cageforge::BackendRequest::new(&invocation.command, &invocation.effective);
     let mut child = backend.launch_with_warnings(
-        request,
-        &invocation.context,
+        invocation.launch.request(),
+        invocation.launch.context(),
         trace.as_deref_mut(),
         &mut |warning| presentation.launch_warning(warning),
     )?;
@@ -747,14 +686,8 @@ fn execute_native(
     _trace: Option<&mut DiagnosticTraceRecorder>,
     _presentation: &mut Presentation,
 ) -> Result<i32, CliError> {
-    let Invocation {
-        command,
-        effective,
-        context,
-        gateway,
-        source,
-    } = _invocation;
-    drop((command, effective, context, gateway, source));
+    let Invocation { launch, source } = _invocation;
+    drop((launch, source));
     Err(CliError::NativeSandbox(
         cageforge::NativeSandboxError::UnsupportedPlatform {
             target_os: std::env::consts::OS,
@@ -810,7 +743,11 @@ stderr = "null"
         ] {
             let profile = config.resolve_for_platform(name, platform).unwrap();
             for argv in [vec![], vec!["replacement".into()]] {
-                let request = command_from_args(&profile, argv).unwrap();
+                let cwd = std::env::current_dir().unwrap();
+                let runtime =
+                    cageforge::SandboxRuntime::from_profile(&profile, &cwd, None).unwrap();
+                let plan = runtime.plan(argv).unwrap().terminal();
+                let request = plan.command();
                 assert_eq!(
                     request.stdio(),
                     StdioSpec::inherited().with_stdin(stdin),
