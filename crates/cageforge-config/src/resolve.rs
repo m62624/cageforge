@@ -11,8 +11,9 @@ mod validation;
 use validation::{build_approval, path_dialect, validate_raw_config};
 
 use crate::build;
-use crate::diagnostics::ReportedConfigError;
-use crate::error::{ConfigError, ConfigErrorContext, SourceLocation, invalid_value};
+use crate::error::{
+    ConfigError, ConfigErrorContext, ReportedConfigError, SourceLocation, invalid_value,
+};
 
 use crate::merge::{MergedProfile, ProfileMerger};
 use crate::model::RawConfig;

@@ -9,8 +9,8 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 
+use crate::OwnerDirectoryError;
 use std::{fs::File, io, path::Path};
-use thiserror::Error;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use unix as native;
 #[cfg(windows)]
@@ -23,36 +23,6 @@ pub enum OwnerDirectoryPolicy {
     ExclusiveWrite,
     /// Other accounts must have no directory access.
     ExclusiveAccess,
-}
-
-/// Failure to verify a host-owned directory.
-#[derive(Debug, Error)]
-#[non_exhaustive]
-pub enum OwnerDirectoryError {
-    /// Opening by path requires an absolute native path.
-    #[error("an absolute directory path is required")]
-    RelativePath,
-    /// A path passed to the native opener contains a parent traversal.
-    #[error("directory path contains parent traversal")]
-    ParentTraversal,
-    /// The open handle refers to a file or another kind of object.
-    #[error("the handle does not refer to a directory")]
-    NotDirectory,
-    /// A Windows handle refers to a reparse point.
-    #[error("the directory handle refers to a reparse point")]
-    ReparsePoint,
-    /// The directory belongs to another account.
-    #[error("the directory owner differs from the effective user")]
-    OwnerMismatch,
-    /// Permissions allow another principal more access than the policy permits.
-    #[error("directory permissions exceed the owner policy")]
-    ExcessAccess,
-    /// The platform cannot verify this permission representation.
-    #[error("the directory permission model is unsupported")]
-    Unsupported,
-    /// Opening the directory or inspecting its native security metadata failed.
-    #[error("cannot inspect directory: {0}")]
-    Io(#[from] io::Error),
 }
 
 /// Opens an absolute native path, verifies its directory policy, and returns the same handle.

@@ -19,6 +19,7 @@
 
 mod capability;
 mod diagnostic;
+mod error;
 mod execution;
 mod model;
 mod report;
@@ -27,6 +28,7 @@ mod shared;
 mod streams;
 mod trace;
 
+pub use error::{BackendContractError, ProcessAccessError, SandboxExecutionError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
@@ -47,7 +49,7 @@ use cageforge_policy_compose::{
 };
 
 pub use diagnostic::{BackendDiagnostic, BackendDiagnosticMetadata};
-pub use execution::{DynSandbox, ProcessAccessError, Sandbox, SandboxChild, SandboxExecutionError};
+pub use execution::{DynSandbox, Sandbox, SandboxChild};
 pub use report::{
     DiagnosticAuthority, DiagnosticCategory, DiagnosticCause, DiagnosticDecisionSource,
     DiagnosticLocation, DiagnosticReport, DiagnosticResource, DiagnosticResourceKind,
@@ -65,8 +67,8 @@ pub use trace::{
 };
 
 pub use model::{
-    BackendCapabilities, BackendCapability, BackendContractError, BackendIdentity, BackendRequest,
-    LaunchWarning, PreparedBackendRequest, SandboxBackend,
+    BackendCapabilities, BackendCapability, BackendIdentity, BackendRequest, LaunchWarning,
+    PreparedBackendRequest, SandboxBackend,
 };
 
 impl BackendCapabilities {

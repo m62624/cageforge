@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Runtime input, approval and native initialization errors.
+
+use std::error::Error;
+
+use cageforge_backend_api::{
+    BackendDiagnostic, BackendDiagnosticMetadata, DiagnosticCategory, DiagnosticDecisionSource,
+    DiagnosticReport, DiagnosticResource, DiagnosticResourceKind, DiagnosticStage,
+};
+use cageforge_permissions::PermissionError;
+use thiserror::Error;
+
+use crate::PackagedNativeResource;
+
+/// Typed failures while constructing portable runtime inputs from a profile
+/// and caller-supplied context. The original domain error remains the source.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum RuntimeInputError {
+    /// Lexical validation of a workspace root failed.
+    #[error("workspace root: {0}")]
+    WorkspaceRoot(#[from] cageforge_path::PathResolutionError),
+    /// The caller's runtime context failed a policy input invariant.
+    #[error("runtime context: {0}")]
+    Policy(#[from] cageforge_policy::PolicyError),
+    /// Portable policy composition failed.
+    #[error("policy composition: {0}")]
+    Composition(#[from] cageforge_policy_compose::CompositionError),
+}
+
+/// Errors returned while preparing or authorizing a preflight launch.
+#[derive(Debug, Error)]
+pub enum PreflightError {
+    /// The requested capability model could not be constructed.
+    #[error("invalid permission request: {0}")]
+    Permission(#[from] PermissionError),
+    /// The grant belongs to another request or tool identity.
+    #[error("permission grant does not match the preflight request")]
+    GrantMismatch,
+    /// The grant's expiration has elapsed.
+    #[error("permission grant has expired")]
+    GrantExpired,
+    /// The approval host did not answer before the configured deadline.
+    #[error("permission approval timed out")]
+    ApprovalTimeout,
+    /// The profile requests a dynamic mode not implemented by this release.
+    #[error("permission mode {0:?} is not supported by this launch adapter")]
+    UnsupportedMode(cageforge_permissions::PermissionMode),
+    /// A partial grant cannot be lowered safely until policy narrowing is
+    /// implemented for every native backend.
+    #[error("partial permission grants are not supported for this launch")]
+    PartialGrantUnsupported,
+    /// The approved subset could not be lowered safely inside the ceiling.
+    #[error("approved permission subset cannot be lowered safely: {0}")]
+    Narrowing(String),
+    /// The active plan has no policy context from which an expansion can be
+    /// composed.
+    #[error("dynamic permission escalation requires a policy-backed preflight plan")]
+    EscalationUnsupported,
+    /// The requested capability cannot be added to a relaunch with the
+    /// current command and policy model.
+    #[error("unsupported dynamic escalation capability: {0}")]
+    UnsupportedEscalationCapability(&'static str),
+    /// The selected platform is unavailable on this target.
+    #[error("unsupported platform: {0}")]
+    Platform(#[from] cageforge_permissions::PlatformError),
+}
+
+/// Host-side preflight access errors shared by launch adapters. These
+/// describe an unmet API contract, not a native authorization decision.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum PreflightAccessError {
+    /// The requested operation requires an approval grant which is absent.
+    #[error("A required preflight grant was not supplied.")]
+    GrantRequired,
+    /// The command is not the one bound to the current approval.
+    #[error("The requested command does not match the current preflight grant.")]
+    CommandMismatch,
+    /// The runtime has no enabled escalation plan.
+    #[error("This runtime does not have an enabled escalation plan.")]
+    EscalationDisabled,
+}
+
+/// Failure to locate a required native resource in a binding package.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum NativeResourceError {
+    /// The required package entry could not be identified as a regular file.
+    #[error("A required packaged native resource is unavailable.")]
+    Unavailable {
+        /// The known package resource, not a caller-supplied path.
+        resource: PackagedNativeResource,
+    },
+}
+
+/// Failure to construct the native backend selected for this host.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum NativeSandboxError {
+    /// Cageforge has no native backend for this operating system.
+    #[error("no native Cageforge backend is available for {target_os}")]
+    UnsupportedPlatform {
+        /// The target operating system.
+        target_os: &'static str,
+    },
+    /// Native configuration, resource discovery, or setup verification failed.
+    #[error("native sandbox initialization failed: {source}")]
+    Initialization {
+        /// The original backend error, available for downcasting.
+        source: Box<dyn Error + Send + Sync>,
+    },
+}
+
+impl RuntimeInputError {
+    /// Returns the owning domain's portable report, with the workspace field
+    /// attached only when that operation actually identified it.
+    pub fn diagnostic_report(&self) -> DiagnosticReport {
+        match self {
+            Self::WorkspaceRoot(source) => {
+                let mut report = source.diagnostic_report();
+                report.field = Some("workspace_roots".to_owned());
+                report
+            }
+            Self::Policy(source) => source.diagnostic_report(),
+            Self::Composition(source) => source.diagnostic_report(),
+        }
+    }
+}
+
+impl PreflightError {
+    /// Produces a portable report while retaining the original typed source.
+    pub fn diagnostic_report(&self) -> cageforge_backend_api::DiagnosticReport {
+        use cageforge_backend_api::{
+            DiagnosticCategory as Category, DiagnosticReport, DiagnosticStage as Stage,
+        };
+        let (code, category, operation, summary) = match self {
+            Self::Permission(error) => return crate::permission_diagnostic_report(error),
+            Self::GrantMismatch => (
+                "preflight_grant_mismatch",
+                Category::Permission,
+                "authorize",
+                "The grant does not match the preflight request.",
+            ),
+            Self::GrantExpired => (
+                "preflight_grant_expired",
+                Category::Permission,
+                "authorize",
+                "The permission grant has expired.",
+            ),
+            Self::ApprovalTimeout => (
+                "preflight_approval_timeout",
+                Category::Timeout,
+                "authorize",
+                "The approval host did not respond before the deadline.",
+            ),
+            Self::UnsupportedMode(_) => (
+                "preflight_unsupported_mode",
+                Category::Unsupported,
+                "prepare",
+                "The requested permission mode is not supported by this launch adapter.",
+            ),
+            Self::PartialGrantUnsupported => (
+                "preflight_partial_grant_unsupported",
+                Category::Unsupported,
+                "authorize",
+                "Partial permission grants are not supported for this launch.",
+            ),
+            Self::Narrowing(_) => (
+                "preflight_narrowing_failed",
+                Category::Composition,
+                "authorize",
+                "The approved permission subset could not be composed within the policy ceiling.",
+            ),
+            Self::EscalationUnsupported => (
+                "preflight_escalation_unsupported",
+                Category::Unsupported,
+                "prepare",
+                "This preflight plan does not support dynamic permission escalation.",
+            ),
+            Self::UnsupportedEscalationCapability(_) => (
+                "preflight_escalation_capability_unsupported",
+                Category::Unsupported,
+                "prepare",
+                "The requested escalation capability cannot be represented by this execution model.",
+            ),
+            Self::Platform(_) => (
+                "preflight_platform_unsupported",
+                Category::Unsupported,
+                "prepare",
+                "The requested host platform is unsupported.",
+            ),
+        };
+        let mut report = DiagnosticReport::new(
+            category,
+            code,
+            if operation == "prepare" {
+                Stage::Prepare
+            } else {
+                Stage::Authorize
+            },
+            summary,
+        );
+        report.operation = Some(operation.to_owned());
+        report
+    }
+}
+
+impl PreflightAccessError {
+    /// Produces a report for an unmet preflight API requirement without
+    /// attributing it to an owner decision or exposing command arguments.
+    pub fn diagnostic_report(&self) -> cageforge_backend_api::DiagnosticReport {
+        use cageforge_backend_api::{
+            DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport, DiagnosticStage,
+            DiagnosticWorkloadState,
+        };
+        let (code, operation, not_created) = match self {
+            Self::GrantRequired => ("preflight_grant_required", "authorize", true),
+            Self::CommandMismatch => ("preflight_command_mismatch", "authorize", true),
+            Self::EscalationDisabled => {
+                ("preflight_escalation_disabled", "request_escalation", false)
+            }
+        };
+        let mut report = DiagnosticReport::new(
+            DiagnosticCategory::Permission,
+            code,
+            DiagnosticStage::Authorize,
+            self.to_string(),
+        );
+        report.operation = Some(operation.to_owned());
+        report.decision_source = Some(DiagnosticDecisionSource::Unknown);
+        if not_created {
+            report.workload_state = Some(DiagnosticWorkloadState::NotCreated);
+        }
+        report
+    }
+}
+
+impl BackendDiagnostic for NativeResourceError {
+    fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
+        let Self::Unavailable { resource } = self;
+        BackendDiagnosticMetadata::new("native_resource_unavailable", None)
+            .with_classification(
+                "native_resource_unavailable",
+                DiagnosticCategory::Setup,
+                DiagnosticStage::Prepare,
+                "A required packaged native resource is unavailable.",
+                Some(resource.platform()),
+            )
+            .with_operation("locate_resources")
+            .with_decision_source(DiagnosticDecisionSource::Unknown)
+    }
+
+    fn diagnostic_report(&self) -> DiagnosticReport {
+        let Self::Unavailable { resource } = self;
+        let mut report = self.diagnostic_metadata().diagnostic_report();
+        report.resource = Some(DiagnosticResource {
+            kind: DiagnosticResourceKind::Path,
+            value: Some(resource.file_name().to_owned()),
+        });
+        report
+    }
+}

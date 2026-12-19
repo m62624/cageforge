@@ -12,25 +12,23 @@
 #![deny(missing_docs)]
 
 mod diagnostic;
+mod error;
 mod owner_directory;
 mod store;
 
+pub use error::{OwnerDirectoryError, PermissionError, PlatformError, StoreError};
 pub use store::{
     GrantPage, GrantPageCursor, GrantPageRequest, GrantSummary, PermissionStore, RevokeResult,
-    StoreError,
 };
 
 pub use diagnostic::{PermissionDiagnosticCategory, PermissionDiagnosticMetadata};
-pub use owner_directory::{
-    OwnerDirectoryError, OwnerDirectoryPolicy, open_owner_directory, verify_owner_directory,
-};
+pub use owner_directory::{OwnerDirectoryPolicy, open_owner_directory, verify_owner_directory};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
-use thiserror::Error;
 
 /// A request to relaunch a tool with explicitly approved additional
 /// capabilities.
@@ -183,14 +181,6 @@ pub enum PermissionScope {
     Persistent,
 }
 
-/// Errors returned when selecting a host platform.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum PlatformError {
-    /// The target is not one of Cageforge's supported native families.
-    #[error("unsupported host platform")]
-    UnsupportedTarget,
-}
-
 /// Stable identity of the persistent grant for one exact permission request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd)]
 pub struct GrantId([u8; 32]);
@@ -198,53 +188,6 @@ pub struct GrantId([u8; 32]);
 /// The trusted host-side issuer for opaque permission grants.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct GrantAuthority;
-
-/// Errors returned by request and grant validation.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum PermissionError {
-    /// A capability contains an unsafe or malformed value.
-    #[error("invalid capability: {value}")]
-    InvalidCapability {
-        /// Explanation of the invalid value.
-        value: String,
-    },
-    /// An identity field is empty or contains a forbidden character.
-    #[error("invalid {field}")]
-    InvalidIdentity {
-        /// The identity field that failed validation.
-        field: &'static str,
-    },
-    /// A digest is not a lowercase hexadecimal SHA-256 value.
-    #[error("invalid {field}")]
-    InvalidDigest {
-        /// The digest field that failed validation.
-        field: &'static str,
-    },
-    /// A grant identifier was not a 64-character hexadecimal digest.
-    #[error("invalid grant id")]
-    InvalidGrantId,
-    /// A host supplied an unknown grant lifetime label.
-    #[error("invalid permission scope: {value:?}")]
-    InvalidScope {
-        /// The unknown scope label.
-        value: String,
-    },
-    /// An approved capability was not part of the request.
-    #[error("permission grant exceeds the request")]
-    GrantExceedsRequest,
-    /// An expiration value cannot be zero.
-    #[error("grant expiration must be a non-zero Unix timestamp")]
-    InvalidExpiration,
-    /// Approval timeout must be positive.
-    #[error("approval timeout must be greater than zero")]
-    InvalidTimeout,
-    /// An escalation reason is empty or contains a forbidden NUL character.
-    #[error("permission escalation reason must be non-empty and NUL-free")]
-    InvalidEscalationReason,
-    /// An escalation did not add a capability to the base request.
-    #[error("permission escalation does not add a new capability")]
-    EmptyEscalation,
-}
 
 struct DigestWriter(Sha256);
 

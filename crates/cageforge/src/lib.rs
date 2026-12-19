@@ -19,6 +19,7 @@
 #![deny(missing_docs)]
 
 mod diagnostic;
+mod error;
 mod journal;
 mod journal_launch;
 mod native;
@@ -27,15 +28,19 @@ mod preflight;
 mod profile;
 
 pub use diagnostic::{
-    RuntimeInputError, diagnostic_log_open_report, gateway_config_diagnostic_report,
+    diagnostic_log_open_report, gateway_config_diagnostic_report,
     owner_directory_diagnostic_report, permission_diagnostic_report, store_diagnostic_report,
+};
+pub use error::{
+    NativeResourceError, NativeSandboxError, PreflightAccessError, PreflightError,
+    RuntimeInputError,
 };
 
 pub use journal::TraceJournal;
 pub use journal_launch::launch_with_journal;
 pub use native::{
-    NativeDiagnosticMetadata, NativeResourceError, NativeSandboxError, PackagedNativeResource,
-    native_diagnostic_metadata, native_diagnostic_report, native_sandbox, packaged_sandbox,
+    NativeDiagnosticMetadata, PackagedNativeResource, native_diagnostic_metadata,
+    native_diagnostic_report, native_sandbox, packaged_sandbox,
 };
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub use native::{NativeSandboxConfig, native_sandbox_with};
@@ -55,8 +60,7 @@ pub use cageforge_permissions::*;
 pub use cageforge_policy::*;
 pub use cageforge_policy_compose::*;
 pub use preflight::{
-    AuthorizedPlan, PermissionEscalationPlan, PreflightAccessError, PreflightError,
-    PreflightIdentity, PreflightPlan, sha256_digest,
+    AuthorizedPlan, PermissionEscalationPlan, PreflightIdentity, PreflightPlan, sha256_digest,
 };
 #[cfg(feature = "config")]
 pub use profile::ProfileInputs;

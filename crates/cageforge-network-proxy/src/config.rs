@@ -5,7 +5,7 @@
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 
-use thiserror::Error;
+use crate::GatewayConfigError;
 
 const MIN_HTTP_HEADER_BYTES: usize = 8 * 1024;
 const DEFAULT_RELAY_BYTE_LIMIT: u64 = 1024 * 1024 * 1024;
@@ -27,47 +27,6 @@ pub struct GatewayConfig {
     max_resolved_addresses: NonZeroUsize,
     http_header_bytes: NonZeroUsize,
     relay_byte_limit: Option<NonZeroU64>,
-}
-
-/// Invalid gateway configuration.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum GatewayConfigError {
-    /// A timeout was zero and would disable the intended bound.
-    #[error("{field} timeout must be greater than zero")]
-    ZeroTimeout {
-        /// Name of the rejected timeout.
-        field: &'static str,
-    },
-    /// Hyper requires at least its minimum HTTP/1 buffer size.
-    #[error("HTTP header limit {actual} is below the minimum {minimum}")]
-    HttpHeaderLimitTooSmall {
-        /// Required minimum.
-        minimum: usize,
-        /// Rejected value.
-        actual: usize,
-    },
-    /// The concurrency count exceeds Tokio's representable semaphore range.
-    #[error("{field} {actual} exceeds the maximum {maximum}")]
-    LimitTooLarge {
-        /// Name of the rejected setting.
-        field: &'static str,
-        /// Maximum supported value.
-        maximum: usize,
-        /// Rejected value.
-        actual: usize,
-    },
-}
-
-/// Stable presentation facts for a gateway configuration failure.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct GatewayConfigDiagnosticMetadata {
-    /// Stable detailed code.
-    pub code: &'static str,
-    /// Safe English summary.
-    pub summary: &'static str,
-    /// Logical field, not its value.
-    pub field: &'static str,
 }
 
 impl GatewayConfig {
@@ -234,31 +193,6 @@ impl Default for GatewayConfig {
             max_resolved_addresses: NonZeroUsize::new(64).unwrap_or(NonZeroUsize::MIN),
             http_header_bytes: NonZeroUsize::new(32 * 1024).unwrap_or(NonZeroUsize::MIN),
             relay_byte_limit: NonZeroU64::new(DEFAULT_RELAY_BYTE_LIMIT),
-        }
-    }
-}
-
-impl GatewayConfigError {
-    /// Classifies the typed validation failure without copying raw values.
-    pub fn diagnostic_metadata(&self) -> GatewayConfigDiagnosticMetadata {
-        let (code, summary) = match self {
-            Self::ZeroTimeout { .. } => (
-                "gateway_zero_timeout",
-                "A gateway timeout must be greater than zero.",
-            ),
-            Self::HttpHeaderLimitTooSmall { .. } => (
-                "gateway_http_header_limit_too_small",
-                "The configured HTTP header limit is below the supported minimum.",
-            ),
-            Self::LimitTooLarge { .. } => (
-                "gateway_limit_too_large",
-                "The configured gateway limit exceeds the supported maximum.",
-            ),
-        };
-        GatewayConfigDiagnosticMetadata {
-            code,
-            summary,
-            field: "network.gateway",
         }
     }
 }

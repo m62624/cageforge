@@ -5,15 +5,24 @@
 //! [`crate::ConfigError`] keeps source locations and nested model errors
 //! available without requiring callers to parse display strings.
 
+use cageforge_backend_api::DiagnosticReport;
 use cageforge_command::CommandError;
 use cageforge_network_proxy::GatewayConfigError;
 use cageforge_permissions::PlatformId;
 use cageforge_policy::PolicyError;
 use serde::Serialize;
+use std::fmt;
 use std::path::PathBuf;
 use thiserror::Error;
 
 pub(crate) const WINDOWS_PIPE_LIST_UNSUPPORTED: &str = "Windows profiles do not support named_pipes lists. Remove the list. Keep strict when pipe isolation is required, or explicitly select windows_named_pipe_mode = \"os_policy\" to use Windows pipe permissions.";
+
+/// An original typed configuration error accompanied by its safe source report.
+/// The original error remains available through the error source chain.
+pub struct ReportedConfigError {
+    error: ConfigError,
+    report: Box<DiagnosticReport>,
+}
 
 /// Errors returned while parsing or resolving a Cageforge configuration.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -160,6 +169,62 @@ pub struct SourceLocation {
     pub offset: usize,
     /// Number of bytes covered by the parser span.
     pub length: usize,
+}
+
+impl ReportedConfigError {
+    pub(crate) fn with_source(error: ConfigError, source: &str) -> Self {
+        let report = error.diagnostic_report_with_source(source);
+        Self {
+            error,
+            report: Box::new(report),
+        }
+    }
+
+    /// Returns the original configuration error.
+    pub fn error(&self) -> &ConfigError {
+        &self.error
+    }
+
+    /// Returns the portable report including source context when available.
+    pub fn report(&self) -> &DiagnosticReport {
+        &self.report
+    }
+
+    /// Recovers the original typed error for legacy callers.
+    pub fn into_error(self) -> ConfigError {
+        self.error
+    }
+}
+
+impl From<ConfigError> for ReportedConfigError {
+    fn from(error: ConfigError) -> Self {
+        let report = error.diagnostic_report();
+        Self {
+            error,
+            report: Box::new(report),
+        }
+    }
+}
+
+impl fmt::Debug for ReportedConfigError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ReportedConfigError")
+            .field("report", &self.report)
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Display for ReportedConfigError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.report.render_human())
+    }
+}
+
+impl std::error::Error for ReportedConfigError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
+    }
 }
 
 impl ConfigError {

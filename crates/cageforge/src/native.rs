@@ -6,11 +6,10 @@ use std::error::Error;
 
 use cageforge_backend_api::{
     BackendDiagnostic, BackendDiagnosticMetadata, DiagnosticCategory, DiagnosticDecisionSource,
-    DiagnosticReport, DiagnosticResource, DiagnosticResourceKind, DiagnosticStage,
-    SandboxExecutionError,
+    DiagnosticReport, DiagnosticStage, SandboxExecutionError,
 };
 
-use crate::DynSandbox;
+use crate::{DynSandbox, NativeResourceError, NativeSandboxError};
 
 /// Configuration of the backend selected for the compilation target.
 #[cfg(target_os = "linux")]
@@ -21,18 +20,6 @@ pub use cageforge_macos::MacosBackendConfig as NativeSandboxConfig;
 /// Configuration of the backend selected for the compilation target.
 #[cfg(target_os = "windows")]
 pub use cageforge_windows::WindowsBackendConfig as NativeSandboxConfig;
-
-/// Failure to locate a required native resource in a binding package.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum NativeResourceError {
-    /// The required package entry could not be identified as a regular file.
-    #[error("A required packaged native resource is unavailable.")]
-    Unavailable {
-        /// The known package resource, not a caller-supplied path.
-        resource: PackagedNativeResource,
-    },
-}
 
 /// Public native resource filenames used by packaged bindings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,50 +49,6 @@ pub enum PackagedNativeResource {
 
 /// Backwards-compatible facade name for the shared backend diagnostic type.
 pub type NativeDiagnosticMetadata = BackendDiagnosticMetadata;
-
-/// Failure to construct the native backend selected for this host.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum NativeSandboxError {
-    /// Cageforge has no native backend for this operating system.
-    #[error("no native Cageforge backend is available for {target_os}")]
-    UnsupportedPlatform {
-        /// The target operating system.
-        target_os: &'static str,
-    },
-    /// Native configuration, resource discovery, or setup verification failed.
-    #[error("native sandbox initialization failed: {source}")]
-    Initialization {
-        /// The original backend error, available for downcasting.
-        source: Box<dyn Error + Send + Sync>,
-    },
-}
-
-impl BackendDiagnostic for NativeResourceError {
-    fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
-        let Self::Unavailable { resource } = self;
-        BackendDiagnosticMetadata::new("native_resource_unavailable", None)
-            .with_classification(
-                "native_resource_unavailable",
-                DiagnosticCategory::Setup,
-                DiagnosticStage::Prepare,
-                "A required packaged native resource is unavailable.",
-                Some(resource.platform()),
-            )
-            .with_operation("locate_resources")
-            .with_decision_source(DiagnosticDecisionSource::Unknown)
-    }
-
-    fn diagnostic_report(&self) -> DiagnosticReport {
-        let Self::Unavailable { resource } = self;
-        let mut report = self.diagnostic_metadata().diagnostic_report();
-        report.resource = Some(DiagnosticResource {
-            kind: DiagnosticResourceKind::Path,
-            value: Some(resource.file_name().to_owned()),
-        });
-        report
-    }
-}
 
 impl PackagedNativeResource {
     /// Known basename in the native package directory.
