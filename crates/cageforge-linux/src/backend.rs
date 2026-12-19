@@ -443,6 +443,11 @@ impl LinuxBackend {
         if let Err(source) = read_setup_result(&mut auth_writer) {
             return Err(setup_handshake_error(&mut child, source));
         }
+        // Bubblewrap finished mounting. The command is still waiting for RELEASE.
+        if let Err(error) = plan.filesystem.verify_masks() {
+            terminate_failed_setup(&mut child);
+            return Err(error);
+        }
         if let Some(runtime) = gateway_runtime.as_mut()
             && let Err(error) = runtime.detach_host_names()
         {

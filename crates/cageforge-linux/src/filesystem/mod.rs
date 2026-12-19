@@ -3,6 +3,7 @@
 //! Linux filesystem policy lowering into a Bubblewrap mount overlay.
 
 mod glob;
+mod pins;
 pub(super) mod protected_create;
 pub(super) mod synthetic;
 
@@ -58,6 +59,7 @@ enum Mount {
 pub(crate) struct FilesystemPlan {
     pub(crate) args: Vec<OsString>,
     pub(crate) preserved_files: Vec<File>,
+    mask_pins: pins::MaskPins,
     synthetic_targets: Vec<SyntheticMountTarget>,
     protected_create_paths: Vec<PathBuf>,
 }
@@ -159,6 +161,10 @@ impl Mount {
 }
 
 impl FilesystemPlan {
+    pub(crate) fn verify_masks(&self) -> Result<(), LinuxBackendError> {
+        self.mask_pins.verify()
+    }
+
     pub(crate) fn take_descriptor_files(&mut self) -> Vec<OwnedFd> {
         std::mem::take(&mut self.preserved_files)
             .into_iter()
@@ -205,6 +211,10 @@ impl FilesystemPlan {
 }
 
 fn is_redundant_bind(path: &Path, mount: Mount, mounts: &BTreeMap<PathBuf, Mount>) -> bool {
+    // Even identical write grants need a mount boundary to prevent rename.
+    if mount == Mount::Write {
+        return false;
+    }
     let Some(access) = mount.effective_bind_access() else {
         return false;
     };
@@ -251,6 +261,7 @@ pub(crate) fn lower<'a>(
         return Ok(FilesystemPlan {
             args,
             preserved_files,
+            mask_pins: pins::MaskPins::default(),
             synthetic_targets: Vec::new(),
             protected_create_paths: Vec::new(),
         });
@@ -297,6 +308,8 @@ pub(crate) fn lower<'a>(
     let mut synthetic_targets = Vec::new();
     materialize_missing_masks(&writable_roots, &mut mounts, &mut synthetic_targets)?;
 
+    let mask_pins = pins::MaskPins::capture(&mounts)?;
+    pins::anchor_nested_writes(&mut mounts, &writable_roots)?;
     let mut args = vec![BubblewrapFlag::Tmpfs.as_str().into(), "/".into()];
     let mut preserved_files = Vec::new();
     let mut virtual_mount_parent_dirs = BTreeSet::new();
@@ -362,6 +375,7 @@ pub(crate) fn lower<'a>(
     Ok(FilesystemPlan {
         args,
         preserved_files,
+        mask_pins,
         synthetic_targets,
         protected_create_paths: protected_create_paths.into_iter().collect(),
     })
@@ -759,6 +773,12 @@ fn add_bind(
     access: AccessMode,
     preserved_files: &mut Vec<File>,
 ) -> Result<(), LinuxBackendError> {
+    if access == AccessMode::Deny {
+        return Err(LinuxBackendError::FilesystemLoweringFailed {
+            path: path.to_owned(),
+            source: FilesystemLoweringError::DenyCanonicalBind,
+        });
+    }
     let canonical =
         fs::canonicalize(path).map_err(|source| LinuxBackendError::FilesystemLoweringFailed {
             path: path.to_path_buf(),
@@ -766,22 +786,20 @@ fn add_bind(
         })?;
     if canonical == path {
         add_bind_fd(args, path, path, access, preserved_files)
+    } else if access == AccessMode::Write {
+        Err(LinuxBackendError::FilesystemLoweringFailed {
+            path: path.to_owned(),
+            source: FilesystemLoweringError::WritableSymlinkMount {
+                symlink: first_symlink_component(path).unwrap_or_else(|| path.to_owned()),
+            },
+        })
     } else {
         // The caller has already rejected writable symlink paths.  For a
         // read-only alias that is not covered by an ancestor bind, use the
         // canonical source explicitly; Bubblewrap validates the destination
         // and will fail closed if the layout cannot be constructed safely.
         args.extend([
-            match access {
-                AccessMode::Read => BubblewrapFlag::ReadOnlyBind.as_str().into(),
-                AccessMode::Write => BubblewrapFlag::Bind.as_str().into(),
-                AccessMode::Deny => {
-                    return Err(LinuxBackendError::FilesystemLoweringFailed {
-                        path: path.to_path_buf(),
-                        source: FilesystemLoweringError::DenyCanonicalBind,
-                    });
-                }
-            },
+            BubblewrapFlag::ReadOnlyBind.as_str().into(),
             canonical.into_os_string(),
             path.as_os_str().into(),
         ]);

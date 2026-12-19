@@ -15,6 +15,9 @@ use crate::helper_protocol::LOCAL_IPC_TRACE_MARKER;
 
 const LINUX_SOCKET_TYPE_MASK: u64 = 0x0f;
 
+#[cfg(target_arch = "x86_64")]
+pub(super) const X32_BIT: i64 = 1 << 30;
+
 pub(super) fn build_filter(
     mode: NetworkHardeningMode,
     permit_trace_me: bool,
@@ -91,46 +94,75 @@ pub(super) fn build_filter(
         }
     }
 
-    let filter = SeccompFilter::new(
-        rules,
-        SeccompAction::Allow,
-        SeccompAction::Errno(libc::EPERM as u32),
-        target_architecture()?,
-    )
-    .map_err(|source| SeccompBuildError::Filter { source })?;
-    let program: BpfProgram = filter
-        .try_into()
-        .map_err(|source: seccompiler::BackendError| SeccompBuildError::BpfConversion { source })?;
-    Ok(program)
+    if matches!(
+        mode,
+        NetworkHardeningMode::Disabled
+            | NetworkHardeningMode::DisabledWithUnixSockets
+            | NetworkHardeningMode::ProxyRouted
+            | NetworkHardeningMode::ProxyRoutedWithUnixSockets
+    ) {
+        // A private keyring does not disable kernel-initiated host key lookups.
+        deny_syscall(&mut rules, libc::SYS_request_key);
+    }
+    compile(rules, SeccompAction::Errno(libc::EPERM as u32))
 }
 
 pub(super) fn build_local_ipc_trace_filter() -> Result<BpfProgram, SeccompBuildError> {
-    let rules = BTreeMap::from([
-        (libc::SYS_bind, Vec::new()),
-        (libc::SYS_connect, Vec::new()),
-    ]);
-    SeccompFilter::new(
-        rules,
-        SeccompAction::Allow,
+    compile(
+        BTreeMap::from([
+            (libc::SYS_bind, Vec::new()),
+            (libc::SYS_connect, Vec::new()),
+        ]),
         SeccompAction::Trace(LOCAL_IPC_TRACE_MARKER),
-        target_architecture()?,
     )
-    .map_err(|source| SeccompBuildError::Filter { source })?
-    .try_into()
-    .map_err(|source: seccompiler::BackendError| SeccompBuildError::BpfConversion { source })
 }
 
 pub(super) fn build_clone3_compatibility_filter() -> Result<BpfProgram, SeccompBuildError> {
-    let filter = SeccompFilter::new(
+    compile(
         BTreeMap::from([(libc::SYS_clone3, Vec::new())]),
-        SeccompAction::Allow,
         SeccompAction::Errno(libc::ENOSYS as u32),
-        target_architecture()?,
     )
-    .map_err(|source| SeccompBuildError::Filter { source })?;
-    filter
+}
+
+fn compile(
+    rules: BTreeMap<i64, Vec<SeccompRule>>,
+    action: SeccompAction,
+) -> Result<BpfProgram, SeccompBuildError> {
+    // Expand the final policy so later exceptions (e.g. offline Unix connect)
+    // cannot leave stale rules behind for another ABI.
+    #[cfg(target_arch = "x86_64")]
+    let rules = with_x32_rules(rules);
+    SeccompFilter::new(rules, SeccompAction::Allow, action, target_architecture()?)
+        .map_err(|source| SeccompBuildError::Filter { source })?
         .try_into()
-        .map_err(|source: seccompiler::BackendError| SeccompBuildError::BpfConversion { source })
+        .map_err(|source| SeccompBuildError::BpfConversion { source })
+}
+
+#[cfg(target_arch = "x86_64")]
+fn with_x32_rules(mut rules: BTreeMap<i64, Vec<SeccompRule>>) -> BTreeMap<i64, Vec<SeccompRule>> {
+    // Linux x86 syscall_64.tbl assigns separate slots to calls with different
+    // argument layouts. Older kernels also recognize those slots untagged.
+    for (native, compat) in [
+        (libc::SYS_sendmsg, 518),
+        (libc::SYS_recvmsg, 519),
+        (libc::SYS_ptrace, 521),
+        (libc::SYS_recvmmsg, 537),
+        (libc::SYS_sendmmsg, 538),
+        (libc::SYS_process_vm_readv, 539),
+        (libc::SYS_process_vm_writev, 540),
+        (libc::SYS_setsockopt, 541),
+        (libc::SYS_getsockopt, 542),
+    ] {
+        if let Some(conditions) = rules.get(&native) {
+            rules.insert(compat, conditions.clone());
+        }
+    }
+    let tagged: Vec<_> = rules
+        .iter()
+        .map(|(&nr, conditions)| (nr | X32_BIT, conditions.clone()))
+        .collect();
+    rules.extend(tagged);
+    rules
 }
 
 fn add_unix_socket_isolation_rules(
@@ -323,5 +355,139 @@ fn target_architecture() -> Result<seccompiler::TargetArch, SeccompBuildError> {
         Err(SeccompBuildError::UnsupportedArchitecture {
             architecture: std::env::consts::ARCH.to_string(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NetworkHardeningMode as Mode, build_filter, target_architecture};
+    use seccompiler::{BpfProgram, SeccompAction, SeccompFilter, apply_filter};
+    use std::collections::BTreeMap;
+
+    // A sentinel below the real filter makes both acceptance and refusal
+    // observable even when the runner lacks x32 or restricts key requests.
+    fn intercept(numbers: &[i64]) {
+        let rules: BTreeMap<_, _> = numbers.iter().map(|nr| (*nr, Vec::new())).collect();
+        let guard: BpfProgram = SeccompFilter::new(
+            rules,
+            SeccompAction::Allow,
+            SeccompAction::Errno(libc::EOPNOTSUPP as u32),
+            target_architecture().unwrap(),
+        )
+        .unwrap()
+        .try_into()
+        .unwrap();
+        apply_filter(&guard).unwrap();
+        for nr in numbers {
+            check(*nr, -1, libc::EOPNOTSUPP);
+        }
+    }
+
+    #[allow(unsafe_code)]
+    fn check(nr: i64, first: i64, expected: i32) {
+        // The sentinel intercepts every probe. No real key lookup or I/O occurs.
+        let result = unsafe { libc::syscall(nr, first, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64) };
+        let errno = std::io::Error::last_os_error().raw_os_error();
+        assert_eq!((result, errno), (-1, Some(expected)), "syscall {nr:#x}");
+    }
+
+    #[test]
+    fn key_requests_follow_the_network_route_independently_of_unix_grants() {
+        for (mode, expected) in [
+            (Mode::None, libc::EOPNOTSUPP),
+            (Mode::DirectWithoutUnixSockets, libc::EOPNOTSUPP),
+            (Mode::DirectWithUnixSockets, libc::EOPNOTSUPP),
+            (Mode::Disabled, libc::EPERM),
+            (Mode::DisabledWithUnixSockets, libc::EPERM),
+            (Mode::ProxyRouted, libc::EPERM),
+            (Mode::ProxyRoutedWithUnixSockets, libc::EPERM),
+        ] {
+            std::thread::spawn(move || {
+                #[cfg(target_arch = "x86_64")]
+                let requests = [
+                    libc::SYS_request_key,
+                    libc::SYS_request_key | super::X32_BIT,
+                ];
+                #[cfg(not(target_arch = "x86_64"))]
+                let requests = [libc::SYS_request_key];
+                intercept(&requests);
+                apply_filter(&build_filter(mode, true).unwrap()).unwrap();
+                for nr in requests {
+                    check(nr, 0, expected);
+                }
+            })
+            .join()
+            .unwrap();
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn x32_enforces_the_final_conditions_and_offline_exceptions() {
+        use super::X32_BIT;
+        for mode in [
+            Mode::DisabledWithUnixSockets,
+            Mode::ProxyRouted,
+            Mode::DirectWithoutUnixSockets,
+        ] {
+            std::thread::spawn(move || {
+                let calls = [
+                    libc::SYS_connect,
+                    libc::SYS_socket,
+                    libc::SYS_clone3,
+                    libc::SYS_io_uring_setup,
+                    libc::SYS_process_vm_readv,
+                    539,
+                    libc::SYS_sendmsg,
+                    518,
+                ];
+                let numbers: Vec<_> = calls
+                    .into_iter()
+                    .flat_map(|nr| [nr, nr | X32_BIT])
+                    .collect();
+                intercept(&numbers);
+                apply_filter(&super::build_clone3_compatibility_filter().unwrap()).unwrap();
+                apply_filter(&build_filter(mode, true).unwrap()).unwrap();
+                for bit in [0, X32_BIT] {
+                    check(libc::SYS_clone3 | bit, 0, libc::ENOSYS);
+                    check(libc::SYS_connect | bit, -1, libc::EOPNOTSUPP);
+                    for nr in [libc::SYS_io_uring_setup, libc::SYS_process_vm_readv, 539] {
+                        check(nr | bit, -1, libc::EPERM);
+                    }
+                    let offline = mode == Mode::DisabledWithUnixSockets;
+                    for nr in [libc::SYS_sendmsg, 518] {
+                        check(
+                            nr | bit,
+                            -1,
+                            if offline {
+                                libc::EPERM
+                            } else {
+                                libc::EOPNOTSUPP
+                            },
+                        );
+                    }
+                    check(
+                        libc::SYS_socket | bit,
+                        i64::from(libc::AF_INET),
+                        if offline {
+                            libc::EPERM
+                        } else {
+                            libc::EOPNOTSUPP
+                        },
+                    );
+                    check(
+                        libc::SYS_socket | bit,
+                        i64::from(libc::AF_UNIX),
+                        if offline {
+                            libc::EOPNOTSUPP
+                        } else {
+                            libc::EPERM
+                        },
+                    );
+                }
+            })
+            .join()
+            .unwrap();
+        }
     }
 }

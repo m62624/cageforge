@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Independent readback of the system volume DACL for the setup lifecycle test.
+//! Independent DACL readback for the system volume and filesystem grant tests.
 
 use super::LocalSecurityDescriptor;
 use std::fs::OpenOptions;
@@ -35,12 +35,12 @@ struct Entry {
 
 impl Snapshot {
     #[allow(unsafe_code)]
-    pub(super) fn read(volume: &Path) -> Self {
+    pub(super) fn read(path: &Path) -> Self {
         let directory = OpenOptions::new()
             .access_mode(READ_CONTROL)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-            .open(volume)
-            .unwrap_or_else(|e| panic!("open volume {volume:?} for DACL readback: {e}"));
+            .open(path)
+            .unwrap_or_else(|e| panic!("open {path:?} for DACL readback: {e}"));
         let mut acl = null_mut();
         let mut descriptor = null_mut();
         let code = unsafe {
@@ -58,13 +58,13 @@ impl Snapshot {
         assert_eq!(
             code,
             0,
-            "GetSecurityInfo({volume:?}): {}",
+            "GetSecurityInfo({path:?}): {}",
             io::Error::from_raw_os_error(code as i32)
         );
         let _descriptor = LocalSecurityDescriptor(descriptor);
         assert!(
             !acl.is_null() && unsafe { IsValidAcl(acl) } != 0,
-            "Missing or invalid volume DACL on {volume:?}"
+            "Missing or invalid DACL on {path:?}"
         );
         let mut entries = Vec::new();
         for index in 0..unsafe { (*acl).AceCount } {
@@ -72,7 +72,7 @@ impl Snapshot {
             assert_ne!(
                 unsafe { GetAce(acl, u32::from(index), &mut ptr) },
                 0,
-                "GetAce({volume:?}, {index}): {}",
+                "GetAce({path:?}, {index}): {}",
                 io::Error::last_os_error()
             );
             // GetAce points into the validated ACL owned by the live descriptor.

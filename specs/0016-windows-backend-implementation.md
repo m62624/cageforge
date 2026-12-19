@@ -199,7 +199,15 @@ aliases. Preserve every denial when aliases name the same object.
 Use the existing system DACL for the verified default `System32` read root.
 An explicit directory or volume root remains an ordinary target. A file grant
 covers only that file. Keep exact file ACEs separate from inheritable directory
-ACEs. Expand globs from their deepest literal roots within the scan limit.
+ACEs. Neither a file grant nor the `USERPROFILE` environment variable
+authorizes listing the parent directory. An explicit directory read permits
+enumeration. A later file-only launch must not inherit this permission, even
+while the directory ACE remains journaled for another policy.
+
+Open verified ACL targets with `READ_CONTROL | WRITE_DAC` and without data
+write or delete access. A directory reader sharing only reads must be able
+to remain open during this update. Preserve inheritance on directory grants.
+Expand globs from their deepest literal roots within the scan limit.
 Fail closed on an unreadable or unrepresentable boundary.
 
 Protect a narrower writable root against inherited denies from its ancestors.
@@ -391,7 +399,7 @@ review includes:
 | `windows-sandbox-rs/src/process.rs` and `proc_thread_attr.rs` | `CreateProcessAsUserW`, explicit handles, atomic job assignment | Backend-owned child API and typed errors |
 | `windows-sandbox-rs/src/desktop.rs` | Private desktop for each launch | Private desktop is mandatory |
 | `windows-sandbox-rs/src/identity.rs`, `setup.rs`, and setup helper | Versioned users, protected credentials, ACL/firewall reconciliation | Upstream fixed account names become user-SID-scoped Cageforge identities; library does not silently launch weaker fallback |
-| `windows-sandbox-rs/src/acl.rs`, `deny_read_*`, `allow.rs`, and `audit.rs` | Capability ACEs, deny-read/write and persistent reconciliation | Handle-based reparse/TOCTOU validation; profile-scoped identities; protected-DACL writable boundaries preserve inheritable denies without deny/allow ordering or finite branch snapshots; no time-bounded best-effort security scan |
+| `windows-sandbox-rs/src/acl.rs`, `acl_tests.rs`, `deny_read_*`, `allow.rs`, and `setup_provisioning.rs` | Capability ACEs, deny-read/write and persistent reconciliation | Handle-based reparse/TOCTOU validation; profile-scoped identities; protected-DACL writable boundaries preserve inheritable denies without deny/allow ordering or finite branch snapshots; no time-bounded best-effort security scan |
 | `windows-sandbox-rs/src/wfp.rs` and setup firewall module | Offline-account firewall and WFP filters | WFP failure is fatal, all configured policy is read back, and every active firewall profile must itself be enabled. Only the verified IPv4 ingress receives a WFP loopback permit. |
 | `network-proxy/src/windows_tcp_attribution.rs` and `windows_proxy_ingress.rs` | IPv4 four-tuple PID attribution | Cageforge binds the verified AppContainer package and Job to its gateway before resume. Descendants must satisfy both checks |
 | `windows-sandbox-rs/src/elevated/*` and command runner | Dedicated-user helper transport and lifecycle | Versioned minimal protocol with no Codex command/profile types |

@@ -8,7 +8,7 @@
 repository = "https://github.com/openai/codex.git"
 path = "../codex"
 branch = "main"
-last_adapted_commit = "c6058ccaa91ab17159cf805bf4d6d4edd87fe5fc"
+last_adapted_commit = "8aedba0c4f5e0f52abb8e49388d9cc8b1f84ec1e"
 
 [[scope]]
 name = "cageforge-path"
@@ -110,13 +110,26 @@ local_paths = ["crates/cageforge-backend-api/"]
 [[scope]]
 name = "cageforge-linux"
 upstream_paths = [
+    "codex-rs/protocol/src/permissions.rs",
+    "codex-rs/sandboxing/src/launch.rs",
+    "codex-rs/sandboxing/src/violation.rs",
     "codex-rs/linux-sandbox/src/lib.rs",
     "codex-rs/linux-sandbox/src/main.rs",
     "codex-rs/linux-sandbox/src/launcher.rs",
     "codex-rs/linux-sandbox/src/bwrap.rs",
     "codex-rs/linux-sandbox/src/bundled_bwrap.rs",
     "codex-rs/linux-sandbox/src/bazel_bwrap.rs",
-    "codex-rs/linux-sandbox/src/landlock.rs",
+    "codex-rs/linux-sandbox/src/seccomp.rs",
+    "codex-rs/linux-sandbox/src/seccomp_tests.rs",
+    "codex-rs/linux-sandbox/src/bwrap_tests.rs",
+    "codex-rs/linux-sandbox/src/fd_mount.rs",
+    "codex-rs/linux-sandbox/src/fd_mount_tests.rs",
+    "codex-rs/linux-sandbox/src/helper_mounts.rs",
+    "codex-rs/linux-sandbox/src/helper_mounts_tests.rs",
+    "codex-rs/linux-sandbox/src/inner_exe.rs",
+    "codex-rs/linux-sandbox/src/mounts.rs",
+    "codex-rs/linux-sandbox/src/linux_run_main_tests.rs",
+    "codex-rs/linux-sandbox/tests/suite",
     "codex-rs/linux-sandbox/src/linux_run_main.rs",
     "codex-rs/linux-sandbox/src/exec_util.rs",
     "codex-rs/linux-sandbox/src/proxy_lifecycle.rs",
@@ -124,7 +137,11 @@ upstream_paths = [
     "codex-rs/sandboxing/src/lib.rs",
     "codex-rs/sandboxing/src/manager.rs",
     "codex-rs/sandboxing/src/bwrap.rs",
-    "codex-rs/sandboxing/src/landlock.rs",
+    "codex-rs/sandboxing/src/bwrap_tests.rs",
+    "codex-rs/sandboxing/src/linux.rs",
+    "codex-rs/sandboxing/src/linux_pid_namespace.rs",
+    "codex-rs/sandboxing/src/linux_policy.rs",
+    "codex-rs/sandboxing/src/linux_tests.rs",
     "codex-rs/sandboxing/src/spawn.rs",
     "codex-rs/core/src/sandboxing/mod.rs",
     "codex-rs/process-hardening/src/lib.rs",
@@ -137,13 +154,26 @@ local_paths = ["crates/cageforge-linux/"]
 [[scope]]
 name = "cageforge-windows"
 upstream_paths = [
+    "codex-rs/protocol/src/permissions.rs",
+    "codex-rs/sandboxing/src/launch.rs",
+    "codex-rs/sandboxing/src/violation.rs",
     "codex-rs/windows-sandbox-rs/src/acl.rs",
     "codex-rs/windows-sandbox-rs/src/allow.rs",
-    "codex-rs/windows-sandbox-rs/src/audit.rs",
+    "codex-rs/windows-sandbox-rs/src/acl_tests.rs",
+    "codex-rs/windows-sandbox-rs/src/app_package.rs",
+    "codex-rs/windows-sandbox-rs/src/app_package_tests.rs",
+    "codex-rs/windows-sandbox-rs/src/bin/command_runner",
+    "codex-rs/windows-sandbox-rs/src/bin/setup_main",
     "codex-rs/windows-sandbox-rs/src/cap.rs",
     "codex-rs/windows-sandbox-rs/src/deny_read_acl.rs",
     "codex-rs/windows-sandbox-rs/src/deny_read_resolver.rs",
+    "codex-rs/windows-sandbox-rs/src/deny_read_resolver_access_tests.rs",
     "codex-rs/windows-sandbox-rs/src/deny_read_state.rs",
+    "codex-rs/windows-sandbox-rs/src/deny_read_state_tests.rs",
+    "codex-rs/windows-sandbox-rs/src/file_write.rs",
+    "codex-rs/windows-sandbox-rs/src/file_write_tests.rs",
+    "codex-rs/windows-sandbox-rs/src/no_reparse_dir.rs",
+    "codex-rs/windows-sandbox-rs/src/no_reparse_dir_tests.rs",
     "codex-rs/windows-sandbox-rs/src/desktop.rs",
     "codex-rs/windows-sandbox-rs/src/dpapi.rs",
     "codex-rs/windows-sandbox-rs/src/elevated/ipc_framed.rs",
@@ -162,7 +192,11 @@ upstream_paths = [
     "codex-rs/windows-sandbox-rs/src/resolved_permissions.rs",
     "codex-rs/windows-sandbox-rs/src/sandbox_utils.rs",
     "codex-rs/windows-sandbox-rs/src/setup.rs",
+    "codex-rs/windows-sandbox-rs/src/setup_acl_error.rs",
+    "codex-rs/windows-sandbox-rs/src/setup_acl_error_tests.rs",
     "codex-rs/windows-sandbox-rs/src/setup_error.rs",
+    "codex-rs/windows-sandbox-rs/src/setup_provisioning.rs",
+    "codex-rs/windows-sandbox-rs/src/setup_refresh_tests.rs",
     "codex-rs/windows-sandbox-rs/src/spawn_prep.rs",
     "codex-rs/windows-sandbox-rs/src/stdio_bridge.rs",
     "codex-rs/windows-sandbox-rs/src/stdio_bridge_tests.rs",
@@ -178,6 +212,8 @@ upstream_paths = [
     "codex-rs/windows-sandbox-rs/src/wrapper.rs",
     "codex-rs/windows-sandbox-rs/src/wrapper_tests.rs",
     "codex-rs/windows-sandbox-rs/tests/helper_manifest.rs",
+    "codex-rs/sandboxing/src/windows.rs",
+    "codex-rs/sandboxing/src/windows_tests.rs",
     "codex-rs/network-proxy/src/windows_proxy_ingress.rs",
     "codex-rs/network-proxy/src/windows_proxy_ingress_tests.rs",
     "codex-rs/network-proxy/src/windows_tcp_attribution.rs",
@@ -189,10 +225,19 @@ local_paths = ["crates/cageforge-windows/"]
 [[scope]]
 name = "cageforge-macos"
 upstream_paths = [
+    "codex-rs/protocol/src/permissions.rs",
+    "codex-rs/sandboxing/src/launch.rs",
+    "codex-rs/sandboxing/src/violation.rs",
     "codex-rs/sandboxing/src/seatbelt.rs",
     "codex-rs/sandboxing/src/seatbelt_base_policy.sbpl",
     "codex-rs/sandboxing/src/seatbelt_network_policy.sbpl",
-    "codex-rs/sandboxing/src/restricted_read_only_platform_defaults.sbpl",
+    "codex-rs/sandboxing/src/seatbelt_preferences_policy.sbpl",
+    "codex-rs/sandboxing/src/seatbelt_read_only_platform_defaults.sbpl",
+    "codex-rs/sandboxing/src/seatbelt_fcntl_tests.rs",
+    "codex-rs/sandboxing/src/seatbelt_network_tests.rs",
+    "codex-rs/sandboxing/src/seatbelt_scratch.rs",
+    "codex-rs/sandboxing/src/seatbelt_tests.rs",
+    "codex-rs/utils/pty/src/process_group.rs",
     "codex-rs/sandboxing/src/manager.rs",
     "codex-rs/sandboxing/src/spawn.rs",
 ]

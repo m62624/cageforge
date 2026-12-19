@@ -660,7 +660,7 @@ fn handle_local_ipc_event(
 ) -> Result<bool, LinuxHardeningError> {
     let syscall = read_traced_syscall(pid)?;
     if syscall.number != libc::SYS_connect && syscall.number != libc::SYS_bind {
-        return Ok(true);
+        return Ok(false);
     }
     match read_traced_endpoint(pid, syscall)? {
         TracedEndpoint::NonUnix => Ok(true),
@@ -690,7 +690,8 @@ fn read_traced_syscall(pid: libc::pid_t) -> Result<TracedSyscall, LinuxHardening
         }
         let registers = unsafe { registers.assume_init() };
         return Ok(TracedSyscall {
-            number: registers.orig_rax as libc::c_long,
+            // bind and connect have the same argument layout in both ABIs.
+            number: i64::from(registers.orig_rax as u32) & !seccomp::X32_BIT,
             address: registers.rsi as usize,
             address_length: registers.rdx as usize,
         });

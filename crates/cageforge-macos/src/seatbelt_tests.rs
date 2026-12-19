@@ -164,6 +164,31 @@ fn base_profile_does_not_widen_restricted_filesystem_scopes() {
 }
 
 #[test]
+fn mutating_descriptor_operations_follow_the_final_filesystem_mode() {
+    for unrestricted in [false, true] {
+        for tag in [None, Some(41)] {
+            let profile = SeatbeltProfile::for_launch(
+                &MacosFilesystemPlan {
+                    unrestricted,
+                    ..Default::default()
+                },
+                &MacosNetworkPlan::Disabled {
+                    unix: Default::default(),
+                },
+                tag,
+            )
+            .unwrap();
+            assert_eq!(
+                profile
+                    .policy()
+                    .contains("(deny system-fcntl (fcntl-command 80 110)"),
+                !unrestricted
+            );
+        }
+    }
+}
+
+#[test]
 fn unrestricted_profile_is_the_only_profile_that_reads_user_preferences() {
     let restricted = SeatbeltProfile::build(
         &filesystem_plan("/workspace/private"),

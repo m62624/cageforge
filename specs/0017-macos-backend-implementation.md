@@ -42,6 +42,16 @@ a writable root against replacement. Protect ancestors of read-only, denied
 and protected descendants against rename. Allow user-preference IPC only with
 unrestricted filesystem access. Backslashes are ordinary glob characters.
 
+Combine write exclusions from all effective roots, including an explicit
+temporary directory that covers a workspace or sits inside one. A broader
+grant cannot re-enable writes to a nested read-only entry or protected
+metadata. An allowed sibling retains its ordinary permissions.
+
+For a restricted filesystem, deny `F_MAKECOMPRESSED` and `F_TRANSFEREXTENTS`
+with `system-fcntl` even on read-only file descriptors. Leave ordinary
+descriptor queries available. Apply the rule to the final profile, including
+traced commands, without adding it to unrestricted filesystem access.
+
 The fixed profile may grant only the explicit read-only system paths required
 for process startup and ordinary runtime loading. It must not grant write
 access to conventional temporary directories: `/tmp`, `/private/tmp`,
@@ -168,15 +178,14 @@ status or standard streams.
 
 ## Frozen upstream correspondence
 
-The behavior review is against commit
-`c6058ccaa91ab17159cf805bf4d6d4edd87fe5fc` recorded in `UPSTREAM.md`:
+The reviewed revision is recorded in [UPSTREAM.md](../UPSTREAM.md).
 
 | Codex area | Behavior reviewed | Cageforge decision |
 | --- | --- | --- |
 | `codex-rs/sandboxing/src/seatbelt.rs` | Seatbelt command construction, closed-by-default policy, filesystem scopes, protected paths, glob denials, Unix sockets, and proxy-port rules | Independently reimplemented against `EffectiveSandbox`; no Codex command/profile types are exposed |
 | `codex-rs/sandboxing/src/seatbelt_base_policy.sbpl` | Required loader, process, device, preference, IPC, and system-service allowances | Re-authored as Cageforge policy text and reviewed for the supported command contract |
 | `codex-rs/sandboxing/src/seatbelt_network_policy.sbpl` | Minimal network service allowances needed by macOS clients | Re-authored and composed only with the selected effective network mode |
-| `codex-rs/sandboxing/src/restricted_read_only_platform_defaults.sbpl` | Minimal system/framework visibility for restricted commands | Re-authored as Cageforge's fixed read-only runtime policy; it is never used to grant workspace access |
+| `codex-rs/sandboxing/src/seatbelt_read_only_platform_defaults.sbpl` | Minimal system/framework visibility for restricted commands | Re-authored as Cageforge's fixed read-only runtime policy; it is never used to grant workspace access |
 | `codex-rs/sandboxing/src/manager.rs` and `src/spawn.rs` | Platform selection and process handoff | Replaced by `SandboxBackend`, backend-bound preparation, and `MacosChild`; PTY remains outside the portable API |
 | `codex-rs/utils/pty/src/process_group.rs` | macOS process-group member enumeration and per-member fallback after `EPERM` | Replaced for command ownership by an isolated launchd coalition and generation-bound member signalling; group membership alone cannot retain detached descendants |
 
@@ -184,6 +193,7 @@ Every retained behavior must have an allowed and denied black-box test on a
 macOS runner. Any Seatbelt rule whose effect cannot be demonstrated on the
 supported runner is not advertised as a capability.
 
-The later review at `50d77959bf927293c4b5ddcca81d05331ae582ea` also
-covers preference IPC, root replacement and protected ancestor rename.
-The frozen baseline stays unchanged.
+The native suite covers preference IPC, root replacement, protected ancestor
+rename, overlapping scratch and workspace rules, and descriptor mutations.
+The `seatbelt_fcntl_tests.rs` behavior applies to Cageforge's restricted
+profiles. Scratch grants remain explicit in Cageforge.

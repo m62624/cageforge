@@ -36,11 +36,18 @@ The current configuration records the frozen baseline documented in
 [UPSTREAM.md](../UPSTREAM.md) for the portable policy, command, config, and
 native backend crates. The policy scope also tracks Codex's
 `network-proxy/src/policy.rs` because host normalization is part of the
-portable network boundary. The `cageforge-windows` scope tracks the frozen
-Windows sandbox and Windows proxy-attribution paths that define its native
-security boundary. This baseline is frozen: the tool never pulls Codex,
-changes the commit, or imports source. Advancing it requires a manual review
-and an explicit configuration change.
+portable network boundary. The native scopes include shared permission resolution and launch
+decisions. Linux tracks seccomp, descriptor-backed mounts and their tests.
+macOS tracks Seatbelt policies, scratch rules and descriptor controls.
+Windows tracks the native sandbox, ACL provisioning and proxy attribution.
+An upstream path identifies a review input without enabling the corresponding
+feature in Cageforge.
+
+The tool never pulls Codex, changes the commit or imports source. Advancing
+the shared baseline requires a manual review and an explicit configuration
+change. Record the previous revision and the scope of that review in
+[UPSTREAM.md](../UPSTREAM.md) so other areas can still be compared from
+their earlier revision.
 
 ## Commands
 

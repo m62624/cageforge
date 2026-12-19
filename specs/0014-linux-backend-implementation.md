@@ -61,6 +61,13 @@ tmpfs. Bind roots in specificity order. Apply narrower read-only mounts and
 masks after writable parents. Remount `/` read-only last. Explicit writable
 child mounts retain their own modes.
 
+Keep each nested writable root and each intervening writable directory as
+a separate descriptor-backed mount. Do not infer write access through a
+read-only boundary, an empty mask or the private device tree. Ordinary siblings
+remain writable. Keep existing file masks and their parent directories pinned
+until the helper is ready. Recheck the device and inode of both before
+releasing the command. A sibling change alone must not invalidate the launch.
+
 Expand deny globs within the configured scan depth. Include canonical targets
 of matching symlinks. Reject unsafe or excessive expansions. Keep host runtime
 aliases when the parent mount already supplies the same access. Omit missing
@@ -81,6 +88,14 @@ The trusted helper sets its dumpable flag to zero. Disable core dumps for
 helper and command. Replace the inherited session keyring even for otherwise
 unrestricted launches. Set [no_new_privs](https://docs.kernel.org/userspace-api/no_new_privs.html) before unprivileged
 [seccomp BPF](https://docs.kernel.org/userspace-api/seccomp_filter.html) installation. Select the syscall table by architecture.
+
+The completed policy, local IPC trace and `clone3` filters apply the same
+conditions and actions to native and x32 calls on x86-64. Include the distinct
+compatibility syscall numbers and their legacy aliases. Preserve the kernel's
+result for calls outside the policy. Decode both ABIs before evaluating a
+traced Unix socket address. Offline and proxy-routed commands also deny
+`request_key`, including when explicit Unix sockets are enabled. Direct mode
+does not add that denial. Replacing the session keyring is an independent step.
 
 The helper establishes a [ptrace](https://man7.org/linux/man-pages/man2/ptrace.2.html) relationship before readiness. It
 sets `PTRACE_O_EXITKILL` and follows fork, vfork, clone and exec. Set the
@@ -173,7 +188,8 @@ Cageforge owns the implementation and uses the official Bubblewrap source.
 | Codex area under `codex-rs/` | Cageforge behavior |
 | --- | --- |
 | `sandboxing/src/manager.rs`, `linux-sandbox/src/launcher.rs` | Backend-bound preparation replaces product request translation. |
+| `linux-sandbox/src/bwrap.rs` and `helper_mounts.rs` | Anchor nested writable paths and check file-mask parent identity. Cageforge checks each fresh launch at the helper handshake without caching a prepared helper. |
 | `sandboxing/src/bwrap.rs`, `linux-sandbox/src/linux_run_main.rs` | Mounts, masks and namespace setup use pinned executables, isolated IPC, explicit capability drop and no nested user namespaces. |
-| `sandboxing/src/landlock.rs`, `linux-sandbox/src/landlock.rs`, `process-hardening/src/lib.rs` | The helper adds lifetime tracing, a private keyring and per-socket offline grants to process hardening. |
+| `linux-sandbox/src/seccomp.rs`, `process-hardening/src/lib.rs` | Preserve ABI and key-request restrictions. Cageforge also covers IPC tracing, offline socket grants, lifetime tracing and a private keyring. |
 | `linux-sandbox/src/proxy_routing.rs` | Ingress uses a per-launch key, an unlinked socket and bounded relay cleanup. |
 | `bwrap` | The separately licensed source and staging process follow [the build contract](0015-bundled-bubblewrap.md). |

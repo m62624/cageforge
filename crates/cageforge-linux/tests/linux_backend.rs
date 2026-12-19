@@ -1082,6 +1082,64 @@ fn assert_fixture_success(output: std::process::Output) {
 }
 
 #[test]
+fn nested_write_roots_keep_metadata_in_place_across_launches() {
+    let temp = TempDir::new().unwrap();
+    let workspace = temp.path();
+    let nested = workspace.join("projects/group/repo");
+    fs::create_dir_all(nested.join(".git")).unwrap();
+    fs::write(nested.join(".git/config"), b"original").unwrap();
+    fs::create_dir(workspace.join(".git")).unwrap();
+    let policy = SandboxPolicy::new(
+        FilesystemPolicy::restricted([
+            FilesystemRule::new(PathSelector::root(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::absolute(&nested).unwrap(), AccessMode::Write),
+        ]),
+        NetworkPolicy::disabled(),
+    );
+    let backend = backend();
+    for round in 1..=2 {
+        let env = EnvironmentSpec::inherit_all()
+            .with_var("CAGEFORGE_NESTED_ROOT_ROUND", round.to_string())
+            .unwrap();
+        let command = CommandSpec::new(std::env::current_exe().unwrap())
+            .unwrap()
+            .with_args(["--exact", "nested_write_root_fixture", "--nocapture"])
+            .unwrap();
+        let (command, effective, runtime) =
+            request_with_environment(workspace, policy.clone(), command, env);
+        let prepared = backend
+            .prepare(BackendRequest::new(&command, &effective), &runtime)
+            .unwrap();
+        let mut child = backend.spawn(prepared).unwrap();
+        let mut stderr = String::new();
+        child.stderr().unwrap().read_to_string(&mut stderr).unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(0), "{stderr}");
+        assert_eq!(fs::read(nested.join(".git/config")).unwrap(), b"original");
+        assert_eq!(
+            fs::read_to_string(nested.join("output")).unwrap(),
+            round.to_string()
+        );
+        assert!(workspace.join(format!("projects/sibling-{round}")).is_dir());
+    }
+}
+
+#[test]
+fn nested_write_root_fixture() {
+    let Ok(round) = std::env::var("CAGEFORGE_NESTED_ROOT_ROUND") else {
+        return;
+    };
+    for path in ["projects", "projects/group", "projects/group/repo"] {
+        let error = fs::rename(path, format!("{path}-moved")).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::EBUSY), "{path}");
+    }
+    fs::create_dir("projects/new").unwrap();
+    fs::rename("projects/new", format!("projects/sibling-{round}")).unwrap();
+    fs::write("projects/group/repo/output", round).unwrap();
+    assert!(fs::write("projects/group/repo/.git/config", b"changed").is_err());
+}
+
+#[test]
 fn workspace_write_and_protected_git_are_enforced_by_bwrap() {
     let temp = TempDir::new().expect("temporary workspace");
     let workspace = temp.path();

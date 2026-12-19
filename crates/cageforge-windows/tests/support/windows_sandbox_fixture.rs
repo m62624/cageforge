@@ -93,6 +93,7 @@ fn main() -> ExitCode {
         Some(argument) if argument == "--nested-cmd" => nested_cmd::run(),
         Some(argument) if argument == "--parallel-file-grants" => parallel_file_grants(),
         Some(argument) if argument == "--file-root-probe" => file_root_probe(),
+        Some(argument) if argument == "--directory-listing-probe" => directory_listing_probe(),
         Some(argument) if argument == "--process-broker-child" => process_broker_child(),
         Some(argument) if argument == "--shell-activation-child" => shell_activation_child(),
         _ => run(),
@@ -138,6 +139,48 @@ fn parallel_file_grants() -> Result<(), String> {
             .write_all(&[1])
             .and_then(|()| output.flush())
             .map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+fn directory_listing_probe() -> Result<(), String> {
+    let mut args = std::env::args_os().skip(2);
+    let directory = PathBuf::from(args.next().ok_or("missing directory")?);
+    if std::env::var_os("USERPROFILE").as_deref() != Some(directory.as_os_str()) {
+        return Err("unexpected profile directory".into());
+    }
+    if std::fs::read(directory.join("approved.txt")).map_err(|error| error.to_string())?
+        != b"approved"
+    {
+        return Err("approved file was not readable".into());
+    }
+    let listing = std::fs::read_dir(&directory);
+    let neighbor = std::fs::read(directory.join("neighbor.txt"));
+    match args
+        .next()
+        .and_then(|arg| arg.into_string().ok())
+        .as_deref()
+    {
+        Some("leaf") => {
+            for (operation, error) in [("listing", listing.err()), ("neighbor", neighbor.err())] {
+                if error.as_ref().map(std::io::Error::kind)
+                    != Some(std::io::ErrorKind::PermissionDenied)
+                {
+                    return Err(format!(
+                        "{operation}: expected permission denied, got {error:?}"
+                    ));
+                }
+            }
+        }
+        Some("directory") => {
+            let mut names = listing.map_err(|error| error.to_string())?;
+            if !names.any(|entry| entry.is_ok_and(|item| item.file_name() == "neighbor.txt"))
+                || neighbor.map_err(|error| error.to_string())? != b"neighbor"
+            {
+                return Err("directory grant did not expose the neighbor".into());
+            }
+        }
+        _ => return Err("missing listing expectation".into()),
     }
     Ok(())
 }
