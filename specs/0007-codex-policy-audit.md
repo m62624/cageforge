@@ -1,6 +1,16 @@
 # Specification 0007: Portable Sandbox Policy Boundary
 
-Status: accepted
+This specification maps reviewed upstream sandbox behavior to the portable policy model.
+
+- Retain access constraints across platforms.
+- Keep product protocols, session state and telemetry outside the API.
+- Verify each native guarantee on the corresponding OS.
+
+| File or module | Responsibility |
+| --- | --- |
+| [`upstream-review.toml`](../upstream-review.toml) | Review baseline |
+| [`cageforge-policy/policy.rs`](../crates/cageforge-policy/src/policy.rs) | Portable API |
+| [`cageforge-policy-compose/lowering.rs`](../crates/cageforge-policy-compose/src/lowering.rs) | Inputs to native code |
 
 ## Upstream reference
 
@@ -122,20 +132,3 @@ The following Codex-specific concerns remain outside the policy crate:
 - PTY and stdio bridging;
 - telemetry, rollout formats, and agent protocol types;
 - Codex metadata names such as `.codex`.
-
-## Follow-up boundaries
-
-1. Maintain the completed `cageforge-config` and `cageforge-command`
-   integration coverage when the portable policy API changes. Their current
-   profile, environment, host-normalization, and cwd-validation behavior is
-   implemented and tested; it is not a deferred feature.
-2. Use `cageforge-policy-compose` for pure intersection against a neutral
-   `PolicyCeiling`. Keep native capability negotiation and typed unsupported
-   policy errors in `cageforge-backend-api`; the composer deliberately does not
-   know which OS backend consumes the result.
-3. Maintain and extend the Linux, macOS, and Windows backends on their native
-   CI runners whenever their capability contracts change.
-
-Every follow-up must retain the black-box integration-test rule and the hard
-90% coverage floor for portable policy/config logic. Native enforcement tests
-remain mandatory even when excluded from the aggregate Tarpaulin percentage.

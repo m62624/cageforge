@@ -1,28 +1,17 @@
 # Specification 0010: Effective Policy Composition
 
-Status: accepted; `cageforge-policy-compose` implemented
+Composition binds a request to the policy, environment and workspace limits of its host.
 
-## Purpose
+- Apply both layers to every decision. A request cannot expand its ceiling.
+- Require matching ownership for external constraints.
+- Expose immutable lowering views. Preserve constraints that cannot be flattened.
 
-`cageforge-config` resolves a requested profile. It is not the final security
-authority. `cageforge-policy-compose` narrows that request against a neutral
-portable `PolicyCeiling`. `cageforge-backend-api` then checks native
-capabilities and lowers the effective constraints for a selected backend.
-
-```text
-requested profile ──┐
-                    ├─ cageforge-policy-compose ── effective constraints
-policy ceiling ─────┘                                      │
-                                                           v
-                                             cageforge-backend-api
-                                                           │
-                                                           v
-                                                native OS backend
-```
-
-The ceiling is deliberately not named after a harness. It can be supplied by
-an application, an embedding library, a remote executor, or another policy
-layer without making this crate depend on any of them.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge-policy-compose/compose.rs`](../crates/cageforge-policy-compose/src/compose.rs) | Intersection and validation |
+| [`cageforge-policy-compose/context.rs`](../crates/cageforge-policy-compose/src/context.rs) | Runtime roots |
+| [`cageforge-policy-compose/environment.rs`](../crates/cageforge-policy-compose/src/environment.rs) | Environment narrowing |
+| [`cageforge-policy-compose/lowering.rs`](../crates/cageforge-policy-compose/src/lowering.rs) | Backend views |
 
 ## Composition contract
 
@@ -116,31 +105,6 @@ It does not own:
 Those responsibilities remain in `cageforge-config`,
 `cageforge-command`, `cageforge-backend-api`, or native backend crates as
 appropriate.
-
-## Required tests
-
-The crate's black-box integration suite covers:
-
-- requested filesystem write narrowed to read and deny;
-- independent network narrowing for domains and external ownership;
-- requested roots outside a configured ceiling rejected with a typed error;
-- nested roots retained and duplicate declarations removed;
-- parent-traversal root declarations rejected;
-- environment base narrowing, exclusion precedence, and prevention of
-  ceiling-only variable additions;
-- default `.git` protection surviving an ordinary writable request;
-- explicit external/local ownership mismatch errors;
-- matching external ownership remaining externally enforced;
-- unrelated external owner proofs rejected;
-- workspace-root ceilings enforced by the generated effective path context;
-- effective deny-glob decisions and conservative glob scan depth;
-- broader-than-effective environment inputs rejected;
-- runtime root, minimal, temporary-directory, and `/tmp` context values
-  preserved while workspace roots are narrowed.
-
-Portable composition logic must retain at least 90% line coverage. Native
-capability and enforcement tests are added to each backend crate on its native
-CI runner; they are not simulated in this crate.
 
 ## Backend safety contracts
 

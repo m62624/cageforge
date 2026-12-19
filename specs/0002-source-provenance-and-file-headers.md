@@ -1,6 +1,16 @@
 # Specification 0002: Source Provenance and File Headers
 
-Status: accepted
+Use this policy to classify new and adapted files before import.
+
+- Use the SPDX-only header for independent Cageforge Rust code.
+- Retain upstream licenses and record source revisions for derived code.
+- Keep third-party source and notices with the component.
+
+| File or module | Responsibility |
+| --- | --- |
+| [`LICENSE`](../LICENSE) | Workspace license |
+| [`UPSTREAM.md`](../UPSTREAM.md) | Provenance mapping |
+| [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) | Component terms |
 
 ## Principle
 

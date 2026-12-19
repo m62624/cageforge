@@ -1,17 +1,15 @@
 # Specification 0004: Upstream Review Tool
 
-Status: accepted
+The review tool compares two commits in a local upstream checkout. The operator supplies and updates that checkout.
 
-## Purpose
+- Resolve refs to commit IDs before running a diff.
+- Read only configured path scopes and adjacent module directories.
+- Keep the reviewed baseline fixed until a separate review approves a change.
 
-The cageforge-upstream-review tool is an internal, read-only tool for tracking
-the exact OpenAI Codex commit used as a behavioral reference by Cageforge's
-independent implementation.
-
-The tool does not vendor the Codex repository, add Codex as a Rust dependency,
-copy source files, create branches, create pull requests, or update the
-tracked commit. Porting remains a manual change to the independent Cageforge
-workspace.
+| File or module | Responsibility |
+| --- | --- |
+| [`upstream-review.toml`](../upstream-review.toml) | Baseline and path scopes |
+| [`tools/cageforge-upstream-review/main.rs`](../tools/cageforge-upstream-review/src/main.rs) | Validation and Git commands |
 
 ## Configuration
 

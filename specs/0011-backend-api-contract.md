@@ -1,41 +1,22 @@
 # Specification 0011: Backend API Contract
 
-Status: accepted; consumed by the native backend implementations
+The backend contract binds preparation, capability checks and process ownership to one backend instance.
 
-## Purpose
+- Check all required capabilities before handing off a `PreparedBackendRequest`.
+- Preserve typed native causes and report preparation warnings before spawn.
+- A dynamic launch prepares and spawns on the same backend. Each child owns its native lifetime.
 
-`cageforge-backend-api` is the boundary between Cageforge's portable command
-and policy models and an operating-system backend. It defines the common
-capability and preparation contract without implementing process launch,
-filesystem I/O, DNS, network I/O, PTY handling, or operating-system
-enforcement.
-
-The crate is intentionally smaller than `cageforge`. Native backends
-implement this contract, while `cageforge` provides the ergonomic facade and
-target-specific backend selection.
-
-## Required input boundary
-
-The backend API accepts:
-
-- a `cageforge_command::CommandRequest` describing execution intent; and
-- a `cageforge_policy_compose::EffectiveSandbox` containing the requested
-  policy narrowed by its outer `PolicyCeiling`.
-
-It must not accept a raw `SandboxPolicy` as an enforcement request. A backend
-must never bypass policy composition by using the requested policy directly.
-
-The API may retain read-only access to the executable/argv values and effective
-sandbox in a prepared request, but it must not expose mutable policy or command
-internals. The prepared request must not return the original `CommandRequest`:
-its optional or relative working directory would let a backend accidentally
-discard the checked runtime directory. Backends use the prepared command spec,
-the separate checked working directory, and the typed environment/stdio/timeout
-accessors instead.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge-backend-api/model.rs`](../crates/cageforge-backend-api/src/model.rs) | Capabilities, identity and requests |
+| [`cageforge-backend-api/requirements.rs`](../crates/cageforge-backend-api/src/requirements.rs) | Capability derivation |
+| [`cageforge-backend-api/execution.rs`](../crates/cageforge-backend-api/src/execution.rs) | Static and dynamic launch |
+| [`cageforge-backend-api/shared.rs`](../crates/cageforge-backend-api/src/shared.rs) | Concurrent process control |
+| [`cageforge-backend-api/streams.rs`](../crates/cageforge-backend-api/src/streams.rs) | Detached pipes |
 
 ## Public contract
 
-The crate will expose the following independent concepts:
+The crate exposes these types.
 
 - `BackendCapability`: one typed capability that a native backend may support;
 - `BackendCapabilities`: a deterministic set of supported capabilities;
@@ -213,75 +194,24 @@ boundary exists and is trusted.
 no `Default` implementation. Each constructor call creates a distinct backend
 identity; cloning preserves identity and does not create a shared boundary.
 
-## Dependency boundaries
+## Process ownership
 
-`cageforge-backend-api` may depend on:
+`Sandbox` and `SandboxChild` preserve native child and error types.
+`DynSandbox::launch` returns a type-erased child with the same destructor.
+`SandboxExecutionError` retains the source error for each failed operation.
 
-- `cageforge-command`;
-- `cageforge-path`;
-- `cageforge-policy`;
-- `cageforge-policy-compose`; and
-- a typed error dependency such as `thiserror`.
+Use `SharedChild` to share a dynamic child. Poll and kill take exclusive
+ownership for one operation. They release the slot mutex before calling the
+backend. A guard returns the child and wakes a waiter on exit. A wait releases
+the child between polls. Only a confirmed exit or successful kill is cached.
+A failed operation can be retried. `ChildCompletion::Terminated` has no
+numeric exit code.
 
-It must not depend on `cageforge-config`, a process runtime, PTY, network
-proxy, telemetry, an agent protocol, or a platform backend. Configuration is
-an optional producer of the input values, not part of the backend contract.
-
-`cageforge` may depend on this API and on selected native backends,
-but this API must never depend on `cageforge`. That direction keeps the
-contract reusable by applications that do not use the Cageforge facade.
-
-## Required tests
-
-The crate must use black-box integration tests in its `tests/` directory.
-Tests must cover:
-
-- successful preparation of a valid effective command and policy;
-- rejection of every unsupported capability category;
-- workspace-root ceilings and effective path contexts;
-- protected metadata paths and deny-glob preservation;
-- complete filesystem and network lowering views, including both composition
-  layers;
-- missing-path behavior and local-address restriction capabilities;
-- environment base selection and filtering requirements;
-- network preparation without hostname-only authorization;
-- typed errors for invalid runtime context and unsupported rules; and
-- the invariant that preparation cannot produce a request broader than the
-  supplied `EffectiveSandbox`.
-
-Property tests should generate combinations of effective policies and
-capability sets to verify monotonicity and fail-closed behavior. Portable
-backend API logic must maintain at least 90% line coverage. Native enforcement
-tests belong to each native backend's operating-system CI runner and are not
-replaced by this crate's portable tests.
-
-## Execution trait stabilization
-
-The next API revision moves the existing `Sandbox` and `SandboxChild` traits
-from the facade into this crate. Native crates implement them directly; the
-facade re-exports the same contracts. Capability-only `SandboxBackend`
-implementations remain valid. Native child ownership and native error types
-remain available through the statically dispatched traits.
-
-An additional object-safe `DynSandbox` contract supports `Box<dyn DynSandbox>`
-and `Arc<dyn DynSandbox>` without specifying a platform child or error type.
-Its `launch` operation takes the existing `BackendRequest` and
-`PathResolutionContext`, prepares through the selected native backend, and
-spawns through that same instance. No unbound prepared handoff crosses the
-dynamic interface. The implementation is provided for thread-safe `Sandbox`
-implementations whose children can be transferred between threads.
-
-Dynamic lifecycle errors identify the failing operation and retain the actual
-native error as their source, including downcasting. They must not replace
-native errors with display strings. The dynamic child owns the native child;
-dropping it invokes the original native destructor and recovery machinery.
-Sharing a backend does not serialize command lifetimes or change policies.
-
-Verification must exercise capability rejection before launch, failed native
-preparation and spawn, source-error recovery, every child operation, exactly
-once child destruction, and parallel calls through a shared trait object.
-Native CI must demonstrate the trait on each real operating-system backend.
-Existing concrete `prepare`/`spawn` APIs remain usable.
+`ChildStreams::take` transfers the available pipes out of the child. Each
+operation owns one pipe during I/O. Concurrent use of the same pipe returns
+`StreamUnavailable`. Closing a busy pipe prevents it from returning to
+service. To interrupt a blocked peer, terminate the process boundary.
+`SharedChild::streams` exposes the same stream API.
 
 The upstream comparison for this change covers
 `codex-rs/sandboxing/src/manager.rs::SandboxManager::{select_initial,transform}`
@@ -290,10 +220,3 @@ UPSTREAM.md. Upstream selects a native launch path using its product request;
 Cageforge retains composed policies and instance-bound preparation and exposes
 library-owned execution traits instead of product request or PTY types.
 This adapter does not change native enforcement, setup, or cleanup behavior.
-
-## Relationship to Codex
-
-The contract is behaviorally informed by the execution boundary in
-`codex-rs/sandboxing`, its process consumers, and the policy transformation
-layer. Cageforge does not copy those implementation files or expose Codex
-protocol, PTY, proxy, telemetry, or product-specific types.

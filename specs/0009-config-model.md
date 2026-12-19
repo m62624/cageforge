@@ -1,39 +1,19 @@
 # Specification 0009: Cageforge Config Model
 
-Status: accepted; portable implementation complete
+`Config` reads a trusted TOML document. Resolution produces one platform-specific profile and keeps the source context for diagnostics.
 
-## Purpose
+- Reject unknown fields and invalid inheritance graphs.
+- Linearize inheritance once. Apply the platform overlay and validate the profile.
+- Resolve workspace roots against an absolute directory with `ResolvedProfile::resolve_workspace_roots`.
+- Use one schema for the CLI and host integrations.
 
-`cageforge-config` is the strict TOML boundary for Cageforge. It resolves
-named profiles into validated `SandboxPolicy`, optional `CommandRequest`, and
-outbound `GatewayConfig` values.
-
-The design was informed by the Codex `config` crate and its permission-profile
-resolution, but this crate has its own schema and API. Codex legacy names and
-aliases are not accepted.
-
-## Dependency boundary
-
-```text
-cageforge-config
-    ├── cageforge-policy
-    ├── cageforge-command
-    └── cageforge-network-proxy (runtime feature disabled)
-```
-
-The workspace declares these local crates in `[workspace.dependencies]`. The
-config crate consumes their public APIs and never reaches into their private
-modules. It produces requested values; it does not apply a `PolicyCeiling`.
-The feature-disabled proxy dependency exposes only `GatewayConfig` and its
-typed validation error, so config parsing does not pull in Tokio, Hyper, DNS,
-or policy-composition runtime code.
-
-Configuration is trusted application input. Resolution uses an iterative
-depth-first traversal to produce one parent-before-child order, applies shared
-ancestors once, and keeps indexed canonical merge state instead of cloning a
-materialized profile at every level. No arbitrary size or depth limit is
-imposed by this crate; callers handling an untrusted wire format must apply an
-input-size boundary before parsing.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge-config/model.rs`](../crates/cageforge-config/src/model.rs) | TOML input |
+| [`cageforge-config/merge.rs`](../crates/cageforge-config/src/merge.rs) | Canonical merge |
+| [`cageforge-config/resolve.rs`](../crates/cageforge-config/src/resolve.rs) | Profile and source context |
+| [`cageforge-config/resolve/validation.rs`](../crates/cageforge-config/src/resolve/validation.rs) | Validation |
+| [`cageforge-config/schema.rs`](../crates/cageforge-config/src/schema.rs) | JSON Schema |
 
 ## TOML shape
 
@@ -250,17 +230,3 @@ The crate exposes:
 Fields in the parsed representation remain private. Callers receive shared
 references to resolved values and cannot mutate a profile into an unchecked
 state.
-
-## Testing
-
-Black-box integration tests in `crates/cageforge-config/tests/` cover parsing,
-strict unknown-field handling, inheritance order, cycle and unknown-profile
-errors, all profile section modes, command/environment/stdio/timeout mapping,
-environment filtering, protected metadata, profile metadata, workspace-root inheritance, schema and
-diagnostic serialization, policy validation failures, and a policy-only
-profile. Bounded `proptest` suites additionally generate every filesystem
-target and missing-path mode, absolute/workspace paths and globs, host forms
-with ports/IPv6/wildcards/trailing dots, Unix-socket paths, profile metadata,
-file loading, schema-valid documents, diagnostics, unknown-profile/default
-errors, and invalid enum/string values. The crate must maintain at least 90%
-line coverage.

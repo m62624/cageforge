@@ -1,40 +1,17 @@
 # Specification 0006: Cageforge Policy Model
 
-Status: accepted; portable implementation complete
+A `SandboxPolicy` describes requested filesystem and network access before the host applies its ceiling.
 
-## Purpose
+- Keep denials and protected paths effective across normalization.
+- Evaluate the network mode, domain, port and local address rules together.
+- Report external ownership separately. The native layer must establish enforcement.
 
-`cageforge-policy` describes and resolves filesystem and network boundaries
-for a sandbox. Native backends enforce the resulting policy.
-
-The model is Cageforge's own API. It does not reproduce Codex configuration
-names, aliases, legacy compatibility behavior, `PermissionProfile`, or
-product-specific protocol types.
-
-## Crate boundary
-
-```text
-cageforge-path
-    shared native path comparison and lexical validation
-
-cageforge-policy
-    pure policy semantics and validation; consumes cageforge-path
-
-cageforge-config
-    TOML loader and named-profile composition
-
-cageforge-command
-    command, environment, cwd, and stdio description
-
-cageforge-backend-api
-    backend capability and preparation contract
-
-cageforge-linux / cageforge-macos / cageforge-windows
-    native enforcement implementations
-```
-
-`cageforge-policy` must not depend on TOML, Starlark, Codex, network proxy,
-PTY, telemetry, or a platform sandbox API.
+| File or module | Responsibility |
+| --- | --- |
+| [`cageforge-policy/filesystem.rs`](../crates/cageforge-policy/src/filesystem.rs) | Filesystem decisions |
+| [`cageforge-policy/network/domain.rs`](../crates/cageforge-policy/src/network/domain.rs) | Host and port parsing |
+| [`cageforge-policy/network.rs`](../crates/cageforge-policy/src/network.rs) | Rules and resolved targets |
+| [`cageforge-policy/local_ipc.rs`](../crates/cageforge-policy/src/local_ipc.rs) | Local endpoints and pipe modes |
 
 ## Public model
 
@@ -169,31 +146,6 @@ dangerous request.
 
 The comparison against the current Codex sandbox crates and the intentionally
 deferred semantics are recorded in `specs/0007-codex-policy-audit.md`.
-
-## Testing policy
-
-The crate is tested as a library through black-box integration tests in
-`crates/cageforge-policy/tests/`. The suite covers native absolute paths,
-relative paths, NUL and parent traversal rejection, special scopes, context
-expansion, POSIX and Windows-native path forms, path patterns, recursive
-resolution, access precedence, duplicate normalization, filesystem modes,
-carve-outs, missing-path behavior, domain normalization and wildcard
-semantics, Unix socket validation, external-policy validation, and built-in
-policies. Network tests also cover host ports, bracketed IPv6, typed external
-decisions, and malformed paths under an external policy.
-
-Unit tests should be added only when private implementation logic cannot be
-meaningfully exercised through the public API.
-
-## Documentation and coverage gates
-
-`src/lib.rs` uses `#![deny(missing_docs)]`. Every public item must have a Rust
-doc comment or the crate fails to compile.
-
-The workspace `tarpaulin.toml` sets a hard 90% line-coverage floor. Native
-platform backends will later be excluded from the aggregate Tarpaulin metric
-because their enforcement tests must run on their respective operating systems;
-they remain required in the native CI matrix.
 
 ## Native enforcement boundary
 
