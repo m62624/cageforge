@@ -63,21 +63,10 @@ impl SandboxProcess {
         let state = Arc::clone(&self.state);
         py.detach(move || {
             let _operation = begin_operation(&state)?;
-            let mut stream = state
-                .stdin
-                .lock()
-                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
-                .take()
-                .ok_or_else(|| ProcessCallError::Stream(ProcessAccessError::StreamUnavailable))?;
-            let result = stream.write(&data).map_err(|source| {
-                ProcessCallError::Stream(ProcessAccessError::WriteFailed { source })
-            });
             state
-                .stdin
-                .lock()
-                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
-                .replace(stream);
-            result
+                .streams
+                .write_stdin(&data)
+                .map_err(ProcessCallError::Stream)
         })
         .map_err(process_call_error)
     }
@@ -87,11 +76,7 @@ impl SandboxProcess {
         let state = Arc::clone(&self.state);
         py.detach(move || {
             let _operation = begin_operation(&state)?;
-            state
-                .stdin
-                .lock()
-                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
-                .take();
+            state.streams.close_stdin();
             Ok(())
         })
         .map_err(process_call_error)
@@ -192,6 +177,14 @@ impl SandboxProcess {
                         .wait(lifecycle)
                         .map_err(|_| ProcessAccessError::ProcessStateUnavailable)?;
                 }
+                // No new operation can start while closing. Release endpoints
+                // before notifying concurrent close callers.
+                drop(lifecycle);
+                state.streams.close();
+                let mut lifecycle = state
+                    .lifecycle
+                    .lock()
+                    .map_err(|_| ProcessAccessError::ProcessStateUnavailable)?;
                 lifecycle.closed = true;
                 lifecycle.closing = false;
                 state.no_active_operations.notify_all();
@@ -233,24 +226,12 @@ fn stream_present(py: Python<'_>, state: &Arc<ChildState>, stream: StreamKind) -
     let state = Arc::clone(state);
     py.detach(move || {
         let _operation = begin_operation(&state)?;
-        let present = match stream {
-            StreamKind::Stdin => state
-                .stdin
-                .lock()
-                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
-                .is_some(),
-            StreamKind::Stdout => state
-                .stdout
-                .lock()
-                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
-                .is_some(),
-            StreamKind::Stderr => state
-                .stderr
-                .lock()
-                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
-                .is_some(),
-        };
-        Ok(present)
+        match stream {
+            StreamKind::Stdin => state.streams.has_stdin(),
+            StreamKind::Stdout => state.streams.has_stdout(),
+            StreamKind::Stderr => state.streams.has_stderr(),
+        }
+        .map_err(ProcessCallError::Stream)
     })
     .map_err(process_call_error)
 }
@@ -316,33 +297,19 @@ fn read_stream(
     let bytes = py
         .detach(move || {
             let _operation = begin_operation(&state)?;
-            let target = match stream {
-                StreamKind::Stdout => &state.stdout,
-                StreamKind::Stderr => &state.stderr,
-                StreamKind::Stdin => {
-                    return Err(ProcessCallError::Stream(
-                        ProcessAccessError::StreamDirectionUnsupported,
-                    ));
-                }
-            };
-            let mut stream = target
-                .lock()
-                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
-                .take()
-                .ok_or_else(|| ProcessCallError::Stream(ProcessAccessError::StreamUnavailable))?;
-            let result = (|| {
-                let mut bytes = vec![0_u8; size];
-                let count = stream.read(&mut bytes).map_err(|source| {
-                    ProcessCallError::Stream(ProcessAccessError::ReadFailed { source })
-                })?;
-                bytes.truncate(count);
-                Ok::<_, ProcessCallError>(bytes)
-            })();
-            target
-                .lock()
-                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::StreamStateUnavailable))?
-                .replace(stream);
-            result
+            let mut bytes = Vec::new();
+            bytes
+                .try_reserve_exact(size)
+                .map_err(|_| ProcessCallError::Stream(ProcessAccessError::InvalidReadSize))?;
+            bytes.resize(size, 0);
+            let count = match stream {
+                StreamKind::Stdout => state.streams.read_stdout(&mut bytes),
+                StreamKind::Stderr => state.streams.read_stderr(&mut bytes),
+                StreamKind::Stdin => Err(ProcessAccessError::StreamDirectionUnsupported),
+            }
+            .map_err(ProcessCallError::Stream)?;
+            bytes.truncate(count);
+            Ok(bytes)
         })
         .map_err(process_call_error)?;
     Ok(PyBytes::new(py, &bytes).unbind())
@@ -403,5 +370,131 @@ mod tests {
         };
         let repeated_report = process_call_report(&repeated);
         assert_eq!(repeated_report.code, repeated_report.related[0].code);
+    }
+
+    use std::io::{self, Read, Write};
+    use std::process::ExitStatus;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    struct TestChild(Option<TestPipe>, Option<TestPipe>, Option<TestPipe>);
+
+    struct TestPipe {
+        closed: mpsc::Sender<()>,
+        writing: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+    }
+
+    impl cageforge::SandboxChild for TestChild {
+        type Error = cageforge::SandboxExecutionError;
+        fn id(&self) -> u32 {
+            1
+        }
+        fn stdin(&mut self) -> Option<&mut dyn Write> {
+            None
+        }
+        fn stdout(&mut self) -> Option<&mut dyn Read> {
+            None
+        }
+        fn stderr(&mut self) -> Option<&mut dyn Read> {
+            None
+        }
+        fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+            Some(Box::new(self.0.take()?))
+        }
+        fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+            Some(Box::new(self.1.take()?))
+        }
+        fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+            Some(Box::new(self.2.take()?))
+        }
+        fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+            Ok(None)
+        }
+        fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
+            unreachable!()
+        }
+        fn kill(&mut self) -> Result<(), Self::Error> {
+            Ok(())
+        }
+    }
+
+    impl TestPipe {
+        fn new(closed: &mpsc::Sender<()>) -> Self {
+            Self {
+                closed: closed.clone(),
+                writing: None,
+            }
+        }
+    }
+
+    impl Read for TestPipe {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Ok(0)
+        }
+    }
+
+    impl Write for TestPipe {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if let Some((started, resume)) = self.writing.take() {
+                started.send(()).unwrap();
+                resume.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Drop for TestPipe {
+        fn drop(&mut self) {
+            let _ = self.closed.send(());
+        }
+    }
+
+    #[test]
+    fn close_releases_detached_streams_while_the_python_object_is_alive() {
+        Python::initialize();
+        let (tx, closed) = mpsc::channel();
+        let child = TestChild(
+            Some(TestPipe::new(&tx)),
+            Some(TestPipe::new(&tx)),
+            Some(TestPipe::new(&tx)),
+        );
+        let process = SandboxProcess {
+            state: Arc::new(ChildState::new(Box::new(child))),
+        };
+        Python::attach(|py| {
+            process.close(py).unwrap();
+            process.close(py).unwrap();
+        });
+        assert_eq!(closed.try_iter().count(), 3);
+        drop(process);
+    }
+
+    #[test]
+    fn close_stdin_during_a_write_cannot_restore_the_pipe() {
+        Python::initialize();
+        let (tx, closed) = mpsc::channel();
+        let (started, ready) = mpsc::channel();
+        let (resume, waiting) = mpsc::channel();
+        let pipe = TestPipe {
+            closed: tx,
+            writing: Some((started, waiting)),
+        };
+        let child = TestChild(Some(pipe), None, None);
+        let process = Arc::new(SandboxProcess {
+            state: Arc::new(ChildState::new(Box::new(child))),
+        });
+        let writer = process.clone();
+        let writing = std::thread::spawn(move || {
+            Python::attach(|py| writer.write_stdin(py, vec![1]).unwrap())
+        });
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        Python::attach(|py| process.close_stdin(py).unwrap());
+        resume.send(()).unwrap();
+        assert_eq!(writing.join().unwrap(), 1);
+        assert!(!Python::attach(|py| process.has_stdin(py).unwrap()));
+        assert_eq!(closed.try_iter().count(), 1);
     }
 }

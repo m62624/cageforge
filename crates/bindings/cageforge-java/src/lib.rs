@@ -10,7 +10,6 @@
 
 mod error;
 
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::thread;
@@ -37,9 +36,7 @@ struct RuntimeState {
 struct ChildState {
     warnings: Vec<cageforge::LaunchWarning>,
     child: Mutex<Box<dyn cageforge::SandboxChild<Error = cageforge::SandboxExecutionError> + Send>>,
-    stdin: Mutex<Option<Box<dyn Write + Send>>>,
-    stdout: Mutex<Option<Box<dyn Read + Send>>>,
-    stderr: Mutex<Option<Box<dyn Read + Send>>>,
+    streams: cageforge::ChildStreams,
     completed_status: Mutex<Option<jint>>,
 }
 
@@ -1175,15 +1172,10 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunch<'caller>(
         .map_err(|error| {
             BindingError::runtime(BindingErrorKind::Launch, &runtime.source, &request, &error)
         })?;
-        let stdin = child.take_stdin();
-        let stdout = child.take_stdout();
-        let stderr = child.take_stderr();
         Ok(Box::into_raw(Box::new(ChildState {
             warnings: child.warnings().to_vec(),
+            streams: cageforge::ChildStreams::take(child.as_mut()),
             child: Mutex::new(child),
-            stdin: Mutex::new(stdin),
-            stdout: Mutex::new(stdout),
-            stderr: Mutex::new(stderr),
             completed_status: Mutex::new(None),
         })) as jlong)
     })
@@ -1240,9 +1232,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunchEscalated<'cal
         })?;
         Ok(Box::into_raw(Box::new(ChildState {
             warnings: child.warnings().to_vec(),
-            stdin: Mutex::new(child.take_stdin()),
-            stdout: Mutex::new(child.take_stdout()),
-            stderr: Mutex::new(child.take_stderr()),
+            streams: cageforge::ChildStreams::take(child.as_mut()),
             child: Mutex::new(child),
             completed_status: Mutex::new(None),
         })) as jlong)
@@ -1310,21 +1300,9 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeId<'caller>(
 fn stream_is_piped(process: jlong, stream: StreamKind) -> Result<bool, ProcessAccessError> {
     let child = child_ref(process)?;
     match stream {
-        StreamKind::Stdin => Ok(child
-            .stdin
-            .lock()
-            .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
-            .is_some()),
-        StreamKind::Stdout => Ok(child
-            .stdout
-            .lock()
-            .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
-            .is_some()),
-        StreamKind::Stderr => Ok(child
-            .stderr
-            .lock()
-            .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
-            .is_some()),
+        StreamKind::Stdin => child.streams.has_stdin(),
+        StreamKind::Stdout => child.streams.has_stdout(),
+        StreamKind::Stderr => child.streams.has_stderr(),
     }
 }
 
@@ -1505,56 +1483,14 @@ fn read_stream(
     if size <= 0 || size > 16 * 1024 * 1024 {
         return Err(ProcessAccessError::InvalidReadSize);
     }
-    let stream_slot = if stdout { &child.stdout } else { &child.stderr };
-    let mut stream = stream_slot
-        .lock()
-        .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
-        .take()
-        .ok_or(ProcessAccessError::StreamUnavailable)?;
-    let result = (|| {
-        let mut bytes = vec![0; size as usize];
-        let read = stream
-            .read(&mut bytes)
-            .map_err(|source| ProcessAccessError::ReadFailed { source })?;
-        bytes.truncate(read);
-        Ok(bytes)
-    })();
-    stream_slot
-        .lock()
-        .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
-        .replace(stream);
-    result
-}
-
-/*
- * Writes use the independently owned stdin pipe for the same reason as
- * reads: a full pipe may block, but it must not block lifecycle control.
- */
-fn write_stdin(child: &ChildState, bytes: &[u8]) -> Result<jint, ProcessAccessError> {
-    let mut stdin = child
-        .stdin
-        .lock()
-        .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
-        .take()
-        .ok_or(ProcessAccessError::StreamUnavailable)?;
-    let result = stdin
-        .write_all(bytes)
-        .map(|()| bytes.len() as jint)
-        .map_err(|source| ProcessAccessError::WriteFailed { source });
-    child
-        .stdin
-        .lock()
-        .map_err(|_| ProcessAccessError::StreamStateUnavailable)?
-        .replace(stdin);
-    result
-}
-
-fn close_stdin(child: &ChildState) -> Result<(), ProcessAccessError> {
-    *child
-        .stdin
-        .lock()
-        .map_err(|_| ProcessAccessError::StreamStateUnavailable)? = None;
-    Ok(())
+    let mut bytes = vec![0; size as usize];
+    let read = if stdout {
+        child.streams.read_stdout(&mut bytes)?
+    } else {
+        child.streams.read_stderr(&mut bytes)?
+    };
+    bytes.truncate(read);
+    Ok(bytes)
 }
 
 /// Reads up to `size` bytes from stdout.
@@ -1608,7 +1544,11 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWriteStdin<'caller>(
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |env| {
         let bytes = env.convert_byte_array(data)?;
         let child = child_ref(process).map_err(stream_adapter_error)?;
-        write_stdin(child, &bytes).map_err(stream_adapter_error)
+        child
+            .streams
+            .write_all_stdin(&bytes)
+            .map_err(stream_adapter_error)?;
+        Ok(bytes.len() as jint)
     })
 }
 
@@ -1620,7 +1560,11 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeCloseStdin<'caller>(
     process: jlong,
 ) {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |_env| {
-        close_stdin(child_ref(process).map_err(stream_adapter_error)?).map_err(stream_adapter_error)
+        child_ref(process)
+            .map_err(stream_adapter_error)?
+            .streams
+            .close_stdin();
+        Ok(())
     });
 }
 

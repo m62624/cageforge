@@ -15,7 +15,6 @@ mod process;
 
 mod grants;
 
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -180,9 +179,7 @@ struct LifecycleState {
 struct ChildState {
     warnings: Vec<cageforge::LaunchWarning>,
     child: Mutex<Box<dyn cageforge::SandboxChild<Error = cageforge::SandboxExecutionError> + Send>>,
-    stdin: Mutex<Option<Box<dyn Write + Send>>>,
-    stdout: Mutex<Option<Box<dyn Read + Send>>>,
-    stderr: Mutex<Option<Box<dyn Read + Send>>>,
+    streams: cageforge::ChildStreams,
     completed_status: Mutex<Option<Option<i32>>>,
     lifecycle: Mutex<LifecycleState>,
     no_active_operations: Condvar,
@@ -212,9 +209,7 @@ impl ChildState {
     ) -> Self {
         Self {
             warnings: child.warnings().to_vec(),
-            stdin: Mutex::new(child.take_stdin()),
-            stdout: Mutex::new(child.take_stdout()),
-            stderr: Mutex::new(child.take_stderr()),
+            streams: cageforge::ChildStreams::take(child.as_mut()),
             child: Mutex::new(child),
             completed_status: Mutex::new(None),
             lifecycle: Mutex::new(LifecycleState {

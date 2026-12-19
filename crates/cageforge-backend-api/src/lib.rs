@@ -23,6 +23,7 @@ mod execution;
 mod model;
 mod report;
 mod requirements;
+mod streams;
 mod trace;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,6 +52,7 @@ pub use report::{
     DiagnosticLocation, DiagnosticReport, DiagnosticResource, DiagnosticResourceKind,
     DiagnosticSourceExcerpt, DiagnosticStage, DiagnosticWorkloadState, NativeDiagnosticFact,
 };
+pub use streams::ChildStreams;
 pub use trace::{
     DiagnosticTrace, DiagnosticTraceEvent, DiagnosticTraceOptions, DiagnosticTraceRecorder,
     DiagnosticTraceSupport, LinuxAccess, LinuxFileOpen, LinuxNetworkAccess, LinuxNetworkSyscall,

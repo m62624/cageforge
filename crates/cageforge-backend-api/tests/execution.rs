@@ -15,9 +15,9 @@ use std::{
 };
 
 use cageforge_backend_api::{
-    BackendCapabilities, BackendContractError, BackendIdentity, BackendRequest,
-    DiagnosticTraceRecorder, DynSandbox, LaunchWarning, PreparedBackendRequest, Sandbox,
-    SandboxBackend, SandboxChild, SandboxExecutionError, TraceOperation, TraceOutcome,
+    BackendCapabilities, BackendContractError, BackendIdentity, BackendRequest, ChildStreams,
+    DiagnosticTraceRecorder, DynSandbox, LaunchWarning, PreparedBackendRequest, ProcessAccessError,
+    Sandbox, SandboxBackend, SandboxChild, SandboxExecutionError, TraceOperation, TraceOutcome,
 };
 use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec};
 use cageforge_policy::{PathResolutionContext, SandboxPolicy};
@@ -332,6 +332,41 @@ fn dynamic_launch_trace_observes_each_public_step_once() {
             assert_eq!(backend.state.dropped.load(Ordering::SeqCst), 1);
         }
     }
+}
+
+#[test]
+fn detached_streams_close_independently_and_stay_closed() {
+    let (command, effective, context) = inputs("selected-program");
+    let request = BackendRequest::new(&command, &effective);
+    let mut child = backend(request).launch(request, &context).expect("launch");
+    let streams = ChildStreams::take(child.as_mut());
+    assert!(streams.has_stdin().unwrap());
+    assert_eq!(streams.write_stdin(b"in").unwrap(), 2);
+    streams.write_all_stdin(b"put").unwrap();
+    streams.close_stdin();
+    assert!(!streams.has_stdin().unwrap());
+    assert!(matches!(
+        streams.write_stdin(b"x"),
+        Err(ProcessAccessError::StreamUnavailable)
+    ));
+    let mut bytes = [0; 32];
+    let count = streams.read_stdout(&mut bytes).unwrap();
+    assert_eq!(&bytes[..count], b"selected-program");
+    assert_eq!(streams.read_stdout(&mut bytes).unwrap(), 0);
+    let count = streams.read_stderr(&mut bytes).unwrap();
+    assert_eq!(&bytes[..count], b"fixture stderr");
+    streams.close();
+    streams.close();
+    assert!(!streams.has_stdout().unwrap());
+    assert!(!streams.has_stderr().unwrap());
+    assert!(matches!(
+        streams.read_stdout(&mut bytes),
+        Err(ProcessAccessError::StreamUnavailable)
+    ));
+    assert!(matches!(
+        streams.read_stderr(&mut bytes),
+        Err(ProcessAccessError::StreamUnavailable)
+    ));
 }
 
 #[test]
