@@ -5,6 +5,14 @@
 //! The values describe intent; the process adapter maps them to pipes, null
 //! devices, or inherited handles on its target platform.
 
+/// Portable routing choices for stdin, stdout, and stderr.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StdioSpec {
+    stdin: StdioMode,
+    stdout: StdioMode,
+    stderr: StdioMode,
+}
+
 /// Routing for one standard process stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StdioMode {
@@ -15,14 +23,6 @@ pub enum StdioMode {
     Null,
     /// Ask the backend to create a pipe for the caller.
     Pipe,
-}
-
-/// Portable routing choices for stdin, stdout, and stderr.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StdioSpec {
-    stdin: StdioMode,
-    stdout: StdioMode,
-    stderr: StdioMode,
 }
 
 impl StdioSpec {

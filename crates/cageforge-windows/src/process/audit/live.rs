@@ -86,6 +86,40 @@ impl Drop for LiveAudit {
     }
 }
 
+impl Stream {
+    #[allow(unsafe_code)]
+    fn poll(&self, recorder: &mut DiagnosticTraceRecorder) -> Result<bool, u32> {
+        let stream = match self {
+            Self::File { stream, .. } => stream,
+            Self::Network(n) => &n.stream,
+        };
+        let mut raw = 0;
+        let mut count = 0;
+        if unsafe { EvtNext(stream.0, 1, &mut raw, 0, 0, &mut count) } == 0 {
+            let code = unsafe { GetLastError() };
+            return if matches!(code, ERROR_NO_MORE_ITEMS | ERROR_TIMEOUT) {
+                Ok(false)
+            } else {
+                Err(code)
+            };
+        }
+        if raw == 0 {
+            return Err(ERROR_INVALID_DATA);
+        }
+        let event = EventHandle(raw);
+        if count != 1 {
+            return Err(ERROR_INVALID_DATA);
+        }
+        match self {
+            Self::File {
+                operation, outcome, ..
+            } => recorder.record(operation.clone(), *outcome),
+            Self::Network(n) => recorder.record_windows_network_denial(n.decode(&event)?),
+        }
+        Ok(true)
+    }
+}
+
 #[allow(unsafe_code)]
 fn sources(process: BorrowedHandle<'_>) -> Result<Vec<Stream>, u32> {
     let pid = unsafe { GetProcessId(process.as_raw_handle()) };
@@ -127,38 +161,4 @@ fn sources(process: BorrowedHandle<'_>) -> Result<Vec<Stream>, u32> {
         streams.push(Stream::Network(network));
     }
     Ok(streams)
-}
-
-impl Stream {
-    #[allow(unsafe_code)]
-    fn poll(&self, recorder: &mut DiagnosticTraceRecorder) -> Result<bool, u32> {
-        let stream = match self {
-            Self::File { stream, .. } => stream,
-            Self::Network(n) => &n.stream,
-        };
-        let mut raw = 0;
-        let mut count = 0;
-        if unsafe { EvtNext(stream.0, 1, &mut raw, 0, 0, &mut count) } == 0 {
-            let code = unsafe { GetLastError() };
-            return if matches!(code, ERROR_NO_MORE_ITEMS | ERROR_TIMEOUT) {
-                Ok(false)
-            } else {
-                Err(code)
-            };
-        }
-        if raw == 0 {
-            return Err(ERROR_INVALID_DATA);
-        }
-        let event = EventHandle(raw);
-        if count != 1 {
-            return Err(ERROR_INVALID_DATA);
-        }
-        match self {
-            Self::File {
-                operation, outcome, ..
-            } => recorder.record(operation.clone(), *outcome),
-            Self::Network(n) => recorder.record_windows_network_denial(n.decode(&event)?),
-        }
-        Ok(true)
-    }
 }

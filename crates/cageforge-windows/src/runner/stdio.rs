@@ -20,13 +20,6 @@ use windows_sys::Win32::System::Pipes::CreatePipe;
 use crate::runner::parent::{BoundaryTerminator, RunnerHandleDuplicateError};
 use crate::runner::protocol::{RunnerStandardHandles, STDERR_NAME, STDIN_NAME, STDOUT_NAME};
 
-pub(crate) struct ParentStdio {
-    handles: RunnerStandardHandles,
-    stdin: Option<File>,
-    stdout: Option<File>,
-    stderr: Option<File>,
-}
-
 struct PreparedStream {
     child_source: StandardSource,
     parent_endpoint: Option<OwnedHandle>,
@@ -35,6 +28,13 @@ struct PreparedStream {
 enum StandardSource {
     Owned(OwnedHandle),
     Borrowed(RawHandle),
+}
+
+pub(crate) struct ParentStdio {
+    handles: RunnerStandardHandles,
+    stdin: Option<File>,
+    stdout: Option<File>,
+    stderr: Option<File>,
 }
 
 /// Failure while preparing one explicit Windows standard-stream handle.
@@ -92,39 +92,6 @@ pub enum WindowsStandardStreamError {
         /// Standard-stream name.
         stream: &'static str,
     },
-}
-
-impl ParentStdio {
-    pub(crate) fn prepare(
-        spec: StdioSpec,
-        boundary: &BoundaryTerminator,
-    ) -> Result<Self, WindowsStandardStreamError> {
-        let stdin = PreparedStream::input(spec.stdin())?;
-        let stdout = PreparedStream::output(STDOUT_NAME, STD_OUTPUT_HANDLE, spec.stdout())?;
-        let stderr = PreparedStream::output(STDERR_NAME, STD_ERROR_HANDLE, spec.stderr())?;
-        let handles = RunnerStandardHandles {
-            stdin: duplicate_source(boundary, STDIN_NAME, &stdin.child_source)?,
-            stdout: duplicate_source(boundary, STDOUT_NAME, &stdout.child_source)?,
-            stderr: duplicate_source(boundary, STDERR_NAME, &stderr.child_source)?,
-        };
-        Ok(Self {
-            handles,
-            stdin: stdin.into_parent_file(),
-            stdout: stdout.into_parent_file(),
-            stderr: stderr.into_parent_file(),
-        })
-    }
-
-    pub(crate) fn into_parts(
-        self,
-    ) -> (
-        RunnerStandardHandles,
-        Option<File>,
-        Option<File>,
-        Option<File>,
-    ) {
-        (self.handles, self.stdin, self.stdout, self.stderr)
-    }
 }
 
 impl PreparedStream {
@@ -185,6 +152,39 @@ impl StandardSource {
             Self::Owned(handle) => handle.as_raw_handle(),
             Self::Borrowed(handle) => *handle,
         }
+    }
+}
+
+impl ParentStdio {
+    pub(crate) fn prepare(
+        spec: StdioSpec,
+        boundary: &BoundaryTerminator,
+    ) -> Result<Self, WindowsStandardStreamError> {
+        let stdin = PreparedStream::input(spec.stdin())?;
+        let stdout = PreparedStream::output(STDOUT_NAME, STD_OUTPUT_HANDLE, spec.stdout())?;
+        let stderr = PreparedStream::output(STDERR_NAME, STD_ERROR_HANDLE, spec.stderr())?;
+        let handles = RunnerStandardHandles {
+            stdin: duplicate_source(boundary, STDIN_NAME, &stdin.child_source)?,
+            stdout: duplicate_source(boundary, STDOUT_NAME, &stdout.child_source)?,
+            stderr: duplicate_source(boundary, STDERR_NAME, &stderr.child_source)?,
+        };
+        Ok(Self {
+            handles,
+            stdin: stdin.into_parent_file(),
+            stdout: stdout.into_parent_file(),
+            stderr: stderr.into_parent_file(),
+        })
+    }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        RunnerStandardHandles,
+        Option<File>,
+        Option<File>,
+        Option<File>,
+    ) {
+        (self.handles, self.stdin, self.stdout, self.stderr)
     }
 }
 

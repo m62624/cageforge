@@ -4,6 +4,12 @@
 
 use super::*;
 
+enum WindowsSetupOperation {
+    Install,
+    Verify,
+    Uninstall,
+}
+
 #[gen_stub_pymethods]
 #[pymethods]
 impl WindowsSetup {
@@ -36,12 +42,6 @@ impl WindowsSetup {
     fn uninstall(py: Python<'_>) -> PyResult<()> {
         windows_setup_call(py, WindowsSetupOperation::Uninstall)
     }
-}
-
-enum WindowsSetupOperation {
-    Install,
-    Verify,
-    Uninstall,
 }
 
 fn windows_setup_call(py: Python<'_>, operation: WindowsSetupOperation) -> PyResult<()> {

@@ -2,17 +2,17 @@
 
 //! Inspect native directory permissions using an open handle.
 
-use std::{fs::File, io, path::Path};
-use thiserror::Error;
-
 #[cfg(target_os = "macos")]
 mod darwin_acl;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use unix as native;
 #[cfg(windows)]
 mod windows;
+
+use std::{fs::File, io, path::Path};
+use thiserror::Error;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use unix as native;
 #[cfg(windows)]
 use windows as native;
 

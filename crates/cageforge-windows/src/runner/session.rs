@@ -47,24 +47,9 @@ pub(crate) struct RunnerSession {
     finished: bool,
 }
 
-pub(crate) struct PendingRunnerSpawnRequest {
-    pub(crate) command: Vec<Vec<u16>>,
-    pub(crate) working_directory: Vec<u16>,
-    pub(crate) environment_block: Vec<u16>,
-    pub(crate) package_tag: String,
-    pub(crate) capability_sids: Vec<String>,
-    pub(crate) proxy: Option<super::protocol::RunnerProxyRoute>,
-    pub(crate) account: RunnerAccount,
-}
-
 pub(crate) struct RunnerSessionStartError {
     pub(crate) error: RunnerSessionError,
     pub(crate) boundary: Arc<BoundaryTerminator>,
-}
-
-struct TimeoutWatchdog {
-    cancel: mpsc::SyncSender<()>,
-    join: Option<JoinHandle<()>>,
 }
 
 enum RunnerTerminal {
@@ -73,10 +58,9 @@ enum RunnerTerminal {
     Failed(RunnerSessionError),
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum RunnerHandshakePhase {
-    Readiness,
-    Spawn,
+struct TimeoutWatchdog {
+    cancel: mpsc::SyncSender<()>,
+    join: Option<JoinHandle<()>>,
 }
 
 #[derive(Debug, Error)]
@@ -139,6 +123,22 @@ pub(crate) enum RunnerSessionError {
     TimedOut,
     #[error("the sandboxed command lifecycle was already consumed")]
     LifecycleConsumed,
+}
+
+pub(crate) struct PendingRunnerSpawnRequest {
+    pub(crate) command: Vec<Vec<u16>>,
+    pub(crate) working_directory: Vec<u16>,
+    pub(crate) environment_block: Vec<u16>,
+    pub(crate) package_tag: String,
+    pub(crate) capability_sids: Vec<String>,
+    pub(crate) proxy: Option<super::protocol::RunnerProxyRoute>,
+    pub(crate) account: RunnerAccount,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum RunnerHandshakePhase {
+    Readiness,
+    Spawn,
 }
 
 impl RunnerSession {
@@ -474,18 +474,17 @@ impl RunnerSession {
     }
 }
 
-impl PendingRunnerSpawnRequest {
-    fn bind(self, standard_handles: RunnerStandardHandles, job_handle: u64) -> RunnerSpawnRequest {
-        RunnerSpawnRequest {
-            command: self.command,
-            working_directory: self.working_directory,
-            environment_block: self.environment_block,
-            package_tag: self.package_tag,
-            capability_sids: self.capability_sids,
-            proxy: self.proxy,
-            account: self.account,
-            standard_handles,
-            job_handle,
+impl Drop for RunnerSession {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.launch.boundary().terminate(125);
+        }
+        self.close_stdin();
+        if let Some(mut watchdog) = self.watchdog.take() {
+            let _ = watchdog.stop();
+        }
+        if let Some(dispatcher) = self.dispatcher.take() {
+            let _ = dispatcher.join();
         }
     }
 }
@@ -533,17 +532,18 @@ impl Drop for TimeoutWatchdog {
     }
 }
 
-impl Drop for RunnerSession {
-    fn drop(&mut self) {
-        if !self.finished {
-            let _ = self.launch.boundary().terminate(125);
-        }
-        self.close_stdin();
-        if let Some(mut watchdog) = self.watchdog.take() {
-            let _ = watchdog.stop();
-        }
-        if let Some(dispatcher) = self.dispatcher.take() {
-            let _ = dispatcher.join();
+impl PendingRunnerSpawnRequest {
+    fn bind(self, standard_handles: RunnerStandardHandles, job_handle: u64) -> RunnerSpawnRequest {
+        RunnerSpawnRequest {
+            command: self.command,
+            working_directory: self.working_directory,
+            environment_block: self.environment_block,
+            package_tag: self.package_tag,
+            capability_sids: self.capability_sids,
+            proxy: self.proxy,
+            account: self.account,
+            standard_handles,
+            job_handle,
         }
     }
 }

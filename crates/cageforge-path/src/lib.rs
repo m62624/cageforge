@@ -18,10 +18,21 @@
 #![doc = include_str!("../README.md")]
 #![deny(missing_docs)]
 
+mod native;
+
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
 
-mod native;
+/// A hashable lexical path identity for an explicitly selected dialect.
+///
+/// Unlike [`NativePathKey`], this key does not use the compiling host target.
+/// It is intended for portable configuration and profile merging. It does
+/// not inspect the filesystem or resolve links.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PlatformPathKey {
+    dialect: PathDialect,
+    components: Vec<PlatformComponentKey>,
+}
 
 /// Lexical path syntax used by a configuration value.
 ///
@@ -34,6 +45,43 @@ pub enum PathDialect {
     Posix,
     /// Windows drive, UNC, and separator syntax.
     Windows,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum PlatformComponentKey {
+    Prefix(String),
+    Root,
+    Parent,
+    Normal(String),
+}
+
+/// A hashable and orderable lexical path identity using native case rules.
+///
+/// The key is useful when another crate needs a map or set whose identity must
+/// agree with [`paths_equal`]. It does not canonicalize the filesystem or
+/// resolve links.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NativePathKey(Vec<native::NativeComponentKey>);
+
+/// The lexical validation failures returned by [`resolve_lexical_path`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathResolutionError {
+    /// The declaration is empty.
+    Empty,
+    /// The declaration contains a NUL byte.
+    ContainsNul,
+    /// The declaration contains a parent traversal component.
+    ParentTraversal,
+}
+
+impl PlatformPathKey {
+    /// Creates a lexical identity using the explicitly selected dialect.
+    pub fn new(value: &str, dialect: PathDialect) -> Self {
+        Self {
+            dialect,
+            components: lexical_components(value, dialect),
+        }
+    }
 }
 
 impl PathDialect {
@@ -50,34 +98,51 @@ impl PathDialect {
     }
 }
 
-/// A hashable lexical path identity for an explicitly selected dialect.
-///
-/// Unlike [`NativePathKey`], this key does not use the compiling host target.
-/// It is intended for portable configuration and profile merging. It does
-/// not inspect the filesystem or resolve links.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct PlatformPathKey {
-    dialect: PathDialect,
-    components: Vec<PlatformComponentKey>,
+impl NativePathKey {
+    /// Creates a native lexical key for `path`.
+    pub fn new(path: &Path) -> Self {
+        let path = normalize_lexical_path(path);
+        Self(
+            path.components()
+                .filter(|component| *component != Component::CurDir)
+                .map(native::component_key)
+                .collect(),
+        )
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-enum PlatformComponentKey {
-    Prefix(String),
-    Root,
-    Parent,
-    Normal(String),
-}
+impl PathResolutionError {
+    /// Stable diagnostic code for the lexical validation failure.
+    pub const fn diagnostic_code(self) -> &'static str {
+        match self {
+            Self::Empty => "path_declaration_empty",
+            Self::ContainsNul => "path_declaration_contains_nul",
+            Self::ParentTraversal => "path_declaration_parent_traversal",
+        }
+    }
 
-impl PlatformPathKey {
-    /// Creates a lexical identity using the explicitly selected dialect.
-    pub fn new(value: &str, dialect: PathDialect) -> Self {
-        Self {
-            dialect,
-            components: lexical_components(value, dialect),
+    /// English explanation without copying the supplied path.
+    pub const fn diagnostic_summary(self) -> &'static str {
+        match self {
+            Self::Empty => "The path declaration is empty.",
+            Self::ContainsNul => "The path declaration contains a NUL character.",
+            Self::ParentTraversal => "The path declaration contains a parent traversal.",
         }
     }
 }
+
+impl std::fmt::Display for PathResolutionError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let message = match self {
+            Self::Empty => "path declaration is empty",
+            Self::ContainsNul => "path declaration contains NUL",
+            Self::ParentTraversal => "path declaration contains parent traversal",
+        };
+        formatter.write_str(message)
+    }
+}
+
+impl std::error::Error for PathResolutionError {}
 
 /// Returns whether `value` is absolute according to `dialect`.
 pub fn is_absolute_text(value: &str, dialect: PathDialect) -> bool {
@@ -193,76 +258,11 @@ fn lexical_windows_components(value: &str) -> Vec<PlatformComponentKey> {
     components
 }
 
-/// A hashable and orderable lexical path identity using native case rules.
-///
-/// The key is useful when another crate needs a map or set whose identity must
-/// agree with [`paths_equal`]. It does not canonicalize the filesystem or
-/// resolve links.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct NativePathKey(Vec<native::NativeComponentKey>);
-
-impl NativePathKey {
-    /// Creates a native lexical key for `path`.
-    pub fn new(path: &Path) -> Self {
-        let path = normalize_lexical_path(path);
-        Self(
-            path.components()
-                .filter(|component| *component != Component::CurDir)
-                .map(native::component_key)
-                .collect(),
-        )
-    }
-}
-
 /// Returns whether a path contains a lexical parent traversal component.
 pub fn contains_parent_traversal(path: &Path) -> bool {
     path.components()
         .any(|component| component == Component::ParentDir)
 }
-
-/// The lexical validation failures returned by [`resolve_lexical_path`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PathResolutionError {
-    /// The declaration is empty.
-    Empty,
-    /// The declaration contains a NUL byte.
-    ContainsNul,
-    /// The declaration contains a parent traversal component.
-    ParentTraversal,
-}
-
-impl PathResolutionError {
-    /// Stable diagnostic code for the lexical validation failure.
-    pub const fn diagnostic_code(self) -> &'static str {
-        match self {
-            Self::Empty => "path_declaration_empty",
-            Self::ContainsNul => "path_declaration_contains_nul",
-            Self::ParentTraversal => "path_declaration_parent_traversal",
-        }
-    }
-
-    /// English explanation without copying the supplied path.
-    pub const fn diagnostic_summary(self) -> &'static str {
-        match self {
-            Self::Empty => "The path declaration is empty.",
-            Self::ContainsNul => "The path declaration contains a NUL character.",
-            Self::ParentTraversal => "The path declaration contains a parent traversal.",
-        }
-    }
-}
-
-impl std::fmt::Display for PathResolutionError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let message = match self {
-            Self::Empty => "path declaration is empty",
-            Self::ContainsNul => "path declaration contains NUL",
-            Self::ParentTraversal => "path declaration contains parent traversal",
-        };
-        formatter.write_str(message)
-    }
-}
-
-impl std::error::Error for PathResolutionError {}
 
 /// Resolves a relative-or-absolute declaration against `base` lexically.
 ///

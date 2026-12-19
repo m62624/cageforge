@@ -15,6 +15,8 @@ use serde::Serialize;
 use std::fmt;
 use std::path::Path;
 
+const MAX_EXCERPT_COLUMNS: usize = 160;
+
 /// A stable, machine-readable description of a configuration problem.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ConfigDiagnostic {
@@ -39,19 +41,19 @@ pub struct ConfigDiagnostic {
     command: Option<String>,
 }
 
-/// An original typed configuration error accompanied by its safe source report.
-/// The original error remains available through the error source chain.
-pub struct ReportedConfigError {
-    error: ConfigError,
-    report: Box<DiagnosticReport>,
-}
-
 /// Severity of a configuration diagnostic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiagnosticSeverity {
     /// The configuration cannot be safely used.
     Error,
+}
+
+/// An original typed configuration error accompanied by its safe source report.
+/// The original error remains available through the error source chain.
+pub struct ReportedConfigError {
+    error: ConfigError,
+    report: Box<DiagnosticReport>,
 }
 
 impl ConfigDiagnostic {
@@ -404,8 +406,6 @@ impl ConfigError {
         }
     }
 }
-
-const MAX_EXCERPT_COLUMNS: usize = 160;
 
 fn source_excerpt(
     source: &str,

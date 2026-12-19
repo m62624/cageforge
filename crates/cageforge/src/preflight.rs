@@ -21,36 +21,11 @@ use thiserror::Error;
 
 const WINDOWS_PIPE_OS_POLICY: &str = "windows-pipes://os_policy";
 
-/// Immutable identity metadata bound to one preflight request.
+/// A validated policy expansion that must be approved before relaunch.
 #[derive(Debug, Clone)]
-pub struct PreflightIdentity {
-    tool_id: String,
-    tool_version: String,
-    manifest_digest: String,
-    config_digest: String,
-    platform: PlatformId,
-    architecture: String,
-}
-
-impl PreflightIdentity {
-    /// Describes the immutable host identity bound to a launch request.
-    pub fn new(
-        tool_id: impl Into<String>,
-        tool_version: impl Into<String>,
-        manifest_digest: impl Into<String>,
-        config_digest: impl Into<String>,
-        platform: PlatformId,
-        architecture: impl Into<String>,
-    ) -> Self {
-        Self {
-            tool_id: tool_id.into(),
-            tool_version: tool_version.into(),
-            manifest_digest: manifest_digest.into(),
-            config_digest: config_digest.into(),
-            platform,
-            architecture: architecture.into(),
-        }
-    }
+pub struct PermissionEscalationPlan {
+    request: PermissionEscalationRequest,
+    plan: PreflightPlan,
 }
 
 /// A prepared launch that has not yet received a trusted approval.
@@ -70,19 +45,23 @@ struct NarrowingInputs {
     workspace_roots: Option<Vec<std::path::PathBuf>>,
 }
 
+/// Immutable identity metadata bound to one preflight request.
+#[derive(Debug, Clone)]
+pub struct PreflightIdentity {
+    tool_id: String,
+    tool_version: String,
+    manifest_digest: String,
+    config_digest: String,
+    platform: PlatformId,
+    architecture: String,
+}
+
 /// An immutable effective sandbox paired with its approved grant.
 #[derive(Debug, Clone)]
 pub struct AuthorizedPlan {
     effective: EffectiveSandbox,
     grant: PermissionGrant,
     context: Option<cageforge_policy::PathResolutionContext>,
-}
-
-/// A validated policy expansion that must be approved before relaunch.
-#[derive(Debug, Clone)]
-pub struct PermissionEscalationPlan {
-    request: PermissionEscalationRequest,
-    plan: PreflightPlan,
 }
 
 /// Errors returned while preparing or authorizing a preflight launch.
@@ -137,6 +116,28 @@ pub enum PreflightAccessError {
     /// The runtime has no enabled escalation plan.
     #[error("This runtime does not have an enabled escalation plan.")]
     EscalationDisabled,
+}
+
+impl PermissionEscalationPlan {
+    /// Returns the complete escalation request sent to the trusted host.
+    pub fn request(&self) -> &PermissionEscalationRequest {
+        &self.request
+    }
+
+    /// Returns the capabilities added by this escalation.
+    pub fn additional(&self) -> &PermissionSet {
+        self.request.additional()
+    }
+
+    /// Returns the host-visible reason for this escalation.
+    pub fn reason(&self) -> &str {
+        self.request.reason()
+    }
+
+    /// Authorizes the expanded plan with a trusted grant.
+    pub fn authorize(&self, grant: PermissionGrant) -> Result<AuthorizedPlan, PreflightError> {
+        self.plan.authorize(grant)
+    }
 }
 
 impl PreflightPlan {
@@ -348,25 +349,24 @@ impl PreflightPlan {
     }
 }
 
-impl PermissionEscalationPlan {
-    /// Returns the complete escalation request sent to the trusted host.
-    pub fn request(&self) -> &PermissionEscalationRequest {
-        &self.request
-    }
-
-    /// Returns the capabilities added by this escalation.
-    pub fn additional(&self) -> &PermissionSet {
-        self.request.additional()
-    }
-
-    /// Returns the host-visible reason for this escalation.
-    pub fn reason(&self) -> &str {
-        self.request.reason()
-    }
-
-    /// Authorizes the expanded plan with a trusted grant.
-    pub fn authorize(&self, grant: PermissionGrant) -> Result<AuthorizedPlan, PreflightError> {
-        self.plan.authorize(grant)
+impl PreflightIdentity {
+    /// Describes the immutable host identity bound to a launch request.
+    pub fn new(
+        tool_id: impl Into<String>,
+        tool_version: impl Into<String>,
+        manifest_digest: impl Into<String>,
+        config_digest: impl Into<String>,
+        platform: PlatformId,
+        architecture: impl Into<String>,
+    ) -> Self {
+        Self {
+            tool_id: tool_id.into(),
+            tool_version: tool_version.into(),
+            manifest_digest: manifest_digest.into(),
+            config_digest: config_digest.into(),
+            platform,
+            architecture: architecture.into(),
+        }
     }
 }
 

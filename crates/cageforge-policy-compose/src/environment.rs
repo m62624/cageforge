@@ -33,23 +33,6 @@ pub struct EffectiveEnvironmentRequirements {
     overrides: bool,
 }
 
-impl EffectiveEnvironmentRequirements {
-    /// Returns the least-permissive effective environment base.
-    pub const fn base(self) -> EnvironmentBase {
-        self.base
-    }
-
-    /// Returns whether include/exclude filters are present.
-    pub const fn filters(self) -> bool {
-        self.filters
-    }
-
-    /// Returns whether set/remove overrides are present.
-    pub const fn overrides(self) -> bool {
-        self.overrides
-    }
-}
-
 impl EffectiveEnvironment {
     pub(crate) fn new(requested: EnvironmentSpec, ceiling: EnvironmentSpec) -> Self {
         Self { requested, ceiling }
@@ -107,6 +90,23 @@ impl EffectiveEnvironment {
             .into_variables();
         effective.retain(|name, _| requested_names.contains(&EnvironmentNameKey::new(name)));
         Ok(effective)
+    }
+}
+
+impl EffectiveEnvironmentRequirements {
+    /// Returns the least-permissive effective environment base.
+    pub const fn base(self) -> EnvironmentBase {
+        self.base
+    }
+
+    /// Returns whether include/exclude filters are present.
+    pub const fn filters(self) -> bool {
+        self.filters
+    }
+
+    /// Returns whether set/remove overrides are present.
+    pub const fn overrides(self) -> bool {
+        self.overrides
     }
 }
 

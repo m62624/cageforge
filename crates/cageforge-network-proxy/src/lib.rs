@@ -13,14 +13,13 @@
 #![cfg_attr(feature = "runtime", doc = include_str!("../README.md"))]
 #![deny(missing_docs)]
 
-mod config;
-
 #[cfg(feature = "runtime")]
 mod authentication;
 #[cfg(feature = "runtime")]
 mod authority;
 #[cfg(feature = "runtime")]
 mod body;
+mod config;
 #[cfg(feature = "runtime")]
 mod connect;
 #[cfg(feature = "runtime")]

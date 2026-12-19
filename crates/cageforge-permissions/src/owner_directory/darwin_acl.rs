@@ -11,14 +11,17 @@ use std::{
     ptr::{self, NonNull},
 };
 
-// sys/acl.h and membership.h in the macOS SDK. All returned allocations use acl_free.
-type AclPtr = *mut c_void;
 const FIRST: c_int = 0;
 const NEXT: c_int = -1;
 const ALLOW: c_int = 1;
 const DENY: c_int = 2;
 // List directory, search, read attributes, read extended attributes, read ACL, synchronize.
 const READ_ONLY: u64 = (1 << 1) | (1 << 3) | (1 << 7) | (1 << 9) | (1 << 11) | (1 << 20);
+
+// sys/acl.h and membership.h in the macOS SDK. All returned allocations use acl_free.
+type AclPtr = *mut c_void;
+
+struct Allocation(NonNull<c_void>);
 
 unsafe extern "C" {
     fn acl_get_fd(fd: c_int) -> AclPtr;
@@ -30,7 +33,6 @@ unsafe extern "C" {
     fn mbr_uid_to_uuid(uid: libc::uid_t, uuid: *mut [u8; 16]) -> c_int;
 }
 
-struct Allocation(NonNull<c_void>);
 impl Drop for Allocation {
     fn drop(&mut self) {
         // SAFETY: the allocation came from acl_get_fd or acl_get_qualifier.

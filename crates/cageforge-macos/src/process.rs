@@ -2,7 +2,13 @@
 
 //! macOS process-group lifecycle for one Seatbelt child.
 
+pub(crate) mod coalition;
 mod descriptors;
+pub(crate) mod identity;
+pub(crate) mod launchd;
+pub(crate) mod protocol;
+mod timeout;
+pub(crate) mod transport;
 
 use descriptors::close_inherited_fds_except;
 #[cfg(test)]
@@ -18,14 +24,6 @@ use std::time::{Duration, Instant};
 
 use crate::error::MacosBackendError;
 use crate::network::GatewayRuntime;
-
-pub(crate) mod coalition;
-pub(crate) mod identity;
-pub(crate) mod launchd;
-pub(crate) mod protocol;
-mod timeout;
-pub(crate) mod transport;
-
 use identity::ProcessIdentity;
 use timeout::TimeoutWatchdog;
 
@@ -72,59 +70,32 @@ struct ProcessGroupTerminationError {
     source: MacosBackendError,
 }
 
-impl cageforge_backend_api::SandboxChild for MacosChild {
-    type Error = MacosBackendError;
-
-    fn id(&self) -> u32 {
-        MacosChild::id(self)
-    }
-
-    fn stdin(&mut self) -> Option<&mut dyn std::io::Write> {
-        MacosChild::stdin(self).map(|stream| stream as &mut dyn std::io::Write)
-    }
-
-    fn stdout(&mut self) -> Option<&mut dyn std::io::Read> {
-        MacosChild::stdout(self).map(|stream| stream as &mut dyn std::io::Read)
-    }
-
-    fn stderr(&mut self) -> Option<&mut dyn std::io::Read> {
-        MacosChild::stderr(self).map(|stream| stream as &mut dyn std::io::Read)
-    }
-
-    fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
-        MacosChild::take_stdin(self)
-            .map(|stream| Box::new(stream) as Box<dyn std::io::Write + Send>)
-    }
-
-    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
-        MacosChild::take_stdout(self)
-            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
-    }
-
-    fn take_stderr(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
-        MacosChild::take_stderr(self)
-            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
-    }
-
-    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
-        MacosChild::try_wait(self)
-    }
-
-    fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
-        MacosChild::wait(self)
-    }
-
-    fn collect_completed_trace(
-        &self,
-        recorder: &mut cageforge_backend_api::DiagnosticTraceRecorder,
-    ) {
-        if let Some(collector) = &self.collector {
-            collector.report(recorder);
+#[cfg(test)]
+impl ParentDeathChannel {
+    #[allow(unsafe_code)]
+    pub(crate) fn new() -> io::Result<Self> {
+        let mut descriptors = [0; 2];
+        // SAFETY: pipe writes two owned descriptors into the stack buffer.
+        if unsafe { libc::pipe(descriptors.as_mut_ptr()) } == -1 {
+            return Err(io::Error::last_os_error());
         }
+        // SAFETY: pipe returned two distinct valid descriptors now owned by
+        // these OwnedFd values.
+        let read = unsafe { OwnedFd::from_raw_fd(descriptors[0]) };
+        let write = unsafe { OwnedFd::from_raw_fd(descriptors[1]) };
+        let read = move_fd_above_standard_streams(read)?;
+        let write = move_fd_above_standard_streams(write)?;
+        Ok(Self { read, write })
     }
 
-    fn kill(&mut self) -> Result<(), Self::Error> {
-        MacosChild::kill(self)
+    pub(crate) fn read_fd(&self) -> RawFd {
+        self.read.as_raw_fd()
+    }
+
+    pub(crate) fn into_writer(self) -> OwnedFd {
+        let Self { read, write } = self;
+        drop(read);
+        write
     }
 }
 
@@ -365,19 +336,76 @@ impl MacosChild {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn command_deadline(
-    timeout: Option<Duration>,
-) -> Result<Option<Instant>, MacosBackendError> {
-    timeout
-        .map(|timeout| {
-            Instant::now()
-                .checked_add(timeout)
-                .ok_or(MacosBackendError::TimeoutOutOfRange {
-                    timeout_ms: timeout.as_millis(),
-                })
-        })
-        .transpose()
+impl cageforge_backend_api::SandboxChild for MacosChild {
+    type Error = MacosBackendError;
+
+    fn id(&self) -> u32 {
+        MacosChild::id(self)
+    }
+
+    fn stdin(&mut self) -> Option<&mut dyn std::io::Write> {
+        MacosChild::stdin(self).map(|stream| stream as &mut dyn std::io::Write)
+    }
+
+    fn stdout(&mut self) -> Option<&mut dyn std::io::Read> {
+        MacosChild::stdout(self).map(|stream| stream as &mut dyn std::io::Read)
+    }
+
+    fn stderr(&mut self) -> Option<&mut dyn std::io::Read> {
+        MacosChild::stderr(self).map(|stream| stream as &mut dyn std::io::Read)
+    }
+
+    fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
+        MacosChild::take_stdin(self)
+            .map(|stream| Box::new(stream) as Box<dyn std::io::Write + Send>)
+    }
+
+    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        MacosChild::take_stdout(self)
+            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
+    }
+
+    fn take_stderr(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        MacosChild::take_stderr(self)
+            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
+    }
+
+    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+        MacosChild::try_wait(self)
+    }
+
+    fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
+        MacosChild::wait(self)
+    }
+
+    fn collect_completed_trace(
+        &self,
+        recorder: &mut cageforge_backend_api::DiagnosticTraceRecorder,
+    ) {
+        if let Some(collector) = &self.collector {
+            collector.report(recorder);
+        }
+    }
+
+    fn kill(&mut self) -> Result<(), Self::Error> {
+        MacosChild::kill(self)
+    }
+}
+
+impl Drop for MacosChild {
+    fn drop(&mut self) {
+        if self.session.is_some() {
+            return;
+        }
+        if self.child.is_none() {
+            let _ = self.cleanup_boundaries();
+            return;
+        }
+        if self.terminate_boundary().is_ok() && self.cleanup_boundaries().is_ok() {
+            return;
+        }
+        self.transfer_to_recovery();
+    }
 }
 
 impl MacosBoundaryRecovery {
@@ -448,20 +476,19 @@ impl Drop for MacosBoundaryRecovery {
     }
 }
 
-impl Drop for MacosChild {
-    fn drop(&mut self) {
-        if self.session.is_some() {
-            return;
-        }
-        if self.child.is_none() {
-            let _ = self.cleanup_boundaries();
-            return;
-        }
-        if self.terminate_boundary().is_ok() && self.cleanup_boundaries().is_ok() {
-            return;
-        }
-        self.transfer_to_recovery();
-    }
+#[cfg(test)]
+pub(crate) fn command_deadline(
+    timeout: Option<Duration>,
+) -> Result<Option<Instant>, MacosBackendError> {
+    timeout
+        .map(|timeout| {
+            Instant::now()
+                .checked_add(timeout)
+                .ok_or(MacosBackendError::TimeoutOutOfRange {
+                    timeout_ms: timeout.as_millis(),
+                })
+        })
+        .transpose()
 }
 
 #[allow(unsafe_code)]
@@ -500,35 +527,6 @@ pub(crate) fn configure_process_group(command: &mut std::process::Command, paren
                 Ok(())
             }
         });
-    }
-}
-
-#[cfg(test)]
-impl ParentDeathChannel {
-    #[allow(unsafe_code)]
-    pub(crate) fn new() -> io::Result<Self> {
-        let mut descriptors = [0; 2];
-        // SAFETY: pipe writes two owned descriptors into the stack buffer.
-        if unsafe { libc::pipe(descriptors.as_mut_ptr()) } == -1 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: pipe returned two distinct valid descriptors now owned by
-        // these OwnedFd values.
-        let read = unsafe { OwnedFd::from_raw_fd(descriptors[0]) };
-        let write = unsafe { OwnedFd::from_raw_fd(descriptors[1]) };
-        let read = move_fd_above_standard_streams(read)?;
-        let write = move_fd_above_standard_streams(write)?;
-        Ok(Self { read, write })
-    }
-
-    pub(crate) fn read_fd(&self) -> RawFd {
-        self.read.as_raw_fd()
-    }
-
-    pub(crate) fn into_writer(self) -> OwnedFd {
-        let Self { read, write } = self;
-        drop(read);
-        write
     }
 }
 

@@ -24,6 +24,99 @@ pub(super) struct Scope {
     pub events: SyncSender<WindowsFileOpen>,
     pub lost: AtomicU64,
 }
+
+impl Scope {
+    pub(super) fn register(
+        pipe: &File,
+        request: &[u8; 24],
+        owner: &[u8],
+        accounts: &[Vec<u8>; 2],
+        events: SyncSender<WindowsFileOpen>,
+    ) -> io::Result<Self> {
+        use windows_sys::Win32::System::SystemServices::JOB_OBJECT_UILIMIT_ALL;
+        let invalid = |_| io::Error::from(io::ErrorKind::InvalidData);
+        if &request[..4] != b"CFK2" {
+            return Err(denied());
+        }
+        let root_pid = u32::from_le_bytes(request[4..8].try_into().map_err(invalid)?);
+        let birth = u64::from_le_bytes(request[8..16].try_into().map_err(invalid)?);
+        let value = u64::from_le_bytes(request[16..].try_into().map_err(invalid)?);
+        if value == 0 || value > isize::MAX as u64 {
+            return Err(denied());
+        }
+        let peer = caller_process(pipe, owner)?;
+        let mut copy = ptr::null_mut();
+        if unsafe {
+            DuplicateHandle(
+                peer.as_raw_handle(),
+                value as usize as HANDLE,
+                GetCurrentProcess(),
+                &mut copy,
+                windows_sys::Win32::System::SystemServices::JOB_OBJECT_QUERY,
+                0,
+                0,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let job = handle(copy)?;
+        let counts: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION =
+            job_info(&job, JobObjectBasicAccountingInformation)?;
+        let limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION =
+            job_info(&job, JobObjectExtendedLimitInformation)?;
+        let ui: JOBOBJECT_BASIC_UI_RESTRICTIONS = job_info(&job, JobObjectBasicUIRestrictions)?;
+        if counts.TotalProcesses != 1
+            || counts.ActiveProcesses != 1
+            || limits.BasicLimitInformation.LimitFlags != JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            || ui.UIRestrictionsClass != JOB_OBJECT_UILIMIT_ALL
+        {
+            return Err(denied());
+        }
+        let root = handle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, root_pid) })?;
+        let user = process_user(&root)?;
+        if !accounts.contains(&user) || !member(&root, &job) || times(&root) != Some((birth, 0)) {
+            return Err(denied());
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(io::Error::other)?;
+        let since = 116444736000000000 + (now.as_nanos() / 100) as u64;
+        Ok(Self {
+            root,
+            job,
+            root_pid,
+            user,
+            since,
+            events,
+            lost: AtomicU64::new(0),
+        })
+    }
+    pub(super) fn includes(&self, pid: u32, at: u64) -> bool {
+        if at < self.since {
+            return false;
+        }
+        let child;
+        let process = if pid == self.root_pid {
+            &self.root
+        } else {
+            let Ok(p) = handle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) })
+            else {
+                return false;
+            };
+            if !member(&p, &self.job) || process_user(&p).ok().as_ref() != Some(&self.user) {
+                return false;
+            }
+            child = p;
+            &child
+        };
+        times(process).is_some_and(|(b, e)| b <= at && (e == 0 || at <= e))
+    }
+    pub(super) fn drop_event(&self) {
+        self.lost.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 fn denied() -> io::Error {
     io::ErrorKind::PermissionDenied.into()
 }
@@ -163,97 +256,6 @@ fn member(process: &OwnedHandle, job: &OwnedHandle) -> bool {
     let mut yes = 0;
     unsafe {
         IsProcessInJob(process.as_raw_handle(), job.as_raw_handle(), &mut yes) != 0 && yes != 0
-    }
-}
-impl Scope {
-    pub(super) fn register(
-        pipe: &File,
-        request: &[u8; 24],
-        owner: &[u8],
-        accounts: &[Vec<u8>; 2],
-        events: SyncSender<WindowsFileOpen>,
-    ) -> io::Result<Self> {
-        use windows_sys::Win32::System::SystemServices::JOB_OBJECT_UILIMIT_ALL;
-        let invalid = |_| io::Error::from(io::ErrorKind::InvalidData);
-        if &request[..4] != b"CFK2" {
-            return Err(denied());
-        }
-        let root_pid = u32::from_le_bytes(request[4..8].try_into().map_err(invalid)?);
-        let birth = u64::from_le_bytes(request[8..16].try_into().map_err(invalid)?);
-        let value = u64::from_le_bytes(request[16..].try_into().map_err(invalid)?);
-        if value == 0 || value > isize::MAX as u64 {
-            return Err(denied());
-        }
-        let peer = caller_process(pipe, owner)?;
-        let mut copy = ptr::null_mut();
-        if unsafe {
-            DuplicateHandle(
-                peer.as_raw_handle(),
-                value as usize as HANDLE,
-                GetCurrentProcess(),
-                &mut copy,
-                windows_sys::Win32::System::SystemServices::JOB_OBJECT_QUERY,
-                0,
-                0,
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        let job = handle(copy)?;
-        let counts: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION =
-            job_info(&job, JobObjectBasicAccountingInformation)?;
-        let limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION =
-            job_info(&job, JobObjectExtendedLimitInformation)?;
-        let ui: JOBOBJECT_BASIC_UI_RESTRICTIONS = job_info(&job, JobObjectBasicUIRestrictions)?;
-        if counts.TotalProcesses != 1
-            || counts.ActiveProcesses != 1
-            || limits.BasicLimitInformation.LimitFlags != JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            || ui.UIRestrictionsClass != JOB_OBJECT_UILIMIT_ALL
-        {
-            return Err(denied());
-        }
-        let root = handle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, root_pid) })?;
-        let user = process_user(&root)?;
-        if !accounts.contains(&user) || !member(&root, &job) || times(&root) != Some((birth, 0)) {
-            return Err(denied());
-        }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(io::Error::other)?;
-        let since = 116444736000000000 + (now.as_nanos() / 100) as u64;
-        Ok(Self {
-            root,
-            job,
-            root_pid,
-            user,
-            since,
-            events,
-            lost: AtomicU64::new(0),
-        })
-    }
-    pub(super) fn includes(&self, pid: u32, at: u64) -> bool {
-        if at < self.since {
-            return false;
-        }
-        let child;
-        let process = if pid == self.root_pid {
-            &self.root
-        } else {
-            let Ok(p) = handle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) })
-            else {
-                return false;
-            };
-            if !member(&p, &self.job) || process_user(&p).ok().as_ref() != Some(&self.user) {
-                return false;
-            }
-            child = p;
-            &child
-        };
-        times(process).is_some_and(|(b, e)| b <= at && (e == 0 || at <= e))
-    }
-    pub(super) fn drop_event(&self) {
-        self.lost.fetch_add(1, Ordering::Relaxed);
     }
 }
 

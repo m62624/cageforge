@@ -2,6 +2,23 @@
 
 //! JNI handles for permission requests, grants, escalation and the store.
 
+macro_rules! permission_request_string_getter {
+    ($name:ident, $getter:ident) => {
+        /// Returns one string field from an opaque permission request.
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name<'caller>(
+            mut unowned_env: EnvUnowned<'caller>,
+            _class: JClass<'caller>,
+            request: jlong,
+        ) -> jstring {
+            ffi_call_kind(&mut unowned_env, BindingErrorKind::Permission, |env| {
+                let value = request_ref(request)?.$getter();
+                Ok(env.new_string(value)?.into_raw())
+            })
+        }
+    };
+}
+
 use super::*;
 
 fn permission_set_from_arrays<'local>(
@@ -161,23 +178,6 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionRequestJso
             .map_err(|error| BindingError::from(error.to_string()))?;
         Ok(env.new_string(json)?.into_raw())
     })
-}
-
-macro_rules! permission_request_string_getter {
-    ($name:ident, $getter:ident) => {
-        /// Returns one string field from an opaque permission request.
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name<'caller>(
-            mut unowned_env: EnvUnowned<'caller>,
-            _class: JClass<'caller>,
-            request: jlong,
-        ) -> jstring {
-            ffi_call_kind(&mut unowned_env, BindingErrorKind::Permission, |env| {
-                let value = request_ref(request)?.$getter();
-                Ok(env.new_string(value)?.into_raw())
-            })
-        }
-    };
 }
 
 permission_request_string_getter!(

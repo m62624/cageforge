@@ -48,10 +48,6 @@ pub(crate) enum PeerRuleError {
     Property(&'static str),
 }
 
-fn api_error(operation: &'static str) -> impl FnOnce(windows::core::Error) -> PeerRuleError {
-    move |source| PeerRuleError::Api { operation, source }
-}
-
 impl<'a> PeerRule<'a> {
     pub(crate) fn new(
         owner_sid: &str,
@@ -246,6 +242,10 @@ impl<'a> PeerRule<'a> {
         }
         Ok(())
     }
+}
+
+fn api_error(operation: &'static str) -> impl FnOnce(windows::core::Error) -> PeerRuleError {
+    move |source| PeerRuleError::Api { operation, source }
 }
 
 #[allow(unsafe_code)]

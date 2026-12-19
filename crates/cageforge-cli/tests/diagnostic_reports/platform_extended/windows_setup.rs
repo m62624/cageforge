@@ -2,7 +2,6 @@
 
 //! Typed setup report contracts; no setup operation is executed.
 
-use super::report_case;
 use cageforge::{DiagnosticCategory as Category, DiagnosticStage as Stage};
 
 #[test]

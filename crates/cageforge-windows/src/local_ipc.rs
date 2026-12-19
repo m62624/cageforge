@@ -47,6 +47,7 @@ pub enum WindowsLocalIpcError {
     #[error("failed to restore the named-pipe DACL for {name:?}: Windows error {code}")]
     DescriptorRestore { name: String, code: u32 },
 }
+
 #[derive(Clone, PartialEq, Eq)]
 struct AclSnapshot {
     words: Vec<u32>,
@@ -55,6 +56,24 @@ struct AclSnapshot {
 }
 
 struct LocalSecurityDescriptor(*mut c_void);
+
+#[allow(unsafe_code)]
+impl AclSnapshot {
+    fn as_acl(&self) -> *const ACL {
+        self.words.as_ptr().cast()
+    }
+}
+
+#[allow(unsafe_code)]
+impl Drop for LocalSecurityDescriptor {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                LocalFree(self.0 as HLOCAL);
+            }
+        }
+    }
+}
 
 pub(crate) fn recover_named_pipe_acls(
     state: &CapabilityStateStore,
@@ -88,12 +107,6 @@ pub(crate) fn recover_named_pipe_acls(
     session.finish()?;
     Ok(())
 }
-#[allow(unsafe_code)]
-impl AclSnapshot {
-    fn as_acl(&self) -> *const ACL {
-        self.words.as_ptr().cast()
-    }
-}
 
 #[allow(unsafe_code)]
 fn snapshot_from_persisted(
@@ -118,16 +131,6 @@ fn snapshot_from_persisted(
         bytes: persisted.bytes.len(),
         protected: persisted.protected,
     })
-}
-#[allow(unsafe_code)]
-impl Drop for LocalSecurityDescriptor {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                LocalFree(self.0 as HLOCAL);
-            }
-        }
-    }
 }
 
 fn read_snapshot(name: &str) -> Result<AclSnapshot, WindowsLocalIpcError> {

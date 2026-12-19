@@ -95,6 +95,16 @@ pub struct DiagnosticCause {
     pub message: String,
 }
 
+/// A known resource associated with a failed operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiagnosticResource {
+    /// Resource namespace.
+    pub kind: DiagnosticResourceKind,
+    /// Safe display value, when it is appropriate to include it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+}
+
 /// A bounded source excerpt with a marker relative to the displayed text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DiagnosticSourceExcerpt {
@@ -123,16 +133,6 @@ pub struct DiagnosticLocation {
     pub offset: usize,
     /// Byte length of the span.
     pub length: usize,
-}
-
-/// A known resource associated with a failed operation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct DiagnosticResource {
-    /// Resource namespace.
-    pub kind: DiagnosticResourceKind,
-    /// Safe display value, when it is appropriate to include it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub value: Option<String>,
 }
 
 /// Resource namespace. The value is not an authorization token.

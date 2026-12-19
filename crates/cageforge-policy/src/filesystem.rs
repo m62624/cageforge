@@ -28,6 +28,15 @@ pub struct FilesystemPolicy {
     protected_relative_paths: Vec<PathBuf>,
 }
 
+/// One filesystem target and its access mode.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FilesystemRule {
+    target: FilesystemTarget,
+    access: AccessMode,
+    missing_path_behavior: MissingPathBehavior,
+    read_only_subpaths: Vec<PathSelector>,
+}
+
 /// The enforcement ownership for filesystem access.
 ///
 /// The modes are ownership states, not a permission scale, so this type does
@@ -54,6 +63,15 @@ pub enum FilesystemTarget {
     Glob(PathPattern),
 }
 
+/// What a backend should do when a concrete rule target is absent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MissingPathBehavior {
+    /// Treat an absent target as an error during backend preparation.
+    Error,
+    /// Ignore an absent target without creating it.
+    Skip,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum FilesystemTargetKey {
     Scope(PathSelector),
@@ -64,182 +82,10 @@ enum FilesystemTargetKey {
     },
 }
 
-/// What a backend should do when a concrete rule target is absent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum MissingPathBehavior {
-    /// Treat an absent target as an error during backend preparation.
-    Error,
-    /// Ignore an absent target without creating it.
-    Skip,
-}
-
-/// One filesystem target and its access mode.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct FilesystemRule {
-    target: FilesystemTarget,
-    access: AccessMode,
-    missing_path_behavior: MissingPathBehavior,
-    read_only_subpaths: Vec<PathSelector>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RuleMatch {
     specificity: usize,
     access: AccessMode,
-}
-
-impl MissingPathBehavior {
-    /// Returns the safer result when two rules disagree about a missing path.
-    ///
-    /// This is intentionally an explicit operation instead of an `Ord`
-    /// implementation: `Error` is more conservative than `Skip`, but that
-    /// relationship is specific to this merge operation and is not a general
-    /// ordering for filesystem policy values.
-    pub const fn most_conservative(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Error, _) | (_, Self::Error) => Self::Error,
-            (Self::Skip, Self::Skip) => Self::Skip,
-        }
-    }
-}
-
-impl FilesystemRule {
-    /// Creates a rule from an already validated path selector.
-    pub const fn new(selector: PathSelector, access: AccessMode) -> Self {
-        Self {
-            target: FilesystemTarget::Scope(selector),
-            access,
-            missing_path_behavior: MissingPathBehavior::Error,
-            read_only_subpaths: Vec::new(),
-        }
-    }
-
-    /// Creates a rule from a validated target.
-    pub fn from_target(target: FilesystemTarget, access: AccessMode) -> Result<Self, PolicyError> {
-        if matches!(target, FilesystemTarget::Glob(_)) && access != AccessMode::Deny {
-            return Err(PolicyError::UnsupportedGlobAccess { access });
-        }
-        Ok(Self {
-            target,
-            access,
-            missing_path_behavior: MissingPathBehavior::Error,
-            read_only_subpaths: Vec::new(),
-        })
-    }
-
-    /// Creates an absolute-path glob rule.
-    pub fn absolute_glob(
-        pattern: impl Into<String>,
-        access: AccessMode,
-    ) -> Result<Self, PolicyError> {
-        Self::from_target(
-            FilesystemTarget::Glob(PathPattern::absolute(pattern)?),
-            access,
-        )
-    }
-
-    /// Creates a workspace-relative glob rule.
-    pub fn workspace_glob(
-        pattern: impl Into<String>,
-        access: AccessMode,
-    ) -> Result<Self, PolicyError> {
-        Self::from_target(
-            FilesystemTarget::Glob(PathPattern::workspace(pattern)?),
-            access,
-        )
-    }
-
-    /// Sets how the backend handles an absent concrete target.
-    pub const fn with_missing_path_behavior(mut self, behavior: MissingPathBehavior) -> Self {
-        self.missing_path_behavior = behavior;
-        self
-    }
-
-    /// Adds a read-only carve-out below a writable rule.
-    pub fn with_read_only_subpath(mut self, selector: PathSelector) -> Result<Self, PolicyError> {
-        if self.access != AccessMode::Write {
-            return Err(PolicyError::InvalidRule {
-                message: "read-only subpaths require a writable parent rule".to_string(),
-            });
-        }
-        if let FilesystemTarget::Scope(parent) = &self.target
-            && selector.is_definitely_outside(parent)
-        {
-            return Err(PolicyError::InvalidRule {
-                message: "read-only subpath must be below the writable parent rule".to_string(),
-            });
-        }
-        self.read_only_subpaths.push(selector);
-        Ok(self)
-    }
-
-    /// Returns the rule target.
-    pub const fn target(&self) -> &FilesystemTarget {
-        &self.target
-    }
-
-    /// Returns the access mode of this rule.
-    pub const fn access(&self) -> AccessMode {
-        self.access
-    }
-
-    /// Returns the missing-target behavior.
-    pub const fn missing_path_behavior(&self) -> MissingPathBehavior {
-        self.missing_path_behavior
-    }
-
-    /// Returns read-only carve-outs below this rule.
-    pub fn read_only_subpaths(&self) -> &[PathSelector] {
-        &self.read_only_subpaths
-    }
-
-    fn matches_path(&self, path: &Path, context: &PathResolutionContext) -> Option<RuleMatch> {
-        let (specificity, target_matches) = match &self.target {
-            FilesystemTarget::Scope(selector) => selector
-                .resolve(context)
-                .into_iter()
-                .filter(|root| is_within(path, root))
-                .map(|root| (normal_component_count(&root), true))
-                .max_by_key(|(specificity, _)| *specificity)
-                .unwrap_or((0, false)),
-            FilesystemTarget::Glob(pattern) => {
-                (pattern.specificity(), pattern.matches(path, context))
-            }
-        };
-        if !target_matches {
-            return None;
-        }
-
-        let mut access = self.access;
-        let mut specificity = specificity;
-        if access == AccessMode::Write {
-            for subpath in &self.read_only_subpaths {
-                let matches = subpath
-                    .resolve(context)
-                    .into_iter()
-                    .filter(|root| is_within(path, root))
-                    .map(|root| normal_component_count(&root))
-                    .max();
-                if let Some(subpath_specificity) = matches {
-                    access = AccessMode::Read;
-                    specificity = specificity.max(subpath_specificity);
-                }
-            }
-        }
-        Some(RuleMatch {
-            specificity,
-            access,
-        })
-    }
-
-    fn validate(&self) -> Result<(), PolicyError> {
-        if matches!(self.target, FilesystemTarget::Glob(_)) && self.access != AccessMode::Deny {
-            return Err(PolicyError::UnsupportedGlobAccess {
-                access: self.access,
-            });
-        }
-        Ok(())
-    }
 }
 
 impl FilesystemPolicy {
@@ -514,6 +360,160 @@ impl FilesystemPolicy {
         self.protected_relative_paths
             .iter()
             .any(|protected| contains_component_path(path, protected))
+    }
+}
+
+impl FilesystemRule {
+    /// Creates a rule from an already validated path selector.
+    pub const fn new(selector: PathSelector, access: AccessMode) -> Self {
+        Self {
+            target: FilesystemTarget::Scope(selector),
+            access,
+            missing_path_behavior: MissingPathBehavior::Error,
+            read_only_subpaths: Vec::new(),
+        }
+    }
+
+    /// Creates a rule from a validated target.
+    pub fn from_target(target: FilesystemTarget, access: AccessMode) -> Result<Self, PolicyError> {
+        if matches!(target, FilesystemTarget::Glob(_)) && access != AccessMode::Deny {
+            return Err(PolicyError::UnsupportedGlobAccess { access });
+        }
+        Ok(Self {
+            target,
+            access,
+            missing_path_behavior: MissingPathBehavior::Error,
+            read_only_subpaths: Vec::new(),
+        })
+    }
+
+    /// Creates an absolute-path glob rule.
+    pub fn absolute_glob(
+        pattern: impl Into<String>,
+        access: AccessMode,
+    ) -> Result<Self, PolicyError> {
+        Self::from_target(
+            FilesystemTarget::Glob(PathPattern::absolute(pattern)?),
+            access,
+        )
+    }
+
+    /// Creates a workspace-relative glob rule.
+    pub fn workspace_glob(
+        pattern: impl Into<String>,
+        access: AccessMode,
+    ) -> Result<Self, PolicyError> {
+        Self::from_target(
+            FilesystemTarget::Glob(PathPattern::workspace(pattern)?),
+            access,
+        )
+    }
+
+    /// Sets how the backend handles an absent concrete target.
+    pub const fn with_missing_path_behavior(mut self, behavior: MissingPathBehavior) -> Self {
+        self.missing_path_behavior = behavior;
+        self
+    }
+
+    /// Adds a read-only carve-out below a writable rule.
+    pub fn with_read_only_subpath(mut self, selector: PathSelector) -> Result<Self, PolicyError> {
+        if self.access != AccessMode::Write {
+            return Err(PolicyError::InvalidRule {
+                message: "read-only subpaths require a writable parent rule".to_string(),
+            });
+        }
+        if let FilesystemTarget::Scope(parent) = &self.target
+            && selector.is_definitely_outside(parent)
+        {
+            return Err(PolicyError::InvalidRule {
+                message: "read-only subpath must be below the writable parent rule".to_string(),
+            });
+        }
+        self.read_only_subpaths.push(selector);
+        Ok(self)
+    }
+
+    /// Returns the rule target.
+    pub const fn target(&self) -> &FilesystemTarget {
+        &self.target
+    }
+
+    /// Returns the access mode of this rule.
+    pub const fn access(&self) -> AccessMode {
+        self.access
+    }
+
+    /// Returns the missing-target behavior.
+    pub const fn missing_path_behavior(&self) -> MissingPathBehavior {
+        self.missing_path_behavior
+    }
+
+    /// Returns read-only carve-outs below this rule.
+    pub fn read_only_subpaths(&self) -> &[PathSelector] {
+        &self.read_only_subpaths
+    }
+
+    fn matches_path(&self, path: &Path, context: &PathResolutionContext) -> Option<RuleMatch> {
+        let (specificity, target_matches) = match &self.target {
+            FilesystemTarget::Scope(selector) => selector
+                .resolve(context)
+                .into_iter()
+                .filter(|root| is_within(path, root))
+                .map(|root| (normal_component_count(&root), true))
+                .max_by_key(|(specificity, _)| *specificity)
+                .unwrap_or((0, false)),
+            FilesystemTarget::Glob(pattern) => {
+                (pattern.specificity(), pattern.matches(path, context))
+            }
+        };
+        if !target_matches {
+            return None;
+        }
+
+        let mut access = self.access;
+        let mut specificity = specificity;
+        if access == AccessMode::Write {
+            for subpath in &self.read_only_subpaths {
+                let matches = subpath
+                    .resolve(context)
+                    .into_iter()
+                    .filter(|root| is_within(path, root))
+                    .map(|root| normal_component_count(&root))
+                    .max();
+                if let Some(subpath_specificity) = matches {
+                    access = AccessMode::Read;
+                    specificity = specificity.max(subpath_specificity);
+                }
+            }
+        }
+        Some(RuleMatch {
+            specificity,
+            access,
+        })
+    }
+
+    fn validate(&self) -> Result<(), PolicyError> {
+        if matches!(self.target, FilesystemTarget::Glob(_)) && self.access != AccessMode::Deny {
+            return Err(PolicyError::UnsupportedGlobAccess {
+                access: self.access,
+            });
+        }
+        Ok(())
+    }
+}
+
+impl MissingPathBehavior {
+    /// Returns the safer result when two rules disagree about a missing path.
+    ///
+    /// This is intentionally an explicit operation instead of an `Ord`
+    /// implementation: `Error` is more conservative than `Skip`, but that
+    /// relationship is specific to this merge operation and is not a general
+    /// ordering for filesystem policy values.
+    pub const fn most_conservative(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Error, _) | (_, Self::Error) => Self::Error,
+            (Self::Skip, Self::Skip) => Self::Skip,
+        }
     }
 }
 

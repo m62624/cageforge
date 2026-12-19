@@ -418,33 +418,6 @@ fn store_path_in(state_directory: PathBuf) -> PathBuf {
         .join(PERMISSION_STORE_FILE)
 }
 
-#[cfg(all(test, feature = "config"))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn explicit_store_path_has_priority() {
-        let explicit = Path::new("/tmp/cageforge-test/permissions.json");
-        assert_eq!(permission_store_path(Some(explicit)).unwrap(), explicit);
-    }
-
-    #[test]
-    fn default_store_path_uses_the_native_cageforge_suffix() {
-        let path = permission_store_path(None).unwrap();
-        assert!(path.ends_with(Path::new("cageforge/permissions.json")));
-    }
-
-    #[test]
-    fn environment_store_roots_must_be_absolute() {
-        let error = absolute_environment_path(std::ffi::OsString::from("relative/state"))
-            .expect_err("relative environment path must be rejected");
-        assert!(matches!(
-            error,
-            CliError::PermissionStorePathNotAbsolute { .. }
-        ));
-    }
-}
-
 #[cfg(feature = "config")]
 fn prompt_for_approval(
     request: &cageforge::PermissionRequest,
@@ -777,4 +750,31 @@ fn execute_schema() -> Result<i32, CliError> {
 #[cfg(not(feature = "config"))]
 fn execute_schema() -> Result<i32, CliError> {
     Err(CliError::ConfigFeatureRequired)
+}
+
+#[cfg(all(test, feature = "config"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explicit_store_path_has_priority() {
+        let explicit = Path::new("/tmp/cageforge-test/permissions.json");
+        assert_eq!(permission_store_path(Some(explicit)).unwrap(), explicit);
+    }
+
+    #[test]
+    fn default_store_path_uses_the_native_cageforge_suffix() {
+        let path = permission_store_path(None).unwrap();
+        assert!(path.ends_with(Path::new("cageforge/permissions.json")));
+    }
+
+    #[test]
+    fn environment_store_roots_must_be_absolute() {
+        let error = absolute_environment_path(std::ffi::OsString::from("relative/state"))
+            .expect_err("relative environment path must be rejected");
+        assert!(matches!(
+            error,
+            CliError::PermissionStorePathNotAbsolute { .. }
+        ));
+    }
 }

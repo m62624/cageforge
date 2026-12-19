@@ -1,5 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod accounts;
+mod credentials;
+mod firewall;
+mod pinned;
+mod read_access;
+mod registry;
+mod resources;
+mod rights;
+mod security;
+mod trace_service;
+mod volume_sync;
+mod wfp;
+
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::mem::size_of;
@@ -21,18 +34,7 @@ use crate::setup_protocol::SETUP_HELPER_NAME;
 use crate::setup_protocol::{SetupFailureCode, SetupOperation, SetupRequest, SetupStage};
 use crate::setup_state::{SETUP_STATE_VERSION, SetupMarker, SetupMarkerAccounts};
 
-mod accounts;
-mod credentials;
-mod firewall;
-mod pinned;
-mod read_access;
-mod registry;
-mod resources;
-mod rights;
-mod security;
-mod trace_service;
-mod volume_sync;
-mod wfp;
+pub(super) type NativeSetupResult<T> = Result<T, NativeSetupFailure>;
 
 pub(super) struct NativeSetupFailure {
     pub(super) stage: SetupStage,
@@ -51,8 +53,6 @@ pub(super) struct ProvisionedAccounts {
     pub(super) group_name: String,
     pub(super) group_sid: String,
 }
-
-pub(super) type NativeSetupResult<T> = Result<T, NativeSetupFailure>;
 
 impl NativeSetupFailure {
     pub(super) fn new(

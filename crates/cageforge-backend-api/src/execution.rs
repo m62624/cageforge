@@ -15,59 +15,6 @@ use crate::{
     TraceOperation, TraceOutcome,
 };
 
-/// Execution through a reusable backend without naming its native child or error type.
-///
-/// Use `Box<dyn DynSandbox>` for ownership or `Arc<dyn DynSandbox>` to share a
-/// backend across threads. Each launch retains its own effective policy and
-/// child boundary. Native setup must already be complete before constructing
-/// the backend; this interface never installs system components implicitly.
-///
-/// The blanket implementation uses the backend's [`Sandbox::prepare`] and
-/// [`Sandbox::spawn`] in sequence on the same instance. Implementing a backend
-/// remains a trusted integration responsibility, including native enforcement.
-pub trait DynSandbox: SandboxBackend + Send + Sync {
-    /// Prepares and starts a command in a new sandbox boundary.
-    ///
-    /// Preparation failure prevents spawn. The returned child owns its native
-    /// resources independently of the borrowed request and backend reference.
-    fn launch(
-        &self,
-        request: BackendRequest<'_>,
-        context: &PathResolutionContext,
-    ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>;
-
-    /// Observes the public launch lifecycle without changing the result.
-    /// Native backends record preparation and spawn independently.
-    /// Native backends can additionally deliver supported observations to the recorder’s sink.
-    fn launch_with_trace(
-        &self,
-        request: BackendRequest<'_>,
-        context: &PathResolutionContext,
-        recorder: &mut DiagnosticTraceRecorder,
-    ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
-    {
-        recorder.observe(TraceOperation::Launch, || self.launch(request, context))
-    }
-
-    /// Calls the observer once per advisory after successful preparation and before spawn.
-    /// The child retains the same warnings for callers that consume launch results.
-    /// Custom dynamic implementations that produce advisories override this method.
-    /// The default preserves the unobserved launch path for backends without advisories.
-    fn launch_with_warnings(
-        &self,
-        request: BackendRequest<'_>,
-        context: &PathResolutionContext,
-        trace: Option<&mut DiagnosticTraceRecorder>,
-        _on_warning: &mut dyn FnMut(&LaunchWarning),
-    ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
-    {
-        match trace {
-            Some(recorder) => self.launch_with_trace(request, context, recorder),
-            None => self.launch(request, context),
-        }
-    }
-}
-
 /// A failed dynamic execution operation, retaining its concrete native cause.
 ///
 /// [`Error::source`] exposes the original backend error, including its nested
@@ -164,6 +111,59 @@ pub enum ProcessAccessError {
 struct ErasedChild<C> {
     warnings: Vec<LaunchWarning>,
     child: C,
+}
+
+/// Execution through a reusable backend without naming its native child or error type.
+///
+/// Use `Box<dyn DynSandbox>` for ownership or `Arc<dyn DynSandbox>` to share a
+/// backend across threads. Each launch retains its own effective policy and
+/// child boundary. Native setup must already be complete before constructing
+/// the backend; this interface never installs system components implicitly.
+///
+/// The blanket implementation uses the backend's [`Sandbox::prepare`] and
+/// [`Sandbox::spawn`] in sequence on the same instance. Implementing a backend
+/// remains a trusted integration responsibility, including native enforcement.
+pub trait DynSandbox: SandboxBackend + Send + Sync {
+    /// Prepares and starts a command in a new sandbox boundary.
+    ///
+    /// Preparation failure prevents spawn. The returned child owns its native
+    /// resources independently of the borrowed request and backend reference.
+    fn launch(
+        &self,
+        request: BackendRequest<'_>,
+        context: &PathResolutionContext,
+    ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>;
+
+    /// Observes the public launch lifecycle without changing the result.
+    /// Native backends record preparation and spawn independently.
+    /// Native backends can additionally deliver supported observations to the recorder’s sink.
+    fn launch_with_trace(
+        &self,
+        request: BackendRequest<'_>,
+        context: &PathResolutionContext,
+        recorder: &mut DiagnosticTraceRecorder,
+    ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
+    {
+        recorder.observe(TraceOperation::Launch, || self.launch(request, context))
+    }
+
+    /// Calls the observer once per advisory after successful preparation and before spawn.
+    /// The child retains the same warnings for callers that consume launch results.
+    /// Custom dynamic implementations that produce advisories override this method.
+    /// The default preserves the unobserved launch path for backends without advisories.
+    fn launch_with_warnings(
+        &self,
+        request: BackendRequest<'_>,
+        context: &PathResolutionContext,
+        trace: Option<&mut DiagnosticTraceRecorder>,
+        _on_warning: &mut dyn FnMut(&LaunchWarning),
+    ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
+    {
+        match trace {
+            Some(recorder) => self.launch_with_trace(request, context, recorder),
+            None => self.launch(request, context),
+        }
+    }
 }
 
 /// Common preparation and process-launch contract for native Cageforge
@@ -292,56 +292,6 @@ impl SandboxExecutionError {
     }
 }
 
-impl<B> DynSandbox for B
-where
-    B: Sandbox + Send + Sync,
-    B::Child: Send + 'static,
-    B::Error: Send + Sync,
-{
-    fn launch(
-        &self,
-        request: BackendRequest<'_>,
-        context: &PathResolutionContext,
-    ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
-    {
-        self.launch_with_warnings(request, context, None, &mut |_| {})
-    }
-
-    fn launch_with_trace(
-        &self,
-        request: BackendRequest<'_>,
-        context: &PathResolutionContext,
-        recorder: &mut DiagnosticTraceRecorder,
-    ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
-    {
-        self.launch_with_warnings(request, context, Some(recorder), &mut |_| {})
-    }
-
-    fn launch_with_warnings(
-        &self,
-        request: BackendRequest<'_>,
-        context: &PathResolutionContext,
-        trace: Option<&mut DiagnosticTraceRecorder>,
-        on_warning: &mut dyn FnMut(&LaunchWarning),
-    ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
-    {
-        let Some(recorder) = trace else {
-            return launch_backend(self, request, context, None, on_warning);
-        };
-        recorder.record(TraceOperation::Launch, TraceOutcome::Started);
-        let result = launch_backend(self, request, context, Some(recorder), on_warning);
-        recorder.record(
-            TraceOperation::Launch,
-            if result.is_ok() {
-                TraceOutcome::Completed
-            } else {
-                TraceOutcome::Failed
-            },
-        );
-        result
-    }
-}
-
 impl<C> SandboxChild for ErasedChild<C>
 where
     C: SandboxChild,
@@ -407,6 +357,56 @@ where
             .map_err(|source| SandboxExecutionError::Kill {
                 source: Box::new(source),
             })
+    }
+}
+
+impl<B> DynSandbox for B
+where
+    B: Sandbox + Send + Sync,
+    B::Child: Send + 'static,
+    B::Error: Send + Sync,
+{
+    fn launch(
+        &self,
+        request: BackendRequest<'_>,
+        context: &PathResolutionContext,
+    ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
+    {
+        self.launch_with_warnings(request, context, None, &mut |_| {})
+    }
+
+    fn launch_with_trace(
+        &self,
+        request: BackendRequest<'_>,
+        context: &PathResolutionContext,
+        recorder: &mut DiagnosticTraceRecorder,
+    ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
+    {
+        self.launch_with_warnings(request, context, Some(recorder), &mut |_| {})
+    }
+
+    fn launch_with_warnings(
+        &self,
+        request: BackendRequest<'_>,
+        context: &PathResolutionContext,
+        trace: Option<&mut DiagnosticTraceRecorder>,
+        on_warning: &mut dyn FnMut(&LaunchWarning),
+    ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
+    {
+        let Some(recorder) = trace else {
+            return launch_backend(self, request, context, None, on_warning);
+        };
+        recorder.record(TraceOperation::Launch, TraceOutcome::Started);
+        let result = launch_backend(self, request, context, Some(recorder), on_warning);
+        recorder.record(
+            TraceOperation::Launch,
+            if result.is_ok() {
+                TraceOutcome::Completed
+            } else {
+                TraceOutcome::Failed
+            },
+        );
+        result
     }
 }
 

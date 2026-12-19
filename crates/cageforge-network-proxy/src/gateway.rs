@@ -15,14 +15,6 @@ use crate::{
     UnsupportedNetworkRequirement,
 };
 
-pub(crate) struct GatewayInner<R> {
-    pub(crate) policy: EffectiveNetworkPolicy,
-    pub(crate) resolver: R,
-    pub(crate) config: GatewayConfig,
-    pub(crate) ingress_key: GatewayIngressKey,
-    pub(crate) connections: Arc<Semaphore>,
-}
-
 /// Immutable policy-enforcing HTTP and SOCKS5 gateway.
 ///
 /// Clones share the same policy, ingress authentication key, and connection
@@ -32,21 +24,12 @@ pub struct NetworkGateway<R> {
     pub(crate) inner: Arc<GatewayInner<R>>,
 }
 
-impl<R> Clone for NetworkGateway<R> {
-    fn clone(&self) -> Self {
-        Self {
-            inner: Arc::clone(&self.inner),
-        }
-    }
-}
-
-impl<R> std::fmt::Debug for NetworkGateway<R> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("NetworkGateway")
-            .field("config", &self.inner.config)
-            .finish_non_exhaustive()
-    }
+pub(crate) struct GatewayInner<R> {
+    pub(crate) policy: EffectiveNetworkPolicy,
+    pub(crate) resolver: R,
+    pub(crate) config: GatewayConfig,
+    pub(crate) ingress_key: GatewayIngressKey,
+    pub(crate) connections: Arc<Semaphore>,
 }
 
 impl<R: NetworkResolver> NetworkGateway<R> {
@@ -137,5 +120,22 @@ impl NetworkGateway<SystemResolver> {
         let resolver = SystemResolver::new()
             .map_err(|source| GatewayError::ResolverInitialization { source })?;
         Self::new(policy, resolver, config)
+    }
+}
+
+impl<R> Clone for NetworkGateway<R> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+}
+
+impl<R> std::fmt::Debug for NetworkGateway<R> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("NetworkGateway")
+            .field("config", &self.inner.config)
+            .finish_non_exhaustive()
     }
 }

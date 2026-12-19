@@ -2,6 +2,7 @@
 
 //! Per-launch monitoring for protected paths that must remain absent.
 
+use crate::error::LinuxBackendError;
 use std::ffi::{CString, OsString};
 use std::fs;
 use std::io;
@@ -18,8 +19,6 @@ const REMOVE_RENAME_ATTEMPTS: usize = 8;
 const PROTECTED_CREATE_THREAD_NAME: &str = "cageforge-protected-create";
 static REMOVE_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-use crate::error::LinuxBackendError;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FileIdentity {
     device: u64,
@@ -34,6 +33,92 @@ pub(crate) struct ProtectedCreateMonitor {
     stop: Arc<AtomicBool>,
     event: Receiver<LinuxBackendError>,
     thread: Option<JoinHandle<()>>,
+}
+
+impl ProtectedCreateWatcher {
+    fn new(paths: &[PathBuf]) -> Option<Self> {
+        #[allow(unsafe_code)]
+        let descriptor = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        if descriptor < 0 {
+            return None;
+        }
+        let mut parents = Vec::<PathBuf>::new();
+        let mut watches = 0_usize;
+        for path in paths {
+            let Some(parent) = path.parent() else {
+                continue;
+            };
+            if parents.iter().any(|known| known == parent) {
+                continue;
+            }
+            parents.push(parent.to_path_buf());
+            let Ok(parent) = CString::new(parent.as_os_str().as_bytes()) else {
+                continue;
+            };
+            let events =
+                libc::IN_CREATE | libc::IN_MOVED_TO | libc::IN_DELETE_SELF | libc::IN_MOVE_SELF;
+            #[allow(unsafe_code)]
+            let watch = unsafe { libc::inotify_add_watch(descriptor, parent.as_ptr(), events) };
+            if watch >= 0 {
+                watches += 1;
+            }
+        }
+        if watches == 0 {
+            #[allow(unsafe_code)]
+            unsafe {
+                libc::close(descriptor);
+            }
+            None
+        } else {
+            Some(Self { descriptor })
+        }
+    }
+
+    fn wait_for_event(&self, stop: &AtomicBool) {
+        let mut descriptor = libc::pollfd {
+            fd: self.descriptor,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        while !stop.load(Ordering::SeqCst) {
+            #[allow(unsafe_code)]
+            let result = unsafe { libc::poll(&mut descriptor, 1, 10) };
+            if result > 0 {
+                self.drain();
+                return;
+            }
+            if result == 0 {
+                return;
+            }
+            if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                return;
+            }
+        }
+    }
+
+    fn drain(&self) {
+        let mut buffer = [0_u8; 4096];
+        loop {
+            #[allow(unsafe_code)]
+            let read =
+                unsafe { libc::read(self.descriptor, buffer.as_mut_ptr().cast(), buffer.len()) };
+            if read > 0 {
+                continue;
+            }
+            if read == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                return;
+            }
+        }
+    }
+}
+
+impl Drop for ProtectedCreateWatcher {
+    fn drop(&mut self) {
+        #[allow(unsafe_code)]
+        unsafe {
+            libc::close(self.descriptor);
+        }
+    }
 }
 
 impl ProtectedCreateMonitor {
@@ -366,92 +451,6 @@ fn unlink_entry(
             Ok(true)
         } else {
             Err(protected_path_monitor_error(path, source))
-        }
-    }
-}
-
-impl ProtectedCreateWatcher {
-    fn new(paths: &[PathBuf]) -> Option<Self> {
-        #[allow(unsafe_code)]
-        let descriptor = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
-        if descriptor < 0 {
-            return None;
-        }
-        let mut parents = Vec::<PathBuf>::new();
-        let mut watches = 0_usize;
-        for path in paths {
-            let Some(parent) = path.parent() else {
-                continue;
-            };
-            if parents.iter().any(|known| known == parent) {
-                continue;
-            }
-            parents.push(parent.to_path_buf());
-            let Ok(parent) = CString::new(parent.as_os_str().as_bytes()) else {
-                continue;
-            };
-            let events =
-                libc::IN_CREATE | libc::IN_MOVED_TO | libc::IN_DELETE_SELF | libc::IN_MOVE_SELF;
-            #[allow(unsafe_code)]
-            let watch = unsafe { libc::inotify_add_watch(descriptor, parent.as_ptr(), events) };
-            if watch >= 0 {
-                watches += 1;
-            }
-        }
-        if watches == 0 {
-            #[allow(unsafe_code)]
-            unsafe {
-                libc::close(descriptor);
-            }
-            None
-        } else {
-            Some(Self { descriptor })
-        }
-    }
-
-    fn wait_for_event(&self, stop: &AtomicBool) {
-        let mut descriptor = libc::pollfd {
-            fd: self.descriptor,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        while !stop.load(Ordering::SeqCst) {
-            #[allow(unsafe_code)]
-            let result = unsafe { libc::poll(&mut descriptor, 1, 10) };
-            if result > 0 {
-                self.drain();
-                return;
-            }
-            if result == 0 {
-                return;
-            }
-            if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-                return;
-            }
-        }
-    }
-
-    fn drain(&self) {
-        let mut buffer = [0_u8; 4096];
-        loop {
-            #[allow(unsafe_code)]
-            let read =
-                unsafe { libc::read(self.descriptor, buffer.as_mut_ptr().cast(), buffer.len()) };
-            if read > 0 {
-                continue;
-            }
-            if read == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-                return;
-            }
-        }
-    }
-}
-
-impl Drop for ProtectedCreateWatcher {
-    fn drop(&mut self) {
-        #[allow(unsafe_code)]
-        unsafe {
-            libc::close(self.descriptor);
         }
     }
 }

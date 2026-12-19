@@ -54,47 +54,6 @@ pub(crate) struct KernelFileTrace {
 
 struct ServiceHandle(SC_HANDLE);
 
-impl Drop for ServiceHandle {
-    fn drop(&mut self) {
-        unsafe { CloseServiceHandle(self.0) };
-    }
-}
-
-impl ServiceHandle {
-    fn checked(handle: SC_HANDLE) -> io::Result<Self> {
-        if handle.is_null() {
-            Err(io::Error::last_os_error())
-        } else {
-            Ok(Self(handle))
-        }
-    }
-
-    fn running_pid(&self) -> io::Result<Option<u32>> {
-        let mut state = SERVICE_STATUS_PROCESS::default();
-        let mut bytes = 0;
-        if unsafe {
-            QueryServiceStatusEx(
-                self.0,
-                SC_STATUS_PROCESS_INFO,
-                (&raw mut state).cast(),
-                size_of::<SERVICE_STATUS_PROCESS>() as u32,
-                &mut bytes,
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        Ok((state.dwCurrentState == SERVICE_RUNNING
-            && state.dwServiceType == SERVICE_WIN32_OWN_PROCESS
-            && state.dwProcessId != 0)
-            .then_some(state.dwProcessId))
-    }
-}
-
-fn data_error(message: &'static str) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, message)
-}
-
 impl TraceRequest<'_> {
     pub(crate) fn attach(
         self,
@@ -329,24 +288,6 @@ impl Subscription {
     }
 }
 
-fn available(pipe: &File) -> io::Result<usize> {
-    let mut size = 0;
-    if unsafe {
-        PeekNamedPipe(
-            pipe.as_raw_handle(),
-            ptr::null_mut(),
-            0,
-            ptr::null_mut(),
-            &mut size,
-            ptr::null_mut(),
-        )
-    } == 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(size as usize)
-}
-
 impl KernelFileTrace {
     fn finish(&self) -> Option<DiagnosticTrace> {
         self.done.store(true, Ordering::Release);
@@ -367,8 +308,68 @@ impl KernelFileTrace {
         }
     }
 }
+
 impl Drop for KernelFileTrace {
     fn drop(&mut self) {
         self.finish();
     }
+}
+
+impl ServiceHandle {
+    fn checked(handle: SC_HANDLE) -> io::Result<Self> {
+        if handle.is_null() {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(Self(handle))
+        }
+    }
+
+    fn running_pid(&self) -> io::Result<Option<u32>> {
+        let mut state = SERVICE_STATUS_PROCESS::default();
+        let mut bytes = 0;
+        if unsafe {
+            QueryServiceStatusEx(
+                self.0,
+                SC_STATUS_PROCESS_INFO,
+                (&raw mut state).cast(),
+                size_of::<SERVICE_STATUS_PROCESS>() as u32,
+                &mut bytes,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok((state.dwCurrentState == SERVICE_RUNNING
+            && state.dwServiceType == SERVICE_WIN32_OWN_PROCESS
+            && state.dwProcessId != 0)
+            .then_some(state.dwProcessId))
+    }
+}
+
+impl Drop for ServiceHandle {
+    fn drop(&mut self) {
+        unsafe { CloseServiceHandle(self.0) };
+    }
+}
+
+fn data_error(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn available(pipe: &File) -> io::Result<usize> {
+    let mut size = 0;
+    if unsafe {
+        PeekNamedPipe(
+            pipe.as_raw_handle(),
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+            &mut size,
+            ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(size as usize)
 }

@@ -12,9 +12,6 @@ use cageforge_backend_api::{
 
 use crate::DynSandbox;
 
-/// Backwards-compatible facade name for the shared backend diagnostic type.
-pub type NativeDiagnosticMetadata = BackendDiagnosticMetadata;
-
 /// Configuration of the backend selected for the compilation target.
 #[cfg(target_os = "linux")]
 pub use cageforge_linux::LinuxBackendConfig as NativeSandboxConfig;
@@ -24,24 +21,6 @@ pub use cageforge_macos::MacosBackendConfig as NativeSandboxConfig;
 /// Configuration of the backend selected for the compilation target.
 #[cfg(target_os = "windows")]
 pub use cageforge_windows::WindowsBackendConfig as NativeSandboxConfig;
-
-/// Failure to construct the native backend selected for this host.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum NativeSandboxError {
-    /// Cageforge has no native backend for this operating system.
-    #[error("no native Cageforge backend is available for {target_os}")]
-    UnsupportedPlatform {
-        /// The target operating system.
-        target_os: &'static str,
-    },
-    /// Native configuration, resource discovery, or setup verification failed.
-    #[error("native sandbox initialization failed: {source}")]
-    Initialization {
-        /// The original backend error, available for downcasting.
-        source: Box<dyn Error + Send + Sync>,
-    },
-}
 
 /// Failure to locate a required native resource in a binding package.
 #[derive(Debug, thiserror::Error)]
@@ -79,6 +58,27 @@ pub enum PackagedNativeResource {
     MacosJvmLibrary,
     /// Windows JVM native library.
     WindowsJvmLibrary,
+}
+
+/// Backwards-compatible facade name for the shared backend diagnostic type.
+pub type NativeDiagnosticMetadata = BackendDiagnosticMetadata;
+
+/// Failure to construct the native backend selected for this host.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum NativeSandboxError {
+    /// Cageforge has no native backend for this operating system.
+    #[error("no native Cageforge backend is available for {target_os}")]
+    UnsupportedPlatform {
+        /// The target operating system.
+        target_os: &'static str,
+    },
+    /// Native configuration, resource discovery, or setup verification failed.
+    #[error("native sandbox initialization failed: {source}")]
+    Initialization {
+        /// The original backend error, available for downcasting.
+        source: Box<dyn Error + Send + Sync>,
+    },
 }
 
 impl BackendDiagnostic for NativeResourceError {

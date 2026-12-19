@@ -33,18 +33,18 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
+// Gated readers stay alive while all siblings acquire their grants, including
+// the bounded mutation queue on a slow host, and then finish through stdin.
+const GATED_READER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12 * 60);
+const GRANT_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+const PEER_DIRECTORY: &str = "CAGEFORGE_TEST_PEER_GRANT_DIRECTORY";
+
 #[test]
 fn concurrent_commands_read_only_their_approved_resources() {
     with_test_backend(END_TO_END_PROBE_TIMEOUT, |backend, directory| {
         check_reader_lifetimes(backend, directory, NetworkPolicy::disabled());
     });
 }
-
-// Gated readers stay alive while all siblings acquire their grants, including
-// the bounded mutation queue on a slow host, and then finish through stdin.
-const GATED_READER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12 * 60);
-const GRANT_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
-const PEER_DIRECTORY: &str = "CAGEFORGE_TEST_PEER_GRANT_DIRECTORY";
 
 #[test]
 fn twenty_concurrent_file_policies_remain_distinct() {

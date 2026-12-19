@@ -26,6 +26,92 @@ use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
 use windows_sys::Win32::Networking::WinSock::{IPPROTO_ICMP, IPPROTO_ICMPV6};
 use windows_sys::core::GUID;
 
+/// Stable WFP provider identity shared by setup and read-back verification.
+pub(crate) const WFP_PROVIDER_KEY: GUID = GUID::from_u128(0x6d27a6ef_979d_42bf_97e7_6c7a61c86281);
+
+/// Stable WFP sublayer identity shared by setup and read-back verification.
+pub(crate) const WFP_SUBLAYER_KEY: GUID = GUID::from_u128(0x199a41a9_8e19_4830_8213_6db9db995224);
+
+/// IPv4 loopback in the byte order required by WFP address conditions.
+pub(crate) const WFP_IPV4_LOOPBACK_HOST_ORDER: u32 = u32::from_be_bytes([127, 0, 0, 1]);
+
+/// Maximum time WFP setup or read-back waits for another transaction.
+pub(crate) const WFP_TRANSACTION_WAIT_TIMEOUT_MS: u32 = 15_000;
+
+/// Windows Firewall address set used for loopback-only rules.
+pub(crate) const FIREWALL_LOOPBACK_ADDRESSES: &str = "127.0.0.0/8,::/127";
+
+/// Windows Firewall address set used to exclude all non-loopback addresses.
+pub(crate) const FIREWALL_NON_LOOPBACK_ADDRESSES: &str = "0.0.0.0-126.255.255.255,128.0.0.0-255.255.255.255,::,::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff";
+
+pub(crate) const WFP_BASE_FILTERS: [WfpBaseFilter; 12] = [
+    WfpBaseFilter {
+        label: filter_labels::ICMP_CONNECT_V4,
+        layer: WfpLayer::AuthConnectV4,
+        condition: WfpBaseCondition::Protocol(IPPROTO_ICMP as u8),
+    },
+    WfpBaseFilter {
+        label: filter_labels::ICMP_CONNECT_V6,
+        layer: WfpLayer::AuthConnectV6,
+        condition: WfpBaseCondition::Protocol(IPPROTO_ICMPV6 as u8),
+    },
+    WfpBaseFilter {
+        label: filter_labels::ICMP_ASSIGN_V4,
+        layer: WfpLayer::ResourceAssignmentV4,
+        condition: WfpBaseCondition::Protocol(IPPROTO_ICMP as u8),
+    },
+    WfpBaseFilter {
+        label: filter_labels::ICMP_ASSIGN_V6,
+        layer: WfpLayer::ResourceAssignmentV6,
+        condition: WfpBaseCondition::Protocol(IPPROTO_ICMPV6 as u8),
+    },
+    WfpBaseFilter {
+        label: filter_labels::DNS_53_V4,
+        layer: WfpLayer::AuthConnectV4,
+        condition: WfpBaseCondition::RemotePort(53),
+    },
+    WfpBaseFilter {
+        label: filter_labels::DNS_53_V6,
+        layer: WfpLayer::AuthConnectV6,
+        condition: WfpBaseCondition::RemotePort(53),
+    },
+    WfpBaseFilter {
+        label: filter_labels::DNS_853_V4,
+        layer: WfpLayer::AuthConnectV4,
+        condition: WfpBaseCondition::RemotePort(853),
+    },
+    WfpBaseFilter {
+        label: filter_labels::DNS_853_V6,
+        layer: WfpLayer::AuthConnectV6,
+        condition: WfpBaseCondition::RemotePort(853),
+    },
+    WfpBaseFilter {
+        label: filter_labels::SMB_445_V4,
+        layer: WfpLayer::AuthConnectV4,
+        condition: WfpBaseCondition::RemotePort(445),
+    },
+    WfpBaseFilter {
+        label: filter_labels::SMB_445_V6,
+        layer: WfpLayer::AuthConnectV6,
+        condition: WfpBaseCondition::RemotePort(445),
+    },
+    WfpBaseFilter {
+        label: filter_labels::SMB_139_V4,
+        layer: WfpLayer::AuthConnectV4,
+        condition: WfpBaseCondition::RemotePort(139),
+    },
+    WfpBaseFilter {
+        label: filter_labels::SMB_139_V6,
+        layer: WfpLayer::AuthConnectV6,
+        condition: WfpBaseCondition::RemotePort(139),
+    },
+];
+
+const DOMAIN_PROFILE: i32 = 1;
+const PRIVATE_PROFILE: i32 = 2;
+const PUBLIC_PROFILE: i32 = 4;
+const KNOWN_PROFILES: i32 = DOMAIN_PROFILE | PRIVATE_PROFILE | PUBLIC_PROFILE;
+
 #[derive(Clone, Copy)]
 pub(crate) struct WfpBaseFilter {
     pub(crate) label: &'static str,
@@ -53,23 +139,16 @@ struct AddressSet {
     ipv6: Vec<(u128, u128)>,
 }
 
-/// Stable WFP provider identity shared by setup and read-back verification.
-pub(crate) const WFP_PROVIDER_KEY: GUID = GUID::from_u128(0x6d27a6ef_979d_42bf_97e7_6c7a61c86281);
-
-/// Stable WFP sublayer identity shared by setup and read-back verification.
-pub(crate) const WFP_SUBLAYER_KEY: GUID = GUID::from_u128(0x199a41a9_8e19_4830_8213_6db9db995224);
-
-/// IPv4 loopback in the byte order required by WFP address conditions.
-pub(crate) const WFP_IPV4_LOOPBACK_HOST_ORDER: u32 = u32::from_be_bytes([127, 0, 0, 1]);
-
-/// Maximum time WFP setup or read-back waits for another transaction.
-pub(crate) const WFP_TRANSACTION_WAIT_TIMEOUT_MS: u32 = 15_000;
-
-/// Windows Firewall address set used for loopback-only rules.
-pub(crate) const FIREWALL_LOOPBACK_ADDRESSES: &str = "127.0.0.0/8,::/127";
-
-/// Windows Firewall address set used to exclude all non-loopback addresses.
-pub(crate) const FIREWALL_NON_LOOPBACK_ADDRESSES: &str = "0.0.0.0-126.255.255.255,128.0.0.0-255.255.255.255,::,::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff";
+impl WfpLayer {
+    pub(crate) const fn key(self) -> GUID {
+        match self {
+            Self::AuthConnectV4 => FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+            Self::AuthConnectV6 => FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+            Self::ResourceAssignmentV4 => FWPM_LAYER_ALE_RESOURCE_ASSIGNMENT_V4,
+            Self::ResourceAssignmentV6 => FWPM_LAYER_ALE_RESOURCE_ASSIGNMENT_V6,
+        }
+    }
+}
 
 /// The first port serves both protocols; setup also removes the older SOCKS-only
 /// filter identified by the second port when repairing or uninstalling.
@@ -170,85 +249,6 @@ pub(crate) fn wfp_guid_string(value: GUID) -> String {
 pub(crate) fn wfp_wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
 }
-
-impl WfpLayer {
-    pub(crate) const fn key(self) -> GUID {
-        match self {
-            Self::AuthConnectV4 => FWPM_LAYER_ALE_AUTH_CONNECT_V4,
-            Self::AuthConnectV6 => FWPM_LAYER_ALE_AUTH_CONNECT_V6,
-            Self::ResourceAssignmentV4 => FWPM_LAYER_ALE_RESOURCE_ASSIGNMENT_V4,
-            Self::ResourceAssignmentV6 => FWPM_LAYER_ALE_RESOURCE_ASSIGNMENT_V6,
-        }
-    }
-}
-
-pub(crate) const WFP_BASE_FILTERS: [WfpBaseFilter; 12] = [
-    WfpBaseFilter {
-        label: filter_labels::ICMP_CONNECT_V4,
-        layer: WfpLayer::AuthConnectV4,
-        condition: WfpBaseCondition::Protocol(IPPROTO_ICMP as u8),
-    },
-    WfpBaseFilter {
-        label: filter_labels::ICMP_CONNECT_V6,
-        layer: WfpLayer::AuthConnectV6,
-        condition: WfpBaseCondition::Protocol(IPPROTO_ICMPV6 as u8),
-    },
-    WfpBaseFilter {
-        label: filter_labels::ICMP_ASSIGN_V4,
-        layer: WfpLayer::ResourceAssignmentV4,
-        condition: WfpBaseCondition::Protocol(IPPROTO_ICMP as u8),
-    },
-    WfpBaseFilter {
-        label: filter_labels::ICMP_ASSIGN_V6,
-        layer: WfpLayer::ResourceAssignmentV6,
-        condition: WfpBaseCondition::Protocol(IPPROTO_ICMPV6 as u8),
-    },
-    WfpBaseFilter {
-        label: filter_labels::DNS_53_V4,
-        layer: WfpLayer::AuthConnectV4,
-        condition: WfpBaseCondition::RemotePort(53),
-    },
-    WfpBaseFilter {
-        label: filter_labels::DNS_53_V6,
-        layer: WfpLayer::AuthConnectV6,
-        condition: WfpBaseCondition::RemotePort(53),
-    },
-    WfpBaseFilter {
-        label: filter_labels::DNS_853_V4,
-        layer: WfpLayer::AuthConnectV4,
-        condition: WfpBaseCondition::RemotePort(853),
-    },
-    WfpBaseFilter {
-        label: filter_labels::DNS_853_V6,
-        layer: WfpLayer::AuthConnectV6,
-        condition: WfpBaseCondition::RemotePort(853),
-    },
-    WfpBaseFilter {
-        label: filter_labels::SMB_445_V4,
-        layer: WfpLayer::AuthConnectV4,
-        condition: WfpBaseCondition::RemotePort(445),
-    },
-    WfpBaseFilter {
-        label: filter_labels::SMB_445_V6,
-        layer: WfpLayer::AuthConnectV6,
-        condition: WfpBaseCondition::RemotePort(445),
-    },
-    WfpBaseFilter {
-        label: filter_labels::SMB_139_V4,
-        layer: WfpLayer::AuthConnectV4,
-        condition: WfpBaseCondition::RemotePort(139),
-    },
-    WfpBaseFilter {
-        label: filter_labels::SMB_139_V6,
-        layer: WfpLayer::AuthConnectV6,
-        condition: WfpBaseCondition::RemotePort(139),
-    },
-];
-
-const DOMAIN_PROFILE: i32 = 1;
-const PRIVATE_PROFILE: i32 = 2;
-const PUBLIC_PROFILE: i32 = 4;
-const KNOWN_PROFILES: i32 = DOMAIN_PROFILE | PRIVATE_PROFILE | PUBLIC_PROFILE;
 
 pub(crate) fn active_firewall_profiles(mask: i32) -> Option<Vec<i32>> {
     if mask == 0 || mask & !KNOWN_PROFILES != 0 {

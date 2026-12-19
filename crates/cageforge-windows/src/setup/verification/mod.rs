@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+pub(crate) mod credentials;
+mod firewall;
+pub(crate) mod paths;
+mod rights;
+mod runner;
+mod wfp;
+
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -10,13 +17,6 @@ use crate::error::WindowsSetupVerificationError;
 use crate::runner::installation::COMMAND_RUNNER_NAME;
 use crate::setup::WindowsSetupDetails;
 use crate::setup::protocol::SETUP_HELPER_NAME;
-
-pub(crate) mod credentials;
-mod firewall;
-pub(crate) mod paths;
-mod rights;
-mod runner;
-mod wfp;
 
 pub(crate) struct PinnedRunnerResources {
     command_runner_path: PathBuf,

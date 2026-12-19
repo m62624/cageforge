@@ -259,21 +259,6 @@ impl Drop for GatewayRuntime {
     }
 }
 
-fn retain_gateway_thread(thread: JoinHandle<Result<(), MacosNetworkError>>) {
-    // The gateway thread remains the owner of its listener and runtime until
-    // it exits. Keep joining it in a recovery owner instead of blocking the
-    // caller during ordinary cleanup. If the recovery thread cannot be
-    // created, its Drop path intentionally retains the live thread.
-    let recovery = GatewayThreadRecovery {
-        thread: Some(thread),
-    };
-    let _ = thread::Builder::new()
-        .name(NETWORK_GATEWAY_RECOVERY_THREAD_NAME.to_owned())
-        .spawn(move || {
-            recovery.join();
-        });
-}
-
 impl GatewayThreadRecovery {
     fn join(mut self) {
         if let Some(thread) = self.thread.take() {
@@ -292,6 +277,21 @@ impl Drop for GatewayThreadRecovery {
             std::mem::forget(thread);
         }
     }
+}
+
+fn retain_gateway_thread(thread: JoinHandle<Result<(), MacosNetworkError>>) {
+    // The gateway thread remains the owner of its listener and runtime until
+    // it exits. Keep joining it in a recovery owner instead of blocking the
+    // caller during ordinary cleanup. If the recovery thread cannot be
+    // created, its Drop path intentionally retains the live thread.
+    let recovery = GatewayThreadRecovery {
+        thread: Some(thread),
+    };
+    let _ = thread::Builder::new()
+        .name(NETWORK_GATEWAY_RECOVERY_THREAD_NAME.to_owned())
+        .spawn(move || {
+            recovery.join();
+        });
 }
 
 fn lower_unix_socket_plan<'request, B: SandboxBackend>(

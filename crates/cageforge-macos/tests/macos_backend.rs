@@ -48,11 +48,10 @@ struct LaunchdTestJob {
 
 struct FixtureParent(std::process::Child);
 
-impl Drop for FixtureParent {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
+struct RuntimeLaunchOutcome {
+    status: std::process::ExitStatus,
+    stdout: String,
+    stderr: String,
 }
 
 impl LaunchdTestJob {
@@ -71,6 +70,13 @@ impl Drop for LaunchdTestJob {
         let _ = Command::new("/bin/launchctl")
             .args(["remove", &self.label])
             .output();
+    }
+}
+
+impl Drop for FixtureParent {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
@@ -179,12 +185,6 @@ fn runnable_macos_profile_launches_through_the_native_backend_api() {
         "macOS runnable profile failed: {status:?}"
     );
     assert_eq!(stdout.trim(), "cageforge-macos-smoke");
-}
-
-struct RuntimeLaunchOutcome {
-    status: std::process::ExitStatus,
-    stdout: String,
-    stderr: String,
 }
 
 fn launch_runtime_profile(source: &str, workspace: &Path) -> Result<RuntimeLaunchOutcome, String> {

@@ -19,27 +19,6 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-fn absolute_path() -> PathBuf {
-    std::env::current_dir()
-        .expect("test working directory")
-        .join("cageforge-config-state")
-}
-
-fn absolute_socket() -> PathBuf {
-    absolute_path().join("agent.sock")
-}
-
-fn empty_profile() -> Config {
-    Config::from_toml(
-        r#"
-default_profile = "safe"
-
-[profiles.safe]
-"#,
-    )
-    .expect("valid empty profile")
-}
-
 const COMMON_EXAMPLES: [(&str, &str); 7] = [
     ("build.toml", include_str!("../examples/build.toml")),
     (
@@ -67,6 +46,27 @@ const COMMON_EXAMPLES: [(&str, &str); 7] = [
         include_str!("../examples/network-gateway.toml"),
     ),
 ];
+
+fn absolute_path() -> PathBuf {
+    std::env::current_dir()
+        .expect("test working directory")
+        .join("cageforge-config-state")
+}
+
+fn absolute_socket() -> PathBuf {
+    absolute_path().join("agent.sock")
+}
+
+fn empty_profile() -> Config {
+    Config::from_toml(
+        r#"
+default_profile = "safe"
+
+[profiles.safe]
+"#,
+    )
+    .expect("valid empty profile")
+}
 
 #[cfg(unix)]
 fn platform_example() -> (&'static str, &'static str) {

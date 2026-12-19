@@ -41,17 +41,6 @@ pub struct MacosBackendConfig {
     network_gateway: GatewayConfig,
 }
 
-impl Default for MacosBackendConfig {
-    fn default() -> Self {
-        Self {
-            helper_executable: None,
-            seatbelt_executable: PathBuf::from(DEFAULT_SEATBELT_EXECUTABLE),
-            default_timeout: Duration::from_secs(300),
-            network_gateway: GatewayConfig::new(),
-        }
-    }
-}
-
 impl MacosBackendConfig {
     /// Selects a standalone helper or an application embedding the helper entry point.
     pub fn with_helper_executable(
@@ -131,5 +120,16 @@ impl MacosBackendConfig {
 
     pub(crate) const fn network_gateway(&self) -> &GatewayConfig {
         &self.network_gateway
+    }
+}
+
+impl Default for MacosBackendConfig {
+    fn default() -> Self {
+        Self {
+            helper_executable: None,
+            seatbelt_executable: PathBuf::from(DEFAULT_SEATBELT_EXECUTABLE),
+            default_timeout: Duration::from_secs(300),
+            network_gateway: GatewayConfig::new(),
+        }
     }
 }

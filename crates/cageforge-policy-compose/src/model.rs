@@ -24,16 +24,6 @@ use crate::filesystem::EffectiveFilesystemPolicy;
 use crate::lowering::EffectiveNetworkLowering;
 use crate::ownership::ExternalOwner;
 
-/// A neutral maximum policy supplied by the component that owns the outer
-/// safety boundary.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PolicyCeiling {
-    policy: SandboxPolicy,
-    environment: EnvironmentSpec,
-    workspace_roots: Option<Vec<PathBuf>>,
-    external_owner: Option<ExternalOwner>,
-}
-
 /// Inputs to a pure policy composition operation.
 #[derive(Debug, Clone)]
 pub struct CompositionRequest<'a> {
@@ -52,6 +42,16 @@ pub struct EffectiveSandbox {
     environment: EffectiveEnvironment,
     workspace_roots: Option<Vec<PathBuf>>,
     workspace_root_limit: Option<Vec<PathBuf>>,
+}
+
+/// A neutral maximum policy supplied by the component that owns the outer
+/// safety boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyCeiling {
+    policy: SandboxPolicy,
+    environment: EnvironmentSpec,
+    workspace_roots: Option<Vec<PathBuf>>,
+    external_owner: Option<ExternalOwner>,
 }
 
 /// Network decisions constrained by both input policies.
@@ -77,59 +77,6 @@ pub struct EffectiveNetworkRequirements {
     local_ipc_isolation: bool,
     local_ipc_rules: bool,
     local_ipc_deny_rules: bool,
-}
-
-impl PolicyCeiling {
-    /// Creates a ceiling with no workspace-root limit.
-    pub fn new(policy: SandboxPolicy, environment: EnvironmentSpec) -> Self {
-        Self {
-            policy,
-            environment,
-            workspace_roots: None,
-            external_owner: None,
-        }
-    }
-
-    /// Limits requested workspace roots to supplied runtime-resolved absolute scopes.
-    pub fn with_workspace_roots<I, P>(mut self, roots: I) -> Result<Self, CompositionError>
-    where
-        I: IntoIterator<Item = P>,
-        P: Into<PathBuf>,
-    {
-        self.workspace_roots = Some(normalize_roots(roots)?);
-        Ok(self)
-    }
-
-    /// Removes the workspace-root limit explicitly.
-    pub fn without_workspace_root_limit(mut self) -> Self {
-        self.workspace_roots = None;
-        self
-    }
-
-    /// Associates an external-enforcement owner proof with this ceiling.
-    pub fn with_external_owner(mut self, owner: ExternalOwner) -> Self {
-        self.external_owner = Some(owner);
-        self
-    }
-
-    /// Returns the portable policy ceiling.
-    pub fn policy(&self) -> &SandboxPolicy {
-        &self.policy
-    }
-
-    /// Returns the environment restrictions in the ceiling.
-    pub fn environment(&self) -> &EnvironmentSpec {
-        &self.environment
-    }
-
-    /// Returns the configured workspace-root limit, if any.
-    pub fn workspace_roots(&self) -> Option<&[PathBuf]> {
-        self.workspace_roots.as_deref()
-    }
-
-    pub(crate) fn external_owner(&self) -> Option<&ExternalOwner> {
-        self.external_owner.as_ref()
-    }
 }
 
 impl<'a> CompositionRequest<'a> {
@@ -270,6 +217,59 @@ impl EffectiveSandbox {
             context,
             self.filesystem.context_identity(),
         ))
+    }
+}
+
+impl PolicyCeiling {
+    /// Creates a ceiling with no workspace-root limit.
+    pub fn new(policy: SandboxPolicy, environment: EnvironmentSpec) -> Self {
+        Self {
+            policy,
+            environment,
+            workspace_roots: None,
+            external_owner: None,
+        }
+    }
+
+    /// Limits requested workspace roots to supplied runtime-resolved absolute scopes.
+    pub fn with_workspace_roots<I, P>(mut self, roots: I) -> Result<Self, CompositionError>
+    where
+        I: IntoIterator<Item = P>,
+        P: Into<PathBuf>,
+    {
+        self.workspace_roots = Some(normalize_roots(roots)?);
+        Ok(self)
+    }
+
+    /// Removes the workspace-root limit explicitly.
+    pub fn without_workspace_root_limit(mut self) -> Self {
+        self.workspace_roots = None;
+        self
+    }
+
+    /// Associates an external-enforcement owner proof with this ceiling.
+    pub fn with_external_owner(mut self, owner: ExternalOwner) -> Self {
+        self.external_owner = Some(owner);
+        self
+    }
+
+    /// Returns the portable policy ceiling.
+    pub fn policy(&self) -> &SandboxPolicy {
+        &self.policy
+    }
+
+    /// Returns the environment restrictions in the ceiling.
+    pub fn environment(&self) -> &EnvironmentSpec {
+        &self.environment
+    }
+
+    /// Returns the configured workspace-root limit, if any.
+    pub fn workspace_roots(&self) -> Option<&[PathBuf]> {
+        self.workspace_roots.as_deref()
+    }
+
+    pub(crate) fn external_owner(&self) -> Option<&ExternalOwner> {
+        self.external_owner.as_ref()
     }
 }
 

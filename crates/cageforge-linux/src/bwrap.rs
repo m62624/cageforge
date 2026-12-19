@@ -834,10 +834,6 @@ fn set_nonblocking(fd: std::os::fd::RawFd) -> io::Result<()> {
     }
 }
 
-#[cfg(test)]
-#[path = "bwrap_tests.rs"]
-mod tests;
-
 pub(crate) fn namespace_args(
     _proc_mount: ProcMountPolicy,
     network_isolated: bool,
@@ -858,3 +854,7 @@ pub(crate) fn namespace_args(
     }
     args
 }
+
+#[cfg(test)]
+#[path = "bwrap_tests.rs"]
+mod tests;

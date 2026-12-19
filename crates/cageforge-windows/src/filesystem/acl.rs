@@ -2,6 +2,7 @@
 
 //! Transactional handle-based Windows filesystem ACL enforcement.
 
+mod entries;
 mod materialization;
 mod recovery;
 
@@ -9,15 +10,12 @@ use materialization::{
     MaterializedMissingPaths, recover_pending_materialization_removal, remove_materialized_object,
 };
 
-use recovery::{
-    recover_pending_acl_mutation, recover_pending_inherited_acl_release, restore_managed_acls,
-};
-
-mod entries;
-
 use entries::{
     ace, acl_information, canonical_acl, dacl_is_strictly_inherited, filter_acl, verify_entry,
     verify_exact_explicit_entry, verify_exact_inherited_entry, verify_sid_absent,
+};
+use recovery::{
+    recover_pending_acl_mutation, recover_pending_inherited_acl_release, restore_managed_acls,
 };
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -88,19 +86,6 @@ const WRITE_DENY_MASK: u32 = FILE_GENERIC_WRITE
 const FILE_POLICY_WRITE_DENY_MASK: u32 = WRITE_DENY_MASK & !FILE_GENERIC_READ;
 const SUBTREE_INHERITANCE: u32 = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
 const MATERIALIZATION_MARKER_NAME: &str = ".cageforge-materialized-path";
-pub(crate) struct FilesystemAclEnforcement {
-    authorities: FilesystemAuthorities,
-    retained_paths: Vec<ValidatedPath>,
-}
-
-pub(crate) struct FilesystemAuthorities {
-    package_tag: String,
-    file_access_sid: String,
-    read_base_sid: String,
-    profile_guard_sid: String,
-    write_root_sids: BTreeMap<NativePathKey, String>,
-    token_sids: Vec<String>,
-}
 
 struct FilesystemAclPlan {
     foundation: Vec<AclOperation>,
@@ -118,6 +103,20 @@ struct AclPlanBuilder<'plan> {
     write_roots: Vec<PathBuf>,
 }
 
+struct PreparedAclPlan {
+    operations: Vec<AclOperation>,
+}
+
+struct PreparedAclOperation {
+    path: ValidatedPath,
+    retain_path: bool,
+    inherited_continuation: bool,
+    entries: Vec<PreparedAclEntry>,
+    remove_sids: Vec<LocalSid>,
+    protect_dacl: bool,
+    original: SecurityDescriptor,
+}
+
 struct PendingAclOperation {
     path: PathBuf,
     entries: BTreeMap<(String, u8), AclEntry>,
@@ -133,34 +132,14 @@ struct AclOperation {
     protect_dacl: bool,
 }
 
-enum AclOperationPath {
-    Pinned(ValidatedPath),
-    Discovered(PathBuf),
-}
-
-struct PreparedAclPlan {
-    operations: Vec<AclOperation>,
-}
-
-struct PreparedAclOperation {
-    path: ValidatedPath,
-    retain_path: bool,
-    inherited_continuation: bool,
-    entries: Vec<PreparedAclEntry>,
-    remove_sids: Vec<LocalSid>,
-    protect_dacl: bool,
-    original: SecurityDescriptor,
-}
-
-struct AppliedAclOperation {
-    path: PathBuf,
-    identity: PersistedFileIdentity,
-    original: PersistedDacl,
-}
-
 struct PreparedAclEntry {
     declaration: AclEntry,
     sid: LocalSid,
+}
+
+pub(crate) struct FilesystemAclEnforcement {
+    authorities: FilesystemAuthorities,
+    retained_paths: Vec<ValidatedPath>,
 }
 
 struct AclEntry {
@@ -168,39 +147,6 @@ struct AclEntry {
     mode: AclAccessMode,
     mask: u32,
     inheritance: AclInheritance,
-}
-
-struct SecurityDescriptor {
-    descriptor: PSECURITY_DESCRIPTOR,
-    dacl: *mut ACL,
-    owner: *mut c_void,
-}
-
-struct LocalSid(*mut c_void);
-
-struct LocalAcl(*mut ACL);
-
-struct OwnedAclBuffer {
-    storage: Vec<u32>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AclAccessMode {
-    Allow,
-    Deny,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AclInheritance {
-    Exact,
-    Subtree,
-}
-
-#[derive(Debug)]
-pub(crate) struct AclRestoreBlocker {
-    path: PathBuf,
-    expected: String,
-    actual: String,
 }
 
 enum AclRestoreOutcome {
@@ -361,183 +307,57 @@ pub(crate) enum FilesystemAclError {
     },
 }
 
-impl std::fmt::Display for AclRestoreBlocker {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "path={:?}; expected={}; actual={}",
-            self.path, self.expected, self.actual
-        )
-    }
+pub(crate) struct FilesystemAuthorities {
+    package_tag: String,
+    file_access_sid: String,
+    read_base_sid: String,
+    profile_guard_sid: String,
+    write_root_sids: BTreeMap<NativePathKey, String>,
+    token_sids: Vec<String>,
 }
 
-impl FilesystemAclEnforcement {
-    pub(crate) fn apply(
-        filesystem: &FilesystemPlan,
-        mut state: CapabilityStateSession<'_>,
-        group_sid: &str,
-        uses_file_capability: bool,
-    ) -> Result<Self, FilesystemAclError> {
-        recover_pending_acl_mutation(&mut state)?;
-        recover_pending_inherited_acl_release(&mut state)?;
-        let materialized = MaterializedMissingPaths::apply(filesystem, &mut state)?;
-        let authorities =
-            FilesystemAuthorities::load(filesystem, &mut state, uses_file_capability)?;
-        let plan = FilesystemAclPlan::build(
-            filesystem,
-            &materialized.directories,
-            &authorities,
-            group_sid,
-        )?;
-        let prepared = plan.prepare()?;
-        let mut retained_paths = prepared.apply(&mut state)?;
-        retained_paths.extend(materialized.retained_paths);
-        state.finish()?;
-        Ok(Self {
-            authorities,
-            retained_paths,
-        })
-    }
-
-    pub(crate) fn token_sids(&self) -> &[String] {
-        self.authorities.token_sids()
-    }
-
-    pub(crate) fn package_tag(&self) -> &str {
-        &self.authorities.package_tag
-    }
-
-    pub(crate) fn release(self) {
-        let Self {
-            authorities,
-            retained_paths,
-        } = self;
-        drop(retained_paths);
-        drop(authorities);
-    }
-
-    pub(crate) fn cleanup_persistent(
-        state_store: &CapabilityStateStore,
-    ) -> Result<(), FilesystemAclError> {
-        let mut state = state_store.begin()?;
-        recover_pending_acl_mutation(&mut state)?;
-        recover_pending_inherited_acl_release(&mut state)?;
-        restore_managed_acls(&mut state)?;
-        let owner_sid = state.owner_sid().to_string();
-        let owner = LocalSid::parse("materialization owner", &owner_sid)?;
-        let mut recovered_creation = MaterializedMissingPaths {
-            retained_paths: Vec::new(),
-            directories: Vec::new(),
-        };
-        recovered_creation.recover_pending(&mut state, &owner)?;
-        drop(recovered_creation);
-        recover_pending_materialization_removal(&mut state, &owner)?;
-        let mut materialized = state.materialized_objects().to_vec();
-        materialized.sort_by_key(|object| std::cmp::Reverse(object.path().components().count()));
-        for object in materialized {
-            remove_materialized_object(&mut state, &object, &owner)?;
-        }
-        if !state.filesystem_cleanup_complete() {
-            return Err(CapabilityStateTransitionError::InvalidMaterializationRemoval.into());
-        }
-        state.finish()?;
-        Ok(())
-    }
+enum AclOperationPath {
+    Pinned(ValidatedPath),
+    Discovered(PathBuf),
 }
 
-#[allow(unsafe_code)]
-fn derive_package_sid(tag: &str) -> Result<String, FilesystemAclError> {
-    use windows_sys::Win32::Security::{
-        FreeSid, Isolation::DeriveAppContainerSidFromAppContainerName,
-    };
-    let name = format!("Cageforge.{tag}")
-        .encode_utf16()
-        .chain(Some(0))
-        .collect::<Vec<_>>();
-    let mut sid = std::ptr::null_mut();
-    let hr = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid) };
-    if hr < 0 {
-        return Err(FilesystemAclError::FilePolicySid { code: hr as u32 });
-    }
-    let string = crate::win::sid_to_string(sid);
-    unsafe {
-        FreeSid(sid);
-    }
-    string.map_err(|code| FilesystemAclError::FilePolicySid { code })
+struct SecurityDescriptor {
+    descriptor: PSECURITY_DESCRIPTOR,
+    dacl: *mut ACL,
+    owner: *mut c_void,
 }
 
-impl FilesystemAuthorities {
-    fn load(
-        filesystem: &FilesystemPlan,
-        state: &mut CapabilityStateSession<'_>,
-        uses_file_capability: bool,
-    ) -> Result<Self, FilesystemAclError> {
-        let mut declarations = vec![(
-            filesystem.profile_anchor().to_path_buf(),
-            CapabilityRole::ProfileGuard,
-        )];
-        let mut write_roots = Vec::new();
-        for target in filesystem.targets() {
-            if target.access() == FilesystemPlanAccess::WriteRoot {
-                let path = target.path().final_path().to_path_buf();
-                declarations.push((path.clone(), CapabilityRole::WriteRoot));
-                write_roots.push(path);
-            }
-        }
-        let sids = state.ensure_authorities(filesystem.profile_sha256(), declarations)?;
-        let expected = write_roots.len() + 1;
-        if sids.len() != expected {
-            return Err(FilesystemAclError::AuthorityCount {
-                expected,
-                actual: sids.len(),
-            });
-        }
-        let profile_guard_sid = sids[0].clone();
-        let mut write_root_sids = BTreeMap::new();
-        for (path, sid) in write_roots.into_iter().zip(sids.into_iter().skip(1)) {
-            write_root_sids.insert(NativePathKey::new(&path), sid);
-        }
-        let read_base_sid = state.read_base_sid()?;
-        use sha2::{Digest, Sha256};
-        let mut hash = Sha256::new();
-        hash.update(b"cageforge-windows-package-v1\0");
-        hash.update(read_base_sid.as_bytes());
-        hash.update([0]);
-        hash.update(filesystem.package_policy_sha256().as_bytes());
-        let package_tag: String = hash.finalize()[..16]
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        let file_access_sid = if uses_file_capability {
-            crate::named_capability::NamedCapability::for_files(&package_tag)
-                .and_then(|capability| capability.sid_string())
-                .map_err(|code| FilesystemAclError::FilePolicySid { code })?
-        } else {
-            derive_package_sid(&package_tag)?
-        };
-        let mut token_sids = vec![read_base_sid.clone(), profile_guard_sid.clone()];
-        token_sids.extend(write_root_sids.values().cloned());
-        token_sids.sort_unstable();
-        token_sids.dedup();
-        Ok(Self {
-            package_tag,
-            file_access_sid,
-            read_base_sid,
-            profile_guard_sid,
-            write_root_sids,
-            token_sids,
-        })
-    }
+struct LocalSid(*mut c_void);
 
-    fn write_sid(&self, path: &Path) -> Option<&str> {
-        self.write_root_sids
-            .get(&NativePathKey::new(path))
-            .map(String::as_str)
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AclAccessMode {
+    Allow,
+    Deny,
+}
 
-    pub(crate) fn token_sids(&self) -> &[String] {
-        &self.token_sids
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AclInheritance {
+    Exact,
+    Subtree,
+}
+
+#[derive(Debug)]
+pub(crate) struct AclRestoreBlocker {
+    path: PathBuf,
+    expected: String,
+    actual: String,
+}
+
+struct AppliedAclOperation {
+    path: PathBuf,
+    identity: PersistedFileIdentity,
+    original: PersistedDacl,
+}
+
+struct LocalAcl(*mut ACL);
+
+struct OwnedAclBuffer {
+    storage: Vec<u32>,
 }
 
 impl FilesystemAclPlan {
@@ -816,81 +636,6 @@ impl<'plan> AclPlanBuilder<'plan> {
     }
 }
 
-impl PendingAclOperation {
-    fn new(path: PathBuf) -> Self {
-        Self {
-            path,
-            entries: BTreeMap::new(),
-            remove_sids: BTreeSet::new(),
-            protect_dacl: false,
-            excluded_roots: BTreeMap::new(),
-        }
-    }
-
-    fn merge(
-        &mut self,
-        entries: Vec<AclEntry>,
-        protect_dacl: bool,
-        remove_sids: Vec<String>,
-        excluded_roots: Vec<PathBuf>,
-    ) {
-        for entry in entries {
-            let key = (entry.sid.clone(), entry.mode.key());
-            if let Some(existing) = self.entries.get_mut(&key) {
-                existing.mask |= entry.mask;
-                if entry.inheritance == AclInheritance::Subtree {
-                    existing.inheritance = AclInheritance::Subtree;
-                }
-            } else {
-                self.entries.insert(key, entry);
-            }
-        }
-        self.remove_sids.extend(remove_sids);
-        self.protect_dacl |= protect_dacl;
-        for root in excluded_roots {
-            self.excluded_roots
-                .entry(NativePathKey::new(&root))
-                .or_insert(root);
-        }
-    }
-}
-
-impl AclOperation {
-    fn prepare(&self) -> Result<Option<PreparedAclOperation>, FilesystemAclError> {
-        let (path, retain_path, inherited_continuation) = match &self.path {
-            AclOperationPath::Pinned(path) => {
-                (ValidatedPath::open_for_acl(path.final_path())?, true, false)
-            }
-            AclOperationPath::Discovered(path) => match open_discovered_acl_path(path)? {
-                Some(path) => (path, false, true),
-                None => return Ok(None),
-            },
-        };
-        let original = SecurityDescriptor::read(&path)?;
-        let entries = entries_for_existing_path(&self.entries, path.is_directory())
-            .into_iter()
-            .map(|declaration| {
-                let sid = LocalSid::parse("ACL entry", &declaration.sid)?;
-                Ok(PreparedAclEntry { declaration, sid })
-            })
-            .collect::<Result<Vec<_>, FilesystemAclError>>()?;
-        let remove_sids = self
-            .remove_sids
-            .iter()
-            .map(|sid| LocalSid::parse("protected-DACL removal", sid))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Some(PreparedAclOperation {
-            path,
-            retain_path,
-            inherited_continuation,
-            entries,
-            remove_sids,
-            protect_dacl: self.protect_dacl,
-            original,
-        }))
-    }
-}
-
 impl PreparedAclPlan {
     fn apply(
         self,
@@ -943,15 +688,6 @@ impl PreparedAclPlan {
             })
             .collect::<Result<Vec<_>, FilesystemAclError>>()
             .map(|roots| roots.into_iter().flatten().collect())
-    }
-}
-
-impl AclOperationPath {
-    fn sort_path(&self) -> &Path {
-        match self {
-            Self::Pinned(path) => path.final_path(),
-            Self::Discovered(path) => path,
-        }
     }
 }
 
@@ -1309,35 +1045,151 @@ impl PreparedAclOperation {
     }
 }
 
-impl AppliedAclOperation {
-    fn rollback(&self, state: &mut CapabilityStateSession<'_>) -> Result<(), FilesystemAclError> {
-        let path = ValidatedPath::open_for_acl(&self.path)?;
-        let identity = persisted_identity(&path);
-        if identity != self.identity {
-            return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch {
-                path: self.path.clone(),
+impl PendingAclOperation {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            entries: BTreeMap::new(),
+            remove_sids: BTreeSet::new(),
+            protect_dacl: false,
+            excluded_roots: BTreeMap::new(),
+        }
+    }
+
+    fn merge(
+        &mut self,
+        entries: Vec<AclEntry>,
+        protect_dacl: bool,
+        remove_sids: Vec<String>,
+        excluded_roots: Vec<PathBuf>,
+    ) {
+        for entry in entries {
+            let key = (entry.sid.clone(), entry.mode.key());
+            if let Some(existing) = self.entries.get_mut(&key) {
+                existing.mask |= entry.mask;
+                if entry.inheritance == AclInheritance::Subtree {
+                    existing.inheritance = AclInheritance::Subtree;
+                }
+            } else {
+                self.entries.insert(key, entry);
             }
-            .into());
         }
-        let current = SecurityDescriptor::read(&path)?.snapshot(&path)?;
-        let target = &self.original;
-        if &current == target {
-            return Ok(());
+        self.remove_sids.extend(remove_sids);
+        self.protect_dacl |= protect_dacl;
+        for root in excluded_roots {
+            self.excluded_roots
+                .entry(NativePathKey::new(&root))
+                .or_insert(root);
         }
-        state.begin_acl_mutation(
-            path.final_path().to_path_buf(),
-            identity.clone(),
-            current,
-            target.clone(),
+    }
+}
+
+impl AclOperation {
+    fn prepare(&self) -> Result<Option<PreparedAclOperation>, FilesystemAclError> {
+        let (path, retain_path, inherited_continuation) = match &self.path {
+            AclOperationPath::Pinned(path) => {
+                (ValidatedPath::open_for_acl(path.final_path())?, true, false)
+            }
+            AclOperationPath::Discovered(path) => match open_discovered_acl_path(path)? {
+                Some(path) => (path, false, true),
+                None => return Ok(None),
+            },
+        };
+        let original = SecurityDescriptor::read(&path)?;
+        let entries = entries_for_existing_path(&self.entries, path.is_directory())
+            .into_iter()
+            .map(|declaration| {
+                let sid = LocalSid::parse("ACL entry", &declaration.sid)?;
+                Ok(PreparedAclEntry { declaration, sid })
+            })
+            .collect::<Result<Vec<_>, FilesystemAclError>>()?;
+        let remove_sids = self
+            .remove_sids
+            .iter()
+            .map(|sid| LocalSid::parse("protected-DACL removal", sid))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(PreparedAclOperation {
+            path,
+            retain_path,
+            inherited_continuation,
+            entries,
+            remove_sids,
+            protect_dacl: self.protect_dacl,
+            original,
+        }))
+    }
+}
+
+impl FilesystemAclEnforcement {
+    pub(crate) fn apply(
+        filesystem: &FilesystemPlan,
+        mut state: CapabilityStateSession<'_>,
+        group_sid: &str,
+        uses_file_capability: bool,
+    ) -> Result<Self, FilesystemAclError> {
+        recover_pending_acl_mutation(&mut state)?;
+        recover_pending_inherited_acl_release(&mut state)?;
+        let materialized = MaterializedMissingPaths::apply(filesystem, &mut state)?;
+        let authorities =
+            FilesystemAuthorities::load(filesystem, &mut state, uses_file_capability)?;
+        let plan = FilesystemAclPlan::build(
+            filesystem,
+            &materialized.directories,
+            &authorities,
+            group_sid,
         )?;
-        apply_persisted_dacl(&path, target)?;
-        let actual = SecurityDescriptor::read(&path)?.snapshot(&path)?;
-        if &actual != target {
-            return Err(FilesystemAclError::DescriptorSnapshotMismatch {
-                path: path.final_path().to_path_buf(),
-            });
+        let prepared = plan.prepare()?;
+        let mut retained_paths = prepared.apply(&mut state)?;
+        retained_paths.extend(materialized.retained_paths);
+        state.finish()?;
+        Ok(Self {
+            authorities,
+            retained_paths,
+        })
+    }
+
+    pub(crate) fn token_sids(&self) -> &[String] {
+        self.authorities.token_sids()
+    }
+
+    pub(crate) fn package_tag(&self) -> &str {
+        &self.authorities.package_tag
+    }
+
+    pub(crate) fn release(self) {
+        let Self {
+            authorities,
+            retained_paths,
+        } = self;
+        drop(retained_paths);
+        drop(authorities);
+    }
+
+    pub(crate) fn cleanup_persistent(
+        state_store: &CapabilityStateStore,
+    ) -> Result<(), FilesystemAclError> {
+        let mut state = state_store.begin()?;
+        recover_pending_acl_mutation(&mut state)?;
+        recover_pending_inherited_acl_release(&mut state)?;
+        restore_managed_acls(&mut state)?;
+        let owner_sid = state.owner_sid().to_string();
+        let owner = LocalSid::parse("materialization owner", &owner_sid)?;
+        let mut recovered_creation = MaterializedMissingPaths {
+            retained_paths: Vec::new(),
+            directories: Vec::new(),
+        };
+        recovered_creation.recover_pending(&mut state, &owner)?;
+        drop(recovered_creation);
+        recover_pending_materialization_removal(&mut state, &owner)?;
+        let mut materialized = state.materialized_objects().to_vec();
+        materialized.sort_by_key(|object| std::cmp::Reverse(object.path().components().count()));
+        for object in materialized {
+            remove_materialized_object(&mut state, &object, &owner)?;
         }
-        state.resolve_acl_mutation(&identity, &actual)?;
+        if !state.filesystem_cleanup_complete() {
+            return Err(CapabilityStateTransitionError::InvalidMaterializationRemoval.into());
+        }
+        state.finish()?;
         Ok(())
     }
 }
@@ -1362,36 +1214,6 @@ impl AclEntry {
     }
 }
 
-fn entries_for_existing_path(entries: &[AclEntry], is_directory: bool) -> Vec<AclEntry> {
-    entries
-        .iter()
-        .map(|entry| AclEntry {
-            sid: entry.sid.clone(),
-            mode: entry.mode,
-            mask: entry.mask,
-            inheritance: if is_directory {
-                entry.inheritance
-            } else {
-                AclInheritance::Exact
-            },
-        })
-        .collect()
-}
-
-fn nested_acl_boundaries(
-    root: &Path,
-    foundations: &BTreeMap<NativePathKey, PendingAclOperation>,
-    denies: &BTreeMap<NativePathKey, PendingAclOperation>,
-) -> Vec<PathBuf> {
-    foundations
-        .values()
-        .chain(denies.values())
-        .map(|operation| operation.path.as_path())
-        .filter(|candidate| !paths_equal(candidate, root) && is_within(candidate, root))
-        .map(Path::to_path_buf)
-        .collect()
-}
-
 impl Clone for AclEntry {
     fn clone(&self) -> Self {
         Self {
@@ -1399,6 +1221,89 @@ impl Clone for AclEntry {
             mode: self.mode,
             mask: self.mask,
             inheritance: self.inheritance,
+        }
+    }
+}
+
+impl FilesystemAuthorities {
+    fn load(
+        filesystem: &FilesystemPlan,
+        state: &mut CapabilityStateSession<'_>,
+        uses_file_capability: bool,
+    ) -> Result<Self, FilesystemAclError> {
+        let mut declarations = vec![(
+            filesystem.profile_anchor().to_path_buf(),
+            CapabilityRole::ProfileGuard,
+        )];
+        let mut write_roots = Vec::new();
+        for target in filesystem.targets() {
+            if target.access() == FilesystemPlanAccess::WriteRoot {
+                let path = target.path().final_path().to_path_buf();
+                declarations.push((path.clone(), CapabilityRole::WriteRoot));
+                write_roots.push(path);
+            }
+        }
+        let sids = state.ensure_authorities(filesystem.profile_sha256(), declarations)?;
+        let expected = write_roots.len() + 1;
+        if sids.len() != expected {
+            return Err(FilesystemAclError::AuthorityCount {
+                expected,
+                actual: sids.len(),
+            });
+        }
+        let profile_guard_sid = sids[0].clone();
+        let mut write_root_sids = BTreeMap::new();
+        for (path, sid) in write_roots.into_iter().zip(sids.into_iter().skip(1)) {
+            write_root_sids.insert(NativePathKey::new(&path), sid);
+        }
+        let read_base_sid = state.read_base_sid()?;
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(b"cageforge-windows-package-v1\0");
+        hash.update(read_base_sid.as_bytes());
+        hash.update([0]);
+        hash.update(filesystem.package_policy_sha256().as_bytes());
+        let package_tag: String = hash.finalize()[..16]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let file_access_sid = if uses_file_capability {
+            crate::named_capability::NamedCapability::for_files(&package_tag)
+                .and_then(|capability| capability.sid_string())
+                .map_err(|code| FilesystemAclError::FilePolicySid { code })?
+        } else {
+            derive_package_sid(&package_tag)?
+        };
+        let mut token_sids = vec![read_base_sid.clone(), profile_guard_sid.clone()];
+        token_sids.extend(write_root_sids.values().cloned());
+        token_sids.sort_unstable();
+        token_sids.dedup();
+        Ok(Self {
+            package_tag,
+            file_access_sid,
+            read_base_sid,
+            profile_guard_sid,
+            write_root_sids,
+            token_sids,
+        })
+    }
+
+    fn write_sid(&self, path: &Path) -> Option<&str> {
+        self.write_root_sids
+            .get(&NativePathKey::new(path))
+            .map(String::as_str)
+    }
+
+    pub(crate) fn token_sids(&self) -> &[String] {
+        &self.token_sids
+    }
+}
+
+impl AclOperationPath {
+    fn sort_path(&self) -> &Path {
+        match self {
+            Self::Pinned(path) => path.final_path(),
+            Self::Discovered(path) => path,
         }
     }
 }
@@ -1543,6 +1448,88 @@ impl Drop for LocalSid {
     }
 }
 
+impl AclAccessMode {
+    const fn key(self) -> u8 {
+        match self {
+            Self::Allow => 0,
+            Self::Deny => 1,
+        }
+    }
+
+    const fn native(self) -> i32 {
+        match self {
+            Self::Allow => SET_ACCESS,
+            Self::Deny => DENY_ACCESS,
+        }
+    }
+
+    const fn ace_type(self) -> u8 {
+        match self {
+            Self::Allow => ACCESS_ALLOWED_ACE_TYPE,
+            Self::Deny => ACCESS_DENIED_ACE_TYPE,
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Deny => "deny",
+        }
+    }
+}
+
+impl AclInheritance {
+    const fn native(self) -> u32 {
+        match self {
+            Self::Exact => 0,
+            Self::Subtree => SUBTREE_INHERITANCE,
+        }
+    }
+}
+
+impl std::fmt::Display for AclRestoreBlocker {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "path={:?}; expected={}; actual={}",
+            self.path, self.expected, self.actual
+        )
+    }
+}
+
+impl AppliedAclOperation {
+    fn rollback(&self, state: &mut CapabilityStateSession<'_>) -> Result<(), FilesystemAclError> {
+        let path = ValidatedPath::open_for_acl(&self.path)?;
+        let identity = persisted_identity(&path);
+        if identity != self.identity {
+            return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch {
+                path: self.path.clone(),
+            }
+            .into());
+        }
+        let current = SecurityDescriptor::read(&path)?.snapshot(&path)?;
+        let target = &self.original;
+        if &current == target {
+            return Ok(());
+        }
+        state.begin_acl_mutation(
+            path.final_path().to_path_buf(),
+            identity.clone(),
+            current,
+            target.clone(),
+        )?;
+        apply_persisted_dacl(&path, target)?;
+        let actual = SecurityDescriptor::read(&path)?.snapshot(&path)?;
+        if &actual != target {
+            return Err(FilesystemAclError::DescriptorSnapshotMismatch {
+                path: path.final_path().to_path_buf(),
+            });
+        }
+        state.resolve_acl_mutation(&identity, &actual)?;
+        Ok(())
+    }
+}
+
 impl LocalAcl {
     fn snapshot(&self, protected: bool) -> Result<PersistedDacl, FilesystemAclError> {
         snapshot_acl_pointer(self.0, protected)
@@ -1595,43 +1582,55 @@ impl OwnedAclBuffer {
     }
 }
 
-impl AclAccessMode {
-    const fn key(self) -> u8 {
-        match self {
-            Self::Allow => 0,
-            Self::Deny => 1,
-        }
+#[allow(unsafe_code)]
+fn derive_package_sid(tag: &str) -> Result<String, FilesystemAclError> {
+    use windows_sys::Win32::Security::{
+        FreeSid, Isolation::DeriveAppContainerSidFromAppContainerName,
+    };
+    let name = format!("Cageforge.{tag}")
+        .encode_utf16()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
+    let mut sid = std::ptr::null_mut();
+    let hr = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid) };
+    if hr < 0 {
+        return Err(FilesystemAclError::FilePolicySid { code: hr as u32 });
     }
-
-    const fn native(self) -> i32 {
-        match self {
-            Self::Allow => SET_ACCESS,
-            Self::Deny => DENY_ACCESS,
-        }
+    let string = crate::win::sid_to_string(sid);
+    unsafe {
+        FreeSid(sid);
     }
-
-    const fn ace_type(self) -> u8 {
-        match self {
-            Self::Allow => ACCESS_ALLOWED_ACE_TYPE,
-            Self::Deny => ACCESS_DENIED_ACE_TYPE,
-        }
-    }
-
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Allow => "allow",
-            Self::Deny => "deny",
-        }
-    }
+    string.map_err(|code| FilesystemAclError::FilePolicySid { code })
 }
 
-impl AclInheritance {
-    const fn native(self) -> u32 {
-        match self {
-            Self::Exact => 0,
-            Self::Subtree => SUBTREE_INHERITANCE,
-        }
-    }
+fn entries_for_existing_path(entries: &[AclEntry], is_directory: bool) -> Vec<AclEntry> {
+    entries
+        .iter()
+        .map(|entry| AclEntry {
+            sid: entry.sid.clone(),
+            mode: entry.mode,
+            mask: entry.mask,
+            inheritance: if is_directory {
+                entry.inheritance
+            } else {
+                AclInheritance::Exact
+            },
+        })
+        .collect()
+}
+
+fn nested_acl_boundaries(
+    root: &Path,
+    foundations: &BTreeMap<NativePathKey, PendingAclOperation>,
+    denies: &BTreeMap<NativePathKey, PendingAclOperation>,
+) -> Vec<PathBuf> {
+    foundations
+        .values()
+        .chain(denies.values())
+        .map(|operation| operation.path.as_path())
+        .filter(|candidate| !paths_equal(candidate, root) && is_within(candidate, root))
+        .map(Path::to_path_buf)
+        .collect()
 }
 
 #[allow(unsafe_code)]

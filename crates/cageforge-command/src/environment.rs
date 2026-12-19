@@ -6,6 +6,8 @@
 //! system's core variables. A backend supplies that base when it applies the
 //! [`crate::EnvironmentBase::Core`] request.
 
+mod model;
+
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{OsStr, OsString};
@@ -20,9 +22,6 @@ use wildmatch::WildMatch;
 
 use crate::CommandError;
 use crate::command::contains_nul;
-
-mod model;
-
 use model::{CaseFoldedText, EnvironmentNameIdentity};
 pub use model::{
     CoreEnvironment, EnvironmentBase, EnvironmentFilterAction, EnvironmentInput,

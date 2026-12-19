@@ -4,17 +4,17 @@
 
 use super::*;
 
-pub(super) struct MaterializedMissingPaths {
-    pub(super) retained_paths: Vec<ValidatedPath>,
-    pub(super) directories: Vec<PathBuf>,
-}
-
 struct CreationSecurityDescriptor {
     descriptor: LocalSecurityDescriptor,
     snapshot: PersistedDacl,
 }
 
 struct LocalSecurityDescriptor(PSECURITY_DESCRIPTOR);
+
+pub(super) struct MaterializedMissingPaths {
+    pub(super) retained_paths: Vec<ValidatedPath>,
+    pub(super) directories: Vec<PathBuf>,
+}
 
 struct VerifiedMaterialization {
     evidence: MaterializationEvidence,
@@ -25,6 +25,70 @@ struct VerifiedMaterialization {
 enum CreationDescriptorKind {
     Directory,
     Marker,
+}
+
+#[allow(unsafe_code)]
+impl CreationSecurityDescriptor {
+    fn new(owner_sid: &str, kind: CreationDescriptorKind) -> Result<Self, FilesystemAclError> {
+        let sddl = kind.sddl(owner_sid);
+        let wide = sddl
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect::<Vec<_>>();
+        let mut descriptor = std::ptr::null_mut();
+        if unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                wide.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        } == 0
+            || descriptor.is_null()
+        {
+            return Err(FilesystemAclError::MaterializationDescriptor {
+                code: unsafe { GetLastError() },
+            });
+        }
+        let descriptor = LocalSecurityDescriptor(descriptor);
+        let mut present = 0;
+        let mut defaulted = 0;
+        let mut dacl = std::ptr::null_mut();
+        if unsafe {
+            GetSecurityDescriptorDacl(descriptor.0, &mut present, &mut dacl, &mut defaulted)
+        } == 0
+            || present == 0
+            || dacl.is_null()
+        {
+            return Err(FilesystemAclError::MaterializationDescriptor {
+                code: unsafe { GetLastError() },
+            });
+        }
+        let snapshot = snapshot_acl_pointer(dacl, true)?;
+        Ok(Self {
+            descriptor,
+            snapshot,
+        })
+    }
+
+    fn security_attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.descriptor.0,
+            bInheritHandle: 0,
+        }
+    }
+}
+
+#[allow(unsafe_code)]
+impl Drop for LocalSecurityDescriptor {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                LocalFree(self.0 as HLOCAL);
+            }
+        }
+    }
 }
 
 impl MaterializedMissingPaths {
@@ -159,70 +223,6 @@ impl MaterializedMissingPaths {
         self.directories.push(path.to_path_buf());
         self.retained_paths.extend(retained_paths);
         Ok(())
-    }
-}
-
-#[allow(unsafe_code)]
-impl CreationSecurityDescriptor {
-    fn new(owner_sid: &str, kind: CreationDescriptorKind) -> Result<Self, FilesystemAclError> {
-        let sddl = kind.sddl(owner_sid);
-        let wide = sddl
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect::<Vec<_>>();
-        let mut descriptor = std::ptr::null_mut();
-        if unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                wide.as_ptr(),
-                SDDL_REVISION_1,
-                &mut descriptor,
-                std::ptr::null_mut(),
-            )
-        } == 0
-            || descriptor.is_null()
-        {
-            return Err(FilesystemAclError::MaterializationDescriptor {
-                code: unsafe { GetLastError() },
-            });
-        }
-        let descriptor = LocalSecurityDescriptor(descriptor);
-        let mut present = 0;
-        let mut defaulted = 0;
-        let mut dacl = std::ptr::null_mut();
-        if unsafe {
-            GetSecurityDescriptorDacl(descriptor.0, &mut present, &mut dacl, &mut defaulted)
-        } == 0
-            || present == 0
-            || dacl.is_null()
-        {
-            return Err(FilesystemAclError::MaterializationDescriptor {
-                code: unsafe { GetLastError() },
-            });
-        }
-        let snapshot = snapshot_acl_pointer(dacl, true)?;
-        Ok(Self {
-            descriptor,
-            snapshot,
-        })
-    }
-
-    fn security_attributes(&self) -> SECURITY_ATTRIBUTES {
-        SECURITY_ATTRIBUTES {
-            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: self.descriptor.0,
-            bInheritHandle: 0,
-        }
-    }
-}
-
-#[allow(unsafe_code)]
-impl Drop for LocalSecurityDescriptor {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                LocalFree(self.0 as HLOCAL);
-            }
-        }
     }
 }
 

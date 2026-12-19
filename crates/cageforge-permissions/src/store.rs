@@ -17,6 +17,27 @@ use crate::{
     canonical_digest, unix_timestamp,
 };
 
+/// One bounded page of persistent grant metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrantPage {
+    entries: Vec<GrantSummary>,
+    next_cursor: Option<GrantPageCursor>,
+}
+
+/// Input for one bounded persistent-grant listing operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrantPageRequest {
+    page_size: NonZeroUsize,
+    cursor: Option<GrantPageCursor>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct StoreDocument {
+    schema_version: u32,
+    #[serde(default)]
+    grants: BTreeMap<String, StoredGrant>,
+}
+
 /// Safe metadata returned when listing persistent grants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrantSummary {
@@ -45,29 +66,6 @@ pub struct GrantPageCursor {
     last_id: GrantId,
 }
 
-/// One bounded page of persistent grant metadata.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GrantPage {
-    entries: Vec<GrantSummary>,
-    next_cursor: Option<GrantPageCursor>,
-}
-
-/// Input for one bounded persistent-grant listing operation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GrantPageRequest {
-    page_size: NonZeroUsize,
-    cursor: Option<GrantPageCursor>,
-}
-
-/// Result of removing one persistent grant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RevokeResult {
-    /// Exactly one grant was removed.
-    Revoked,
-    /// No grant with that identity existed.
-    NotFound,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoredGrant {
     request_digest: String,
@@ -83,11 +81,13 @@ struct StoredGrant {
     issued_at: u64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct StoreDocument {
-    schema_version: u32,
-    #[serde(default)]
-    grants: BTreeMap<String, StoredGrant>,
+/// Result of removing one persistent grant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevokeResult {
+    /// Exactly one grant was removed.
+    Revoked,
+    /// No grant with that identity existed.
+    NotFound,
 }
 
 /// A versioned host-owned grant store whose current document is indexed per operation.
@@ -95,12 +95,136 @@ pub struct PermissionStore {
     path: PathBuf,
 }
 
-impl std::fmt::Debug for PermissionStore {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("PermissionStore")
-            .field("path", &self.path)
-            .finish_non_exhaustive()
+/// Errors returned by the persistent grant store.
+#[derive(Debug, Error)]
+pub enum StoreError {
+    /// The store path must identify an absolute host-owned location.
+    #[error("permission store path must be absolute: {path:?}")]
+    PathNotAbsolute {
+        /// The rejected path.
+        path: PathBuf,
+    },
+    /// The store could not be read.
+    #[error("cannot read permission store: {message}")]
+    Read {
+        /// The underlying I/O message.
+        message: String,
+    },
+    /// The store contained invalid JSON or an invalid document.
+    #[error("invalid permission store: {message}")]
+    Format {
+        /// The parser or validation message.
+        message: String,
+    },
+    /// The store schema is newer than this library understands.
+    #[error("unsupported permission store schema version {0}")]
+    UnsupportedSchema(u32),
+    /// The current process cannot safely use the store lock.
+    #[error("permission store lock is poisoned")]
+    Poisoned,
+    /// The supplied grant does not match the supplied request.
+    #[error("permission grant does not match request")]
+    GrantMismatch,
+    /// Session and launch grants must not be written to persistent storage.
+    #[error("only persistent grants may be written to the permission store")]
+    NonPersistentGrant,
+    /// The store could not be written atomically.
+    #[error("cannot write permission store: {message}")]
+    Write {
+        /// The underlying I/O or serialization message.
+        message: String,
+    },
+    /// The requested grant identifier is invalid.
+    #[error("invalid grant id")]
+    InvalidGrantId,
+    /// The requested grant does not exist.
+    #[error("permission grant was not found")]
+    GrantNotFound,
+    /// The store changed between two pages.
+    #[error("permission grant listing snapshot expired")]
+    ListingSnapshotExpired,
+    /// The page size is zero or exceeds the safe maximum.
+    #[error("invalid permission grant page size {requested}; maximum is {maximum}")]
+    InvalidPageSize {
+        /// The requested page size.
+        requested: usize,
+        /// The maximum supported page size.
+        maximum: usize,
+    },
+    /// The cursor was not produced by this store API.
+    #[error("invalid permission grant listing cursor")]
+    InvalidCursor,
+    /// The operating-system lock could not be acquired.
+    #[error("permission store lock failed: {message}")]
+    StoreLocked {
+        /// The underlying lock error.
+        message: String,
+    },
+}
+
+struct FileLock {
+    file: std::fs::File,
+    #[cfg(windows)]
+    overlapped: windows_sys::Win32::System::IO::OVERLAPPED,
+}
+
+impl GrantPage {
+    /// Returns the summaries in this page.
+    pub fn entries(&self) -> &[GrantSummary] {
+        &self.entries
+    }
+
+    /// Returns the cursor for the next page, if this is not the end.
+    pub fn next_cursor(&self) -> Option<&GrantPageCursor> {
+        self.next_cursor.as_ref()
+    }
+}
+
+impl GrantPageRequest {
+    /// Maximum number of summaries returned by one page.
+    pub const MAX_PAGE_SIZE: usize = 1_000;
+
+    /// Creates a bounded page request.
+    pub fn new(page_size: usize, cursor: Option<GrantPageCursor>) -> Result<Self, StoreError> {
+        let page_size = NonZeroUsize::new(page_size).ok_or(StoreError::InvalidPageSize {
+            requested: page_size,
+            maximum: Self::MAX_PAGE_SIZE,
+        })?;
+        if page_size.get() > Self::MAX_PAGE_SIZE {
+            return Err(StoreError::InvalidPageSize {
+                requested: page_size.get(),
+                maximum: Self::MAX_PAGE_SIZE,
+            });
+        }
+        Ok(Self { page_size, cursor })
+    }
+
+    /// Returns the requested page size.
+    pub const fn page_size(&self) -> usize {
+        self.page_size.get()
+    }
+
+    /// Returns the opaque continuation cursor, if any.
+    pub fn cursor(&self) -> Option<&GrantPageCursor> {
+        self.cursor.as_ref()
+    }
+}
+
+impl GrantPageCursor {
+    /// Serializes the opaque cursor for a CLI or language binding.
+    pub fn to_token(&self) -> String {
+        format!("v1.{}.{}", self.snapshot, self.last_id)
+    }
+
+    /// Parses a cursor previously returned by [`GrantPage::next_cursor`].
+    pub fn from_token(value: &str) -> Result<Self, StoreError> {
+        let parts: Vec<_> = value.split('.').collect();
+        if parts.len() != 3 || parts[0] != "v1" {
+            return Err(StoreError::InvalidCursor);
+        }
+        let snapshot = GrantId::from_hex(parts[1]).map_err(|_| StoreError::InvalidCursor)?;
+        let last_id = GrantId::from_hex(parts[2]).map_err(|_| StoreError::InvalidCursor)?;
+        Ok(Self { snapshot, last_id })
     }
 }
 
@@ -274,71 +398,13 @@ impl PermissionStore {
     }
 }
 
-/// Errors returned by the persistent grant store.
-#[derive(Debug, Error)]
-pub enum StoreError {
-    /// The store path must identify an absolute host-owned location.
-    #[error("permission store path must be absolute: {path:?}")]
-    PathNotAbsolute {
-        /// The rejected path.
-        path: PathBuf,
-    },
-    /// The store could not be read.
-    #[error("cannot read permission store: {message}")]
-    Read {
-        /// The underlying I/O message.
-        message: String,
-    },
-    /// The store contained invalid JSON or an invalid document.
-    #[error("invalid permission store: {message}")]
-    Format {
-        /// The parser or validation message.
-        message: String,
-    },
-    /// The store schema is newer than this library understands.
-    #[error("unsupported permission store schema version {0}")]
-    UnsupportedSchema(u32),
-    /// The current process cannot safely use the store lock.
-    #[error("permission store lock is poisoned")]
-    Poisoned,
-    /// The supplied grant does not match the supplied request.
-    #[error("permission grant does not match request")]
-    GrantMismatch,
-    /// Session and launch grants must not be written to persistent storage.
-    #[error("only persistent grants may be written to the permission store")]
-    NonPersistentGrant,
-    /// The store could not be written atomically.
-    #[error("cannot write permission store: {message}")]
-    Write {
-        /// The underlying I/O or serialization message.
-        message: String,
-    },
-    /// The requested grant identifier is invalid.
-    #[error("invalid grant id")]
-    InvalidGrantId,
-    /// The requested grant does not exist.
-    #[error("permission grant was not found")]
-    GrantNotFound,
-    /// The store changed between two pages.
-    #[error("permission grant listing snapshot expired")]
-    ListingSnapshotExpired,
-    /// The page size is zero or exceeds the safe maximum.
-    #[error("invalid permission grant page size {requested}; maximum is {maximum}")]
-    InvalidPageSize {
-        /// The requested page size.
-        requested: usize,
-        /// The maximum supported page size.
-        maximum: usize,
-    },
-    /// The cursor was not produced by this store API.
-    #[error("invalid permission grant listing cursor")]
-    InvalidCursor,
-    /// The operating-system lock could not be acquired.
-    #[error("permission store lock failed: {message}")]
-    StoreLocked {
-        /// The underlying lock error.
-        message: String,
-    },
+impl std::fmt::Debug for PermissionStore {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PermissionStore")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
 }
 
 impl StoreError {
@@ -359,63 +425,32 @@ impl StoreError {
     }
 }
 
-impl GrantPageCursor {
-    /// Serializes the opaque cursor for a CLI or language binding.
-    pub fn to_token(&self) -> String {
-        format!("v1.{}.{}", self.snapshot, self.last_id)
-    }
-
-    /// Parses a cursor previously returned by [`GrantPage::next_cursor`].
-    pub fn from_token(value: &str) -> Result<Self, StoreError> {
-        let parts: Vec<_> = value.split('.').collect();
-        if parts.len() != 3 || parts[0] != "v1" {
-            return Err(StoreError::InvalidCursor);
+#[cfg(unix)]
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        use std::os::unix::io::AsRawFd;
+        #[allow(unsafe_code)]
+        unsafe {
+            libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
         }
-        let snapshot = GrantId::from_hex(parts[1]).map_err(|_| StoreError::InvalidCursor)?;
-        let last_id = GrantId::from_hex(parts[2]).map_err(|_| StoreError::InvalidCursor)?;
-        Ok(Self { snapshot, last_id })
     }
 }
 
-impl GrantPageRequest {
-    /// Maximum number of summaries returned by one page.
-    pub const MAX_PAGE_SIZE: usize = 1_000;
-
-    /// Creates a bounded page request.
-    pub fn new(page_size: usize, cursor: Option<GrantPageCursor>) -> Result<Self, StoreError> {
-        let page_size = NonZeroUsize::new(page_size).ok_or(StoreError::InvalidPageSize {
-            requested: page_size,
-            maximum: Self::MAX_PAGE_SIZE,
-        })?;
-        if page_size.get() > Self::MAX_PAGE_SIZE {
-            return Err(StoreError::InvalidPageSize {
-                requested: page_size.get(),
-                maximum: Self::MAX_PAGE_SIZE,
-            });
+#[cfg(windows)]
+#[allow(unsafe_code)]
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::UnlockFileEx;
+        unsafe {
+            UnlockFileEx(
+                self.file.as_raw_handle() as _,
+                0,
+                1,
+                0,
+                &mut self.overlapped,
+            );
         }
-        Ok(Self { page_size, cursor })
-    }
-
-    /// Returns the requested page size.
-    pub const fn page_size(&self) -> usize {
-        self.page_size.get()
-    }
-
-    /// Returns the opaque continuation cursor, if any.
-    pub fn cursor(&self) -> Option<&GrantPageCursor> {
-        self.cursor.as_ref()
-    }
-}
-
-impl GrantPage {
-    /// Returns the summaries in this page.
-    pub fn entries(&self) -> &[GrantSummary] {
-        &self.entries
-    }
-
-    /// Returns the cursor for the next page, if this is not the end.
-    pub fn next_cursor(&self) -> Option<&GrantPageCursor> {
-        self.next_cursor.as_ref()
     }
 }
 
@@ -544,41 +579,6 @@ fn acquire_file_lock(path: &Path) -> Result<FileLock, StoreError> {
             io::ErrorKind::Unsupported,
             "permission store locking is unsupported on this target",
         )))
-    }
-}
-
-struct FileLock {
-    file: std::fs::File,
-    #[cfg(windows)]
-    overlapped: windows_sys::Win32::System::IO::OVERLAPPED,
-}
-
-#[cfg(unix)]
-impl Drop for FileLock {
-    fn drop(&mut self) {
-        use std::os::unix::io::AsRawFd;
-        #[allow(unsafe_code)]
-        unsafe {
-            libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
-        }
-    }
-}
-
-#[cfg(windows)]
-#[allow(unsafe_code)]
-impl Drop for FileLock {
-    fn drop(&mut self) {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Storage::FileSystem::UnlockFileEx;
-        unsafe {
-            UnlockFileEx(
-                self.file.as_raw_handle() as _,
-                0,
-                1,
-                0,
-                &mut self.overlapped,
-            );
-        }
     }
 }
 

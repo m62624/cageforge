@@ -24,12 +24,6 @@ pub struct TraceJournal {
     worker: Option<thread::JoinHandle<io::Result<()>>>,
 }
 
-#[derive(Debug)]
-struct Sender {
-    events: mpsc::Sender<DiagnosticTraceEvent>,
-    dropped: Arc<AtomicU64>,
-}
-
 #[derive(Serialize)]
 struct Entry<'a> {
     schema_version: u8,
@@ -37,6 +31,12 @@ struct Entry<'a> {
     sequence: u64,
     #[serde(flatten)]
     record: Record<'a>,
+}
+
+#[derive(Debug)]
+struct Sender {
+    events: mpsc::Sender<DiagnosticTraceEvent>,
+    dropped: Arc<AtomicU64>,
 }
 
 #[derive(Serialize)]

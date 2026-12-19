@@ -2,8 +2,6 @@
 
 #![cfg_attr(not(test), deny(clippy::expect_used, clippy::unwrap_used))]
 
-use std::process::ExitCode;
-
 #[cfg(target_os = "windows")]
 #[path = "../account_identity.rs"]
 mod account_identity;
@@ -36,6 +34,8 @@ mod runner_resource_security;
 mod setup_pinned_file;
 #[cfg(target_os = "windows")]
 mod windows_runner;
+
+use std::process::ExitCode;
 
 #[cfg(target_os = "windows")]
 fn main() -> ExitCode {

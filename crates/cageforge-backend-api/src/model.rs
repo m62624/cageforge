@@ -9,27 +9,6 @@ use cageforge_command::CommandRequest;
 use cageforge_policy_compose::{CompositionError, EffectivePathContext, EffectiveSandbox};
 use thiserror::Error;
 
-/// A portable command and effective policy submitted for backend preflight.
-///
-/// The request borrows the already validated values. It cannot be constructed
-/// from a raw [`cageforge_policy::SandboxPolicy`], which keeps composition a
-/// mandatory boundary for native execution.
-#[derive(Debug, Clone, Copy)]
-pub struct BackendRequest<'a> {
-    pub(super) command: &'a CommandRequest,
-    pub(super) sandbox: &'a EffectiveSandbox,
-}
-
-/// The capabilities advertised by one backend.
-///
-/// The set is deterministic so missing-capability diagnostics and tests are
-/// stable across platforms. Use named builders rather than positional
-/// booleans when constructing it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct BackendCapabilities {
-    pub(crate) capabilities: BTreeSet<BackendCapability>,
-}
-
 /// A request that passed backend capability preflight.
 ///
 /// This type is still portable and contains no process handle. Native backend
@@ -85,6 +64,94 @@ pub struct PreparedBackendRequest<'a, B: SandboxBackend> {
     pub(super) capabilities: BackendCapabilities,
     pub(super) backend_identity: BackendIdentity,
     pub(super) backend: PhantomData<fn() -> B>,
+}
+
+/// The capabilities advertised by one backend.
+///
+/// The set is deterministic so missing-capability diagnostics and tests are
+/// stable across platforms. Use named builders rather than positional
+/// booleans when constructing it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BackendCapabilities {
+    pub(crate) capabilities: BTreeSet<BackendCapability>,
+}
+
+/// Common failures at the portable backend contract boundary.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum BackendContractError {
+    /// The backend cannot safely enforce one required capability.
+    #[error("backend cannot safely enforce required capability: {capability}")]
+    UnsupportedCapability {
+        /// The missing capability.
+        capability: BackendCapability,
+    },
+    /// The command and composed sandbox were built from different environment
+    /// specifications.
+    #[error("command environment does not match the composed requested environment")]
+    CommandEnvironmentMismatch,
+    /// The backend could not construct a safe runtime path context.
+    #[error("invalid backend runtime context: {source}")]
+    InvalidRuntimeContext {
+        /// The composition failure raised while narrowing the runtime context.
+        #[source]
+        source: CompositionError,
+    },
+    /// The backend could not construct the selected environment base.
+    #[error("environment preparation failed: {source}")]
+    EnvironmentPreparation {
+        /// The composition failure raised while applying the environment.
+        #[source]
+        source: CompositionError,
+    },
+    /// The effective filesystem policy rejected a backend query.
+    #[error("filesystem policy evaluation failed: {source}")]
+    FilesystemEvaluation {
+        /// The composition failure raised while evaluating filesystem access.
+        #[source]
+        source: CompositionError,
+    },
+    /// The command's working directory is outside the effective filesystem
+    /// policy.
+    #[error("working directory {path:?} is denied by the effective filesystem policy")]
+    WorkingDirectoryDenied {
+        /// The denied working directory.
+        path: PathBuf,
+    },
+    /// A relative working directory had no runtime current directory.
+    #[error("relative working directory {path:?} requires a runtime current directory")]
+    WorkingDirectoryResolution {
+        /// The unresolved relative working directory.
+        path: PathBuf,
+    },
+    /// The command omitted a working directory and the runtime did not supply
+    /// the directory that would otherwise be inherited by the child.
+    #[error("runtime current directory is required for backend preflight")]
+    MissingRuntimeCurrentDirectory,
+    /// The effective network policy rejected a backend query.
+    #[error("network policy evaluation failed: {source}")]
+    NetworkEvaluation {
+        /// The composition failure raised while evaluating network access.
+        #[source]
+        source: CompositionError,
+    },
+    /// A prepared handoff was used with a different backend instance than the
+    /// one whose capabilities were checked.
+    #[error("prepared backend request belongs to a different backend instance")]
+    BackendIdentityMismatch,
+    /// A prepared handoff was used after its backend changed capabilities.
+    #[error("backend capabilities changed after request preparation")]
+    BackendCapabilitiesMismatch,
+}
+
+/// A portable command and effective policy submitted for backend preflight.
+///
+/// The request borrows the already validated values. It cannot be constructed
+/// from a raw [`cageforge_policy::SandboxPolicy`], which keeps composition a
+/// mandatory boundary for native execution.
+#[derive(Debug, Clone, Copy)]
+pub struct BackendRequest<'a> {
+    pub(super) command: &'a CommandRequest,
+    pub(super) sandbox: &'a EffectiveSandbox,
 }
 
 /// Information about how the backend will satisfy an accepted request.
@@ -211,73 +278,6 @@ pub enum BackendCapability {
     EnvironmentFilters,
     /// Apply environment set and remove overrides.
     EnvironmentOverrides,
-}
-
-/// Common failures at the portable backend contract boundary.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum BackendContractError {
-    /// The backend cannot safely enforce one required capability.
-    #[error("backend cannot safely enforce required capability: {capability}")]
-    UnsupportedCapability {
-        /// The missing capability.
-        capability: BackendCapability,
-    },
-    /// The command and composed sandbox were built from different environment
-    /// specifications.
-    #[error("command environment does not match the composed requested environment")]
-    CommandEnvironmentMismatch,
-    /// The backend could not construct a safe runtime path context.
-    #[error("invalid backend runtime context: {source}")]
-    InvalidRuntimeContext {
-        /// The composition failure raised while narrowing the runtime context.
-        #[source]
-        source: CompositionError,
-    },
-    /// The backend could not construct the selected environment base.
-    #[error("environment preparation failed: {source}")]
-    EnvironmentPreparation {
-        /// The composition failure raised while applying the environment.
-        #[source]
-        source: CompositionError,
-    },
-    /// The effective filesystem policy rejected a backend query.
-    #[error("filesystem policy evaluation failed: {source}")]
-    FilesystemEvaluation {
-        /// The composition failure raised while evaluating filesystem access.
-        #[source]
-        source: CompositionError,
-    },
-    /// The command's working directory is outside the effective filesystem
-    /// policy.
-    #[error("working directory {path:?} is denied by the effective filesystem policy")]
-    WorkingDirectoryDenied {
-        /// The denied working directory.
-        path: PathBuf,
-    },
-    /// A relative working directory had no runtime current directory.
-    #[error("relative working directory {path:?} requires a runtime current directory")]
-    WorkingDirectoryResolution {
-        /// The unresolved relative working directory.
-        path: PathBuf,
-    },
-    /// The command omitted a working directory and the runtime did not supply
-    /// the directory that would otherwise be inherited by the child.
-    #[error("runtime current directory is required for backend preflight")]
-    MissingRuntimeCurrentDirectory,
-    /// The effective network policy rejected a backend query.
-    #[error("network policy evaluation failed: {source}")]
-    NetworkEvaluation {
-        /// The composition failure raised while evaluating network access.
-        #[source]
-        source: CompositionError,
-    },
-    /// A prepared handoff was used with a different backend instance than the
-    /// one whose capabilities were checked.
-    #[error("prepared backend request belongs to a different backend instance")]
-    BackendIdentityMismatch,
-    /// A prepared handoff was used after its backend changed capabilities.
-    #[error("backend capabilities changed after request preparation")]
-    BackendCapabilitiesMismatch,
 }
 
 /// The capability-discovery contract implemented by a native backend.

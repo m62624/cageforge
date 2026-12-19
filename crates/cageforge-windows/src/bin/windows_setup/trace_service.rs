@@ -26,6 +26,8 @@ use crate::setup_protocol::{SetupFailureCode, SetupStage};
 const RECORD: &str = "KernelFileService";
 const LOCAL_SERVICE: &str = r"NT AUTHORITY\LocalService";
 
+const IMAGE_RECORD: &str = "KernelFileImage";
+
 struct Handle(SC_HANDLE);
 
 impl Handle {
@@ -37,6 +39,7 @@ impl Handle {
         }
     }
 }
+
 impl Drop for Handle {
     fn drop(&mut self) {
         unsafe {
@@ -44,6 +47,7 @@ impl Drop for Handle {
         }
     }
 }
+
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
@@ -230,7 +234,6 @@ fn unregister(owner: &str, lease: &OwnerSetupLease, path: &Path) -> NativeSetupR
     lease.forget_grant(RECORD)
 }
 
-const IMAGE_RECORD: &str = "KernelFileImage";
 pub(super) fn install(owner: &str, lease: &OwnerSetupLease, bytes: &[u8]) -> NativeSetupResult<()> {
     let path = super::security::collector_path(owner)?;
     let actual = super::security::collector_digest(&path, owner)?;

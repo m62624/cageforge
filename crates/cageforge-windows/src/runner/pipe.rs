@@ -41,40 +41,10 @@ const PIPE_ACCESS_INBOUND: u32 = 0x0000_0001;
 const PIPE_ACCESS_OUTBOUND: u32 = 0x0000_0002;
 const FILE_FLAG_FIRST_PIPE_INSTANCE: u32 = 0x0008_0000;
 const PIPE_BUFFER_BYTES: u32 = 64 * 1024;
-pub(crate) struct RunnerPipeNames {
-    pub(crate) request: String,
-    pub(crate) response: String,
-}
 
 pub(crate) struct ParentRunnerPipe {
     handle: OwnedHandle,
     direction: ParentPipeDirection,
-}
-
-struct LocalSecurityDescriptor(PSECURITY_DESCRIPTOR);
-
-#[derive(Clone, Copy)]
-struct AclBounds {
-    start: usize,
-    end: usize,
-    ace_count: u16,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ParentPipeDirection {
-    Request,
-    Response,
-}
-
-#[derive(Debug)]
-pub(crate) enum RunnerPipeDescriptorComponent {
-    ExpectedInvalid,
-    ActualInvalid,
-    Owner,
-    ProtectedDacl,
-    Dacl,
-    AceCount,
-    Ace { index: u16 },
 }
 
 #[derive(Debug, Error)]
@@ -137,55 +107,35 @@ pub(crate) enum ParentRunnerPipeError {
     },
 }
 
-#[allow(unsafe_code)]
-impl Drop for LocalSecurityDescriptor {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                LocalFree(self.0 as HLOCAL);
-            }
-        }
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParentPipeDirection {
+    Request,
+    Response,
 }
 
-impl fmt::Display for RunnerPipeDescriptorComponent {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::ExpectedInvalid => formatter.write_str("expected security descriptor is invalid"),
-            Self::ActualInvalid => formatter.write_str("read-back security descriptor is invalid"),
-            Self::Owner => formatter.write_str("owner"),
-            Self::ProtectedDacl => formatter.write_str("protected DACL state"),
-            Self::Dacl => formatter.write_str("DACL revision"),
-            Self::AceCount => formatter.write_str("ACE count"),
-            Self::Ace { index } => write!(formatter, "ACE at index {index}"),
-        }
-    }
+#[derive(Debug)]
+pub(crate) enum RunnerPipeDescriptorComponent {
+    ExpectedInvalid,
+    ActualInvalid,
+    Owner,
+    ProtectedDacl,
+    Dacl,
+    AceCount,
+    Ace { index: u16 },
 }
 
-impl RunnerPipeNames {
-    pub(crate) fn generate() -> Result<Self, ParentRunnerPipeError> {
-        let mut random = [0u8; 16];
-        getrandom::fill(&mut random).map_err(|source| ParentRunnerPipeError::Random { source })?;
-        let nonce = random
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
-        let base = format!(r"\\.\pipe\Cageforge-runner-{nonce}");
-        Ok(Self {
-            request: format!("{base}-request"),
-            response: format!("{base}-response"),
-        })
-    }
+pub(crate) struct RunnerPipeNames {
+    pub(crate) request: String,
+    pub(crate) response: String,
+}
 
-    pub(crate) fn bootstrap_report() -> Result<String, ParentRunnerPipeError> {
-        let mut random = [0u8; 16];
-        getrandom::fill(&mut random).map_err(|source| ParentRunnerPipeError::Random { source })?;
-        let nonce = random
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
-        Ok(format!(r"\\.\pipe\Cageforge-bootstrap-{nonce}-report"))
-    }
+struct LocalSecurityDescriptor(PSECURITY_DESCRIPTOR);
+
+#[derive(Clone, Copy)]
+struct AclBounds {
+    start: usize,
+    end: usize,
+    ace_count: u16,
 }
 
 impl ParentRunnerPipe {
@@ -344,6 +294,57 @@ impl ParentRunnerPipe {
             });
         }
         Ok(())
+    }
+}
+
+impl fmt::Display for RunnerPipeDescriptorComponent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ExpectedInvalid => formatter.write_str("expected security descriptor is invalid"),
+            Self::ActualInvalid => formatter.write_str("read-back security descriptor is invalid"),
+            Self::Owner => formatter.write_str("owner"),
+            Self::ProtectedDacl => formatter.write_str("protected DACL state"),
+            Self::Dacl => formatter.write_str("DACL revision"),
+            Self::AceCount => formatter.write_str("ACE count"),
+            Self::Ace { index } => write!(formatter, "ACE at index {index}"),
+        }
+    }
+}
+
+impl RunnerPipeNames {
+    pub(crate) fn generate() -> Result<Self, ParentRunnerPipeError> {
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random).map_err(|source| ParentRunnerPipeError::Random { source })?;
+        let nonce = random
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let base = format!(r"\\.\pipe\Cageforge-runner-{nonce}");
+        Ok(Self {
+            request: format!("{base}-request"),
+            response: format!("{base}-response"),
+        })
+    }
+
+    pub(crate) fn bootstrap_report() -> Result<String, ParentRunnerPipeError> {
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random).map_err(|source| ParentRunnerPipeError::Random { source })?;
+        let nonce = random
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        Ok(format!(r"\\.\pipe\Cageforge-bootstrap-{nonce}-report"))
+    }
+}
+
+#[allow(unsafe_code)]
+impl Drop for LocalSecurityDescriptor {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                LocalFree(self.0 as HLOCAL);
+            }
+        }
     }
 }
 

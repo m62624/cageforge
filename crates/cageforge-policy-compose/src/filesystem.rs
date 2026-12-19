@@ -52,74 +52,6 @@ pub struct EffectiveFilesystemRequirements {
     protected_paths: bool,
 }
 
-impl EffectiveFilesystemRequirements {
-    /// Returns the effective filesystem ownership mode.
-    pub const fn mode(self) -> FilesystemMode {
-        self.mode
-    }
-
-    /// Returns whether any concrete or symbolic scope must be enforced.
-    pub const fn scopes(self) -> bool {
-        self.scopes
-    }
-
-    /// Returns whether absolute scopes or absolute globs are present.
-    pub const fn absolute_scopes(self) -> bool {
-        self.absolute_scopes
-    }
-
-    /// Returns whether workspace-relative scopes or globs are present.
-    pub const fn workspace_scopes(self) -> bool {
-        self.workspace_scopes
-    }
-
-    /// Returns whether system-root scopes are present.
-    pub const fn root_scopes(self) -> bool {
-        self.root_scopes
-    }
-
-    /// Returns whether minimal-runtime scopes are present.
-    pub const fn minimal_scopes(self) -> bool {
-        self.minimal_scopes
-    }
-
-    /// Returns whether temporary-directory scopes are present.
-    pub const fn tmpdir_scopes(self) -> bool {
-        self.tmpdir_scopes
-    }
-
-    /// Returns whether the platform's conventional temporary scopes are
-    /// present.
-    pub const fn conventional_temporary_scopes(self) -> bool {
-        self.conventional_temporary_scopes
-    }
-
-    /// Returns whether deny globs are present.
-    pub const fn globs(self) -> bool {
-        self.globs
-    }
-
-    /// Returns whether glob scan-depth semantics must be enforced.
-    pub const fn glob_scan_depth(self) -> bool {
-        self.glob_scan_depth
-    }
-
-    /// Returns whether read-only carve-outs are present.
-    pub const fn read_only_subpaths(self) -> bool {
-        self.read_only_subpaths
-    }
-
-    /// Returns whether missing-path behavior must be enforced.
-    pub const fn missing_path_behavior(self) -> bool {
-        self.missing_path_behavior
-    }
-
-    /// Returns whether protected relative paths must be enforced.
-    pub const fn protected_paths(self) -> bool {
-        self.protected_paths
-    }
-}
-
 impl EffectiveFilesystemPolicy {
     pub(crate) fn new(
         requested: FilesystemPolicy,
@@ -215,6 +147,74 @@ impl EffectiveFilesystemPolicy {
             effective_glob_scan_depth(&self.requested),
             effective_glob_scan_depth(&self.ceiling),
         )
+    }
+}
+
+impl EffectiveFilesystemRequirements {
+    /// Returns the effective filesystem ownership mode.
+    pub const fn mode(self) -> FilesystemMode {
+        self.mode
+    }
+
+    /// Returns whether any concrete or symbolic scope must be enforced.
+    pub const fn scopes(self) -> bool {
+        self.scopes
+    }
+
+    /// Returns whether absolute scopes or absolute globs are present.
+    pub const fn absolute_scopes(self) -> bool {
+        self.absolute_scopes
+    }
+
+    /// Returns whether workspace-relative scopes or globs are present.
+    pub const fn workspace_scopes(self) -> bool {
+        self.workspace_scopes
+    }
+
+    /// Returns whether system-root scopes are present.
+    pub const fn root_scopes(self) -> bool {
+        self.root_scopes
+    }
+
+    /// Returns whether minimal-runtime scopes are present.
+    pub const fn minimal_scopes(self) -> bool {
+        self.minimal_scopes
+    }
+
+    /// Returns whether temporary-directory scopes are present.
+    pub const fn tmpdir_scopes(self) -> bool {
+        self.tmpdir_scopes
+    }
+
+    /// Returns whether the platform's conventional temporary scopes are
+    /// present.
+    pub const fn conventional_temporary_scopes(self) -> bool {
+        self.conventional_temporary_scopes
+    }
+
+    /// Returns whether deny globs are present.
+    pub const fn globs(self) -> bool {
+        self.globs
+    }
+
+    /// Returns whether glob scan-depth semantics must be enforced.
+    pub const fn glob_scan_depth(self) -> bool {
+        self.glob_scan_depth
+    }
+
+    /// Returns whether read-only carve-outs are present.
+    pub const fn read_only_subpaths(self) -> bool {
+        self.read_only_subpaths
+    }
+
+    /// Returns whether missing-path behavior must be enforced.
+    pub const fn missing_path_behavior(self) -> bool {
+        self.missing_path_behavior
+    }
+
+    /// Returns whether protected relative paths must be enforced.
+    pub const fn protected_paths(self) -> bool {
+        self.protected_paths
     }
 }
 

@@ -29,9 +29,10 @@ pub enum Event {
 }
 
 pub struct Connection(Object);
+
 pub struct Request(Object);
+
 pub struct Message(Object);
-struct Object(*mut c_void);
 
 /// Invalid native field in an authenticated macOS helper message.
 #[derive(Debug, Error)]
@@ -69,6 +70,8 @@ pub enum FieldError {
         length: usize,
     },
 }
+
+struct Object(*mut c_void);
 
 /// Native XPC type required for a helper control field.
 #[derive(Debug)]
@@ -129,10 +132,6 @@ unsafe extern "C" {
     fn xpc_dictionary_create_reply(message: *mut c_void) -> *mut c_void;
     fn xpc_dictionary_get_remote_connection(message: *mut c_void) -> *mut c_void;
 }
-
-// Retained XPC references may move between threads. No Rust reference to
-// mutable dictionary state is shared; incoming dictionaries are read-only.
-unsafe impl Send for Object {}
 
 impl Connection {
     pub fn client(name: &CStr) -> io::Result<Self> {
@@ -360,6 +359,10 @@ impl Message {
             .map_err(receive_error)
     }
 }
+
+// Retained XPC references may move between threads. No Rust reference to
+// mutable dictionary state is shared; incoming dictionaries are read-only.
+unsafe impl Send for Object {}
 
 impl Drop for Object {
     fn drop(&mut self) {

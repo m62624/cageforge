@@ -37,6 +37,12 @@ use crate::error::WindowsSetupVerificationError;
 use crate::filesystem::path::{ValidatedPath, ValidatedPathError};
 use crate::native_strings::wide_path;
 
+pub(crate) struct CapabilityStateSession<'store> {
+    store: &'store CapabilityStateStore,
+    lock: CapabilityLock,
+    state: CapabilityState,
+}
+
 #[derive(Clone)]
 pub(crate) struct CapabilityStateStore {
     state_path: PathBuf,
@@ -57,12 +63,6 @@ pub(crate) struct CapabilityLocalIpcLease {
 
 pub(crate) struct CapabilityUninstallGuard {
     lock: CapabilityLock,
-}
-
-pub(crate) struct CapabilityStateSession<'store> {
-    store: &'store CapabilityStateStore,
-    lock: CapabilityLock,
-    state: CapabilityState,
 }
 
 struct LocalSecurityDescriptor(PSECURITY_DESCRIPTOR);
@@ -129,14 +129,204 @@ pub(crate) enum CapabilityStateStoreError {
     ReadBackMismatch,
 }
 
-#[allow(unsafe_code)]
-impl Drop for LocalSecurityDescriptor {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                LocalFree(self.0 as HLOCAL);
+impl CapabilityStateSession<'_> {
+    pub(crate) fn owner_sid(&self) -> &str {
+        &self.store.owner_sid
+    }
+
+    pub(crate) fn ensure_authorities(
+        &mut self,
+        profile_sha256: &str,
+        roots: impl IntoIterator<Item = (PathBuf, CapabilityRole)>,
+    ) -> Result<Vec<String>, CapabilityStateStoreError> {
+        let mut authorities: Vec<(PathBuf, CapabilityRole)> = Vec::new();
+        for (path, role) in roots {
+            if !authorities.iter().any(|(existing_path, existing_role)| {
+                existing_role == &role
+                    && cageforge_path::paths_equal(existing_path.as_path(), path.as_path())
+            }) {
+                authorities.push((path, role));
             }
         }
+        let previous_count = self.state.entries.len();
+        let mut capabilities = Vec::with_capacity(authorities.len());
+        for (root, role) in authorities {
+            capabilities.push(
+                self.state
+                    .ensure_authority(profile_sha256, role, root)?
+                    .to_owned(),
+            );
+        }
+        // Existing authorities were verified when the locked session opened.
+        if self.state.entries.len() != previous_count {
+            self.persist()?;
+        }
+        Ok(capabilities)
+    }
+
+    pub(crate) fn read_base_sid(&self) -> Result<String, CapabilityStateStoreError> {
+        self.state.read_base_sid().map_err(Into::into)
+    }
+
+    pub(crate) fn pending_acl_path(&self) -> Option<&Path> {
+        self.state.pending_acl_path()
+    }
+
+    pub(crate) fn pending_inherited_acl_release(&self) -> Option<&ManagedAclObject> {
+        self.state.pending_inherited_acl_release()
+    }
+
+    pub(crate) fn begin_acl_mutation(
+        &mut self,
+        path: PathBuf,
+        identity: PersistedFileIdentity,
+        before: PersistedDacl,
+        after: PersistedDacl,
+    ) -> Result<(), CapabilityStateStoreError> {
+        self.state
+            .begin_acl_mutation(path, identity, before, after)?;
+        self.persist()
+    }
+
+    pub(crate) fn begin_inherited_acl_mutation(
+        &mut self,
+        path: PathBuf,
+        identity: PersistedFileIdentity,
+        before: PersistedDacl,
+        after: PersistedDacl,
+        parent: ManagedAclParent,
+    ) -> Result<(), CapabilityStateStoreError> {
+        self.state
+            .begin_inherited_acl_mutation(path, identity, before, after, parent)?;
+        self.persist()
+    }
+
+    pub(crate) fn resolve_acl_mutation(
+        &mut self,
+        identity: &PersistedFileIdentity,
+        actual: &PersistedDacl,
+    ) -> Result<AclMutationRecovery, CapabilityStateStoreError> {
+        let recovery = self.state.resolve_acl_mutation(identity, actual)?;
+        self.persist()?;
+        Ok(recovery)
+    }
+
+    pub(crate) fn begin_inherited_acl_release(
+        &mut self,
+        path: &Path,
+        identity: &PersistedFileIdentity,
+    ) -> Result<(), CapabilityStateStoreError> {
+        self.state.begin_inherited_acl_release(path, identity)?;
+        self.persist()
+    }
+
+    pub(crate) fn resolve_inherited_acl_release(
+        &mut self,
+        identity: &PersistedFileIdentity,
+        recovery: InheritedAclReleaseRecovery,
+    ) -> Result<(), CapabilityStateStoreError> {
+        self.state
+            .resolve_inherited_acl_release(identity, recovery)?;
+        self.persist()
+    }
+
+    pub(crate) fn managed_acl_objects(&self) -> &[ManagedAclObject] {
+        self.state.managed_acl_objects()
+    }
+
+    pub(crate) fn named_pipe_acl_objects(&self) -> &[NamedPipeAclObject] {
+        self.state.named_pipe_acl_objects()
+    }
+
+    pub(crate) fn resolve_named_pipe_acl(
+        &mut self,
+        name: &str,
+        actual: &PersistedDacl,
+    ) -> Result<(), CapabilityStateStoreError> {
+        self.state.resolve_named_pipe_acl(name, actual)?;
+        self.persist()
+    }
+
+    pub(crate) fn materialized_object(&self, path: &Path) -> Option<&MaterializedObject> {
+        self.state.materialized_object(path)
+    }
+
+    pub(crate) fn materialized_objects(&self) -> &[MaterializedObject] {
+        self.state.materialized_objects()
+    }
+
+    pub(crate) fn filesystem_cleanup_complete(&self) -> bool {
+        self.state.filesystem_cleanup_complete()
+    }
+
+    pub(crate) fn pending_materialization(&self) -> Option<PendingMaterializationView<'_>> {
+        self.state.pending_materialization()
+    }
+
+    pub(crate) fn begin_materialization(
+        &mut self,
+        path: PathBuf,
+        descriptor: PersistedDacl,
+        marker_path: PathBuf,
+        marker_descriptor: PersistedDacl,
+        marker_nonce: [u8; 32],
+    ) -> Result<(), CapabilityStateStoreError> {
+        self.state.begin_materialization(
+            path,
+            descriptor,
+            marker_path,
+            marker_descriptor,
+            marker_nonce,
+        )?;
+        self.persist()
+    }
+
+    pub(crate) fn resolve_materialization(
+        &mut self,
+        evidence: Option<MaterializationEvidence>,
+    ) -> Result<MaterializationRecovery, CapabilityStateStoreError> {
+        let recovery = self.state.resolve_materialization(evidence)?;
+        self.persist()?;
+        Ok(recovery)
+    }
+
+    pub(crate) fn pending_materialization_removal(
+        &self,
+    ) -> Option<PendingMaterializationRemovalView<'_>> {
+        self.state.pending_materialization_removal()
+    }
+
+    pub(crate) fn begin_materialization_removal(
+        &mut self,
+        path: &Path,
+    ) -> Result<(), CapabilityStateStoreError> {
+        self.state.begin_materialization_removal(path)?;
+        self.persist()
+    }
+
+    pub(crate) fn arm_materialized_directory_removal(
+        &mut self,
+        identity: &PersistedFileIdentity,
+    ) -> Result<(), CapabilityStateStoreError> {
+        self.state.arm_materialized_directory_removal(identity)?;
+        self.persist()
+    }
+
+    pub(crate) fn resolve_materialization_removal(
+        &mut self,
+        identity: &PersistedFileIdentity,
+    ) -> Result<(), CapabilityStateStoreError> {
+        self.state.resolve_materialization_removal(identity)?;
+        self.persist()
+    }
+
+    pub(crate) fn finish(self) -> Result<(), CapabilityStateStoreError> {
+        drop(self.lock);
+        Ok(())
+    }
+
+    fn persist(&self) -> Result<(), CapabilityStateStoreError> {
+        self.store.write_locked(&self.state)
     }
 }
 
@@ -396,6 +586,23 @@ impl CapabilityStateStore {
     }
 }
 
+impl CapabilityUninstallGuard {
+    pub(crate) fn release(self) {
+        drop(self.lock);
+    }
+}
+
+#[allow(unsafe_code)]
+impl Drop for LocalSecurityDescriptor {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                LocalFree(self.0 as HLOCAL);
+            }
+        }
+    }
+}
+
 fn remove_stale_replacement(path: &Path) -> Result<(), CapabilityStateStoreError> {
     match fs::symlink_metadata(path) {
         Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -482,211 +689,4 @@ fn state_file_security_descriptor(
         });
     }
     Ok(LocalSecurityDescriptor(descriptor))
-}
-
-impl CapabilityUninstallGuard {
-    pub(crate) fn release(self) {
-        drop(self.lock);
-    }
-}
-
-impl CapabilityStateSession<'_> {
-    pub(crate) fn owner_sid(&self) -> &str {
-        &self.store.owner_sid
-    }
-
-    pub(crate) fn ensure_authorities(
-        &mut self,
-        profile_sha256: &str,
-        roots: impl IntoIterator<Item = (PathBuf, CapabilityRole)>,
-    ) -> Result<Vec<String>, CapabilityStateStoreError> {
-        let mut authorities: Vec<(PathBuf, CapabilityRole)> = Vec::new();
-        for (path, role) in roots {
-            if !authorities.iter().any(|(existing_path, existing_role)| {
-                existing_role == &role
-                    && cageforge_path::paths_equal(existing_path.as_path(), path.as_path())
-            }) {
-                authorities.push((path, role));
-            }
-        }
-        let previous_count = self.state.entries.len();
-        let mut capabilities = Vec::with_capacity(authorities.len());
-        for (root, role) in authorities {
-            capabilities.push(
-                self.state
-                    .ensure_authority(profile_sha256, role, root)?
-                    .to_owned(),
-            );
-        }
-        // Existing authorities were verified when the locked session opened.
-        if self.state.entries.len() != previous_count {
-            self.persist()?;
-        }
-        Ok(capabilities)
-    }
-
-    pub(crate) fn read_base_sid(&self) -> Result<String, CapabilityStateStoreError> {
-        self.state.read_base_sid().map_err(Into::into)
-    }
-
-    pub(crate) fn pending_acl_path(&self) -> Option<&Path> {
-        self.state.pending_acl_path()
-    }
-
-    pub(crate) fn pending_inherited_acl_release(&self) -> Option<&ManagedAclObject> {
-        self.state.pending_inherited_acl_release()
-    }
-
-    pub(crate) fn begin_acl_mutation(
-        &mut self,
-        path: PathBuf,
-        identity: PersistedFileIdentity,
-        before: PersistedDacl,
-        after: PersistedDacl,
-    ) -> Result<(), CapabilityStateStoreError> {
-        self.state
-            .begin_acl_mutation(path, identity, before, after)?;
-        self.persist()
-    }
-
-    pub(crate) fn begin_inherited_acl_mutation(
-        &mut self,
-        path: PathBuf,
-        identity: PersistedFileIdentity,
-        before: PersistedDacl,
-        after: PersistedDacl,
-        parent: ManagedAclParent,
-    ) -> Result<(), CapabilityStateStoreError> {
-        self.state
-            .begin_inherited_acl_mutation(path, identity, before, after, parent)?;
-        self.persist()
-    }
-
-    pub(crate) fn resolve_acl_mutation(
-        &mut self,
-        identity: &PersistedFileIdentity,
-        actual: &PersistedDacl,
-    ) -> Result<AclMutationRecovery, CapabilityStateStoreError> {
-        let recovery = self.state.resolve_acl_mutation(identity, actual)?;
-        self.persist()?;
-        Ok(recovery)
-    }
-
-    pub(crate) fn begin_inherited_acl_release(
-        &mut self,
-        path: &Path,
-        identity: &PersistedFileIdentity,
-    ) -> Result<(), CapabilityStateStoreError> {
-        self.state.begin_inherited_acl_release(path, identity)?;
-        self.persist()
-    }
-
-    pub(crate) fn resolve_inherited_acl_release(
-        &mut self,
-        identity: &PersistedFileIdentity,
-        recovery: InheritedAclReleaseRecovery,
-    ) -> Result<(), CapabilityStateStoreError> {
-        self.state
-            .resolve_inherited_acl_release(identity, recovery)?;
-        self.persist()
-    }
-
-    pub(crate) fn managed_acl_objects(&self) -> &[ManagedAclObject] {
-        self.state.managed_acl_objects()
-    }
-
-    pub(crate) fn named_pipe_acl_objects(&self) -> &[NamedPipeAclObject] {
-        self.state.named_pipe_acl_objects()
-    }
-
-    pub(crate) fn resolve_named_pipe_acl(
-        &mut self,
-        name: &str,
-        actual: &PersistedDacl,
-    ) -> Result<(), CapabilityStateStoreError> {
-        self.state.resolve_named_pipe_acl(name, actual)?;
-        self.persist()
-    }
-
-    pub(crate) fn materialized_object(&self, path: &Path) -> Option<&MaterializedObject> {
-        self.state.materialized_object(path)
-    }
-
-    pub(crate) fn materialized_objects(&self) -> &[MaterializedObject] {
-        self.state.materialized_objects()
-    }
-
-    pub(crate) fn filesystem_cleanup_complete(&self) -> bool {
-        self.state.filesystem_cleanup_complete()
-    }
-
-    pub(crate) fn pending_materialization(&self) -> Option<PendingMaterializationView<'_>> {
-        self.state.pending_materialization()
-    }
-
-    pub(crate) fn begin_materialization(
-        &mut self,
-        path: PathBuf,
-        descriptor: PersistedDacl,
-        marker_path: PathBuf,
-        marker_descriptor: PersistedDacl,
-        marker_nonce: [u8; 32],
-    ) -> Result<(), CapabilityStateStoreError> {
-        self.state.begin_materialization(
-            path,
-            descriptor,
-            marker_path,
-            marker_descriptor,
-            marker_nonce,
-        )?;
-        self.persist()
-    }
-
-    pub(crate) fn resolve_materialization(
-        &mut self,
-        evidence: Option<MaterializationEvidence>,
-    ) -> Result<MaterializationRecovery, CapabilityStateStoreError> {
-        let recovery = self.state.resolve_materialization(evidence)?;
-        self.persist()?;
-        Ok(recovery)
-    }
-
-    pub(crate) fn pending_materialization_removal(
-        &self,
-    ) -> Option<PendingMaterializationRemovalView<'_>> {
-        self.state.pending_materialization_removal()
-    }
-
-    pub(crate) fn begin_materialization_removal(
-        &mut self,
-        path: &Path,
-    ) -> Result<(), CapabilityStateStoreError> {
-        self.state.begin_materialization_removal(path)?;
-        self.persist()
-    }
-
-    pub(crate) fn arm_materialized_directory_removal(
-        &mut self,
-        identity: &PersistedFileIdentity,
-    ) -> Result<(), CapabilityStateStoreError> {
-        self.state.arm_materialized_directory_removal(identity)?;
-        self.persist()
-    }
-
-    pub(crate) fn resolve_materialization_removal(
-        &mut self,
-        identity: &PersistedFileIdentity,
-    ) -> Result<(), CapabilityStateStoreError> {
-        self.state.resolve_materialization_removal(identity)?;
-        self.persist()
-    }
-
-    pub(crate) fn finish(self) -> Result<(), CapabilityStateStoreError> {
-        drop(self.lock);
-        Ok(())
-    }
-
-    fn persist(&self) -> Result<(), CapabilityStateStoreError> {
-        self.store.write_locked(&self.state)
-    }
 }

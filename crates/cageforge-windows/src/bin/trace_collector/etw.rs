@@ -11,48 +11,90 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread::{self, JoinHandle};
 use windows_sys::Win32::System::Diagnostics::Etw::*;
 use windows_sys::core::{GUID, PCWSTR, w};
+
 const PROVIDER: GUID = GUID::from_u128(0xedd08927_9cc4_4e65_b970_c2560fb5c289);
 const MAX_PENDING: usize = 8192;
-pub(super) type Scopes = Arc<Mutex<Vec<Weak<Scope>>>>;
-pub(super) struct Session {
-    handle: CONTROLTRACE_HANDLE,
-    worker: Option<JoinHandle<()>>,
-}
+
 struct Consumer {
     scopes: Scopes,
     drives: Vec<(String, char)>,
     pending: HashMap<u64, (Weak<Scope>, WindowsFileOpen)>,
 }
+
+pub(super) type Scopes = Arc<Mutex<Vec<Weak<Scope>>>>;
+
+pub(super) struct Session {
+    handle: CONTROLTRACE_HANDLE,
+    worker: Option<JoinHandle<()>>,
+}
+
 #[repr(C)]
 struct Properties {
     trace: EVENT_TRACE_PROPERTIES,
     name: [u16; 256],
 }
-impl Properties {
-    fn new() -> Self {
-        let mut p = Self {
-            trace: EVENT_TRACE_PROPERTIES::default(),
-            name: [0; 256],
+
+impl Consumer {
+    fn open(&mut self, event: &EVENT_RECORD) {
+        let Some(key) = key(event) else { return };
+        if let Some((old, _)) = self.pending.remove(&key)
+            && let Some(s) = old.upgrade()
+        {
+            s.drop_event();
+        }
+        let scopes = match self.scopes.lock() {
+            Ok(v) => v.clone(),
+            Err(_) => return,
         };
-        p.trace.Wnode.BufferSize = size_of::<Self>() as u32;
-        p.trace.Wnode.Flags = WNODE_FLAG_TRACED_GUID;
-        p.trace.Wnode.ClientContext = 2;
-        p.trace.LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
-        p.trace.BufferSize = 64;
-        p.trace.MinimumBuffers = 8;
-        p.trace.MaximumBuffers = 64;
-        p.trace.FlushTimer = 1;
-        p.trace.LoggerNameOffset = offset_of!(Self, name) as u32;
-        p
+        let pid = event.EventHeader.ProcessId;
+        let mut matches = scopes
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|s| s.includes(pid, event.EventHeader.TimeStamp as u64));
+        let Some(scope) = matches.next() else { return };
+        if matches.next().is_some() {
+            return;
+        }
+        if self.pending.len() >= MAX_PENDING {
+            self.pending.retain(|_, (s, _)| s.strong_count() != 0);
+        }
+        if self.pending.len() >= MAX_PENDING {
+            scope.drop_event();
+            return;
+        }
+        let Some(path) = path(event) else {
+            scope.drop_event();
+            return;
+        };
+        self.pending.insert(
+            key,
+            (
+                Arc::downgrade(&scope),
+                WindowsFileOpen {
+                    pid,
+                    path: display_path(path, &self.drives),
+                    ntstatus: 0,
+                },
+            ),
+        );
+    }
+    fn complete(&mut self, event: &EVENT_RECORD) {
+        let Some((scope, mut open)) = key(event).and_then(|k| self.pending.remove(&k)) else {
+            return;
+        };
+        let Some(scope) = scope.upgrade() else { return };
+        let mut code = [0; 4];
+        if !property(event, w!("Status"), &mut code) {
+            scope.drop_event();
+            return;
+        }
+        open.ntstatus = u32::from_le_bytes(code);
+        if scope.events.try_send(open).is_err() {
+            scope.drop_event();
+        }
     }
 }
-fn check(code: u32) -> io::Result<()> {
-    if code == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::from_raw_os_error(code as i32))
-    }
-}
+
 impl Session {
     pub(super) fn start(name: &str, scopes: Scopes) -> io::Result<Self> {
         let mut name = super::wide(name);
@@ -124,6 +166,7 @@ impl Session {
         }
     }
 }
+
 impl Drop for Session {
     fn drop(&mut self) {
         unsafe {
@@ -139,6 +182,34 @@ impl Drop for Session {
         }
     }
 }
+
+impl Properties {
+    fn new() -> Self {
+        let mut p = Self {
+            trace: EVENT_TRACE_PROPERTIES::default(),
+            name: [0; 256],
+        };
+        p.trace.Wnode.BufferSize = size_of::<Self>() as u32;
+        p.trace.Wnode.Flags = WNODE_FLAG_TRACED_GUID;
+        p.trace.Wnode.ClientContext = 2;
+        p.trace.LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
+        p.trace.BufferSize = 64;
+        p.trace.MinimumBuffers = 8;
+        p.trace.MaximumBuffers = 64;
+        p.trace.FlushTimer = 1;
+        p.trace.LoggerNameOffset = offset_of!(Self, name) as u32;
+        p
+    }
+}
+
+fn check(code: u32) -> io::Result<()> {
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(code as i32))
+    }
+}
+
 unsafe extern "system" fn record(raw: *mut EVENT_RECORD) {
     if raw.is_null() {
         return;
@@ -242,66 +313,6 @@ fn display_path(path: String, drives: &[(String, char)]) -> String {
         }
     }
     path
-}
-impl Consumer {
-    fn open(&mut self, event: &EVENT_RECORD) {
-        let Some(key) = key(event) else { return };
-        if let Some((old, _)) = self.pending.remove(&key)
-            && let Some(s) = old.upgrade()
-        {
-            s.drop_event();
-        }
-        let scopes = match self.scopes.lock() {
-            Ok(v) => v.clone(),
-            Err(_) => return,
-        };
-        let pid = event.EventHeader.ProcessId;
-        let mut matches = scopes
-            .iter()
-            .filter_map(Weak::upgrade)
-            .filter(|s| s.includes(pid, event.EventHeader.TimeStamp as u64));
-        let Some(scope) = matches.next() else { return };
-        if matches.next().is_some() {
-            return;
-        }
-        if self.pending.len() >= MAX_PENDING {
-            self.pending.retain(|_, (s, _)| s.strong_count() != 0);
-        }
-        if self.pending.len() >= MAX_PENDING {
-            scope.drop_event();
-            return;
-        }
-        let Some(path) = path(event) else {
-            scope.drop_event();
-            return;
-        };
-        self.pending.insert(
-            key,
-            (
-                Arc::downgrade(&scope),
-                WindowsFileOpen {
-                    pid,
-                    path: display_path(path, &self.drives),
-                    ntstatus: 0,
-                },
-            ),
-        );
-    }
-    fn complete(&mut self, event: &EVENT_RECORD) {
-        let Some((scope, mut open)) = key(event).and_then(|k| self.pending.remove(&k)) else {
-            return;
-        };
-        let Some(scope) = scope.upgrade() else { return };
-        let mut code = [0; 4];
-        if !property(event, w!("Status"), &mut code) {
-            scope.drop_event();
-            return;
-        }
-        open.ntstatus = u32::from_le_bytes(code);
-        if scope.events.try_send(open).is_err() {
-            scope.drop_event();
-        }
-    }
 }
 
 #[cfg(test)]

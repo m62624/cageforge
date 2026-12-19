@@ -37,12 +37,13 @@ const FD_FLAGS: [&str; 3] = [
 
 const PRIVATE_RUNTIME_ROOT: &str = "/dev/.cageforge-runtime";
 
-#[derive(Debug)]
-pub(crate) struct FilesystemPlan {
-    pub(crate) args: Vec<OsString>,
-    pub(crate) preserved_files: Vec<File>,
-    synthetic_targets: Vec<SyntheticMountTarget>,
-    protected_create_paths: Vec<PathBuf>,
+struct LayerMountCollector<'scope, 'request> {
+    backend: &'scope LinuxBackend,
+    prepared: &'scope PreparedBackendRequest<'request, LinuxBackend>,
+    context: &'scope cageforge_policy_compose::EffectivePathContext,
+    glob_scan_max_depth: Option<NonZeroUsize>,
+    mounts: &'scope mut BTreeMap<PathBuf, Mount>,
+    protected_paths: &'scope mut BTreeSet<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,13 +54,108 @@ enum Mount {
     Deny,
 }
 
-struct LayerMountCollector<'scope, 'request> {
-    backend: &'scope LinuxBackend,
-    prepared: &'scope PreparedBackendRequest<'request, LinuxBackend>,
-    context: &'scope cageforge_policy_compose::EffectivePathContext,
-    glob_scan_max_depth: Option<NonZeroUsize>,
-    mounts: &'scope mut BTreeMap<PathBuf, Mount>,
-    protected_paths: &'scope mut BTreeSet<PathBuf>,
+#[derive(Debug)]
+pub(crate) struct FilesystemPlan {
+    pub(crate) args: Vec<OsString>,
+    pub(crate) preserved_files: Vec<File>,
+    synthetic_targets: Vec<SyntheticMountTarget>,
+    protected_create_paths: Vec<PathBuf>,
+}
+
+impl<'scope, 'request> LayerMountCollector<'scope, 'request> {
+    fn new(
+        backend: &'scope LinuxBackend,
+        prepared: &'scope PreparedBackendRequest<'request, LinuxBackend>,
+        context: &'scope cageforge_policy_compose::EffectivePathContext,
+        glob_scan_max_depth: Option<NonZeroUsize>,
+        mounts: &'scope mut BTreeMap<PathBuf, Mount>,
+        protected_paths: &'scope mut BTreeSet<PathBuf>,
+    ) -> Self {
+        Self {
+            backend,
+            prepared,
+            context,
+            glob_scan_max_depth,
+            mounts,
+            protected_paths,
+        }
+    }
+
+    fn collect(&mut self, layer: EffectiveFilesystemLayer<'_>) -> Result<(), LinuxBackendError> {
+        self.protected_paths
+            .extend(layer.protected_relative_paths().iter().cloned());
+        for rule in layer.entries() {
+            match rule.target() {
+                FilesystemTarget::Scope(selector) => {
+                    for path in self.context.resolve(selector) {
+                        add_scope_mount(
+                            self.backend,
+                            self.prepared,
+                            &path,
+                            rule.missing_path_behavior(),
+                            self.mounts,
+                        )?;
+                        for subpath in rule.read_only_subpaths() {
+                            for subpath in self.context.resolve(subpath) {
+                                if is_within(&subpath, &path) {
+                                    add_read_only_path(
+                                        self.backend,
+                                        self.prepared,
+                                        &subpath,
+                                        self.mounts,
+                                    )?;
+                                }
+                            }
+                        }
+                    }
+                }
+                FilesystemTarget::Glob(pattern) => {
+                    for (path, directly_matched) in
+                        glob::expand(pattern, self.context, self.glob_scan_max_depth)?
+                    {
+                        if directly_matched
+                            && self
+                                .prepared
+                                .filesystem_access_for_path(self.backend, &path)?
+                                != FilesystemDecision::Deny
+                        {
+                            return Err(LinuxBackendError::PolicyLoweringMismatch {
+                                path,
+                                expected: PolicyLoweringExpectation::DenyGlobMatch,
+                            });
+                        }
+                        insert_mount(self.mounts, path, Mount::Deny);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Mount {
+    fn is_bind(self) -> bool {
+        matches!(self, Self::Read | Self::Write)
+    }
+
+    fn is_mask(self) -> bool {
+        matches!(self, Self::ReadOnly | Self::Deny)
+    }
+
+    fn access(self) -> AccessMode {
+        match self {
+            Self::Read | Self::ReadOnly | Self::Deny => AccessMode::Read,
+            Self::Write => AccessMode::Write,
+        }
+    }
+
+    fn effective_bind_access(self) -> Option<AccessMode> {
+        match self {
+            Self::Read | Self::ReadOnly => Some(AccessMode::Read),
+            Self::Write => Some(AccessMode::Write),
+            Self::Deny => None,
+        }
+    }
 }
 
 impl FilesystemPlan {
@@ -105,31 +201,6 @@ impl FilesystemPlan {
 
     pub(crate) fn take_protected_create_paths(&mut self) -> Vec<PathBuf> {
         std::mem::take(&mut self.protected_create_paths)
-    }
-}
-
-impl Mount {
-    fn is_bind(self) -> bool {
-        matches!(self, Self::Read | Self::Write)
-    }
-
-    fn is_mask(self) -> bool {
-        matches!(self, Self::ReadOnly | Self::Deny)
-    }
-
-    fn access(self) -> AccessMode {
-        match self {
-            Self::Read | Self::ReadOnly | Self::Deny => AccessMode::Read,
-            Self::Write => AccessMode::Write,
-        }
-    }
-
-    fn effective_bind_access(self) -> Option<AccessMode> {
-        match self {
-            Self::Read | Self::ReadOnly => Some(AccessMode::Read),
-            Self::Write => Some(AccessMode::Write),
-            Self::Deny => None,
-        }
     }
 }
 
@@ -294,77 +365,6 @@ pub(crate) fn lower<'a>(
         synthetic_targets,
         protected_create_paths: protected_create_paths.into_iter().collect(),
     })
-}
-
-impl<'scope, 'request> LayerMountCollector<'scope, 'request> {
-    fn new(
-        backend: &'scope LinuxBackend,
-        prepared: &'scope PreparedBackendRequest<'request, LinuxBackend>,
-        context: &'scope cageforge_policy_compose::EffectivePathContext,
-        glob_scan_max_depth: Option<NonZeroUsize>,
-        mounts: &'scope mut BTreeMap<PathBuf, Mount>,
-        protected_paths: &'scope mut BTreeSet<PathBuf>,
-    ) -> Self {
-        Self {
-            backend,
-            prepared,
-            context,
-            glob_scan_max_depth,
-            mounts,
-            protected_paths,
-        }
-    }
-
-    fn collect(&mut self, layer: EffectiveFilesystemLayer<'_>) -> Result<(), LinuxBackendError> {
-        self.protected_paths
-            .extend(layer.protected_relative_paths().iter().cloned());
-        for rule in layer.entries() {
-            match rule.target() {
-                FilesystemTarget::Scope(selector) => {
-                    for path in self.context.resolve(selector) {
-                        add_scope_mount(
-                            self.backend,
-                            self.prepared,
-                            &path,
-                            rule.missing_path_behavior(),
-                            self.mounts,
-                        )?;
-                        for subpath in rule.read_only_subpaths() {
-                            for subpath in self.context.resolve(subpath) {
-                                if is_within(&subpath, &path) {
-                                    add_read_only_path(
-                                        self.backend,
-                                        self.prepared,
-                                        &subpath,
-                                        self.mounts,
-                                    )?;
-                                }
-                            }
-                        }
-                    }
-                }
-                FilesystemTarget::Glob(pattern) => {
-                    for (path, directly_matched) in
-                        glob::expand(pattern, self.context, self.glob_scan_max_depth)?
-                    {
-                        if directly_matched
-                            && self
-                                .prepared
-                                .filesystem_access_for_path(self.backend, &path)?
-                                != FilesystemDecision::Deny
-                        {
-                            return Err(LinuxBackendError::PolicyLoweringMismatch {
-                                path,
-                                expected: PolicyLoweringExpectation::DenyGlobMatch,
-                            });
-                        }
-                        insert_mount(self.mounts, path, Mount::Deny);
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
 }
 
 fn add_scope_mount<'a>(

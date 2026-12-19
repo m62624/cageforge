@@ -22,6 +22,26 @@ use crate::model::{
     RawPlatformProfile, RawProfile, RawRuntime, RawStdio, RawTimeout,
 };
 
+pub(crate) struct ProfileMerger {
+    dialect: PathDialect,
+    merged: MergedProfile,
+    workspace_roots: HashMap<PlatformPathKey, String>,
+    protected_paths: HashSet<PlatformPathKey>,
+    filesystem_rules: HashMap<FilesystemRuleKey, usize>,
+    domain_rules: HashMap<String, usize>,
+    unix_sockets: HashMap<PlatformPathKey, usize>,
+    local_ipc_unix_sockets: HashMap<PlatformPathKey, usize>,
+    executable_roots: HashMap<PlatformPathKey, usize>,
+    environment_filters: HashMap<EnvironmentFilterKey, String>,
+    environment_overrides: BTreeMap<EnvironmentNameKey, (String, Option<String>)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum FilesystemRuleKey {
+    Selector(RawFilesystemTarget, SelectorKey),
+    Glob(RawFilesystemTarget, GlobKey),
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MergedProfile {
     pub(crate) description: Option<String>,
@@ -32,12 +52,6 @@ pub(crate) struct MergedProfile {
     pub(crate) command: Option<RawCommand>,
     pub(crate) approval: Option<RawApproval>,
     pub(crate) runtime: Option<RawRuntime>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) enum FilesystemRuleKey {
-    Selector(RawFilesystemTarget, SelectorKey),
-    Glob(RawFilesystemTarget, GlobKey),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -58,20 +72,6 @@ pub(crate) enum GlobKey {
 pub(crate) enum EnvironmentFilterKey {
     Valid(EnvironmentPattern),
     Invalid(String),
-}
-
-pub(crate) struct ProfileMerger {
-    dialect: PathDialect,
-    merged: MergedProfile,
-    workspace_roots: HashMap<PlatformPathKey, String>,
-    protected_paths: HashSet<PlatformPathKey>,
-    filesystem_rules: HashMap<FilesystemRuleKey, usize>,
-    domain_rules: HashMap<String, usize>,
-    unix_sockets: HashMap<PlatformPathKey, usize>,
-    local_ipc_unix_sockets: HashMap<PlatformPathKey, usize>,
-    executable_roots: HashMap<PlatformPathKey, usize>,
-    environment_filters: HashMap<EnvironmentFilterKey, String>,
-    environment_overrides: BTreeMap<EnvironmentNameKey, (String, Option<String>)>,
 }
 
 impl ProfileMerger {

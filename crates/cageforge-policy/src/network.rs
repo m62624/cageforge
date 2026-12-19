@@ -9,6 +9,7 @@
 //! checked address.
 
 mod domain;
+mod model;
 
 use domain::{
     compile_domain_matcher, normalize_domain, normalize_domain_pattern, parse_ip_literal,
@@ -18,20 +19,17 @@ use domain::{
 use crate::PolicyError;
 use crate::{LocalIpcEndpoint, PathSelector};
 use cageforge_path::{NativePathKey, paths_equal};
-use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::Path;
-use std::path::PathBuf;
-
-mod model;
-
 use model::DomainMatcher;
 pub use model::{
     AuthorizedSocketAddr, ConnectionAuthorization, DomainAccess, DomainMode, DomainRule,
     LocalIpcRule, LocalNetworkAccess, NetworkDecision, NetworkMode, NetworkPolicy,
     ResolvedNetworkTarget, UnixSocketMode, UnixSocketRule, WindowsNamedPipeMode,
 };
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::Path;
+use std::path::PathBuf;
 
 impl NetworkDecision {
     pub(crate) const fn is_allowed(self) -> bool {

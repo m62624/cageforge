@@ -6,15 +6,6 @@ use std::io;
 
 use thiserror::Error;
 
-/// Effective network requirement that this TCP gateway cannot own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum UnsupportedNetworkRequirement {
-    /// The policy disables networking and needs no outbound gateway.
-    DisabledMode,
-    /// Enforcement belongs to a separately trusted external boundary.
-    ExternalMode,
-}
-
 /// Errors produced by gateway construction or one ingress connection.
 #[derive(Debug, Error)]
 pub enum GatewayError {
@@ -206,17 +197,26 @@ pub enum GatewayError {
     },
 }
 
+/// Effective network requirement that this TCP gateway cannot own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UnsupportedNetworkRequirement {
+    /// The policy disables networking and needs no outbound gateway.
+    DisabledMode,
+    /// Enforcement belongs to a separately trusted external boundary.
+    ExternalMode,
+}
+
+impl From<io::Error> for GatewayError {
+    fn from(source: io::Error) -> Self {
+        Self::Io { source }
+    }
+}
+
 impl std::fmt::Display for UnsupportedNetworkRequirement {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::DisabledMode => formatter.write_str("disabled network mode"),
             Self::ExternalMode => formatter.write_str("external network enforcement"),
         }
-    }
-}
-
-impl From<io::Error> for GatewayError {
-    fn from(source: io::Error) -> Self {
-        Self::Io { source }
     }
 }

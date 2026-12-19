@@ -14,15 +14,15 @@ use crate::error::LinuxBackendError;
 
 const TIMEOUT_THREAD_NAME: &str = "cageforge-timeout";
 
-enum Control {
-    Cancel,
-}
-
 pub(crate) struct TimeoutWatchdog {
     cancel: Option<Sender<Control>>,
     timed_out: Arc<AtomicBool>,
     error: Receiver<io::Error>,
     thread: Option<JoinHandle<()>>,
+}
+
+enum Control {
+    Cancel,
 }
 
 impl TimeoutWatchdog {

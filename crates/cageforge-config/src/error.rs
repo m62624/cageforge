@@ -15,35 +15,6 @@ use thiserror::Error;
 
 pub(crate) const WINDOWS_PIPE_LIST_UNSUPPORTED: &str = "Windows profiles do not support named_pipes lists. Remove the list. Keep strict when pipe isolation is required, or explicitly select windows_named_pipe_mode = \"os_policy\" to use Windows pipe permissions.";
 
-/// A byte-based location in the source TOML document.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct SourceLocation {
-    /// One-based line number.
-    pub line: usize,
-    /// One-based column number.
-    pub column: usize,
-    /// Zero-based byte offset into the source document.
-    pub offset: usize,
-    /// Number of bytes covered by the parser span.
-    pub length: usize,
-}
-
-/// Context attached to a configuration failure after the source document has
-/// been identified. The context is diagnostic metadata; it never changes the
-/// policy value that failed validation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ConfigErrorContext {
-    /// The TOML file, when the document came from a file.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub config_path: Option<PathBuf>,
-    /// The platform overlay being resolved, when one was selected.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub platform: Option<PlatformId>,
-    /// The source span for the logical field, when it can be located.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub location: Option<SourceLocation>,
-}
-
 /// Errors returned while parsing or resolving a Cageforge configuration.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ConfigError {
@@ -160,6 +131,35 @@ pub enum ConfigError {
         /// File and platform context for this diagnostic.
         context: Option<Box<ConfigErrorContext>>,
     },
+}
+
+/// Context attached to a configuration failure after the source document has
+/// been identified. The context is diagnostic metadata; it never changes the
+/// policy value that failed validation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConfigErrorContext {
+    /// The TOML file, when the document came from a file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config_path: Option<PathBuf>,
+    /// The platform overlay being resolved, when one was selected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<PlatformId>,
+    /// The source span for the logical field, when it can be located.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<SourceLocation>,
+}
+
+/// A byte-based location in the source TOML document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SourceLocation {
+    /// One-based line number.
+    pub line: usize,
+    /// One-based column number.
+    pub column: usize,
+    /// Zero-based byte offset into the source document.
+    pub offset: usize,
+    /// Number of bytes covered by the parser span.
+    pub length: usize,
 }
 
 impl ConfigError {

@@ -62,15 +62,6 @@ struct AclBounds {
     end: usize,
 }
 
-#[allow(unsafe_code)]
-impl Drop for Engine {
-    fn drop(&mut self) {
-        unsafe {
-            FwpmEngineClose0(self.0);
-        }
-    }
-}
-
 impl Engine {
     #[allow(unsafe_code)]
     fn open() -> Result<Self, WindowsSetupVerificationError> {
@@ -96,12 +87,10 @@ impl Engine {
 }
 
 #[allow(unsafe_code)]
-impl Drop for LocalSid {
+impl Drop for Engine {
     fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                LocalFree(self.0 as HLOCAL);
-            }
+        unsafe {
+            FwpmEngineClose0(self.0);
         }
     }
 }
@@ -115,6 +104,17 @@ impl LocalSid {
             None
         } else {
             Some(Self(sid))
+        }
+    }
+}
+
+#[allow(unsafe_code)]
+impl Drop for LocalSid {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                LocalFree(self.0 as HLOCAL);
+            }
         }
     }
 }

@@ -20,6 +20,24 @@ const LOOPBACK_INTERFACE_NAME: &[u8] = b"lo";
 const BRIDGE_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const NETWORK_BRIDGE_THREAD_NAME: &str = "cageforge-network-bridge";
 
+const HTTP_PROXY_ENV_KEYS: &[&str] = &[
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "WS_PROXY",
+    "WSS_PROXY",
+    "FTP_PROXY",
+    "YARN_HTTP_PROXY",
+    "YARN_HTTPS_PROXY",
+    "NPM_CONFIG_HTTP_PROXY",
+    "NPM_CONFIG_HTTPS_PROXY",
+    "NPM_CONFIG_PROXY",
+    "BUNDLE_HTTP_PROXY",
+    "BUNDLE_HTTPS_PROXY",
+    "PIP_PROXY",
+    "DOCKER_HTTP_PROXY",
+    "DOCKER_HTTPS_PROXY",
+];
+
 pub(super) struct LocalGatewayBridge {
     port: u16,
     pid: libc::pid_t,
@@ -175,24 +193,6 @@ fn wait_for_readable(file: &File, timeout: Duration) -> Result<(), LinuxBridgeEr
         }
     }
 }
-
-const HTTP_PROXY_ENV_KEYS: &[&str] = &[
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "WS_PROXY",
-    "WSS_PROXY",
-    "FTP_PROXY",
-    "YARN_HTTP_PROXY",
-    "YARN_HTTPS_PROXY",
-    "NPM_CONFIG_HTTP_PROXY",
-    "NPM_CONFIG_HTTPS_PROXY",
-    "NPM_CONFIG_PROXY",
-    "BUNDLE_HTTP_PROXY",
-    "BUNDLE_HTTPS_PROXY",
-    "PIP_PROXY",
-    "DOCKER_HTTP_PROXY",
-    "DOCKER_HTTPS_PROXY",
-];
 
 fn run_bridge(
     socket_path: &Path,

@@ -24,6 +24,12 @@ pub(crate) struct AccessReport {
     pub(crate) live_dropped: u64,
 }
 
+/// Receives one packet per syscall on a private socketpair, independently of wait().
+pub(crate) struct LiveReader {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
 impl AccessReport {
     pub(crate) fn send(&self, channel: &impl AsRawFd) {
         let Ok(data) = serde_json::to_vec(self) else {
@@ -55,12 +61,6 @@ impl AccessReport {
         }
         serde_json::from_slice(&data).ok()
     }
-}
-
-/// Receives one packet per syscall on a private socketpair, independently of wait().
-pub(crate) struct LiveReader {
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    worker: Option<std::thread::JoinHandle<()>>,
 }
 
 impl LiveReader {

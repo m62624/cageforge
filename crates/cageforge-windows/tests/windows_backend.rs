@@ -101,13 +101,6 @@ const FIXTURE_IO_TIMEOUT: Duration = Duration::from_secs(30);
 
 static SETUP_TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-fn assert_send_sync<T: Send + Sync>() {}
-
-#[test]
-fn backend_can_be_shared_through_arc_between_threads() {
-    assert_send_sync::<Arc<WindowsBackend>>();
-}
-
 struct SetupCleanup<'a> {
     setup: &'a WindowsSetup,
     armed: bool,
@@ -116,6 +109,11 @@ struct SetupCleanup<'a> {
 struct WaitChainSession(*mut c_void);
 
 struct LocalSecurityDescriptor(*mut c_void);
+
+struct TestNamedPipeServer {
+    stop_sender: mpsc::Sender<()>,
+    connected: Option<thread::JoinHandle<Result<bool, String>>>,
+}
 
 impl Drop for SetupCleanup<'_> {
     fn drop(&mut self) {
@@ -141,6 +139,33 @@ impl Drop for LocalSecurityDescriptor {
             unsafe { LocalFree(self.0 as HLOCAL) };
         }
     }
+}
+
+impl TestNamedPipeServer {
+    fn finish(mut self) -> Result<bool, String> {
+        let _ = self.stop_sender.send(());
+        self.connected
+            .take()
+            .ok_or_else(|| "named-pipe server thread was already joined".to_string())?
+            .join()
+            .map_err(|_| "named-pipe server thread panicked".to_string())?
+    }
+}
+
+impl Drop for TestNamedPipeServer {
+    fn drop(&mut self) {
+        let _ = self.stop_sender.send(());
+        if let Some(thread) = self.connected.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn assert_send_sync<T: Send + Sync>() {}
+
+#[test]
+fn backend_can_be_shared_through_arc_between_threads() {
+    assert_send_sync::<Arc<WindowsBackend>>();
 }
 
 fn restricted_request_with_environment(
@@ -287,31 +312,6 @@ fn setup_test_lock() -> std::sync::MutexGuard<'static, ()> {
         .get_or_init(|| Mutex::new(()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-struct TestNamedPipeServer {
-    stop_sender: mpsc::Sender<()>,
-    connected: Option<thread::JoinHandle<Result<bool, String>>>,
-}
-
-impl TestNamedPipeServer {
-    fn finish(mut self) -> Result<bool, String> {
-        let _ = self.stop_sender.send(());
-        self.connected
-            .take()
-            .ok_or_else(|| "named-pipe server thread was already joined".to_string())?
-            .join()
-            .map_err(|_| "named-pipe server thread panicked".to_string())?
-    }
-}
-
-impl Drop for TestNamedPipeServer {
-    fn drop(&mut self) {
-        let _ = self.stop_sender.send(());
-        if let Some(thread) = self.connected.take() {
-            let _ = thread.join();
-        }
-    }
 }
 
 #[allow(unsafe_code)]

@@ -18,6 +18,14 @@ use serde::Deserialize;
 
 const DEFAULT_CONFIG: &str = "upstream-review.toml";
 
+#[derive(Debug)]
+struct Repository {
+    cageforge_root: PathBuf,
+    config_path: PathBuf,
+    config: Config,
+    upstream_path_override: Option<PathBuf>,
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "cageforge-review",
@@ -35,6 +43,14 @@ struct Cli {
 
     #[command(subcommand)]
     command: CommandKind,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    upstream: Upstream,
+    #[serde(default)]
+    scope: Vec<Scope>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -57,14 +73,6 @@ enum CommandKind {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Config {
-    upstream: Upstream,
-    #[serde(default)]
-    scope: Vec<Scope>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Upstream {
     repository: String,
     path: PathBuf,
@@ -80,44 +88,6 @@ struct Scope {
     upstream_paths: Vec<String>,
     #[serde(default)]
     local_paths: Vec<String>,
-}
-
-#[derive(Debug)]
-struct Repository {
-    cageforge_root: PathBuf,
-    config_path: PathBuf,
-    config: Config,
-    upstream_path_override: Option<PathBuf>,
-}
-
-impl CommandKind {
-    fn execute(self, repository: &Repository) -> Result<(), String> {
-        match self {
-            Self::Status => status(repository),
-            Self::Check => check(repository),
-            Self::Diff { to, scopes } => diff(repository, to, scopes),
-        }
-    }
-}
-
-fn main() -> ExitCode {
-    let cli = Cli::parse();
-
-    match run(cli) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("error: {error}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
-fn run(cli: Cli) -> Result<(), String> {
-    let repository = Repository::load(&cli.config, cli.upstream_path)?;
-    validate_config(&repository.config)?;
-    validate_local_paths(&repository)?;
-
-    cli.command.execute(&repository)
 }
 
 impl Repository {
@@ -183,6 +153,36 @@ impl Repository {
     fn upstream_ref(&self) -> String {
         self.config.upstream.branch.clone()
     }
+}
+
+impl CommandKind {
+    fn execute(self, repository: &Repository) -> Result<(), String> {
+        match self {
+            Self::Status => status(repository),
+            Self::Check => check(repository),
+            Self::Diff { to, scopes } => diff(repository, to, scopes),
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+
+    match run(cli) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<(), String> {
+    let repository = Repository::load(&cli.config, cli.upstream_path)?;
+    validate_config(&repository.config)?;
+    validate_local_paths(&repository)?;
+
+    cli.command.execute(&repository)
 }
 
 fn validate_config(config: &Config) -> Result<(), String> {

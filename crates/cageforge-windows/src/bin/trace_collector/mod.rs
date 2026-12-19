@@ -5,6 +5,7 @@
 mod authority;
 mod etw;
 mod pipe;
+
 use crate::native_strings::wide;
 use std::ffi::c_void;
 use std::io;
@@ -18,9 +19,21 @@ use windows_sys::Win32::Security::Authorization::*;
 use windows_sys::Win32::Security::*;
 use windows_sys::Win32::System::Services::*;
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
 static STOP: AtomicBool = AtomicBool::new(false);
 const IDLE: Duration = Duration::from_secs(4);
 const PREFIX: &str = "Cageforge.KernelFile.";
+
+struct Local(*mut c_void);
+
+impl Drop for Local {
+    fn drop(&mut self) {
+        unsafe {
+            LocalFree(self.0);
+        }
+    }
+}
+
 pub(super) fn dispatch() -> io::Result<()> {
     let mut name = wide("Cageforge.KernelFile");
     let table = [
@@ -79,14 +92,7 @@ unsafe extern "system" fn entry(argc: u32, argv: *mut *mut u16) {
         }),
     );
 }
-struct Local(*mut c_void);
-impl Drop for Local {
-    fn drop(&mut self) {
-        unsafe {
-            LocalFree(self.0);
-        }
-    }
-}
+
 fn wait_access(owner: &str) -> io::Result<Vec<u8>> {
     let mut sid = ptr::null_mut();
     if unsafe { ConvertStringSidToSidW(wide(owner).as_ptr(), &mut sid) } == 0 {

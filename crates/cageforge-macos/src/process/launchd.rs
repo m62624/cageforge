@@ -2,6 +2,9 @@
 
 //! Per-launch unprivileged launchd service and authenticated process owner.
 
+#[path = "launchd/storage.rs"]
+mod storage;
+
 use std::{
     ffi::{CStr, CString},
     fs::{self, File},
@@ -19,11 +22,8 @@ use std::{
 };
 
 use cageforge_command::{StdioMode, StdioSpec};
-use thiserror::Error;
-
-#[path = "launchd/storage.rs"]
-mod storage;
 pub use storage::StorageError;
+use thiserror::Error;
 
 use super::{
     coalition::{Coalition, CoalitionError},
@@ -59,29 +59,6 @@ struct Resources {
     job: Option<Job>,
     gateway: Option<GatewayRuntime>,
     finished: bool,
-}
-
-struct Streams {
-    stdin: Option<ChildStdin>,
-    stdout: Option<ChildStdout>,
-    stderr: Option<ChildStderr>,
-}
-
-struct Job {
-    root: storage::Directory,
-    target: String,
-    service: CString,
-    removed: bool,
-}
-
-struct HelperBoundary {
-    coalition: Coalition,
-    child: Option<std::process::Child>,
-    reservation: Option<File>,
-    deadline: Option<Instant>,
-    completion: Option<(i32, bool)>,
-    stopping: bool,
-    cleaned: bool,
 }
 
 /// Failure while registering, authenticating, or supervising a per-launch helper.
@@ -148,6 +125,19 @@ pub enum LaunchError {
     RecoveryOwned,
 }
 
+struct Streams {
+    stdin: Option<ChildStdin>,
+    stdout: Option<ChildStdout>,
+    stderr: Option<ChildStderr>,
+}
+
+struct Job {
+    root: storage::Directory,
+    target: String,
+    service: CString,
+    removed: bool,
+}
+
 /// Native operation associated with a macOS helper error.
 #[derive(Debug)]
 pub enum Operation {
@@ -169,6 +159,16 @@ pub enum Operation {
     ProcessWait,
     /// Terminate all coalition members and release enforcement resources.
     Cleanup,
+}
+
+struct HelperBoundary {
+    coalition: Coalition,
+    child: Option<std::process::Child>,
+    reservation: Option<File>,
+    deadline: Option<Instant>,
+    completion: Option<(i32, bool)>,
+    stopping: bool,
+    cleaned: bool,
 }
 
 impl Session {

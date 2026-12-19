@@ -2,6 +2,14 @@
 
 //! Linux process hardening applied to the Bubblewrap boundary.
 
+#[cfg(all(
+    target_env = "gnu",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+mod access_observation;
+mod bridge;
+mod environment;
+pub(crate) mod offline_ipc;
 mod seccomp;
 
 use seccomp::{build_clone3_compatibility_filter, build_filter, build_local_ipc_trace_filter};
@@ -20,18 +28,6 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, ExitStatus};
 
-use seccompiler::{BpfProgram, apply_filter};
-
-pub(crate) mod offline_ipc;
-
-#[cfg(all(
-    target_env = "gnu",
-    any(target_arch = "x86_64", target_arch = "aarch64")
-))]
-mod access_observation;
-mod bridge;
-mod environment;
-
 use crate::error::{
     LinuxHardeningError, LinuxHardeningOperation, LinuxHelperRuntimeFailure,
     LinuxHelperRuntimeFailureKind, LinuxHelperSetupFailure, LinuxHelperSetupFailureKind,
@@ -47,6 +43,16 @@ use crate::helper_protocol::{
 use crate::local_ipc::{LocalIpcPolicy, read_frame};
 use bridge::LocalGatewayBridge;
 use environment::read_environment;
+use seccompiler::{BpfProgram, apply_filter};
+
+const KEYCTL_JOIN_SESSION_KEYRING: libc::c_long = 1;
+
+// Linux UAPI keeps these ptrace request numbers stable across the supported
+// architectures, while libc does not expose the legacy names on aarch64.
+#[cfg(target_os = "linux")]
+const PTRACE_GETREGS_REQUEST: libc::c_uint = 12;
+#[cfg(target_os = "linux")]
+const PTRACE_SETREGS_REQUEST: libc::c_uint = 13;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NetworkHardeningMode {
@@ -79,6 +85,19 @@ struct SeccompApplyError {
     source: seccompiler::Error,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct TracedSyscall {
+    number: libc::c_long,
+    address: usize,
+    address_length: usize,
+}
+
+enum TracedEndpoint {
+    NonUnix,
+    UnixPath(Vec<u8>),
+    Invalid,
+}
+
 impl fmt::Display for SeccompApplyError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -94,8 +113,6 @@ impl StdError for SeccompApplyError {
         Some(&self.source)
     }
 }
-
-const KEYCTL_JOIN_SESSION_KEYRING: libc::c_long = 1;
 
 /// Applies hardening to the trusted helper and prepares the command filter.
 fn prepare_hardening(
@@ -635,26 +652,6 @@ fn finish_trace_stop(result: Result<(), LinuxHardeningError>) -> Result<(), Linu
         }) if source.raw_os_error() == Some(libc::ESRCH) => Ok(()),
         result => result,
     }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct TracedSyscall {
-    number: libc::c_long,
-    address: usize,
-    address_length: usize,
-}
-
-// Linux UAPI keeps these ptrace request numbers stable across the supported
-// architectures, while libc does not expose the legacy names on aarch64.
-#[cfg(target_os = "linux")]
-const PTRACE_GETREGS_REQUEST: libc::c_uint = 12;
-#[cfg(target_os = "linux")]
-const PTRACE_SETREGS_REQUEST: libc::c_uint = 13;
-
-enum TracedEndpoint {
-    NonUnix,
-    UnixPath(Vec<u8>),
-    Invalid,
 }
 
 fn handle_local_ipc_event(

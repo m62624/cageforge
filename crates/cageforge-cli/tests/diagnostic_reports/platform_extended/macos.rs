@@ -2,7 +2,6 @@
 
 //! Platform-owned reports and their explicit wire contracts.
 
-use super::report_case;
 use cageforge::{DiagnosticCategory as Category, DiagnosticStage as Stage};
 
 #[test]

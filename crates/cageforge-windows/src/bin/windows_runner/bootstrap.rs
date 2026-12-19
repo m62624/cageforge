@@ -42,25 +42,10 @@ use crate::runner_installation::{CREDENTIALS_VERSION, ProtectedCredentials};
 
 const SE_GROUP_LOGON_ID: u32 = 0xc000_0000;
 
-struct BootstrapArguments {
-    report_pipe: String,
-    parent_process_id: u32,
-    credential_path: PathBuf,
-    credential_sha256: String,
-    account_name: String,
-    request_pipe: String,
-    response_pipe: String,
-    working_directory: String,
+enum BootstrapRunError {
+    Reported,
+    Unreported(BootstrapFailure),
 }
-
-struct SuspendedRunner {
-    process: OwnedHandle,
-    thread: OwnedHandle,
-    process_id: u32,
-    released: bool,
-}
-
-struct TokenBuffer(Vec<u8>);
 
 #[derive(Debug)]
 enum BootstrapFailure {
@@ -113,9 +98,197 @@ enum BootstrapCredentialReadError {
     Io(#[source] std::io::Error),
 }
 
-enum BootstrapRunError {
-    Reported,
-    Unreported(BootstrapFailure),
+struct BootstrapArguments {
+    report_pipe: String,
+    parent_process_id: u32,
+    credential_path: PathBuf,
+    credential_sha256: String,
+    account_name: String,
+    request_pipe: String,
+    response_pipe: String,
+    working_directory: String,
+}
+
+struct SuspendedRunner {
+    process: OwnedHandle,
+    thread: OwnedHandle,
+    process_id: u32,
+    released: bool,
+}
+
+struct TokenBuffer(Vec<u8>);
+
+impl BootstrapFailure {
+    fn typed_failure(&self) -> WindowsRunnerFailure {
+        let (stage, code, native_code, label, source) = match self {
+            Self::Arguments => (
+                WindowsRunnerFailureStage::Request,
+                WindowsRunnerFailureCode::RequestField,
+                None,
+                "bootstrap arguments were invalid",
+                None,
+            ),
+            Self::ParentProcess => (
+                WindowsRunnerFailureStage::Authentication,
+                WindowsRunnerFailureCode::ParentIdentityHandle,
+                None,
+                "bootstrap parent process handle was invalid",
+                None,
+            ),
+            Self::CredentialRead { operation, source } => (
+                WindowsRunnerFailureStage::Authentication,
+                WindowsRunnerFailureCode::BootstrapCredentialRead,
+                native_code(source),
+                *operation,
+                Some(source as &(dyn Error + 'static)),
+            ),
+            Self::PipeOpen(code) => (
+                WindowsRunnerFailureStage::Authentication,
+                WindowsRunnerFailureCode::PipeOpen,
+                Some(*code),
+                "bootstrap report pipe could not be opened",
+                None,
+            ),
+            Self::PipeServerPid(code) => (
+                WindowsRunnerFailureStage::Authentication,
+                WindowsRunnerFailureCode::PipeServerMismatch,
+                Some(*code),
+                "bootstrap report pipe server PID could not be read",
+                None,
+            ),
+            Self::PipeServerMismatch => (
+                WindowsRunnerFailureStage::Authentication,
+                WindowsRunnerFailureCode::PipeServerMismatch,
+                None,
+                "bootstrap report pipe server did not match its parent process",
+                None,
+            ),
+            Self::CredentialDigest => (
+                WindowsRunnerFailureStage::Authentication,
+                WindowsRunnerFailureCode::BootstrapCredentialDigest,
+                None,
+                "bootstrap credential digest differed from verified setup state",
+                None,
+            ),
+            Self::CredentialDecode { source } => (
+                WindowsRunnerFailureStage::Authentication,
+                WindowsRunnerFailureCode::BootstrapCredentialDecode,
+                None,
+                "bootstrap rejected the pinned credential record",
+                Some(source as &(dyn Error + 'static)),
+            ),
+            Self::CredentialVersionMismatch { .. } => (
+                WindowsRunnerFailureStage::Authentication,
+                WindowsRunnerFailureCode::BootstrapCredentialDecode,
+                None,
+                "bootstrap credential record version mismatch",
+                None,
+            ),
+            Self::CredentialOutputInvalid { .. } => (
+                WindowsRunnerFailureStage::Authentication,
+                WindowsRunnerFailureCode::BootstrapCredentialDecode,
+                None,
+                "bootstrap DPAPI output length exceeded its allocated buffer",
+                None,
+            ),
+            Self::CredentialInputTooLarge { .. } => (
+                WindowsRunnerFailureStage::Authentication,
+                WindowsRunnerFailureCode::BootstrapCredentialDecode,
+                None,
+                "bootstrap credential exceeds the DPAPI input limit",
+                None,
+            ),
+            Self::CredentialAccount => (
+                WindowsRunnerFailureStage::Authentication,
+                WindowsRunnerFailureCode::BootstrapCredentialDecode,
+                None,
+                "bootstrap credential record has no matching sandbox account",
+                None,
+            ),
+            Self::CredentialEncoding => (
+                WindowsRunnerFailureStage::Authentication,
+                WindowsRunnerFailureCode::BootstrapCredentialDecode,
+                None,
+                "bootstrap credential plaintext has invalid encoding",
+                None,
+            ),
+            Self::CredentialDecrypt(code) => (
+                WindowsRunnerFailureStage::Authentication,
+                WindowsRunnerFailureCode::BootstrapCredentialDecrypt,
+                Some(*code),
+                "Windows DPAPI could not decrypt the pinned credential record",
+                None,
+            ),
+            Self::RunnerPath { source } => (
+                WindowsRunnerFailureStage::Authentication,
+                WindowsRunnerFailureCode::ManifestPath,
+                native_code(source),
+                "bootstrap could not resolve the installed runner path",
+                Some(source as &(dyn Error + 'static)),
+            ),
+            Self::RunnerPathEncoding => (
+                WindowsRunnerFailureStage::Authentication,
+                WindowsRunnerFailureCode::ManifestPath,
+                None,
+                "installed runner path is not valid Unicode",
+                None,
+            ),
+            Self::RunnerStart(code) => (
+                WindowsRunnerFailureStage::Process,
+                WindowsRunnerFailureCode::BootstrapRunnerStart,
+                Some(*code),
+                "bootstrap could not start the suspended sandbox runner",
+                None,
+            ),
+            Self::RunnerInformation | Self::RunnerLogonSid => (
+                WindowsRunnerFailureStage::Process,
+                WindowsRunnerFailureCode::BootstrapRunnerMetadata,
+                None,
+                "bootstrap received invalid suspended-runner metadata",
+                None,
+            ),
+            Self::RunnerToken(code) => (
+                WindowsRunnerFailureStage::Process,
+                WindowsRunnerFailureCode::BootstrapRunnerMetadata,
+                Some(*code),
+                "bootstrap could not inspect the suspended runner token",
+                None,
+            ),
+            Self::RunnerHandleDuplicate(code) => (
+                WindowsRunnerFailureStage::Process,
+                WindowsRunnerFailureCode::BootstrapHandleTransfer,
+                Some(*code),
+                "bootstrap could not transfer suspended-runner authority",
+                None,
+            ),
+            Self::ReportWrite { source } => (
+                WindowsRunnerFailureStage::Process,
+                WindowsRunnerFailureCode::ResponseFrame,
+                native_code(source),
+                "bootstrap could not report suspended-runner metadata",
+                Some(source as &(dyn Error + 'static)),
+            ),
+        };
+        let detail = match self {
+            Self::CredentialVersionMismatch { actual, expected } => {
+                format!("{label}: expected version {expected}, found {actual}")
+            }
+            Self::CredentialOutputInvalid {
+                declared,
+                allocated,
+            } => format!("{label}: declared {declared} bytes, allocated {allocated} bytes"),
+            Self::CredentialInputTooLarge { actual } => {
+                format!("{label}: {actual} bytes")
+            }
+            _ => source.map_or_else(|| label.to_string(), |source| format!("{label}: {source}")),
+        };
+        WindowsRunnerFailure {
+            stage,
+            code,
+            native_code,
+            detail,
+        }
+    }
 }
 
 impl BootstrapArguments {
@@ -342,179 +515,6 @@ fn write_bootstrap_report(
     write_frame(pipe, message)?;
     pipe.sync_all()
         .map_err(|source| crate::runner_protocol::WindowsRunnerProtocolError::Write { source })
-}
-
-impl BootstrapFailure {
-    fn typed_failure(&self) -> WindowsRunnerFailure {
-        let (stage, code, native_code, label, source) = match self {
-            Self::Arguments => (
-                WindowsRunnerFailureStage::Request,
-                WindowsRunnerFailureCode::RequestField,
-                None,
-                "bootstrap arguments were invalid",
-                None,
-            ),
-            Self::ParentProcess => (
-                WindowsRunnerFailureStage::Authentication,
-                WindowsRunnerFailureCode::ParentIdentityHandle,
-                None,
-                "bootstrap parent process handle was invalid",
-                None,
-            ),
-            Self::CredentialRead { operation, source } => (
-                WindowsRunnerFailureStage::Authentication,
-                WindowsRunnerFailureCode::BootstrapCredentialRead,
-                native_code(source),
-                *operation,
-                Some(source as &(dyn Error + 'static)),
-            ),
-            Self::PipeOpen(code) => (
-                WindowsRunnerFailureStage::Authentication,
-                WindowsRunnerFailureCode::PipeOpen,
-                Some(*code),
-                "bootstrap report pipe could not be opened",
-                None,
-            ),
-            Self::PipeServerPid(code) => (
-                WindowsRunnerFailureStage::Authentication,
-                WindowsRunnerFailureCode::PipeServerMismatch,
-                Some(*code),
-                "bootstrap report pipe server PID could not be read",
-                None,
-            ),
-            Self::PipeServerMismatch => (
-                WindowsRunnerFailureStage::Authentication,
-                WindowsRunnerFailureCode::PipeServerMismatch,
-                None,
-                "bootstrap report pipe server did not match its parent process",
-                None,
-            ),
-            Self::CredentialDigest => (
-                WindowsRunnerFailureStage::Authentication,
-                WindowsRunnerFailureCode::BootstrapCredentialDigest,
-                None,
-                "bootstrap credential digest differed from verified setup state",
-                None,
-            ),
-            Self::CredentialDecode { source } => (
-                WindowsRunnerFailureStage::Authentication,
-                WindowsRunnerFailureCode::BootstrapCredentialDecode,
-                None,
-                "bootstrap rejected the pinned credential record",
-                Some(source as &(dyn Error + 'static)),
-            ),
-            Self::CredentialVersionMismatch { .. } => (
-                WindowsRunnerFailureStage::Authentication,
-                WindowsRunnerFailureCode::BootstrapCredentialDecode,
-                None,
-                "bootstrap credential record version mismatch",
-                None,
-            ),
-            Self::CredentialOutputInvalid { .. } => (
-                WindowsRunnerFailureStage::Authentication,
-                WindowsRunnerFailureCode::BootstrapCredentialDecode,
-                None,
-                "bootstrap DPAPI output length exceeded its allocated buffer",
-                None,
-            ),
-            Self::CredentialInputTooLarge { .. } => (
-                WindowsRunnerFailureStage::Authentication,
-                WindowsRunnerFailureCode::BootstrapCredentialDecode,
-                None,
-                "bootstrap credential exceeds the DPAPI input limit",
-                None,
-            ),
-            Self::CredentialAccount => (
-                WindowsRunnerFailureStage::Authentication,
-                WindowsRunnerFailureCode::BootstrapCredentialDecode,
-                None,
-                "bootstrap credential record has no matching sandbox account",
-                None,
-            ),
-            Self::CredentialEncoding => (
-                WindowsRunnerFailureStage::Authentication,
-                WindowsRunnerFailureCode::BootstrapCredentialDecode,
-                None,
-                "bootstrap credential plaintext has invalid encoding",
-                None,
-            ),
-            Self::CredentialDecrypt(code) => (
-                WindowsRunnerFailureStage::Authentication,
-                WindowsRunnerFailureCode::BootstrapCredentialDecrypt,
-                Some(*code),
-                "Windows DPAPI could not decrypt the pinned credential record",
-                None,
-            ),
-            Self::RunnerPath { source } => (
-                WindowsRunnerFailureStage::Authentication,
-                WindowsRunnerFailureCode::ManifestPath,
-                native_code(source),
-                "bootstrap could not resolve the installed runner path",
-                Some(source as &(dyn Error + 'static)),
-            ),
-            Self::RunnerPathEncoding => (
-                WindowsRunnerFailureStage::Authentication,
-                WindowsRunnerFailureCode::ManifestPath,
-                None,
-                "installed runner path is not valid Unicode",
-                None,
-            ),
-            Self::RunnerStart(code) => (
-                WindowsRunnerFailureStage::Process,
-                WindowsRunnerFailureCode::BootstrapRunnerStart,
-                Some(*code),
-                "bootstrap could not start the suspended sandbox runner",
-                None,
-            ),
-            Self::RunnerInformation | Self::RunnerLogonSid => (
-                WindowsRunnerFailureStage::Process,
-                WindowsRunnerFailureCode::BootstrapRunnerMetadata,
-                None,
-                "bootstrap received invalid suspended-runner metadata",
-                None,
-            ),
-            Self::RunnerToken(code) => (
-                WindowsRunnerFailureStage::Process,
-                WindowsRunnerFailureCode::BootstrapRunnerMetadata,
-                Some(*code),
-                "bootstrap could not inspect the suspended runner token",
-                None,
-            ),
-            Self::RunnerHandleDuplicate(code) => (
-                WindowsRunnerFailureStage::Process,
-                WindowsRunnerFailureCode::BootstrapHandleTransfer,
-                Some(*code),
-                "bootstrap could not transfer suspended-runner authority",
-                None,
-            ),
-            Self::ReportWrite { source } => (
-                WindowsRunnerFailureStage::Process,
-                WindowsRunnerFailureCode::ResponseFrame,
-                native_code(source),
-                "bootstrap could not report suspended-runner metadata",
-                Some(source as &(dyn Error + 'static)),
-            ),
-        };
-        let detail = match self {
-            Self::CredentialVersionMismatch { actual, expected } => {
-                format!("{label}: expected version {expected}, found {actual}")
-            }
-            Self::CredentialOutputInvalid {
-                declared,
-                allocated,
-            } => format!("{label}: declared {declared} bytes, allocated {allocated} bytes"),
-            Self::CredentialInputTooLarge { actual } => {
-                format!("{label}: {actual} bytes")
-            }
-            _ => source.map_or_else(|| label.to_string(), |source| format!("{label}: {source}")),
-        };
-        WindowsRunnerFailure {
-            stage,
-            code,
-            native_code,
-            detail,
-        }
-    }
 }
 
 fn native_code(error: &(dyn Error + 'static)) -> Option<u32> {

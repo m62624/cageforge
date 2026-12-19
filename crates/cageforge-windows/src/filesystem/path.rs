@@ -228,6 +228,16 @@ impl ValidatedPath {
     }
 }
 
+impl FilesystemObjectIdentity {
+    pub(crate) const fn volume_serial_number(&self) -> u64 {
+        self.volume_serial_number
+    }
+
+    pub(crate) const fn file_id(&self) -> &[u8; 16] {
+        &self.file_id
+    }
+}
+
 impl ValidatedPathError {
     pub(crate) const fn is_not_found(&self) -> bool {
         matches!(
@@ -269,16 +279,6 @@ fn long_path(path: &Path) -> Result<PathBuf, ValidatedPathError> {
     }
     buffer.truncate(length as usize);
     Ok(PathBuf::from(OsString::from_wide(&buffer)))
-}
-
-impl FilesystemObjectIdentity {
-    pub(crate) const fn volume_serial_number(&self) -> u64 {
-        self.volume_serial_number
-    }
-
-    pub(crate) const fn file_id(&self) -> &[u8; 16] {
-        &self.file_id
-    }
 }
 
 fn validate_lexical_path(path: &Path) -> Result<(), ValidatedPathError> {

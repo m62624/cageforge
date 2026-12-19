@@ -4,6 +4,13 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+enum StreamKind {
+    Stdin,
+    Stdout,
+    Stderr,
+}
+
 fn child_ref(handle: jlong) -> Result<&'static ChildState, ProcessAccessError> {
     if handle == 0 {
         return Err(ProcessAccessError::ProcessClosed);
@@ -74,13 +81,6 @@ fn stream_is_piped(process: jlong, stream: StreamKind) -> Result<bool, ProcessAc
         StreamKind::Stdout => child.streams().has_stdout(),
         StreamKind::Stderr => child.streams().has_stderr(),
     }
-}
-
-#[derive(Clone, Copy)]
-enum StreamKind {
-    Stdin,
-    Stdout,
-    Stderr,
 }
 
 /// Returns whether stdin is connected to a JVM-writable pipe.

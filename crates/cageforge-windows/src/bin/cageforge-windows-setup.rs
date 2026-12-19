@@ -3,20 +3,6 @@
 #![cfg_attr(not(test), deny(clippy::expect_used, clippy::unwrap_used))]
 
 #[cfg(target_os = "windows")]
-use std::env;
-#[cfg(target_os = "windows")]
-use std::fs;
-#[cfg(target_os = "windows")]
-use std::path::PathBuf;
-use std::process::ExitCode;
-
-#[cfg(target_os = "windows")]
-use setup_protocol::{
-    MAX_SETUP_MESSAGE_BYTES, SETUP_PROTOCOL_VERSION, SetupFailureCode, SetupMessageReadError,
-    SetupOutcome, SetupRequest, SetupResponse, SetupStage, read_bounded_message,
-};
-
-#[cfg(target_os = "windows")]
 #[path = "../account_groups.rs"]
 mod account_groups;
 #[cfg(target_os = "windows")]
@@ -78,6 +64,20 @@ mod trace_collector;
 mod volume_acl;
 #[cfg(target_os = "windows")]
 mod windows_setup;
+
+#[cfg(target_os = "windows")]
+use std::env;
+#[cfg(target_os = "windows")]
+use std::fs;
+#[cfg(target_os = "windows")]
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+#[cfg(target_os = "windows")]
+use setup_protocol::{
+    MAX_SETUP_MESSAGE_BYTES, SETUP_PROTOCOL_VERSION, SetupFailureCode, SetupMessageReadError,
+    SetupOutcome, SetupRequest, SetupResponse, SetupStage, read_bounded_message,
+};
 
 #[cfg(target_os = "windows")]
 struct Arguments {

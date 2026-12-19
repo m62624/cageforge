@@ -36,19 +36,6 @@ pub(crate) enum MessageStyle {
     Success,
 }
 
-impl Drop for Presentation {
-    fn drop(&mut self) {
-        if let Some(journal) = self.journal.take()
-            && let Err(error) = journal.finish()
-        {
-            let _ = writeln!(
-                io::stderr(),
-                "cageforge-cli: warning: diagnostic log write failed: {error}"
-            );
-        }
-    }
-}
-
 impl Presentation {
     pub(crate) fn new(options: PresentationOptions) -> Self {
         let journal =
@@ -246,6 +233,19 @@ impl Presentation {
             writeln!(anstream::StripStream::new(file), "{text}")
         } else {
             writeln!(file, "{text}")
+        }
+    }
+}
+
+impl Drop for Presentation {
+    fn drop(&mut self) {
+        if let Some(journal) = self.journal.take()
+            && let Err(error) = journal.finish()
+        {
+            let _ = writeln!(
+                io::stderr(),
+                "cageforge-cli: warning: diagnostic log write failed: {error}"
+            );
         }
     }
 }

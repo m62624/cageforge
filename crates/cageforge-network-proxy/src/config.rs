@@ -70,23 +70,6 @@ pub struct GatewayConfigDiagnosticMetadata {
     pub field: &'static str,
 }
 
-impl Default for GatewayConfig {
-    fn default() -> Self {
-        Self {
-            handshake_timeout: Duration::from_secs(10),
-            dns_timeout: Duration::from_secs(10),
-            connect_timeout: Duration::from_secs(10),
-            response_header_timeout: Duration::from_secs(30),
-            relay_idle_timeout: Duration::from_secs(300),
-            max_concurrent_connections: NonZeroUsize::new(128).unwrap_or(NonZeroUsize::MIN),
-            max_requests_per_connection: NonZeroUsize::new(64).unwrap_or(NonZeroUsize::MIN),
-            max_resolved_addresses: NonZeroUsize::new(64).unwrap_or(NonZeroUsize::MIN),
-            http_header_bytes: NonZeroUsize::new(32 * 1024).unwrap_or(NonZeroUsize::MIN),
-            relay_byte_limit: NonZeroU64::new(DEFAULT_RELAY_BYTE_LIMIT),
-        }
-    }
-}
-
 impl GatewayConfig {
     /// Creates the secure default configuration.
     pub fn new() -> Self {
@@ -235,6 +218,23 @@ impl GatewayConfig {
     /// Returns the combined request/response or tunnel byte ceiling.
     pub const fn relay_byte_limit(&self) -> Option<NonZeroU64> {
         self.relay_byte_limit
+    }
+}
+
+impl Default for GatewayConfig {
+    fn default() -> Self {
+        Self {
+            handshake_timeout: Duration::from_secs(10),
+            dns_timeout: Duration::from_secs(10),
+            connect_timeout: Duration::from_secs(10),
+            response_header_timeout: Duration::from_secs(30),
+            relay_idle_timeout: Duration::from_secs(300),
+            max_concurrent_connections: NonZeroUsize::new(128).unwrap_or(NonZeroUsize::MIN),
+            max_requests_per_connection: NonZeroUsize::new(64).unwrap_or(NonZeroUsize::MIN),
+            max_resolved_addresses: NonZeroUsize::new(64).unwrap_or(NonZeroUsize::MIN),
+            http_header_bytes: NonZeroUsize::new(32 * 1024).unwrap_or(NonZeroUsize::MIN),
+            relay_byte_limit: NonZeroU64::new(DEFAULT_RELAY_BYTE_LIMIT),
+        }
     }
 }
 

@@ -32,6 +32,62 @@ use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
+/// A request to relaunch a tool with explicitly approved additional
+/// capabilities.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionEscalationRequest {
+    base: PermissionRequest,
+    request: PermissionRequest,
+    additional: PermissionSet,
+    reason: String,
+}
+
+/// A descriptive, non-authoritative preflight request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionRequest {
+    tool_id: String,
+    tool_version: String,
+    manifest_digest: String,
+    config_digest: String,
+    platform: PlatformId,
+    architecture: String,
+    capabilities: PermissionSet,
+}
+
+/// A trusted host's immutable approval of a request or its subset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionGrant {
+    request_digest: String,
+    approved: PermissionSet,
+    scope: PermissionScope,
+    expires_at: Option<u64>,
+    issued_at: u64,
+}
+
+/// The typed capabilities requested by one tool invocation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionSet {
+    filesystem: Vec<FilesystemCapability>,
+    network: Vec<NetworkCapability>,
+    child_processes: Vec<ProcessCapability>,
+}
+
+/// Validated approval behavior for one resolved profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ApprovalConfig {
+    mode: PermissionMode,
+    timeout_ms: u64,
+    on_timeout: ApprovalTimeoutAction,
+    persistence: ApprovalPersistence,
+}
+
+/// One portable or platform-resolved filesystem capability.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
+pub struct FilesystemCapability {
+    operation: FilesystemOperation,
+    path: String,
+}
+
 /// The supported operating-system families for a resolved Cageforge plan.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize, JsonSchema,
@@ -44,35 +100,6 @@ pub enum PlatformId {
     Macos,
     /// Microsoft Windows native backend.
     Windows,
-}
-
-impl PlatformId {
-    /// Returns the platform selected by the compiling target.
-    pub const fn current() -> Result<Self, PlatformError> {
-        #[cfg(target_os = "linux")]
-        {
-            return Ok(Self::Linux);
-        }
-        #[cfg(target_os = "macos")]
-        {
-            return Ok(Self::Macos);
-        }
-        #[cfg(target_os = "windows")]
-        {
-            return Ok(Self::Windows);
-        }
-        #[allow(unreachable_code)]
-        Err(PlatformError::UnsupportedTarget)
-    }
-
-    /// Returns the stable serialized platform label.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Linux => "linux",
-            Self::Macos => "macos",
-            Self::Windows => "windows",
-        }
-    }
 }
 
 /// Controls whether a profile participates in host-mediated approval.
@@ -115,77 +142,6 @@ pub enum ApprovalPersistence {
     Persistent,
 }
 
-/// Validated approval behavior for one resolved profile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ApprovalConfig {
-    mode: PermissionMode,
-    timeout_ms: u64,
-    on_timeout: ApprovalTimeoutAction,
-    persistence: ApprovalPersistence,
-}
-
-impl Default for ApprovalConfig {
-    fn default() -> Self {
-        Self {
-            mode: PermissionMode::Disabled,
-            timeout_ms: 10_000,
-            on_timeout: ApprovalTimeoutAction::Deny,
-            persistence: ApprovalPersistence::Session,
-        }
-    }
-}
-
-impl ApprovalConfig {
-    /// Creates validated approval settings.
-    pub fn new(
-        mode: PermissionMode,
-        timeout_ms: u64,
-        on_timeout: ApprovalTimeoutAction,
-        persistence: ApprovalPersistence,
-    ) -> Result<Self, PermissionError> {
-        if timeout_ms == 0 {
-            return Err(PermissionError::InvalidTimeout);
-        }
-        Ok(Self {
-            mode,
-            timeout_ms,
-            on_timeout,
-            persistence,
-        })
-    }
-
-    /// Returns the dynamic approval mode.
-    pub const fn mode(self) -> PermissionMode {
-        self.mode
-    }
-    /// Returns the approval timeout in milliseconds.
-    pub const fn timeout_ms(self) -> u64 {
-        self.timeout_ms
-    }
-    /// Returns the timeout action.
-    pub const fn on_timeout(self) -> ApprovalTimeoutAction {
-        self.on_timeout
-    }
-    /// Returns the persistence requested by the profile.
-    pub const fn persistence(self) -> ApprovalPersistence {
-        self.persistence
-    }
-}
-
-impl std::fmt::Display for PlatformId {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
-
-/// Errors returned when selecting a host platform.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum PlatformError {
-    /// The target is not one of Cageforge's supported native families.
-    #[error("unsupported host platform")]
-    UnsupportedTarget,
-}
-
 /// The filesystem operation requested by a tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -201,93 +157,16 @@ pub enum FilesystemOperation {
     MapExecutable,
 }
 
-impl FilesystemOperation {
-    /// Returns the stable host-facing operation label.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Read => "read",
-            Self::Write => "write",
-            Self::Deny => "deny",
-            Self::MapExecutable => "map-executable",
-        }
-    }
-}
-
-/// One portable or platform-resolved filesystem capability.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
-pub struct FilesystemCapability {
-    operation: FilesystemOperation,
-    path: String,
-}
-
-impl FilesystemCapability {
-    /// Creates a capability for a non-empty path declaration.
-    pub fn new(
-        operation: FilesystemOperation,
-        path: impl Into<String>,
-    ) -> Result<Self, PermissionError> {
-        let path = path.into();
-        validate_path(&path)?;
-        Ok(Self { operation, path })
-    }
-
-    /// Returns the requested operation.
-    pub const fn operation(&self) -> FilesystemOperation {
-        self.operation
-    }
-
-    /// Returns the portable or native path declaration.
-    pub fn path(&self) -> &str {
-        &self.path
-    }
-}
-
 /// One network endpoint capability.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
 pub struct NetworkCapability {
     endpoint: String,
 }
 
-impl NetworkCapability {
-    /// Creates a capability for a normalized non-empty endpoint declaration.
-    pub fn new(endpoint: impl Into<String>) -> Result<Self, PermissionError> {
-        let endpoint = endpoint.into();
-        if endpoint.trim().is_empty() || endpoint.contains('\0') {
-            return Err(PermissionError::InvalidCapability {
-                value: "network endpoint must be non-empty and NUL-free".to_owned(),
-            });
-        }
-        Ok(Self { endpoint })
-    }
-
-    /// Returns the endpoint declaration.
-    pub fn endpoint(&self) -> &str {
-        &self.endpoint
-    }
-}
-
 /// One child-process capability.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
 pub struct ProcessCapability {
     program: String,
-}
-
-impl ProcessCapability {
-    /// Creates a capability for a non-empty executable declaration.
-    pub fn new(program: impl Into<String>) -> Result<Self, PermissionError> {
-        let program = program.into();
-        if program.trim().is_empty() || program.contains('\0') {
-            return Err(PermissionError::InvalidCapability {
-                value: "program must be non-empty and NUL-free".to_owned(),
-            });
-        }
-        Ok(Self { program })
-    }
-
-    /// Returns the executable declaration.
-    pub fn program(&self) -> &str {
-        &self.program
-    }
 }
 
 /// The lifetime requested for an approved grant.
@@ -304,26 +183,227 @@ pub enum PermissionScope {
     Persistent,
 }
 
-impl PermissionScope {
-    /// Parses the stable host-facing scope label.
-    pub fn parse(value: &str) -> Result<Self, PermissionError> {
-        match value {
-            "launch" => Ok(Self::Launch),
-            "session" => Ok(Self::Session),
-            "persistent" => Ok(Self::Persistent),
-            _ => Err(PermissionError::InvalidScope {
-                value: value.to_owned(),
-            }),
+/// Errors returned when selecting a host platform.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum PlatformError {
+    /// The target is not one of Cageforge's supported native families.
+    #[error("unsupported host platform")]
+    UnsupportedTarget,
+}
+
+/// Stable identity of the persistent grant for one exact permission request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd)]
+pub struct GrantId([u8; 32]);
+
+/// The trusted host-side issuer for opaque permission grants.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct GrantAuthority;
+
+/// Errors returned by request and grant validation.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum PermissionError {
+    /// A capability contains an unsafe or malformed value.
+    #[error("invalid capability: {value}")]
+    InvalidCapability {
+        /// Explanation of the invalid value.
+        value: String,
+    },
+    /// An identity field is empty or contains a forbidden character.
+    #[error("invalid {field}")]
+    InvalidIdentity {
+        /// The identity field that failed validation.
+        field: &'static str,
+    },
+    /// A digest is not a lowercase hexadecimal SHA-256 value.
+    #[error("invalid {field}")]
+    InvalidDigest {
+        /// The digest field that failed validation.
+        field: &'static str,
+    },
+    /// A grant identifier was not a 64-character hexadecimal digest.
+    #[error("invalid grant id")]
+    InvalidGrantId,
+    /// A host supplied an unknown grant lifetime label.
+    #[error("invalid permission scope: {value:?}")]
+    InvalidScope {
+        /// The unknown scope label.
+        value: String,
+    },
+    /// An approved capability was not part of the request.
+    #[error("permission grant exceeds the request")]
+    GrantExceedsRequest,
+    /// An expiration value cannot be zero.
+    #[error("grant expiration must be a non-zero Unix timestamp")]
+    InvalidExpiration,
+    /// Approval timeout must be positive.
+    #[error("approval timeout must be greater than zero")]
+    InvalidTimeout,
+    /// An escalation reason is empty or contains a forbidden NUL character.
+    #[error("permission escalation reason must be non-empty and NUL-free")]
+    InvalidEscalationReason,
+    /// An escalation did not add a capability to the base request.
+    #[error("permission escalation does not add a new capability")]
+    EmptyEscalation,
+}
+
+struct DigestWriter(Sha256);
+
+impl PermissionEscalationRequest {
+    /// Creates an escalation request from an existing launch request.
+    ///
+    /// Capabilities already present in `base` are removed from the additional
+    /// set. The resulting request must contain at least one new capability.
+    pub fn new(
+        base: PermissionRequest,
+        requested_additional: PermissionSet,
+        reason: impl Into<String>,
+    ) -> Result<Self, PermissionError> {
+        let reason = reason.into();
+        if reason.trim().is_empty() || reason.contains('\0') {
+            return Err(PermissionError::InvalidEscalationReason);
         }
+        let additional = requested_additional.additional_to(base.capabilities());
+        if additional.is_empty() {
+            return Err(PermissionError::EmptyEscalation);
+        }
+        let mut capabilities = base.capabilities().clone();
+        capabilities.extend_from(&additional);
+        let request = PermissionRequest::new(
+            base.tool_id(),
+            base.tool_version(),
+            base.manifest_digest(),
+            base.config_digest(),
+            base.platform(),
+            base.architecture(),
+            capabilities,
+        )?;
+        Ok(Self {
+            base,
+            request,
+            additional,
+            reason,
+        })
+    }
+
+    /// Returns the request used for the original launch.
+    pub fn base_request(&self) -> &PermissionRequest {
+        &self.base
+    }
+
+    /// Returns the exact expanded request that a trusted grant must authorize.
+    pub fn request(&self) -> &PermissionRequest {
+        &self.request
+    }
+
+    /// Returns only capabilities that were not present in the base request.
+    pub fn additional(&self) -> &PermissionSet {
+        &self.additional
+    }
+
+    /// Returns the host-visible reason supplied by the requesting tool.
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+
+    /// Returns the stable identity of the expanded request.
+    pub fn grant_id(&self) -> GrantId {
+        self.request.grant_id()
     }
 }
 
-/// The typed capabilities requested by one tool invocation.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PermissionSet {
-    filesystem: Vec<FilesystemCapability>,
-    network: Vec<NetworkCapability>,
-    child_processes: Vec<ProcessCapability>,
+impl PermissionRequest {
+    /// Creates and validates a preflight request.
+    pub fn new(
+        tool_id: impl Into<String>,
+        tool_version: impl Into<String>,
+        manifest_digest: impl Into<String>,
+        config_digest: impl Into<String>,
+        platform: PlatformId,
+        architecture: impl Into<String>,
+        capabilities: PermissionSet,
+    ) -> Result<Self, PermissionError> {
+        Ok(Self {
+            tool_id: validate_identity(tool_id.into(), "tool id")?,
+            tool_version: validate_identity(tool_version.into(), "tool version")?,
+            manifest_digest: validate_digest(manifest_digest.into(), "manifest digest")?,
+            config_digest: validate_digest(config_digest.into(), "config digest")?,
+            platform,
+            architecture: validate_identity(architecture.into(), "architecture")?,
+            capabilities,
+        })
+    }
+
+    /// Returns the tool identifier.
+    pub fn tool_id(&self) -> &str {
+        &self.tool_id
+    }
+    /// Returns the tool version.
+    pub fn tool_version(&self) -> &str {
+        &self.tool_version
+    }
+    /// Returns the manifest digest.
+    pub fn manifest_digest(&self) -> &str {
+        &self.manifest_digest
+    }
+    /// Returns the configuration digest.
+    pub fn config_digest(&self) -> &str {
+        &self.config_digest
+    }
+    /// Returns the target platform.
+    pub const fn platform(&self) -> PlatformId {
+        self.platform
+    }
+    /// Returns the target architecture.
+    pub fn architecture(&self) -> &str {
+        &self.architecture
+    }
+    /// Returns the requested capabilities.
+    pub fn capabilities(&self) -> &PermissionSet {
+        &self.capabilities
+    }
+
+    /// Computes the canonical request digest used to bind a grant.
+    pub fn digest(&self) -> String {
+        digest_hex(canonical_digest(self))
+    }
+
+    /// Returns the stable identity used by the persistent grant store.
+    pub fn grant_id(&self) -> GrantId {
+        GrantId::from_request(self)
+    }
+}
+
+impl PermissionGrant {
+    /// Returns the request digest bound to this grant.
+    pub fn request_digest(&self) -> &str {
+        &self.request_digest
+    }
+    /// Returns the approved subset.
+    pub fn approved(&self) -> &PermissionSet {
+        &self.approved
+    }
+    /// Returns the lifetime selected by the trusted host.
+    pub const fn scope(&self) -> PermissionScope {
+        self.scope
+    }
+    /// Returns the optional Unix expiration timestamp.
+    pub const fn expires_at(&self) -> Option<u64> {
+        self.expires_at
+    }
+    /// Returns the issuance timestamp in Unix seconds.
+    pub const fn issued_at(&self) -> u64 {
+        self.issued_at
+    }
+
+    /// Checks that the grant belongs to exactly this request.
+    pub fn matches(&self, request: &PermissionRequest) -> bool {
+        self.request_digest == request.digest() && self.approved.is_subset_of(&request.capabilities)
+    }
+
+    /// Returns whether the grant is still usable at the supplied Unix time.
+    pub fn is_valid_at(&self, now: u64) -> bool {
+        self.expires_at.is_none_or(|expires_at| now < expires_at)
+    }
 }
 
 impl PermissionSet {
@@ -440,154 +520,170 @@ impl PermissionSet {
     }
 }
 
-/// A descriptive, non-authoritative preflight request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PermissionRequest {
-    tool_id: String,
-    tool_version: String,
-    manifest_digest: String,
-    config_digest: String,
-    platform: PlatformId,
-    architecture: String,
-    capabilities: PermissionSet,
-}
-
-/// A request to relaunch a tool with explicitly approved additional
-/// capabilities.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PermissionEscalationRequest {
-    base: PermissionRequest,
-    request: PermissionRequest,
-    additional: PermissionSet,
-    reason: String,
-}
-
-/// Stable identity of the persistent grant for one exact permission request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd)]
-pub struct GrantId([u8; 32]);
-
-impl PermissionRequest {
-    /// Creates and validates a preflight request.
+impl ApprovalConfig {
+    /// Creates validated approval settings.
     pub fn new(
-        tool_id: impl Into<String>,
-        tool_version: impl Into<String>,
-        manifest_digest: impl Into<String>,
-        config_digest: impl Into<String>,
-        platform: PlatformId,
-        architecture: impl Into<String>,
-        capabilities: PermissionSet,
+        mode: PermissionMode,
+        timeout_ms: u64,
+        on_timeout: ApprovalTimeoutAction,
+        persistence: ApprovalPersistence,
     ) -> Result<Self, PermissionError> {
+        if timeout_ms == 0 {
+            return Err(PermissionError::InvalidTimeout);
+        }
         Ok(Self {
-            tool_id: validate_identity(tool_id.into(), "tool id")?,
-            tool_version: validate_identity(tool_version.into(), "tool version")?,
-            manifest_digest: validate_digest(manifest_digest.into(), "manifest digest")?,
-            config_digest: validate_digest(config_digest.into(), "config digest")?,
-            platform,
-            architecture: validate_identity(architecture.into(), "architecture")?,
-            capabilities,
+            mode,
+            timeout_ms,
+            on_timeout,
+            persistence,
         })
     }
 
-    /// Returns the tool identifier.
-    pub fn tool_id(&self) -> &str {
-        &self.tool_id
+    /// Returns the dynamic approval mode.
+    pub const fn mode(self) -> PermissionMode {
+        self.mode
     }
-    /// Returns the tool version.
-    pub fn tool_version(&self) -> &str {
-        &self.tool_version
+    /// Returns the approval timeout in milliseconds.
+    pub const fn timeout_ms(self) -> u64 {
+        self.timeout_ms
     }
-    /// Returns the manifest digest.
-    pub fn manifest_digest(&self) -> &str {
-        &self.manifest_digest
+    /// Returns the timeout action.
+    pub const fn on_timeout(self) -> ApprovalTimeoutAction {
+        self.on_timeout
     }
-    /// Returns the configuration digest.
-    pub fn config_digest(&self) -> &str {
-        &self.config_digest
-    }
-    /// Returns the target platform.
-    pub const fn platform(&self) -> PlatformId {
-        self.platform
-    }
-    /// Returns the target architecture.
-    pub fn architecture(&self) -> &str {
-        &self.architecture
-    }
-    /// Returns the requested capabilities.
-    pub fn capabilities(&self) -> &PermissionSet {
-        &self.capabilities
-    }
-
-    /// Computes the canonical request digest used to bind a grant.
-    pub fn digest(&self) -> String {
-        digest_hex(canonical_digest(self))
-    }
-
-    /// Returns the stable identity used by the persistent grant store.
-    pub fn grant_id(&self) -> GrantId {
-        GrantId::from_request(self)
+    /// Returns the persistence requested by the profile.
+    pub const fn persistence(self) -> ApprovalPersistence {
+        self.persistence
     }
 }
 
-impl PermissionEscalationRequest {
-    /// Creates an escalation request from an existing launch request.
-    ///
-    /// Capabilities already present in `base` are removed from the additional
-    /// set. The resulting request must contain at least one new capability.
+impl Default for ApprovalConfig {
+    fn default() -> Self {
+        Self {
+            mode: PermissionMode::Disabled,
+            timeout_ms: 10_000,
+            on_timeout: ApprovalTimeoutAction::Deny,
+            persistence: ApprovalPersistence::Session,
+        }
+    }
+}
+
+impl FilesystemCapability {
+    /// Creates a capability for a non-empty path declaration.
     pub fn new(
-        base: PermissionRequest,
-        requested_additional: PermissionSet,
-        reason: impl Into<String>,
+        operation: FilesystemOperation,
+        path: impl Into<String>,
     ) -> Result<Self, PermissionError> {
-        let reason = reason.into();
-        if reason.trim().is_empty() || reason.contains('\0') {
-            return Err(PermissionError::InvalidEscalationReason);
+        let path = path.into();
+        validate_path(&path)?;
+        Ok(Self { operation, path })
+    }
+
+    /// Returns the requested operation.
+    pub const fn operation(&self) -> FilesystemOperation {
+        self.operation
+    }
+
+    /// Returns the portable or native path declaration.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+}
+
+impl PlatformId {
+    /// Returns the platform selected by the compiling target.
+    pub const fn current() -> Result<Self, PlatformError> {
+        #[cfg(target_os = "linux")]
+        {
+            return Ok(Self::Linux);
         }
-        let additional = requested_additional.additional_to(base.capabilities());
-        if additional.is_empty() {
-            return Err(PermissionError::EmptyEscalation);
+        #[cfg(target_os = "macos")]
+        {
+            return Ok(Self::Macos);
         }
-        let mut capabilities = base.capabilities().clone();
-        capabilities.extend_from(&additional);
-        let request = PermissionRequest::new(
-            base.tool_id(),
-            base.tool_version(),
-            base.manifest_digest(),
-            base.config_digest(),
-            base.platform(),
-            base.architecture(),
-            capabilities,
-        )?;
-        Ok(Self {
-            base,
-            request,
-            additional,
-            reason,
-        })
+        #[cfg(target_os = "windows")]
+        {
+            return Ok(Self::Windows);
+        }
+        #[allow(unreachable_code)]
+        Err(PlatformError::UnsupportedTarget)
     }
 
-    /// Returns the request used for the original launch.
-    pub fn base_request(&self) -> &PermissionRequest {
-        &self.base
+    /// Returns the stable serialized platform label.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Linux => "linux",
+            Self::Macos => "macos",
+            Self::Windows => "windows",
+        }
+    }
+}
+
+impl std::fmt::Display for PlatformId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl FilesystemOperation {
+    /// Returns the stable host-facing operation label.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::Deny => "deny",
+            Self::MapExecutable => "map-executable",
+        }
+    }
+}
+
+impl NetworkCapability {
+    /// Creates a capability for a normalized non-empty endpoint declaration.
+    pub fn new(endpoint: impl Into<String>) -> Result<Self, PermissionError> {
+        let endpoint = endpoint.into();
+        if endpoint.trim().is_empty() || endpoint.contains('\0') {
+            return Err(PermissionError::InvalidCapability {
+                value: "network endpoint must be non-empty and NUL-free".to_owned(),
+            });
+        }
+        Ok(Self { endpoint })
     }
 
-    /// Returns the exact expanded request that a trusted grant must authorize.
-    pub fn request(&self) -> &PermissionRequest {
-        &self.request
+    /// Returns the endpoint declaration.
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+}
+
+impl ProcessCapability {
+    /// Creates a capability for a non-empty executable declaration.
+    pub fn new(program: impl Into<String>) -> Result<Self, PermissionError> {
+        let program = program.into();
+        if program.trim().is_empty() || program.contains('\0') {
+            return Err(PermissionError::InvalidCapability {
+                value: "program must be non-empty and NUL-free".to_owned(),
+            });
+        }
+        Ok(Self { program })
     }
 
-    /// Returns only capabilities that were not present in the base request.
-    pub fn additional(&self) -> &PermissionSet {
-        &self.additional
+    /// Returns the executable declaration.
+    pub fn program(&self) -> &str {
+        &self.program
     }
+}
 
-    /// Returns the host-visible reason supplied by the requesting tool.
-    pub fn reason(&self) -> &str {
-        &self.reason
-    }
-
-    /// Returns the stable identity of the expanded request.
-    pub fn grant_id(&self) -> GrantId {
-        self.request.grant_id()
+impl PermissionScope {
+    /// Parses the stable host-facing scope label.
+    pub fn parse(value: &str) -> Result<Self, PermissionError> {
+        match value {
+            "launch" => Ok(Self::Launch),
+            "session" => Ok(Self::Session),
+            "persistent" => Ok(Self::Persistent),
+            _ => Err(PermissionError::InvalidScope {
+                value: value.to_owned(),
+            }),
+        }
     }
 }
 
@@ -621,53 +717,6 @@ impl std::fmt::Display for GrantId {
         formatter.write_str(&self.to_hex())
     }
 }
-
-/// A trusted host's immutable approval of a request or its subset.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PermissionGrant {
-    request_digest: String,
-    approved: PermissionSet,
-    scope: PermissionScope,
-    expires_at: Option<u64>,
-    issued_at: u64,
-}
-
-impl PermissionGrant {
-    /// Returns the request digest bound to this grant.
-    pub fn request_digest(&self) -> &str {
-        &self.request_digest
-    }
-    /// Returns the approved subset.
-    pub fn approved(&self) -> &PermissionSet {
-        &self.approved
-    }
-    /// Returns the lifetime selected by the trusted host.
-    pub const fn scope(&self) -> PermissionScope {
-        self.scope
-    }
-    /// Returns the optional Unix expiration timestamp.
-    pub const fn expires_at(&self) -> Option<u64> {
-        self.expires_at
-    }
-    /// Returns the issuance timestamp in Unix seconds.
-    pub const fn issued_at(&self) -> u64 {
-        self.issued_at
-    }
-
-    /// Checks that the grant belongs to exactly this request.
-    pub fn matches(&self, request: &PermissionRequest) -> bool {
-        self.request_digest == request.digest() && self.approved.is_subset_of(&request.capabilities)
-    }
-
-    /// Returns whether the grant is still usable at the supplied Unix time.
-    pub fn is_valid_at(&self, now: u64) -> bool {
-        self.expires_at.is_none_or(|expires_at| now < expires_at)
-    }
-}
-
-/// The trusted host-side issuer for opaque permission grants.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct GrantAuthority;
 
 impl GrantAuthority {
     /// Creates a host-side issuer.
@@ -736,51 +785,15 @@ impl GrantAuthority {
     }
 }
 
-/// Errors returned by request and grant validation.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum PermissionError {
-    /// A capability contains an unsafe or malformed value.
-    #[error("invalid capability: {value}")]
-    InvalidCapability {
-        /// Explanation of the invalid value.
-        value: String,
-    },
-    /// An identity field is empty or contains a forbidden character.
-    #[error("invalid {field}")]
-    InvalidIdentity {
-        /// The identity field that failed validation.
-        field: &'static str,
-    },
-    /// A digest is not a lowercase hexadecimal SHA-256 value.
-    #[error("invalid {field}")]
-    InvalidDigest {
-        /// The digest field that failed validation.
-        field: &'static str,
-    },
-    /// A grant identifier was not a 64-character hexadecimal digest.
-    #[error("invalid grant id")]
-    InvalidGrantId,
-    /// A host supplied an unknown grant lifetime label.
-    #[error("invalid permission scope: {value:?}")]
-    InvalidScope {
-        /// The unknown scope label.
-        value: String,
-    },
-    /// An approved capability was not part of the request.
-    #[error("permission grant exceeds the request")]
-    GrantExceedsRequest,
-    /// An expiration value cannot be zero.
-    #[error("grant expiration must be a non-zero Unix timestamp")]
-    InvalidExpiration,
-    /// Approval timeout must be positive.
-    #[error("approval timeout must be greater than zero")]
-    InvalidTimeout,
-    /// An escalation reason is empty or contains a forbidden NUL character.
-    #[error("permission escalation reason must be non-empty and NUL-free")]
-    InvalidEscalationReason,
-    /// An escalation did not add a capability to the base request.
-    #[error("permission escalation does not add a new capability")]
-    EmptyEscalation,
+impl io::Write for DigestWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 fn hex_nibble(value: u8) -> Option<u8> {
@@ -833,19 +846,6 @@ fn canonical_digest<T: Serialize>(value: &T) -> [u8; 32] {
 
 fn digest_hex(digest: [u8; 32]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-struct DigestWriter(Sha256);
-
-impl io::Write for DigestWriter {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.update(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 fn unix_timestamp() -> u64 {

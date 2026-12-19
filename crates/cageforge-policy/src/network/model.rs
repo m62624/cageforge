@@ -20,34 +20,6 @@ pub struct NetworkPolicy {
     pub(super) local_ipc: Vec<LocalIpcRule>,
 }
 
-/// Local named-pipe boundary requested for Windows native commands.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum WindowsNamedPipeMode {
-    /// Require isolation from user-created local named pipes for the command and its descendants.
-    #[default]
-    Strict,
-    /// Rely on the sandbox token and existing Windows pipe permissions.
-    OsPolicy,
-}
-
-impl WindowsNamedPipeMode {
-    /// Returns the spelling used by profiles and bindings.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Strict => "strict",
-            Self::OsPolicy => "os_policy",
-        }
-    }
-}
-
-/// A normalized hostname or literal together with the exact addresses a
-/// backend resolved for one connection attempt.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedNetworkTarget {
-    pub(super) domain: Box<str>,
-    pub(super) addresses: Vec<SocketAddr>,
-}
-
 /// A normalized domain pattern and its access decision.
 #[derive(Debug, Clone)]
 pub struct DomainRule {
@@ -82,6 +54,16 @@ pub enum ConnectionAuthorization {
     ExternallyEnforced,
 }
 
+/// Local named-pipe boundary requested for Windows native commands.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WindowsNamedPipeMode {
+    /// Require isolation from user-created local named pipes for the command and its descendants.
+    #[default]
+    Strict,
+    /// Rely on the sandbox token and existing Windows pipe permissions.
+    OsPolicy,
+}
+
 /// A socket address that has passed the exact resolved-target check.
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub struct AuthorizedSocketAddr(pub(super) SocketAddr);
@@ -94,17 +76,6 @@ pub(super) enum DomainMatcher {
         labels: Vec<GlobMatcher>,
         include_apex: bool,
     },
-}
-
-/// The result of evaluating a complete network policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum NetworkDecision {
-    /// The local policy allows the destination.
-    Allow,
-    /// The local policy denies the destination.
-    Deny,
-    /// A trusted external boundary owns enforcement for the destination.
-    ExternallyEnforced,
 }
 
 /// Whether a domain or socket is allowed or denied.
@@ -158,4 +129,33 @@ pub enum NetworkMode {
     Enabled,
     /// Another trusted component is responsible for enforcement.
     External,
+}
+
+/// A normalized hostname or literal together with the exact addresses a
+/// backend resolved for one connection attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedNetworkTarget {
+    pub(super) domain: Box<str>,
+    pub(super) addresses: Vec<SocketAddr>,
+}
+
+/// The result of evaluating a complete network policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NetworkDecision {
+    /// The local policy allows the destination.
+    Allow,
+    /// The local policy denies the destination.
+    Deny,
+    /// A trusted external boundary owns enforcement for the destination.
+    ExternallyEnforced,
+}
+
+impl WindowsNamedPipeMode {
+    /// Returns the spelling used by profiles and bindings.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Strict => "strict",
+            Self::OsPolicy => "os_policy",
+        }
+    }
 }

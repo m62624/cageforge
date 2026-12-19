@@ -13,9 +13,6 @@
 #![deny(missing_docs)]
 #![cfg_attr(not(test), deny(clippy::expect_used, clippy::unwrap_used))]
 
-use std::ffi::OsString;
-use std::process::ExitCode;
-
 mod access_transport;
 mod backend;
 mod bwrap;
@@ -50,6 +47,8 @@ pub use error::{
 };
 pub use local_ipc::LocalIpcFrameError;
 pub use process::LinuxChild;
+use std::ffi::OsString;
+use std::process::ExitCode;
 
 /// Entry point used by the packaged CLI helper binary.
 #[doc(hidden)]

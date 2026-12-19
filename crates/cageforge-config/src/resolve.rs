@@ -30,12 +30,6 @@ pub struct Config {
     source: SourceDocument,
 }
 
-#[derive(Debug, Clone)]
-struct SourceDocument {
-    text: Box<str>,
-    path: Option<PathBuf>,
-}
-
 /// A fully resolved profile ready for a backend or harness adapter.
 #[derive(Debug, Clone)]
 pub struct ResolvedProfile {
@@ -49,19 +43,11 @@ pub struct ResolvedProfile {
     source_context: ProfileSourceContext,
 }
 
-impl PartialEq for ResolvedProfile {
-    fn eq(&self, other: &Self) -> bool {
-        self.description == other.description
-            && self.workspace_roots == other.workspace_roots
-            && self.executable_roots == other.executable_roots
-            && self.policy == other.policy
-            && self.command == other.command
-            && self.network_gateway == other.network_gateway
-            && self.approval == other.approval
-    }
+#[derive(Debug, Clone)]
+struct SourceDocument {
+    text: Box<str>,
+    path: Option<PathBuf>,
 }
-
-impl Eq for ResolvedProfile {}
 
 /// Source metadata retained with a resolved profile for runtime diagnostics.
 ///
@@ -405,6 +391,79 @@ impl Config {
     }
 }
 
+impl ResolvedProfile {
+    /// Returns the selected profile's description, if configured.
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
+    }
+
+    /// Returns enabled workspace roots declared by the selected profile.
+    ///
+    /// The paths are declarations only. A backend or harness resolves relative
+    /// paths against its execution context and registers the resulting
+    /// absolute paths in [`cageforge_policy::PathResolutionContext`].
+    pub fn workspace_roots(&self) -> &[PathBuf] {
+        &self.workspace_roots
+    }
+
+    /// Resolves each declared workspace root against the supplied directory.
+    /// This is a lexical operation. Native enforcement still checks the objects.
+    pub fn resolve_workspace_roots(
+        &self,
+        current_directory: &Path,
+    ) -> Result<Vec<PathBuf>, cageforge_path::PathResolutionError> {
+        self.workspace_roots
+            .iter()
+            .map(|root| cageforge_path::resolve_lexical_path(current_directory, root))
+            .collect()
+    }
+
+    /// Returns absolute runtime roots whose executable files may be mapped by
+    /// a supporting native backend.
+    pub fn executable_roots(&self) -> &[PathBuf] {
+        &self.executable_roots
+    }
+
+    /// Returns the resolved sandbox policy.
+    pub fn policy(&self) -> &SandboxPolicy {
+        &self.policy
+    }
+
+    /// Returns the optional resolved command request.
+    pub fn command(&self) -> Option<&CommandRequest> {
+        self.command.as_ref()
+    }
+
+    /// Returns the validated outbound gateway runtime configuration.
+    pub fn network_gateway(&self) -> &GatewayConfig {
+        &self.network_gateway
+    }
+
+    /// Returns the resolved host-approval settings.
+    pub fn approval(&self) -> ApprovalConfig {
+        self.approval
+    }
+
+    /// Returns source metadata for diagnostics produced after resolution.
+    pub fn source_context(&self) -> &ProfileSourceContext {
+        &self.source_context
+    }
+}
+
+impl PartialEq for ResolvedProfile {
+    fn eq(&self, other: &Self) -> bool {
+        self.description == other.description
+            && self.workspace_roots == other.workspace_roots
+            && self.executable_roots == other.executable_roots
+            && self.policy == other.policy
+            && self.command == other.command
+            && self.network_gateway == other.network_gateway
+            && self.approval == other.approval
+    }
+}
+
+impl Eq for ResolvedProfile {}
+
 impl SourceDocument {
     fn first_profile_location(
         &self,
@@ -509,101 +568,6 @@ impl SourceDocument {
     }
 }
 
-fn find_key_location(
-    source: &str,
-    section_start: usize,
-    section_end: usize,
-    key: &str,
-) -> Option<SourceLocation> {
-    if key.is_empty() {
-        return None;
-    }
-    let section = &source[section_start..section_end];
-    let mut line_offset = section_start;
-    for line in section.split_inclusive('\n') {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with(key) && trimmed[key.len()..].trim_start().starts_with('=') {
-            let start = line_offset + line.len() - line.trim_start().len();
-            return Some(source_location(source, start..start + key.len()));
-        }
-        line_offset += line.len();
-    }
-    None
-}
-
-fn display_command(command: &CommandRequest) -> String {
-    std::iter::once(command.command().program())
-        .chain(
-            command
-                .command()
-                .args()
-                .iter()
-                .map(std::ffi::OsString::as_os_str),
-        )
-        .map(|part| part.to_string_lossy().into_owned())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-impl ResolvedProfile {
-    /// Returns the selected profile's description, if configured.
-    pub fn description(&self) -> Option<&str> {
-        self.description.as_deref()
-    }
-
-    /// Returns enabled workspace roots declared by the selected profile.
-    ///
-    /// The paths are declarations only. A backend or harness resolves relative
-    /// paths against its execution context and registers the resulting
-    /// absolute paths in [`cageforge_policy::PathResolutionContext`].
-    pub fn workspace_roots(&self) -> &[PathBuf] {
-        &self.workspace_roots
-    }
-
-    /// Resolves each declared workspace root against the supplied directory.
-    /// This is a lexical operation. Native enforcement still checks the objects.
-    pub fn resolve_workspace_roots(
-        &self,
-        current_directory: &Path,
-    ) -> Result<Vec<PathBuf>, cageforge_path::PathResolutionError> {
-        self.workspace_roots
-            .iter()
-            .map(|root| cageforge_path::resolve_lexical_path(current_directory, root))
-            .collect()
-    }
-
-    /// Returns absolute runtime roots whose executable files may be mapped by
-    /// a supporting native backend.
-    pub fn executable_roots(&self) -> &[PathBuf] {
-        &self.executable_roots
-    }
-
-    /// Returns the resolved sandbox policy.
-    pub fn policy(&self) -> &SandboxPolicy {
-        &self.policy
-    }
-
-    /// Returns the optional resolved command request.
-    pub fn command(&self) -> Option<&CommandRequest> {
-        self.command.as_ref()
-    }
-
-    /// Returns the validated outbound gateway runtime configuration.
-    pub fn network_gateway(&self) -> &GatewayConfig {
-        &self.network_gateway
-    }
-
-    /// Returns the resolved host-approval settings.
-    pub fn approval(&self) -> ApprovalConfig {
-        self.approval
-    }
-
-    /// Returns source metadata for diagnostics produced after resolution.
-    pub fn source_context(&self) -> &ProfileSourceContext {
-        &self.source_context
-    }
-}
-
 impl ProfileSourceContext {
     /// Returns the resolved profile name.
     pub fn profile(&self) -> &str {
@@ -649,6 +613,42 @@ impl ResolveFrame {
             next_parent: 0,
         }
     }
+}
+
+fn find_key_location(
+    source: &str,
+    section_start: usize,
+    section_end: usize,
+    key: &str,
+) -> Option<SourceLocation> {
+    if key.is_empty() {
+        return None;
+    }
+    let section = &source[section_start..section_end];
+    let mut line_offset = section_start;
+    for line in section.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with(key) && trimmed[key.len()..].trim_start().starts_with('=') {
+            let start = line_offset + line.len() - line.trim_start().len();
+            return Some(source_location(source, start..start + key.len()));
+        }
+        line_offset += line.len();
+    }
+    None
+}
+
+fn display_command(command: &CommandRequest) -> String {
+    std::iter::once(command.command().program())
+        .chain(
+            command
+                .command()
+                .args()
+                .iter()
+                .map(std::ffi::OsString::as_os_str),
+        )
+        .map(|part| part.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn source_location(source: &str, span: std::ops::Range<usize>) -> crate::SourceLocation {

@@ -90,6 +90,15 @@ pub(crate) struct RunnerSpawnRequest {
     pub(crate) job_handle: u64,
 }
 
+/// Structured failure returned by the authenticated Windows command runner.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WindowsRunnerFailure {
+    pub(crate) stage: WindowsRunnerFailureStage,
+    pub(crate) code: WindowsRunnerFailureCode,
+    pub(crate) native_code: Option<u32>,
+    pub(crate) detail: String,
+}
+
 #[derive(Serialize, Deserialize)]
 pub(crate) struct RunnerProxyRoute {
     pub(crate) sid: String,
@@ -108,17 +117,6 @@ pub(crate) struct RunnerStandardHandles {
 pub(crate) enum RunnerAccount {
     Offline,
     Online,
-}
-
-/// Fixed pre-transport command-runner bootstrap phase.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RunnerBootstrapStage {
-    Arguments = 125,
-    InstalledIdentity = 126,
-    RequestPipe = 127,
-    ResponsePipe = 128,
-    TransportAuthentication = 129,
 }
 
 /// Native command-runner stage that rejected or failed an operation.
@@ -237,13 +235,15 @@ pub enum WindowsRunnerFailureCode {
     BootstrapHandleTransfer,
 }
 
-/// Structured failure returned by the authenticated Windows command runner.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct WindowsRunnerFailure {
-    pub(crate) stage: WindowsRunnerFailureStage,
-    pub(crate) code: WindowsRunnerFailureCode,
-    pub(crate) native_code: Option<u32>,
-    pub(crate) detail: String,
+/// Fixed pre-transport command-runner bootstrap phase.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RunnerBootstrapStage {
+    Arguments = 125,
+    InstalledIdentity = 126,
+    RequestPipe = 127,
+    ResponsePipe = 128,
+    TransportAuthentication = 129,
 }
 
 /// Failure while encoding or decoding the bounded command-runner protocol.

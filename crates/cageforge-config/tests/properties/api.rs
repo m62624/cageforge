@@ -6,6 +6,14 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+struct TemporaryConfigFile(PathBuf);
+
+impl Drop for TemporaryConfigFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 fn profile_name() -> impl Strategy<Value = String> {
     prop::string::string_regex("[a-zA-Z][a-zA-Z0-9_-]{0,10}").expect("profile name regex")
 }
@@ -43,14 +51,6 @@ default_profile = "{name}"
 [profiles.other]
 "#
     )
-}
-
-struct TemporaryConfigFile(PathBuf);
-
-impl Drop for TemporaryConfigFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
 }
 
 fn write_temporary_config(source: &str) -> TemporaryConfigFile {

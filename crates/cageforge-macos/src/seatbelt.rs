@@ -268,11 +268,23 @@ pub(crate) struct SeatbeltProfile {
     definitions: Vec<SeatbeltDefinition>,
 }
 
+struct ProfileBuilder {
+    denial_modifier: String,
+    policy: String,
+    definitions: Vec<SeatbeltDefinition>,
+}
+
 /// One trusted path passed to Seatbelt as a separate `-D` argument.
 #[derive(Debug)]
 pub(crate) struct SeatbeltDefinition {
     name: String,
     value: PathBuf,
+}
+
+#[derive(Clone, Copy)]
+enum SeatbeltPathMatch {
+    Literal,
+    Subpath,
 }
 
 impl SeatbeltProfile {
@@ -311,28 +323,6 @@ impl SeatbeltProfile {
     pub(crate) fn definitions(&self) -> &[SeatbeltDefinition] {
         &self.definitions
     }
-}
-
-impl SeatbeltDefinition {
-    pub(crate) fn name(&self) -> &str {
-        &self.name
-    }
-
-    pub(crate) fn value(&self) -> &Path {
-        &self.value
-    }
-}
-
-struct ProfileBuilder {
-    denial_modifier: String,
-    policy: String,
-    definitions: Vec<SeatbeltDefinition>,
-}
-
-#[derive(Clone, Copy)]
-enum SeatbeltPathMatch {
-    Literal,
-    Subpath,
 }
 
 impl ProfileBuilder {
@@ -704,6 +694,16 @@ impl ProfileBuilder {
             policy: self.policy,
             definitions: self.definitions,
         }
+    }
+}
+
+impl SeatbeltDefinition {
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn value(&self) -> &Path {
+        &self.value
     }
 }
 

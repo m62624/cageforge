@@ -8,6 +8,13 @@ use std::time::Duration;
 
 use crate::{ChildStreams, LaunchWarning, SandboxChild, SandboxExecutionError};
 
+// The slot is empty only while a lease owns the child. No backend method,
+// pipe operation or diagnostic callback runs under the slot mutex.
+struct Lease<'a> {
+    owner: &'a SharedChild,
+    control: Option<Control>,
+}
+
 /// A child that supports concurrent waits, termination and pipe I/O.
 /// Share it with `Arc`. Waiting polls the backend so a second thread can
 /// terminate the child even when the backend needs exclusive access.
@@ -17,13 +24,6 @@ pub struct SharedChild {
     streams: ChildStreams,
     control: Mutex<Option<Control>>,
     available: Condvar,
-}
-
-// The slot is empty only while a lease owns the child. No backend method,
-// pipe operation or diagnostic callback runs under the slot mutex.
-struct Lease<'a> {
-    owner: &'a SharedChild,
-    control: Option<Control>,
 }
 
 struct Control {
@@ -38,6 +38,17 @@ pub enum ChildCompletion {
     Exited(ExitStatus),
     /// A successful explicit kill confirmed termination without an exit status.
     Terminated,
+}
+
+impl Drop for Lease<'_> {
+    fn drop(&mut self) {
+        *self
+            .owner
+            .control
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = self.control.take();
+        self.owner.available.notify_one();
+    }
 }
 
 impl SharedChild {
@@ -117,17 +128,6 @@ impl SharedChild {
             control,
         };
         run(lease.control.as_mut().expect("wait returned with a child"))
-    }
-}
-
-impl Drop for Lease<'_> {
-    fn drop(&mut self) {
-        *self
-            .owner
-            .control
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = self.control.take();
-        self.owner.available.notify_one();
     }
 }
 

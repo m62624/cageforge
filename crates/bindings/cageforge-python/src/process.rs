@@ -4,6 +4,13 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+enum StreamKind {
+    Stdin,
+    Stdout,
+    Stderr,
+}
+
 #[gen_stub_pymethods]
 #[pymethods]
 impl SandboxProcess {
@@ -193,13 +200,6 @@ impl SandboxProcess {
     }
 }
 
-#[derive(Clone, Copy)]
-enum StreamKind {
-    Stdin,
-    Stdout,
-    Stderr,
-}
-
 fn stream_present(py: Python<'_>, state: &Arc<ChildState>, stream: StreamKind) -> PyResult<bool> {
     let state = Arc::clone(state);
     py.detach(move || {
@@ -279,60 +279,6 @@ fn read_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn close_result_retains_independently_returned_failures() {
-        // Pure typed results exercise the private presentation contract, not
-        // native lifecycle behavior or any mechanism for inducing failure.
-        let primary = || {
-            ProcessCallError::Native(cageforge::SandboxExecutionError::Kill {
-                source: Box::new(std::io::Error::other("fixture")),
-            })
-        };
-        let secondary = || ProcessAccessError::ProcessStateUnavailable;
-        let Err(combined) = combine_close_results(Err(primary()), Err(secondary())) else {
-            panic!("expected both failures");
-        };
-        let first = process_call_report(&primary());
-        let second = secondary().diagnostic_report();
-        let report = process_call_report(&combined);
-        assert_eq!(report, first.clone().with_related(second.clone()));
-        assert_eq!(report.related.len(), 1);
-        Python::initialize();
-        Python::attach(|py| {
-            let exception = process_call_error(combined);
-            assert!(exception.is_instance_of::<CageforgeProcessError>(py));
-            let json: String = exception
-                .value(py)
-                .getattr("diagnostic_json")
-                .unwrap()
-                .extract()
-                .unwrap();
-            assert_eq!(
-                serde_json::from_str::<serde_json::Value>(&json).unwrap(),
-                serde_json::to_value(&report).unwrap()
-            );
-        });
-
-        let Err(first_only) = combine_close_results(Err(primary()), Ok(())) else {
-            panic!("expected primary failure");
-        };
-        assert_eq!(process_call_report(&first_only), first);
-        let Err(second_only) = combine_close_results(Ok(()), Err(secondary())) else {
-            panic!("expected secondary failure");
-        };
-        assert_eq!(process_call_report(&second_only), second);
-        assert!(combine_close_results(Ok(()), Ok(())).is_ok());
-        let Err(repeated) = combine_close_results(
-            Err(ProcessCallError::Process(secondary())),
-            Err(secondary()),
-        ) else {
-            panic!("expected repeated failures");
-        };
-        let repeated_report = process_call_report(&repeated);
-        assert_eq!(repeated_report.code, repeated_report.related[0].code);
-    }
-
     use std::io::{self, Read, Write};
     use std::process::ExitStatus;
     use std::sync::mpsc;
@@ -411,6 +357,59 @@ mod tests {
         fn drop(&mut self) {
             let _ = self.closed.send(());
         }
+    }
+
+    #[test]
+    fn close_result_retains_independently_returned_failures() {
+        // Pure typed results exercise the private presentation contract, not
+        // native lifecycle behavior or any mechanism for inducing failure.
+        let primary = || {
+            ProcessCallError::Native(cageforge::SandboxExecutionError::Kill {
+                source: Box::new(std::io::Error::other("fixture")),
+            })
+        };
+        let secondary = || ProcessAccessError::ProcessStateUnavailable;
+        let Err(combined) = combine_close_results(Err(primary()), Err(secondary())) else {
+            panic!("expected both failures");
+        };
+        let first = process_call_report(&primary());
+        let second = secondary().diagnostic_report();
+        let report = process_call_report(&combined);
+        assert_eq!(report, first.clone().with_related(second.clone()));
+        assert_eq!(report.related.len(), 1);
+        Python::initialize();
+        Python::attach(|py| {
+            let exception = process_call_error(combined);
+            assert!(exception.is_instance_of::<CageforgeProcessError>(py));
+            let json: String = exception
+                .value(py)
+                .getattr("diagnostic_json")
+                .unwrap()
+                .extract()
+                .unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+                serde_json::to_value(&report).unwrap()
+            );
+        });
+
+        let Err(first_only) = combine_close_results(Err(primary()), Ok(())) else {
+            panic!("expected primary failure");
+        };
+        assert_eq!(process_call_report(&first_only), first);
+        let Err(second_only) = combine_close_results(Ok(()), Err(secondary())) else {
+            panic!("expected secondary failure");
+        };
+        assert_eq!(process_call_report(&second_only), second);
+        assert!(combine_close_results(Ok(()), Ok(())).is_ok());
+        let Err(repeated) = combine_close_results(
+            Err(ProcessCallError::Process(secondary())),
+            Err(secondary()),
+        ) else {
+            panic!("expected repeated failures");
+        };
+        let repeated_report = process_call_report(&repeated);
+        assert_eq!(repeated_report.code, repeated_report.related[0].code);
     }
 
     #[test]
