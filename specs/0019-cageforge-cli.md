@@ -116,7 +116,8 @@ and stderr. Helpers and system prompts keep their own routing. See
 ## Offline manual
 
 `manual` prints text. `manual --format man` writes a section 1 manual page.
-Both use the compiled Clap command tree and the target's host requirements.
+The manual packages the selected specification sections as text assets
+and embeds them at compile time. Both formats use the compiled Clap command tree and the target's host requirements.
 They work without a profile, installation privileges or network access.
 The CLI package embeds the selected paragraphs. Run
 `python3 ci/cli-manual.py --write` after editing these sections. The default
@@ -239,8 +240,15 @@ workflow shape and is intentionally maintained as a checked-in workflow rather
 than regenerated during ordinary changes. It contains only the Cageforge CLI
 release: target archives, checksums, shell and PowerShell installers, Windows
 MSI packages, and the Homebrew formula for `m62624/homebrew-cageforge`.
-There are no MCP, Skill, npm, Python, or native companion-binary release
-stages. The WiX template uses Cageforge-owned stable product and PATH-component
+
+The generated Homebrew formula installs `share/man/man1/cageforge-cli.1`
+by invoking the installed binary with `manual --format man`. The page
+matches the target OS and installed version. A failed generator stops
+installation. The formula retains the archive URLs and checksums for both
+Linux and macOS architectures. The shell, PowerShell and MSI installers
+keep their existing layout.
+
+The WiX template uses Cageforge-owned stable product and PATH-component
 GUIDs; these identifiers must not be copied from another project or changed
 between compatible MSI releases.
 

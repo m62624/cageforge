@@ -96,11 +96,16 @@ checksums, shell and PowerShell installers, and Windows `.msi` packages.
 ### Homebrew (macOS / Linux)
 
 From the [`m62624/homebrew-cageforge`](https://github.com/m62624/homebrew-cageforge)
-tap:
+tap, install the CLI and read its section 1 manual.
 
 ```console
 $ brew install m62624/cageforge/cageforge-cli
+$ man 1 cageforge-cli
 ```
+
+Homebrew generates the page from the installed binary for your OS. On
+older installations without the page, run `cageforge-cli manual` or
+[save it yourself](#offline-help).
 
 ### Installer script (no Rust toolchain)
 

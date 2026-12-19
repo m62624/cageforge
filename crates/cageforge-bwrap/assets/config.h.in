@@ -1,0 +1,2 @@
+#pragma once
+#define PACKAGE_STRING "bubblewrap {version}"

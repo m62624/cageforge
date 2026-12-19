@@ -213,6 +213,11 @@ jobs:
           dist build ${{ needs.plan.outputs.tag-flag }} --output-format=json "--artifacts=global" > dist-manifest.json
           echo "dist ran successfully"
 
+          # Update the formula before uploading it to the release and tap.
+          formula=$(jq -er '.artifacts["cageforge-cli.rb"].path' dist-manifest.json)
+          ruby ci/homebrew-manual.rb "$formula"
+          ruby -c "$formula"
+
           # Parse out what we just built and upload it to scratch storage
           echo "paths<<EOF" >> "$GITHUB_OUTPUT"
           jq --raw-output ".upload_files[]" dist-manifest.json >> "$GITHUB_OUTPUT"
@@ -342,6 +347,8 @@ jobs:
             # We avoid reformatting user-provided data such as the app description and homepage.
             brew style --except-cops FormulaAudit/Homepage,FormulaAudit/Desc,FormulaAuditStrict --fix "Formula/${filename}" || true
 
+            ruby -c "Formula/${filename}"
+            grep -Fq 'cageforge-cli.1' "Formula/${filename}"
             git add "Formula/${filename}"
             git commit -m "${name} ${version}"
           done
