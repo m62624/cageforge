@@ -21,7 +21,8 @@ use crate::config::{
 use crate::error::{
     BubblewrapFlag, ExecutableSnapshotOperation, LinuxBackendError, LinuxExecutable, LinuxNamespace,
 };
-use crate::resource_names::HARDENING_HELPER_NAME;
+
+const HARDENING_HELPER_NAME: &str = "cageforge-linux-helper";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const PROBE_OUTPUT_LIMIT_BYTES: usize = 256 * 1024;
 const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(5);

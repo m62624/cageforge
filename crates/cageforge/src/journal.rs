@@ -14,6 +14,8 @@ use crate::{DiagnosticTraceEvent, TraceSink};
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
 
+const BATCH_BYTES: usize = 32 * 1024;
+
 /// An append-only JSON Lines writer for one execution. Each producer enqueues
 /// observations without waiting for file I/O. Dropping the journal drains it.
 pub struct TraceJournal {
@@ -139,7 +141,7 @@ async fn write_events(
     let mut seq = 0u64;
     // Keep complete lines together in each append, including when several
     // CLI processes write to the same local regular file.
-    let mut batch = Vec::with_capacity(32 * 1024);
+    let mut batch = Vec::with_capacity(BATCH_BYTES);
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut closing = false;
@@ -152,7 +154,7 @@ async fn write_events(
                     seq += 1;
                     event.sequence = seq;
                     write_entry(&mut batch, &run_id, seq, Record::Event { event: &event })?;
-                    if batch.len() < 32 * 1024 { continue; }
+                    if batch.len() < BATCH_BYTES { continue; }
                 }
                 None => finished = true,
             },

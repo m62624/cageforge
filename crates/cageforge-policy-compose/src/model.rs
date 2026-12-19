@@ -24,12 +24,60 @@ use crate::filesystem::EffectiveFilesystemPolicy;
 use crate::lowering::EffectiveNetworkLowering;
 use crate::ownership::ExternalOwner;
 
-mod types;
+/// A neutral maximum policy supplied by the component that owns the outer
+/// safety boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyCeiling {
+    policy: SandboxPolicy,
+    environment: EnvironmentSpec,
+    workspace_roots: Option<Vec<PathBuf>>,
+    external_owner: Option<ExternalOwner>,
+}
 
-pub use types::{
-    CompositionRequest, EffectiveNetworkPolicy, EffectiveNetworkRequirements, EffectiveSandbox,
-    PolicyCeiling,
-};
+/// Inputs to a pure policy composition operation.
+#[derive(Debug, Clone)]
+pub struct CompositionRequest<'a> {
+    pub(crate) requested_policy: &'a SandboxPolicy,
+    pub(crate) requested_environment: &'a EnvironmentSpec,
+    pub(crate) requested_workspace_roots: Option<Vec<PathBuf>>,
+    pub(crate) ceiling: &'a PolicyCeiling,
+    pub(crate) external_owner: Option<ExternalOwner>,
+}
+
+/// The effective policy constraints after composition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectiveSandbox {
+    filesystem: EffectiveFilesystemPolicy,
+    network: EffectiveNetworkPolicy,
+    environment: EffectiveEnvironment,
+    workspace_roots: Option<Vec<PathBuf>>,
+    workspace_root_limit: Option<Vec<PathBuf>>,
+}
+
+/// Network decisions constrained by both input policies.
+///
+/// The component policies remain private. Use the decision methods and
+/// [`EffectiveNetworkRequirements`] for preflight, and [`Self::lowering`] for
+/// native lowering. The lowering view contains both sides as mandatory
+/// constraints rather than selecting one side.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectiveNetworkPolicy {
+    requested: NetworkPolicy,
+    ceiling: NetworkPolicy,
+}
+
+/// The network features a backend must be able to enforce for one effective
+/// composition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EffectiveNetworkRequirements {
+    mode: NetworkMode,
+    domain_rules: bool,
+    local_address_restrictions: bool,
+    resolved_targets: bool,
+    local_ipc_isolation: bool,
+    local_ipc_rules: bool,
+    local_ipc_deny_rules: bool,
+}
 
 impl PolicyCeiling {
     /// Creates a ceiling with no workspace-root limit.
