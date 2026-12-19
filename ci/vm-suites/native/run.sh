@@ -58,5 +58,5 @@ cargo clippy -p cageforge-cli --no-default-features --features linux-bundled-bub
 # Only the bundled feature builds the 20-launch case. Run it separately.
 cargo test -p cageforge-cli --no-default-features --features linux-bundled-bubblewrap --locked -- --skip service_startup_trace_preserves_config_read_outcomes
 cargo test -p cageforge-cli --no-default-features --features linux-bundled-bubblewrap --locked --test cli service_startup_trace_preserves_config_read_outcomes -- --exact --color never --format pretty |
-    awk -v name=service_startup_trace_preserves_config_read_outcomes '{ print } $0 == "test " name " ... ok" { passed++ } END { exit (passed != 1) }'
+    awk '{ print } /^test result: ok[.] 1 passed; 0 failed; 0 ignored;/ { passed++ } END { exit (passed != 1) }'
 cargo doc -p cageforge-cli --no-default-features --features linux-bundled-bubblewrap --no-deps --locked

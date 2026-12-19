@@ -19,6 +19,6 @@ if [[ "$(uname -s)" == Linux ]]; then
     cargo clippy "${bundled[@]}" --all-targets -- -D warnings
     cargo test "${bundled[@]}" -- --skip "$service_test"
     cargo test "${bundled[@]}" --test cli "$service_test" -- --exact --color never --format pretty |
-        awk -v name="$service_test" '{ print } $0 == "test " name " ... ok" { passed++ } END { exit (passed != 1) }'
+        awk '{ print } /^test result: ok[.] 1 passed; 0 failed; 0 ignored;/ { passed++ } END { exit (passed != 1) }'
     cargo doc "${bundled[@]}" --no-deps
 fi
