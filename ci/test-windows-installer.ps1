@@ -31,6 +31,37 @@ function Invoke-Msi([string]$Operation, [string]$Package) {
     }
 }
 
+function Invoke-InstalledCli([string[]]$Arguments) {
+    Write-Host "Running cageforge-cli $Arguments"
+    $start = [System.Diagnostics.ProcessStartInfo]::new($cli)
+    $start.WorkingDirectory = $work
+    $start.UseShellExecute = $false
+    # Give the non-interactive child a finite input stream on hosted runners.
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
+    $process = [System.Diagnostics.Process]::Start($start)
+    try {
+        $process.StandardInput.Close()
+        $output = $process.StandardOutput.ReadToEndAsync()
+        $errors = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit(60000)) {
+            Get-Process -Name cageforge* -ErrorAction SilentlyContinue | Format-Table Id, ProcessName, CPU | Out-Host
+            $process.Kill($true)
+            throw "Timed out running cageforge-cli $Arguments"
+        }
+        if (-not [System.Threading.Tasks.Task]::WaitAll(@($output, $errors), 5000)) {
+            throw "Unclosed output streams after cageforge-cli $Arguments"
+        }
+        if ($process.ExitCode) { throw "cageforge-cli $Arguments failed: $($errors.Result)" }
+        Write-Host $output.Result
+        return $output.Result.Trim()
+    } finally {
+        $process.Dispose()
+    }
+}
+
 if ($env:CAGEFORGE_INSTALL_TEST_RUNNER -ne 'github-hosted' -or (Test-Path $bin)) {
     throw 'Installer tests require a clean GitHub-hosted runner'
 }
@@ -61,14 +92,13 @@ try {
     if ($products.Count -ne 1 -or $products[0].DisplayVersion -eq '0.13.0') {
         throw 'MSI must replace the previous installation'
     }
-    & $cli setup install
-    if ($LASTEXITCODE) { throw 'Setup failed' }
+    Invoke-InstalledCli @('setup', 'install') | Out-Null
     try {
-        $output = & $cli run --windows-os-pipes -- "$env:SystemRoot\System32\cmd.exe" /d /c echo installed
-        if ($LASTEXITCODE -or "$output".Trim() -ne 'installed') { throw "Sandbox run failed: $output" }
+        $output = Invoke-InstalledCli @('run', '--windows-os-pipes', '--',
+            "$env:SystemRoot\System32\cmd.exe", '/d', '/c', 'echo', 'installed')
+        if ($output -ne 'installed') { throw "Unexpected sandbox output: $output" }
     } finally {
-        & $cli setup uninstall
-        if ($LASTEXITCODE) { throw 'Setup uninstall failed' }
+        Invoke-InstalledCli @('setup', 'uninstall') | Out-Null
     }
 } finally {
     Invoke-Msi x $msi

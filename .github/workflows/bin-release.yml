@@ -244,6 +244,7 @@ jobs:
 
   verify-windows:
     needs: [plan, verify-packages]
+    timeout-minutes: 6
     strategy:
       matrix:
         include:
