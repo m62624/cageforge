@@ -274,3 +274,142 @@ fn wide_without_nul(value: &str) -> Vec<u16> {
 fn wide_with_nul(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
 }
+
+// These LSA account-object methods operate on an account security descriptor;
+// the public policy functions for adding logon rights do not expose its DACL.
+#[allow(unsafe_code)]
+#[link(name = "advapi32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn LsaOpenAccount(
+        policy: LSA_HANDLE,
+        sid: *mut c_void,
+        access: u32,
+        account: *mut LSA_HANDLE,
+    ) -> i32;
+    fn LsaQuerySecurityObject(account: LSA_HANDLE, info: u32, descriptor: *mut *mut c_void) -> i32;
+    fn LsaSetSecurityObject(account: LSA_HANDLE, info: u32, descriptor: *const c_void) -> i32;
+}
+
+#[allow(unsafe_code)]
+fn account_dacl(account: &PolicyHandle) -> NativeSetupResult<super::read_access::Dacl> {
+    use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl};
+    let mut sd = std::ptr::null_mut();
+    let status = unsafe { LsaQuerySecurityObject(account.0, DACL_SECURITY_INFORMATION, &mut sd) };
+    if status != 0 {
+        return Err(lsa_failure(
+            SetupFailureCode::BatchLogonRight,
+            status,
+            "query managed LSA account DACL",
+        ));
+    }
+    let _sd = LsaMemory(sd.cast());
+    let (mut present, mut defaulted, mut acl) = (0, 0, std::ptr::null_mut());
+    if sd.is_null()
+        || unsafe { GetSecurityDescriptorDacl(sd, &mut present, &mut acl, &mut defaulted) } == 0
+        || present == 0
+    {
+        return Err(super::read_access::failure(
+            SetupStage::AccountRights,
+            std::io::Error::other("missing managed LSA account DACL"),
+        ));
+    }
+    unsafe { super::read_access::Dacl::copy(acl) }
+        .map_err(|e| super::read_access::failure(SetupStage::AccountRights, e))
+}
+
+#[allow(unsafe_code)]
+pub(super) fn owner_view(
+    lease: &super::registry::OwnerSetupLease,
+    record: &str,
+    owner: &str,
+    account_sid: Option<&str>,
+) -> NativeSetupResult<()> {
+    use super::read_access::{failure, owner_ace, read_back};
+    use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, STATUS_OBJECT_NAME_NOT_FOUND};
+    use windows_sys::Win32::Security::{
+        DACL_SECURITY_INFORMATION, InitializeSecurityDescriptor, MakeSelfRelativeSD,
+        SECURITY_DESCRIPTOR, SetSecurityDescriptorDacl,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{READ_CONTROL, WRITE_DAC};
+
+    let saved = lease.read_grant(record)?;
+    if let (Some(new), Some(previous)) = (account_sid, saved.as_deref())
+        && new != previous
+    {
+        owner_view(lease, record, owner, None)?;
+    }
+    let Some(identity) = account_sid.or(saved.as_deref()) else {
+        return Ok(());
+    };
+    let policy = open_policy()?;
+    let account_sid_native = parse_sid(identity)?;
+    let mut account = 0;
+    let status = unsafe {
+        LsaOpenAccount(
+            policy.0,
+            account_sid_native.0,
+            READ_CONTROL | WRITE_DAC,
+            &mut account,
+        )
+    };
+    if status == STATUS_OBJECT_NAME_NOT_FOUND && account_sid.is_none() {
+        return lease.forget_grant(record);
+    }
+    if status != 0 {
+        return Err(lsa_failure(
+            SetupFailureCode::BatchLogonRight,
+            status,
+            "open managed LSA account DACL",
+        ));
+    }
+    let account = PolicyHandle(account);
+    let trustee = parse_sid(owner)?;
+    let ace = unsafe { owner_ace(trustee.0, 1) }; // ACCOUNT_VIEW
+    let mut rule = account_dacl(&account)?;
+    let map = |e| failure(SetupStage::AccountRights, e);
+    if rule.reconcile(&ace, account_sid.is_some()).map_err(map)? {
+        if account_sid.is_some() {
+            lease.record_grant(record, identity)?;
+        }
+        let mut acl = rule.encoded().map_err(map)?;
+        let mut absolute = SECURITY_DESCRIPTOR::default();
+        let sd = (&raw mut absolute).cast();
+        if unsafe { InitializeSecurityDescriptor(sd, 1) } == 0
+            || unsafe { SetSecurityDescriptorDacl(sd, 1, acl.as_mut_ptr().cast(), 0) } == 0
+        {
+            return Err(map(std::io::Error::last_os_error()));
+        }
+        let mut size = 0;
+        let measured = unsafe { MakeSelfRelativeSD(sd, std::ptr::null_mut(), &mut size) };
+        if measured != 0
+            || size == 0
+            || unsafe { windows_sys::Win32::Foundation::GetLastError() }
+                != ERROR_INSUFFICIENT_BUFFER
+        {
+            return Err(map(std::io::Error::last_os_error()));
+        }
+        let mut relative = vec![0u32; (size as usize).div_ceil(4)];
+        if unsafe { MakeSelfRelativeSD(sd, relative.as_mut_ptr().cast(), &mut size) } == 0 {
+            return Err(map(std::io::Error::last_os_error()));
+        }
+        let status = unsafe {
+            LsaSetSecurityObject(
+                account.0,
+                DACL_SECURITY_INFORMATION,
+                relative.as_ptr().cast(),
+            )
+        };
+        if status != 0 {
+            return Err(lsa_failure(
+                SetupFailureCode::BatchLogonRight,
+                status,
+                "update managed LSA account DACL",
+            ));
+        }
+        read_back(&rule, &account_dacl(&account)?, SetupStage::AccountRights)?;
+    }
+    if account_sid.is_none() {
+        lease.forget_grant(record)?;
+    }
+    Ok(())
+}

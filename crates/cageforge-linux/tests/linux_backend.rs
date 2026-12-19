@@ -209,25 +209,25 @@ fn test_backend_config() -> LinuxBackendConfig {
 }
 
 fn context(workspace: &Path) -> PathResolutionContext {
-    PathResolutionContext::new()
+    let mut context = PathResolutionContext::new()
         .with_root(PathBuf::from("/"))
         .expect("root")
         .with_workspace_root(workspace.to_path_buf())
         .expect("workspace")
-        .with_minimal_path(PathBuf::from("/bin"))
-        .expect("bin")
-        .with_minimal_path(PathBuf::from("/usr"))
+        .with_minimal_path("/usr")
         .expect("usr")
-        .with_minimal_path(PathBuf::from("/lib"))
-        .expect("lib")
-        .with_minimal_path(PathBuf::from("/lib64"))
-        .expect("lib64")
         .with_tmpdir(PathBuf::from("/tmp"))
         .expect("tmpdir")
         .with_slash_tmp(PathBuf::from("/tmp"))
         .expect("slash tmp")
         .with_current_directory(workspace.to_path_buf())
-        .expect("cwd")
+        .expect("cwd");
+    for path in cageforge_linux::linux_minimal_runtime_aliases() {
+        context = context
+            .with_minimal_path(path)
+            .expect("system runtime path");
+    }
+    context
 }
 
 #[test]

@@ -91,7 +91,7 @@ class Cageforge:
         r"""
         Returns the native resource target selected by this interpreter.
         """
-    def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None) -> SandboxProcess:
+    def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
         r"""
         Launches the profile command, or an explicit argv when supplied.
         """
@@ -99,7 +99,7 @@ class Cageforge:
         r"""
         Creates an additional-permission request for a future relaunch.
         """
-    def launch_escalated(self, escalation: PermissionEscalationRequest, grant: PermissionGrant, argv: typing.Optional[typing.Sequence[builtins.str]] = None) -> SandboxProcess:
+    def launch_escalated(self, escalation: PermissionEscalationRequest, grant: PermissionGrant, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
         r"""
         Relaunches the profile in a new sandbox after a trusted escalation
         grant. The existing sandbox, if any, is never widened or modified.

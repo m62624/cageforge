@@ -3,25 +3,43 @@
 //! Bounded application-level observations from the existing public execution
 //! lifecycle. No native audit policy, sandbox setting or collector is modified.
 
+mod event;
 #[cfg(target_os = "windows")]
 mod windows_audit;
 
+pub use event::{
+    DiagnosticTraceEvent, LinuxAccess, LinuxFileOpen, LinuxNetworkAccess, LinuxNetworkSyscall,
+    LinuxOpenSyscall, TraceAttribution, TraceEventKind, TraceExit, TraceFailure, TraceOperation,
+    TraceOutcome, WindowsFileOpen,
+};
+
 use std::io::{self, Write};
 use std::process::ExitStatus;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
 
-use crate::{DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport, DiagnosticStage};
+use crate::{DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport};
 
 const MAX_EVENTS: usize = 128;
 const MAX_EVENT_BYTES: usize = 32 * 1024;
 static NEXT_EXECUTION: AtomicU64 = AtomicU64::new(1);
 
+/// A per-run destination for live typed events. Implementations enqueue without
+/// waiting for storage. Sequence numbers in a combined stream are assigned by its writer.
+pub trait TraceSink: Send + Sync + std::fmt::Debug {
+    /// Offers one observation independently of the final report budget.
+    fn emit(&self, event: &DiagnosticTraceEvent);
+    /// Accounts for observations dropped before reaching this sink.
+    fn dropped(&self, count: u64);
+}
+
 /// A per-execution recorder. It retains only typed, fixed-size operation
 /// labels and outcomes, never arguments, environment values or stream data.
 #[derive(Debug)]
 pub struct DiagnosticTraceRecorder {
+    sink: Option<Arc<dyn TraceSink>>,
     trace: DiagnosticTrace,
     options: DiagnosticTraceOptions,
     event_bytes: usize,
@@ -83,7 +101,7 @@ pub struct DiagnosticTraceSupport {
     pub backend: Option<TraceBackend>,
     /// Collector availability for this build.
     pub collectors: TraceCollectors,
-    /// Reason that per-process file-open events are unavailable.
+    /// Coverage and limitations of native file-open observation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_open_limitation: Option<&'static str>,
     /// System File System audit policy read on Windows. Per-user policy and
@@ -214,108 +232,6 @@ pub enum TraceExitStatusSource {
     WindowsRunnerStatus,
 }
 
-/// One observed public operation. It is not a raw syscall or audit event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct DiagnosticTraceEvent {
-    /// Sequence within this execution, including dropped observations.
-    pub sequence: u64,
-    /// Operation observed by the caller or facade.
-    pub operation: TraceOperation,
-    /// Outcome of that operation.
-    pub outcome: TraceOutcome,
-    /// Whether the causal relationship has been established.
-    pub attribution: TraceAttribution,
-    /// Child exit code, with the unsigned 32-bit Windows status preserved.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub exit_code: Option<i64>,
-    /// Child signal, only when the platform reported one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub signal: Option<i32>,
-    /// Classification of the already-reported failure, without copying
-    /// arbitrary report strings or confidential operation inputs.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub failure: Option<TraceFailure>,
-    /// Outbound WFP block, when the OS supplied its endpoint and filter ID.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub windows_security_5157: Option<WindowsNetworkDenial>,
-}
-
-/// Portable classification recorded for a reported failure event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct TraceFailure {
-    /// Category established by the owning report.
-    pub category: DiagnosticCategory,
-    /// Stage established by the owning report.
-    pub stage: DiagnosticStage,
-}
-
-/// Public application-level operations available to the lifecycle collector.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum TraceOperation {
-    /// CLI argument parsing.
-    ParseArguments,
-    /// Dispatch the requested run command.
-    RunCommand,
-    /// Load configuration.
-    LoadConfiguration,
-    /// Resolve a profile.
-    ResolveProfile,
-    /// Compose portable effective policy.
-    ComposePolicy,
-    /// Construct the selected backend.
-    InitializeBackend,
-    /// Prepare and launch a workload through the public backend API.
-    Launch,
-    /// Prepare through the public backend API.
-    PrepareBackend,
-    /// Spawn through the public backend API.
-    SpawnWorkload,
-    /// Wait for the workload outcome.
-    Wait,
-    /// Windows Security event 4656 with failure auditing for a file object.
-    WindowsFileHandleRequest,
-    /// Windows Security 4663 use of ReadData or ListDirectory.
-    WindowsFileReadAccess,
-    /// Windows Filtering Platform blocked an outbound connection.
-    WindowsOutboundConnection,
-    /// Recorded child exit status.
-    WorkloadExit,
-    /// Persistent permission-store operation.
-    PermissionStore,
-    /// Configuration schema operation.
-    Schema,
-    /// Explicit backend setup operation.
-    Setup,
-    /// Failure summarized by a classified diagnostic report.
-    ReportFailure,
-}
-
-/// Public operation outcome, independent of child exit-code semantics.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TraceOutcome {
-    /// Operation began.
-    Started,
-    /// Operation returned normally, including a nonzero child exit.
-    Completed,
-    /// Operation returned a Cageforge error.
-    Failed,
-}
-
-/// Evidence attribution. Observation order alone establishes no causal link.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TraceAttribution {
-    /// An event was observed without assigning causation.
-    Observation,
-    /// The causal relationship was established by the owning typed result.
-    ConfirmedCause,
-    /// The causal relationship is unknown.
-    Unknown,
-}
-
 impl DiagnosticTraceSupport {
     /// Queries the built-in trace coverage without starting a workload.
     pub fn current() -> Self {
@@ -330,22 +246,18 @@ impl DiagnosticTraceSupport {
             .unwrap_or_default();
         #[cfg(not(target_os = "windows"))]
         let (file_policy, handle_policy, network_policy) = (None, None, None);
-        let file_open_limitation = backend.map(|backend| match backend {
-            TraceBackend::Linux => {
-                "The Linux helper reports command-start errors and exit status. Its status channel carries no file-open results from the service."
-            }
-            TraceBackend::Macos => {
-                "The macOS launcher receives process status. Endpoint Security file events require an entitled client."
-            }
-            TraceBackend::Windows => {
-                "Windows Security 4656 covers denied file handle requests. Security 4663 can record file reads or directory listings. With system Audit Handle Manipulation failure auditing disabled, Security 4656 denials may be absent. Per-user policy, object audit entries and log access also affect visibility. The trace omits object names."
-            }
-        });
+        let file_open_limitation = backend.map(TraceBackend::coverage_hint);
         Self {
             backend,
             collectors: TraceCollectors {
                 lifecycle: TraceCollectorAvailability::Available,
-                native_operations: if backend == Some(TraceBackend::Windows) {
+                native_operations: if backend == Some(TraceBackend::Windows)
+                    || (backend == Some(TraceBackend::Linux)
+                        && cfg!(all(
+                            target_os = "linux",
+                            target_env = "gnu",
+                            any(target_arch = "x86_64", target_arch = "aarch64")
+                        ))) {
                     TraceCollectorAvailability::Conditional
                 } else {
                     TraceCollectorAvailability::Unavailable
@@ -365,9 +277,28 @@ impl DiagnosticTraceSupport {
 }
 
 impl DiagnosticTraceRecorder {
+    /// Delivers events to this destination as well as retaining the bounded report.
+    pub fn with_sink(mut self, sink: Arc<dyn TraceSink>) -> Self {
+        self.sink = Some(sink);
+        self
+    }
+
+    /// Clones the live destination for this execution's native collector.
+    pub fn sink(&self) -> Option<Arc<dyn TraceSink>> {
+        self.sink.clone()
+    }
+
+    /// Imports final native evidence that has already been delivered live.
+    pub fn summary_only(&mut self, collect: impl FnOnce(&mut Self)) {
+        let sink = self.sink.take();
+        collect(self);
+        self.sink = sink;
+    }
+
     /// Creates an independent recorder. No native audit collection is started.
     pub fn new(options: DiagnosticTraceOptions) -> Self {
         Self {
+            sink: None,
             trace: DiagnosticTrace {
                 schema_version: 1,
                 kind: "diagnostic_trace",
@@ -412,6 +343,70 @@ impl DiagnosticTraceRecorder {
         self.trace.workload_output = Some("child_on_inherited_streams");
     }
 
+    /// Collects bounded evidence from the trusted Linux helper after wait.
+    pub fn record_linux_accesses(
+        &mut self,
+        accesses: &[LinuxAccess],
+        dropped: u64,
+        available: bool,
+    ) {
+        self.trace.collectors.native_operations = if available {
+            TraceCollectorAvailability::Available
+        } else {
+            TraceCollectorAvailability::Unavailable
+        };
+        for access in accesses {
+            let (operation, result, connecting) = match access {
+                LinuxAccess::File(file) => (
+                    TraceOperation::LinuxFileOpen {
+                        linux_access: file.clone(),
+                    },
+                    file.result,
+                    false,
+                ),
+                LinuxAccess::Network(network) => (
+                    TraceOperation::LinuxNetworkAccess {
+                        linux_access: network.clone(),
+                    },
+                    network.result,
+                    network.syscall == LinuxNetworkSyscall::Connect,
+                ),
+            };
+            let outcome = if connecting && result == -115 {
+                // EINPROGRESS for the supported Linux ABIs.
+                TraceOutcome::Started
+            } else if result < 0 {
+                TraceOutcome::Failed
+            } else {
+                TraceOutcome::Completed
+            };
+            self.record(operation, outcome);
+        }
+        self.record_summary_drops(dropped);
+    }
+
+    /// Counts observations omitted from a bounded native summary.
+    pub fn record_summary_drops(&mut self, dropped: u64) {
+        self.next_sequence = self.next_sequence.saturating_add(dropped);
+        self.trace.dropped_events = self.trace.dropped_events.saturating_add(dropped);
+        self.trace.truncated |= dropped != 0;
+    }
+
+    /// Records an attributed Kernel-File opening and its observed completion.
+    pub fn record_windows_file_open(&mut self, open: WindowsFileOpen) {
+        let outcome = if open.ntstatus as i32 >= 0 {
+            TraceOutcome::Completed
+        } else {
+            TraceOutcome::Failed
+        };
+        self.record(
+            TraceOperation::WindowsFileOpen {
+                windows_file_open: open,
+            },
+            outcome,
+        );
+    }
+
     /// Adds only classified Windows Security records from the trusted backend.
     pub fn record_windows_file_audit(&mut self, result: WindowsFileAuditResult) {
         if self.trace.windows_file_audit.is_some() {
@@ -442,16 +437,12 @@ impl DiagnosticTraceRecorder {
 
     /// Records an OS-observed block within the ordinary event and byte budgets.
     pub fn record_windows_network_denial(&mut self, denial: WindowsNetworkDenial) {
-        self.push_event(DiagnosticTraceEvent {
-            sequence: self.next_sequence,
-            operation: TraceOperation::WindowsOutboundConnection,
-            outcome: TraceOutcome::Failed,
-            attribution: TraceAttribution::Observation,
-            exit_code: None,
-            signal: None,
-            failure: None,
-            windows_security_5157: Some(denial),
-        });
+        self.record(
+            TraceOperation::WindowsOutboundConnection {
+                windows_security_5157: denial,
+            },
+            TraceOutcome::Failed,
+        );
         self.trace.collectors.native_operations = TraceCollectorAvailability::Available;
     }
 
@@ -465,14 +456,7 @@ impl DiagnosticTraceRecorder {
 
     /// Records a fixed-label observation.
     pub fn record(&mut self, operation: TraceOperation, outcome: TraceOutcome) {
-        self.record_event(
-            operation,
-            outcome,
-            TraceAttribution::Observation,
-            None,
-            None,
-            None,
-        );
+        self.record_event(operation, outcome, TraceAttribution::Observation);
     }
 
     /// Invokes the operation exactly once and returns its unchanged result.
@@ -482,7 +466,7 @@ impl DiagnosticTraceRecorder {
         operation: TraceOperation,
         action: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, E> {
-        self.record(operation, TraceOutcome::Started);
+        self.record(operation.clone(), TraceOutcome::Started);
         let result = action();
         self.record(
             operation,
@@ -514,14 +498,12 @@ impl DiagnosticTraceRecorder {
         let exit_code = status.code().map(|code| i64::from(code as u32));
         #[cfg(not(windows))]
         let exit_code = status.code().map(i64::from);
-        self.record_event(
-            TraceOperation::WorkloadExit,
-            TraceOutcome::Completed,
-            TraceAttribution::Observation,
-            exit_code,
-            signal,
-            None,
-        );
+        let exit = match (exit_code, signal) {
+            (Some(exit_code), _) => TraceExit::Code { exit_code },
+            (_, Some(signal)) => TraceExit::Signal { signal },
+            _ => TraceExit::Unknown {},
+        };
+        self.record(TraceOperation::WorkloadExit(exit), TraceOutcome::Completed);
     }
 
     /// Records evidence from the already-classified failure. An OS status
@@ -543,15 +525,14 @@ impl DiagnosticTraceRecorder {
             TraceAttribution::Observation
         };
         self.record_event(
-            TraceOperation::ReportFailure,
+            TraceOperation::ReportFailure {
+                failure: TraceFailure {
+                    category: report.category,
+                    stage: report.stage,
+                },
+            },
             TraceOutcome::Failed,
             attribution,
-            None,
-            None,
-            Some(TraceFailure {
-                category: report.category,
-                stage: report.stage,
-            }),
         );
     }
 
@@ -565,27 +546,22 @@ impl DiagnosticTraceRecorder {
         operation: TraceOperation,
         outcome: TraceOutcome,
         attribution: TraceAttribution,
-        exit_code: Option<i64>,
-        signal: Option<i32>,
-        failure: Option<TraceFailure>,
     ) {
         let event = DiagnosticTraceEvent {
             sequence: self.next_sequence,
             operation,
             outcome,
             attribution,
-            exit_code,
-            signal,
-            failure,
-            windows_security_5157: None,
         };
         self.push_event(event);
     }
 
     fn push_event(&mut self, event: DiagnosticTraceEvent) {
+        if let Some(sink) = &self.sink {
+            sink.emit(&event);
+        }
         self.next_sequence = self.next_sequence.saturating_add(1);
-        // Event fields are fixed-size typed values; their serialization is
-        // bounded and contains no caller-supplied strings.
+        // Include native target text and JSON escaping in the serialized byte budget.
         let serialized_size = serde_json::to_vec(&event)
             .map(|bytes| bytes.len().saturating_add(1))
             .unwrap_or(usize::MAX);
@@ -648,7 +624,7 @@ impl DiagnosticTrace {
             output.push_str(&format!("\n  exit status source: {label}"));
         }
         if let Some(scope) = self.file_open_limitation {
-            output.push_str(&format!("\n  file-open evidence: {scope}"));
+            output.push_str(&format!("\n  trace coverage: {scope}"));
         }
         for (label, policy) in [
             (
@@ -722,39 +698,8 @@ impl DiagnosticTrace {
             }
         }
         for event in &self.events {
-            output.push_str(&format!(
-                "\n  {}. {}: {} ({})",
-                event.sequence,
-                event.operation.label(),
-                event.outcome.label(),
-                event.attribution.label(),
-            ));
-            if let Some(code) = event.exit_code {
-                output.push_str(&format!(", exit code {code}"));
-            }
-            if let Some(block) = event.windows_security_5157 {
-                let protocol = match block.protocol {
-                    6 => "TCP".to_owned(),
-                    17 => "UDP".to_owned(),
-                    number => format!("IP protocol {number}"),
-                };
-                let endpoint =
-                    std::net::SocketAddr::new(block.destination_address, block.destination_port);
-                output.push_str(&format!(
-                    ", {protocol} to {endpoint}, blocked by WFP filter {}",
-                    block.filter_id
-                ));
-            }
-            if let Some(signal) = event.signal {
-                output.push_str(&format!(", signal {signal}"));
-            }
-            if let Some(failure) = event.failure {
-                output.push_str(&format!(
-                    ", category: {}, stage: {}",
-                    failure.category.label(),
-                    failure.stage.label()
-                ));
-            }
+            use std::fmt::Write as _;
+            let _ = write!(output, "\n  {event}");
         }
         if self.truncated {
             output.push_str("\n  Trace truncated by the configured event budget.");
@@ -798,6 +743,30 @@ impl TraceCollectorAvailability {
 }
 
 impl TraceBackend {
+    /// Summarizes which observations a traced native run can produce.
+    pub const fn coverage_hint(self) -> &'static str {
+        match self {
+            Self::Linux
+                if cfg!(all(
+                    target_os = "linux",
+                    target_env = "gnu",
+                    any(target_arch = "x86_64", target_arch = "aarch64")
+                )) =>
+            {
+                "Linux: launch stages and exit status. Supervised commands can report file opens and socket calls with their results."
+            }
+            Self::Linux => {
+                "Linux: launch stages and exit status. Native file and socket tracing requires GNU/Linux x86-64 or AArch64."
+            }
+            Self::Macos => {
+                "macOS: launch stages and launcher exit status. File and network operations are unavailable."
+            }
+            Self::Windows => {
+                "Windows: traced commands can report file-open paths and results through Kernel-File. Security auditing can report file reads, denied opens and blocked outbound connections."
+            }
+        }
+    }
+
     /// Returns the backend selected by this build, if one is available.
     pub const fn current() -> Option<Self> {
         #[cfg(target_os = "linux")]
@@ -823,56 +792,6 @@ impl TraceBackend {
             Self::Linux => "Linux",
             Self::Macos => "macOS",
             Self::Windows => "Windows",
-        }
-    }
-}
-
-impl TraceOperation {
-    /// Human-readable operation name used in diagnostic output.
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::ParseArguments => "parse arguments",
-            Self::RunCommand => "run command",
-            Self::LoadConfiguration => "load configuration",
-            Self::ResolveProfile => "resolve profile",
-            Self::ComposePolicy => "compose policy",
-            Self::InitializeBackend => "initialize backend",
-            Self::Launch => "launch",
-            Self::PrepareBackend => "prepare backend",
-            Self::SpawnWorkload => "spawn workload",
-            Self::Wait => "wait",
-            Self::WindowsFileHandleRequest => {
-                "request a file or directory handle (Windows Security 4656)"
-            }
-            Self::WindowsFileReadAccess => {
-                "read file data or list directory (Windows Security 4663)"
-            }
-            Self::WindowsOutboundConnection => "outbound connection (Windows Security 5157)",
-            Self::WorkloadExit => "workload exit",
-            Self::PermissionStore => "permission store",
-            Self::Schema => "configuration schema",
-            Self::Setup => "backend setup",
-            Self::ReportFailure => "reported failure",
-        }
-    }
-}
-
-impl TraceOutcome {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Started => "started",
-            Self::Completed => "completed",
-            Self::Failed => "failed",
-        }
-    }
-}
-
-impl TraceAttribution {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Observation => "observation",
-            Self::ConfirmedCause => "confirmed cause",
-            Self::Unknown => "unknown cause",
         }
     }
 }

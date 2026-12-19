@@ -472,6 +472,7 @@ sources are preserved.
 | stream_unavailable | stream | run |
 | stream_direction_unsupported | stream | run |
 | stream_invalid_read_size | stream | run |
+| diagnostic_log_open_failed | stream | prepare |
 | stream_read_failed | stream | run |
 | stream_write_failed | stream | run |
 

@@ -9,17 +9,19 @@ use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 
 use anstream::{AutoStream, ColorChoice};
-use cageforge::{DiagnosticReport, DiagnosticTrace, TraceOperation, TraceOutcome};
+use cageforge::{DiagnosticReport, DiagnosticTrace, TraceEventKind, TraceOperation, TraceOutcome};
 
 use crate::{Cli, ColorMode, DiagnosticFormat, TraceDetail};
 
 pub(crate) struct Presentation {
+    journal: Option<cageforge::TraceJournal>,
     options: PresentationOptions,
     file: Option<File>,
     file_failed: bool,
 }
 
 pub(crate) struct PresentationOptions {
+    log: Option<PathBuf>,
     pub(crate) format: DiagnosticFormat,
     pub(crate) color: ColorMode,
     pub(crate) file: Option<PathBuf>,
@@ -34,9 +36,37 @@ pub(crate) enum MessageStyle {
     Success,
 }
 
+impl Drop for Presentation {
+    fn drop(&mut self) {
+        if let Some(journal) = self.journal.take()
+            && let Err(error) = journal.finish()
+        {
+            let _ = writeln!(
+                io::stderr(),
+                "cageforge-cli: warning: diagnostic log write failed: {error}"
+            );
+        }
+    }
+}
+
 impl Presentation {
     pub(crate) fn new(options: PresentationOptions) -> Self {
+        let journal =
+            options
+                .log
+                .as_deref()
+                .and_then(|path| match cageforge::TraceJournal::open(path) {
+                    Ok(journal) => Some(journal),
+                    Err(err) => {
+                        let _ = writeln!(
+                            io::stderr(),
+                            "cageforge-cli: warning: could not open diagnostic log {path:?}: {err}"
+                        );
+                        None
+                    }
+                });
         Self {
+            journal,
             options,
             file: None,
             file_failed: false,
@@ -49,6 +79,18 @@ impl Presentation {
             color: cli.color,
             file: cli.diagnostic_file.clone(),
             trace: cli.diagnostic_trace,
+            log: cli.diagnostic_log.clone(),
+        })
+    }
+
+    pub(crate) fn recorder(&self) -> Option<cageforge::DiagnosticTraceRecorder> {
+        if !self.trace_enabled() && self.journal.is_none() {
+            return None;
+        }
+        let recorder = cageforge::DiagnosticTraceRecorder::new(Default::default());
+        Some(match &self.journal {
+            Some(log) => recorder.with_sink(log.sink()),
+            None => recorder,
         })
     }
 
@@ -64,11 +106,16 @@ impl Presentation {
                         format!("{}\n\n{}", report.render_human(), styled_trace(&trace))
                     }
                     Some(trace) => {
-                        format!(
+                        let mut text = format!(
                             "{}\n  stages: {}",
                             report.render_human_summary(),
                             failure_stages(&trace)
-                        )
+                        );
+                        if let Some(scope) = trace.file_open_limitation {
+                            text.push_str("\n  trace coverage: ");
+                            text.push_str(scope);
+                        }
+                        text
                     }
                     None => untraced_text.unwrap_or_else(|| report.render_human()),
                 };
@@ -212,6 +259,7 @@ impl PresentationOptions {
             color: ColorMode::Auto,
             file: None,
             trace: None,
+            log: None,
         };
         let mut arguments = arguments.iter().skip(1).peekable();
         while let Some(argument) = arguments.next() {
@@ -234,7 +282,7 @@ impl PresentationOptions {
                 .map_or((arg, None), |(n, v)| (n, Some(v)));
             if !matches!(
                 name,
-                "--diagnostic-format" | "--diagnostic-file" | "--color"
+                "--diagnostic-format" | "--diagnostic-file" | "--diagnostic-log" | "--color"
             ) {
                 continue;
             }
@@ -261,6 +309,7 @@ impl PresentationOptions {
                     Some("never") => options.color = ColorMode::Never,
                     _ => {}
                 },
+                "--diagnostic-log" if !value.is_empty() => options.log = Some(value.into()),
                 "--diagnostic-file" if !value.is_empty() => options.file = Some(value.into()),
                 _ => {}
             }
@@ -287,14 +336,12 @@ impl MessageStyle {
 fn failure_stages(trace: &DiagnosticTrace) -> String {
     let mut stages = std::collections::VecDeque::with_capacity(3);
     for event in &trace.events {
-        if matches!(
-            event.operation,
-            TraceOperation::ReportFailure
-                | TraceOperation::WindowsFileHandleRequest
-                | TraceOperation::WindowsFileReadAccess
-                | TraceOperation::WindowsOutboundConnection
-                | TraceOperation::WorkloadExit
-        ) {
+        if event.operation.kind() != TraceEventKind::Lifecycle
+            || matches!(
+                event.operation,
+                TraceOperation::ReportFailure { .. } | TraceOperation::WorkloadExit(_)
+            )
+        {
             continue;
         }
         match event.outcome {
@@ -341,7 +388,8 @@ fn styled_trace(trace: &DiagnosticTrace) -> String {
             let style = match event.outcome {
                 TraceOutcome::Started => MessageStyle::Info,
                 TraceOutcome::Completed => {
-                    if event.exit_code.is_some_and(|code| code != 0) || event.signal.is_some() {
+                    if matches!(event.operation, TraceOperation::WorkloadExit(status) if status.is_unsuccessful())
+                    {
                         MessageStyle::Warning
                     } else {
                         MessageStyle::Success
@@ -381,6 +429,7 @@ mod tests {
                 format,
                 color: ColorMode::Always,
                 file: Some(path.clone()),
+                log: None,
                 trace: None,
             });
             presentation.launch_warning(&warning);

@@ -220,6 +220,30 @@ JSON reports, schema output and tabular grant lists are always uncolored.
 The workload chooses its own output and colors; Cageforge does not capture,
 decorate, or buffer its inherited standard streams.
 
+Use `--diagnostic-log PATH` to append live JSON Lines during execution:
+
+```sh
+cageforge-cli --diagnostic-log trace.jsonl run --approve --config sandbox.toml -- tool
+```
+
+Each line has a schema version, run ID and sequence number. An `event` line
+contains the typed event. A `dropped` line counts observations lost to
+backpressure. A background writer periodically appends buffered records to the
+file, including on long-running commands. The existing file is never read.
+Choose a path outside writable workload directories when the journal serves
+as an independent record. The log grows with the run and can contain file
+paths or socket destinations. A full queue drops observations while the
+workload continues. Add `--diagnostic-trace=full` for a bounded final trace in
+the terminal, or `--diagnostic-file` to redirect that final diagnostic.
+
+| Host | What a traced run can show beyond launch stages |
+| --- | --- |
+| GNU/Linux x86-64 and AArch64 | Supervised file opens and socket calls, their results, and available paths or destinations. |
+| macOS | Seatbelt launcher exit status. File and network operations are unavailable. |
+| Windows | Exit status, file paths and open results when Kernel-File is available, and matching Security audit events for file access and blocked outbound connections. |
+
+Windows setup installs an on-demand Kernel-File service for the installation owner. A traced run can stream file opens from the command and verified descendants to JSONL, including the path and completion NTSTATUS. Paths on mapped local volumes use drive letters. Other paths retain their native spelling. Short-lived descendants can exit before attribution. Ordinary runs leave the service idle. Setup uninstall removes the service and its executable.
+
 With human output, `--diagnostic-trace` shows one cause and a short chain of stages
 when Cageforge fails. When the command returns an exit status, even a nonzero
 one, the compact mode emits no trace. Use `--diagnostic-trace=full` to see all
@@ -230,7 +254,7 @@ prepare, spawn and wait steps are observed separately. It preserves
 standard output and the original exit status, including the full 32-bit
 Windows status. On Windows a completed run can report audited file-handle denials (Security
 4656) and uses of the file-read or directory-list right (Security 4663).
-Linux and macOS report lifecycle evidence; the
+All native backends report lifecycle evidence. The
 trace describes the selected backend's file-open visibility under
 `file_open_limitation`. On Windows, `windows_file_audit_policy` also shows the system File System
 subcategory's success and failure flags. `windows_handle_manipulation_audit_policy`
@@ -247,12 +271,15 @@ the requested program. Its status alone cannot confirm service startup.
 
 On Linux the helper reports a failure to start the requested program even if
 launch preparation has already completed. For example, the report can identify
-`create_process` with `errno 2` before any service exit status exists. The
-helper status channel carries no results of file opens performed by a running
-service. Installing `strace` does not activate a collector in Cageforge.
-Linux file notifications lack the process identity needed to attribute a
-read to this workload ([inotify](https://man7.org/linux/man-pages/man7/inotify.7.html),
-[unprivileged fanotify](https://man7.org/linux/man-pages/man2/fanotify_init.2.html)).
+`create_process` with `errno 2` before any service exit status exists. On Linux x86-64 and AArch64 with GNU libc, a traced, supervised command
+can also report file opens and socket operations from its process tree. In
+full output and JSON each event has a `kind` (`lifecycle`, `filesystem` or
+`network`). Linux events include the syscall, sandbox thread ID, raw result
+and, when available, the requested pathname or numeric socket destination.
+Relative paths are relative to the command's working directory or the reported
+directory descriptor. A negative result is a negated errno. A hidden file
+and a missing file can both produce `ENOENT`. A socket blocked at creation
+has no destination yet. The collector records neither file nor packet contents.
 On macOS an Endpoint Security client needs an [Apple entitlement](https://developer.apple.com/documentation/BundleResources/Entitlements/com.apple.developer.endpoint-security.client).
 On Windows file access failure records depend on both [audit policy and a matching SACL](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/audit-file-system). An observed error or nonzero child
 exit is not by itself evidence of a policy denial. Collection includes no raw

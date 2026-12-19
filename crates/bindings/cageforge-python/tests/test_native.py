@@ -25,6 +25,7 @@ from cageforge import (
     CageforgePermissionError,
     CageforgeProcessError,
     CageforgeStorePathError,
+    CageforgeStreamError,
     GrantPageCursor,
     PermissionApprover,
     PermissionGrant,
@@ -353,8 +354,13 @@ def test_strict_windows_pipe_policy_refuses_launch(tmp_path: Path) -> None:
     strict = toml_for_argv(argv).replace('windows_named_pipe_mode = "os_policy"', '')
     runtime = Cageforge.from_toml(strict, context=context, grant=smoke_grant(strict, context))
     try:
+        journal = tmp_path / "launch.jsonl"
         with pytest.raises(CageforgeLaunchError) as failure:
-            runtime.launch(argv)
+            runtime.launch(argv, diagnostic_log=journal)
+        rows = [json.loads(line) for line in journal.read_bytes().splitlines()]
+        failures = [r["event"]["failure"] for r in rows
+                    if r["type"] == "event" and r["event"]["operation"] == "report_failure"]
+        assert [event["category"] for event in failures] == [failure.value.category]
         assert failure.value.code == "windows_unsupported_capability"
         assert failure.value.category == "unsupported"
         assert failure.value.hint and 'windows_named_pipe_mode = "os_policy"' in failure.value.hint
@@ -432,9 +438,18 @@ def test_native_nonzero_exit_is_an_ordinary_process_result(tmp_path: Path) -> No
     toml = toml_for_argv(argv)
     runtime = Cageforge.from_toml(toml, context=context, grant=smoke_grant(toml, context))
     try:
-        process = runtime.launch(argv)
+        with pytest.raises(CageforgeStreamError) as failure:
+            runtime.launch(argv, diagnostic_log=tmp_path)
+        report = failure.value.diagnostic_json
+        assert report and json.loads(report)["code"] == "diagnostic_log_open_failed"
+        journal = tmp_path / "run.jsonl"
+        process = runtime.launch(argv, diagnostic_log=journal)
         try:
             assert process.wait().exit_code == expected_status
+            rows = [json.loads(line) for line in journal.read_bytes().splitlines()]
+            events = [row["event"] for row in rows if row["type"] == "event"]
+            exits = [event for event in events if event["operation"] == "workload_exit"]
+            assert [event["exit_code"] for event in exits] == [expected_status]
         finally:
             process.close()
     finally:

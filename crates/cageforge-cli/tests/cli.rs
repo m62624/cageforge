@@ -113,6 +113,9 @@ fn help_output_is_snapshotted() {
             "On Windows, run `cageforge-cli setup install` once before the first `run`. It may request UAC and keeps the setup for later launches.\n\n",
             "",
         );
+    let hint = cageforge::TraceBackend::current().unwrap().coverage_hint();
+    assert!(help.contains(hint));
+    let help = help.replace(hint, "[platform trace coverage]");
     let help = help
         .lines()
         .map(str::trim_end)
@@ -1178,4 +1181,62 @@ fn successful_untraced_command_does_not_create_a_diagnostic_file() {
     assert!(output.stderr.is_empty());
     assert!(!path.exists());
     assert!(serde_json::from_slice::<serde_json::Value>(&output.stdout).is_ok());
+}
+
+#[test]
+fn live_log_appends_independent_runs_and_preserves_terminal_output() {
+    use std::io::{Read, Seek, SeekFrom};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("trace.jsonl");
+    let prefix = b"{\"existing\":true}\n";
+    std::fs::write(&path, prefix).unwrap();
+    let invoke = |full: bool| {
+        let mut cmd = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"));
+        if full {
+            cmd.arg("--diagnostic-trace=full");
+        }
+        cmd.args(["--diagnostic-log"])
+            .arg(&path)
+            .arg("schema")
+            .output()
+            .unwrap()
+    };
+    let quiet = invoke(false);
+    assert!(quiet.status.success());
+    assert!(quiet.stderr.is_empty());
+    let first = std::fs::read(&path).unwrap();
+    assert!(first.starts_with(prefix));
+    let full = invoke(true);
+    assert!(full.status.success());
+    assert_eq!(quiet.stdout, full.stdout);
+    let text = String::from_utf8(full.stderr).unwrap();
+    insta::assert_snapshot!("live_trace_terminal", text);
+    let mut file = std::fs::File::open(path).unwrap();
+    let mut preserved = vec![0; first.len()];
+    file.read_exact(&mut preserved).unwrap();
+    assert_eq!(preserved, first);
+    file.seek(SeekFrom::Start(first.len() as u64)).unwrap();
+    let mut added = String::new();
+    file.read_to_string(&mut added).unwrap();
+    let first_event: serde_json::Value =
+        serde_json::from_slice(first[prefix.len()..].split(|&b| b == b'\n').next().unwrap())
+            .unwrap();
+    let mut events: Vec<serde_json::Value> = added
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert!(!events.is_empty());
+    let second_id = events[0]["run_id"].clone();
+    assert_ne!(first_event["run_id"], second_id);
+    for (i, event) in events.iter_mut().enumerate() {
+        assert_eq!(event["run_id"], second_id);
+        assert_eq!(event["sequence"], i + 1);
+        event["run_id"] = "RUN".into();
+    }
+    let lines = events
+        .iter()
+        .map(|e| serde_json::to_string(e).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    insta::assert_snapshot!("live_trace_jsonl", lines);
 }

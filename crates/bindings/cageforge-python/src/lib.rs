@@ -584,6 +584,18 @@ fn attach_diagnostic_report(exception: PyErr, report: &cageforge::DiagnosticRepo
     })
 }
 
+fn open_journal(path: Option<&Path>) -> PyResult<Option<cageforge::TraceJournal>> {
+    path.map(cageforge::TraceJournal::open)
+        .transpose()
+        .map_err(|error| {
+            let report = cageforge::diagnostic_log_open_report(&error);
+            attach_diagnostic_report(
+                CageforgeStreamError::new_err(report.render_human()),
+                &report,
+            )
+        })
+}
+
 fn process_call_error(error: ProcessCallError) -> PyErr {
     let report = process_call_report(&error);
     let message = report.render_human();
@@ -780,8 +792,8 @@ fn runtime_context(
     }
     #[cfg(target_os = "linux")]
     {
-        for path in ["/bin", "/lib", "/lib64"] {
-            context = context.with_minimal_path(PathBuf::from(path))?;
+        for path in cageforge::linux_minimal_runtime_aliases() {
+            context = context.with_minimal_path(path)?;
         }
     }
     #[cfg(target_os = "windows")]
@@ -1367,8 +1379,13 @@ impl Cageforge {
     }
 
     /// Launches the profile command, or an explicit argv when supplied.
-    #[pyo3(signature = (argv=None))]
-    fn launch(&self, py: Python<'_>, argv: Option<Vec<String>>) -> PyResult<SandboxProcess> {
+    #[pyo3(signature = (argv=None, *, diagnostic_log=None))]
+    fn launch(
+        &self,
+        py: Python<'_>,
+        argv: Option<Vec<String>>,
+        diagnostic_log: Option<PathBuf>,
+    ) -> PyResult<SandboxProcess> {
         let argv = argv.unwrap_or_default();
         let state = Arc::clone(&self.state);
         let runtime = {
@@ -1393,10 +1410,14 @@ impl Cageforge {
             }
             let backend_request = cageforge::BackendRequest::new(&request, &runtime.effective);
             let source = runtime.source.clone();
-            let mut child = runtime
-                .backend
-                .launch(backend_request, &runtime.context)
-                .map_err(|error| launch_diagnostic_error(&source, &request, &error))?;
+            let journal = open_journal(diagnostic_log.as_deref())?;
+            let mut child = cageforge::launch_with_journal(
+                runtime.backend.as_ref(),
+                backend_request,
+                &runtime.context,
+                journal,
+            )
+            .map_err(|error| launch_diagnostic_error(&source, &request, &error))?;
             Ok::<_, PyErr>(ChildState {
                 warnings: child.warnings().to_vec(),
                 stdin: Mutex::new(child.take_stdin()),
@@ -1454,13 +1475,14 @@ impl Cageforge {
 
     /// Relaunches the profile in a new sandbox after a trusted escalation
     /// grant. The existing sandbox, if any, is never widened or modified.
-    #[pyo3(signature = (escalation, grant, argv=None))]
+    #[pyo3(signature = (escalation, grant, argv=None, *, diagnostic_log=None))]
     fn launch_escalated(
         &self,
         py: Python<'_>,
         escalation: &PermissionEscalationRequest,
         grant: &PermissionGrant,
         argv: Option<Vec<String>>,
+        diagnostic_log: Option<PathBuf>,
     ) -> PyResult<SandboxProcess> {
         let runtime = {
             let state = self
@@ -1495,10 +1517,14 @@ impl Cageforge {
                 .unwrap_or_else(|| runtime.context.clone());
             let backend_request = cageforge::BackendRequest::new(&request, authorized.effective());
             let source = runtime.source.clone();
-            let mut child = runtime
-                .backend
-                .launch(backend_request, &context)
-                .map_err(|error| launch_diagnostic_error(&source, &request, &error))?;
+            let journal = open_journal(diagnostic_log.as_deref())?;
+            let mut child = cageforge::launch_with_journal(
+                runtime.backend.as_ref(),
+                backend_request,
+                &context,
+                journal,
+            )
+            .map_err(|error| launch_diagnostic_error(&source, &request, &error))?;
             Ok::<_, PyErr>(ChildState {
                 warnings: child.warnings().to_vec(),
                 stdin: Mutex::new(child.take_stdin()),

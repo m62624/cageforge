@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Owns a launch recorder through native child completion.
+
+use std::io::{Read, Write};
+use std::process::ExitStatus;
+
+use crate::{
+    BackendRequest, DiagnosticTraceOptions, DiagnosticTraceRecorder, DynSandbox, LaunchWarning,
+    PathResolutionContext, SandboxChild, SandboxExecutionError, TraceJournal,
+    native_diagnostic_report,
+};
+
+type Child = Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>;
+
+struct LoggedChild {
+    child: Child,
+    trace: Option<(DiagnosticTraceRecorder, TraceJournal)>,
+}
+
+/// Launches with an optional JSONL journal owned by this command. A successful
+/// wait drains the journal. Native launch and process errors keep their types.
+pub fn launch_with_journal(
+    backend: &dyn DynSandbox,
+    request: BackendRequest<'_>,
+    context: &PathResolutionContext,
+    journal: Option<TraceJournal>,
+) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError> {
+    let Some(journal) = journal else {
+        return backend.launch(request, context);
+    };
+    let mut recorder =
+        DiagnosticTraceRecorder::new(DiagnosticTraceOptions::new(0, 0)).with_sink(journal.sink());
+    match backend.launch_with_trace(request, context, &mut recorder) {
+        Ok(child) => Ok(Box::new(LoggedChild {
+            child,
+            trace: Some((recorder, journal)),
+        })),
+        Err(error) => {
+            recorder.record_failure(&native_diagnostic_report(&error));
+            Err(error)
+        }
+    }
+}
+
+impl LoggedChild {
+    fn completed(&mut self, status: ExitStatus) {
+        if let Some((mut recorder, _journal)) = self.trace.take() {
+            self.child.collect_completed_trace(&mut recorder);
+            recorder.record_workload_exit(status);
+        }
+    }
+
+    fn observed_error(&mut self, error: &SandboxExecutionError) {
+        if let Some((recorder, _)) = &mut self.trace {
+            recorder.record_failure(&native_diagnostic_report(error));
+        }
+    }
+}
+
+impl SandboxChild for LoggedChild {
+    type Error = SandboxExecutionError;
+
+    fn id(&self) -> u32 {
+        self.child.id()
+    }
+    fn warnings(&self) -> &[LaunchWarning] {
+        self.child.warnings()
+    }
+    fn stdin(&mut self) -> Option<&mut dyn Write> {
+        self.child.stdin()
+    }
+    fn stdout(&mut self) -> Option<&mut dyn Read> {
+        self.child.stdout()
+    }
+    fn stderr(&mut self) -> Option<&mut dyn Read> {
+        self.child.stderr()
+    }
+    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+        self.child.take_stdin()
+    }
+    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.child.take_stdout()
+    }
+    fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.child.take_stderr()
+    }
+
+    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+        let result = self
+            .child
+            .try_wait()
+            .inspect_err(|err| self.observed_error(err))?;
+        if let Some(status) = result {
+            self.completed(status);
+        }
+        Ok(result)
+    }
+    fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
+        let status = self
+            .child
+            .wait()
+            .inspect_err(|err| self.observed_error(err))?;
+        self.completed(status);
+        Ok(status)
+    }
+    fn collect_completed_trace(&self, recorder: &mut DiagnosticTraceRecorder) {
+        self.child.collect_completed_trace(recorder);
+    }
+    fn kill(&mut self) -> Result<(), Self::Error> {
+        self.child
+            .kill()
+            .inspect_err(|err| self.observed_error(err))
+    }
+}

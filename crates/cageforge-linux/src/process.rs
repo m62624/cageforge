@@ -31,6 +31,10 @@ pub struct LinuxChild {
     protected_create_monitor: Option<ProtectedCreateMonitor>,
     gateway_runtime: Option<GatewayRuntime>,
     status_channel: Option<UnixStream>,
+    pub(crate) observe_access: bool,
+    pub(crate) live_reader: Option<crate::access_transport::LiveReader>,
+    delivered_live: bool,
+    access_report: Option<crate::access_transport::AccessReport>,
     recovery_attempted: bool,
 }
 
@@ -76,6 +80,27 @@ impl cageforge_backend_api::SandboxChild for LinuxChild {
         LinuxChild::wait(self)
     }
 
+    fn collect_completed_trace(
+        &self,
+        recorder: &mut cageforge_backend_api::DiagnosticTraceRecorder,
+    ) {
+        if let Some(report) = &self.access_report {
+            let collect = |r: &mut cageforge_backend_api::DiagnosticTraceRecorder| {
+                r.record_linux_accesses(&report.events, report.dropped, report.available)
+            };
+            if self.delivered_live {
+                if let Some(sink) = recorder.sink() {
+                    sink.dropped(report.live_dropped);
+                }
+                recorder.summary_only(collect);
+            } else {
+                collect(recorder);
+            }
+        } else if self.observe_access {
+            recorder.record_linux_accesses(&[], 0, false);
+        }
+    }
+
     fn kill(&mut self) -> Result<(), Self::Error> {
         LinuxChild::kill(self)
     }
@@ -98,6 +123,10 @@ impl LinuxChild {
             protected_create_monitor,
             gateway_runtime,
             status_channel: Some(status_channel),
+            live_reader: None,
+            delivered_live: false,
+            observe_access: false,
+            access_report: None,
             recovery_attempted: false,
         }
     }
@@ -236,8 +265,15 @@ impl LinuxChild {
         let Some(mut channel) = self.status_channel.take() else {
             return Ok(boundary_status);
         };
+        self.delivered_live = self.live_reader.take().is_some();
         match read_status(&mut channel) {
-            Ok(HelperExecutionResult::CommandExited(status)) => Ok(status),
+            Ok(HelperExecutionResult::CommandExited(status)) => {
+                if self.observe_access {
+                    self.access_report =
+                        crate::access_transport::AccessReport::receive(&mut channel);
+                }
+                Ok(status)
+            }
             Ok(HelperExecutionResult::HelperFailed(failure)) => {
                 Err(LinuxBackendError::HardeningHelperRuntimeFailed { failure })
             }
@@ -356,6 +392,10 @@ impl LinuxChild {
             protected_create_monitor: self.protected_create_monitor.take(),
             gateway_runtime: self.gateway_runtime.take(),
             status_channel: self.status_channel.take(),
+            access_report: self.access_report.take(),
+            live_reader: self.live_reader.take(),
+            delivered_live: self.delivered_live,
+            observe_access: self.observe_access,
             recovery_attempted: true,
         })
     }

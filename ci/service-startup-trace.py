@@ -3,12 +3,14 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
+import errno
 import json
 import os
 import socket
 from pathlib import Path
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 from threading import Barrier
 from uuid import uuid4
@@ -55,7 +57,7 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
     if output_format == "human":
         assert f"exit code {status}" in trace
         assert "emitted by the child on inherited stdout and stderr" in trace
-        assert "file-open evidence:" in trace
+        assert f"trace coverage: {OS}:" in trace.lower()
     else:
         record = json.loads(trace)
         assert record["backend"] == OS
@@ -86,6 +88,15 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
                     raise AssertionError((mode, audit))
                 assert "hint" not in record
             assert all(e["outcome"] == "failed" and e["attribution"] == "observation" for e in requests)
+        elif OS == "linux":
+            assert record["collectors"]["native_operations"] == "available"
+            accesses = [e["linux_access"] for e in record["events"] if e["kind"] == "filesystem"]
+            fixture_files = {str(workspace / n) for n in ("settings.ini", "blocked.ini", "missing.ini")}
+            assert {a.get("target") for a in accesses} & fixture_files == {str(path)}
+            matches = [a for a in accesses if a.get("target") == str(path)]
+            assert matches, (path, accesses)
+            result = matches[-1]["result"]
+            assert (result >= 0 if mode == "success" else result == -(errno.EACCES if denied else errno.ENOENT))
         else:
             assert record["collectors"]["native_operations"] == "unavailable"
         assert record["workload_output"] == "child_on_inherited_streams"
@@ -104,8 +115,8 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
         assert len(exits) == 1 and exits[0]["exit_code"] == status, exits
         assert exits[0]["attribution"] == "observation"
         assert all(e["outcome"] != "failed" for e in record["events"]
-                   if e["operation"] != "windows_file_handle_request")
-    for private in ("secret-fixture-value", name, authored.decode().strip()):
+                   if e["kind"] == "lifecycle")
+    for private in ("secret-fixture-value", name if OS == "macos" else "", authored.decode().strip()):
         if private:
             assert private not in trace
 
@@ -342,7 +353,209 @@ def check_stream_presentation(workspace, service, profile):
             assert b"child stdout" not in trace and b"child stderr" not in trace
 
 
+def check_linux_network(workspace, service, offline_profile):
+    profile = ROOT / "crates/cageforge-config/examples/direct-network.toml"
+    with socket.socket() as live, socket.socket() as refused, socket.socket(type=socket.SOCK_DGRAM) as udp:
+        endpoints = []
+        for sock in (live, refused, udp):
+            sock.bind(("127.0.0.1", 0))
+            endpoints.append(f"127.0.0.1:{sock.getsockname()[1]}")
+        live.listen(2)
+        check_live_trace(workspace, service, profile, endpoint=endpoints[0])
+        udp.settimeout(2)
+        run = subprocess.run(
+            [CLI, "--diagnostic-trace=full", "--diagnostic-format", "json", "run", "--approve",
+             "--permission-store", workspace / "net-store.json", "--config", profile,
+             "--", service, "--loopback", *endpoints],
+            cwd=workspace, capture_output=True, timeout=20, check=True,
+        )
+        assert udp.recv(16) == b"ok"
+        offline = subprocess.run(
+            [CLI, "--diagnostic-trace=full", "--diagnostic-format", "json", "run", "--approve",
+             "--permission-store", workspace / "offline-store.json", "--config", offline_profile,
+             "--", service, "--offline", endpoints[0]],
+            cwd=workspace, capture_output=True, timeout=20, check=True,
+        )
+        failures = [e["linux_access"] for e in json.loads(offline.stderr)["events"]
+                    if e["kind"] == "network" and e["outcome"] == "failed"]
+        assert failures, offline.stderr
+        for access in failures:
+            if access["syscall"] == "socket":
+                assert access["target"] == "AF_INET"
+            else:
+                assert access["syscall"] == "connect" and access["target"] == endpoints[0]
+    events = json.loads(run.stderr)["events"]
+    accesses = [e["linux_access"] for e in events if e["kind"] == "network"]
+    assert [(a["syscall"], a["target"], a["result"]) for a in accesses] == [
+        ("connect", endpoints[0], 0), ("connect", endpoints[1], -errno.ECONNREFUSED),
+        ("sendto", endpoints[2], 2),
+    ], accesses
+
+
+def check_linux_trace_limit(workspace, service, profile):
+    run = subprocess.run(
+        [CLI, "--diagnostic-trace=full", "--diagnostic-format", "json", "run", "--approve",
+         "--config", profile, "--", service, "--repeat-open", workspace / "missing.ini"],
+        cwd=workspace, capture_output=True, timeout=20,
+    )
+    assert run.returncode == 7
+    trace = json.loads(run.stderr)
+    assert trace["truncated"] and trace["dropped_events"] > 0
+    assert len(trace["events"]) <= 128
+    assert any(e.get("exit_code") == 7 for e in trace["events"])
+
+
+def check_live_trace(workspace, service, profile, *, windows_audit=False, endpoint=None):
+    # The fixture cannot exit before release. Seeing records first proves live delivery.
+    with TemporaryDirectory() as logdir:
+        path = Path(logdir) / "trace.jsonl"
+        prefix = b'{"previous_run":true}\n'
+        path.write_bytes(prefix)
+        target = workspace / ("blocked.ini" if windows_audit else "settings.ini")
+        with subprocess.Popen(
+            [CLI, "--diagnostic-log", path, "run", "--approve", "--config", profile,
+             "--permission-store", workspace / "live-store.json", "--", service, "--live-trace", target, *([endpoint] if endpoint else [])],
+            cwd=workspace, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ) as process:
+            try:
+                deadline = time.monotonic() + 20
+                while time.monotonic() < deadline:
+                    lines = path.read_bytes().split(b"\n")[:-1]
+                    entries = [json.loads(raw) for raw in lines[1:]]
+                    events = [e["event"] for e in entries if e["type"] == "event"]
+                    if OS == "linux":
+                        opens = [e["linux_access"] for e in events if e["kind"] == "filesystem"]
+                        parent = [op for op in opens if op.get("target") == str(target)]
+                        child_path = str(target.with_name("child-only-missing.ini"))
+                        child = [op for op in opens if op.get("target") == child_path]
+                        seen = (len(parent) > 128 and len(child) == 1
+                                and child[0]["result"] == -errno.ENOENT
+                                and child[0]["tid"] not in {op["tid"] for op in parent})
+                        if endpoint:
+                            seen = seen and any(e.get("linux_access", {}).get("target") == endpoint
+                                                and e["kind"] == "network" for e in events)
+                    elif windows_audit:
+                        seen = any(e["operation"] == "windows_file_handle_request" for e in events)
+                    else:
+                        seen = any(e["operation"] == "wait" and e["outcome"] == "started" for e in events)
+                    if seen:
+                        break
+                    if process.poll() is not None:
+                        raise AssertionError((process.returncode, process.stderr.read()))
+                    time.sleep(0.05)
+                else:
+                    raise AssertionError(("no live events before exit", events[-5:]))
+                assert process.poll() is None
+            finally:
+                stdout, stderr = process.communicate(input=b"release\n", timeout=20)
+        assert (process.returncode, stdout, stderr) == (7, b"", b"")
+        assert path.read_bytes().startswith(prefix)
+        records = [json.loads(raw) for raw in path.read_bytes().splitlines()[1:]]
+        assert [r["sequence"] for r in records] == list(range(1, len(records) + 1))
+        assert len({r["run_id"] for r in records}) == 1
+        assert any(r.get("event", {}).get("exit_code") == 7 for r in records)
+
+
+def check_windows_pair(cli, service, profile, evidence, root):
+    """Both workloads hold their grants while the other attempts its reads."""
+    from shutil import copy2
+
+    with ExitStack() as stack:
+        personal = root / "personal.ini"
+        personal.write_text("private")
+        commands = []
+        for code in (17, 23):
+            work = root / str(code)
+            work.mkdir()
+            copy2(service, work / "reader.exe")
+            copy2(profile, work / "sandbox.toml")
+            (work / "own.ini").write_text(str(code))
+            (work / "child.ini").write_text("child")
+        for code, peer in ((17, 23), (23, 17)):
+            work = root / str(code)
+            log = evidence / f"{code}.jsonl"
+            stdout = evidence / f"{code}.stdout"
+            out = stack.enter_context(stdout.open("wb"))
+            err = stack.enter_context((evidence / f"{code}.stderr").open("wb"))
+            proc = subprocess.Popen(
+                [cli, "--diagnostic-log", log, "run", "--approve", "--config", work / "sandbox.toml",
+                 "--permission-store", work / "store.json", "--", work / "reader.exe", "--isolated-read",
+                 work / "own.ini", str(code), root / str(peer) / "own.ini", personal],
+                cwd=work, stdin=subprocess.PIPE, stdout=out, stderr=err,
+            )
+            def stop(p=proc):
+                if p.poll() is None:
+                    p.stdin.close()
+                    try:
+                        p.wait(10)
+                    except subprocess.TimeoutExpired:
+                        p.kill()
+                        p.wait(5)
+                p.stdin.close()
+            stack.callback(stop)
+            commands.append((proc, code, stdout, log))
+        def file_events(records):
+            return [r["event"]["windows_file_open"] for r in records
+                    if r.get("event", {}).get("operation") == "windows_file_open"]
+
+        groups = {}
+        deadline = time.monotonic() + 60
+        while len(groups) != len(commands):
+            for proc, code, stdout, log in commands:
+                assert proc.poll() is None, ("command exited before release", code)
+                header = stdout.read_bytes()
+                if code in groups or not header.endswith(b"\n") or not log.exists():
+                    continue
+                parent, child, *members = map(int, header.split())
+                assert parent != child and {parent, child} <= set(members)
+                records = [json.loads(line) for line in log.read_bytes().split(b"\n")[:-1]]
+                opens = file_events(records)
+                observed = {(e["pid"], Path(e["path"]), e["ntstatus"]) for e in opens}
+                peer = 23 if code == 17 else 17
+                expected = {(parent, root / str(code) / "own.ini", 0),
+                            (child, root / str(code) / "child.ini", 0),
+                            (parent, root / str(peer) / "own.ini", 0xc0000022),
+                            (parent, personal, 0xc0000022)}
+                if expected <= observed:
+                    groups[code] = set(members)
+            assert time.monotonic() < deadline, ("missing live Kernel-File evidence", groups)
+            time.sleep(.05)
+        assert groups[17].isdisjoint(groups[23]), groups
+        for p, *_ in commands:
+            p.stdin.write(b"release\n")
+            p.stdin.flush()
+        ids = set()
+        for p, code, _, log in commands:
+            assert p.wait(30) == code
+            records = [json.loads(line) for line in log.read_bytes().splitlines()]
+            assert {e["pid"] for e in file_events(records)} <= groups[code]
+            run_ids = {r["run_id"] for r in records}
+            assert len(run_ids) == 1
+            ids.update(run_ids)
+            assert [r["sequence"] for r in records] == list(range(1, len(records) + 1))
+            assert {r["event"]["exit_code"] for r in records
+                    if "exit_code" in r.get("event", {})} == {code}
+        assert len(ids) == 2
+
+
 def main():
+    if OS == "linux" and sys.argv[2:3] == ["--linux-trace-fixture"]:
+        from shutil import copy2
+
+        with TemporaryDirectory() as tmp:
+            workspace = Path(tmp).resolve()
+            service = workspace / "config-reader"
+            copy2(sys.argv[3], service)
+            profile = workspace / "sandbox.toml"
+            copy2(ROOT / "crates/cageforge-config/examples/runnable/linux/smoke.toml", profile)
+            (workspace / "settings.ini").write_text("secret-fixture-value", encoding="utf-8")
+            exercise(workspace, service, profile, "success", "json")
+            exercise(workspace, service, profile, "fatal", "json")
+            check_linux_network(workspace, service, profile)
+            check_linux_trace_limit(workspace, service, profile)
+            check_live_trace(workspace, service, profile)
+        print("Native Linux file, socket and bounded trace checks passed.")
+        return
     check_concurrent_first_launches()
     with TemporaryDirectory() as tmp:
         workspace = Path(tmp).resolve()
@@ -360,6 +573,13 @@ def main():
         profile.write_text(toml, encoding="utf-8")
         check_missing_executable(workspace, profile, runtime)
         check_stream_presentation(workspace, service, profile)
+        check_live_trace(workspace, service, profile)
+        if OS == "windows":
+            with TemporaryDirectory() as logs, TemporaryDirectory() as pair_root:
+                check_windows_pair(CLI, service, profile, Path(logs), Path(pair_root).resolve())
+        if OS == "linux":
+            check_linux_network(workspace, service, profile)
+            check_linux_trace_limit(workspace, service, profile)
         audited_file = sys.argv[2:] == ["--audit-windows-fixture"]
         if sys.argv[2:] and not (audited_file and OS == "windows"):
             raise ValueError("unsupported startup-trace test options")
@@ -382,6 +602,7 @@ def main():
             blocked.chmod(0)
         try:
             if audited_file:
+                check_live_trace(workspace, service, profile, windows_audit=True)
                 with connection_failure_auditing():
                     check_network_denials(workspace, service, profile)
             for mode in modes:

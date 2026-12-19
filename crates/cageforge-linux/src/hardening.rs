@@ -24,6 +24,12 @@ use seccompiler::{
 #[path = "hardening/offline_ipc.rs"]
 pub(crate) mod offline_ipc;
 
+#[cfg(all(
+    target_env = "gnu",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[path = "hardening/access_observation.rs"]
+mod access_observation;
 #[path = "hardening/bridge.rs"]
 mod bridge;
 #[path = "hardening/environment.rs"]
@@ -243,6 +249,24 @@ pub(crate) fn run_helper(mut args: impl Iterator<Item = OsString>) -> ExitCode {
         bridge.configure_command(&mut command);
     }
     let trace_command = command_filter.is_some();
+    let observe = cfg!(all(
+        target_env = "gnu",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )) && std::env::var_os(crate::helper_protocol::OBSERVE_ACCESS_ENV).is_some();
+    command.env_remove(crate::helper_protocol::OBSERVE_ACCESS_ENV);
+    command.env_remove(crate::helper_protocol::LIVE_FD_ENV);
+    let live = std::env::var(crate::helper_protocol::LIVE_FD_ENV)
+        .ok()
+        .and_then(|v| v.parse::<RawFd>().ok())
+        .filter(|fd| *fd > 2 && *fd != authentication.as_raw_fd())
+        .and_then(|fd| {
+            // The authenticated launcher owns this entry in the controlled descriptor table.
+            #[allow(unsafe_code)]
+            let socket = unsafe { std::os::unix::net::UnixDatagram::from_raw_fd(fd) };
+            set_close_on_exec(fd, true).ok()?;
+            Some(socket)
+        });
+    let mut access_report = crate::access_transport::AccessReport::default();
     if let Some(filter) = command_filter {
         // The helper is intentionally left outside the command's seccomp
         // filter so it can supervise the traced process tree. The child
@@ -265,7 +289,7 @@ pub(crate) fn run_helper(mut args: impl Iterator<Item = OsString>) -> ExitCode {
                 );
             }
         };
-        let supervisor = match prepare_trace_supervision(&child, local_ipc) {
+        let supervisor = match prepare_trace_supervision(&child, local_ipc, observe) {
             Ok(supervisor) => supervisor,
             Err(error) => {
                 terminate_traced_command(&mut child);
@@ -281,7 +305,7 @@ pub(crate) fn run_helper(mut args: impl Iterator<Item = OsString>) -> ExitCode {
             eprintln!("failed Linux sandbox setup handshake: {error}");
             return ExitCode::from(125);
         }
-        match supervise_traced_command(supervisor) {
+        match supervise_traced_command(supervisor, observe, live.as_ref(), &mut access_report) {
             Ok(status) => status,
             Err(error) => {
                 terminate_traced_command(&mut child);
@@ -329,6 +353,9 @@ pub(crate) fn run_helper(mut args: impl Iterator<Item = OsString>) -> ExitCode {
     if let Err(error) = write_command_status(&mut authentication, status) {
         eprintln!("failed to report sandboxed command status: {error}");
         return ExitCode::from(125);
+    }
+    if observe {
+        access_report.send(&authentication);
     }
     ExitCode::from(status.code().unwrap_or(1) as u8)
 }
@@ -486,6 +513,7 @@ fn prepare_traced_command(filter: &CommandSeccompFilter) -> io::Result<()> {
 fn prepare_trace_supervision(
     child: &Child,
     local_ipc: Option<LocalIpcPolicy>,
+    observe: bool,
 ) -> Result<TraceSupervisor, LinuxHardeningError> {
     let root_pid = child.id() as libc::pid_t;
     let initial_status = wait_for_tracee(root_pid)?;
@@ -495,7 +523,7 @@ fn prepare_trace_supervision(
             status: initial_status,
         });
     }
-    set_trace_options(root_pid)?;
+    set_trace_options(root_pid, observe)?;
     Ok(TraceSupervisor {
         root_pid,
         tracees: HashSet::from([root_pid]),
@@ -505,8 +533,16 @@ fn prepare_trace_supervision(
 
 fn supervise_traced_command(
     mut supervisor: TraceSupervisor,
+    observe: bool,
+    _live: Option<&std::os::unix::net::UnixDatagram>,
+    _report: &mut crate::access_transport::AccessReport,
 ) -> Result<ExitStatus, LinuxHardeningError> {
-    continue_tracee(supervisor.root_pid, 0)?;
+    #[cfg(all(
+        target_env = "gnu",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    let mut observations = access_observation::Observation::default();
+    continue_tracee(supervisor.root_pid, 0, observe)?;
     loop {
         let mut status = 0;
         #[allow(unsafe_code)]
@@ -522,8 +558,22 @@ fn supervise_traced_command(
             });
         }
         if libc::WIFEXITED(status) || libc::WIFSIGNALED(status) {
+            #[cfg(all(
+                target_env = "gnu",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            ))]
+            if observe {
+                observations.exited(pid);
+            }
             supervisor.tracees.remove(&pid);
             if pid == supervisor.root_pid {
+                #[cfg(all(
+                    target_env = "gnu",
+                    any(target_arch = "x86_64", target_arch = "aarch64")
+                ))]
+                {
+                    *_report = observations.report;
+                }
                 return Ok(ExitStatus::from_raw(status));
             }
             continue;
@@ -536,8 +586,17 @@ fn supervise_traced_command(
         }
 
         if supervisor.tracees.insert(pid) {
-            set_trace_options(pid)?;
-            continue_tracee(pid, 0)?;
+            set_trace_options(pid, observe)?;
+            continue_tracee(pid, 0, observe)?;
+            continue;
+        }
+        #[cfg(all(
+            target_env = "gnu",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
+        if observe && libc::WSTOPSIG(status) == (libc::SIGTRAP | 0x80) {
+            observations.stopped(pid, _live);
+            continue_tracee(pid, 0, observe)?;
             continue;
         }
         let event = status >> 16;
@@ -547,11 +606,11 @@ fn supervise_traced_command(
             {
                 deny_traced_syscall(pid)?;
             }
-            continue_tracee(pid, 0)?;
+            continue_tracee(pid, 0, observe)?;
         } else if event != 0 {
-            continue_tracee(pid, 0)?;
+            continue_tracee(pid, 0, observe)?;
         } else {
-            continue_tracee(pid, libc::WSTOPSIG(status))?;
+            continue_tracee(pid, libc::WSTOPSIG(status), observe)?;
         }
     }
 }
@@ -812,13 +871,18 @@ fn wait_for_tracee(pid: libc::pid_t) -> Result<libc::c_int, LinuxHardeningError>
 }
 
 #[allow(unsafe_code)]
-fn set_trace_options(pid: libc::pid_t) -> Result<(), LinuxHardeningError> {
+fn set_trace_options(pid: libc::pid_t, observe: bool) -> Result<(), LinuxHardeningError> {
     let options = libc::PTRACE_O_EXITKILL
         | libc::PTRACE_O_TRACECLONE
         | libc::PTRACE_O_TRACEEXEC
         | libc::PTRACE_O_TRACEFORK
         | libc::PTRACE_O_TRACEVFORK
         | libc::PTRACE_O_TRACESECCOMP;
+    let options = if observe {
+        options | libc::PTRACE_O_TRACESYSGOOD
+    } else {
+        options
+    };
     let result = unsafe {
         libc::ptrace(
             libc::PTRACE_SETOPTIONS,
@@ -838,10 +902,20 @@ fn set_trace_options(pid: libc::pid_t) -> Result<(), LinuxHardeningError> {
 }
 
 #[allow(unsafe_code)]
-fn continue_tracee(pid: libc::pid_t, signal: libc::c_int) -> Result<(), LinuxHardeningError> {
+fn continue_tracee(
+    pid: libc::pid_t,
+    signal: libc::c_int,
+    observe: bool,
+) -> Result<(), LinuxHardeningError> {
+    let request = libc::PTRACE_CONT;
+    let request = if observe {
+        libc::PTRACE_SYSCALL
+    } else {
+        request
+    };
     let result = unsafe {
         libc::ptrace(
-            libc::PTRACE_CONT,
+            request,
             pid,
             std::ptr::null_mut::<libc::c_void>(),
             signal as usize as *mut libc::c_void,

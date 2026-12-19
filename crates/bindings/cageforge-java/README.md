@@ -232,7 +232,12 @@ an explicit owner denial. Runtime-input validation and composition failures
 retain their owning domain report instead of a raw error string. Missing
 native package resources use the same Rust report contract from packaged
 metadata, including before the JNI library can be loaded.
-CLI trace flags are CLI options, not JVM API arguments.
+
+Append live JSONL events to a host file with `runtime.launch(argv, diagnosticLog = path)` in Kotlin or
+`runtime.launch(argv, path)` in Java. The same option is available on
+`launchProcess` and `launchEscalated`.
+A background writer drains a bounded queue. A `dropped` record reports overflow.
+Each launch has its own run ID, and waiting for the child drains its journal.
 
 Before launch, `Cageforge.traceSupportJson()` reports which file events the host can
 observe. On Windows, `windows_file_audit_policy` and

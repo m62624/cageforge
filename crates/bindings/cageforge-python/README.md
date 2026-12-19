@@ -209,7 +209,11 @@ an explicit owner denial. Runtime-input validation and composition failures
 retain their owning domain report instead of a raw error string. Missing
 packaged native resources identify the known required basename rather than
 a private installation path.
-CLI trace flags are CLI options, not Python API arguments.
+
+Append live JSONL events to a host file with `runtime.launch(argv, diagnostic_log=path)` or
+`runtime.launch_escalated(escalation, grant, argv, diagnostic_log=path)`.
+A background writer drains a bounded queue. A `dropped` record reports overflow.
+Each launch has its own run ID, and waiting for the child drains its journal.
 
 Before launch, `Cageforge.trace_support_json()` reports which file events the host can
 observe. On Windows, `windows_file_audit_policy` and

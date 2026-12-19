@@ -16,6 +16,7 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 
+mod access_transport;
 mod backend;
 mod bwrap;
 mod config;
@@ -36,7 +37,7 @@ mod status_transport;
 pub use backend::LinuxBackend;
 pub use config::{
     BubblewrapSource, HardeningHelperSource, LinuxBackendConfig, LinuxBackendConfigError,
-    ProcMountPolicy, ResourceDirectorySource,
+    ProcMountPolicy, ResourceDirectorySource, linux_minimal_runtime_aliases,
 };
 pub use error::{
     BubblewrapFlag, EnvironmentFrameError, ExecutableSnapshotOperation, FilesystemLoweringError,

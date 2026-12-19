@@ -249,6 +249,30 @@ operation. When the backend returns an exit status, `exit_status_source`
 identifies its source. A launcher exit status alone cannot establish that the
 requested program entered user code.
 
+The optional `TraceSink` receives typed observations independently of the final
+report budget. Rust `TraceJournal`, CLI `--diagnostic-log PATH`, Python
+`diagnostic_log` and JVM `diagnosticLog` use the same writer to append JSON Lines to a local
+regular file. Each record carries `schema_version`, `run_id`, `sequence`, and
+`type`. Event records contain `event`; loss records contain `count`. The
+writer assigns sequence numbers in delivery order within a run. Producers use
+a nonblocking queue of 256 events per journal. The file has no Cageforge size limit. The writer periodically flushes and drains on
+orderly shutdown. A log delivery error is separate from the workload result.
+The bounded final report and human presentation remain independently selectable.
+CLI help describes the host collector. A human trace for a selected backend
+includes its coverage in the full output and in a compact failure report.
+
+Every event identifies its domain in `kind` as `lifecycle`, `filesystem`, or
+`network`. On supported GNU/Linux native ABIs, a supervised traced workload
+can report `openat`, `openat2`, `connect`, addressed `sendto`, and unsuccessful
+`socket` creation. The helper samples arguments at entry and the native result
+at exit. The requested pathname can be relative to the reported directory
+descriptor. Unreadable or undecodable arguments may omit the target. A
+nonblocking connect in progress does not establish connection success.
+Collection finishes on a normal helper status report. Tracing is opt-in,
+bounded per execution and independent of the authorization decision.
+
+Windows setup installs an on-demand Kernel-File service for the installation owner. A traced run can stream file opens from the command and verified descendants to JSONL, including the path and completion NTSTATUS. Paths on mapped local volumes use drive letters. Other paths retain their native spelling. Short-lived descendants can exit before attribution. Ordinary runs leave the service idle. Setup uninstall removes the service and its executable.
+
 The Windows collector may query existing Security records for a completed
 process. Event 4656 with the failure keyword records a denied file-object
 handle request. Event 4663 with the ReadData/ListDirectory access bit records

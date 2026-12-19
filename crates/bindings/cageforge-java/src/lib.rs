@@ -67,6 +67,22 @@ fn optional_path(
     path(java_string(env, value, name)?, name).map(Some)
 }
 
+fn open_journal(
+    env: &mut Env<'_>,
+    path: JString<'_>,
+) -> Result<Option<cageforge::TraceJournal>, BindingError> {
+    optional_path(env, path, "diagnostic log")?
+        .as_deref()
+        .map(cageforge::TraceJournal::open)
+        .transpose()
+        .map_err(|error| {
+            BindingError::with_report(
+                BindingErrorKind::Stream,
+                cageforge::diagnostic_log_open_report(&error),
+            )
+        })
+}
+
 fn path(value: String, name: &str) -> Result<PathBuf, BindingError> {
     let path = PathBuf::from(value);
     if !path.is_absolute() {
@@ -145,8 +161,8 @@ fn runtime_context(
     }
     #[cfg(target_os = "linux")]
     {
-        for path in ["/bin", "/lib", "/lib64"] {
-            context = context.with_minimal_path(PathBuf::from(path))?;
+        for path in cageforge::linux_minimal_runtime_aliases() {
+            context = context.with_minimal_path(path)?;
         }
     }
     #[cfg(target_os = "windows")]
@@ -1380,6 +1396,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunch<'caller>(
     _class: JClass<'caller>,
     runtime: jlong,
     argv: JObjectArray<'caller, JString<'caller>>,
+    diagnostic_log: JString<'caller>,
 ) -> jlong {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Launch, |env| {
         let runtime = runtime_ref(runtime)?;
@@ -1394,12 +1411,16 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunch<'caller>(
             }
         }
         let backend_request = cageforge::BackendRequest::new(&request, &runtime.effective);
-        let mut child = runtime
-            .backend
-            .launch(backend_request, &runtime.context)
-            .map_err(|error| {
-                BindingError::runtime(BindingErrorKind::Launch, &runtime.source, &request, &error)
-            })?;
+        let journal = open_journal(env, diagnostic_log)?;
+        let mut child = cageforge::launch_with_journal(
+            runtime.backend.as_ref(),
+            backend_request,
+            &runtime.context,
+            journal,
+        )
+        .map_err(|error| {
+            BindingError::runtime(BindingErrorKind::Launch, &runtime.source, &request, &error)
+        })?;
         let stdin = child.take_stdin();
         let stdout = child.take_stdout();
         let stderr = child.take_stderr();
@@ -1423,6 +1444,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunchEscalated<'cal
     escalation: jlong,
     grant: jlong,
     argv: JObjectArray<'caller, JString<'caller>>,
+    diagnostic_log: JString<'caller>,
 ) -> jlong {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Escalation, |env| {
         let runtime = runtime_ref(runtime)?;
@@ -1447,17 +1469,21 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunchEscalated<'cal
             .cloned()
             .unwrap_or_else(|| runtime.context.clone());
         let backend_request = cageforge::BackendRequest::new(&request, authorized.effective());
-        let mut child = runtime
-            .backend
-            .launch(backend_request, &context)
-            .map_err(|error| {
-                BindingError::runtime(
-                    BindingErrorKind::Escalation,
-                    &runtime.source,
-                    &request,
-                    &error,
-                )
-            })?;
+        let journal = open_journal(env, diagnostic_log)?;
+        let mut child = cageforge::launch_with_journal(
+            runtime.backend.as_ref(),
+            backend_request,
+            &context,
+            journal,
+        )
+        .map_err(|error| {
+            BindingError::runtime(
+                BindingErrorKind::Escalation,
+                &runtime.source,
+                &request,
+                &error,
+            )
+        })?;
         Ok(Box::into_raw(Box::new(ChildState {
             warnings: child.warnings().to_vec(),
             stdin: Mutex::new(child.take_stdin()),

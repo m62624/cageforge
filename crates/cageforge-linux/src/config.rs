@@ -232,3 +232,38 @@ impl LinuxBackendConfig {
         &self.network_gateway
     }
 }
+
+/// System runtime paths used alongside the caller's primary `minimal` root (normally `/usr`).
+/// Linux installations without a `/lib64` entry use only `/bin` and `/lib`.
+pub fn linux_minimal_runtime_aliases() -> impl Iterator<Item = &'static Path> {
+    minimal_runtime_aliases(Path::new("/lib64"))
+}
+
+fn minimal_runtime_aliases(lib64: &Path) -> impl Iterator<Item = &Path> {
+    // Keep dangling links and lookup errors for the backend's normal path validation.
+    let absent = matches!(lib64.symlink_metadata(), Err(error) if error.kind() == std::io::ErrorKind::NotFound);
+    [Path::new("/bin"), Path::new("/lib")]
+        .into_iter()
+        .chain((!absent).then_some(lib64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lib64_alias_is_included_only_if_its_directory_entry_exists() {
+        let root = tempfile::tempdir().unwrap();
+        let alias = root.path().join("lib64");
+        let required = [Path::new("/bin"), Path::new("/lib")];
+        assert_eq!(
+            minimal_runtime_aliases(&alias).collect::<Vec<_>>(),
+            required
+        );
+        std::os::unix::fs::symlink("usr/lib64", &alias).unwrap();
+        assert_eq!(
+            minimal_runtime_aliases(&alias).collect::<Vec<_>>(),
+            [required[0], required[1], alias.as_path()]
+        );
+    }
+}

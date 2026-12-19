@@ -44,7 +44,7 @@ to the following runtime paths.
 
 | Host | What a `minimal` read rule covers in the CLI |
 | --- | --- |
-| Linux | `/usr`, `/bin`, `/lib`, and `/lib64`. |
+| Linux | `/usr`, `/bin`, `/lib`, and `/lib64` when present. |
 | macOS | `/usr`. Seatbelt also supplies a fixed baseline for system libraries and frameworks. |
 | Windows | `%SystemRoot%\System32`. The smoke profile explicitly lets Windows check local named-pipe permissions. |
 
@@ -265,8 +265,15 @@ PSEC and the usual first-time backend setup.
 The CLI emits human-readable errors by default. Select machine-readable JSON
 with `--diagnostic-format json`; enable bounded lifecycle observations with
 `--diagnostic-trace`. Its human output shows a short stage chain on Cageforge errors.
+
+| Host | What a traced run can show beyond launch stages |
+| --- | --- |
+| GNU/Linux x86-64 and AArch64 | Supervised file opens and socket calls, their results, and available paths or destinations. |
+| macOS | Seatbelt launcher exit status. File and network operations are unavailable. |
+| Windows | Exit status, file paths and open results when Kernel-File is available, and matching Security audit events for file access and blocked outbound connections. |
+
 Use `--diagnostic-trace=full` to show all recorded events, including on success. Use `--diagnostic-file PATH` to keep CLI reports and traces separate from
-the program's inherited stdout and stderr. Configure human terminal colors
+the program's inherited stdout and stderr. Use `--diagnostic-log PATH` for a live, append-only JSONL file. Configure human terminal colors
 with `--color auto|always|never` (default `auto`, honors `NO_COLOR`).
 These are global options on Linux, macOS, and Windows.
 
@@ -281,7 +288,7 @@ The Rust facade provides `DiagnosticReport` and caller-owned lifecycle
 recording. Python's `CageforgeError.diagnostic_json` and the JVM's
 `CageforgeException.getDiagnosticJson()` expose the same report schema when
 available. These interfaces preserve the original operation result; an OS
-status alone is not evidence of a policy denial. Linux and macOS report lifecycle evidence. Windows traces can also report
+status alone is not evidence of a policy denial. Linux traces can include file opens and socket destinations. macOS reports lifecycle evidence. Windows traces can also report
 audited file access and blocked outbound connections for the workload. For setup and an explanation of missing events, see [Windows diagnostic auditing](crates/cageforge-windows/README.md#windows-diagnostic-auditing).
 
 See the [CLI diagnostics guide](crates/cageforge-cli/README.md#diagnostic-reports)

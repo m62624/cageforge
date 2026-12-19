@@ -71,7 +71,9 @@ fn classified_cause_and_unknown_os_result_stay_distinct() {
     );
     assert_eq!(trace.events[1].attribution, TraceAttribution::Unknown);
     for event in &trace.events {
-        let failure = event.failure.unwrap();
+        let TraceOperation::ReportFailure { failure } = event.operation else {
+            panic!("expected classified failure")
+        };
         assert_eq!(failure.category, DiagnosticCategory::PolicyDenied);
         assert_eq!(failure.stage, DiagnosticStage::Authorize);
     }
@@ -152,7 +154,10 @@ fn nonzero_workload_exit_is_an_observation_not_a_policy_failure() {
     let mut recorder = DiagnosticTraceRecorder::new(Default::default());
     recorder.record_workload_exit(status);
     let trace = recorder.finish();
-    assert_eq!(trace.events[0].exit_code, Some(7));
+    assert_eq!(
+        trace.events[0].operation,
+        TraceOperation::WorkloadExit(cageforge_backend_api::TraceExit::Code { exit_code: 7 })
+    );
     assert_eq!(trace.events[0].outcome, TraceOutcome::Completed);
     assert_eq!(trace.events[0].attribution, TraceAttribution::Observation);
 }
@@ -195,7 +200,12 @@ fn windows_workload_exit_keeps_the_unsigned_status_in_both_formats() {
     let mut recorder = DiagnosticTraceRecorder::new(Default::default());
     recorder.record_workload_exit(status);
     let trace = recorder.finish();
-    assert_eq!(trace.events[0].exit_code, Some(0x8000_0201));
+    assert_eq!(
+        trace.events[0].operation,
+        TraceOperation::WorkloadExit(cageforge_backend_api::TraceExit::Code {
+            exit_code: 0x8000_0201
+        })
+    );
     assert_eq!(trace.events[0].attribution, TraceAttribution::Observation);
     let json: serde_json::Value = serde_json::from_str(&trace.to_json().unwrap()).unwrap();
     assert_eq!(json["events"][0]["exit_code"], 0x8000_0201u32);
@@ -332,7 +342,10 @@ fn windows_audit_denials_are_separate_observations_even_when_the_service_succeed
     );
     assert_eq!(trace.events[2].outcome, TraceOutcome::Completed);
     assert_eq!(trace.events[2].attribution, TraceAttribution::Observation);
-    assert_eq!(trace.events[3].exit_code, Some(0));
+    assert_eq!(
+        trace.events[3].operation,
+        TraceOperation::WorkloadExit(cageforge_backend_api::TraceExit::Code { exit_code: 0 })
+    );
     assert!(trace.render_human().contains("Windows Security 4663: 1"));
     assert_eq!(
         serde_json::to_value(&trace).unwrap()["windows_file_audit"]["read_accesses"],
@@ -365,6 +378,7 @@ fn repeated_network_denials_preserve_endpoints_and_the_event_budget() {
     let events = json["events"].as_array().unwrap();
     assert_eq!(events.len(), 2);
     for event in events {
+        assert_eq!(event["kind"], "network");
         assert_eq!(event["operation"], "windows_outbound_connection");
         assert_eq!(event["attribution"], "observation");
         assert_eq!(event["outcome"], "failed");
@@ -380,4 +394,62 @@ fn repeated_network_denials_preserve_endpoints_and_the_event_budget() {
             .count(),
         2
     );
+}
+
+#[test]
+fn linux_access_preserves_requested_target_and_never_becomes_a_cause() {
+    use cageforge_backend_api::{LinuxAccess, LinuxFileOpen, LinuxOpenSyscall, TraceEventKind};
+    let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+    let access = LinuxAccess::File(LinuxFileOpen {
+        tid: 3,
+        syscall: LinuxOpenSyscall::Openat2,
+        target: Some("missing\nfile".into()),
+        dirfd: -100,
+        flags: Some(0),
+        result: -2,
+    });
+    recorder.record_linux_accesses(&[access], 2, true);
+    let trace = recorder.finish();
+    assert_eq!(trace.dropped_events, 2);
+    assert!(trace.truncated);
+    assert_eq!(trace.events[0].operation.kind(), TraceEventKind::Filesystem);
+    assert_eq!(trace.events[0].attribution, TraceAttribution::Observation);
+    assert!(trace.render_human().contains("filesystem/openat2"));
+    assert!(trace.render_human().contains("missing\\nfile"));
+    assert!(!trace.render_human().contains("missing\nfile"));
+}
+
+#[test]
+fn windows_file_open_preserves_native_status_and_escapes_terminal_text() {
+    use cageforge_backend_api::{TraceEventKind, WindowsFileOpen};
+    let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+    let path = "\\Device\\Volume\\line\nname";
+    for ntstatus in [0, 0x40000000, 0xc0000034, 0xc0000022] {
+        recorder.record_windows_file_open(WindowsFileOpen {
+            pid: 71,
+            path: path.into(),
+            ntstatus,
+        });
+    }
+    let trace = recorder.finish();
+    for (event, (status, outcome)) in trace.events.iter().zip([
+        (0_u32, TraceOutcome::Completed),
+        (0x40000000, TraceOutcome::Completed),
+        (0xc0000034, TraceOutcome::Failed),
+        (0xc0000022, TraceOutcome::Failed),
+    ]) {
+        assert_eq!(event.operation.kind(), TraceEventKind::Filesystem);
+        assert_eq!(event.attribution, TraceAttribution::Observation);
+        assert_eq!(event.outcome, outcome);
+        let json = serde_json::to_value(event).unwrap();
+        assert_eq!(json["operation"], "windows_file_open");
+        assert_eq!(
+            json["windows_file_open"],
+            serde_json::json!({"pid":71, "ntstatus":status, "path":path})
+        );
+    }
+    assert_eq!(trace.events.len(), 4);
+    let human = trace.render_human();
+    assert!(human.contains("NTSTATUS 0xc0000022"));
+    assert!(human.contains("line\\nname"));
 }

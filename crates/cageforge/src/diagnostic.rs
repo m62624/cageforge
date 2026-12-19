@@ -66,6 +66,22 @@ pub fn owner_directory_diagnostic_report(error: &OwnerDirectoryError) -> Diagnos
     report
 }
 
+/// Describes a failure to open or initialize the caller's host-side JSONL journal.
+pub fn diagnostic_log_open_report(error: &std::io::Error) -> DiagnosticReport {
+    let mut report = DiagnosticReport::new(
+        DiagnosticCategory::Stream,
+        "diagnostic_log_open_failed",
+        DiagnosticStage::Prepare,
+        "The diagnostic log could not be opened for streaming.",
+    );
+    report.operation = Some("open_diagnostic_log".into());
+    if let Some(fact) = host_io_fact(error) {
+        report.native.push(fact);
+        report.decision_source = Some(DiagnosticDecisionSource::Os);
+    }
+    report
+}
+
 pub(crate) fn host_io_fact(error: &std::io::Error) -> Option<NativeDiagnosticFact> {
     let code = error.raw_os_error()?;
     #[cfg(unix)]

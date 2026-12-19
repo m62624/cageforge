@@ -20,16 +20,22 @@ class Cageforge private constructor(
 
     /** Launches the profile command, or an explicit argv when supplied. */
     @JvmOverloads
-    fun launch(argv: List<String> = emptyList()): SandboxProcess =
+    fun launch(
+        argv: List<String> = emptyList(),
+        diagnosticLog: Path? = null,
+    ): SandboxProcess =
         native.use { handle ->
-            val process = NativeBridge.nativeLaunch(handle, argv.toTypedArray())
+            val process = NativeBridge.nativeLaunch(handle, argv.toTypedArray(), diagnosticLog?.toAbsolutePath()?.toString())
             if (process == 0L) throw CageforgeException("Cageforge returned an invalid process handle")
             SandboxProcess.fromHandle(process)
         }
 
     /** Launches a native sandbox child through the standard Java `Process` API. */
     @JvmOverloads
-    fun launchProcess(argv: List<String> = emptyList()): CageforgeProcess = launch(argv).asJavaProcess()
+    fun launchProcess(
+        argv: List<String> = emptyList(),
+        diagnosticLog: Path? = null,
+    ): CageforgeProcess = launch(argv, diagnosticLog).asJavaProcess()
 
     /** Creates additional permissions for a future sandbox relaunch. */
     fun requestEscalation(
@@ -67,6 +73,7 @@ class Cageforge private constructor(
         escalation: PermissionEscalationRequest,
         grant: PermissionGrant,
         argv: List<String> = emptyList(),
+        diagnosticLog: Path? = null,
     ): SandboxProcess {
         val process =
             native.use { runtime ->
@@ -77,6 +84,7 @@ class Cageforge private constructor(
                             escalationHandle,
                             grantHandle,
                             argv.toTypedArray(),
+                            diagnosticLog?.toAbsolutePath()?.toString(),
                         )
                     }
                 }

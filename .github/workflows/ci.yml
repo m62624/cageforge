@@ -243,7 +243,14 @@ jobs:
             build-essential pkg-config libcap-dev
       - name: Check workspace packages publish cleanly
         if: matrix.target == 'Linux'
-        run: cargo publish --workspace --dry-run --locked
+        run: |
+          set -euo pipefail
+          # Verify this revision's tarballs together even when main still has a published version.
+          if ! cargo set-version --version >/dev/null 2>&1; then cargo install cargo-edit --locked; fi
+          git worktree add --quiet --detach "$RUNNER_TEMP/package-check" HEAD
+          cd "$RUNNER_TEMP/package-check"
+          cargo set-version --workspace "9999.0.0-ci.g$GITHUB_SHA"
+          cargo publish --workspace --dry-run --locked --allow-dirty
       - name: Check formatting
         if: matrix.target == 'Linux'
         run: bash ci/cargo-common.sh fmt -- --check
@@ -290,7 +297,7 @@ jobs:
     # selected Rust component or native backend is still being validated.
     # Skipped native lanes are valid for a narrow PR; failures and cancellations
     # are rejected by the condition below.
-    needs: [changes, common-components, native-linux, native-linux-arm64, linux-bwrap-resources, native-macos, native-windows]
+    needs: [changes, common-components, native-linux, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows]
     if: ${{ !cancelled() && needs.changes.outputs.java_binding == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     strategy:
       fail-fast: false
@@ -477,7 +484,7 @@ jobs:
 
   python-binding:
     name: "Cageforge Python binding (${{ matrix.target }})"
-    needs: [changes, common-components, native-linux, native-linux-arm64, linux-bwrap-resources, native-macos, native-windows]
+    needs: [changes, common-components, native-linux, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows]
     if: ${{ !cancelled() && needs.changes.outputs.python_binding == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     strategy:
       fail-fast: false
@@ -727,7 +734,7 @@ jobs:
 
   cli-build:
     name: "Cageforge CLI cross-build (${{ matrix.target }})"
-    needs: [changes, cli-linux, cli-hosted, common-components, native-linux, native-linux-arm64, linux-bwrap-resources, native-macos, native-windows]
+    needs: [changes, cli-linux, cli-hosted, common-components, native-linux, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows]
     if: ${{ !cancelled() && needs.changes.outputs.cli_build == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     strategy:
       fail-fast: false
@@ -932,6 +939,44 @@ jobs:
             crates/cageforge-bwrap/assets/linux-${{ matrix.arch }}/bwrap
             crates/cageforge-bwrap/assets/linux-${{ matrix.arch }}/bwrap.sha256
           if-no-files-found: error
+      - name: Upload verified ARM64 Bubblewrap for the trace guest
+        if: matrix.arch == 'aarch64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: trace-guest-bwrap-arm64
+          path: crates/cageforge-bwrap/assets/linux-aarch64/bwrap
+          if-no-files-found: error
+          retention-days: 1
+
+  linux-arm64-trace:
+    name: Linux ARM64 file and network diagnostics (QEMU)
+    needs: [changes, linux-bwrap-resources]
+    if: needs.changes.outputs.linux_sandbox == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v8
+        with:
+          name: trace-guest-bwrap-arm64
+          path: crates/cageforge-bwrap/assets/linux-aarch64
+      - name: Exercise file and network traces in an ARM64 guest
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          BUILD_CATALOG: ${{ needs.changes.outputs.build_catalog }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends qemu-system-arm qemu-efi-aarch64 qemu-utils genisoimage
+          image="$RUNNER_TEMP/noble-server-cloudimg-arm64.img"
+          python3 ci/artifacts.py fetch noble_arm64 "$image" --catalog-json "$BUILD_CATALOG"
+          cargo build --locked -p cageforge-cli
+          bash ci/run-arm64-trace-vm.sh "$image"
+
   native-macos:
     name: macOS sandbox
     needs: changes
@@ -1203,7 +1248,7 @@ jobs:
     name: CI passed
     if: ${{ always() }}
     needs:
-      [changes, cli-linux, cli-hosted, common-components, java-binding, java-linux-qemu, python-binding, python-linux-qemu, cli-build, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, native-macos, native-windows, coverage-portable]
+      [changes, cli-linux, cli-hosted, common-components, java-binding, java-linux-qemu, python-binding, python-linux-qemu, cli-build, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if a selected job failed or was cancelled

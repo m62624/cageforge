@@ -53,10 +53,11 @@ pub use report::{
 };
 pub use trace::{
     DiagnosticTrace, DiagnosticTraceEvent, DiagnosticTraceOptions, DiagnosticTraceRecorder,
-    DiagnosticTraceSupport, TraceAttribution, TraceBackend, TraceCollectorAvailability,
-    TraceCollectors, TraceExitStatusSource, TraceFailure, TraceOperation, TraceOutcome,
-    WindowsFileAuditPolicy, WindowsFileAuditResult, WindowsNetworkAuditResult,
-    WindowsNetworkDenial,
+    DiagnosticTraceSupport, LinuxAccess, LinuxFileOpen, LinuxNetworkAccess, LinuxNetworkSyscall,
+    LinuxOpenSyscall, TraceAttribution, TraceBackend, TraceCollectorAvailability, TraceCollectors,
+    TraceEventKind, TraceExit, TraceExitStatusSource, TraceFailure, TraceOperation, TraceOutcome,
+    TraceSink, WindowsFileAuditPolicy, WindowsFileAuditResult, WindowsFileOpen,
+    WindowsNetworkAuditResult, WindowsNetworkDenial,
 };
 
 pub use model::{

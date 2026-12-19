@@ -98,10 +98,10 @@ final class NativeBridge {
 
     static native void nativeClosePermissionStore(long store);
 
-    static native long nativeLaunch(long runtime, String[] argv);
+    static native long nativeLaunch(long runtime, String[] argv, String diagnosticLog);
 
     static native long nativeLaunchEscalated(
-            long runtime, long escalation, long grant, String[] argv);
+            long runtime, long escalation, long grant, String[] argv, String diagnosticLog);
 
     static native void nativeClosedProcessError();
 

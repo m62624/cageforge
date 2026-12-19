@@ -30,6 +30,9 @@ network-runtime = ["cageforge-network-proxy/runtime"]
 linux-bundled-bubblewrap = ["cageforge-linux/bundled-bubblewrap"]
 
 [dependencies]
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 cageforge-backend-api.workspace = true
 cageforge-command.workspace = true
@@ -50,7 +53,11 @@ cageforge-windows.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 cageforge-macos.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
+insta.workspace = true
 tempfile.workspace = true
 
 [lints]

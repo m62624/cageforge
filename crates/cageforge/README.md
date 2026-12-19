@@ -311,6 +311,13 @@ fn describe(error: &(dyn std::error::Error + 'static)) -> DiagnosticReport {
 }
 ```
 
+For a live JSONL file, open a `TraceJournal` and pass it to
+`launch_with_journal(backend.as_ref(), request, &context, Some(journal))`.
+Each launch appends events under its own run ID. A successful wait drains the
+writer before returning the workload status. To attach a file to an existing
+recorder, pass `journal.sink()` to `with_sink` and call `journal.finish()?`
+after the last event to check for write errors.
+
 Permission and store errors use `permission_diagnostic_report` and
 `store_diagnostic_report`; owner-directory errors use
 `owner_directory_diagnostic_report`; host-side preflight access failures use

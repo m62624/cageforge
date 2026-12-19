@@ -525,6 +525,13 @@ the alias inside the namespace and satisfies Bubblewrap's rule that mount
 destinations must not be symlinks. The backend must not use
 `--not-a-security-boundary` to bypass this requirement.
 
+The CLI and language bindings add `/bin` and `/lib` to the primary
+`minimal` root. They also add `/lib64` when that directory entry exists.
+Only an absent host-provided default is omitted. An explicitly supplied
+path or an existing symlink goes through the usual mount validation.
+Codex also filters its default read roots by host availability. Cageforge
+limits this discovery to the optional `/lib64` entry.
+
 When a missing read-only or denied target is nested below a writable root, the
 backend must preserve the leaf target and create only its missing parent
 directories inside the Bubblewrap namespace. It must not materialize the first

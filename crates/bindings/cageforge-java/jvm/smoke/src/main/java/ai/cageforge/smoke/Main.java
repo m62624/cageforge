@@ -9,6 +9,7 @@ import ai.cageforge.CageforgeInvalidPageSizeException;
 import ai.cageforge.CageforgeLaunchException;
 import ai.cageforge.CageforgePermissionException;
 import ai.cageforge.CageforgeProcess;
+import ai.cageforge.CageforgeStreamException;
 import ai.cageforge.CageforgeProcessException;
 import ai.cageforge.CageforgeWindowsSetupException;
 import ai.cageforge.CageforgeOwnerDirectoryException;
@@ -224,7 +225,7 @@ public final class Main {
         System.out.println("toml-validation=ok");
         System.out.println("native-target=" + Cageforge.nativeTarget());
         String support = Cageforge.traceSupportJson();
-        String operations = support.contains("\"backend\":\"windows\"") ? "conditional" : "unavailable";
+        String operations = support.contains("\"backend\":\"macos\"") ? "unavailable" : "conditional";
         if (!support.contains("\"lifecycle\":\"available\"")
                 || !support.contains("\"native_operations\":\"" + operations + "\"")
                 || !support.contains("\"file_open_limitation\"")) {
@@ -320,14 +321,28 @@ public final class Main {
                 }
                 System.out.println("consumer-smoke=ok");
             }
+            try (Cageforge runtime = openRuntime(toml, context, argv.get(0));
+                 SandboxProcess unexpected = runtime.launch(argv, currentDirectory)) {
+                throw new AssertionError("accepted a directory as a diagnostic log");
+            } catch (CageforgeStreamException failure) {
+                String report = failure.getDiagnosticJson();
+                if (report == null || !report.contains("diagnostic_log_open_failed")) {
+                    throw new AssertionError("missing diagnostic log error", failure);
+                }
+            }
             int expectedStatus = windows ? 513 : 7;
             List<String> nonzeroArgv = windows
                     ? List.of(command.toString(), "/d", "/c", "exit", Integer.toString(expectedStatus))
                     : List.of("/bin/sh", "-c", "exit 7");
             try (Cageforge runtime = openRuntime(toml, context, nonzeroArgv.get(0));
-                 SandboxProcess process = runtime.launch(nonzeroArgv)) {
+                 SandboxProcess process = runtime.launch(nonzeroArgv, currentDirectory.resolve("run.jsonl"))) {
                 if (!Integer.valueOf(expectedStatus).equals(process.waitForAsync().join().getExitCode())) {
                     throw new AssertionError("ordinary nonzero exit status was not preserved");
+                }
+                String journal = Files.readString(currentDirectory.resolve("run.jsonl"));
+                if (!journal.contains("\"operation\":\"workload_exit\"")
+                        || !journal.contains("\"exit_code\":" + expectedStatus)) {
+                    throw new AssertionError("missing workload exit in diagnostic log");
                 }
                 System.out.println("nonzero-exit-result=ok");
             }
@@ -562,6 +577,7 @@ public final class Main {
             } finally {
                 // WindowsSetup restores ACLs for every declared path before the
                 // temporary path is removed. Unix backends have no such journal.
+                Files.deleteIfExists(currentDirectory.resolve("run.jsonl"));
                 Files.deleteIfExists(processFixture);
                 if (approvedInput != null) {
                     Files.deleteIfExists(approvedInput);

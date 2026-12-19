@@ -33,7 +33,8 @@ Options:
           [default: human]
 
       --diagnostic-trace[=<MODE>]
-          Show stages on failure. Use =full for every event, including on success
+          Show stages on failure. Use =full for every event, including on success.
+          [platform trace coverage]
 
           Possible values:
           - compact: Show a short stage chain when Cageforge reports a failure
@@ -41,6 +42,9 @@ Options:
 
       --diagnostic-file <PATH>
           Write Cageforge diagnostic reports and traces to a new file instead of stderr
+
+      --diagnostic-log <PATH>
+          Append live diagnostic events as JSON Lines while the command is running
 
       --color <COLOR>
           Control colors in human-readable Cageforge terminal messages

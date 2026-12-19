@@ -20,7 +20,7 @@ use std::process::ExitCode;
 
 use clap::{CommandFactory, FromArgMatches};
 
-use cageforge::{DiagnosticTraceRecorder, TraceOperation, TraceOutcome};
+use cageforge::{TraceOperation, TraceOutcome};
 
 #[cfg(target_os = "windows")]
 pub use cli::SetupCommand;
@@ -117,12 +117,13 @@ fn run_outcome() -> CliRunOutcome {
             if error.use_stderr() {
                 let mut presentation = Presentation::new(requested);
                 let mut report = error::usage_report(error.kind());
-                if presentation.trace_enabled() {
-                    let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+                if let Some(mut recorder) = presentation.recorder() {
                     recorder.record(TraceOperation::ParseArguments, TraceOutcome::Started);
                     recorder.record(TraceOperation::ParseArguments, TraceOutcome::Failed);
                     recorder.record_failure(&report);
-                    report = report.with_trace(recorder.finish());
+                    if presentation.trace_enabled() {
+                        report = report.with_trace(recorder.finish());
+                    }
                 }
                 presentation.report(report, None);
                 return CliRunOutcome::Status(error.exit_code());
@@ -132,15 +133,16 @@ fn run_outcome() -> CliRunOutcome {
         }
     };
     let mut presentation = Presentation::for_cli(&cli);
-    let mut recorder = presentation.trace_enabled().then(|| {
-        let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+    let mut recorder = presentation.recorder().map(|mut recorder| {
         recorder.record(TraceOperation::ParseArguments, TraceOutcome::Started);
         recorder.record(TraceOperation::ParseArguments, TraceOutcome::Completed);
         recorder
     });
     match execution::execute_inner(cli, recorder.as_mut(), &mut presentation) {
         Ok(code) => {
-            if let Some(recorder) = recorder {
+            if let Some(recorder) = recorder
+                && presentation.trace_enabled()
+            {
                 presentation.trace(&recorder.finish());
             }
             CliRunOutcome::Status(code)
@@ -149,8 +151,12 @@ fn run_outcome() -> CliRunOutcome {
             let mut report = error.diagnostic_report();
             let human = if let Some(mut recorder) = recorder {
                 recorder.record_failure(&report);
-                report = report.with_trace(recorder.finish());
-                None
+                if presentation.trace_enabled() {
+                    report = report.with_trace(recorder.finish());
+                    None
+                } else {
+                    Some(error.render())
+                }
             } else {
                 Some(error.render())
             };

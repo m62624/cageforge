@@ -207,9 +207,14 @@ dependencies = [
  "cageforge-policy",
  "cageforge-policy-compose",
  "cageforge-windows",
+ "insta",
+ "libc",
+ "serde",
+ "serde_json",
  "sha2",
  "tempfile",
  "thiserror",
+ "tokio",
 ]
 
 [[package]]
@@ -310,6 +315,8 @@ dependencies = [
  "libc",
  "pretty_assertions",
  "seccompiler",
+ "serde",
+ "serde_json",
  "sha2",
  "tempfile",
  "thiserror",

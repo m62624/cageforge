@@ -316,5 +316,4 @@ fn describe(error: &MacosBackendError) -> String {
 }
 ```
 
-The report is also available through the `cageforge` facade and CLI. On macOS,
-the trace records sandbox lifecycle events. File-open events are unavailable.
+The report is also available through the `cageforge` facade and CLI. Use `--diagnostic-trace=full` to see launch stages and the Seatbelt launcher’s exit status. This backend collects no file or network operations.

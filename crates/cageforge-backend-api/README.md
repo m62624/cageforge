@@ -215,6 +215,11 @@ launch; the blanket implementation also distinguishes the public prepare and
 spawn steps without repeating either operation. On failure a caller can attach the completed trace to a
 report with `with_trace`; on success the caller can deliver it separately via
 `write_json_line`. Handle sink failures separately from the operation result.
+Attach a per-execution `TraceSink` with `DiagnosticTraceRecorder::with_sink`
+to receive live events as native collectors or lifecycle steps produce them.
+Implementations should enqueue promptly and track dropped observations so a
+slow destination cannot delay a supervised thread. The terminal report retains
+its independent limits.
 The recorder retains at most 128 events and 32 KiB of serialized event data
 (excluding the fixed envelope), with lower caller-selected limits and explicit
 dropped counts. Execution IDs are process-local, not child PIDs. Each recorder
@@ -224,8 +229,7 @@ exit observations preserve unsigned 32-bit Windows status values. After a succes
 before recording the exit status. The Windows backend looks for existing Security
 4656 and 4663 records for the verified process. The report counts denied
 file-handle requests and uses of the file-read or directory-list right
-separately. A lookup error preserves observations already collected. Linux and macOS
-currently provide lifecycle observations.
+separately. A lookup error preserves observations already collected. On supervised GNU/Linux commands the helper can return file and socket observations in the same trace. Each event has a domain in `kind`. macOS provides lifecycle observations.
 
 For example, an unsupported portable capability can be rendered without
 starting a process or requiring a TOML profile:

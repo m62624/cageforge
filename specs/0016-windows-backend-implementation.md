@@ -897,6 +897,13 @@ protocol byte under the route's handshake deadline. A client therefore cannot
 escape the pre-gateway connection bound by obtaining a route and then stalling
 before the portable gateway acquires its own per-route connection permit.
 
+Concurrent launches for one setup share a single ingress startup. A waiting
+caller has one deadline for the full lookup, covering runner bootstrap,
+authenticated pipes, receiver startup and runtime readiness. Registry
+notifications do not renew that deadline. The receiver handshake and runtime
+readiness each retain their own shorter deadline. A waiting caller that times
+out cannot publish a replacement or launch its command through another route.
+
 The process-wide ingress is shared only while at least one routed child retains
 its route. When the last route is released, the owning ingress sends an explicit
 shutdown signal and performs a bounded join. It aborts any unfinished admission
@@ -1272,6 +1279,8 @@ recovery states. Marker and directory identities are pinned through the child
 lifetime, and uninstall removes them only after exact state reconciliation.
 
 The pinned Codex Windows runner (`windows-sandbox-rs/src/elevated/runner_pipe.rs`) authenticates its own transport using the sandbox account and expected client PID. That control covers the runner connection. Cageforge separately checks the requested policy for user-created local pipes before starting the command.
+
+Windows setup installs an on-demand Kernel-File service for the installation owner. A traced run can stream file opens from the command and verified descendants to JSONL, including the path and completion NTSTATUS. Paths on mapped local volumes use drive letters. Other paths retain their native spelling. Short-lived descendants can exit before attribution. Ordinary runs leave the service idle. Setup uninstall removes the service and its executable.
 
 The runner creates the command suspended in the Job Object. The parent opens
 the reported process, verifies membership in its own Job Object and confirms

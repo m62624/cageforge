@@ -13,7 +13,12 @@ import artifacts
 
 def main():
     original = Path.cwd()
-    data = Path(artifacts.__file__).with_name("artifacts.toml").read_text()
+    artifacts.parse(Path(artifacts.__file__).with_name("artifacts.toml").read_text())
+    # The simulated main starts before optional guest images have been approved.
+    data = "".join(
+        f'[{name}]\nurl = "https://{host}/fixtures/{name}"\nsha256 = "{hashlib.sha256(name.encode()).hexdigest()}"\n'
+        for name, host in artifacts.REQUIRED_HOSTS.items()
+    )
     with tempfile.TemporaryDirectory() as directory:
         os.chdir(directory)
         try:

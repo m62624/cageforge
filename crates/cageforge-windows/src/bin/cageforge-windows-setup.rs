@@ -72,6 +72,8 @@ mod setup_state;
 #[path = "../setup/state_path.rs"]
 mod setup_state_path;
 #[cfg(target_os = "windows")]
+mod trace_collector;
+#[cfg(target_os = "windows")]
 #[path = "../volume_acl.rs"]
 mod volume_acl;
 #[cfg(target_os = "windows")]
@@ -121,6 +123,9 @@ fn main() -> ExitCode {
 
 #[cfg(target_os = "windows")]
 fn run() -> Result<(), String> {
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--kernel-file-service")) {
+        return trace_collector::dispatch().map_err(|e| e.to_string());
+    }
     let arguments = Arguments::parse()?;
     let progress_path = arguments.response.with_extension("progress");
     let mut report_progress = |stage: SetupStage, detail: &str| {

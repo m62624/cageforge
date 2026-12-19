@@ -11,7 +11,7 @@ use crate::runner_manifest::COMMAND_RUNNER_NAME;
 use crate::setup_protocol::SETUP_HELPER_NAME;
 
 pub(super) struct VerifiedResources {
-    helper_bytes: Vec<u8>,
+    pub(super) helper_bytes: Vec<u8>,
     runner_bytes: Vec<u8>,
 }
 
@@ -194,7 +194,7 @@ fn resource_install_failure(failure: NativeSetupFailure) -> NativeSetupFailure {
     )
 }
 
-fn hex_digest(bytes: &[u8]) -> String {
+pub(super) fn hex_digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))

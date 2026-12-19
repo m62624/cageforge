@@ -38,7 +38,7 @@ pub trait DynSandbox: SandboxBackend + Send + Sync {
 
     /// Observes the public launch lifecycle without changing the result.
     /// Native backends record preparation and spawn independently.
-    /// No native syscall or enforcement events are collected.
+    /// Native backends can additionally deliver supported observations to the recorder’s sink.
     fn launch_with_trace(
         &self,
         request: BackendRequest<'_>,
@@ -191,6 +191,18 @@ pub trait Sandbox: SandboxBackend {
     ) -> Result<Self::Child, Self::Error>
     where
         Self: Sized;
+
+    /// Launches with optional native observation for this execution.
+    fn spawn_traced<'a>(
+        &self,
+        prepared: PreparedBackendRequest<'a, Self>,
+        _sink: Option<std::sync::Arc<dyn crate::TraceSink>>,
+    ) -> Result<Self::Child, Self::Error>
+    where
+        Self: Sized,
+    {
+        self.spawn(prepared)
+    }
 }
 
 /// Common lifecycle operations for one native sandbox instance.
@@ -425,7 +437,10 @@ where
     }
     let child = match trace {
         Some(recorder) => {
-            recorder.observe(TraceOperation::SpawnWorkload, || backend.spawn(prepared))
+            let sink = recorder.sink();
+            recorder.observe(TraceOperation::SpawnWorkload, || {
+                backend.spawn_traced(prepared, sink)
+            })
         }
         None => backend.spawn(prepared),
     }

@@ -48,6 +48,9 @@ const WINSOCK_VERSION_2_2: u16 = 0x0202;
 const PROXY_INGRESS_THREAD_NAME: &str = "cageforge-windows-proxy-ingress";
 const PROXY_INGRESS_RECOVERY_THREAD_NAME: &str = "cageforge-windows-proxy-recovery";
 const INGRESS_STARTUP_WAIT_TIMEOUT: Duration = Duration::from_secs(15);
+// A shared lookup spans runner bootstrap, pipe connection, the peer handshake
+// and runtime readiness. Each of those has its own shorter watchdog.
+const SHARED_INGRESS_STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
 const INGRESS_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const INGRESS_SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
@@ -206,8 +209,11 @@ pub enum WindowsNetworkGatewayError {
     #[error("Windows proxy ingress startup channel closed unexpectedly")]
     StartupChannelClosed,
     /// Another caller's ingress startup did not publish a result in time.
-    #[error("Windows proxy ingress startup did not complete within the safety deadline")]
+    #[error("timed out waiting for another caller to publish the shared Windows proxy ingress")]
     StartupWaitTimeout,
+    /// The dedicated runtime did not acknowledge readiness after peer startup.
+    #[error("Windows proxy runtime did not acknowledge startup within the readiness deadline")]
+    RuntimeReadyTimeout,
     /// The ingress thread panicked during startup.
     #[error("Windows proxy ingress thread panicked during startup")]
     StartupThreadPanicked,
@@ -396,6 +402,7 @@ impl WindowsProxyIngress {
             owner_sid: owner_sid.to_string(),
             address,
         };
+        let lookup_started = Instant::now();
         loop {
             let existing = {
                 let (registry, _) = &*SHARED_INGRESSES;
@@ -447,8 +454,8 @@ impl WindowsProxyIngress {
                 continue;
             }
             if shared.starting.contains(&identity) {
-                let deadline = Instant::now() + INGRESS_STARTUP_WAIT_TIMEOUT;
-                shared = wait_for_starting_ingress(ready, shared, &identity, deadline)?;
+                shared =
+                    wait_for_starting_ingress(ready, shared, &identity, lookup_started.elapsed())?;
                 drop(shared);
                 continue;
             }
@@ -646,7 +653,7 @@ impl WindowsProxyIngress {
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let _ = shutdown_sender.send(());
                 retain_ingress_thread(thread, port, Some(winsock));
-                Err(WindowsNetworkGatewayError::StartupWaitTimeout)
+                Err(WindowsNetworkGatewayError::RuntimeReadyTimeout)
             }
         }
     }
@@ -656,11 +663,14 @@ fn wait_for_starting_ingress<'registry>(
     ready: &Condvar,
     shared: MutexGuard<'registry, SharedIngressRegistry>,
     identity: &IngressIdentity,
-    deadline: Instant,
+    elapsed: Duration,
 ) -> Result<MutexGuard<'registry, SharedIngressRegistry>, WindowsNetworkGatewayError> {
-    let remaining = deadline.saturating_duration_since(Instant::now());
+    let remaining = SHARED_INGRESS_STARTUP_TIMEOUT.saturating_sub(elapsed);
+    if remaining.is_zero() {
+        return Err(WindowsNetworkGatewayError::StartupWaitTimeout);
+    }
     let (shared, result) = ready
-        .wait_timeout(shared, remaining)
+        .wait_timeout_while(shared, remaining, |state| state.starting.contains(identity))
         .map_err(|_| WindowsNetworkGatewayError::SharedRegistryPoisoned)?;
     if result.timed_out() && shared.starting.contains(identity) {
         Err(WindowsNetworkGatewayError::StartupWaitTimeout)
@@ -1185,7 +1195,7 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::sync::{Arc, Barrier, Condvar, Mutex, mpsc};
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use cageforge_command::EnvironmentSpec;
     use cageforge_network_proxy::{GatewayConfig, NetworkGateway};
@@ -1440,6 +1450,32 @@ mod tests {
     }
 
     #[test]
+    fn shared_wait_accepts_publication_after_one_handshake_budget() {
+        let identity = IngressIdentity {
+            owner_sid: "multi-stage-startup-test".to_owned(),
+            address: ingress_address(&[49_152]).expect("test ingress port"),
+        };
+        let registry = Mutex::new(SharedIngressRegistry::default());
+        let ready = Condvar::new();
+        let mut shared = registry.lock().unwrap();
+        shared.starting.insert(identity.clone());
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                registry.lock().unwrap().starting.remove(&identity);
+                ready.notify_all();
+            });
+            let shared = wait_for_starting_ingress(
+                &ready,
+                shared,
+                &identity,
+                super::INGRESS_STARTUP_WAIT_TIMEOUT,
+            )
+            .expect("the peer can finish after a full handshake interval");
+            assert!(!shared.starting.contains(&identity));
+        });
+    }
+
+    #[test]
     fn starting_ingress_wait_has_a_bounded_deadline() {
         let identity = IngressIdentity {
             owner_sid: "bounded-startup-test".to_string(),
@@ -1450,7 +1486,12 @@ mod tests {
         let mut shared = registry.lock().expect("startup registry");
         shared.starting.insert(identity.clone());
 
-        let result = wait_for_starting_ingress(&ready, shared, &identity, Instant::now());
+        let result = wait_for_starting_ingress(
+            &ready,
+            shared,
+            &identity,
+            super::SHARED_INGRESS_STARTUP_TIMEOUT,
+        );
 
         assert!(matches!(
             result,

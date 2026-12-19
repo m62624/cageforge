@@ -314,7 +314,7 @@ fn dynamic_launch_trace_observes_each_public_step_once() {
             trace
                 .events
                 .iter()
-                .map(|event| (event.operation, event.outcome))
+                .map(|event| (event.operation.clone(), event.outcome))
                 .collect::<Vec<_>>(),
             expected
         );

@@ -129,7 +129,7 @@ The CLI, Python and JVM adapters supply the following defaults.
 
 | Platform | Default `minimal` paths | Additional runtime requirements |
 | --- | --- | --- |
-| Linux | `/usr`, `/bin`, `/lib`, `/lib64` | Grant other dependencies explicitly, for example a runtime installed under `/opt` or `/nix/store`, or a configuration or certificate file under `/etc`. |
+| Linux | `/usr`, `/bin`, `/lib`, plus `/lib64` when present | Grant other dependencies explicitly, for example a runtime installed under `/opt` or `/nix/store`, or a configuration or certificate file under `/etc`. |
 | macOS | `/usr` | A fixed Seatbelt baseline covers system libraries and frameworks. See [macOS executable runtime roots](#macos-executable-runtime-roots) for third-party native runtimes. |
 | Windows | The CLI uses `%SystemRoot%\System32`. Python and JVM append `Windows\System32` to their selected root. | For a nonstandard Windows installation, pass the actual System32 path as the binding's `RuntimeContext` minimal path. Grant the installation directory of a separate application explicitly. |
 
@@ -137,12 +137,12 @@ Direct Rust callers supply the paths in `PathResolutionContext`. For example,
 a Linux host can supply the CLI defaults:
 
 ```rust,no_run
-let context = PathResolutionContext::new()
-    .with_root(PathBuf::from("/"))?
-    .with_minimal_path(PathBuf::from("/usr"))?
-    .with_minimal_path(PathBuf::from("/bin"))?
-    .with_minimal_path(PathBuf::from("/lib"))?
-    .with_minimal_path(PathBuf::from("/lib64"))?;
+let mut context = PathResolutionContext::new()
+    .with_root("/")?
+    .with_minimal_path("/usr")?;
+for path in cageforge_linux::linux_minimal_runtime_aliases() {
+    context = context.with_minimal_path(path)?;
+}
 ```
 
 A `root` rule covers the root supplied by the host. On Unix the adapters
