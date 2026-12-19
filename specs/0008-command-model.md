@@ -13,6 +13,18 @@
 | [`cageforge-command/request.rs`](../crates/cageforge-command/src/request.rs) | Request builders and timeout policy |
 | [`cageforge-command/environment.rs`](../crates/cageforge-command/src/environment.rs) | Environment transformations |
 | [`cageforge-command/stdio.rs`](../crates/cageforge-command/src/stdio.rs) | Stream routing |
+| [`cageforge-command/error.rs`](../crates/cageforge-command/src/error.rs) | Argument and environment failures |
+
+## Program and arguments
+
+Pass the program and its arguments after `--`. Quote each argument for your
+terminal. Cageforge passes the resulting values to the program without
+another round of shell expansion.
+
+Omit the program to run the command defined in the profile. An explicit
+program replaces that command and its arguments. The profile still controls
+the working directory, environment and timeout. The CLI connects the
+program to its own standard input, output and error streams.
 
 ## Canonical model
 

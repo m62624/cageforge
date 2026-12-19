@@ -73,23 +73,28 @@ pub(crate) fn execute_inner(
     presentation: &mut Presentation,
 ) -> Result<i32, CliError> {
     let operation = match &cli.command {
-        Command::Run(_) => TraceOperation::RunCommand,
-        Command::Schema => TraceOperation::Schema,
-        Command::Permissions(_) => TraceOperation::PermissionStore,
+        Command::Run(_) => Some(TraceOperation::RunCommand),
+        Command::Schema => Some(TraceOperation::Schema),
+        Command::Permissions(_) => Some(TraceOperation::PermissionStore),
         #[cfg(target_os = "windows")]
-        Command::Setup(_) => TraceOperation::Setup,
+        Command::Setup(_) => Some(TraceOperation::Setup),
+        Command::Manual { .. } => None,
     };
-    if let Some(recorder) = trace.as_deref_mut() {
+    if let (Some(recorder), Some(operation)) = (trace.as_deref_mut(), &operation) {
         recorder.record(operation.clone(), TraceOutcome::Started);
     }
     let result = match cli.command {
         Command::Run(args) => execute_run(args, trace.as_deref_mut(), presentation),
         Command::Schema => execute_schema(),
+        Command::Manual { format } => {
+            crate::manual::write(std::io::stdout().lock(), format)?;
+            Ok(0)
+        }
         Command::Permissions(command) => execute_permissions(command, presentation),
         #[cfg(target_os = "windows")]
         Command::Setup(operation) => execute_setup(operation, presentation),
     };
-    if let Some(recorder) = trace {
+    if let (Some(recorder), Some(operation)) = (trace, operation) {
         recorder.record(
             operation,
             if result.is_ok() {

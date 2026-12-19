@@ -13,6 +13,14 @@
 | [`cageforge-macos/seatbelt.rs`](../crates/cageforge-macos/src/seatbelt.rs) | Executable mappings |
 | [`cageforge/preflight.rs`](../crates/cageforge/src/preflight.rs) | Grant binding |
 
+## Loading programs
+
+If a program outside the system runtime fails with
+`ProgramRequiresExecutableRoot`, check its absolute path. The profile must
+allow reads and include its runtime directory in `runtime.executable_roots`.
+Choose a directory that exists and has no symlinked ancestors. A mapping
+grant alone does not grant permission to read or write the files.
+
 ## Configuration
 
 The selected profile may declare validated runtime roots in a platform overlay:

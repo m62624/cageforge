@@ -14,6 +14,17 @@
 | [`cageforge-config/resolve.rs`](../crates/cageforge-config/src/resolve.rs) | Profile and source context |
 | [`cageforge-config/resolve/validation.rs`](../crates/cageforge-config/src/resolve/validation.rs) | Validation |
 | [`cageforge-config/schema.rs`](../crates/cageforge-config/src/schema.rs) | JSON Schema |
+| [`cageforge-config/error.rs`](../crates/cageforge-config/src/error.rs) | Typed failures and source context |
+
+## Choosing a profile
+
+Point `--config PATH` at a trusted TOML file. You can set `CAGEFORGE_CONFIG`
+instead. A command-line path takes priority. Select a profile with
+`--profile NAME`. If you omit the name, the file must set `default_profile`.
+
+Use `cageforge-cli schema` to get the JSON Schema for your installed version.
+Check field names against it. A matching schema does not guarantee that
+the host can enforce the selected policy.
 
 ## TOML shape
 

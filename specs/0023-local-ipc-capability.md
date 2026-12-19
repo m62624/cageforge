@@ -18,6 +18,27 @@ The native implementations use [Linux socket controls](0014-linux-backend-implem
 and [Windows token and ACL checks](0016-windows-backend-implementation.md). The OS contracts for
 [Unix sockets](https://man7.org/linux/man-pages/man7/unix.7.html) and [named-pipe security descriptors](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights) differ.
 
+## Linux sockets
+
+For local services, name the exact absolute Unix socket path in your
+profile. An offline profile with socket grants needs Landlock ABI 9 or
+later with pathname socket enforcement. If this support is unavailable,
+use a compatible kernel. Do not enable network access as a workaround.
+
+## macOS sockets
+
+For local services, name the exact absolute Unix socket path in your
+profile. Seatbelt checks the pathname. Access to the containing directory
+alone does not authorize a socket connection.
+
+## Windows pipes
+
+The default `strict` mode blocks launch when the host cannot isolate
+named pipes. Only the policy owner can select
+`windows_named_pipe_mode = "os_policy"`. That mode permits any pipe the
+sandbox token can open under Windows permissions. It cannot enforce a
+list of approved pipe names. Disabling IP networking does not close pipes.
+
 ## Windows command policy
 
 The owner selects `windows_named_pipe_mode` for a Windows native command.

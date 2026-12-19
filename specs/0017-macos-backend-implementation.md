@@ -17,6 +17,14 @@
 | [`cageforge-macos/process/descriptors.rs`](../crates/cageforge-macos/src/process/descriptors.rs) | Descriptor transfer |
 | [`cageforge-macos/process/coalition.rs`](../crates/cageforge-macos/src/process/coalition.rs) | Descendant ownership |
 | [`cageforge-macos/denial_log.rs`](../crates/cageforge-macos/src/denial_log.rs) | Optional observations |
+| [`cageforge-macos/error.rs`](../crates/cageforge-macos/src/error.rs) | Seatbelt, helper and launch failures |
+
+## First run
+
+Run the CLI as your regular user. It starts a temporary launchd service
+to supervise the command and its descendants. No administrator installation
+is required. If launch fails, check that `/usr/bin/sandbox-exec` is
+available and the system accepts the Seatbelt profile.
 
 ## Host and policy
 

@@ -45,6 +45,12 @@ pub enum Command {
     Run(RunArgs),
     /// Print the JSON schema for Cageforge TOML profiles.
     Schema,
+    /// Read the offline manual for this operating system.
+    Manual {
+        /// Select text for a terminal or man for a section 1 manual page.
+        #[arg(long, value_enum, default_value_t = ManualFormat::Text)]
+        format: ManualFormat,
+    },
     /// Inspect and revoke host-owned persistent permission grants.
     #[command(subcommand)]
     Permissions(PermissionsCommand),
@@ -63,6 +69,15 @@ pub enum PermissionsCommand {
     Revoke(PermissionsRevokeArgs),
     /// Revoke every grant while retaining the store file.
     RevokeAll(PermissionsRevokeAllArgs),
+}
+
+/// Output format for the offline command reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ManualFormat {
+    /// Plain text for terminals and pagers.
+    Text,
+    /// Roff source for the man formatter.
+    Man,
 }
 
 /// Detail level for human-readable CLI traces.
@@ -97,7 +112,7 @@ pub enum ColorMode {
 /// Arguments for one persistent-grant page.
 #[derive(Debug, clap::Args)]
 pub struct PermissionsListArgs {
-    /// Host-owned grant store; omitted uses the native per-user default.
+    /// Use an absolute path to override the per-user grant store.
     #[arg(long, value_name = "PATH")]
     pub permission_store: Option<PathBuf>,
     /// Number of summaries to return, from 1 through 1000.
@@ -111,7 +126,7 @@ pub struct PermissionsListArgs {
 /// Arguments for one persistent-grant revoke operation.
 #[derive(Debug, clap::Args)]
 pub struct PermissionsRevokeArgs {
-    /// Host-owned grant store; omitted uses the native per-user default.
+    /// Use an absolute path to override the per-user grant store.
     #[arg(long, value_name = "PATH")]
     pub permission_store: Option<PathBuf>,
     /// Stable 64-character hexadecimal grant ID.
@@ -122,7 +137,7 @@ pub struct PermissionsRevokeArgs {
 /// Arguments for the explicit all-grants revoke operation.
 #[derive(Debug, clap::Args)]
 pub struct PermissionsRevokeAllArgs {
-    /// Host-owned grant store; omitted uses the native per-user default.
+    /// Use an absolute path to override the per-user grant store.
     #[arg(long, value_name = "PATH")]
     pub permission_store: Option<PathBuf>,
     /// Required confirmation for removing every saved approval.

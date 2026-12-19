@@ -14,6 +14,18 @@ Structured reports describe public failures from profile loading through process
 | [`cageforge/journal.rs`](../crates/cageforge/src/journal.rs) | Live JSONL delivery |
 | [`cageforge-cli/presentation.rs`](../crates/cageforge-cli/src/presentation.rs) | Human and JSON rendering |
 
+## Reading a failure
+
+Check the reported stage and code first. For a profile error, inspect the
+field and source location if present. For a launch error, check the host
+requirements before changing the profile. A denied operation in a trace
+may be an optional probe. It does not prove that the program needs more
+access.
+
+Use `--diagnostic-file PATH` if you need to separate reports from the
+program's own stderr. A program can print text that looks like a report.
+Read the code and stage from the separate JSON report in automation.
+
 ## Configuration boundary
 
 `cageforge-config` parses TOML, selects the requested platform overlay, merges

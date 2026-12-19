@@ -16,6 +16,14 @@ On Linux, `LinuxBackend` builds a separate process and mount boundary for each p
 | [`cageforge-linux/hardening/offline_ipc.rs`](../crates/cageforge-linux/src/hardening/offline_ipc.rs) | Offline socket rules |
 | [`cageforge-linux/network/mod.rs`](../crates/cageforge-linux/src/network/mod.rs) | Gateway and bridge |
 | [`cageforge-linux/process.rs`](../crates/cageforge-linux/src/process.rs) | Reaping and recovery |
+| [`cageforge-linux/error.rs`](../crates/cageforge-linux/src/error.rs) | Lowering, transport and hardening failures |
+
+## First run
+
+Use a CLI with bundled Bubblewrap or install a compatible `bwrap` on the
+host. If launch fails, check the reported operation. The host must allow
+the sandbox to create namespaces, mount procfs and drop capabilities.
+WSL1 lacks the required isolation.
 
 ## Host requirements
 

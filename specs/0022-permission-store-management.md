@@ -11,6 +11,7 @@ The host-owned permission store supports lookup, bounded inspection and revocati
 | [`cageforge-permissions/lib.rs`](../crates/cageforge-permissions/src/lib.rs) | Identity and grants |
 | [`cageforge-permissions/store.rs`](../crates/cageforge-permissions/src/store.rs) | Persistence, pagination and revocation |
 | [`cageforge-permissions/owner_directory/mod.rs`](../crates/cageforge-permissions/src/owner_directory/mod.rs) | Directory checks |
+| [`cageforge-permissions/error.rs`](../crates/cageforge-permissions/src/error.rs) | Grant, store and owner directory failures |
 
 ## Stable identities
 
@@ -40,6 +41,34 @@ For writes and revocation, acquire the OS lock, reread the latest document
 and stage the replacement in the same directory. Sync the data before
 atomic replacement. A failed replacement drops only its own temporary file.
 The existing store remains intact. Release the lock between page calls.
+
+## CLI grants
+
+Use `permissions list` to inspect saved approvals. Pass its cursor to
+`--cursor` for the next page. If the store changes, restart at the first
+page. Use an absolute `--permission-store PATH` to override the current
+user's native store.
+
+Use `permissions revoke --id GRANT_ID` to remove one approval. Use
+`permissions revoke-all --yes` to clear all saved approvals. Revocation
+affects future runs. It does not stop a running process.
+
+### Linux store
+
+The default file is `$XDG_STATE_HOME/cageforge/permissions.json`. If
+`XDG_STATE_HOME` is empty or unset, the CLI uses
+`$HOME/.local/state/cageforge/permissions.json`.
+
+### macOS store
+
+The default file is
+`$HOME/Library/Application Support/cageforge/permissions.json`.
+Quote this path if you pass it to a shell.
+
+### Windows store
+
+The default file is `%LOCALAPPDATA%\cageforge\permissions.json`.
+In PowerShell, use `$env:LOCALAPPDATA` to find the parent directory.
 
 ## Listing and revocation
 

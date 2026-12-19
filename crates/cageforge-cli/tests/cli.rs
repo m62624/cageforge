@@ -107,6 +107,95 @@ fn setup_is_absent_from_non_windows_help_and_parser() {
 }
 
 #[test]
+fn manual_covers_the_compiled_commands_without_loading_a_profile() {
+    use clap::CommandFactory;
+
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .arg("manual")
+        .env("CAGEFORGE_CONFIG", "never-echo-this-missing-profile.toml")
+        .output()
+        .expect("read offline manual");
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(!text.contains("never-echo-this-missing-profile"));
+    assert!(!text.contains("github.com"));
+    for section in [
+        "PROFILES",
+        "ARGUMENTS",
+        "ACCESS",
+        "APPROVAL",
+        "PERSISTENT GRANTS",
+        "FILES",
+        "DIAGNOSTICS",
+        "TROUBLESHOOTING",
+        "LIMITS",
+        "EXIT STATUS",
+        "COMMANDS",
+        "GLOBAL OPTIONS",
+    ] {
+        assert_eq!(
+            text.lines().filter(|line| *line == section).count(),
+            1,
+            "{section}"
+        );
+    }
+    let mut cli = Cli::command();
+    cli.build();
+    assert_manual_commands(&cli, "", &text);
+    assert_eq!(text.matches("--help").count(), 1);
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(text.contains("setup install"), cfg!(target_os = "windows"));
+    assert_eq!(text.contains("LOCALAPPDATA"), cfg!(target_os = "windows"));
+    assert_eq!(text.contains("named pipes"), cfg!(target_os = "windows"));
+    assert_eq!(text.contains("Bubblewrap"), cfg!(target_os = "linux"));
+    assert_eq!(text.contains("XDG_STATE_HOME"), cfg!(target_os = "linux"));
+    assert_eq!(text.contains("Landlock"), cfg!(target_os = "linux"));
+    assert_eq!(text.contains("Seatbelt"), cfg!(target_os = "macos"));
+    assert_eq!(
+        text.contains("Library/Application Support"),
+        cfg!(target_os = "macos")
+    );
+    assert_eq!(text.contains("executable_roots"), cfg!(target_os = "macos"));
+    assert_eq!(text.contains("This build lacks"), !cfg!(feature = "config"));
+}
+
+fn assert_manual_commands(command: &clap::Command, prefix: &str, text: &str) {
+    for arg in command.get_arguments().filter(|arg| !arg.is_hide_set()) {
+        if let Some(flag) = arg.get_long() {
+            assert!(text.contains(&format!("  --{flag}")), "missing --{flag}");
+        }
+    }
+    for child in command.get_subcommands() {
+        if child.get_name() != "help" && !child.is_hide_set() {
+            let name = format!("{prefix}{}", child.get_name());
+            assert!(text.contains(&format!("\n{name} - ")), "missing {name}");
+            assert_manual_commands(child, &format!("{name} "), text);
+        }
+    }
+}
+
+#[test]
+fn manual_exports_a_section_one_page_with_literal_option_names() {
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .args(["manual", "--format", "man"])
+        .output()
+        .expect("export man page");
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let page = String::from_utf8(output.stdout).unwrap();
+    assert!(page.starts_with(".TH CAGEFORGE-CLI 1 "));
+    assert!(page.contains(".SH SYNOPSIS\n"));
+    assert!(page.contains(".SS permissions list\n"));
+    assert!(page.contains(r"\-\-permission\-store"));
+    assert!(!page.contains('\x1b'));
+    assert_eq!(
+        page.contains(".SS setup install\n"),
+        cfg!(target_os = "windows")
+    );
+}
+
+#[test]
 fn help_output_is_snapshotted() {
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
         .arg("--help")

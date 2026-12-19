@@ -7,6 +7,27 @@ Pass the program and arguments after `--`. The CLI keeps each argument intact.
 Use the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
 to select runtime files, workspace access, local IPC and network rules.
 
+## Offline help
+
+Use `cageforge-cli --help` for a summary and `cageforge-cli run --help` for
+one command. Use `cageforge-cli manual` for the full offline reference for
+your system. It reads no profile and starts no sandbox.
+
+On Linux or macOS, save the manual in a directory that `man` can search.
+Regenerate it after upgrading the CLI.
+
+```sh
+mkdir -p "$HOME/.local/share/man/man1"
+cageforge-cli manual --format man > "$HOME/.local/share/man/man1/cageforge-cli.1"
+man -M "$HOME/.local/share/man" 1 cageforge-cli
+```
+
+On Windows, page through the text in PowerShell.
+
+```powershell
+cageforge-cli manual | Out-Host -Paging
+```
+
 ## Install the CLI
 
 Release binaries are built for Linux, macOS, and Windows on x86_64 and ARM64

@@ -104,6 +104,8 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
+      - name: Check the embedded CLI manual against the specifications
+        run: python3 ci/cli-manual.py
       - id: classify
         name: Classify changed paths
         env:

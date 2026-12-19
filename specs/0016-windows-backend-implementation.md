@@ -17,6 +17,26 @@ On Windows, `WindowsBackend` requires administrator-provisioned sandbox accounts
 | [`cageforge-windows/filesystem/acl/materialization.rs`](../crates/cageforge-windows/src/filesystem/acl/materialization.rs) | Missing paths and removal |
 | [`cageforge-windows/network/mod.rs`](../crates/cageforge-windows/src/network/mod.rs) | Ingress and routes |
 | [`cageforge-windows/psec.rs`](../crates/cageforge-windows/src/psec.rs) | Process security environment |
+| [`cageforge-windows/error.rs`](../crates/cageforge-windows/src/error.rs) | Setup, verification, runner and network failures |
+
+## First run
+
+Run `cageforge-cli setup install` once. Check the administrator prompt
+before approving it. This creates or repairs the sandbox accounts, file
+permissions, firewall rules, protected resources and installation marker.
+Use `cageforge-cli setup status` to check the result.
+
+A normal run verifies the installation without requesting elevation.
+If it is missing or stale, run the install command again. The terminal
+shows this instruction on failure. JSON output keeps the typed error.
+
+After all sandbox processes and backends stop, use
+`cageforge-cli setup uninstall` to remove Cageforge-owned resources. This
+leaves the CLI executable in place.
+
+Direct and proxy networking require a compatible process security
+environment (PSEC). If the host reports `windows_psec_unavailable`,
+choose a compatible host or an offline profile if the task needs no network.
 
 ## Requirements
 

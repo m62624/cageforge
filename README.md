@@ -110,6 +110,10 @@ their launch helpers. On Windows, complete
 [first-time setup](crates/cageforge-cli/README.md#windows-first-time-setup)
 before running a command.
 
+Run `cageforge-cli manual` for examples and the requirements for this OS.
+The [offline guide](crates/cageforge-cli/README.md#offline-help) shows how to
+save a man page or read the text in PowerShell.
+
 ## Clone and build in a sandbox
 
 Start in an empty directory dedicated to this build. Keep your copy of

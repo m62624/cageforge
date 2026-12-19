@@ -12,6 +12,18 @@ A `SandboxPolicy` describes requested filesystem and network access before the h
 | [`cageforge-policy/network/domain.rs`](../crates/cageforge-policy/src/network/domain.rs) | Host and port parsing |
 | [`cageforge-policy/network.rs`](../crates/cageforge-policy/src/network.rs) | Rules and resolved targets |
 | [`cageforge-policy/local_ipc.rs`](../crates/cageforge-policy/src/local_ipc.rs) | Local endpoints and pipe modes |
+| [`cageforge-policy/error.rs`](../crates/cageforge-policy/src/error.rs) | Policy construction and evaluation failures |
+
+## Checking access
+
+Check the selected profile before you approve a command. Include the
+program, its runtime files and the directories it must use. Grant write
+access only where it must change files. A deny rule takes priority over
+an allow rule. A restricted profile protects `.git` from writes by default.
+
+Check network destinations and ports separately from local IPC. Turning
+off IP networking alone does not determine which local services a command
+can reach.
 
 ## Public model
 
