@@ -125,6 +125,26 @@ try:
 finally:
     runtime.close()
 
+# The Linux guest exercises the installed wheel without the host pytest suite.
+null_input = config + """
+[profiles.smoke.command]
+program = "/bin/sh"
+
+[profiles.smoke.command.stdio]
+stdin = "null"
+stdout = "pipe"
+stderr = "pipe"
+"""
+with Cageforge.from_toml(null_input, context=RuntimeContext(smoke_directory, minimal_path)) as runtime:
+    probe = ["/bin/sh", "-c", "if read -r line; then exit 8; fi; echo eof; echo probe-error >&2"]
+    with runtime.launch(probe) as process:
+        assert not process.has_stdin()
+        assert process.has_stdout() and process.has_stderr()
+        assert process.wait().exit_code == 0
+        assert process.read_stdout(4096).strip() == b"eof"
+        assert b"probe-error" in process.read_stderr(4096)
+print("linux-null-stdin=ok")
+
 # Use the shipped on-demand profile in the Linux guest, where native Python
 # execution is available. The other native consumers exercise it via pytest.
 source = Path(os.environ["CAGEFORGE_SOURCE_ROOT"])
