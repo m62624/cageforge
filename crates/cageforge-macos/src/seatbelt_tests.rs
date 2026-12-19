@@ -410,3 +410,22 @@ fn nul_path_and_glob_are_rejected_before_profile_rendering() {
         crate::error::SeatbeltProfileError::GlobContainsNul { .. }
     ));
 }
+
+#[test]
+fn diagnostic_tags_only_annotate_existing_denials() {
+    let filesystem = filesystem_plan("/workspace/private");
+    let network = MacosNetworkPlan::Disabled {
+        unix: Default::default(),
+    };
+    let plain = SeatbeltProfile::build(&filesystem, &network).unwrap();
+    let traced = SeatbeltProfile::for_launch(&filesystem, &network, Some(1)).unwrap();
+    let modifier = r#" (with message "cageforge-00000000000000000000000000000001")"#;
+    assert!(
+        traced
+            .policy()
+            .lines()
+            .filter(|line| line.starts_with("(deny "))
+            .all(|line| line.contains(modifier))
+    );
+    assert_eq!(traced.policy().replace(modifier, ""), plain.policy());
+}

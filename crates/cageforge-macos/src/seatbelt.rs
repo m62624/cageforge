@@ -15,9 +15,6 @@ use crate::network::{MacosNetworkPlan, MacosUnixSocketPlan};
 use crate::runtime::FIXED_EXECUTABLE_ROOTS;
 
 const SEATBELT_BASE_POLICY: &str = r#"
-(version 1)
-(deny default)
-(deny file-map-executable)
 
 ; Process descendants inherit the same closed-by-default profile.
 (allow process-exec)
@@ -280,11 +277,23 @@ pub(crate) struct SeatbeltDefinition {
 
 impl SeatbeltProfile {
     /// Builds a closed-by-default profile from the complete native plans.
+    #[cfg(test)]
     pub(crate) fn build(
         filesystem: &MacosFilesystemPlan,
         network: &MacosNetworkPlan,
     ) -> Result<Self, SeatbeltProfileError> {
-        let mut builder = ProfileBuilder::new();
+        Self::for_launch(filesystem, network, None)
+    }
+
+    pub(crate) fn for_launch(
+        filesystem: &MacosFilesystemPlan,
+        network: &MacosNetworkPlan,
+        trace_tag: Option<u128>,
+    ) -> Result<Self, SeatbeltProfileError> {
+        let mut builder = ProfileBuilder::new(trace_tag);
+        builder.push_raw("(version 1)");
+        builder.deny("default");
+        builder.deny("file-map-executable");
         builder.push_raw(SEATBELT_BASE_POLICY);
         builder.add_fixed_system_executable_roots();
         builder.add_filesystem(filesystem)?;
@@ -315,6 +324,7 @@ impl SeatbeltDefinition {
 }
 
 struct ProfileBuilder {
+    denial_modifier: String,
     policy: String,
     definitions: Vec<SeatbeltDefinition>,
 }
@@ -326,11 +336,21 @@ enum SeatbeltPathMatch {
 }
 
 impl ProfileBuilder {
-    fn new() -> Self {
+    fn new(trace_tag: Option<u128>) -> Self {
         Self {
+            denial_modifier: trace_tag
+                .map(|id| format!(r#" (with message "cageforge-{id:032x}")"#))
+                .unwrap_or_default(),
             policy: String::new(),
             definitions: Vec::new(),
         }
+    }
+
+    fn deny(&mut self, rule: &str) {
+        self.policy.push_str("(deny ");
+        self.policy.push_str(rule);
+        self.policy.push_str(&self.denial_modifier);
+        self.policy.push_str(")\n");
     }
 
     fn push_raw(&mut self, value: &str) {
@@ -396,23 +416,14 @@ impl ProfileBuilder {
         self.add_protected_ancestor_denies(plan)?;
         for (index, _path) in plan.denied_paths().iter().enumerate() {
             let name = format!("DENIED_PATH_{index}");
-            self.policy
-                .push_str(&format!("(deny file-read* (subpath (param \"{name}\")))\n"));
-            self.policy.push_str(&format!(
-                "(deny file-write* (subpath (param \"{name}\")))\n"
-            ));
-            self.policy.push_str(&format!(
-                "(deny file-write-unlink (subpath (param \"{name}\")))\n"
-            ));
+            self.deny(&format!("file-read* (subpath (param \"{name}\"))"));
+            self.deny(&format!("file-write* (subpath (param \"{name}\"))"));
+            self.deny(&format!("file-write-unlink (subpath (param \"{name}\"))"));
         }
         for (index, _) in plan.write_denied_paths().iter().enumerate() {
             let name = format!("WRITE_DENIED_PATH_{index}");
-            self.policy.push_str(&format!(
-                "(deny file-write* (subpath (param \"{name}\")))\n"
-            ));
-            self.policy.push_str(&format!(
-                "(deny file-write-unlink (subpath (param \"{name}\")))\n"
-            ));
+            self.deny(&format!("file-write* (subpath (param \"{name}\"))"));
+            self.deny(&format!("file-write-unlink (subpath (param \"{name}\"))"));
         }
         Ok(())
     }
@@ -483,20 +494,16 @@ impl ProfileBuilder {
                 });
             }
             let regex = escape_regex_literal(&glob_to_seatbelt_regex(pattern));
-            self.policy
-                .push_str(&format!("(deny file-read* (regex #\"{regex}\"))\n"));
-            self.policy
-                .push_str(&format!("(deny file-write* (regex #\"{regex}\"))\n"));
-            self.policy
-                .push_str(&format!("(deny file-write-create (regex #\"{regex}\"))\n"));
-            self.policy
-                .push_str(&format!("(deny file-write-unlink (regex #\"{regex}\"))\n"));
+            self.deny(&format!("file-read* (regex #\"{regex}\")"));
+            self.deny(&format!("file-write* (regex #\"{regex}\")"));
+            self.deny(&format!("file-write-create (regex #\"{regex}\")"));
+            self.deny(&format!("file-write-unlink (regex #\"{regex}\")"));
             for ancestor in Path::new(pattern).ancestors().skip(1) {
                 let regex = escape_regex_literal(&glob_to_seatbelt_regex_exact(
                     ancestor.to_string_lossy().as_ref(),
                 ));
-                self.policy.push_str(&format!(
-                    "(deny file-write-unlink (require-all (vnode-type DIRECTORY) (regex #\"{regex}\")))\n"
+                self.deny(&format!(
+                    "file-write-unlink (require-all (vnode-type DIRECTORY) (regex #\"{regex}\"))"
                 ));
             }
         }
@@ -506,9 +513,7 @@ impl ProfileBuilder {
     fn add_writable_root_anchor_denies(&mut self, roots: &[PathBuf]) {
         for (index, _) in roots.iter().enumerate() {
             let name = format!("WRITE_ROOT_{index}");
-            self.policy.push_str(&format!(
-                "(deny file-write-unlink (require-all (literal (param \"{name}\")) (vnode-type DIRECTORY)))\n"
-            ));
+            self.deny(&format!("file-write-unlink (require-all (literal (param \"{name}\")) (vnode-type DIRECTORY))"));
         }
     }
 
@@ -536,9 +541,7 @@ impl ProfileBuilder {
         for (index, ancestor) in ancestors.into_iter().enumerate() {
             let name = format!("PROTECTED_ANCESTOR_{index}");
             self.add_definition(name.clone(), ancestor)?;
-            self.policy.push_str(&format!(
-                "(deny file-write-unlink (require-all (vnode-type DIRECTORY) (literal (param \"{name}\"))))\n"
-            ));
+            self.deny(&format!("file-write-unlink (require-all (vnode-type DIRECTORY) (literal (param \"{name}\")))"));
         }
         Ok(())
     }

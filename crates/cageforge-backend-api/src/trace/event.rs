@@ -56,6 +56,18 @@ pub enum TraceOperation {
         /// Socket operation and result.
         linux_access: LinuxNetworkAccess,
     },
+    /// File or network denial reported by Seatbelt for this execution.
+    MacosSandboxDenial {
+        /// Subject process reported by the kernel.
+        pid: u32,
+        /// Denied operation from the native message.
+        action: MacosSandboxAction,
+        /// Target, when disclosed by the operating system.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+    },
+    /// The unprivileged sandbox log stream could not be read.
+    MacosSandboxLogUnavailable,
     /// Registration of a suspended workload with the Windows Kernel-File collector.
     WindowsFileTraceAttach {
         /// Verified workload process ID.
@@ -93,6 +105,16 @@ pub enum TraceOperation {
         /// Classification supplied by the owning report.
         failure: TraceFailure,
     },
+}
+
+/// Operation name reported by Seatbelt, grouped by its native prefix.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum MacosSandboxAction {
+    /// A file operation, for example file-read-data.
+    File(String),
+    /// A socket operation, for example network-outbound.
+    Network(String),
 }
 
 /// One Windows Kernel-File create/open observed through to completion.
@@ -271,6 +293,18 @@ impl std::fmt::Display for DiagnosticTraceEvent {
                 write_linux_target(f, network.tid, network.target.as_deref())?;
                 write_linux_result(f, network.result)
             }
+            TraceOperation::MacosSandboxDenial {
+                pid,
+                action,
+                target,
+            } => {
+                let (MacosSandboxAction::File(name) | MacosSandboxAction::Network(name)) = action;
+                write!(f, ", pid {pid}, {name}")?;
+                if let Some(target) = target {
+                    write!(f, " {target:?}")?;
+                }
+                Ok(())
+            }
             TraceOperation::WindowsFileTraceAttach { pid, step, error } => {
                 write!(f, ", pid {pid}, {step}")?;
                 if let Some(error) = error {
@@ -320,14 +354,22 @@ impl TraceOperation {
     /// Classifies observations consistently across native backends.
     pub const fn kind(&self) -> TraceEventKind {
         match self {
-            Self::LinuxFileOpen { .. }
+            Self::MacosSandboxDenial {
+                action: MacosSandboxAction::File(_),
+                ..
+            }
+            | Self::LinuxFileOpen { .. }
             | Self::WindowsFileOpen { .. }
             | Self::WindowsFileHandleRequest
             | Self::WindowsFileReadAccess => TraceEventKind::Filesystem,
-            Self::LinuxNetworkAccess { .. } | Self::WindowsOutboundConnection { .. } => {
-                TraceEventKind::Network
+            Self::MacosSandboxDenial {
+                action: MacosSandboxAction::Network(_),
+                ..
             }
-            Self::WindowsFileTraceAttach { .. }
+            | Self::LinuxNetworkAccess { .. }
+            | Self::WindowsOutboundConnection { .. } => TraceEventKind::Network,
+            Self::MacosSandboxLogUnavailable
+            | Self::WindowsFileTraceAttach { .. }
             | Self::ParseArguments
             | Self::RunCommand
             | Self::LoadConfiguration
@@ -359,6 +401,8 @@ impl TraceOperation {
                 LinuxNetworkSyscall::Socket => "network/socket",
             },
             Self::WindowsFileTraceAttach { .. } => "attach Windows Kernel-File collector",
+            Self::MacosSandboxDenial { .. } => "Seatbelt denial",
+            Self::MacosSandboxLogUnavailable => "Seatbelt denial log unavailable",
             Self::ParseArguments => "parse arguments",
             Self::RunCommand => "run command",
             Self::LoadConfiguration => "load configuration",

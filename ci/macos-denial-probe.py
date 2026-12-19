@@ -48,9 +48,9 @@ def run_pair(root, observer):
         work.mkdir()
         allowed = work / "allowed"
         denied = root / f"denied-{i}"
-        allowed.write_text("allowed")
-        denied.write_text("closed")
-        assert denied.read_text() == "closed"
+        allowed.write_text("allowed\n")
+        denied.write_text("closed\n")
+        assert denied.read_text() == "closed\n"
         profile = work / "profile.toml"
         profile.write_text(base)
         sources.append((work, profile, allowed, denied))
@@ -76,7 +76,7 @@ def run_pair(root, observer):
                 read -r release
             """
             logfile = root / (work.name + ".jsonl")
-            proc = subprocess.Popen([CLI, "--diagnostic-log", logfile, "run", "--config", profile,
+            proc = subprocess.Popen([CLI, "--diagnostic-log", logfile, "--diagnostic-trace=full", "run", "--config", profile,
                 "--permission-store", work / "store", "--approve", "--", "/bin/zsh", "-fc", program,
                 "fixture", allowed, denied, str(port)], cwd=work, stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -93,10 +93,27 @@ def run_pair(root, observer):
                         data += chunk
                 parent, child = [int(pid) for pid in re.findall(rb"(?:parent|child) (\d+)", data)]
                 assert parent != child
-                time.sleep(3)
+                end = time.monotonic() + 10
+                while True:
+                    lines = logfile.read_bytes().split(b"\n")[:-1]
+                    events = [r["event"] for line in lines if (r := json.loads(line))["type"] == "event"]
+                    denials = [e for e in events if e["operation"] == "macos_sandbox_denial"]
+                    filesystem = {(e["pid"], e.get("target")) for e in denials if e["kind"] == "filesystem"}
+                    network = [e for e in denials if e["kind"] == "network" and e["pid"] == parent]
+                    if {(parent, str(denied)), (child, str(denied))} <= filesystem and network:
+                        break
+                    if time.monotonic() >= end:
+                        details = [(e["pid"], e["action"], e.get("target")) for e in denials]
+                        raise AssertionError(("missing live denials", details, observer(parent, child, allowed, denied)))
+                    time.sleep(0.05)
+                assert proc.poll() is None
+                assert all(e["pid"] in (parent, child) for e in denials), denials
+                assert all(e.get("target") != str(allowed) for e in denials)
+                assert all(e["outcome"] == "failed" for e in denials)
                 live = observer(parent, child, allowed, denied)
                 output, errors = proc.communicate(b"release\n", timeout=10)
                 assert proc.returncode == 0, (output, errors)
+                assert b"Seatbelt denial" in errors and os.fsencode(denied) in errors, errors
                 return live
             finally:
                 proc.kill()

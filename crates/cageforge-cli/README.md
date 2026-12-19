@@ -239,7 +239,7 @@ the terminal, or `--diagnostic-file` to redirect that final diagnostic.
 | Host | What a traced run can show beyond launch stages |
 | --- | --- |
 | GNU/Linux x86-64 and AArch64 | Supervised file opens and socket calls, their results, and available paths or destinations. |
-| macOS | Seatbelt launcher exit status. File and network operations are unavailable. |
+| macOS | Seatbelt file and network denials for the command and its descendants, when the system log reports them. Successful opens are outside this source. |
 | Windows | Exit status, file paths and open results when Kernel-File is available, and matching Security audit events for file access and blocked outbound connections. |
 
 Windows setup installs an on-demand Kernel-File service for the installation owner. A traced run can stream file opens from the command and verified descendants to JSONL, including the path and completion NTSTATUS. Paths on mapped local volumes use drive letters. Other paths retain their native spelling. Short-lived descendants can exit before attribution. Ordinary runs leave the service idle. Setup uninstall removes the service and its executable.

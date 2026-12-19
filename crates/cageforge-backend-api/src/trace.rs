@@ -9,8 +9,8 @@ mod windows_audit;
 
 pub use event::{
     DiagnosticTraceEvent, LinuxAccess, LinuxFileOpen, LinuxNetworkAccess, LinuxNetworkSyscall,
-    LinuxOpenSyscall, TraceAttribution, TraceEventKind, TraceExit, TraceFailure, TraceOperation,
-    TraceOutcome, WindowsFileOpen,
+    LinuxOpenSyscall, MacosSandboxAction, TraceAttribution, TraceEventKind, TraceExit,
+    TraceFailure, TraceOperation, TraceOutcome, WindowsFileOpen,
 };
 
 use std::io::{self, Write};
@@ -251,13 +251,15 @@ impl DiagnosticTraceSupport {
             backend,
             collectors: TraceCollectors {
                 lifecycle: TraceCollectorAvailability::Available,
-                native_operations: if backend == Some(TraceBackend::Windows)
-                    || (backend == Some(TraceBackend::Linux)
-                        && cfg!(all(
-                            target_os = "linux",
-                            target_env = "gnu",
-                            any(target_arch = "x86_64", target_arch = "aarch64")
-                        ))) {
+                native_operations: if matches!(
+                    backend,
+                    Some(TraceBackend::Windows | TraceBackend::Macos)
+                ) || (backend == Some(TraceBackend::Linux)
+                    && cfg!(all(
+                        target_os = "linux",
+                        target_env = "gnu",
+                        any(target_arch = "x86_64", target_arch = "aarch64")
+                    ))) {
                     TraceCollectorAvailability::Conditional
                 } else {
                     TraceCollectorAvailability::Unavailable
@@ -456,6 +458,15 @@ impl DiagnosticTraceRecorder {
 
     /// Records a fixed-label observation.
     pub fn record(&mut self, operation: TraceOperation, outcome: TraceOutcome) {
+        match &operation {
+            TraceOperation::MacosSandboxLogUnavailable => {
+                self.trace.collectors.native_operations = TraceCollectorAvailability::Unavailable
+            }
+            TraceOperation::MacosSandboxDenial { .. } => {
+                self.trace.collectors.native_operations = TraceCollectorAvailability::Available
+            }
+            _ => {}
+        }
         self.record_event(operation, outcome, TraceAttribution::Observation);
     }
 
@@ -759,7 +770,7 @@ impl TraceBackend {
                 "Linux: launch stages and exit status. Native file and socket tracing requires GNU/Linux x86-64 or AArch64."
             }
             Self::Macos => {
-                "macOS: launch stages and launcher exit status. File and network operations are unavailable."
+                "macOS: Seatbelt can report denied file and network operations, including for descendants. Paths may be hidden. Successful opens are not reported."
             }
             Self::Windows => {
                 "Windows: traced commands can report file-open paths and results through Kernel-File. Security auditing can report file reads, denied opens and blocked outbound connections."
