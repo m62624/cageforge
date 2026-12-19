@@ -108,7 +108,24 @@ fn explicit_workspace_write_retains_metadata_protection_and_explicit_read_rules(
 
 #[test]
 fn invalid_inputs_fail_during_planning() {
-    assert!(Cageforge::command("").plan().is_err());
+    use cageforge::{CommandError, CommandRequest};
+    assert!(matches!(
+        Cageforge::command("").plan(),
+        Err(RunError::Command(CommandError::EmptyProgram))
+    ));
+    let expected = CommandRequest::from_argv(["tool", "a\0b"]).unwrap_err();
+    assert_eq!(expected, CommandError::ArgumentContainsNul);
+    assert!(
+        matches!(Cageforge::command("tool").arg("a\0b").output(), Err(RunError::Command(e)) if e == expected)
+    );
+    let runtime = Cageforge::builder().build().unwrap();
+    assert!(matches!(
+        runtime.command("bad\0program").status(),
+        Err(RunError::Command(CommandError::ProgramContainsNul))
+    ));
+    assert!(
+        matches!(runtime.command("tool").arg("a\0b").spawn(), Err(RunError::Command(e)) if e == expected)
+    );
     assert!(Cageforge::command("a").read("../other").plan().is_err());
     assert!(Cageforge::command("a").write("").plan().is_err());
     assert!(
@@ -148,6 +165,21 @@ fn builtins_only_grant_the_selected_paths() {
             .unwrap();
         let plan = runtime.command("tool").plan().unwrap();
         assert_eq!(access(&plan, root), workspace);
+        let writable = Cageforge::builder()
+            .workspace(root)
+            .preset(preset)
+            .write(".")
+            .build()
+            .unwrap()
+            .command("tool")
+            .plan()
+            .unwrap();
+        assert_eq!(access(&writable, root), Write);
+        assert_eq!(access(&writable, &root.join(".git/config")), Read);
+        assert_eq!(
+            plan.command().environment(),
+            writable.command().environment()
+        );
         assert_eq!(access(&plan, &root.join("dist/file")), dist);
         assert_eq!(access(&plan, &root.join("target/file")), target);
         assert_ne!(access(&plan, &root.join(".git/config")), Write);

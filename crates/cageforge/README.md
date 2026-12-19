@@ -67,6 +67,11 @@ fn main() -> Result<(), RunError> {
 }
 ```
 
+`arg` and `args` collect literal arguments. Call `plan()?` to validate the
+request without launching it. The launch methods run the same validation.
+For example, an argument containing a NUL byte returns
+`RunError::Command(CommandError::ArgumentContainsNul)` before native startup.
+
 `output()` closes stdin, reads both streams concurrently and keeps the
 first MiB of each. Check `stdout_truncated` and `stderr_truncated`.
 `status()` connects terminal streams while respecting explicit null input.
