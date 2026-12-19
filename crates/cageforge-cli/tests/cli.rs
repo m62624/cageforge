@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#[path = "cli/guidance.rs"]
+mod guidance;
+
 #[cfg(all(
     feature = "config",
     any(target_os = "linux", target_os = "macos", target_os = "windows")
 ))]
 #[path = "cli/native_launch.rs"]
 mod native_launch;
+
+#[cfg(feature = "config")]
+#[path = "cli/saved.rs"]
+mod saved;
 
 use std::ffi::OsString;
 use std::process::Command as ProcessCommand;
@@ -54,7 +61,7 @@ fn parses_explicit_argv_without_shell_interpretation() {
 #[test]
 fn requires_a_config_path_for_run() {
     assert!(Cli::try_parse_from(["cageforge-cli", "run", "true"]).is_err());
-    // Selecting a file-owned profile still requires a configuration path.
+    // A profile within a file still requires --config or --saved.
     let result = Cli::try_parse_from([
         "cageforge-cli",
         "run",
@@ -84,12 +91,20 @@ fn help_and_version_succeed() {
     assert!(help.status.success(), "--help should exit successfully");
     let help_text = String::from_utf8_lossy(&help.stdout);
     for expected in [
-        "approval.mode = \"preflight\"",
-        "persistent approval",
-        "permissions revoke-all --yes",
+        "cageforge-cli explain --config sandbox.toml",
+        "cageforge-cli profile list",
+        "cageforge-cli manual",
     ] {
         assert!(help_text.contains(expected), "help is missing {expected:?}");
     }
+    let permissions = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .args(["permissions", "--help"])
+        .output()
+        .unwrap();
+    assert!(permissions.status.success());
+    let permissions = String::from_utf8_lossy(&permissions.stdout);
+    assert!(permissions.contains("persistent approval"));
+    assert!(permissions.contains("permissions revoke-all --yes"));
     #[cfg(target_os = "windows")]
     assert!(help_text.contains("cageforge-cli setup status"));
 
@@ -102,7 +117,11 @@ fn help_and_version_succeed() {
         "run --help should exit successfully"
     );
     let run_help_text = String::from_utf8_lossy(&run_help.stdout);
-    for expected in ["--approve", "--permission-store <PATH>"] {
+    for expected in [
+        "--approve",
+        "--permission-store <PATH>",
+        "approval.mode = \"preflight\"",
+    ] {
         assert!(
             run_help_text.contains(expected),
             "run help is missing {expected:?}"
@@ -144,10 +163,14 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
     assert!(output.stderr.is_empty());
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(!text.contains("never-echo-this-missing-profile"));
+    assert!(!text.contains("{cli}"));
+    assert!(text.contains("--saved") && text.contains("--replace"));
     assert!(!text.contains("github.com"));
     for section in [
         "PROFILES",
         "BUILT-IN PROFILES",
+        "SAVED CONFIGURATIONS",
+        "CONFIGURATION DIRECTORY",
         "INSPECTION",
         "ARGUMENTS",
         "ACCESS",
@@ -171,6 +194,8 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
     cli.build();
     assert_manual_commands(&cli, "", &text);
     assert_eq!(text.matches("--help").count(), 1);
+    let hint = cageforge::TraceBackend::current().unwrap().coverage_hint();
+    assert!(text.contains(hint));
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert_eq!(text.contains("setup install"), cfg!(target_os = "windows"));
     assert_eq!(text.contains("LOCALAPPDATA"), cfg!(target_os = "windows"));
@@ -241,9 +266,11 @@ fn help_output_is_snapshotted() {
             "On Windows, run `cageforge-cli setup install` once before the first `run`. It may request UAC and keeps the setup for later launches.\n\n",
             "",
         );
-    let hint = cageforge::TraceBackend::current().unwrap().coverage_hint();
-    assert!(help.contains(hint));
-    let help = help.replace(hint, "[platform trace coverage]");
+    assert!(!help.contains(cageforge::TraceBackend::current().unwrap().coverage_hint()));
+    let help = help.replace(
+        r"cageforge-cli run --windows-os-pipes -- C:\Windows\System32\cmd.exe /d /c echo hello",
+        "cageforge-cli run -- echo hello",
+    );
     let help = help
         .lines()
         .map(str::trim_end)
@@ -531,6 +558,9 @@ fn no_command_is_a_usage_error() {
         .output()
         .expect("run cageforge-cli");
     assert_eq!(output.status.code(), Some(2));
+    let help = String::from_utf8_lossy(&output.stderr);
+    assert!(help.contains("Usage:"));
+    assert!(help.contains("cageforge-cli profile list"));
 }
 
 #[cfg(target_os = "windows")]
@@ -1447,8 +1477,8 @@ fn profiles_export_the_exact_document_used_by_the_resolver() {
         let shown = profile(&["show", name]);
         assert!(shown.contains(item.description()));
         assert!(shown.contains(&exported));
-        if item == cageforge::Preset::Rust {
-            insta::assert_snapshot!("export_rust", exported);
+        if item == cageforge::Preset::Build {
+            insta::assert_snapshot!("export_build", exported);
         }
     }
 }

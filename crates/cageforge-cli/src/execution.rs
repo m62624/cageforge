@@ -84,7 +84,7 @@ pub(crate) fn execute_inner(
         #[cfg(target_os = "windows")]
         Command::Setup(_) => Some(TraceOperation::Setup),
         Command::Manual { .. }
-        | Command::Profile(_)
+        | Command::Profile { .. }
         | Command::Check(_)
         | Command::Explain(_)
         | Command::Doctor => None,
@@ -104,14 +104,14 @@ pub(crate) fn execute_inner(
             execute_run(args, Action::Check, trace.as_deref_mut(), presentation)
         }
         #[cfg(feature = "config")]
-        Command::Doctor => crate::inspection::doctor(),
+        Command::Doctor => crate::inspection::doctor(presentation),
         #[cfg(feature = "config")]
-        Command::Profile(command) => crate::inspection::profile(command),
+        Command::Profile { command } => crate::inspection::profile(command, presentation),
         #[cfg(not(feature = "config"))]
         Command::Run(_)
         | Command::Check(_)
         | Command::Explain(_)
-        | Command::Profile(_)
+        | Command::Profile { .. }
         | Command::Doctor => Err(CliError::ConfigFeatureRequired),
         Command::Schema => execute_schema(),
         Command::Manual { format } => {
@@ -153,7 +153,7 @@ fn execute_permissions(
     presentation: &Presentation,
 ) -> Result<i32, CliError> {
     match command {
-        PermissionsCommand::List(args) => execute_permissions_list(args),
+        PermissionsCommand::List(args) => execute_permissions_list(args, presentation),
         PermissionsCommand::Revoke(args) => execute_permissions_revoke(args, presentation),
         PermissionsCommand::RevokeAll(args) => execute_permissions_revoke_all(args, presentation),
     }
@@ -175,7 +175,10 @@ fn open_permission_store(path: Option<&Path>) -> Result<cageforge::PermissionSto
 }
 
 #[cfg(feature = "config")]
-fn execute_permissions_list(args: PermissionsListArgs) -> Result<i32, CliError> {
+fn execute_permissions_list(
+    args: PermissionsListArgs,
+    presentation: &Presentation,
+) -> Result<i32, CliError> {
     let cursor = args
         .cursor
         .as_deref()
@@ -184,8 +187,24 @@ fn execute_permissions_list(args: PermissionsListArgs) -> Result<i32, CliError> 
     let request = cageforge::GrantPageRequest::new(args.page_size, cursor)?;
     let store = open_permission_store(args.permission_store.as_deref())?;
     let page = store.list_page(request)?;
+    // Keep the tab-separated stream empty when there are no rows.
+    if page.entries().is_empty() && io::stdout().is_terminal() && presentation.is_human() {
+        let message = if args.cursor.is_none() {
+            "No saved approvals."
+        } else {
+            "No more approvals."
+        };
+        writeln!(
+            presentation.terminal_stdout(),
+            "{}",
+            MessageStyle::Info.paint(message)
+        )?;
+        return Ok(0);
+    }
+    let mut out = io::stdout().lock();
     for entry in page.entries() {
-        println!(
+        writeln!(
+            out,
             "{}\t{}\t{}\t{}\t{}\t{}\t{}",
             entry.id,
             entry.tool_id,
@@ -196,10 +215,10 @@ fn execute_permissions_list(args: PermissionsListArgs) -> Result<i32, CliError> 
             entry
                 .expires_at
                 .map_or_else(|| "-".to_owned(), |value| value.to_string()),
-        );
+        )?;
     }
     if let Some(cursor) = page.next_cursor() {
-        println!("next-cursor\t{}", cursor.to_token());
+        writeln!(out, "next-cursor\t{}", cursor.to_token())?;
     }
     Ok(0)
 }
@@ -255,14 +274,18 @@ fn execute_run(
         return Err(CliError::InvalidOptions);
     }
     let platform = cageforge::PlatformId::current().map_err(cageforge::PreflightError::from)?;
-    let (runtime, source, digest) = if let Some(path) = args.config.as_ref() {
+    let (runtime, source, digest) = if args.config.is_some() || args.saved.is_some() {
         // Enforce this at the adapter boundary as well as in clap. Embedders
         // can construct RunArgs directly without using the process parser.
         if crate::inspection::has_overrides(&args) {
             return Err(CliError::InvalidOptions);
         }
         let config = observe(&mut trace, TraceOperation::LoadConfiguration, || {
-            cageforge::Config::from_file_reported(path)
+            match (&args.config, &args.saved) {
+                (Some(path), None) => Ok(cageforge::Config::from_file_reported(path)?),
+                (None, Some(name)) => crate::saved::load(name),
+                _ => Err(CliError::InvalidOptions),
+            }
         })?;
         let profile = observe(&mut trace, TraceOperation::ResolveProfile, || {
             match args.profile.as_deref() {
@@ -297,6 +320,15 @@ fn execute_run(
         argv.push(crate::inspection::probe_program()?);
     }
     let launch = runtime.plan(argv)?.terminal();
+    if action == Action::Explain {
+        return crate::inspection::explain(
+            &launch,
+            missing,
+            source.as_ref(),
+            args.preset.as_deref(),
+            presentation,
+        );
+    }
     let source = source.map(|s| {
         s.with_command(
             launch
@@ -314,15 +346,13 @@ fn execute_run(
     ) {
         return Err(cageforge::PreflightError::UnsupportedMode(settings.mode()).into());
     }
-    match action {
-        Action::Explain => return crate::inspection::explain(&launch, missing),
-        Action::Check => return crate::inspection::check(&launch, missing),
-        Action::Run => {}
+    if action == Action::Check {
+        return crate::inspection::check(&launch, missing, presentation);
     }
     let approval = if let Some(digest) = digest {
         let executable_bytes = std::fs::read(std::env::current_exe()?)?;
         let identity = cageforge::PreflightIdentity::new(
-            "cageforge-cli",
+            crate::CLI_NAME,
             env!("CARGO_PKG_VERSION"),
             cageforge::sha256_digest(&executable_bytes),
             digest,
@@ -577,12 +607,12 @@ fn warn_if_windows_setup_is_unavailable(
     };
     match error {
         WindowsSetupError::Missing { .. } => presentation.warning(
-            "Windows Cageforge setup is not installed; run `cageforge-cli setup install` before running a sandbox",
+            &format!("Windows Cageforge setup is not installed; run `{} setup install` before running a sandbox", crate::CLI_NAME),
         ),
         WindowsSetupError::VersionMismatch { .. }
         | WindowsSetupError::OwnerMismatch { .. }
         | WindowsSetupError::AccountIdentityMismatch => presentation.warning(
-            "Windows Cageforge setup is stale; run `cageforge-cli setup install` to reconcile it",
+            &format!("Windows Cageforge setup is stale; run `{} setup install` to reconcile it", crate::CLI_NAME),
         ),
         _ => {}
     }

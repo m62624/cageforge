@@ -44,7 +44,11 @@ The existing store remains intact. Release the lock between page calls.
 
 ## CLI grants
 
-Use `permissions list` to inspect saved approvals. Pass its cursor to
+Use `permissions list` to inspect saved approvals for future launches.
+For the rules of a particular command, use `explain`. An empty store
+prints a short message on a human terminal and no rows in a pipeline.
+
+Pass the cursor from `permissions list` to
 `--cursor` for the next page. If the store changes, restart at the first
 page. Use an absolute `--permission-store PATH` to override the current
 user's native store.

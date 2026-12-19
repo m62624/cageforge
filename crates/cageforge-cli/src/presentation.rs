@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use anstream::{AutoStream, ColorChoice};
 use cageforge::{DiagnosticReport, DiagnosticTrace, TraceEventKind, TraceOperation, TraceOutcome};
 
-use crate::{Cli, ColorMode, DiagnosticFormat, TraceDetail};
+use crate::{CLI_NAME, Cli, ColorMode, DiagnosticFormat, TraceDetail};
 
 pub(crate) struct Presentation {
     journal: Option<cageforge::TraceJournal>,
@@ -32,6 +32,8 @@ pub(crate) struct PresentationOptions {
 pub(crate) enum MessageStyle {
     Info,
     Warning,
+    #[cfg(feature = "config")]
+    Attention,
     Error,
     Success,
 }
@@ -47,7 +49,7 @@ impl Presentation {
                     Err(err) => {
                         let _ = writeln!(
                             io::stderr(),
-                            "cageforge-cli: warning: could not open diagnostic log {path:?}: {err}"
+                            "{CLI_NAME}: warning: could not open diagnostic log {path:?}: {err}"
                         );
                         None
                     }
@@ -81,6 +83,10 @@ impl Presentation {
         })
     }
 
+    pub(crate) fn is_human(&self) -> bool {
+        self.options.format == DiagnosticFormat::Human
+    }
+
     pub(crate) fn trace_enabled(&self) -> bool {
         self.options.trace.is_some()
     }
@@ -108,7 +114,7 @@ impl Presentation {
                 };
                 self.diagnostic(&format!(
                     "{} {text}",
-                    MessageStyle::Error.paint("cageforge-cli:")
+                    MessageStyle::Error.paint(&format!("{CLI_NAME}:"))
                 ));
             }
             DiagnosticFormat::Json => {
@@ -206,7 +212,7 @@ impl Presentation {
                 let _ = writeln!(
                     AutoStream::new(stderr, choice),
                     "{} could not write diagnostic file {:?}: {error}",
-                    MessageStyle::Warning.paint("cageforge-cli: warning:"),
+                    MessageStyle::Warning.paint(&format!("{CLI_NAME}: warning:")),
                     self.options.file.as_ref().expect("diagnostic path")
                 );
             }
@@ -244,7 +250,7 @@ impl Drop for Presentation {
         {
             let _ = writeln!(
                 io::stderr(),
-                "cageforge-cli: warning: diagnostic log write failed: {error}"
+                "{CLI_NAME}: warning: diagnostic log write failed: {error}"
             );
         }
     }
@@ -323,6 +329,8 @@ impl MessageStyle {
         let code = match self {
             Self::Info => "36",
             Self::Warning => "38;5;214",
+            #[cfg(feature = "config")]
+            Self::Attention => "33",
             Self::Error => "31",
             Self::Success => "32",
         };
@@ -415,6 +423,17 @@ fn styled_trace(trace: &DiagnosticTrace) -> String {
 ))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsuccessful_workload_keeps_the_original_trace_color() {
+        let mut recorder = cageforge::DiagnosticTraceRecorder::new(Default::default());
+        recorder.record(
+            TraceOperation::WorkloadExit(cageforge::TraceExit::Code { exit_code: 1 }),
+            TraceOutcome::Completed,
+        );
+        let trace = styled_trace(&recorder.finish());
+        assert!(trace.contains("\x1b[38;5;214mcompleted\x1b[0m"), "{trace}");
+    }
 
     #[test]
     fn launch_warning_respects_the_selected_diagnostic_format() {

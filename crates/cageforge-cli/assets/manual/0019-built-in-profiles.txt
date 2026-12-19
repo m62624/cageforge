@@ -1,14 +1,16 @@
-Run profile list to see the names and profile show rust to inspect a policy.
-Save the exact TOML with profile export rust. Edit the saved file and pass
-it with --config. The exported file has its own default profile.
+All four built-ins start offline. Pass the program and arguments after --.
+The default read-only profile reads the workspace and platform runtime. Use
+minimal to read only the runtime and start in its system directory.
 
-All presets start offline. minimal reads the platform runtime and starts in
-its system directory. read-only also reads the workspace. workspace allows
-edits while protecting Git metadata. build grants writes in dist and rust in
-target. Create output directories before launch. python disables bytecode
-writes, node disables its compile cache and rust sets Cargo offline. These
-three include a default program. They do not discover language installations
-or grant access to home directories.
+Use workspace to edit files while protecting Git metadata. For builds that
+only need to write to dist, create that directory first and select build.
+
+Run profile list to see the names and profile show build to inspect a
+policy. To make a profile for your own tools, save the output of
+{cli} profile export read-only to a trusted TOML file. Set the
+program, environment and paths for your system in that file. Select it with
+--config PATH or --saved NAME. Select a profile inside that file with
+--profile NAME.
 
 Repeat --read PATH and --write PATH to add paths. Relative paths use the
 workspace and cannot contain parent traversal. Use --net HOST to allow a

@@ -14,13 +14,15 @@
 | [`cageforge-cli/presentation.rs`](../crates/cageforge-cli/src/presentation.rs) | Output and exit diagnostics |
 | [`cageforge-cli/main.rs`](../crates/cageforge-cli/src/main.rs) | Binary entry point |
 | [`cageforge-cli/manual.rs`](../crates/cageforge-cli/src/manual.rs) | Offline text and man output |
+| [`cageforge-cli/saved.rs`](../crates/cageforge-cli/src/saved.rs) | User configuration storage, selection and paged listing |
 | [`cageforge-cli/error.rs`](../crates/cageforge-cli/src/error.rs) | Command errors and usage reports |
 
 ## User contract
 
 Without a configuration source, `cageforge-cli run -- PROGRAM [ARGS]` uses
 the built-in `read-only` profile. Never search the workspace for a profile.
-Use `--preset` or select a trusted file with `--config` or `CAGEFORGE_CONFIG`.
+Use `--preset` or select a trusted file with `--config`, `--saved` or
+`CAGEFORGE_CONFIG`.
 A named `--profile` requires a file. Reject preset overrides together with a
 file, including one selected by the environment.
 
@@ -37,17 +39,21 @@ affect unrelated processes.
 
 ### Built-in profiles
 
-Run `profile list` to see the names and `profile show rust` to inspect a
-policy. Save the exact TOML with `profile export rust`. Edit the saved file
-and pass it with `--config`. The exported file has its own default profile.
+All four built-ins start offline. Pass the program and arguments after
+`--`. The default `read-only` profile reads the workspace and platform
+runtime. Use `minimal` to read only the runtime and start in its system
+directory.
 
-All presets start offline. `minimal` reads the platform runtime and starts
-in its system directory. `read-only` also reads the workspace. `workspace`
-allows edits while protecting Git metadata. `build` grants writes in
-`dist` and `rust` in `target`. Create output directories before launch.
-`python` disables bytecode writes, `node` disables its compile cache and
-`rust` sets Cargo offline. These three include a default program. They do
-not discover language installations or grant access to home directories.
+Use `workspace` to edit files while protecting Git metadata. For builds
+that only need to write to `dist`, create that directory first and
+select `build`.
+
+Run `profile list` to see the names and `profile show build` to inspect a
+policy. To make a profile for your own tools, save the output of
+`cageforge-cli profile export read-only` to a trusted TOML file. Set the
+program, environment and paths for your system in that file. Select it
+with `--config PATH` or `--saved NAME`. Select a profile inside that file
+with `--profile NAME`.
 
 Repeat `--read PATH` and `--write PATH` to add paths. Relative paths use the
 workspace and cannot contain parent traversal. Use `--net HOST` to allow
@@ -55,10 +61,80 @@ a destination through the restricted gateway. Use `--env NAME=VALUE` for
 a variable. Command-line values may be visible to other processes. Avoid
 secrets. A file-based policy is required for explicit denies and approval.
 
+### Saved configurations
+
+Run `cageforge-cli profile` to see the user directory and common commands.
+Nothing is loaded from that directory until you select a name. Use
+`profile save tool.toml` to validate and copy a trusted document there.
+Saving preserves the original file and copies all profiles and comments.
+Relative workspace paths still refer to the launch directory. Review the
+copy with `explain` before using it. Saving grants no permissions.
+
+The file stem becomes the saved name. Use `--name work` to choose another.
+Use ASCII letters, digits, hyphens and underscores, starting with a letter
+or digit. Built-in names and Windows device names are reserved. For example,
+save `build.toml` with `profile save build.toml --name work`. You can still
+use the original with `--config build.toml`.
+
+An existing copy stays intact unless you explicitly pass `--replace`.
+To update work.toml, run `profile save build.toml --name work --replace`.
+To keep both copies, choose another name. Invalid input leaves the current
+copy untouched. Replacement never overrides a reserved name.
+
+Use `profile list --saved` to see up to 25 names in lexical order.
+Use `--limit` for 1 to 100 names and `--after NAME` to continue after
+the last name. Listing reads directory entries without parsing their TOML.
+
+Use `explain --saved work --profile build` to preview the build profile in
+work.toml. Use the same selectors with `check` and `run`. A missing name
+is an error. The CLI never falls back to a built-in or project file.
+
+### Linux configuration directory
+
+Saved files live in `$XDG_CONFIG_HOME/cageforge/profiles`. If
+`XDG_CONFIG_HOME` is empty or unset, use `$HOME/.config/cageforge/profiles`.
+
+### macOS configuration directory
+
+Saved files live in `$HOME/Library/Application Support/Cageforge/profiles`.
+
+### Windows configuration directory
+
+Saved files live in `%LOCALAPPDATA%\Cageforge\profiles`.
+
+### Saved file contract
+
+The list cursor is exclusive. A page retains at most the requested number of names
+between directory entries. Pipes receive only names, one per line.
+A terminal also shows how to request the next page.
+
+`RunArgs::saved` is a file selector for `run`, `check` and `explain`.
+Reject a simultaneous `config` path, including one from `CAGEFORGE_CONFIG`.
+Apply these checks to programmatically constructed arguments too. Resolve
+the same `Config`, policy, source identity and approval requirements as
+for an explicit path. The alias never grants authority. A saved
+configuration and a persistent permission grant have separate lifecycles.
+
+Trust the absolute, host-selected user configuration root. Reject parent
+traversal, linked managed directories, directories writable by other users
+and nonregular files. Match reserved names without regard to ASCII case.
+Validate the document before publishing its original bytes from the same
+directory. Creation must fail if a concurrent writer takes the name.
+`--replace` permits atomic replacement of a regular file. Saving checks
+the document structure. Resolution and native preparation still happen
+when the caller selects a profile for a launch.
+Report storage and naming failures through `CliError::SavedConfig`.
+
 ### Inspecting a launch
 
-Use `explain` with the same profile and argv as `run` to see the selected
-program, directories, environment mode, stdin, approval and access rules.
+Start with `cageforge-cli explain` to preview the default policy. If
+`CAGEFORGE_CONFIG` is set, this previews the selected file instead.
+Use `explain --config sandbox.toml` for a trusted file. Use `--preset build`
+for a built-in when no file is selected. The source line identifies which
+policy supplied the rules, even if the two profiles share a name.
+
+Pass `-- PROGRAM ARGS` to preview a command. Check the program, directories,
+environment mode, stdin, approval and access rules.
 Argument and environment values stay hidden. Paths, domains and the program
 name remain visible. A policy preview cannot predict every native denial.
 
@@ -77,8 +153,11 @@ A profile with `approval.mode = "preflight"` requires approval before launch.
 Review the request at the terminal. Without a saved grant or a terminal,
 the CLI refuses the request unless a trusted host supplies `--approve`.
 This option cannot expand the profile. Only a profile with persistent
-approval saves the grant for later runs. The CLI supports `disabled` and `preflight`.
-Use a host integration for on-demand requests.
+approval saves the grant for later runs. Use `explain` to inspect any resolved approval mode. The standalone CLI
+accepts `disabled` and `preflight` for `run` and `check`. Both reject
+`on-demand` and `preflight-and-on-demand` before native preparation.
+These modes need a host application that can review requests for a
+separate launch.
 
 ### Standard input
 
@@ -107,6 +186,20 @@ JSON tracing includes recorded events for both outcomes. Use
 
 ### Presentation
 
+With no arguments, show top-level help on stderr and return the usage
+status. Human usage errors show examples for the deepest recognized command.
+Use the Cargo package name for the default binary and the compiled command
+tree for subcommands. Use trusted templates for examples. Never display
+the program name from argv or quote rejected arguments or
+suggest a command assembled from them. JSON reports keep the same fields
+and exit codes.
+
+Use terminal palette colors for human-readable status labels. Keep the
+existing indexed orange (214) for trace warnings and unsuccessful exits.
+Keep each result readable without color. In auto mode, check the destination stream
+and respect `NO_COLOR`. Leave profile exports, schema, manual pages, JSON,
+diagnostic files and child streams free of CLI styling.
+
 Global options precede the child argument boundary. Launch warnings appear
 once before spawn and use the selected destination. JSON warnings contain
 `severity`, `code` and `message`. Preflight questions require terminal stdin
@@ -125,13 +218,14 @@ check rejects missing, duplicated or stale sections.
 
 [The generator](../ci/cli-manual.py) selects the following sources.
 Each platform receives only its own first-run instructions, IPC rules
-and grant store location.
+and locations for saved configurations and grants.
 
 | Manual topic | Contract |
 | --- | --- |
 | Profiles, arguments, access | [Selection](0009-config-model.md#choosing-a-profile), [argv](0008-command-model.md#program-and-arguments), [access](0006-policy-model.md#checking-access) |
-| Presets and inspection | [Built-in profiles](#built-in-profiles), [inspecting a launch](#inspecting-a-launch) |
+| Presets and inspection | [Built-in profiles](#built-in-profiles), [saved configurations](#saved-configurations), [inspecting a launch](#inspecting-a-launch) |
 | First run | [Linux](0014-linux-backend-implementation.md#first-run), [macOS](0017-macos-backend-implementation.md#first-run), [Windows](0016-windows-backend-implementation.md#first-run) |
+| Saved file locations | [Linux](#linux-configuration-directory), [macOS](#macos-configuration-directory), [Windows](#windows-configuration-directory) |
 | Local services | [Linux sockets](0023-local-ipc-capability.md#linux-sockets), [macOS sockets](0023-local-ipc-capability.md#macos-sockets), [Windows pipes](0023-local-ipc-capability.md#windows-pipes) |
 | macOS executable roots | [Loading programs](0024-macos-executable-runtime-roots.md#loading-programs) |
 | Permission requests and storage | [Approval](#approval), [grants](0022-permission-store-management.md#cli-grants), [Linux](0022-permission-store-management.md#linux-store), [macOS](0022-permission-store-management.md#macos-store), [Windows](0022-permission-store-management.md#windows-store) |
@@ -160,7 +254,7 @@ status 2. The CLI retains the native setup commands on Windows.
 
 ## Execution sequence
 
-1. Select a built-in or read the explicit file once and apply its platform overlay.
+1. Select a built-in or read the explicit or saved file once and apply its platform overlay.
 2. Bind paths, environment, policy and ceiling in a `SandboxRuntime`.
 3. Select the final argv and terminal streams in a `LaunchPlan`.
 4. For preflight, identify the tool and the parsed document, then validate
@@ -178,6 +272,12 @@ Cageforge report from child output. If no exit code is available, the CLI
 returns 1.
 
 ## Embedding
+
+For `Command::Profile { command }`, `None` displays the directory and
+`Some(ProfileCommand::List { saved, limit, after })` selects a listing.
+`ProfileCommand::Save { path, name, replace }` copies a document. Keep
+`RunArgs::saved` unset when passing `RunArgs::config`. Both selectors use
+`RunArgs::profile` for a name inside the document.
 
 The standalone executable preserves the full native exit code. The Rust
 embedding helpers return an eight-bit status for compatibility.

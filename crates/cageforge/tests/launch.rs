@@ -154,9 +154,6 @@ fn builtins_only_grant_the_selected_paths() {
         (Preset::ReadOnly, Read, Read, Read),
         (Preset::Workspace, Write, Write, Write),
         (Preset::Build, Read, Write, Read),
-        (Preset::Python, Read, Read, Read),
-        (Preset::Node, Read, Read, Read),
-        (Preset::Rust, Read, Read, Write),
     ] {
         let runtime = Cageforge::builder()
             .workspace(root)

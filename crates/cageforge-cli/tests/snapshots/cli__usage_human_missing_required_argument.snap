@@ -3,5 +3,10 @@ source: crates/cageforge-cli/tests/cli.rs
 expression: text
 ---
 cageforge-cli: [cli_usage_error] A required command-line argument is missing. Consult the command help.
-  stage: load configuration
-  operation: parse_arguments
+
+Use --config for a file, or -- before a program.
+  cageforge-cli run --config sandbox.toml
+  cageforge-cli run -- PROGRAM [ARGS...]
+Use --saved NAME for a saved file. It conflicts with --config and CAGEFORGE_CONFIG.
+Use --preset NAME for a built-in.
+See cageforge-cli run --help for options.

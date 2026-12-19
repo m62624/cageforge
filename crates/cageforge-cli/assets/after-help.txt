@@ -1,9 +1,6 @@
 Examples:
-  cageforge-cli run --config sandbox.toml -- cargo test
-  cageforge-cli profile list
-{setup_example}  cageforge-cli permissions list
-
-{setup_note}With approval.mode = "preflight", review the request before launch.
-Use `permissions revoke-all --yes` to remove all persistent approvals.
-
-{coverage}
+  {example}
+  {cli} explain --config sandbox.toml
+  {cli} profile list
+{setup_example}
+{setup_note}Use {cli} run --help for launch options or {cli} manual for the full guide.

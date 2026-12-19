@@ -2,16 +2,16 @@
 source: crates/cageforge-cli/tests/cli.rs
 expression: help
 ---
-Run an explicit command inside a Cageforge OS sandbox
+Run a program in a sandbox with read-only workspace access and no network by default
 
 Usage: cageforge-cli [OPTIONS] <COMMAND>
 
 Commands:
-  run          Run a program with a built-in or trusted TOML profile
-  check        Validate a profile and native preparation without running the program
-  explain      Show the selected command and resolved permissions without launching
+  run          Run a program under the selected policy
+  check        Check sandbox support for a policy without launching
+  explain      Show where the rules come from and what they allow
   doctor       Check the native backend and host prerequisites
-  profile      List, inspect or export built-in profiles
+  profile      Show the profile directory, manage saved files or inspect built-ins
   schema       Print the JSON schema for Cageforge TOML profiles
   manual       Read the offline manual for this operating system
   permissions  Inspect and revoke host-owned persistent permission grants
@@ -27,11 +27,8 @@ Options:
   -V, --version                     Print version
 
 Examples:
-  cageforge-cli run --config sandbox.toml -- cargo test
+  cageforge-cli run -- echo hello
+  cageforge-cli explain --config sandbox.toml
   cageforge-cli profile list
-  cageforge-cli permissions list
 
-With approval.mode = "preflight", review the request before launch.
-Use `permissions revoke-all --yes` to remove all persistent approvals.
-
-[platform trace coverage]
+Use cageforge-cli run --help for launch options or cageforge-cli manual for the full guide.

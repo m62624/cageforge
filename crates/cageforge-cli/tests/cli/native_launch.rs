@@ -79,6 +79,60 @@ fn command_and_facade() {
     let doctor = cli("doctor").output().unwrap();
     assert!(doctor.status.success(), "{doctor:?}");
     assert!(String::from_utf8_lossy(&doctor.stdout).contains(std::env::consts::OS));
+    assert!(!doctor.stdout.contains(&0x1b));
+    let colored = cli("doctor").args(["--color", "always"]).output().unwrap();
+    assert!(colored.status.success(), "{colored:?}");
+    assert!(String::from_utf8_lossy(&colored.stdout).contains("\x1b[32mOK\x1b[0m"));
+    let child = cli("run")
+        .args(["--color", "always"])
+        .args(OPTIONS)
+        .args(["--", PROGRAM])
+        .args(OUTPUT)
+        .output()
+        .unwrap();
+    assert!(child.status.success(), "{child:?}");
+    assert_eq!(String::from_utf8_lossy(&child.stdout).trim(), "sandbox");
+    #[cfg(unix)]
+    assert_eq!(child.stderr, b"error");
+
+    // The saved copy lives outside the workspace. Both native preparation
+    // and execution must still bind the policy to the caller's workspace.
+    let saved_home = tempfile::tempdir().unwrap();
+    let saved_cli = || {
+        let mut command = super::saved::cli(saved_home.path());
+        command.current_dir(path);
+        command
+    };
+    let policy = cageforge::Preset::ReadOnly.toml();
+    #[cfg(windows)]
+    let policy = format!(
+        "{policy}\n[profiles.read-only.platforms.windows.local_ipc]\nwindows_named_pipe_mode = \"os_policy\"\n"
+    );
+    fs::write(path.join("trusted.toml"), policy).unwrap();
+    let save = saved_cli()
+        .args(["profile", "save", "trusted.toml"])
+        .output()
+        .unwrap();
+    assert!(save.status.success(), "{save:?}");
+    fs::remove_file(path.join("trusted.toml")).unwrap();
+    for action in ["check", "run"] {
+        let result = saved_cli()
+            .args([action, "--saved", "trusted", "--", PROGRAM])
+            .args(OUTPUT)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{action}: {result:?}");
+        if action == "run" {
+            assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "sandbox");
+        }
+    }
+    let denied_write = saved_cli()
+        .args(["run", "--saved", "trusted", "--", PROGRAM])
+        .args(COPY)
+        .output()
+        .unwrap();
+    assert!(!denied_write.status.success(), "{denied_write:?}");
+    assert!(!marker.exists());
 
     for action in ["check", "explain", "run"] {
         let result = cli(action)

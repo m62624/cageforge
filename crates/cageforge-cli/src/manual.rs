@@ -9,7 +9,7 @@ use std::io::{self, Write};
 
 use clap::CommandFactory;
 
-use crate::{Cli, ManualFormat};
+use crate::{CLI_NAME, Cli, ManualFormat};
 
 struct Manual<W> {
     out: W,
@@ -84,34 +84,62 @@ impl<W: Write> Manual<W> {
 pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
     let mut page = Manual { out, format };
     let version = env!("CARGO_PKG_VERSION");
+    let title = CLI_NAME.to_ascii_uppercase();
     let mut cli = Cli::command();
     cli.build();
     match format {
-        ManualFormat::Text => writeln!(page.out, "CAGEFORGE-CLI(1)  {version}")?,
-        ManualFormat::Man => {
-            writeln!(page.out, ".TH CAGEFORGE-CLI 1 \"\" \"Cageforge {version}\"")?
-        }
+        ManualFormat::Text => writeln!(page.out, "{title}(1)  {version}")?,
+        ManualFormat::Man => writeln!(page.out, ".TH {title} 1 \"\" \"Cageforge {version}\"")?,
     }
     page.section("NAME")?;
-    page.paragraph("cageforge-cli - run a command and its descendants in a native sandbox")?;
+    page.paragraph(&format!(
+        "{CLI_NAME} - run a command and its descendants in a native sandbox"
+    ))?;
     page.section("SYNOPSIS")?;
-    page.paragraph("cageforge-cli [OPTIONS] COMMAND [ARGS]")?;
+    page.paragraph(&format!("{CLI_NAME} [OPTIONS] COMMAND [ARGS]"))?;
     if cfg!(feature = "config") {
         page.section("EXAMPLES")?;
+        #[cfg(target_os = "windows")]
         page.entry(
-            "cageforge-cli explain --preset build -- tool",
+            &format!("{CLI_NAME} setup status"),
+            "Check the Windows setup before the first launch.",
+        )?;
+        #[cfg(target_os = "windows")]
+        page.entry(
+            &crate::cli::example_command(),
+            "Run echo only if you accept Windows pipe ACLs as the boundary.",
+        )?;
+        #[cfg(not(target_os = "windows"))]
+        page.entry(
+            &crate::cli::example_command(),
+            "Start with the default read-only policy.",
+        )?;
+        page.entry(
+            &format!("{CLI_NAME} explain --config sandbox.toml"),
+            "Preview the default profile from a trusted file.",
+        )?;
+        page.entry(
+            &format!("{CLI_NAME} explain --preset build -- tool"),
             "Preview the build policy without running the program.",
         )?;
         page.entry(
-            "cageforge-cli profile export rust",
-            "Write the built-in Cargo profile to stdout as TOML.",
+            &format!("{CLI_NAME} profile export read-only > sandbox.toml"),
+            "Save a starting policy for your own tools. Edit it before use.",
         )?;
         page.entry(
-            "cageforge-cli run --config sandbox.toml -- cargo test",
-            "Run the test suite with the default profile in sandbox.toml.",
+            &format!("{CLI_NAME} run --config sandbox.toml -- tool arg"),
+            "Run your program under the saved policy. Put its arguments after the program name.",
         )?;
         page.entry(
-            "cageforge-cli permissions list --page-size 10",
+            &format!("{CLI_NAME} profile save sandbox.toml --name work"),
+            "Copy the whole document. Use --replace only to update an existing copy.",
+        )?;
+        page.entry(
+            &format!("{CLI_NAME} explain --saved work"),
+            "Preview the copy. Run profile to find its directory.",
+        )?;
+        page.entry(
+            &format!("{CLI_NAME} permissions list --page-size 10"),
             "Show up to ten saved approvals.",
         )?;
     } else {
@@ -128,8 +156,12 @@ pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
                     ManualFormat::Man => writeln!(page.out, ".PP")?,
                 }
             }
-            page.paragraph(paragraph)?;
+            page.paragraph(&paragraph.replace("{cli}", CLI_NAME))?;
         }
+    }
+    if let Some(backend) = cageforge::TraceBackend::current() {
+        page.section("TRACE COVERAGE")?;
+        page.paragraph(backend.coverage_hint())?;
     }
     page.section("COMMANDS")?;
     page.commands(&cli, "")?;

@@ -48,6 +48,10 @@ pub enum CliError {
     /// A typed workspace or runtime-input validation error.
     #[error("{0}")]
     RuntimeInput(#[from] cageforge::RuntimeInputError),
+    /// A named configuration could not be saved, found or safely opened.
+    #[cfg(feature = "config")]
+    #[error(transparent)]
+    SavedConfig(#[from] SavedConfigError),
     /// The public config resolver rejected the document or profile.
     #[cfg(feature = "config")]
     #[error("configuration: {0}")]
@@ -141,6 +145,69 @@ pub enum CliError {
     MacosConfig(#[from] cageforge::MacosBackendConfigError),
 }
 
+/// User-facing failures specific to the CLI's saved TOML directory.
+#[cfg(feature = "config")]
+#[derive(Debug, Error)]
+pub enum SavedConfigError {
+    /// The alias cannot be used as a portable file stem.
+    #[error(
+        "Use a name starting with an ASCII letter or digit. Only letters, digits, - and _ are allowed. Use --config PATH for a file path."
+    )]
+    InvalidName,
+    /// A built-in policy owns this name.
+    #[error(
+        "This name is reserved for a built-in profile. Use --preset for the built-in or save the file under another name, for example `profile save build.toml --name work`."
+    )]
+    ReservedName,
+    /// Reserved device names are excluded on all platforms.
+    #[error(
+        "This name is reserved for a Windows device. Choose another saved name with --name NAME."
+    )]
+    DeviceName,
+    /// Saving without explicit replacement would overwrite another document.
+    #[error(
+        "This saved name is taken. Nothing was changed. Use --name to keep both copies or --replace to update the saved copy."
+    )]
+    Exists,
+    /// The supplied document could not be read as text.
+    #[error("Cannot read the source file. Use profile save PATH with a readable UTF-8 TOML file.")]
+    Source,
+    /// The requested name did not resolve to a saved document.
+    #[error(
+        "No saved configuration has this name. Use `profile list --saved` to see names or `profile save FILE.toml` to add a file."
+    )]
+    Missing,
+    /// The platform's configuration root is unset, relative or unsafe.
+    #[error(
+        "The saved configuration directory must be under an absolute user configuration path. Check the path and directory permissions or use --config PATH."
+    )]
+    Directory,
+    /// The path is a link, a device, or another unsupported entry.
+    #[error(
+        "Expected a regular TOML file. Links and special files cannot be used as saved configurations."
+    )]
+    UnsafeFile,
+    /// No profile could be selected from the document.
+    #[error("The file contains no profiles. Define a profile before saving it.")]
+    Empty,
+}
+
+#[cfg(feature = "config")]
+impl SavedConfigError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidName => "cli_saved_config_invalid_name",
+            Self::ReservedName | Self::DeviceName => "cli_saved_config_reserved",
+            Self::Exists => "cli_saved_config_exists",
+            Self::Source => "cli_saved_config_source",
+            Self::Missing => "cli_saved_config_missing",
+            Self::Directory => "cli_saved_config_directory",
+            Self::UnsafeFile => "cli_saved_config_unsafe_file",
+            Self::Empty => "cli_saved_config_empty",
+        }
+    }
+}
+
 impl From<cageforge::RunError> for CliError {
     fn from(error: cageforge::RunError) -> Self {
         use cageforge::RunError;
@@ -171,6 +238,15 @@ impl CliError {
         use DiagnosticStage as Stage;
 
         let (category, code, stage, message) = match self {
+            #[cfg(feature = "config")]
+            Self::SavedConfig(error) => {
+                return DiagnosticReport::new(
+                    Category::Configuration,
+                    error.code(),
+                    Stage::ConfigLoad,
+                    error.to_string(),
+                );
+            }
             #[cfg(feature = "config")]
             Self::Config(error) => return error.diagnostic_report(),
             #[cfg(feature = "config")]
@@ -325,6 +401,16 @@ impl CliError {
 
     pub(crate) fn render(&self) -> String {
         match self {
+            #[cfg(feature = "config")]
+            Self::SavedConfig(SavedConfigError::Exists) => format!(
+                "{}\n\n  Keep both    {cli} profile save FILE.toml --name NEW_NAME\n  Replace      {cli} profile save FILE.toml --name NAME --replace",
+                self.diagnostic_report().render_human(),
+                cli = crate::CLI_NAME,
+            ),
+            Self::Preflight(cageforge::PreflightError::UnsupportedMode(_)) => format!(
+                "{}\n  Use explain to inspect the policy. On-demand approval needs a host application.",
+                self.diagnostic_report().render_human()
+            ),
             #[cfg(feature = "config")]
             Self::Config(error) => format!(
                 "configuration error:\n{}",

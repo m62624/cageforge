@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Human help and policy previews, exercised without launching a workload.
+
+use std::process::Command as ProcessCommand;
+
+#[cfg(feature = "config")]
+use cageforge::{Config, PlatformId};
+
+#[cfg(feature = "config")]
+#[test]
+fn empty_permission_list_keeps_redirected_output_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let result = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .args(["permissions", "list", "--permission-store"])
+        .arg(dir.path().join("empty.json"))
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(result.stdout.is_empty());
+    assert!(result.stderr.is_empty());
+}
+
+#[test]
+fn usage_guidance_follows_the_command_without_repeating_values() {
+    for (args, hint) in [
+        ("run", "-- before a program"),
+        ("check", "--config sandbox.toml"),
+        ("explain", "--config sandbox.toml"),
+        ("profile show", "profile show read-only"),
+        ("profile export", "profile export read-only"),
+        ("permissions revoke", "permissions revoke --id GRANT_ID"),
+        ("manual", "manual --help"),
+        ("doctor", "doctor --help"),
+        ("schema", "schema --help"),
+    ] {
+        let result = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .env_remove("CAGEFORGE_CONFIG")
+            .args(["--color", "never"])
+            .args(args.split_whitespace())
+            .arg("--private-value")
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2), "{args}: {result:?}");
+        let text = String::from_utf8(result.stderr).unwrap();
+        assert!(text.contains(hint), "{args}: {text}");
+        assert!(!text.contains("private-value"));
+    }
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn inspection_colors_are_optional_and_exports_stay_plain() {
+    let render = |args: &[&str], mode: &str, format: &str| {
+        let result = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .env_remove("CAGEFORGE_CONFIG")
+            .args(["--color", mode, "--diagnostic-format", format])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8(result.stdout).unwrap()
+    };
+    for args in [
+        &["explain", "--preset", "build"][..],
+        &["profile", "list"],
+        &["profile", "show", "build"],
+    ] {
+        let colored = render(args, "always", "human");
+        assert!(colored.contains("\x1b[36m"), "{colored:?}");
+        let plain = render(args, "never", "human");
+        assert_eq!(anstream::adapter::strip_str(&colored).to_string(), plain);
+        assert_eq!(render(args, "auto", "human"), plain);
+        assert_eq!(render(args, "always", "json"), plain);
+    }
+    for args in [
+        &["profile", "export", "build"][..],
+        &["manual"],
+        &["manual", "--format", "man"],
+        &["schema"],
+    ] {
+        assert!(!render(args, "always", "human").contains('\x1b'));
+    }
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn explain_identifies_the_policy_source_and_requires_explicit_file_selection() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("private.toml");
+    std::fs::write(&path, cageforge::Preset::Build.toml()).unwrap();
+    let explain = || {
+        let mut command = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"));
+        command
+            .current_dir(temp.path())
+            .env_remove("CAGEFORGE_CONFIG")
+            .arg("explain");
+        command
+    };
+    let default = explain().output().unwrap();
+    assert!(default.status.success(), "{default:?}");
+    assert!(String::from_utf8_lossy(&default.stdout).contains("Built-in preset \"read-only\""));
+    let built_in = explain().args(["--preset", "build"]).output().unwrap();
+    assert!(built_in.status.success());
+    assert!(String::from_utf8_lossy(&built_in.stdout).contains("Built-in preset \"build\""));
+    let file = explain().arg("--config").arg(&path).output().unwrap();
+    assert!(file.status.success(), "{file:?}");
+    let text = String::from_utf8_lossy(&file.stdout);
+    assert!(text.contains("TOML profile \"build\"") && text.contains("private.toml"));
+    assert_eq!(
+        file.stdout,
+        explain()
+            .env("CAGEFORGE_CONFIG", &path)
+            .output()
+            .unwrap()
+            .stdout
+    );
+    let implicit = explain().arg(&path).output().unwrap();
+    assert_eq!(implicit.status.code(), Some(2));
+    let error = String::from_utf8_lossy(&implicit.stderr);
+    assert!(error.contains("explain --config sandbox.toml"));
+    assert!(!error.contains("private.toml"));
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn documented_tool_profiles_are_file_only_and_preserve_permissions() {
+    use cageforge::{
+        EnvironmentSpec,
+        FilesystemDecision::{Deny, Read, Write},
+        NetworkMode, PermissionMode, Preset, SandboxRuntime,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let readme = include_str!("../../README.md").replace("\r\n", "\n");
+    let (_, section) = readme.split_once("## Custom profiles\n").unwrap();
+    let examples = section
+        .split_once("```toml\n")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    let config = Config::from_toml(&format!("{}\n{examples}", Preset::ReadOnly.toml())).unwrap();
+    for (name, program, key, value, target) in [
+        ("python", "python3", "PYTHONDONTWRITEBYTECODE", "1", Read),
+        ("node", "node", "NODE_DISABLE_COMPILE_CACHE", "1", Read),
+        ("rust", "cargo", "CARGO_NET_OFFLINE", "true", Write),
+    ] {
+        let stale = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .env_remove("CAGEFORGE_CONFIG")
+            .args(["explain", "--preset", name])
+            .output()
+            .unwrap();
+        assert_eq!(stale.status.code(), Some(2));
+        let profile = config
+            .resolve_for_platform(name, PlatformId::current().unwrap())
+            .unwrap();
+        let runtime = SandboxRuntime::from_profile(&profile, root, None).unwrap();
+        assert_eq!(runtime.template(), profile.command());
+        let default = runtime.plan(Vec::new()).unwrap();
+        assert_eq!(default.command().command().program(), program);
+        let plan = runtime.command("tool").plan().unwrap();
+        assert_eq!(plan.policy(), profile.policy());
+        assert_eq!(plan.approval().mode(), PermissionMode::Disabled);
+        assert_eq!(plan.policy().network().mode(), NetworkMode::Disabled);
+        assert_eq!(
+            plan.command().environment(),
+            &EnvironmentSpec::inherit_core()
+                .with_var(key, value)
+                .unwrap()
+        );
+        let access = |path: &std::path::Path| {
+            plan.policy()
+                .filesystem()
+                .access_for_path(path, plan.context())
+                .unwrap()
+        };
+        assert_eq!(access(root), Read);
+        assert_eq!(access(&root.join("dist/file")), Read);
+        assert_eq!(access(&root.join("target/file")), target);
+        assert_ne!(access(&root.join(".git/config")), Write);
+        assert_ne!(access(plan.context().current_directory().unwrap()), Deny);
+
+        let writable = cageforge::Cageforge::builder()
+            .workspace(root)
+            .env(key, value)
+            .write(".")
+            .build()
+            .unwrap()
+            .command("tool")
+            .plan()
+            .unwrap();
+        assert_eq!(
+            writable.command().environment(),
+            plan.command().environment()
+        );
+        let access = |path: &std::path::Path| {
+            writable
+                .policy()
+                .filesystem()
+                .access_for_path(path, writable.context())
+                .unwrap()
+        };
+        assert_eq!(access(root), Write);
+        assert_eq!(access(&root.join(".git/config")), Read);
+    }
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn explain_previews_host_approval_without_authorizing_run_or_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("policy.toml");
+    let store = dir.path().join("unused.json");
+    for mode in ["on-demand", "preflight-and-on-demand"] {
+        let toml = format!(
+            r#"{}
+[profiles.read-only.approval]
+mode = "{mode}"
+"#,
+            cageforge::Preset::ReadOnly.toml()
+        );
+        std::fs::write(&path, toml).unwrap();
+        let cli = |operation: &str| {
+            let mut command = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"));
+            command
+                .current_dir(dir.path())
+                .env_remove("CAGEFORGE_CONFIG")
+                .arg(operation)
+                .arg("--config")
+                .arg(&path);
+            command
+        };
+        let preview = cli("explain").output().unwrap();
+        assert!(preview.status.success(), "{preview:?}");
+        let text = String::from_utf8(preview.stdout).unwrap();
+        assert!(text.contains("OnDemand") && text.contains("host application"));
+        assert!(text.contains("Filesystem") && text.contains("Network"));
+        for operation in ["check", "run"] {
+            let mut command = cli(operation);
+            if operation == "run" {
+                command
+                    .arg("--approve")
+                    .arg("--permission-store")
+                    .arg(&store);
+            }
+            let result = command
+                .args(["--diagnostic-format=json", "--", "never-execute"])
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(2));
+            let report: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+            assert_eq!(report["code"], "preflight_unsupported_mode");
+            assert!(!store.exists());
+        }
+    }
+}
