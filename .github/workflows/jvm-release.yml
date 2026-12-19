@@ -22,7 +22,7 @@ jobs:
             arch: x86_64
             runner: ubuntu-24.04
             rust_target: x86_64-unknown-linux-gnu
-            feature: linux-bundled-bubblewrap
+            feature_args: --features linux-bundled-bubblewrap
             helper_package: cageforge-linux
             helper_args: "--bin cageforge-linux-helper"
             library: libcageforge_java.so
@@ -31,7 +31,7 @@ jobs:
             arch: aarch64
             runner: ubuntu-24.04-arm
             rust_target: aarch64-unknown-linux-gnu
-            feature: linux-bundled-bubblewrap
+            feature_args: --features linux-bundled-bubblewrap
             helper_package: cageforge-linux
             helper_args: "--bin cageforge-linux-helper"
             library: libcageforge_java.so
@@ -40,7 +40,6 @@ jobs:
             arch: x86_64
             runner: macos-26-intel
             rust_target: x86_64-apple-darwin
-            feature: config
             helper_package: cageforge-macos
             helper_args: "--bin cageforge-macos-helper"
             library: libcageforge_java.dylib
@@ -49,7 +48,6 @@ jobs:
             arch: aarch64
             runner: macos-26
             rust_target: aarch64-apple-darwin
-            feature: config
             helper_package: cageforge-macos
             helper_args: "--bin cageforge-macos-helper"
             library: libcageforge_java.dylib
@@ -58,7 +56,6 @@ jobs:
             arch: x86_64
             runner: windows-2025
             rust_target: x86_64-pc-windows-msvc
-            feature: config
             helper_package: cageforge-windows
             helper_args: "--bin cageforge-windows-setup --bin cageforge-windows-command-runner"
             library: cageforge_java.dll
@@ -67,7 +64,6 @@ jobs:
             arch: aarch64
             runner: windows-2025
             rust_target: aarch64-pc-windows-msvc
-            feature: config
             helper_package: cageforge-windows
             helper_args: "--bin cageforge-windows-setup --bin cageforge-windows-command-runner"
             library: cageforge_java.dll
@@ -104,7 +100,7 @@ jobs:
           set -euo pipefail
           cargo build --locked --release -p cageforge-java \
             --target "${{ matrix.rust_target }}" \
-            --no-default-features --features "${{ matrix.feature }}"
+            --no-default-features ${{ matrix.feature_args }}
       - name: Build the platform helpers
         run: |
           set -euo pipefail

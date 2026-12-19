@@ -11,15 +11,13 @@ readme = "README.md"
 publish = false
 
 [features]
-default = ["config"]
-config = ["cageforge/config"]
-linux-bundled-bubblewrap = ["config", "cageforge/linux-bundled-bubblewrap"]
+linux-bundled-bubblewrap = ["cageforge/linux-bundled-bubblewrap"]
 
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
-cageforge.workspace = true
+cageforge = { workspace = true, features = ["config"] }
 jni.workspace = true
 serde_json.workspace = true
 
