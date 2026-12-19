@@ -124,6 +124,15 @@ fn help_output_is_snapshotted() {
     insta::assert_snapshot!(help);
 }
 
+fn assert_config_required(output: &std::process::Output) {
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr).trim_end(),
+        "cageforge-cli: [cli_config_feature_required] This command requires the config build feature.\n  stage: load configuration"
+    );
+}
+
 #[test]
 fn usage_error_is_snapshotted() {
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
@@ -131,7 +140,11 @@ fn usage_error_is_snapshotted() {
         .output()
         .expect("run cageforge-cli permissions revoke-all");
     assert_eq!(output.status.code(), Some(2));
-    insta::assert_snapshot!(String::from_utf8_lossy(&output.stderr));
+    if cfg!(feature = "config") {
+        insta::assert_snapshot!(String::from_utf8_lossy(&output.stderr));
+    } else {
+        assert_config_required(&output);
+    }
 }
 
 #[test]
@@ -170,6 +183,18 @@ fn permission_list_output_is_snapshotted() {
         ])
         .output()
         .expect("run permission list");
+    if !cfg!(feature = "config") {
+        assert_config_required(&output);
+        assert_eq!(
+            cageforge::PermissionStore::open(&store_path)
+                .unwrap()
+                .get(&request)
+                .unwrap()
+                .as_ref(),
+            Some(&grant)
+        );
+        return;
+    }
     assert!(output.status.success());
     let normalized = String::from_utf8_lossy(&output.stdout)
         .lines()
@@ -194,7 +219,11 @@ fn permission_revoke_validation_error_is_snapshotted() {
         .output()
         .expect("run permission revoke");
     assert_eq!(output.status.code(), Some(2));
-    insta::assert_snapshot!(String::from_utf8_lossy(&output.stderr));
+    if cfg!(feature = "config") {
+        insta::assert_snapshot!(String::from_utf8_lossy(&output.stderr));
+    } else {
+        assert_config_required(&output);
+    }
 }
 
 #[test]
@@ -220,7 +249,11 @@ fn configuration_error_is_rendered_with_source_context() {
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr)
         .replace(&config.display().to_string(), "<config.toml>");
-    insta::assert_snapshot!(stderr);
+    if cfg!(feature = "config") {
+        insta::assert_snapshot!(stderr);
+    } else {
+        assert_config_required(&output);
+    }
     let json = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
         .args(["--diagnostic-format", "json", "run", "--config"])
         .arg(&config)
@@ -1202,6 +1235,24 @@ fn live_log_appends_independent_runs_and_preserves_terminal_output() {
             .unwrap()
     };
     let quiet = invoke(false);
+    if !cfg!(feature = "config") {
+        assert_config_required(&quiet);
+        let first = std::fs::read(&path).unwrap();
+        assert!(first.starts_with(prefix));
+        let full = invoke(true);
+        assert_eq!(full.status.code(), Some(2));
+        assert!(full.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&full.stderr).contains("[cli_config_feature_required]"));
+        let both = std::fs::read(&path).unwrap();
+        assert!(both.starts_with(&first));
+        let run_id = |bytes: &[u8]| {
+            let event: serde_json::Value =
+                serde_json::from_slice(bytes.split(|&b| b == b'\n').next().unwrap()).unwrap();
+            event["run_id"].as_str().unwrap().to_owned()
+        };
+        assert_ne!(run_id(&first[prefix.len()..]), run_id(&both[first.len()..]));
+        return;
+    }
     assert!(quiet.status.success());
     assert!(quiet.stderr.is_empty());
     let first = std::fs::read(&path).unwrap();
