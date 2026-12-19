@@ -616,7 +616,9 @@ It rejects `clone(CLONE_UNTRACED)` and returns `ENOSYS` for `clone3`, whose
 pointer-based flags cannot be inspected by classic seccomp, so compatible
 runtimes fall back to inspectable `clone`. The helper forwards command signals
 and reports the original raw exit status through the authenticated status
-channel.
+channel. If a task disappears after a reported trace stop, the helper waits
+for further kernel status notifications. Only the root command's wait status
+determines its exit code.
 
 The frozen Codex baseline and Bubblewrap leave the caller's session keyring
 attached to the sandboxed process. A user namespace does not revoke keys that

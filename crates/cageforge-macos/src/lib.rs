@@ -14,6 +14,7 @@
 
 mod backend;
 mod config;
+mod denial_log;
 mod diagnostic;
 mod error;
 mod filesystem;

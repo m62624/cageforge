@@ -98,7 +98,10 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
             result = matches[-1]["result"]
             assert (result >= 0 if mode == "success" else result == -(errno.EACCES if denied else errno.ENOENT))
         else:
-            assert record["collectors"]["native_operations"] == "unavailable"
+            operations = {e["operation"] for e in record["events"]}
+            expected = "unavailable" if "macos_sandbox_log_unavailable" in operations else (
+                "available" if "macos_sandbox_denial" in operations else "conditional")
+            assert record["collectors"]["native_operations"] == expected
         assert record["workload_output"] == "child_on_inherited_streams"
         if OS == "windows":
             for field in ("windows_file_audit_policy", "windows_handle_manipulation_audit_policy"):
@@ -116,7 +119,7 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
         assert exits[0]["attribution"] == "observation"
         assert all(e["outcome"] != "failed" for e in record["events"]
                    if e["kind"] == "lifecycle")
-    for private in ("secret-fixture-value", name if OS == "macos" else "", authored.decode().strip()):
+    for private in ("secret-fixture-value", authored.decode().strip()):
         if private:
             assert private not in trace
 

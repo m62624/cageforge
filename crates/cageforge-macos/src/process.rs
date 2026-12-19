@@ -45,6 +45,7 @@ pub(crate) struct ParentDeathChannel {
 
 /// A command running inside one macOS Seatbelt boundary.
 pub struct MacosChild {
+    collector: Option<crate::denial_log::Collector>,
     session: Option<launchd::Session>,
     child: Option<Child>,
     child_reaped: bool,
@@ -113,14 +114,27 @@ impl cageforge_backend_api::SandboxChild for MacosChild {
         MacosChild::wait(self)
     }
 
+    fn collect_completed_trace(
+        &self,
+        recorder: &mut cageforge_backend_api::DiagnosticTraceRecorder,
+    ) {
+        if let Some(collector) = &self.collector {
+            collector.report(recorder);
+        }
+    }
+
     fn kill(&mut self) -> Result<(), Self::Error> {
         MacosChild::kill(self)
     }
 }
 
 impl MacosChild {
-    pub(crate) fn from_session(session: launchd::Session) -> Self {
+    pub(crate) fn from_session(
+        session: launchd::Session,
+        collector: Option<crate::denial_log::Collector>,
+    ) -> Self {
         Self {
+            collector,
             session: Some(session),
             child: None,
             child_reaped: false,
@@ -192,7 +206,13 @@ impl MacosChild {
     /// Checks whether the boundary has exited, enforcing its timeout.
     pub fn try_wait(&mut self) -> Result<Option<ExitStatus>, MacosBackendError> {
         if let Some(session) = self.session.as_mut() {
-            return match session.try_wait()? {
+            let result = session.try_wait();
+            if !matches!(result, Ok(None))
+                && let Some(collector) = &mut self.collector
+            {
+                collector.finish();
+            }
+            return match result? {
                 Some((_, true)) => Err(MacosBackendError::ProcessTimedOut),
                 Some((status, false)) => Ok(Some(status)),
                 None => Ok(None),
@@ -826,6 +846,7 @@ mod tests {
     fn recovery_owned_boundary_is_reported_as_a_typed_state() {
         let mut child = MacosChild {
             session: None,
+            collector: None,
             child: None,
             child_reaped: false,
             process_group_id: 1,
@@ -939,6 +960,7 @@ mod tests {
 
         let mut child = super::MacosChild {
             session: None,
+            collector: None,
             child: Some(process),
             child_reaped: true,
             process_group_id,

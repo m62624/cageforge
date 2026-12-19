@@ -124,6 +124,14 @@ impl MacosBackend {
         &self,
         prepared: PreparedBackendRequest<'a, Self>,
     ) -> Result<MacosChild, MacosBackendError> {
+        self.spawn_inner(prepared, None)
+    }
+
+    fn spawn_inner<'a>(
+        &self,
+        prepared: PreparedBackendRequest<'a, Self>,
+        collector: Option<crate::denial_log::Collector>,
+    ) -> Result<MacosChild, MacosBackendError> {
         let sandbox = prepared.sandbox(self)?;
         let filesystem = MacosFilesystemPlan::lower(self, &prepared)?;
         let mut network = MacosNetworkPlan::lower(self, &prepared)?;
@@ -143,7 +151,11 @@ impl MacosBackend {
         if let Some(runtime) = gateway.as_ref() {
             network = network.with_ingress_port(runtime.port());
         }
-        let profile = SeatbeltProfile::build(&filesystem, &network)?;
+        let profile = SeatbeltProfile::for_launch(
+            &filesystem,
+            &network,
+            collector.as_ref().and_then(|c| c.tag()),
+        )?;
         let command_spec = prepared.command_spec(self)?;
         let mut environment = prepared
             .apply_environment(self, self.environment_input(sandbox.environment().base())?)?;
@@ -172,7 +184,7 @@ impl MacosBackend {
             .helper_executable()
             .map_err(|source| MacosBackendError::ProcessStart { source })?;
         let session = launchd::Session::launch(&helper, &command, timeout, &stdio, gateway.take())?;
-        Ok(MacosChild::from_session(session))
+        Ok(MacosChild::from_session(session, collector))
     }
 
     fn environment_input(
@@ -227,6 +239,14 @@ impl Sandbox for MacosBackend {
         prepared: PreparedBackendRequest<'a, Self>,
     ) -> Result<Self::Child, Self::Error> {
         MacosBackend::spawn(self, prepared)
+    }
+
+    fn spawn_traced<'a>(
+        &self,
+        prepared: PreparedBackendRequest<'a, Self>,
+        sink: Option<std::sync::Arc<dyn cageforge_backend_api::TraceSink>>,
+    ) -> Result<Self::Child, Self::Error> {
+        self.spawn_inner(prepared, Some(crate::denial_log::Collector::start(sink)))
     }
 }
 

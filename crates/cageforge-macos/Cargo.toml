@@ -30,6 +30,7 @@ cageforge-network-proxy = { workspace = true, features = ["runtime"] }
 cageforge-path.workspace = true
 cageforge-policy.workspace = true
 cageforge-policy-compose.workspace = true
+getrandom.workspace = true
 libc.workspace = true
 block2.workspace = true
 serde.workspace = true

@@ -316,4 +316,4 @@ fn describe(error: &MacosBackendError) -> String {
 }
 ```
 
-The report is also available through the `cageforge` facade and CLI. Use `--diagnostic-trace=full` to see launch stages and the Seatbelt launcher’s exit status. This backend collects no file or network operations.
+The report is also available through the `cageforge` facade and CLI. Use `--diagnostic-trace=full` to see launch stages, exit status and available Seatbelt file and network denials. `--diagnostic-log trace.jsonl` streams them while the command runs. Descendants inherit the profile's diagnostic tag. The collector runs as the current user. macOS can hide targets, delay or omit reports. Successful opens do not produce denial records. An unavailable log stream is reported explicitly.

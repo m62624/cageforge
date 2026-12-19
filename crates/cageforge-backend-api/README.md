@@ -229,7 +229,7 @@ exit observations preserve unsigned 32-bit Windows status values. After a succes
 before recording the exit status. The Windows backend looks for existing Security
 4656 and 4663 records for the verified process. The report counts denied
 file-handle requests and uses of the file-read or directory-list right
-separately. A lookup error preserves observations already collected. On supervised GNU/Linux commands the helper can return file and socket observations in the same trace. Each event has a domain in `kind`. macOS provides lifecycle observations.
+separately. A lookup error preserves observations already collected. On supervised GNU/Linux commands the helper can return file and socket observations in the same trace. Each event has a domain in `kind`. macOS can stream command-scoped Seatbelt file and network denials with a PID, native action and optional target.
 
 For example, an unsupported portable capability can be rendered without
 starting a process or requiring a TOML profile:

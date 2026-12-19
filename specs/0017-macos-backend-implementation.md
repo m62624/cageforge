@@ -444,3 +444,13 @@ The crate is Apache-2.0 Cageforge-authored code with no bundled third-party
 source. Its public README describes the reusable library API and one-spawn/
 one-boundary model. Exact upstream correspondence and audit history remain in
 this specification and `UPSTREAM.md`, not in the README.
+
+## Diagnostic observations
+
+An explicitly traced launch may read Seatbelt denial reports from the current
+user's unified log. Each traced profile uses an independent opaque message
+on its deny rules, inherited by descendants. Only matching native reports
+produce file or network observations. Observation does not grant access.
+The same events feed the live sink and the bounded final report. Delivery
+and target visibility depend on macOS. Failure to read the stream is reported
+without changing the workload's exit status or standard streams.

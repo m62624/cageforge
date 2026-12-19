@@ -542,7 +542,7 @@ fn supervise_traced_command(
         any(target_arch = "x86_64", target_arch = "aarch64")
     ))]
     let mut observations = access_observation::Observation::default();
-    continue_tracee(supervisor.root_pid, 0, observe)?;
+    finish_trace_stop(continue_tracee(supervisor.root_pid, 0, observe))?;
     loop {
         let mut status = 0;
         #[allow(unsafe_code)]
@@ -585,33 +585,60 @@ fn supervise_traced_command(
             return Err(LinuxHardeningError::UnexpectedTraceStatus { pid, status });
         }
 
-        if supervisor.tracees.insert(pid) {
-            set_trace_options(pid, observe)?;
-            continue_tracee(pid, 0, observe)?;
-            continue;
+        finish_trace_stop(resume_tracee_from_stop(
+            &mut supervisor,
+            pid,
+            status,
+            observe,
+            || {
+                #[cfg(all(
+                    target_env = "gnu",
+                    any(target_arch = "x86_64", target_arch = "aarch64")
+                ))]
+                observations.stopped(pid, _live);
+            },
+        ))?;
+    }
+}
+
+fn resume_tracee_from_stop(
+    supervisor: &mut TraceSupervisor,
+    pid: libc::pid_t,
+    status: libc::c_int,
+    observe: bool,
+    record_syscall: impl FnOnce(),
+) -> Result<(), LinuxHardeningError> {
+    let event = status >> 16;
+    let mut signal = 0;
+    if supervisor.tracees.insert(pid) {
+        set_trace_options(pid, observe)?;
+    } else if observe && libc::WSTOPSIG(status) == (libc::SIGTRAP | 0x80) {
+        record_syscall();
+    } else if event == libc::PTRACE_EVENT_SECCOMP {
+        if let Some(policy) = supervisor.local_ipc.as_ref()
+            && !handle_local_ipc_event(pid, policy)?
+        {
+            deny_traced_syscall(pid)?;
         }
-        #[cfg(all(
-            target_env = "gnu",
-            any(target_arch = "x86_64", target_arch = "aarch64")
-        ))]
-        if observe && libc::WSTOPSIG(status) == (libc::SIGTRAP | 0x80) {
-            observations.stopped(pid, _live);
-            continue_tracee(pid, 0, observe)?;
-            continue;
-        }
-        let event = status >> 16;
-        if event == libc::PTRACE_EVENT_SECCOMP {
-            if let Some(policy) = supervisor.local_ipc.as_ref()
-                && !handle_local_ipc_event(pid, policy)?
-            {
-                deny_traced_syscall(pid)?;
-            }
-            continue_tracee(pid, 0, observe)?;
-        } else if event != 0 {
-            continue_tracee(pid, 0, observe)?;
-        } else {
-            continue_tracee(pid, libc::WSTOPSIG(status), observe)?;
-        }
+    } else if event == 0 {
+        signal = libc::WSTOPSIG(status);
+    }
+    continue_tracee(pid, signal, observe)
+}
+
+// A thread can die between waitpid reporting a ptrace stop and our next
+// request. Leave its exit and the root command's status to the wait loop.
+fn finish_trace_stop(result: Result<(), LinuxHardeningError>) -> Result<(), LinuxHardeningError> {
+    match result {
+        Err(LinuxHardeningError::Operation {
+            operation:
+                LinuxHardeningOperation::TraceSetOptions
+                | LinuxHardeningOperation::TraceRegisters
+                | LinuxHardeningOperation::TraceMemory
+                | LinuxHardeningOperation::TraceContinue,
+            source,
+        }) if source.raw_os_error() == Some(libc::ESRCH) => Ok(()),
+        result => result,
     }
 }
 
@@ -1533,5 +1560,62 @@ fn target_architecture() -> Result<seccompiler::TargetArch, SeccompBuildError> {
         Err(SeccompBuildError::UnsupportedArchitecture {
             architecture: std::env::consts::ARCH.to_string(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(unsafe_code)]
+    fn death_after_a_trace_stop_preserves_the_wait_status() {
+        let mut command = Command::new("/bin/true");
+        // Only PTRACE_TRACEME runs in the child before exec.
+        unsafe { command.pre_exec(request_parent_tracing) };
+        let mut child = command.spawn().unwrap();
+        let supervisor = prepare_trace_supervision(&child, None, false).unwrap();
+        child.kill().unwrap();
+
+        // Wait for SIGKILL to take effect without consuming the child's status.
+        let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::uninit();
+        loop {
+            if unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    child.id(),
+                    info.as_mut_ptr(),
+                    libc::WEXITED | libc::WNOWAIT,
+                )
+            } == 0
+            {
+                break;
+            }
+            assert_eq!(
+                io::Error::last_os_error().kind(),
+                io::ErrorKind::Interrupted
+            );
+        }
+        let resume = continue_tracee(supervisor.root_pid, 0, false);
+        assert!(
+            matches!(&resume, Err(LinuxHardeningError::Operation { source, .. })
+            if source.raw_os_error() == Some(libc::ESRCH))
+        );
+        finish_trace_stop(resume).unwrap();
+        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+    }
+
+    #[test]
+    fn unexpected_trace_errors_still_fail_supervision() {
+        for (operation, errno) in [
+            (LinuxHardeningOperation::TraceContinue, libc::EPERM),
+            (LinuxHardeningOperation::TraceWait, libc::ESRCH),
+        ] {
+            let error = LinuxHardeningError::Operation {
+                operation,
+                source: io::Error::from_raw_os_error(errno),
+            };
+            assert!(finish_trace_stop(Err(error)).is_err());
+        }
     }
 }
