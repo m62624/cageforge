@@ -41,25 +41,24 @@ runcmd:
     status=$?
     echo "CFTRACE_END status=$status"
     echo "$status" > /dev/virtio-ports/cageforge.result
-    poweroff
+    # The result is on the host. The writable guest overlay is disposable.
+    systemctl poweroff --force --force
 CLOUD
 genisoimage -quiet -J -R -V cidata -o seed.iso user-data meta-data network-config
 accel=(-accel tcg -cpu max)
 if [[ -r /dev/kvm && -w /dev/kvm ]]; then accel=(-accel kvm -cpu host); fi
 qemu-img create -q -f qcow2 -F qcow2 -b "$(realpath "$image")" guest.qcow2
-timeout 12m qemu-system-aarch64 -machine virt "${accel[@]}" -m 2048 -smp 2 \
+vm_status=0
+timeout 15m qemu-system-aarch64 -machine virt "${accel[@]}" -m 2048 -smp 2 \
   -bios /usr/share/qemu-efi-aarch64/QEMU_EFI.fd -display none -monitor none -no-reboot \
   -nic none -serial stdio -drive if=virtio,file=guest.qcow2,format=qcow2 \
   -drive if=virtio,file=seed.iso,format=raw,readonly=on \
   -drive if=virtio,file=payload.iso,format=raw,readonly=on \
   -device virtio-serial-pci -chardev file,id=result,path=result \
-  -device virtserialport,chardev=result,name=cageforge.result >console.log 2>&1 || {
-    cat console.log >&2
-    exit 1
-  }
-status=$(cat result)
-if [[ "$status" != 0 ]]; then
-  echo "ARM64 trace guest returned status '${status:-missing}'" >&2
+  -device virtserialport,chardev=result,name=cageforge.result >console.log 2>&1 || vm_status=$?
+# A deadline during teardown is harmless only after a complete success record.
+if [[ "$vm_status" != 0 && "$vm_status" != 124 ]] || ! cmp -s result <(printf '0\n'); then
+  echo "ARM64 trace failed (QEMU status $vm_status, guest result: $(cat result 2>/dev/null || true))" >&2
   cat console.log >&2
   exit 1
 fi
