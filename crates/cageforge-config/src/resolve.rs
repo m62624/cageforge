@@ -557,6 +557,18 @@ impl ResolvedProfile {
         &self.workspace_roots
     }
 
+    /// Resolves each declared workspace root against the supplied directory.
+    /// This is a lexical operation. Native enforcement still checks the objects.
+    pub fn resolve_workspace_roots(
+        &self,
+        current_directory: &Path,
+    ) -> Result<Vec<PathBuf>, cageforge_path::PathResolutionError> {
+        self.workspace_roots
+            .iter()
+            .map(|root| cageforge_path::resolve_lexical_path(current_directory, root))
+            .collect()
+    }
+
     /// Returns absolute runtime roots whose executable files may be mapped by
     /// a supporting native backend.
     pub fn executable_roots(&self) -> &[PathBuf] {

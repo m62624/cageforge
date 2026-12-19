@@ -240,7 +240,9 @@ fn execute_run(
         .clone()
         .with_command(command.command().program().to_string_lossy().into_owned());
     let current_directory = std::env::current_dir()?;
-    let workspace_roots = resolve_workspace_roots(&current_directory, profile.workspace_roots())?;
+    let workspace_roots = profile
+        .resolve_workspace_roots(&current_directory)
+        .map_err(cageforge::RuntimeInputError::from)?;
     let context = runtime_context(
         &current_directory,
         &workspace_roots,
@@ -596,21 +598,6 @@ fn command_from_args(
         None => cageforge::CommandRequest::from_argv(command)?,
     };
     Ok(request.with_stdio(cageforge::StdioSpec::inherited()))
-}
-
-#[cfg(feature = "config")]
-fn resolve_workspace_roots(
-    current_directory: &Path,
-    declarations: &[PathBuf],
-) -> Result<Vec<PathBuf>, CliError> {
-    declarations
-        .iter()
-        .map(|declaration| {
-            cageforge::resolve_lexical_path(current_directory, declaration)
-                .map_err(cageforge::RuntimeInputError::from)
-                .map_err(CliError::from)
-        })
-        .collect()
 }
 
 #[cfg(feature = "config")]

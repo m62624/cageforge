@@ -722,155 +722,6 @@ fn absolute_path(path: PathBuf, name: &str) -> PyResult<PathBuf> {
     Ok(path)
 }
 
-fn resolve_workspace_roots(
-    current_directory: &Path,
-    declarations: &[PathBuf],
-) -> Result<Vec<PathBuf>, cageforge::PathResolutionError> {
-    declarations
-        .iter()
-        .map(|declaration| cageforge::resolve_lexical_path(current_directory, declaration))
-        .collect()
-}
-
-fn platform_root(current_directory: &Path) -> PathBuf {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        let _ = current_directory;
-        PathBuf::from("/")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::env::var_os("SystemRoot")
-            .map(PathBuf::from)
-            .and_then(|system_root| system_root.parent().map(Path::to_path_buf))
-            .filter(|root| root.is_absolute())
-            .or_else(|| current_directory.ancestors().last().map(Path::to_path_buf))
-            .unwrap_or_else(|| PathBuf::from(r"C:\"))
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    {
-        current_directory.to_path_buf()
-    }
-}
-
-fn platform_minimal_root(current_directory: &Path) -> PathBuf {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        let _ = current_directory;
-        PathBuf::from("/usr")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        platform_root(current_directory).join(r"Windows\System32")
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    {
-        current_directory.to_path_buf()
-    }
-}
-
-fn runtime_context(
-    current_directory: &Path,
-    workspace_roots: &[PathBuf],
-    minimal_path: Option<&Path>,
-    executable_roots: &[PathBuf],
-) -> Result<cageforge::PathResolutionContext, cageforge::PolicyError> {
-    let mut context = cageforge::PathResolutionContext::new()
-        .with_root(platform_root(current_directory))?
-        .with_minimal_path(
-            minimal_path
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| platform_minimal_root(current_directory)),
-        )?
-        .with_current_directory(current_directory.to_path_buf())?;
-
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        context = context
-            .with_tmpdir(std::env::temp_dir())?
-            .with_slash_tmp(PathBuf::from("/tmp"))?;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        for path in cageforge::linux_minimal_runtime_aliases() {
-            context = context.with_minimal_path(path)?;
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        context = context.with_tmpdir(std::env::temp_dir())?;
-    }
-    for root in workspace_roots {
-        context = context.with_workspace_root(root.clone())?;
-    }
-    for root in executable_roots {
-        context = context.with_executable_root(root.clone())?;
-    }
-    Ok(context)
-}
-
-fn runtime_inputs(
-    profile: &cageforge::ResolvedProfile,
-    current_directory: &Path,
-    minimal_path: Option<&Path>,
-) -> Result<
-    (
-        cageforge::PathResolutionContext,
-        cageforge::EffectiveSandbox,
-    ),
-    cageforge::RuntimeInputError,
-> {
-    let (context, effective, _, _) =
-        runtime_inputs_with_ceiling(profile, current_directory, minimal_path)?;
-    Ok((context, effective))
-}
-
-fn runtime_inputs_with_ceiling(
-    profile: &cageforge::ResolvedProfile,
-    current_directory: &Path,
-    minimal_path: Option<&Path>,
-) -> Result<
-    (
-        cageforge::PathResolutionContext,
-        cageforge::EffectiveSandbox,
-        cageforge::EnvironmentSpec,
-        cageforge::PolicyCeiling,
-    ),
-    cageforge::RuntimeInputError,
-> {
-    let workspace_roots = resolve_workspace_roots(current_directory, profile.workspace_roots())?;
-    let context = runtime_context(
-        current_directory,
-        &workspace_roots,
-        minimal_path,
-        profile.executable_roots(),
-    )?;
-    let environment = profile
-        .command()
-        .map(|command| command.environment().clone())
-        .unwrap_or_default();
-    let ceiling_policy = if matches!(
-        profile.approval().mode(),
-        cageforge::PermissionMode::OnDemand | cageforge::PermissionMode::PreflightAndOnDemand
-    ) {
-        cageforge::SandboxPolicy::full_access()
-            .with_windows_named_pipe_mode(profile.policy().network().windows_named_pipe_mode())?
-    } else {
-        profile.policy().clone()
-    };
-    let mut ceiling = cageforge::PolicyCeiling::new(ceiling_policy, environment.clone());
-    if !workspace_roots.is_empty() {
-        ceiling = ceiling.with_workspace_roots(workspace_roots.clone())?;
-    }
-    let mut composition =
-        cageforge::CompositionRequest::new(profile.policy(), &environment, &ceiling);
-    if !workspace_roots.is_empty() {
-        composition = composition.with_workspace_roots(workspace_roots)?;
-    }
-    let effective = cageforge::compose(composition)?;
-    Ok((context, effective, environment, ceiling))
-}
-
 fn native_backend(
     native_directory: &Path,
     network_gateway: cageforge::GatewayConfig,
@@ -1006,9 +857,8 @@ fn build_preflight_request(
 ) -> PyResult<cageforge::PermissionRequest> {
     let config = config_from_toml(toml).map_err(configuration_diagnostic_error)?;
     let profile = resolve_profile(&config, profile_name).map_err(configuration_diagnostic_error)?;
-    let (resolution, effective, environment, ceiling) =
-        runtime_inputs_with_ceiling(&profile, &context.0, context.1.as_deref())
-            .map_err(runtime_input_error)?;
+    let inputs = cageforge::ProfileInputs::resolve(&profile, &context.0, context.1.as_deref())
+        .map_err(runtime_input_error)?;
     let identity = cageforge::PreflightIdentity::new(
         tool_id,
         tool_version,
@@ -1017,21 +867,9 @@ fn build_preflight_request(
         cageforge::PlatformId::current().map_err(|error| configuration_error(error.to_string()))?,
         std::env::consts::ARCH,
     );
-    let plan = cageforge::PreflightPlan::from_policy_with_ceiling(
-        profile.policy(),
-        &resolution,
-        effective,
-        &environment,
-        &ceiling,
-        identity,
-    )
-    .map_err(preflight_permission_error)?;
-    if let Some(command) = profile.command() {
-        return plan
-            .with_process_program(command.command().program().to_string_lossy().into_owned())
-            .map(|plan| plan.request().clone())
-            .map_err(preflight_permission_error);
-    }
+    let plan = inputs
+        .preflight(identity)
+        .map_err(preflight_permission_error)?;
     Ok(plan.request().clone())
 }
 
@@ -1185,7 +1023,7 @@ impl Cageforge {
                 let config = config_from_toml(&toml).map_err(configuration_diagnostic_error)?;
                 let profile = resolve_profile(&config, profile_name.as_deref())
                     .map_err(configuration_diagnostic_error)?;
-                runtime_inputs(&profile, &context.0, context.1.as_deref())
+                cageforge::ProfileInputs::resolve(&profile, &context.0, context.1.as_deref())
                     .map(|_| ())
                     .map_err(runtime_input_error)
             })
@@ -1236,16 +1074,19 @@ impl Cageforge {
             let config = config_from_toml(&toml).map_err(configuration_diagnostic_error)?;
             let profile = resolve_profile(&config, profile_name.as_deref())
                 .map_err(configuration_diagnostic_error)?;
-            let (resolution, effective, environment, ceiling) =
-                runtime_inputs_with_ceiling(&profile, &context.0, context.1.as_deref())
+            let inputs =
+                cageforge::ProfileInputs::resolve(&profile, &context.0, context.1.as_deref())
                     .map_err(runtime_input_error)?;
+            let resolution = inputs.context().clone();
             if profile.approval().mode() == cageforge::PermissionMode::Disabled {
                 let backend = native_backend(&module_directory, profile.network_gateway().clone())
                     .map_err(initialization_diagnostic_error)?;
                 return Ok::<_, PyErr>(RuntimeState {
                     backend,
                     context: resolution,
-                    effective: effective.clone(),
+                    effective: inputs
+                        .into_base()
+                        .map_err(preflight_permission_access_error)?,
                     profile_command: profile.command().cloned(),
                     preflight_required: false,
                     approved_program: None,
@@ -1255,23 +1096,9 @@ impl Cageforge {
             }
             let identity =
                 preflight_identity(request.as_ref(), &toml).map_err(configuration_error)?;
-            let plan = cageforge::PreflightPlan::from_policy_with_ceiling(
-                profile.policy(),
-                &resolution,
-                effective.clone(),
-                &environment,
-                &ceiling,
-                identity,
-            )
-            .map_err(preflight_permission_error)?;
-            let plan = if let Some(command) = profile.command() {
-                plan.with_process_program(
-                    command.command().program().to_string_lossy().into_owned(),
-                )
-                .map_err(preflight_permission_error)?
-            } else {
-                plan
-            };
+            let plan = inputs
+                .preflight(identity)
+                .map_err(preflight_permission_error)?;
             let mode = profile.approval().mode();
             let requires_grant = matches!(
                 mode,
@@ -1284,12 +1111,9 @@ impl Cageforge {
                     .map_err(preflight_permission_error)?
                     .effective()
                     .clone(),
-                None if !requires_grant => effective,
-                None => {
-                    return Err(preflight_permission_access_error(
-                        cageforge::PreflightAccessError::GrantRequired,
-                    ));
-                }
+                None => inputs
+                    .into_base()
+                    .map_err(preflight_permission_access_error)?,
             };
             let approved_program = profile
                 .command()

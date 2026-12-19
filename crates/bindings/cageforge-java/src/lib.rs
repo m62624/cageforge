@@ -91,93 +91,6 @@ fn path(value: String, name: &str) -> Result<PathBuf, BindingError> {
     Ok(path)
 }
 
-fn resolve_workspace_roots(
-    current_directory: &Path,
-    declarations: &[PathBuf],
-) -> Result<Vec<PathBuf>, cageforge::PathResolutionError> {
-    declarations
-        .iter()
-        .map(|declaration| cageforge::resolve_lexical_path(current_directory, declaration))
-        .collect()
-}
-
-fn platform_root(current_directory: &Path) -> PathBuf {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        let _ = current_directory;
-        PathBuf::from("/")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::env::var_os("SystemRoot")
-            .map(PathBuf::from)
-            .and_then(|system_root| system_root.parent().map(Path::to_path_buf))
-            .filter(|root| root.is_absolute())
-            .or_else(|| current_directory.ancestors().last().map(Path::to_path_buf))
-            .unwrap_or_else(|| PathBuf::from(r"C:\"))
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    {
-        current_directory.to_path_buf()
-    }
-}
-
-fn platform_minimal_root(current_directory: &Path) -> PathBuf {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        let _ = current_directory;
-        PathBuf::from("/usr")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        platform_root(current_directory).join(r"Windows\System32")
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    {
-        current_directory.to_path_buf()
-    }
-}
-
-fn runtime_context(
-    current_directory: &Path,
-    workspace_roots: &[PathBuf],
-    minimal_path: Option<&Path>,
-    executable_roots: &[PathBuf],
-) -> Result<cageforge::PathResolutionContext, cageforge::PolicyError> {
-    let mut context = cageforge::PathResolutionContext::new()
-        .with_root(platform_root(current_directory))?
-        .with_minimal_path(
-            minimal_path
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| platform_minimal_root(current_directory)),
-        )?
-        .with_current_directory(current_directory.to_path_buf())?;
-
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        context = context
-            .with_tmpdir(std::env::temp_dir())?
-            .with_slash_tmp(PathBuf::from("/tmp"))?;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        for path in cageforge::linux_minimal_runtime_aliases() {
-            context = context.with_minimal_path(path)?;
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        context = context.with_tmpdir(std::env::temp_dir())?;
-    }
-    for root in workspace_roots {
-        context = context.with_workspace_root(root.clone())?;
-    }
-    for root in executable_roots {
-        context = context.with_executable_root(root.clone())?;
-    }
-    Ok(context)
-}
-
 fn native_backend(
     native_directory: &Path,
     _network_gateway: cageforge::GatewayConfig,
@@ -247,9 +160,13 @@ fn runtime_from_toml(
         .transpose()?;
     let config = config_from_toml(&toml)?;
     let profile = resolve_profile(&config, profile_name.as_deref())?;
-    let (context, effective, environment, ceiling) =
-        runtime_inputs_with_ceiling(&profile, &current_directory, minimal_directory.as_deref())
-            .map_err(runtime_input_binding_error)?;
+    let inputs = cageforge::ProfileInputs::resolve(
+        &profile,
+        &current_directory,
+        minimal_directory.as_deref(),
+    )
+    .map_err(runtime_input_binding_error)?;
+    let context = inputs.context().clone();
     if profile.approval().mode() == cageforge::PermissionMode::Disabled {
         let backend = native_backend(&native_directory, profile.network_gateway().clone())
             .map_err(|error| {
@@ -261,7 +178,9 @@ fn runtime_from_toml(
         let state = RuntimeState {
             backend,
             context,
-            effective,
+            effective: inputs.into_base().map_err(|error| {
+                BindingError::with_report(BindingErrorKind::Permission, error.diagnostic_report())
+            })?,
             profile_command: profile.command().cloned(),
             preflight_required: false,
             approved_program: None,
@@ -271,25 +190,9 @@ fn runtime_from_toml(
         return Ok(Box::into_raw(Box::new(state)) as jlong);
     }
     let identity = preflight_identity(request_handle, &toml)?;
-    let plan = cageforge::PreflightPlan::from_policy_with_ceiling(
-        profile.policy(),
-        &context,
-        effective.clone(),
-        &environment,
-        &ceiling,
-        identity,
-    )
-    .map_err(|error| {
+    let plan = inputs.preflight(identity).map_err(|error| {
         BindingError::with_report(BindingErrorKind::Permission, error.diagnostic_report())
     })?;
-    let plan = if let Some(command) = profile.command() {
-        plan.with_process_program(command.command().program().to_string_lossy().into_owned())
-            .map_err(|error| {
-                BindingError::with_report(BindingErrorKind::Permission, error.diagnostic_report())
-            })?
-    } else {
-        plan
-    };
     let mode = profile.approval().mode();
     let requires_grant = matches!(
         mode,
@@ -302,13 +205,10 @@ fn runtime_from_toml(
             })?
             .effective()
             .clone()
-    } else if requires_grant {
-        return Err(BindingError::with_report(
-            BindingErrorKind::Permission,
-            cageforge::PreflightAccessError::GrantRequired.diagnostic_report(),
-        ));
     } else {
-        effective
+        inputs.into_base().map_err(|error| {
+            BindingError::with_report(BindingErrorKind::Permission, error.diagnostic_report())
+        })?
     };
     let approved_program = profile
         .command()
@@ -373,31 +273,11 @@ fn permission_request_from_toml(
 ) -> Result<cageforge::PermissionRequest, BindingError> {
     let config = config_from_toml(toml)?;
     let profile = resolve_profile(&config, profile_name)?;
-    let (context, effective, environment, ceiling) =
-        runtime_inputs_with_ceiling(&profile, current_directory, minimal_directory)
-            .map_err(runtime_input_binding_error)?;
-    let plan = cageforge::PreflightPlan::from_policy_with_ceiling(
-        profile.policy(),
-        &context,
-        effective,
-        &environment,
-        &ceiling,
-        identity,
-    )
-    .map_err(|error| {
+    let inputs = cageforge::ProfileInputs::resolve(&profile, current_directory, minimal_directory)
+        .map_err(runtime_input_binding_error)?;
+    let plan = inputs.preflight(identity).map_err(|error| {
         BindingError::with_report(BindingErrorKind::Configuration, error.diagnostic_report())
     })?;
-    let plan = if let Some(command) = profile.command() {
-        plan.with_process_program(command.command().program().to_string_lossy().into_owned())
-            .map_err(|error| {
-                BindingError::with_report(
-                    BindingErrorKind::Configuration,
-                    error.diagnostic_report(),
-                )
-            })?
-    } else {
-        plan
-    };
     Ok(plan.request().clone())
 }
 
@@ -416,68 +296,6 @@ fn resolve_profile(
 
 fn runtime_input_binding_error(error: cageforge::RuntimeInputError) -> BindingError {
     BindingError::with_report(BindingErrorKind::Configuration, error.diagnostic_report())
-}
-
-fn runtime_inputs(
-    profile: &cageforge::ResolvedProfile,
-    current_directory: &Path,
-    minimal_path: Option<&Path>,
-) -> Result<
-    (
-        cageforge::PathResolutionContext,
-        cageforge::EffectiveSandbox,
-    ),
-    cageforge::RuntimeInputError,
-> {
-    let (context, effective, _, _) =
-        runtime_inputs_with_ceiling(profile, current_directory, minimal_path)?;
-    Ok((context, effective))
-}
-
-fn runtime_inputs_with_ceiling(
-    profile: &cageforge::ResolvedProfile,
-    current_directory: &Path,
-    minimal_path: Option<&Path>,
-) -> Result<
-    (
-        cageforge::PathResolutionContext,
-        cageforge::EffectiveSandbox,
-        cageforge::EnvironmentSpec,
-        cageforge::PolicyCeiling,
-    ),
-    cageforge::RuntimeInputError,
-> {
-    let workspace_roots = resolve_workspace_roots(current_directory, profile.workspace_roots())?;
-    let context = runtime_context(
-        current_directory,
-        &workspace_roots,
-        minimal_path,
-        profile.executable_roots(),
-    )?;
-    let environment = profile
-        .command()
-        .map(|command| command.environment().clone())
-        .unwrap_or_default();
-    let ceiling_policy = if matches!(
-        profile.approval().mode(),
-        cageforge::PermissionMode::OnDemand | cageforge::PermissionMode::PreflightAndOnDemand
-    ) {
-        cageforge::SandboxPolicy::full_access()
-            .with_windows_named_pipe_mode(profile.policy().network().windows_named_pipe_mode())?
-    } else {
-        profile.policy().clone()
-    };
-    let mut ceiling = cageforge::PolicyCeiling::new(ceiling_policy, environment.clone());
-    if !workspace_roots.is_empty() {
-        ceiling = ceiling.with_workspace_roots(workspace_roots.clone())?;
-    }
-    let mut composition =
-        cageforge::CompositionRequest::new(profile.policy(), &environment, &ceiling);
-    if !workspace_roots.is_empty() {
-        composition = composition.with_workspace_roots(workspace_roots)?;
-    }
-    let effective = cageforge::compose(composition)?;
-    Ok((context, effective, environment, ceiling))
 }
 
 fn java_string_array<'local>(
@@ -610,8 +428,12 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeCheckToml<'caller>(
             "current directory",
         )?;
         let minimal_directory = optional_path(env, minimal_directory, "minimal directory")?;
-        let _ = runtime_inputs(&profile, &current_directory, minimal_directory.as_deref())
-            .map_err(runtime_input_binding_error)?;
+        let _ = cageforge::ProfileInputs::resolve(
+            &profile,
+            &current_directory,
+            minimal_directory.as_deref(),
+        )
+        .map_err(runtime_input_binding_error)?;
         Ok(())
     });
 }

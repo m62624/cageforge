@@ -23,6 +23,8 @@ mod journal;
 mod journal_launch;
 mod native;
 mod preflight;
+#[cfg(feature = "config")]
+mod profile;
 
 pub use diagnostic::{
     RuntimeInputError, diagnostic_log_open_report, gateway_config_diagnostic_report,
@@ -56,6 +58,8 @@ pub use preflight::{
     AuthorizedPlan, PermissionEscalationPlan, PreflightAccessError, PreflightError,
     PreflightIdentity, PreflightPlan, sha256_digest,
 };
+#[cfg(feature = "config")]
+pub use profile::ProfileInputs;
 
 #[cfg(feature = "config")]
 pub use cageforge_config::*;
