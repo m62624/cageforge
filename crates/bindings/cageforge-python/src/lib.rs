@@ -792,8 +792,8 @@ fn runtime_context(
     }
     #[cfg(target_os = "linux")]
     {
-        for path in ["/bin", "/lib", "/lib64"] {
-            context = context.with_minimal_path(PathBuf::from(path))?;
+        for path in cageforge::linux_minimal_runtime_aliases() {
+            context = context.with_minimal_path(path)?;
         }
     }
     #[cfg(target_os = "windows")]

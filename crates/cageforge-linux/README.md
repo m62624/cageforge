@@ -213,8 +213,8 @@ For a restricted Linux launch, the usual baseline is `minimal` read access
 plus a writable workspace rule. Bubblewrap starts restricted launches from a
 fresh root, so a command's executable and ELF loader must be visible through
 `minimal` or the broader `root` selector. The CLI supplies `/usr`, `/bin`,
-`/lib`, and `/lib64` for `minimal`; a direct backend caller must add the paths
-to its `PathResolutionContext`.
+`/lib`, and, when present, `/lib64` for `minimal`. A direct backend caller can add
+`/usr` and the paths from `linux_minimal_runtime_aliases()` to its `PathResolutionContext`.
 
 For a tool that reads a configuration file outside the system runtime, add the file to its Linux profile overlay.
 

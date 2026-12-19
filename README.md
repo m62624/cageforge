@@ -44,7 +44,7 @@ to the following runtime paths.
 
 | Host | What a `minimal` read rule covers in the CLI |
 | --- | --- |
-| Linux | `/usr`, `/bin`, `/lib`, and `/lib64`. |
+| Linux | `/usr`, `/bin`, `/lib`, and `/lib64` when present. |
 | macOS | `/usr`. Seatbelt also supplies a fixed baseline for system libraries and frameworks. |
 | Windows | `%SystemRoot%\System32`. The smoke profile explicitly lets Windows check local named-pipe permissions. |
 
