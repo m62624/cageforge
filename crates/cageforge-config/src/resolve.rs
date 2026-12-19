@@ -107,6 +107,12 @@ impl Config {
         Self::from_source(source, Some(path))
     }
 
+    /// Computes a caller-selected fingerprint over the exact bytes used for parsing.
+    /// A later change to the backing file cannot change this profile's identity.
+    pub fn source_fingerprint<T>(&self, digest: impl FnOnce(&[u8]) -> T) -> T {
+        digest(self.source.text.as_bytes())
+    }
+
     fn from_source(source: String, path: Option<PathBuf>) -> Result<Self, ReportedConfigError> {
         let raw = toml::from_str(&source).map_err(|error| {
             let location = error.span().map(|span| source_location(&source, span));

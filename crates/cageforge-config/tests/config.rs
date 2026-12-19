@@ -2034,3 +2034,10 @@ stdin = "pipe"
         Some(StdioMode::Pipe)
     );
 }
+
+#[test]
+fn document_fingerprint_uses_the_bytes_that_were_parsed() {
+    let input = "# original\r\n[profiles.tool]\r\n";
+    let doc = cageforge_config::Config::from_toml(input).unwrap();
+    assert_eq!(doc.source_fingerprint(<[u8]>::to_vec), input.as_bytes());
+}
