@@ -14,7 +14,7 @@ fn directory(home: &Path) -> PathBuf {
     #[cfg(target_os = "macos")]
     return home.join("Library/Application Support/Cageforge/profiles");
     #[cfg(windows)]
-    return home.join("local/Cageforge/profiles");
+    return home.join("local").join("Cageforge").join("profiles");
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     home.join(".config/cageforge/profiles")
 }
