@@ -134,6 +134,7 @@ impl GatewayRuntime {
         use std::os::fd::AsRawFd;
         self._port_reservation.as_raw_fd()
     }
+
     pub(crate) fn start(
         policy: cageforge_policy_compose::EffectiveNetworkPolicy,
         config: GatewayConfig,

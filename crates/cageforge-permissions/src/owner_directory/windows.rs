@@ -40,6 +40,7 @@ const EFFECTIVE_TOKEN: HANDLE = -6isize as HANDLE;
 const READ_ONLY: u32 = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE | GENERIC_READ | GENERIC_EXECUTE;
 
 struct LocalDescriptor(*mut c_void);
+
 #[repr(C)]
 struct TokenUserBuffer {
     user: TOKEN_USER,

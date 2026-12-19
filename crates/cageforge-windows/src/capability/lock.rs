@@ -211,6 +211,7 @@ mod tests {
         drop(holder);
         let _next = take().unwrap();
     }
+
     #[test]
     fn active_journal_extends_the_pending_request_with_a_finite_limit() {
         let directory = tempfile::tempdir().unwrap();

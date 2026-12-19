@@ -182,12 +182,15 @@ impl Session {
     pub(crate) fn id(&self) -> u32 {
         self.pid
     }
+
     pub(crate) fn stdin(&mut self) -> Option<&mut ChildStdin> {
         self.streams.stdin.as_mut()
     }
+
     pub(crate) fn stdout(&mut self) -> Option<&mut ChildStdout> {
         self.streams.stdout.as_mut()
     }
+
     pub(crate) fn stderr(&mut self) -> Option<&mut ChildStderr> {
         self.streams.stderr.as_mut()
     }

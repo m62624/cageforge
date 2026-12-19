@@ -374,11 +374,13 @@ impl StoreError {
             message: error.to_string(),
         }
     }
+
     fn format(error: serde_json::Error) -> Self {
         Self::Format {
             message: error.to_string(),
         }
     }
+
     fn write(error: io::Error) -> Self {
         Self::Write {
             message: error.to_string(),

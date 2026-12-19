@@ -52,9 +52,11 @@ impl OwnerSetupLease {
             })
             .transpose()
     }
+
     pub(super) fn record_grant(&self, name: &str, identity: &str) -> NativeSetupResult<()> {
         write_string(self.key, name, OsStr::new(identity))
     }
+
     pub(super) fn forget_grant(&self, name: &str) -> NativeSetupResult<()> {
         let status = unsafe { RegDeleteValueW(self.key, wide(name).as_ptr()) };
         if status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND {
@@ -66,6 +68,7 @@ impl OwnerSetupLease {
             ))
         }
     }
+
     pub(super) fn clear(&self) -> NativeSetupResult<()> {
         let value = wide(STATE_DIRECTORY_VALUE);
         let status = unsafe { RegDeleteValueW(self.key, value.as_ptr()) };
@@ -280,6 +283,7 @@ fn read_string(key: HKEY, name: &str) -> NativeSetupResult<Option<OsString>> {
 fn write_state_directory(key: HKEY, path: &std::path::Path) -> NativeSetupResult<()> {
     write_string(key, STATE_DIRECTORY_VALUE, path.as_os_str())
 }
+
 fn write_string(key: HKEY, name: &str, text: &OsStr) -> NativeSetupResult<()> {
     let value = wide(name);
     let data = wide(text);

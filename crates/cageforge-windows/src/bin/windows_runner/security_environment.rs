@@ -96,6 +96,7 @@ impl Environment {
         Ok(())
     }
 }
+
 impl Drop for Environment {
     #[allow(unsafe_code)]
     fn drop(&mut self) {

@@ -79,6 +79,7 @@ impl TraceJournal {
             worker: Some(worker),
         })
     }
+
     /// Returns a nonblocking event sink valid until the journal is closed.
     pub fn sink(&self) -> Arc<dyn TraceSink> {
         self.sender.clone()
@@ -117,6 +118,7 @@ impl TraceSink for Sender {
             Err(_) => self.dropped(1),
         }
     }
+
     fn dropped(&self, count: u64) {
         self.dropped.fetch_add(count, Ordering::Relaxed);
     }

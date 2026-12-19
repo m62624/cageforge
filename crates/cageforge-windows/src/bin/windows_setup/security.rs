@@ -429,6 +429,7 @@ pub(super) fn collector_path(owner: &str) -> NativeSetupResult<std::path::PathBu
     )?;
     Ok(protected.join(format!("Cageforge.KernelFile.{owner}.exe")))
 }
+
 pub(super) fn stage_collector(path: &Path, owner: &str, image: &[u8]) -> NativeSetupResult<()> {
     replace_file_with_descriptor(
         path,
@@ -443,6 +444,7 @@ pub(super) fn stage_collector(path: &Path, owner: &str, image: &[u8]) -> NativeS
         ),
     )
 }
+
 pub(super) fn collector_digest(path: &Path, owner: &str) -> NativeSetupResult<Option<String>> {
     use sha2::{Digest, Sha256};
     if !super::setup_path_exists(path)? {
@@ -486,6 +488,7 @@ pub(super) fn collector_digest(path: &Path, owner: &str) -> NativeSetupResult<Op
             .collect(),
     ))
 }
+
 pub(super) fn replace_owner_file(
     path: &Path,
     owner_sid: &str,

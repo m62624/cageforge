@@ -17,6 +17,7 @@ use windows_sys::Win32::Security::{
 use windows_sys::Win32::System::Memory::LocalSize;
 
 pub(super) struct Descriptor(PSECURITY_DESCRIPTOR);
+
 struct LocalWideString(*mut u16);
 
 impl Descriptor {
@@ -37,6 +38,7 @@ impl Descriptor {
         }
         Ok(Self(descriptor))
     }
+
     pub(super) fn attributes(&self) -> SECURITY_ATTRIBUTES {
         SECURITY_ATTRIBUTES {
             nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -44,6 +46,7 @@ impl Descriptor {
             bInheritHandle: 0,
         }
     }
+
     #[allow(unsafe_code)]
     pub(super) fn verify(&self, handle: HANDLE, kind: SE_OBJECT_TYPE) -> Result<bool, u32> {
         let mut actual = null_mut();
@@ -65,6 +68,7 @@ impl Descriptor {
         let actual = Self(actual);
         Ok(self.sddl()? == actual.sddl()?)
     }
+
     #[allow(unsafe_code)]
     fn sddl(&self) -> Result<String, u32> {
         let mut value = null_mut();
@@ -85,6 +89,7 @@ impl Descriptor {
         wide_string(value.0, length).ok_or(ERROR_INVALID_DATA)
     }
 }
+
 #[allow(unsafe_code)]
 impl Drop for Descriptor {
     fn drop(&mut self) {

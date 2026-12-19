@@ -34,12 +34,14 @@ impl<'a> Change<'a> {
         change.inserted = change.set(present).map_err(failure)? && present;
         Ok(change)
     }
+
     pub(super) fn rollback(&self) -> NativeSetupResult<()> {
         if self.inserted {
             self.set(false).map_err(failure)?;
         }
         Ok(())
     }
+
     fn set(&self, present: bool) -> io::Result<bool> {
         let mut rule = self.root.inspect(self.owner)?;
         if rule.present() == present {

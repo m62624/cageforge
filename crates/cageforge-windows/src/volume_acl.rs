@@ -27,6 +27,7 @@ pub(crate) struct RootRule {
     pub(crate) revision: u8,
     pub(crate) exact: Vec<u8>,
 }
+
 impl SystemVolume {
     pub(crate) fn open(write: bool) -> io::Result<Self> {
         let windows = OpenOptions::new()
@@ -135,6 +136,7 @@ impl SystemVolume {
         })
     }
 }
+
 impl RootRule {
     pub(crate) fn present(&self) -> bool {
         self.aces.contains(&self.exact)

@@ -39,24 +39,31 @@ impl SandboxChild for LoggedChild {
     fn id(&self) -> u32 {
         self.child.id()
     }
+
     fn warnings(&self) -> &[LaunchWarning] {
         self.child.warnings()
     }
+
     fn stdin(&mut self) -> Option<&mut dyn Write> {
         self.child.stdin()
     }
+
     fn stdout(&mut self) -> Option<&mut dyn Read> {
         self.child.stdout()
     }
+
     fn stderr(&mut self) -> Option<&mut dyn Read> {
         self.child.stderr()
     }
+
     fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
         self.child.take_stdin()
     }
+
     fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
         self.child.take_stdout()
     }
+
     fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
         self.child.take_stderr()
     }
@@ -71,6 +78,7 @@ impl SandboxChild for LoggedChild {
         }
         Ok(result)
     }
+
     fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
         let status = self
             .child
@@ -79,9 +87,11 @@ impl SandboxChild for LoggedChild {
         self.completed(status);
         Ok(status)
     }
+
     fn collect_completed_trace(&self, recorder: &mut DiagnosticTraceRecorder) {
         self.child.collect_completed_trace(recorder);
     }
+
     fn kill(&mut self) -> Result<(), Self::Error> {
         self.child
             .kill()

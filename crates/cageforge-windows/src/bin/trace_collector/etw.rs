@@ -78,6 +78,7 @@ impl Consumer {
             ),
         );
     }
+
     fn complete(&mut self, event: &EVENT_RECORD) {
         let Some((scope, mut open)) = key(event).and_then(|k| self.pending.remove(&k)) else {
             return;
@@ -155,6 +156,7 @@ impl Session {
         }
         Ok(session)
     }
+
     pub(super) fn flush(&self) {
         unsafe {
             ControlTraceW(
@@ -234,6 +236,7 @@ unsafe extern "system" fn record(raw: *mut EVENT_RECORD) {
         _ => {}
     }
 }
+
 fn property(event: &EVENT_RECORD, name: PCWSTR, buf: &mut [u8]) -> bool {
     let field = PROPERTY_DATA_DESCRIPTOR {
         PropertyName: name as usize as u64,
@@ -252,12 +255,14 @@ fn property(event: &EVENT_RECORD, name: PCWSTR, buf: &mut [u8]) -> bool {
         ) == 0
     }
 }
+
 fn key(event: &EVENT_RECORD) -> Option<u64> {
     let mut data = [0; 8];
     property(event, w!("Irp"), &mut data)
         .then(|| u64::from_le_bytes(data))
         .filter(|n| *n != 0)
 }
+
 fn path(event: &EVENT_RECORD) -> Option<String> {
     let field = PROPERTY_DATA_DESCRIPTOR {
         PropertyName: w!("FileName") as usize as u64,
@@ -299,6 +304,7 @@ fn drive_devices() -> Vec<(String, char)> {
     drives.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
     drives
 }
+
 fn display_path(path: String, drives: &[(String, char)]) -> String {
     for (device, letter) in drives {
         if let Some((prefix, tail)) = path.split_at_checked(device.len())

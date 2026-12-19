@@ -124,6 +124,7 @@ impl Profile {
             lease: Some(lease),
         })
     }
+
     pub(super) fn capabilities(&self, entries: &mut [SID_AND_ATTRIBUTES]) -> SECURITY_CAPABILITIES {
         SECURITY_CAPABILITIES {
             AppContainerSid: self.sid.0,
@@ -132,6 +133,7 @@ impl Profile {
             Reserved: 0,
         }
     }
+
     pub(super) fn verify(&self, process: HANDLE) -> Result<(), ProcessStartError> {
         self.sid
             .verify_process(process)
@@ -140,6 +142,7 @@ impl Profile {
                 code,
             })
     }
+
     pub(super) fn release(&mut self) -> Result<(), ProcessStartError> {
         self.release_registration()
             .map_err(|code| ProcessStartError::Package {
@@ -147,6 +150,7 @@ impl Profile {
                 code,
             })
     }
+
     #[allow(unsafe_code)]
     fn release_registration(&mut self) -> Result<(), u32> {
         if self.lease.is_none() {
@@ -187,11 +191,13 @@ impl PackageSid {
         };
         Self::from_result(hr, sid)
     }
+
     fn derive(name: &[u16]) -> Result<Self, u32> {
         let mut sid = null_mut();
         let hr = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid) };
         Self::from_result(hr, sid)
     }
+
     fn from_result(hr: i32, sid: *mut c_void) -> Result<Self, u32> {
         if hr < 0 {
             return Err(hr as u32);
@@ -201,6 +207,7 @@ impl PackageSid {
         }
         Ok(Self(sid))
     }
+
     fn verify_process(&self, process: HANDLE) -> Result<(), u32> {
         let sid = process_identity(process)?;
         let expected = unsafe {
@@ -307,6 +314,7 @@ fn owned(handle: HANDLE) -> Result<OwnedHandle, u32> {
         Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
     }
 }
+
 #[allow(unsafe_code)]
 fn delete_profile(name: &[u16]) -> Result<(), u32> {
     let hr = unsafe { DeleteAppContainerProfile(name.as_ptr()) };

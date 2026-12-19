@@ -92,6 +92,7 @@ impl Scope {
             lost: AtomicU64::new(0),
         })
     }
+
     pub(super) fn includes(&self, pid: u32, at: u64) -> bool {
         if at < self.since {
             return false;
@@ -112,6 +113,7 @@ impl Scope {
         };
         times(process).is_some_and(|(b, e)| b <= at && (e == 0 || at <= e))
     }
+
     pub(super) fn drop_event(&self) {
         self.lost.fetch_add(1, Ordering::Relaxed);
     }
@@ -120,12 +122,14 @@ impl Scope {
 fn denied() -> io::Error {
     io::ErrorKind::PermissionDenied.into()
 }
+
 pub(super) fn handle(h: HANDLE) -> io::Result<OwnedHandle> {
     if h.is_null() || h == INVALID_HANDLE_VALUE {
         return Err(io::Error::last_os_error());
     }
     Ok(unsafe { OwnedHandle::from_raw_handle(h) })
 }
+
 fn token_user(token: &OwnedHandle) -> io::Result<Vec<u8>> {
     // The maximum SID length is fixed by Windows.
     let mut storage = [0usize; 32];
@@ -146,6 +150,7 @@ fn token_user(token: &OwnedHandle) -> io::Result<Vec<u8>> {
     let size = unsafe { GetLengthSid(sid) } as usize;
     Ok(unsafe { std::slice::from_raw_parts(sid.cast(), size) }.to_vec())
 }
+
 fn process_user(process: &OwnedHandle) -> io::Result<Vec<u8>> {
     let mut token = ptr::null_mut();
     if unsafe { OpenProcessToken(process.as_raw_handle(), TOKEN_QUERY, &mut token) } == 0 {
@@ -153,6 +158,7 @@ fn process_user(process: &OwnedHandle) -> io::Result<Vec<u8>> {
     }
     token_user(&handle(token)?)
 }
+
 pub(super) fn account_sid(name: &str) -> io::Result<Vec<u8>> {
     let name = super::wide(name);
     let mut sid = [0u32; 20];
@@ -189,6 +195,7 @@ fn account_sid_bytes(storage: &[u32; 20]) -> io::Result<Vec<u8>> {
     }
     Ok(unsafe { std::slice::from_raw_parts(sid.cast(), length) }.to_vec())
 }
+
 fn caller_process(pipe: &File, owner: &[u8]) -> io::Result<OwnedHandle> {
     let mut sender = 0;
     if unsafe { GetNamedPipeClientProcessId(pipe.as_raw_handle(), &mut sender) } == 0 || sender == 0
@@ -226,6 +233,7 @@ fn caller_process(pipe: &File, owner: &[u8]) -> io::Result<OwnedHandle> {
     }
     Ok(client)
 }
+
 fn times(p: &OwnedHandle) -> Option<(u64, u64)> {
     let [mut b, mut e, mut k, mut u] = [FILETIME::default(); 4];
     if unsafe { GetProcessTimes(p.as_raw_handle(), &mut b, &mut e, &mut k, &mut u) } == 0 {
@@ -234,6 +242,7 @@ fn times(p: &OwnedHandle) -> Option<(u64, u64)> {
     let ticks = |t: FILETIME| u64::from(t.dwLowDateTime) | (u64::from(t.dwHighDateTime) << 32);
     Some((ticks(b), ticks(e)))
 }
+
 fn job_info<T: Default>(job: &OwnedHandle, kind: i32) -> io::Result<T> {
     let mut out = T::default();
     let mut n = 0;
@@ -252,6 +261,7 @@ fn job_info<T: Default>(job: &OwnedHandle, kind: i32) -> io::Result<T> {
     }
     Ok(out)
 }
+
 fn member(process: &OwnedHandle, job: &OwnedHandle) -> bool {
     let mut yes = 0;
     unsafe {

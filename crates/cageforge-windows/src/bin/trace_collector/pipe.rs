@@ -59,6 +59,7 @@ impl Endpoint {
             acl: Local(sd),
         })
     }
+
     pub fn listen(&self, first: bool) -> io::Result<File> {
         let sa = SECURITY_ATTRIBUTES {
             nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -101,6 +102,7 @@ impl Client {
             ending: false,
         }
     }
+
     fn available(&self) -> io::Result<usize> {
         let mut bytes = 0;
         if unsafe {
@@ -118,6 +120,7 @@ impl Client {
         }
         Ok(bytes as usize)
     }
+
     fn send(&mut self) -> io::Result<bool> {
         if self.offset < self.out.len() {
             self.offset += self.file.write(&self.out[self.offset..])?;
@@ -129,6 +132,7 @@ impl Client {
         self.offset = 0;
         Ok(true)
     }
+
     pub fn poll(
         &mut self,
         owner: &[u8],
