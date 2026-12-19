@@ -35,7 +35,7 @@ pub use journal::TraceJournal;
 pub use journal_launch::launch_with_journal;
 pub use native::{
     NativeDiagnosticMetadata, NativeResourceError, NativeSandboxError, PackagedNativeResource,
-    native_diagnostic_metadata, native_diagnostic_report, native_sandbox,
+    native_diagnostic_metadata, native_diagnostic_report, native_sandbox, packaged_sandbox,
 };
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub use native::{NativeSandboxConfig, native_sandbox_with};

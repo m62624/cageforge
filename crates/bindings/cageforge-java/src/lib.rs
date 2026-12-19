@@ -91,59 +91,6 @@ fn path(value: String, name: &str) -> Result<PathBuf, BindingError> {
     Ok(path)
 }
 
-fn native_backend(
-    native_directory: &Path,
-    _network_gateway: cageforge::GatewayConfig,
-) -> Result<Box<dyn cageforge::DynSandbox>, cageforge::NativeSandboxError> {
-    #[cfg(target_os = "linux")]
-    {
-        let config = cageforge::NativeSandboxConfig::new()
-            .with_system_then_bundled_bubblewrap()
-            .with_resource_directory(native_directory.to_path_buf())
-            .with_hardening_helper_path(native_directory.join("cageforge-linux-helper"))
-            .with_network_gateway(_network_gateway)
-            .with_default_timeout(Duration::from_secs(300))
-            .map_err(|source| cageforge::NativeSandboxError::Initialization {
-                source: Box::new(source),
-            })?;
-        return cageforge::native_sandbox_with(config);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let config = cageforge::NativeSandboxConfig::new()
-            .with_helper_executable(native_directory.join("cageforge-macos-helper"))
-            .map_err(|source| cageforge::NativeSandboxError::Initialization {
-                source: Box::new(source),
-            })?
-            .with_network_gateway(_network_gateway);
-        return cageforge::native_sandbox_with(config);
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let setup = cageforge::WindowsSetupConfig::new()
-            .with_setup_helper_path(native_directory.join("cageforge-windows-setup.exe"))
-            .map_err(|source| cageforge::NativeSandboxError::Initialization {
-                source: Box::new(source),
-            })?
-            .with_command_runner_path(native_directory.join("cageforge-windows-command-runner.exe"))
-            .map_err(|source| cageforge::NativeSandboxError::Initialization {
-                source: Box::new(source),
-            })?;
-        return cageforge::native_sandbox_with(
-            cageforge::NativeSandboxConfig::new()
-                .with_setup(setup)
-                .with_network_gateway(_network_gateway),
-        );
-    }
-    #[allow(unreachable_code)]
-    {
-        let _ = native_directory;
-        Err(cageforge::NativeSandboxError::UnsupportedPlatform {
-            target_os: std::env::consts::OS,
-        })
-    }
-}
-
 fn runtime_from_toml(
     toml: String,
     profile_name: Option<String>,
@@ -168,13 +115,14 @@ fn runtime_from_toml(
     .map_err(runtime_input_binding_error)?;
     let context = inputs.context().clone();
     if profile.approval().mode() == cageforge::PermissionMode::Disabled {
-        let backend = native_backend(&native_directory, profile.network_gateway().clone())
-            .map_err(|error| {
-                BindingError::with_report(
-                    BindingErrorKind::Initialization,
-                    cageforge::native_diagnostic_report(&error),
-                )
-            })?;
+        let backend =
+            cageforge::packaged_sandbox(&native_directory, profile.network_gateway().clone())
+                .map_err(|error| {
+                    BindingError::with_report(
+                        BindingErrorKind::Initialization,
+                        cageforge::native_diagnostic_report(&error),
+                    )
+                })?;
         let state = RuntimeState {
             backend,
             context,
@@ -213,8 +161,8 @@ fn runtime_from_toml(
     let approved_program = profile
         .command()
         .map(|command| command.command().program().to_string_lossy().into_owned());
-    let backend =
-        native_backend(&native_directory, profile.network_gateway().clone()).map_err(|error| {
+    let backend = cageforge::packaged_sandbox(&native_directory, profile.network_gateway().clone())
+        .map_err(|error| {
             BindingError::with_report(
                 BindingErrorKind::Initialization,
                 cageforge::native_diagnostic_report(&error),

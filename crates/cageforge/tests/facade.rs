@@ -395,3 +395,19 @@ fn profile_inputs_validate_paths_before_exposing_the_base_policy() {
     );
     assert!(inputs.into_base().is_ok());
 }
+
+#[test]
+fn packaged_sandbox_rejects_invalid_directories_before_initialization() {
+    let parent = tempfile::tempdir().unwrap();
+    for path in [
+        std::path::PathBuf::from("relative"),
+        parent.path().join(".."),
+        parent.path().join("bad\0name"),
+    ] {
+        let result = cageforge::packaged_sandbox(&path, cageforge::GatewayConfig::new());
+        assert!(
+            matches!(result, Err(cageforge::NativeSandboxError::Initialization { source })
+            if source.is::<cageforge::PolicyError>())
+        );
+    }
+}

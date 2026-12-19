@@ -558,3 +558,74 @@ pub fn native_sandbox_with(
     })?;
     Ok(Box::new(backend))
 }
+
+/// Constructs the native backend from a trusted package directory.
+/// Linux selects system Bubblewrap first and uses a 300-second default
+/// timeout. Windows verifies the installed setup without elevating.
+/// The directory must be absolute and contain no parent components.
+pub fn packaged_sandbox(
+    native_directory: &std::path::Path,
+    network_gateway: crate::GatewayConfig,
+) -> Result<Box<dyn DynSandbox>, NativeSandboxError> {
+    crate::PathSelector::absolute(native_directory).map_err(|source| {
+        NativeSandboxError::Initialization {
+            source: Box::new(source),
+        }
+    })?;
+    #[cfg(target_os = "linux")]
+    {
+        let config = NativeSandboxConfig::new()
+            .with_system_then_bundled_bubblewrap()
+            .with_resource_directory(native_directory.to_path_buf())
+            .with_hardening_helper_path(
+                native_directory.join(PackagedNativeResource::LinuxHelper.file_name()),
+            )
+            .with_network_gateway(network_gateway)
+            .with_default_timeout(std::time::Duration::from_secs(300))
+            .map_err(|source| NativeSandboxError::Initialization {
+                source: Box::new(source),
+            })?;
+        native_sandbox_with(config)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let config = NativeSandboxConfig::new()
+            .with_helper_executable(
+                native_directory.join(PackagedNativeResource::MacosHelper.file_name()),
+            )
+            .map_err(|source| NativeSandboxError::Initialization {
+                source: Box::new(source),
+            })?
+            .with_network_gateway(network_gateway);
+        native_sandbox_with(config)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let setup = crate::WindowsSetupConfig::new()
+            .with_setup_helper_path(
+                native_directory.join(PackagedNativeResource::WindowsSetup.file_name()),
+            )
+            .map_err(|source| NativeSandboxError::Initialization {
+                source: Box::new(source),
+            })?
+            .with_command_runner_path(
+                native_directory.join(PackagedNativeResource::WindowsRunner.file_name()),
+            )
+            .map_err(|source| NativeSandboxError::Initialization {
+                source: Box::new(source),
+            })?;
+        native_sandbox_with(
+            NativeSandboxConfig::new()
+                .with_setup(setup)
+                .with_network_gateway(network_gateway),
+        )
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        let _ = native_directory;
+        let _ = network_gateway;
+        Err(NativeSandboxError::UnsupportedPlatform {
+            target_os: std::env::consts::OS,
+        })
+    }
+}

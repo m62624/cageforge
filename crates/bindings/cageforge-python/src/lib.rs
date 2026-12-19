@@ -15,9 +15,6 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 
-#[cfg(target_os = "linux")]
-use std::time::Duration;
-
 use cageforge::{BackendDiagnostic, ProcessAccessError};
 use pyo3::PyTypeInfo;
 use pyo3::exceptions::PyException;
@@ -722,60 +719,6 @@ fn absolute_path(path: PathBuf, name: &str) -> PyResult<PathBuf> {
     Ok(path)
 }
 
-fn native_backend(
-    native_directory: &Path,
-    network_gateway: cageforge::GatewayConfig,
-) -> Result<Box<dyn cageforge::DynSandbox>, cageforge::NativeSandboxError> {
-    #[cfg(target_os = "linux")]
-    {
-        let config = cageforge::NativeSandboxConfig::new()
-            .with_system_then_bundled_bubblewrap()
-            .with_resource_directory(native_directory.to_path_buf())
-            .with_hardening_helper_path(native_directory.join("cageforge-linux-helper"))
-            .with_network_gateway(network_gateway)
-            .with_default_timeout(Duration::from_secs(300))
-            .map_err(|source| cageforge::NativeSandboxError::Initialization {
-                source: Box::new(source),
-            })?;
-        return cageforge::native_sandbox_with(config);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let config = cageforge::NativeSandboxConfig::new()
-            .with_helper_executable(native_directory.join("cageforge-macos-helper"))
-            .map_err(|source| cageforge::NativeSandboxError::Initialization {
-                source: Box::new(source),
-            })?
-            .with_network_gateway(network_gateway);
-        return cageforge::native_sandbox_with(config);
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let setup = cageforge::WindowsSetupConfig::new()
-            .with_setup_helper_path(native_directory.join("cageforge-windows-setup.exe"))
-            .map_err(|source| cageforge::NativeSandboxError::Initialization {
-                source: Box::new(source),
-            })?
-            .with_command_runner_path(native_directory.join("cageforge-windows-command-runner.exe"))
-            .map_err(|source| cageforge::NativeSandboxError::Initialization {
-                source: Box::new(source),
-            })?;
-        return cageforge::native_sandbox_with(
-            cageforge::NativeSandboxConfig::new()
-                .with_setup(setup)
-                .with_network_gateway(network_gateway),
-        );
-    }
-    #[allow(unreachable_code)]
-    {
-        let _ = native_directory;
-        let _ = network_gateway;
-        Err(cageforge::NativeSandboxError::UnsupportedPlatform {
-            target_os: std::env::consts::OS,
-        })
-    }
-}
-
 fn native_target_value() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
@@ -1079,8 +1022,11 @@ impl Cageforge {
                     .map_err(runtime_input_error)?;
             let resolution = inputs.context().clone();
             if profile.approval().mode() == cageforge::PermissionMode::Disabled {
-                let backend = native_backend(&module_directory, profile.network_gateway().clone())
-                    .map_err(initialization_diagnostic_error)?;
+                let backend = cageforge::packaged_sandbox(
+                    &module_directory,
+                    profile.network_gateway().clone(),
+                )
+                .map_err(initialization_diagnostic_error)?;
                 return Ok::<_, PyErr>(RuntimeState {
                     backend,
                     context: resolution,
@@ -1118,8 +1064,9 @@ impl Cageforge {
             let approved_program = profile
                 .command()
                 .map(|command| command.command().program().to_string_lossy().into_owned());
-            let backend = native_backend(&module_directory, profile.network_gateway().clone())
-                .map_err(initialization_diagnostic_error)?;
+            let backend =
+                cageforge::packaged_sandbox(&module_directory, profile.network_gateway().clone())
+                    .map_err(initialization_diagnostic_error)?;
             Ok::<_, PyErr>(RuntimeState {
                 backend,
                 context: resolution,
