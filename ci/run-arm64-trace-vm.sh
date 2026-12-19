@@ -15,8 +15,16 @@ cp crates/cageforge-config/examples/runnable/linux/smoke.toml "$payload/crates/c
 cd "$work"
 genisoimage -quiet -R -V CFTRACE -o payload.iso "$payload"
 echo 'instance-id: cageforge-arm-trace' > meta-data
+# Satisfy network-online.target locally. The VM has no NIC, routes to the host, or uplink.
+cat >network-config <<'NETWORK'
+version: 2
+dummy-devices:
+  offline0:
+    addresses: [192.0.2.1/32]
+NETWORK
 cat >user-data <<'CLOUD'
 #cloud-config
+ssh_genkeytypes: []
 runcmd:
   - |
     exec >/dev/ttyAMA0 2>&1
@@ -35,7 +43,7 @@ runcmd:
     echo "$status" > /dev/virtio-ports/cageforge.result
     poweroff
 CLOUD
-genisoimage -quiet -J -R -V cidata -o seed.iso user-data meta-data
+genisoimage -quiet -J -R -V cidata -o seed.iso user-data meta-data network-config
 accel=(-accel tcg -cpu max)
 if [[ -r /dev/kvm && -w /dev/kvm ]]; then accel=(-accel kvm -cpu host); fi
 qemu-img create -q -f qcow2 -F qcow2 -b "$(realpath "$image")" guest.qcow2
