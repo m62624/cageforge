@@ -2,8 +2,8 @@ name: Release
 
 # Push an explicit pin/vX.Y.Z tag to start the release. The workflow prepares
 # and tests an RC branch, creates the final tag only after the gates pass,
-# builds the CLI artifacts, publishes the draft release, publishes workspace
-# crates, and opens the version-sync PR.
+# builds all artifacts, publishes the packages and GitHub release, then
+# opens a version-sync PR for manual merge.
 on:
   push:
     tags:
@@ -27,6 +27,8 @@ jobs:
       version: ${{ steps.info.outputs.version }}
       tag: ${{ steps.info.outputs.tag }}
       rc_branch: ${{ steps.info.outputs.rc_branch }}
+      base_sha: ${{ steps.candidate.outputs.base_sha }}
+      rc_sha: ${{ steps.candidate.outputs.rc_sha }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -50,6 +52,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Prepare and push the release candidate branch
+        id: candidate
         shell: bash
         env:
           VERSION: ${{ steps.info.outputs.version }}
@@ -58,12 +61,22 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo "base_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           git checkout -B "$RC_BRANCH"
           cargo install cargo-edit --locked
           cargo set-version --workspace "$VERSION"
-          git add -A
-          git commit -m "build: prepare Cageforge v$VERSION" || true
-          git push --force origin "$RC_BRANCH"
+          git add -- Cargo.toml Cargo.lock
+          git commit -m "build: prepare Cageforge v$VERSION"
+          # A retry may reuse an existing tag only when it already points
+          # to this exact source and versioned tree. Never move a release tag.
+          tag="refs/tags/v$VERSION"
+          if git show-ref --verify --quiet "$tag"; then
+            test "$(git rev-parse "$tag^{tree}")" = "$(git rev-parse HEAD^{tree})"
+            test "$(git show -s --format=%P "$tag^{commit}")" = "$(git rev-parse HEAD^)"
+            git checkout -B "$RC_BRANCH" "$tag^{commit}"
+          fi
+          git push --force-with-lease origin "$RC_BRANCH"
+          echo "rc_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           # The trigger tag may already have been removed manually or by a
           # retry. Its absence must not turn an otherwise prepared release
           # into a failed setup step.
@@ -72,9 +85,13 @@ jobs:
   tests:
     name: CI on release candidate
     needs: prepare
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     uses: ./.github/workflows/ci.yml
     with:
-      ref: ${{ needs.prepare.outputs.rc_branch }}
+      ref: ${{ needs.prepare.outputs.rc_sha }}
       # A release must validate every native backend and every CLI target.
       # Release-branch version changes must never select a partial PR scope.
       full: true
@@ -86,7 +103,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.prepare.outputs.rc_branch }}
+          ref: ${{ needs.prepare.outputs.rc_sha }}
           fetch-depth: 0
       - name: Tag the tested RC commit
         shell: bash
@@ -96,8 +113,12 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -fa "$TAG" -m "Release $TAG"
-          git push --force origin "$TAG"
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$(git rev-parse HEAD)"
+          else
+            git tag -a "$TAG" -m "Release $TAG"
+            git push origin "refs/tags/$TAG"
+          fi
 
   dist:
     name: Build and publish CLI artifacts
@@ -250,7 +271,8 @@ jobs:
             --title "Cageforge $TAG" --notes-file combined-release-notes.md --draft
 
   publish-release:
-    name: Publish completed GitHub release
+    # The sync verifier matches this successful job to the exact tested commit.
+    name: Publish completed GitHub release (${{ needs.prepare.outputs.rc_sha }})
     needs: [prepare, dist, jvm, publish-jvm, python, publish-python, release-notes, publish-crates]
     runs-on: ubuntu-latest
     permissions:
@@ -260,7 +282,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
-        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          RC_SHA: ${{ needs.prepare.outputs.rc_sha }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$RC_SHA"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
 
   publish-crates:
     name: Publish workspace crates
@@ -291,28 +317,63 @@ jobs:
 
   sync:
     name: Open version-sync PR
-    needs: [prepare, dist, jvm, publish-jvm, python, publish-python, publish-crates]
+    needs: [prepare, publish-release]
     runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
     env:
-      GH_TOKEN: ${{ github.token }}
+      RC_BRANCH: ${{ needs.prepare.outputs.rc_branch }}
+      RC_SHA: ${{ needs.prepare.outputs.rc_sha }}
+      BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      BASE_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.prepare.outputs.rc_branch }}
+          ref: ${{ needs.prepare.outputs.rc_sha }}
           fetch-depth: 0
-      - name: Open the RC-to-main sync PR
-        env:
-          RC_BRANCH: ${{ needs.prepare.outputs.rc_branch }}
-          VERSION: ${{ needs.prepare.outputs.version }}
+      - name: Compare the published candidate with the current main branch
+        id: plan
         run: |
           set -euo pipefail
-          base="${{ github.event.repository.default_branch }}"
-          existing="$(gh pr list --head "$RC_BRANCH" --base "$base" --state open --json number --jq 'length')"
+          main=$(git rev-parse "refs/remotes/origin/$BASE_BRANCH")
+          plan=$(python3 ci/release-sync.py plan "$BASE_SHA" "$RC_SHA" "$main" "$VERSION")
+          echo "mode=$plan" >> "$GITHUB_OUTPUT"
+          echo "main=$main" >> "$GITHUB_OUTPUT"
+          echo "Version sync for $main: $plan"
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.plan.outputs.mode == 'refresh'
+      - name: Apply the release version to the newer base
+        if: steps.plan.outputs.mode == 'refresh'
+        env:
+          MAIN_SHA: ${{ steps.plan.outputs.main }}
+        run: |
+          set -euo pipefail
+          git checkout --detach "$MAIN_SHA"
+          cargo install cargo-edit --locked
+          cargo set-version --workspace "$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- Cargo.toml Cargo.lock
+          git commit -m "build: sync Cageforge v$VERSION"
+          # Only update the PR branch if it still points at the published RC.
+          remote="refs/remotes/origin/$RC_BRANCH"
+          if [[ "$(git show -s --format=%P "$remote")" == "$MAIN_SHA" ]] &&
+              git diff --quiet HEAD "$remote"; then
+            echo "Version-sync branch already prepared."
+          else
+            git push --force-with-lease="refs/heads/$RC_BRANCH:$RC_SHA" origin "HEAD:refs/heads/$RC_BRANCH"
+          fi
+      - name: Open the RC-to-main sync PR
+        if: steps.plan.outputs.mode != 'skip'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          existing="$(gh pr list --head "$RC_BRANCH" --base "$BASE_BRANCH" --state open --json number --jq 'length')"
           if [[ "$existing" == 0 ]]; then
-            gh pr create --head "$RC_BRANCH" --base "$base" \
-              --title "release: sync Cageforge v$VERSION to $base" \
-              --body "Created by the release workflow after the v$VERSION artifacts and crates were published."
+            gh pr create --head "$RC_BRANCH" --base "$BASE_BRANCH" \
+              --title "release: sync Cageforge v$VERSION to $BASE_BRANCH" \
+              --body "Sync the workspace version after publishing v$VERSION. Merge manually after CI passes."
           fi

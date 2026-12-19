@@ -114,6 +114,7 @@ for path in "${changed_paths[@]}"; do
       java_binding=true
       ;;
     .github/workflows/release.yml)
+      release_metadata_changed=true
       java_binding=true
       python_binding=true
       ;;
@@ -206,6 +207,40 @@ if [[ "$shared_change" == true ]]; then
   mode=shared
 elif [[ "$mode" == default && ("$linux_sandbox" == true || "$macos_sandbox" == true || "$windows_sandbox" == true) ]]; then
   mode=native
+fi
+
+# Only the exact published tree can reuse release CI. A changed branch,
+# missing evidence or an explicit sandbox label keeps the full matrix.
+# Load the verifier from the trusted base. pipefail also covers a missing file.
+sync_pr=false
+if [[ "$EVENT_NAME" == pull_request && "${PR_BRANCH:-}" == rc/v* ]]; then
+  sync_pr=true
+fi
+if [[ "$FORCE_FULL" != true && ( "$sync_pr" == true || "$mode" == main ) ]]; then
+  if [[ "$manual_linux" == false && "$manual_macos" == false && "$manual_windows" == false ]] &&
+      [[ "$sync_pr" != true || "${SAME_REPO_MAIN_PR:-}" == true ]] &&
+      git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- . ':(exclude)Cargo.toml' ':(exclude)Cargo.lock' &&
+      git show "$BASE_SHA:ci/release-sync.py" |
+        python3 -I - verify "$BASE_SHA" "$HEAD_SHA" "${GITHUB_SHA:-}" "${PR_BRANCH:-}"; then
+    mode=release-sync
+    common_components=false
+    cli_build=false
+    linux_sandbox=false
+    macos_sandbox=false
+    windows_sandbox=false
+    java_binding=false
+    python_binding=false
+    echo "Reusing completed release checks for the published Git tree."
+  elif [[ "$sync_pr" == true ]]; then
+    mode=shared
+    common_components=true
+    cli_only=false
+    linux_sandbox=true
+    macos_sandbox=true
+    windows_sandbox=true
+    java_binding=true
+    python_binding=true
+  fi
 fi
 
 [[ "$manual_linux" == true ]] && linux_sandbox=true
