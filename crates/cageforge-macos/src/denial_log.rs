@@ -4,7 +4,7 @@
 //! adds the per-launch message to denials from the inherited profile, including
 //! those of descendants that exit before a process-tree sampler could see them.
 
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Read};
 use std::process::{Child, Command, Stdio};
 use std::sync::{
     Arc,
@@ -25,6 +25,19 @@ pub(crate) struct Collector {
     stream: Option<(Child, JoinHandle<DiagnosticTrace>)>,
     report: Option<DiagnosticTrace>,
     sink: Option<Arc<dyn TraceSink>>,
+}
+
+#[derive(serde::Deserialize)]
+struct Entry {
+    #[serde(rename = "eventMessage")]
+    message: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LogLine {
+    End,
+    Record,
+    Dropped,
 }
 
 impl Collector {
@@ -135,15 +148,21 @@ fn open_stream(
                     let mut line = Vec::new();
                     loop {
                         match next_line(&mut input, &mut line) {
-                            Ok(false) if stopping.load(Ordering::Acquire) => break,
-                            Ok(true) => {
+                            Ok(LogLine::End) if stopping.load(Ordering::Acquire) => break,
+                            Ok(LogLine::Dropped) => {
+                                record.record_summary_drops(1);
+                                if let Some(sink) = record.sink() {
+                                    sink.dropped(1);
+                                }
+                            }
+                            Ok(LogLine::Record) => {
                                 if let Ok(entry) = serde_json::from_slice::<Entry>(&line)
                                     && let Some(event) = denial(&entry.message, &marker)
                                 {
                                     record.record(event, TraceOutcome::Failed);
                                 }
                             }
-                            Ok(false) | Err(_) => {
+                            Ok(LogLine::End) | Err(_) => {
                                 record.record(
                                     TraceOperation::MacosSandboxLogUnavailable,
                                     TraceOutcome::Failed,
@@ -165,40 +184,32 @@ fn open_stream(
     }
 }
 
-#[derive(serde::Deserialize)]
-struct Entry {
-    #[serde(rename = "eventMessage")]
-    message: String,
-}
-
-// Discard oversized records through their newline without holding them in memory.
-fn next_line(input: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<bool> {
+// Limit the NDJSON buffer even if the log emits an unusually long record.
+fn next_line(input: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<LogLine> {
     line.clear();
-    let mut oversized = false;
-    loop {
-        let chunk = input.fill_buf()?;
-        if chunk.is_empty() {
-            return Ok(false);
-        }
-        let end = chunk.iter().position(|&b| b == b'\n');
-        let count = end.map_or(chunk.len(), |n| n + 1);
-        oversized |= line.len().saturating_add(count) > MAX_LOG_LINE;
-        if !oversized {
-            line.extend_from_slice(&chunk[..count]);
-        }
-        input.consume(count);
-        if end.is_some() {
-            if !oversized {
-                return Ok(true);
-            }
-            oversized = false;
-            line.clear();
-        }
+    let n = input
+        .by_ref()
+        .take((MAX_LOG_LINE + 1) as u64)
+        .read_until(b'\n', line)?;
+    if n == 0 {
+        return Ok(LogLine::End);
     }
+    if n > MAX_LOG_LINE || !line.ends_with(b"\n") {
+        if !line.ends_with(b"\n") {
+            input.skip_until(b'\n')?;
+        }
+        return Ok(LogLine::Dropped);
+    }
+    Ok(LogLine::Record)
 }
 
 fn denial(message: &str, marker: &str) -> Option<TraceOperation> {
-    let body = message.trim_end().strip_suffix(marker)?.trim_end();
+    // The profile message is a separate line. A path ending in another run's
+    // tag must never be interpreted as a report for that run.
+    let (body, tag) = message.trim_end().rsplit_once('\n')?;
+    if tag != marker {
+        return None;
+    }
     let line = body.lines().next()?.strip_prefix("Sandbox: ")?;
     let (subject, detail) = line.split_once(") deny(")?;
     let (_, pid) = subject.rsplit_once('(')?;
@@ -234,6 +245,13 @@ mod tests {
             matches!(denial(msg, "fixture-a"), Some(TraceOperation::MacosSandboxDenial {pid:123, target: Some(path), ..}) if path == "/a b")
         );
         assert!(denial(msg, "fixture-b").is_none());
+        assert!(
+            denial(
+                "Sandbox: a(123) deny(1) file-read-data /tmp/fixture-a",
+                "fixture-a"
+            )
+            .is_none()
+        );
         assert!(matches!(
             denial(
                 "Sandbox: net(321) deny(1) network-outbound <private>\nfixture-b",
@@ -252,7 +270,8 @@ mod tests {
         let data = [vec![b'x'; MAX_LOG_LINE + 1], b"\nok\n".to_vec()].concat();
         let mut input = BufReader::with_capacity(256, &data[..]);
         let mut line = Vec::new();
-        assert!(next_line(&mut input, &mut line).unwrap());
+        assert_eq!(next_line(&mut input, &mut line).unwrap(), LogLine::Dropped);
+        assert_eq!(next_line(&mut input, &mut line).unwrap(), LogLine::Record);
         assert_eq!(line, b"ok\n");
     }
 }

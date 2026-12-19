@@ -130,7 +130,7 @@ impl MacosBackend {
     fn spawn_inner<'a>(
         &self,
         prepared: PreparedBackendRequest<'a, Self>,
-        mut collector: Option<crate::denial_log::Collector>,
+        collector: Option<crate::denial_log::Collector>,
     ) -> Result<MacosChild, MacosBackendError> {
         let sandbox = prepared.sandbox(self)?;
         let filesystem = MacosFilesystemPlan::lower(self, &prepared)?;
@@ -184,7 +184,7 @@ impl MacosBackend {
             .helper_executable()
             .map_err(|source| MacosBackendError::ProcessStart { source })?;
         let session = launchd::Session::launch(&helper, &command, timeout, &stdio, gateway.take())?;
-        Ok(MacosChild::from_session(session, collector.take()))
+        Ok(MacosChild::from_session(session, collector))
     }
 
     fn environment_input(

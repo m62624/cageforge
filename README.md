@@ -269,7 +269,7 @@ with `--diagnostic-format json`; enable bounded lifecycle observations with
 | Host | What a traced run can show beyond launch stages |
 | --- | --- |
 | GNU/Linux x86-64 and AArch64 | Supervised file opens and socket calls, their results, and available paths or destinations. |
-| macOS | Seatbelt launcher exit status. File and network operations are unavailable. |
+| macOS | Seatbelt can report file and network denials for the command and its descendants, with targets when disclosed. |
 | Windows | Exit status, file paths and open results when Kernel-File is available, and matching Security audit events for file access and blocked outbound connections. |
 
 Use `--diagnostic-trace=full` to show all recorded events, including on success. Use `--diagnostic-file PATH` to keep CLI reports and traces separate from
@@ -288,7 +288,7 @@ The Rust facade provides `DiagnosticReport` and caller-owned lifecycle
 recording. Python's `CageforgeError.diagnostic_json` and the JVM's
 `CageforgeException.getDiagnosticJson()` expose the same report schema when
 available. These interfaces preserve the original operation result; an OS
-status alone is not evidence of a policy denial. Linux traces can include file opens and socket destinations. macOS reports lifecycle evidence. Windows traces can also report
+status alone is not evidence of a policy denial. Linux traces can include file opens and socket destinations. macOS can report Seatbelt denials. Windows traces can also report
 audited file access and blocked outbound connections for the workload. For setup and an explanation of missing events, see [Windows diagnostic auditing](crates/cageforge-windows/README.md#windows-diagnostic-auditing).
 
 See the [CLI diagnostics guide](crates/cageforge-cli/README.md#diagnostic-reports)
