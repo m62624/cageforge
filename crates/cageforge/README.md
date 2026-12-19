@@ -78,6 +78,9 @@ The [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/c
 explains the platform defaults used by the CLI and bindings.
 The backend checks the effective policy before starting the command.
 The child exposes standard streams, `try_wait`, `wait`, and `kill`.
+New requests use null stdin. To disable input on a request that inherits
+streams, call `request.without_stdin()`. The child reads EOF and keeps
+its stdout and stderr settings.
 
 <details>
 <summary>When does a command need files beyond minimal?</summary>

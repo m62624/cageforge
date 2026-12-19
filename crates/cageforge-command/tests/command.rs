@@ -743,3 +743,17 @@ fn argv_accepts_non_utf8_native_values() {
     let request = CommandRequest::from_argv([OsString::from("tool"), arg.clone()]).unwrap();
     assert_eq!(request.command().args(), &[arg]);
 }
+
+#[test]
+fn without_stdin_keeps_both_output_modes_across_argv_changes() {
+    for stdin in [StdioMode::Inherit, StdioMode::Pipe, StdioMode::Null] {
+        let streams = StdioSpec::new(stdin, StdioMode::Pipe, StdioMode::Inherit);
+        let request = CommandRequest::from_argv(["tool"])
+            .unwrap()
+            .with_stdio(streams)
+            .without_stdin();
+        let expected = streams.with_stdin(StdioMode::Null);
+        assert_eq!(request.stdio(), expected);
+        assert_eq!(request.with_argv(["other"]).unwrap().stdio(), expected);
+    }
+}

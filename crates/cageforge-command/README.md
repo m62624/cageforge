@@ -131,6 +131,9 @@ while stdout and stderr are piped for the caller. `StdioSpec::inherited()`
 passes all three streams through. `StdioSpec::new` and the three `with_*`
 methods support independent routing with `Inherit`, `Null`, or `Pipe`.
 
+Use `request.without_stdin()` to give the child EOF and keep both output
+modes. Apply it after `with_stdio`. Replacing argv keeps this setting.
+
 `TimeoutPolicy` has three states:
 
 - `BackendDefault` uses the timeout selected by the backend or resolved profile;

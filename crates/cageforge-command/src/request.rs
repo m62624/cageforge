@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::command::contains_nul;
-use crate::{CommandError, CommandSpec, EnvironmentSpec, StdioSpec};
+use crate::{CommandError, CommandSpec, EnvironmentSpec, StdioMode, StdioSpec};
 use cageforge_path::contains_parent_traversal;
 
 /// A complete portable request to execute one command.
@@ -125,6 +125,30 @@ impl CommandRequest {
     /// Replaces standard stream routing.
     pub fn with_stdio(mut self, stdio: StdioSpec) -> Self {
         self.stdio = stdio;
+        self
+    }
+
+    /// Connects the child's standard input to the null device. Reads return EOF.
+    ///
+    /// New requests already use null stdin. Call this after selecting inherited
+    /// streams or loading a profile if the child must not read host input through
+    /// stdin. This leaves stdout and stderr unchanged. [`Self::with_argv`]
+    /// keeps the setting. A later [`Self::with_stdio`] replaces all three modes.
+    ///
+    /// ```
+    /// use cageforge_command::{CommandRequest, StdioMode, StdioSpec};
+    ///
+    /// let request = CommandRequest::from_argv(["build"])?
+    ///     .with_stdio(StdioSpec::inherited())
+    ///     .without_stdin();
+    /// assert_eq!(request.stdio().stdin(), StdioMode::Null);
+    /// assert_eq!(request.stdio().stdout(), StdioMode::Inherit);
+    /// assert_eq!(request.stdio().stderr(), StdioMode::Inherit);
+    /// # Ok::<(), cageforge_command::CommandError>(())
+    /// ```
+    #[must_use]
+    pub fn without_stdin(mut self) -> Self {
+        self.stdio = self.stdio.with_stdin(StdioMode::Null);
         self
     }
 
