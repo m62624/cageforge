@@ -22,22 +22,29 @@ mod diagnostic;
 mod error;
 mod journal;
 mod journal_launch;
+mod launch;
 mod native;
 mod preflight;
 #[cfg(feature = "config")]
+mod preset;
+#[cfg(feature = "config")]
 mod profile;
+mod runtime;
 
 pub use diagnostic::{
     diagnostic_log_open_report, gateway_config_diagnostic_report,
     owner_directory_diagnostic_report, permission_diagnostic_report, store_diagnostic_report,
 };
 pub use error::{
-    NativeResourceError, NativeSandboxError, PreflightAccessError, PreflightError,
+    NativeResourceError, NativeSandboxError, PreflightAccessError, PreflightError, RunError,
     RuntimeInputError,
 };
-
 pub use journal::TraceJournal;
 pub use journal_launch::launch_with_journal;
+pub use launch::{
+    AuthorizedLaunch, Cageforge, CommandChild, LaunchPlan, SandboxBuilder, SandboxCommand,
+    SandboxOutput, SandboxRuntime,
+};
 pub use native::{
     NativeDiagnosticMetadata, PackagedNativeResource, native_diagnostic_metadata,
     native_diagnostic_report, native_sandbox, packaged_sandbox,
@@ -46,6 +53,8 @@ pub use native::{
 pub use native::{NativeSandboxConfig, native_sandbox_with};
 #[cfg(feature = "config")]
 pub use native::{config_diagnostic_for_runtime_failure, native_diagnostic_report_with_source};
+#[cfg(feature = "config")]
+pub use preset::{Preset, ProfileFile};
 
 pub use cageforge_backend_api::*;
 pub use cageforge_command::*;

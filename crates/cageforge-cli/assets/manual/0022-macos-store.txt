@@ -1,0 +1,3 @@
+The default file is
+$HOME/Library/Application Support/cageforge/permissions.json. Quote this
+path if you pass it to a shell.

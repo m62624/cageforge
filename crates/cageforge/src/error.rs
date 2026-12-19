@@ -13,6 +13,49 @@ use thiserror::Error;
 
 use crate::PackagedNativeResource;
 
+/// Errors in the synchronous convenience API. Native causes retain their type.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum RunError {
+    /// Invalid command or environment.
+    #[error(transparent)]
+    Command(#[from] crate::CommandError),
+    /// Invalid filesystem or network rule.
+    #[error(transparent)]
+    Policy(#[from] crate::PolicyError),
+    /// Invalid host paths or policy composition.
+    #[error(transparent)]
+    Inputs(#[from] RuntimeInputError),
+    /// The host must explicitly authorize this launch.
+    #[error(transparent)]
+    Approval(#[from] PreflightAccessError),
+    /// Platform selection or preflight failed.
+    #[error(transparent)]
+    Preflight(#[from] PreflightError),
+    /// The trusted document could not be read or resolved.
+    #[cfg(feature = "config")]
+    #[error(transparent)]
+    Config(#[from] crate::ConfigError),
+    /// Backend resources are unavailable.
+    #[error(transparent)]
+    Native(#[from] NativeSandboxError),
+    /// The native command could not be started or supervised.
+    #[error(transparent)]
+    Execution(#[from] crate::SandboxExecutionError),
+    /// A directory or pipe operation failed.
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    /// The backend did not return both requested output pipes.
+    #[error("missing output pipe")]
+    MissingPipe,
+    /// An output reader terminated unexpectedly.
+    #[error("output reader failed")]
+    ReaderFailed,
+    /// A locked profile does not accept permission or environment overrides.
+    #[error("explicit permissions cannot be combined with a configured profile")]
+    LockedProfile,
+}
+
 /// Typed failures while constructing portable runtime inputs from a profile
 /// and caller-supplied context. The original domain error remains the source.
 #[derive(Debug, thiserror::Error)]

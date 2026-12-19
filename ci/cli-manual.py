@@ -8,10 +8,14 @@ import re
 import textwrap
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "crates/cageforge-cli/src/manual/topics.rs"
+CLI = ROOT / "crates/cageforge-cli"
+OUTPUT = CLI / "src/manual/topics.rs"
+ASSETS = CLI / "assets/manual"
 # Specification, exact heading, manual section, optional compilation target.
 TOPICS = (
     (9, "Choosing a profile", "PROFILES", None),
+    (19, "Built-in profiles", "BUILT-IN PROFILES", None),
+    (19, "Inspecting a launch", "INSPECTION", None),
     (8, "Program and arguments", "ARGUMENTS", None),
     (6, "Checking access", "ACCESS", None),
     (14, "First run", "LINUX", "linux"),
@@ -79,21 +83,37 @@ def generate():
         "",
         "pub(super) const TOPICS: &[(&str, &str)] = &[",
     ]
+    files = {}
     for number, heading, title, target in TOPICS:
         lines.append(f"    // {number:04} - {heading}")
         if target:
             lines.append(f'    #[cfg(target_os = "{target}")]')
-        body = section(number, heading)
-        lines.extend(["    (", f'        "{title}",', f'        r#"{body}"#,', "    ),"])
-    return "\n".join([*lines, "];", ""])
+        name = f"{number:04}-{heading.lower().replace(' ', '-')}.txt"
+        path = ASSETS / name
+        if path in files:
+            raise SystemExit(f"Duplicate manual asset: {path}")
+        files[path] = section(number, heading) + "\n"
+        lines.extend([
+            "    (",
+            f'        "{title}",',
+            f'        include_str!("../../assets/manual/{name}"),',
+            "    ),",
+        ])
+    files[OUTPUT] = "\n".join([*lines, "];", ""])
+    return files
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true")
-    text = generate()
-    if parser.parse_args().write:
-        OUTPUT.parent.mkdir(exist_ok=True)
-        OUTPUT.write_bytes(text.encode())
-    elif not OUTPUT.is_file() or OUTPUT.read_text(encoding="utf-8") != text:
-        raise SystemExit("Stale CLI manual. Run python3 ci/cli-manual.py --write")
+    write = parser.parse_args().write
+    files = generate()
+    for path, text in files.items():
+        if write:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(text.encode())
+        elif not path.is_file() or path.read_text(encoding="utf-8") != text:
+            raise SystemExit(f"Stale {path.name}. Run python3 ci/cli-manual.py --write")
+    extra = set(ASSETS.glob("*.txt")) - files.keys()
+    if extra:
+        raise SystemExit(f"Unreferenced manual assets: {sorted(extra)}")

@@ -36,6 +36,94 @@ sandbox token and each pipe's existing Windows permissions. See the
 Linux packaging uses the pinned Bubblewrap v0.13.1 resource.
 The host still needs to support the required namespaces and system calls.
 
+## Run a command
+
+`Cageforge::command` uses the current workspace, a core environment and
+offline networking. The workspace and platform runtime are readable.
+Create output directories first and grant writes only where needed.
+
+The following Unix example assumes a system Python installation. The
+Linux backend needs Bubblewrap and the `cageforge-linux-helper` resource.
+On macOS, ship `cageforge-macos-helper` beside the executable. For custom
+helper paths, use `builder.build_with(native_config)`. Windows requires
+[setup](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/README.md#windows-first-time-setup)
+and explicit pipe delegation, for example
+`Cageforge::command(program).windows_os_pipes()` on Windows. Only opt in
+if the sandbox token and pipe ACLs provide the access you intend.
+
+```rust,no_run
+use cageforge::{Cageforge, RunError};
+
+fn main() -> Result<(), RunError> {
+    let result = Cageforge::command("python3")
+        .arg("build.py")
+        .write("./dist")
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .output()?;
+    if !result.status.success() {
+        eprintln!("{}", String::from_utf8_lossy(&result.stderr));
+    }
+    Ok(())
+}
+```
+
+`arg` and `args` collect literal arguments. Call `plan()?` to validate the
+request without launching it. The launch methods run the same validation.
+For example, an argument containing a NUL byte returns
+`RunError::Command(CommandError::ArgumentContainsNul)` before native startup.
+
+`output()` closes stdin, reads both streams concurrently and keeps the
+first MiB of each. Check `stdout_truncated` and `stderr_truncated`.
+`status()` connects terminal streams while respecting explicit null input.
+`spawn()` returns a supervised child with the template's streams. Without
+a template, stdin is closed and both outputs are piped. Drain both pipes
+when managing a child yourself. A nonzero exit is a command result.
+
+## Reuse a policy
+
+```rust,no_run
+use cageforge::{Cageforge, RunError};
+
+fn main() -> Result<(), RunError> {
+    let sandbox = Cageforge::builder()
+        .workspace(".")
+        .read("./assets")
+        .write("./output")
+        .offline()
+        .build()?;
+    let result = sandbox.command("python3").arg("script.py").output()?;
+    println!("{}", result.status);
+    Ok(())
+}
+```
+
+Use `.net("api.example.org")` for a restricted gateway destination.
+`.offline()` clears earlier destinations. Windows networked commands
+also require explicit `.windows_os_sockets()` delegation. A bound runtime
+accepts new argv only. An attempt to add grants fails at planning.
+
+With the `config` feature, select a trusted file or a built-in such as
+`Cageforge::builder().preset(cageforge::Preset::Rust)`.
+
+```rust,no_run
+# #[cfg(feature = "config")]
+# fn launch() -> Result<(), cageforge::RunError> {
+use cageforge::Cageforge;
+
+let sandbox = Cageforge::from_file("sandbox.toml")?.profile("build")?;
+let status = sandbox.command("cargo").arg("build").status()?;
+println!("{status}");
+# Ok(())
+# }
+```
+
+If the profile requires preflight approval, call `.plan()` on the
+command, inspect `plan.command()` and obtain the permission request with
+`plan.preflight(identity.clone())`. After host review, use
+`plan.into_authorized(Some((identity, grant)))?.launch()?`. The short
+launch methods refuse to bypass approval. For host-controlled ceilings
+and on-demand grants, use the [lower-level API](#unified-execution-api).
+
 ## Build a request
 
 Use `CommandRequest::from_argv` when the caller already has an executable

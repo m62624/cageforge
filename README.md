@@ -67,7 +67,23 @@ the backend for your target. Enable `config` to load TOML profiles.
 cageforge = { path = "../cageforge/crates/cageforge", features = ["config"] }
 ```
 
-Build a request from native arguments. Use a template to keep the original
+For a one-off command, `Cageforge::command` starts offline with read access
+to the workspace and platform runtime. The host must provision the
+[native launch resources](crates/cageforge/README.md#run-a-command).
+On Windows, explicitly choose the pipe policy before launching.
+
+```rust
+use cageforge::{Cageforge, RunError};
+
+fn main() -> Result<(), RunError> {
+    let output = Cageforge::command("/bin/echo").arg("hello").output()?;
+    assert!(output.status.success());
+    print!("{}", String::from_utf8_lossy(&output.stdout));
+    Ok(())
+}
+```
+
+For a host that supplies its own policy, build a request from native arguments. Use a template to keep the original
 directory, environment, standard streams and timeout when you change argv.
 
 ```rust
@@ -113,6 +129,21 @@ before running a command.
 Run `cageforge-cli manual` for examples and the requirements for this OS.
 The [offline guide](crates/cageforge-cli/README.md#offline-help) shows how to
 save a man page or read the text in PowerShell.
+
+## Try a built-in profile
+
+```sh
+cageforge-cli doctor
+cageforge-cli profile list
+cageforge-cli explain --preset rust -- cargo check
+cageforge-cli profile export rust > sandbox.toml
+cageforge-cli check --config sandbox.toml
+```
+
+The CLI reads a file only when you select it with `--config` or
+`CAGEFORGE_CONFIG`. With neither set, `run -- PROGRAM` uses `read-only`.
+The [CLI guide](crates/cageforge-cli/README.md#run-without-a-file) shows
+path grants, network destinations and Windows IPC options.
 
 ## Clone and build in a sandbox
 

@@ -22,6 +22,12 @@ pub enum CliError {
     /// Preparation, launch, or lifecycle failed through the shared execution API.
     #[error("{0}")]
     Execution(#[from] cageforge::SandboxExecutionError),
+    /// Invalid selection of a built-in profile or additional grants.
+    #[error("invalid preset or incompatible launch options")]
+    InvalidOptions,
+    /// A high-level command rejected the requested combination.
+    #[error(transparent)]
+    Run(Box<cageforge::RunError>),
     /// The config feature is required for `run`.
     #[error("the CLI was built without the `config` feature; rebuild with `--features config`")]
     ConfigFeatureRequired,
@@ -135,6 +141,24 @@ pub enum CliError {
     MacosConfig(#[from] cageforge::MacosBackendConfigError),
 }
 
+impl From<cageforge::RunError> for CliError {
+    fn from(error: cageforge::RunError) -> Self {
+        use cageforge::RunError;
+        match error {
+            RunError::Command(e) => Self::Command(e),
+            RunError::Inputs(e) => Self::RuntimeInput(e),
+            RunError::Policy(e) => Self::Policy(e),
+            RunError::Native(e) => Self::NativeSandbox(e),
+            RunError::Execution(e) => Self::Execution(e),
+            RunError::Preflight(e) => Self::Preflight(e),
+            RunError::Io(e) => Self::Io(e),
+            #[cfg(feature = "config")]
+            RunError::Config(e) => Self::Config(e),
+            other => Self::Run(Box::new(other)),
+        }
+    }
+}
+
 impl CliError {
     pub(crate) const fn exit_code(&self) -> u8 {
         2
@@ -173,6 +197,18 @@ impl CliError {
             }
             Self::NativeSandbox(error) => return cageforge::native_diagnostic_report(error),
             Self::Execution(error) => return cageforge::native_diagnostic_report(error),
+            Self::InvalidOptions => (
+                Category::Configuration,
+                "cli_invalid_options",
+                Stage::ConfigResolve,
+                "Check the preset name and launch options. Extra grants require a built-in profile.",
+            ),
+            Self::Run(_) => (
+                Category::Configuration,
+                "cli_launch_rejected",
+                Stage::ConfigResolve,
+                "The launch request was rejected.",
+            ),
             Self::ConfigFeatureRequired => (
                 Category::Unsupported,
                 "cli_config_feature_required",

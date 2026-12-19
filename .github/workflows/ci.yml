@@ -193,6 +193,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           cargo build --locked -p cageforge-cli
+          bash ci/check-profile-launch.sh
           python3 ci/service-startup-trace.py target/debug/cageforge-cli
       - name: Check service startup and child diagnostics on Windows
         if: runner.os == 'Windows'
@@ -200,6 +201,7 @@ jobs:
         run: |
           cargo build --locked -p cageforge-windows --bins -p cageforge-cli
           target/debug/cageforge-cli.exe setup install
+          bash ci/check-profile-launch.sh
           python ci/service-startup-trace.py target/debug/cageforge-cli.exe
 
   common-components:
@@ -882,6 +884,7 @@ jobs:
               '.github/workflows/ci.yml',
               'crates/cageforge-bwrap/Cargo.toml',
               'crates/cageforge-bwrap/build.rs',
+              'crates/cageforge-bwrap/assets/config.h.in',
               'crates/cageforge-bwrap/src/**',
               'crates/cageforge-bwrap/vendor/bubblewrap/**'
             ) }}
@@ -927,6 +930,7 @@ jobs:
               '.github/workflows/ci.yml',
               'crates/cageforge-bwrap/Cargo.toml',
               'crates/cageforge-bwrap/build.rs',
+              'crates/cageforge-bwrap/assets/config.h.in',
               'crates/cageforge-bwrap/src/**',
               'crates/cageforge-bwrap/vendor/bubblewrap/**'
             ) }}
@@ -1063,7 +1067,14 @@ jobs:
       - name: Verify native service startup diagnostics
         run: |
           cargo build --locked -p cageforge-cli
+          bash ci/check-profile-launch.sh
           python3 ci/service-startup-trace.py target/debug/cageforge-cli
+      - name: Verify the Homebrew manual in a temporary prefix
+        env:
+          HOMEBREW_DEVELOPER: '1'
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_ANALYTICS: '1'
+        run: brew ruby ci/check-homebrew-manual.rb target/debug/cageforge-cli
       - name: Check unprivileged macOS sandbox diagnostics
         timeout-minutes: 3
         run: python3 ci/macos-denial-probe.py target/debug/cageforge-cli
@@ -1186,12 +1197,14 @@ jobs:
         run: |
           cargo build --locked -p cageforge-windows --bins -p cageforge-cli
           target/debug/cageforge-cli.exe setup install
+          bash ci/check-profile-launch.sh
           python ci/service-startup-trace.py target/debug/cageforge-cli.exe --audit-windows-fixture
       - name: Clone and build with the restricted build profile
         if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
         run: |
           cargo build --locked -p cageforge-windows --bins -p cageforge-cli
           target/debug/cageforge-cli.exe setup install
+          bash ci/check-profile-launch.sh
           python ci/build-profile.py target/debug/cageforge-cli.exe
       - name: Run offline configuration examples on Windows Server
         if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'

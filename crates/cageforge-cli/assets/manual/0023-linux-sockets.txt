@@ -1,0 +1,4 @@
+For local services, name the exact absolute Unix socket path in your
+profile. An offline profile with socket grants needs Landlock ABI 9 or later
+with pathname socket enforcement. If this support is unavailable, use a
+compatible kernel. Do not enable network access as a workaround.

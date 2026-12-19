@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Exercised by the existing native jobs, after helper provisioning.
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod host {
+    use cageforge::{NativeSandboxConfig, SandboxBuilder};
+
+    pub(super) const OPTIONS: &[&str] = &[];
+    pub(super) const PROGRAM: &str = "/bin/sh";
+    pub(super) const COPY: &[&str] = &["-c", "printf sandbox > dist/result"];
+    pub(super) const OUTPUT: &[&str] = &["-c", "printf sandbox; printf error >&2"];
+    pub(super) const EXIT: &[&str] = &["-c", "exit 7"];
+
+    pub(super) fn configure(builder: SandboxBuilder) -> (SandboxBuilder, NativeSandboxConfig) {
+        let config = NativeSandboxConfig::new();
+        let cli = env!("CARGO_BIN_EXE_cageforge-cli");
+        #[cfg(target_os = "linux")]
+        let config = config.with_hardening_helper_path(cli);
+        #[cfg(target_os = "macos")]
+        let config = config.with_helper_executable(cli).unwrap();
+        (builder, config)
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod host {
+    use cageforge::{NativeSandboxConfig, SandboxBuilder, WindowsSetupConfig};
+
+    pub(super) const OPTIONS: &[&str] = &["--windows-os-pipes"];
+    pub(super) const PROGRAM: &str = r"C:\Windows\System32\cmd.exe";
+    pub(super) const COPY: &[&str] = &["/d", "/c", "copy", "/y", "input", r"dist\result"];
+    pub(super) const OUTPUT: &[&str] = &["/d", "/c", "echo", "sandbox"];
+    pub(super) const EXIT: &[&str] = &["/d", "/c", "exit", "7"];
+
+    pub(super) fn configure(builder: SandboxBuilder) -> (SandboxBuilder, NativeSandboxConfig) {
+        let dir = std::path::Path::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .parent()
+            .unwrap();
+        let setup = WindowsSetupConfig::new()
+            .with_setup_helper_path(dir.join("cageforge-windows-setup.exe"))
+            .unwrap()
+            .with_command_runner_path(dir.join("cageforge-windows-command-runner.exe"))
+            .unwrap();
+        (
+            builder.windows_os_pipes(),
+            NativeSandboxConfig::new().with_setup(setup),
+        )
+    }
+}
+
+use std::fs;
+use std::io::Read;
+use std::process::Command;
+
+use cageforge::Cageforge;
+use host::{COPY, EXIT, OPTIONS, OUTPUT, PROGRAM};
+
+#[test]
+#[ignore = "native CI runs this explicitly after provisioning helpers"]
+fn command_and_facade() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path();
+    #[cfg(target_os = "macos")]
+    let canonical = path.canonicalize().unwrap();
+    #[cfg(target_os = "macos")]
+    let path = canonical.as_path();
+    fs::create_dir(path.join("dist")).unwrap();
+    fs::write(path.join("input"), "sandbox").unwrap();
+    fs::write(path.join("sandbox.toml"), "invalid").unwrap();
+    let marker = path.join("dist/result");
+    let cli = |operation: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cageforge-cli"));
+        cmd.current_dir(path)
+            .env_remove("CAGEFORGE_CONFIG")
+            .arg(operation);
+        cmd
+    };
+    let doctor = cli("doctor").output().unwrap();
+    assert!(doctor.status.success(), "{doctor:?}");
+    assert!(String::from_utf8_lossy(&doctor.stdout).contains(std::env::consts::OS));
+
+    for action in ["check", "explain", "run"] {
+        let result = cli(action)
+            .args(OPTIONS)
+            .args(["--write", "dist", "--", PROGRAM])
+            .args(COPY)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{action}: {result:?}");
+        assert_eq!(marker.exists(), action == "run");
+    }
+    assert_eq!(fs::read(&marker).unwrap(), b"sandbox");
+    fs::remove_file(&marker).unwrap();
+    let denied = cli("run")
+        .args(OPTIONS)
+        .args(["--", PROGRAM])
+        .args(COPY)
+        .output()
+        .unwrap();
+    assert!(!denied.status.success(), "{denied:?}");
+    assert!(!marker.exists());
+
+    #[cfg(target_os = "windows")]
+    {
+        let strict = cli("check")
+            .args(["--", PROGRAM])
+            .args(OUTPUT)
+            .output()
+            .unwrap();
+        assert!(!strict.status.success(), "{strict:?}");
+    }
+
+    let (builder, config) = host::configure(Cageforge::builder().workspace(path));
+    let runtime = builder.build_with(config).unwrap();
+    let output = runtime.command(PROGRAM).args(OUTPUT).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "sandbox");
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    assert_eq!(output.stderr, b"error");
+    assert!(!output.stdout_truncated && !output.stderr_truncated);
+    let status = runtime.command(PROGRAM).args(EXIT).status().unwrap();
+    assert_eq!(status.code(), Some(7));
+    let mut child = runtime.command(PROGRAM).args(OUTPUT).spawn().unwrap();
+    let mut line = String::new();
+    child
+        .take_stdout()
+        .unwrap()
+        .read_to_string(&mut line)
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    assert_eq!(line.trim(), "sandbox");
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        // Each stream exceeds both a pipe buffer and the capture bound.
+        let large = runtime.command(PROGRAM).args(["-c", "i=0; while [ $i -lt 257 ]; do printf '%04096d' 0; printf '%04096d' 0 >&2; i=$((i+1)); done"]).output().unwrap();
+        assert!(large.status.success());
+        assert!(large.stdout_truncated && large.stderr_truncated);
+        assert_eq!(large.stdout.len(), 1024 * 1024);
+        assert_eq!(large.stderr.len(), 1024 * 1024);
+    }
+}

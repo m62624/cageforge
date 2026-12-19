@@ -33,6 +33,12 @@ alone does not authorize a socket connection.
 
 ## Windows pipes
 
+With built-in profiles, `--windows-os-pipes` explicitly delegates named pipes
+to the Windows token and pipe ACLs. Strict mode remains the default. A
+networked command also needs `--windows-os-sockets` to delegate pathname
+sockets to Windows. The latter option requires `--net`. Neither option
+can change a file-based profile.
+
 The default `strict` mode blocks launch when the host cannot isolate
 named pipes. Only the policy owner can select
 `windows_named_pipe_mode = "os_policy"`. That mode permits any pipe the

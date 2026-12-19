@@ -1,7 +1,7 @@
 # Specification 0018: Cageforge Facade Crate
 
 Use `cageforge` to embed the native sandbox in Rust. Start with
-`CommandRequest::from_argv` if the host supplies the command. Enable
+`Cageforge::command` for a single command or `Cageforge::builder` for a reusable policy. Enable
 `config` and use [profile resolution](#resolve-a-profile) to load TOML.
 The [example](../crates/cageforge/examples/profile.rs) builds a request
 without starting a child.
@@ -14,11 +14,49 @@ without starting a child.
 | File or module | Responsibility |
 | --- | --- |
 | [`cageforge/lib.rs`](../crates/cageforge/src/lib.rs) | Public exports |
+| [`cageforge/launch.rs`](../crates/cageforge/src/launch.rs) | Commands, plans and synchronous launches |
+| [`cageforge/runtime.rs`](../crates/cageforge/src/runtime.rs) | Host paths and composition |
+| [`cageforge/preset.rs`](../crates/cageforge/src/preset.rs) | Built-in policies and file selection |
+| [Built-in TOML profiles](../crates/cageforge/assets/profiles/) | Static inputs for export and policy resolution |
 | [`cageforge/profile.rs`](../crates/cageforge/src/profile.rs) | Profile context and ceiling |
 | [`cageforge/preflight.rs`](../crates/cageforge/src/preflight.rs) | Approval and relaunch |
 | [`cageforge/native.rs`](../crates/cageforge/src/native.rs) | Selection and packaged resources |
 | [`cageforge/journal_launch.rs`](../crates/cageforge/src/journal_launch.rs) | Launch with diagnostics |
 | [`cageforge/error.rs`](../crates/cageforge/src/error.rs) | Profile, preflight and initialization failures |
+
+## One command or a reusable policy
+
+`Cageforge::command` starts with core environment variables, read access to
+the platform runtime and current workspace, no writes and no network access.
+Relative rules resolve against the selected workspace. A builder creates an
+immutable runtime. Commands on that runtime can replace argv but cannot add
+permissions. Keep policy, context, command and gateway together for launch.
+
+`output` closes stdin, drains both pipes concurrently and retains at most
+1 MiB per stream. Report truncation separately for each stream. `status` uses
+terminal streams and respects explicitly closed input. `spawn` returns the
+native child handle. A nonzero exit status is a workload result. Every call
+uses the selected native backend and creates a new boundary.
+
+With `config`, `Cageforge::from_file` reads one trusted document. Selecting
+a profile applies the current platform overlay. The simple runtime refuses
+profiles requiring host approval. Hosts issuing grants use the explicit
+preflight API below. Grant identity must cover the actual selected executable
+and the same document bytes that were parsed.
+
+`SandboxCommand::plan` and `SandboxRuntime::plan` bind the selected command
+to its original paths and host ceiling. `LaunchPlan::preflight` requests the
+actual program, including replacements. `into_authorized` validates a grant
+against a freshly derived request and returns `AuthorizedLaunch`. The
+authorized object owns the command, effective policy and context. The host
+can launch it directly or borrow its request and context for tracing.
+The program grant covers an executable. Hosts that restrict arguments must
+review the complete command separately.
+
+`SandboxBuilder::build_with` accepts native helper settings from a trusted
+host. The runtime retains its gateway settings. On Windows, explicit
+`windows_os_pipes` and, for networked commands, `windows_os_sockets` opt
+into operating-system enforcement. Inline flags never relax a bound runtime.
 
 ## Cargo features and dependency boundaries
 

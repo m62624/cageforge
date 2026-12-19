@@ -23,6 +23,8 @@ const UPSTREAM_COMMIT: &str = "362936aea0d5c6e70f7af75d2d44b5a914cb4ba2";
 
 fn main() {
     #[cfg(feature = "build-from-source")]
+    println!("cargo:rerun-if-changed=assets/config.h.in");
+    #[cfg(feature = "build-from-source")]
     println!("cargo:rerun-if-env-changed=CAGEFORGE_BWRAP_SOURCE_DIR");
     #[cfg(feature = "build-from-source")]
     println!("cargo:rerun-if-env-changed=PKG_CONFIG_ALLOW_CROSS");
@@ -92,7 +94,10 @@ fn build_bwrap(source_dir: &Path) -> Result<(), String> {
     let config_h = out_dir.join("config.h");
     std::fs::write(
         &config_h,
-        format!("#pragma once\n#define PACKAGE_STRING \"bubblewrap {UPSTREAM_VERSION}\"\n"),
+        format!(
+            include_str!("assets/config.h.in"),
+            version = UPSTREAM_VERSION
+        ),
     )
     .map_err(|error| format!("failed to write {}: {error}", config_h.display()))?;
 

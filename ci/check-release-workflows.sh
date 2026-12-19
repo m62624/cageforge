@@ -24,6 +24,25 @@ dist plan --output-format=json | jq --exit-status '
     ]
 ' >/dev/null || { echo "unexpected cargo-dist Windows release matrix" >&2; exit 1; }
 
+# Check cargo-dist's real formula template without publishing. Keep
+# simulated archives outside the real distribution directory.
+(
+    export CARGO_TARGET_DIR
+    CARGO_TARGET_DIR=$(mktemp -d)
+    trap 'rm -rf -- "$CARGO_TARGET_DIR"' EXIT
+    dist build --artifacts=lies --output-format=json > "$CARGO_TARGET_DIR/plan.json"
+    formula=$(jq -er '.artifacts["cageforge-cli.rb"].path' "$CARGO_TARGET_DIR/plan.json")
+    cp "$formula" "$CARGO_TARGET_DIR/original.rb"
+    ruby ci/homebrew-manual.rb "$formula"
+    ruby -c "$formula"
+    grep -Fq 'cageforge-cli.1' "$formula"
+    diff <(grep -E ' (url|sha256) "' "$CARGO_TARGET_DIR/original.rb") <(grep -E ' (url|sha256) "' "$formula")
+    for target in {aarch64,x86_64}-{apple-darwin,unknown-linux-gnu}; do
+        grep -Fq "cageforge-cli-$target.tar.xz" "$formula"
+    done
+    grep -Fq 'ruby ci/homebrew-manual.rb "$formula"' .github/workflows/bin-release.yml
+)
+
 # The wheel audit is a heredoc script. The '-' is significant: without it,
 # Python treats the first wheel archive as the script and never runs the audit.
 grep -F -- 'python - "${wheels[@]}" "${{ matrix.resource }}" <<'"'"'PY'"'"'' "$python_workflow" >/dev/null

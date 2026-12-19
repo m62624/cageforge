@@ -1,0 +1,15 @@
+default_profile = "workspace"
+
+[profiles.workspace]
+description = "Edit the workspace with protected Git metadata"
+workspace_roots = { "." = true }
+
+[profiles.workspace.filesystem]
+mode = "restricted"
+rules = [
+  { target = "minimal", access = "read" },
+  { target = "workspace-root", access = "write" },
+]
+
+[profiles.workspace.network]
+mode = "disabled"

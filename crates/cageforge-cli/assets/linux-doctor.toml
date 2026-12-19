@@ -1,0 +1,15 @@
+[profiles.probe]
+workspace_roots = { "." = true }
+
+[profiles.probe.filesystem]
+mode = "restricted"
+rules = [
+  { target = "minimal", access = "read" },
+  { target = "workspace-root", access = "read" },
+]
+
+[profiles.probe.network]
+mode = "disabled"
+
+[profiles.probe.platforms.linux.local_ipc]
+unix_sockets = ["/run/cageforge-doctor.sock"]

@@ -7,7 +7,11 @@ Run an explicit command inside a Cageforge OS sandbox
 Usage: cageforge-cli [OPTIONS] <COMMAND>
 
 Commands:
-  run          Resolve a TOML profile and run one explicit program
+  run          Run a program with a built-in or trusted TOML profile
+  check        Validate a profile and native preparation without running the program
+  explain      Show the selected command and resolved permissions without launching
+  doctor       Check the native backend and host prerequisites
+  profile      List, inspect or export built-in profiles
   schema       Print the JSON schema for Cageforge TOML profiles
   manual       Read the offline manual for this operating system
   permissions  Inspect and revoke host-owned persistent permission grants
@@ -24,6 +28,7 @@ Options:
 
 Examples:
   cageforge-cli run --config sandbox.toml -- cargo test
+  cageforge-cli profile list
   cageforge-cli permissions list
 
 With approval.mode = "preflight", review the request before launch.

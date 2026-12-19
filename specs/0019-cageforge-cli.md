@@ -10,6 +10,7 @@
 | --- | --- |
 | [`cageforge-cli/cli.rs`](../crates/cageforge-cli/src/cli.rs) | Argument model |
 | [`cageforge-cli/execution.rs`](../crates/cageforge-cli/src/execution.rs) | Command dispatch |
+| [`cageforge-cli/inspection.rs`](../crates/cageforge-cli/src/inspection.rs) | Built-in selection, policy preview and host checks |
 | [`cageforge-cli/presentation.rs`](../crates/cageforge-cli/src/presentation.rs) | Output and exit diagnostics |
 | [`cageforge-cli/main.rs`](../crates/cageforge-cli/src/main.rs) | Binary entry point |
 | [`cageforge-cli/manual.rs`](../crates/cageforge-cli/src/manual.rs) | Offline text and man output |
@@ -17,7 +18,13 @@
 
 ## User contract
 
-The user supplies a TOML profile and an explicit command:
+Without a configuration source, `cageforge-cli run -- PROGRAM [ARGS]` uses
+the built-in `read-only` profile. Never search the workspace for a profile.
+Use `--preset` or select a trusted file with `--config` or `CAGEFORGE_CONFIG`.
+A named `--profile` requires a file. Reject preset overrides together with a
+file, including one selected by the environment.
+
+Use a trusted file and an explicit command together as follows.
 
 ```text
 cageforge-cli run --config cageforge.toml --profile isolated -- untrusted-program --safe-mode
@@ -27,6 +34,42 @@ See [profile selection](0009-config-model.md#choosing-a-profile) and
 [argument handling](0008-command-model.md#program-and-arguments). Each run
 creates a new sandbox around the program and all descendants. It does not
 affect unrelated processes.
+
+### Built-in profiles
+
+Run `profile list` to see the names and `profile show rust` to inspect a
+policy. Save the exact TOML with `profile export rust`. Edit the saved file
+and pass it with `--config`. The exported file has its own default profile.
+
+All presets start offline. `minimal` reads the platform runtime and starts
+in its system directory. `read-only` also reads the workspace. `workspace`
+allows edits while protecting Git metadata. `build` grants writes in
+`dist` and `rust` in `target`. Create output directories before launch.
+`python` disables bytecode writes, `node` disables its compile cache and
+`rust` sets Cargo offline. These three include a default program. They do
+not discover language installations or grant access to home directories.
+
+Repeat `--read PATH` and `--write PATH` to add paths. Relative paths use the
+workspace and cannot contain parent traversal. Use `--net HOST` to allow
+a destination through the restricted gateway. Use `--env NAME=VALUE` for
+a variable. Command-line values may be visible to other processes. Avoid
+secrets. A file-based policy is required for explicit denies and approval.
+
+### Inspecting a launch
+
+Use `explain` with the same profile and argv as `run` to see the selected
+program, directories, environment mode, stdin, approval and access rules.
+Argument and environment values stay hidden. Paths, domains and the program
+name remain visible. A policy preview cannot predict every native denial.
+
+Use `check` to resolve the inputs and attempt native preparation. A policy
+without a program uses a system program as a probe. Neither command runs
+the requested workload, opens the grant store or asks for approval. Omit
+`--approve` and `--permission-store`. A successful check cannot guarantee
+that a later launch will succeed.
+
+Run `doctor` to check backend resources on this host. Optional capabilities
+are reported separately. Review them for the profile you intend to run.
 
 ### Approval
 
@@ -73,7 +116,8 @@ and stderr. Helpers and system prompts keep their own routing. See
 ## Offline manual
 
 `manual` prints text. `manual --format man` writes a section 1 manual page.
-Both use the compiled Clap command tree and the target's host requirements.
+The manual packages the selected specification sections as text assets
+and embeds them at compile time. Both formats use the compiled Clap command tree and the target's host requirements.
 They work without a profile, installation privileges or network access.
 The CLI package embeds the selected paragraphs. Run
 `python3 ci/cli-manual.py --write` after editing these sections. The default
@@ -86,6 +130,7 @@ and grant store location.
 | Manual topic | Contract |
 | --- | --- |
 | Profiles, arguments, access | [Selection](0009-config-model.md#choosing-a-profile), [argv](0008-command-model.md#program-and-arguments), [access](0006-policy-model.md#checking-access) |
+| Presets and inspection | [Built-in profiles](#built-in-profiles), [inspecting a launch](#inspecting-a-launch) |
 | First run | [Linux](0014-linux-backend-implementation.md#first-run), [macOS](0017-macos-backend-implementation.md#first-run), [Windows](0016-windows-backend-implementation.md#first-run) |
 | Local services | [Linux sockets](0023-local-ipc-capability.md#linux-sockets), [macOS sockets](0023-local-ipc-capability.md#macos-sockets), [Windows pipes](0023-local-ipc-capability.md#windows-pipes) |
 | macOS executable roots | [Loading programs](0024-macos-executable-runtime-roots.md#loading-programs) |
@@ -109,25 +154,20 @@ The CLI enables `config` by default. The compilation target selects the native b
 `linux-bundled-bubblewrap` enables both `config` and the embedded Linux resource.
 With `--no-default-features`, profile-based execution requires explicitly enabling one of these features.
 
-Without `config`, commands that require profiles, schema generation or
-permission management report `cli_config_feature_required` and exit with
+Without `config`, `run`, `profile`, `explain`, `check`, `doctor`, `schema`
+and `permissions` report `cli_config_feature_required` and exit with
 status 2. The CLI retains the native setup commands on Windows.
 
 ## Execution sequence
 
-The adapter performs this sequence:
-
-1. read and resolve the selected `cageforge-config` profile;
-2. construct the runtime path context from the process directory, the
-   platform's declared runtime roots, and the profile's explicitly declared
-   workspace roots;
-3. compose the requested profile with an equal outer ceiling owned by this
-   CLI invocation;
-4. construct the matching native backend with `native_sandbox_with` and pass
-   its gateway configuration (and the CLI helper identity on Linux);
-5. call `DynSandbox::launch` with `BackendRequest`, which performs native
-   preparation and spawn on the same instance; and
-6. wait for the common child result with the native error preserved as a source.
+1. Select a built-in or read the explicit file once and apply its platform overlay.
+2. Bind paths, environment, policy and ceiling in a `SandboxRuntime`.
+3. Select the final argv and terminal streams in a `LaunchPlan`.
+4. For preflight, identify the tool and the parsed document, then validate
+   the grant for the selected program. A missing grant stops the launch.
+5. Pass the `AuthorizedLaunch` request and context to the native backend
+   with the selected gateway and embedded helper where applicable.
+6. Wait for the native child and preserve its exit status and diagnostics.
 
 ## Exit status
 
@@ -200,8 +240,15 @@ workflow shape and is intentionally maintained as a checked-in workflow rather
 than regenerated during ordinary changes. It contains only the Cageforge CLI
 release: target archives, checksums, shell and PowerShell installers, Windows
 MSI packages, and the Homebrew formula for `m62624/homebrew-cageforge`.
-There are no MCP, Skill, npm, Python, or native companion-binary release
-stages. The WiX template uses Cageforge-owned stable product and PATH-component
+
+The generated Homebrew formula installs `share/man/man1/cageforge-cli.1`
+by invoking the installed binary with `manual --format man`. The page
+matches the target OS and installed version. A failed generator stops
+installation. The formula retains the archive URLs and checksums for both
+Linux and macOS architectures. The shell, PowerShell and MSI installers
+keep their existing layout.
+
+The WiX template uses Cageforge-owned stable product and PATH-component
 GUIDs; these identifiers must not be copied from another project or changed
 between compatible MSI releases.
 
