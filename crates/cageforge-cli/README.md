@@ -95,8 +95,8 @@ not installed.
 
 ### Windows first-time setup
 
-Windows requires one administrator-approved provisioning step before the first
-sandbox run:
+Only the Windows CLI includes `setup`. Before the first sandbox run, install
+the Windows resources once with administrator approval.
 
 ```console
 > cageforge-cli setup install
@@ -106,8 +106,8 @@ sandbox run:
 `setup install` may show a UAC prompt. It creates or verifies the persistent
 Windows sandbox accounts, ACLs, firewall/WFP rules, protected state, and helper
 resources. Later `cageforge-cli run` invocations only verify that setup and do
-not request UAC for every command. If setup is missing or stale, `run` prints a
-warning and then returns the typed Windows setup error.
+not request UAC for every command. If setup is missing or stale, the CLI stops before launch. Human output
+suggests `cageforge-cli setup install`. JSON output keeps the typed diagnostic.
 
 A Windows command requesting Direct or proxy networking can fail before launch with `windows_psec_unavailable`. Use a Windows build with the required PSEC capabilities, or choose a profile with `network.mode = "disabled"` when the command can work offline.
 

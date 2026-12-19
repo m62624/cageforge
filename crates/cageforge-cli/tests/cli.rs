@@ -94,6 +94,18 @@ fn help_and_version_succeed() {
     );
 }
 
+#[cfg(not(target_os = "windows"))]
+#[test]
+fn setup_is_absent_from_non_windows_help_and_parser() {
+    let help = Cli::try_parse_from(["cageforge-cli", "--help"]).unwrap_err();
+    assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
+    assert!(!help.to_string().contains("setup"));
+    for operation in ["install", "status", "uninstall"] {
+        let error = Cli::try_parse_from(["cageforge-cli", "setup", operation]).unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidSubcommand);
+    }
+}
+
 #[test]
 fn help_output_is_snapshotted() {
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))

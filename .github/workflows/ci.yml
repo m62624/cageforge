@@ -1107,6 +1107,21 @@ jobs:
         if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
         run: rustup target add aarch64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
+      - name: Check first run before Windows setup
+        if: matrix.feature_mode == 'all-features'
+        run: |
+          set -euo pipefail
+          cargo build --locked -p cageforge-windows --bins -p cageforge-cli
+          cli=target/debug/cageforge-cli.exe
+          profile=crates/cageforge-config/examples/runnable/windows/smoke.toml
+          if "$cli" --color never run --approve --config "$profile" > first-run.out 2> first-run.err; then
+            echo "A sandbox run succeeded before setup"
+            exit 1
+          fi
+          cat first-run.err
+          grep -Fq 'cageforge-cli setup install' first-run.err
+          grep -Fq 'windows_setup_missing' first-run.err
+          test ! -s first-run.out
       - name: Verify native PSEC Direct on localhost
         if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
         shell: pwsh
