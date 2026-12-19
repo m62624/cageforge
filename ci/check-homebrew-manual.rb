@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # frozen_string_literal: true
 
-# Run with brew ruby. Exercise the Homebrew DSL in a temporary prefix, without
-# downloading a release, modifying the Cellar or linking into the user's PATH.
+# Run with brew ruby. Use the same assertion helpers as brew test in a
+# temporary prefix, without touching the Cellar or linking into PATH.
+Utils::GemSetup.install_bundler_gems!(groups: ["formula_test"], setup_path: false)
+require "formula_assertions"
 require "tmpdir"
 require_relative "homebrew-manual"
 
@@ -13,9 +15,20 @@ else
   <<~RUBY
     class CageforgeCli < Formula
       url "file://#{binary}"
-      version "1"
+      version "#{Utils.safe_popen_read(binary, "--version").split.last}"
+
+      BINARY_ALIASES = {
+        "fixture": { "cageforge-cli": ["fixture-alias"] }
+      }
+
+      def target_triple
+        "fixture"
+      end
 
       def install_binary_aliases!
+        BINARY_ALIASES.fetch(target_triple.to_sym).each do |source, names|
+          names.each { |name| bin.install_symlink bin/source.to_s => name }
+        end
       end
 
       def install
@@ -38,6 +51,15 @@ Dir.mktmpdir do |dir|
   stage.mkpath
   FileUtils.cp(binary, stage/"cageforge-cli")
   Dir.chdir(stage) { package.install }
+
+  # The fixture has a real alias. Preserve it when adding the manual.
+  if !ARGV[1] && !File.identical?(package.bin/"fixture-alias", package.bin/"cageforge-cli")
+    abort "Homebrew binary alias was lost"
+  end
+
+  package.extend(Homebrew::Assertions)
+  abort "Missing Homebrew test" unless package.test_defined?
+  Dir.chdir(root) { package.test }
 
   page = package.man1/"cageforge-cli.1"
   expected = Utils.safe_popen_read(binary, "manual", "--format", "man")

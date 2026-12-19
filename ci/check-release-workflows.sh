@@ -54,6 +54,11 @@ jq --exit-status '
     [[ "$formula" -ef "$expected" ]]
     ruby -c "$formula"
     grep -Fq 'cageforge-cli.1' "$formula"
+    grep -Fxq '  test do' "$formula"
+    if grep -Eq 'BINARY_ALIASES|target_triple|install_binary_aliases!' "$formula"; then
+        echo "unexpected alias helpers in the alias-free Homebrew formula" >&2
+        exit 1
+    fi
     diff <(grep -E ' (url|sha256) "' "$CARGO_TARGET_DIR/original.rb") <(grep -E ' (url|sha256) "' "$formula")
     for target in {aarch64,x86_64}-{apple-darwin,unknown-linux-gnu}; do
         grep -Fq "cageforge-cli-$target.tar.xz" "$formula"
