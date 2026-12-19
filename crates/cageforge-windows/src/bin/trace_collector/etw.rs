@@ -284,6 +284,7 @@ fn path(event: &EVENT_RECORD) -> Option<String> {
     let end = buf.iter().position(|&v| v == 0).unwrap_or(buf.len());
     String::from_utf16(&buf[..end]).ok()
 }
+
 // Resolve system drive aliases once per session. Keep the original name when the
 // service has no exact mapping, including volumes mounted only in the user session.
 fn drive_devices() -> Vec<(String, char)> {

@@ -16,14 +16,17 @@ impl PermissionRequest {
     fn tool_id(&self) -> PyResult<&str> {
         Ok(request_inner(self)?.tool_id())
     }
+
     /// Returns the tool version.
     fn tool_version(&self) -> PyResult<&str> {
         Ok(request_inner(self)?.tool_version())
     }
+
     /// Returns the selected platform.
     fn platform(&self) -> PyResult<&str> {
         Ok(request_inner(self)?.platform().as_str())
     }
+
     /// Returns the request digest.
     fn digest(&self) -> PyResult<String> {
         Ok(request_inner(self)?.digest())
@@ -35,6 +38,7 @@ impl PermissionRequest {
             inner: request_inner(self)?.grant_id(),
         })
     }
+
     /// Returns filesystem capabilities as `(operation, path)` pairs. Operation
     /// labels are `read`, `write`, `deny`, and `map-executable`.
     fn filesystem(&self) -> PyResult<Vec<(String, String)>> {
@@ -50,6 +54,7 @@ impl PermissionRequest {
             })
             .collect())
     }
+
     /// Returns requested network endpoints.
     fn network(&self) -> PyResult<Vec<String>> {
         Ok(request_inner(self)?

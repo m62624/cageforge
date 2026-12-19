@@ -84,6 +84,7 @@ fn quoted(path: &Path) -> io::Result<Vec<u16>> {
         .chain([0])
         .collect())
 }
+
 // An earlier installation can be repaired only when its registered binary and account match.
 fn verify(service: &Handle, expected: &[u16]) -> io::Result<()> {
     let mut bytes = 0;

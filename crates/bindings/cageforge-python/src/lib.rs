@@ -35,126 +35,147 @@ create_exception!(
     PyException,
     "Base class for errors raised by Cageforge."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeConfigurationError,
     CageforgeError,
     "The TOML configuration or runtime context is invalid."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeInitializationError,
     CageforgeError,
     "The native Cageforge backend could not be initialized."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeLaunchError,
     CageforgeError,
     "The native sandbox process could not be launched."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgePermissionError,
     CageforgeError,
     "The trusted preflight grant was missing, invalid, expired, or insufficient."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeOwnerDirectoryError,
     CageforgePermissionError,
     "The native directory could not be verified under the requested owner policy."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeEscalationError,
     CageforgePermissionError,
     "The dynamic permission escalation could not be created or authorized."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeStoreError,
     CageforgePermissionError,
     "The host-owned permission store could not complete the requested operation."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeStorePathError,
     CageforgeStoreError,
     "The persistent permission store path is invalid."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeGrantNotFoundError,
     CageforgeStoreError,
     "The requested persistent permission grant was not found."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeListingSnapshotExpiredError,
     CageforgeStoreError,
     "The permission listing changed before the next page was requested."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeInvalidGrantIdError,
     CageforgeStoreError,
     "The persistent permission grant ID is invalid."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeInvalidCursorError,
     CageforgeStoreError,
     "The persistent permission listing cursor is invalid."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeInvalidPageSizeError,
     CageforgeStoreError,
     "The persistent permission page size is invalid."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeStoreLockedError,
     CageforgeStoreError,
     "The persistent permission store lock could not be acquired."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeStoreReadError,
     CageforgeStoreError,
     "The persistent permission store could not be read."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeStoreWriteError,
     CageforgeStoreError,
     "The persistent permission store could not be written."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeStoreFormatError,
     CageforgeStoreError,
     "The persistent permission store has an invalid format."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeProcessError,
     CageforgeError,
     "A sandbox process lifecycle operation failed."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeStreamError,
     CageforgeError,
     "A sandbox standard stream operation failed."
 );
+
 create_exception!(
     cageforge._cageforge,
     CageforgeWindowsSetupError,
     CageforgeError,
     "Windows setup provisioning or verification failed."
 );
+
 create_exception!(
     cageforge._cageforge,
     UnsupportedPlatformError,
