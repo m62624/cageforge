@@ -288,15 +288,20 @@ fn saved_file_and_directory_links_cannot_redirect_read_or_replacement() {
     let root = directory(base);
     let source = base.join("work.toml");
     fs::write(&source, Preset::Build.toml()).unwrap();
-    fs::create_dir_all(&root).unwrap();
-    symlink(&source, root.join("work.toml")).unwrap();
-    assert!(
-        invoke(base, &["explain", "--saved", "work"], 2).contains("cli_saved_config_unsafe_file")
-    );
+    // Create the private directories through the CLI before testing a link.
+    // Plain create_dir_all can grant group writes under umask 0002.
+    invoke(base, &["profile", "save", "work.toml"], 0);
+    let saved = root.join("work.toml");
+    fs::remove_file(&saved).unwrap();
+    symlink(&source, &saved).unwrap();
+    let error = invoke(base, &["explain", "--saved", "work"], 2);
+    assert!(error.contains("cli_saved_config_unsafe_file"), "{error}");
     assert_eq!(invoke(base, &["profile", "list", "--saved"], 0), "");
-    invoke(base, &["profile", "save", "work.toml", "--replace"], 2);
+    let error = invoke(base, &["profile", "save", "work.toml", "--replace"], 2);
+    assert!(error.contains("cli_saved_config_unsafe_file"), "{error}");
     assert_eq!(fs::read_to_string(&source).unwrap(), Preset::Build.toml());
-    fs::remove_file(root.join("work.toml")).unwrap();
+    assert_eq!(fs::read_link(&saved).unwrap(), source);
+    fs::remove_file(&saved).unwrap();
     fs::remove_dir(&root).unwrap();
     symlink(base, &root).unwrap();
     assert!(
@@ -305,5 +310,33 @@ fn saved_file_and_directory_links_cannot_redirect_read_or_replacement() {
     );
     assert!(
         invoke(base, &["explain", "--saved", "work"], 2).contains("cli_saved_config_directory")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn group_writable_saved_directory_blocks_read_and_replacement() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let base = home.path();
+    let root = directory(base);
+    let source = base.join("work.toml");
+    fs::write(&source, Preset::Build.toml()).unwrap();
+    invoke(base, &["profile", "save", "work.toml"], 0);
+    fs::write(&source, Preset::Minimal.toml()).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o775)).unwrap();
+
+    for args in [
+        &["explain", "--saved", "work"][..],
+        &["profile", "list", "--saved"],
+        &["profile", "save", "work.toml", "--replace"],
+    ] {
+        let error = invoke(base, args, 2);
+        assert!(error.contains("cli_saved_config_directory"), "{error}");
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("work.toml")).unwrap(),
+        Preset::Build.toml()
     );
 }
