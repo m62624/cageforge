@@ -27,7 +27,6 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
@@ -877,8 +876,6 @@ pub struct PermissionStore {
     path: PathBuf,
 }
 
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
 impl std::fmt::Debug for PermissionStore {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -1305,17 +1302,19 @@ fn read_document(path: &Path) -> Result<StoreDocument, StoreError> {
 fn write_document(path: &Path, document: &StoreDocument) -> Result<(), StoreError> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).map_err(StoreError::write)?;
-    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temporary = path.with_extension(format!("json.tmp.{}.{}", std::process::id(), counter));
     let bytes = serde_json::to_vec_pretty(document).map_err(StoreError::format)?;
-    let mut options = OpenOptions::new();
-    options.create(true).truncate(true).write(true);
-    let mut file = options.open(&temporary).map_err(StoreError::write)?;
-    set_owner_only_permissions(&temporary).map_err(StoreError::write)?;
-    file.write_all(&bytes).map_err(StoreError::write)?;
-    file.sync_all().map_err(StoreError::write)?;
-    drop(file);
-    fs::rename(&temporary, path).map_err(StoreError::write)?;
+    let mut staged = tempfile::Builder::new()
+        .prefix("permissions.json.tmp.")
+        .tempfile_in(parent)
+        .map_err(StoreError::write)?;
+    set_owner_only_permissions(staged.path()).map_err(StoreError::write)?;
+    staged.write_all(&bytes).map_err(StoreError::write)?;
+    staged.as_file().sync_all().map_err(StoreError::write)?;
+    // Close the writer before replacement. TempPath owns cleanup on every error.
+    staged
+        .into_temp_path()
+        .persist(path)
+        .map_err(|error| StoreError::write(error.error))?;
     ensure_owner_only_permissions(path).map_err(StoreError::write)
 }
 
@@ -1579,4 +1578,26 @@ fn wide_path(path: &Path) -> io::Result<Vec<u16>> {
         )
     })?;
     Ok(wide_text(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{StoreError, empty_document, write_document};
+    use std::fs;
+
+    #[test]
+    fn failed_replacement_removes_only_the_staged_file() {
+        let parent = tempfile::tempdir().unwrap();
+        // A directory cannot be replaced by a regular file on any supported OS.
+        let destination = parent.path().join("permissions.json");
+        fs::create_dir(&destination).unwrap();
+        let sentinel = destination.join("keep");
+        fs::write(&sentinel, b"original").unwrap();
+
+        let result = write_document(&destination, &empty_document());
+
+        assert!(matches!(result, Err(StoreError::Write { .. })));
+        assert_eq!(fs::read(&sentinel).unwrap(), b"original");
+        assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 1);
+    }
 }
