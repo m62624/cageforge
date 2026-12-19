@@ -9,8 +9,9 @@ to select runtime files, workspace access, local IPC and network rules.
 
 ## Run without a file
 
-Start with `cageforge-cli doctor` to check local prerequisites. With
-`CAGEFORGE_CONFIG` unset, these examples need no profile file.
+Use `cageforge-cli` for an overview and `cageforge-cli doctor` to check
+your host. With `CAGEFORGE_CONFIG` unset, `cageforge-cli explain` previews
+the default policy. Pass `--` before the program and its arguments.
 
 ```sh
 # Linux or macOS with a system Python installation
@@ -43,29 +44,70 @@ pathname socket access. Neither delegation is implicit in a preset.
 
 ```sh
 cageforge-cli profile list
-cageforge-cli profile show rust
-cageforge-cli explain --preset rust -- cargo check
-cageforge-cli profile export rust > sandbox.toml
-cageforge-cli check --config sandbox.toml
-cageforge-cli run --config sandbox.toml -- cargo check
+cageforge-cli profile show build
+cageforge-cli explain --preset build
+cageforge-cli profile export read-only > sandbox.toml
+cageforge-cli explain --config sandbox.toml
 ```
 
-`minimal` reads only the platform runtime and starts in its system directory.
-`workspace` grants writes with Git metadata protected. `build` writes under
-`dist`. `python` and `node` disable bytecode writes and the compile cache,
-respectively. `rust` sets Cargo offline and allows writes under `target`.
-Presets do not search for toolchains or open home directories. For a build
-that needs extra SDKs or caches, export the profile and edit its paths.
-On Windows, set the [pipe policy](#windows-named-pipes) in the file.
+All built-ins start offline. `minimal` reads only the platform runtime
+and starts in its system directory. `read-only` also reads the workspace.
+`workspace` allows edits while protecting Git metadata. `build` allows
+writes under `dist`. Create the output directory before launch.
 
-`explain` shows policy rules with argument and environment values hidden.
+`explain` identifies the built-in policy or the TOML file and profile name.
+It hides argument and environment values. Use `--config sandbox.toml` to
+select a file. A bare path is never loaded as configuration.
+For `on-demand` and `preflight-and-on-demand`, `explain` still shows the
+policy. These modes need a host application to review new requests.
+The standalone `run` and `check` commands reject them.
+
 `check` attempts native preparation without running the program or granting
 permission. A file without a command uses a system executable as a probe.
 The CLI never discovers project files automatically. `--config` takes
 priority over `CAGEFORGE_CONFIG`. When either selects a file, put all
 permissions and environment settings in that file.
 
+## Custom profiles
+
+Start with the exported `sandbox.toml` above. For example, append these
+profiles to reuse its `read-only` policy for three different tools.
+Choose the paths and variables for your installation.
+
+```toml
+[profiles.python]
+inherits = ["read-only"]
+command.program = "python3"
+command.environment.set = { PYTHONDONTWRITEBYTECODE = "1" }
+
+[profiles.node]
+inherits = ["read-only"]
+command.program = "node"
+command.environment.set = { NODE_DISABLE_COMPILE_CACHE = "1" }
+
+[profiles.rust]
+inherits = ["read-only"]
+command.program = "cargo"
+command.environment.set = { CARGO_NET_OFFLINE = "true" }
+filesystem.rules = [{ target = "workspace", path = "target", access = "write" }]
+```
+
+```sh
+cageforge-cli explain --config sandbox.toml --profile rust -- cargo check
+cageforge-cli run --config sandbox.toml --profile python -- python3 script.py
+```
+
+Select a file profile with `--profile NAME`. The file's `default_profile`
+still selects `read-only` if you omit the name. Create `target` before
+running Cargo and grant read access to any required toolchain or cache
+outside the workspace. On Windows, set the [pipe policy](#windows-named-pipes)
+in the file.
+
 ## Offline help
+
+Human status labels use your terminal palette. `--color auto` respects
+`NO_COLOR` and leaves redirected output plain. Use `--color never` to turn
+off colors. Exported TOML, schemas and manuals always stay plain.
 
 Use `cageforge-cli --help` for a summary and `cageforge-cli run --help` for
 one command. Use `cageforge-cli manual` for the full offline reference for
@@ -382,8 +424,10 @@ code `cli_permission_approval_unavailable` distinguishes missing approval
 from an explicit owner denial (`cli_permission_denied`). Both stop before
 creating a workload.
 
-To inspect saved approvals, list one bounded page. The command prints safe
-metadata and a `next-cursor` line when another page exists:
+Use `permissions list` to inspect saved approvals for future launches.
+An empty store prints `No saved approvals.` in a terminal and no rows when
+piped. Use `explain` for the effective policy of a command. Each page shows
+safe metadata and a `next-cursor` line when another page exists.
 
 ```console
 $ cageforge-cli permissions list --permission-store /path/permissions.json --page-size 50

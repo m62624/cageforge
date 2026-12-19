@@ -325,6 +325,10 @@ impl CliError {
 
     pub(crate) fn render(&self) -> String {
         match self {
+            Self::Preflight(cageforge::PreflightError::UnsupportedMode(_)) => format!(
+                "{}\n  Use explain to inspect the policy. On-demand approval needs a host application.",
+                self.diagnostic_report().render_human()
+            ),
             #[cfg(feature = "config")]
             Self::Config(error) => format!(
                 "configuration error:\n{}",

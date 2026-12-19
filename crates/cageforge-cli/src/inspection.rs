@@ -5,7 +5,7 @@
 
 #[cfg(target_os = "linux")]
 mod host {
-    use super::{CliError, native_config, probe_program};
+    use super::{CliError, MessageStyle, native_config, probe_program};
     use cageforge::{Config, GatewayConfig, LinuxBackend, SandboxRuntime};
     use std::io::Write;
 
@@ -17,12 +17,14 @@ mod host {
         let backend = backend(GatewayConfig::default())?;
         writeln!(
             out,
-            "Bubblewrap and user namespaces: OK ({:?})",
+            "Bubblewrap and user namespaces: {} ({:?})",
+            MessageStyle::Success.paint("OK"),
             backend.bubblewrap_path()
         )?;
         writeln!(
             out,
-            "Native helper: OK ({:?})",
+            "Native helper: {} ({:?})",
+            MessageStyle::Success.paint("OK"),
             backend.hardening_helper_path()
         )?;
         let actions = std::fs::read_to_string("/proc/sys/kernel/seccomp/actions_avail")?;
@@ -33,8 +35,20 @@ mod host {
         let runtime = SandboxRuntime::from_profile(&profile, &std::env::current_dir()?, None)?;
         let support = runtime.plan(vec![probe_program()?])?.check(&backend);
         match support {
-            Ok(()) => writeln!(out, "Landlock ABI 9 offline socket support: available")?,
-            Err(e) => writeln!(out, "Optional offline socket support unavailable: {e}")?,
+            Ok(()) => writeln!(
+                out,
+                "Offline Unix sockets (optional): {}",
+                MessageStyle::Success.paint("available")
+            )?,
+            Err(error) => {
+                let report = cageforge::native_diagnostic_report(&error);
+                writeln!(
+                    out,
+                    "Offline Unix sockets (optional): {}",
+                    MessageStyle::Warning.paint("unavailable")
+                )?;
+                writeln!(out, "  {}", report.message)?;
+            }
         }
         Ok(())
     }
@@ -42,7 +56,7 @@ mod host {
 
 #[cfg(target_os = "macos")]
 mod host {
-    use super::{CliError, native_config};
+    use super::{CliError, MessageStyle, native_config};
     use cageforge::{GatewayConfig, MacosBackend};
     use std::io::Write;
 
@@ -52,7 +66,11 @@ mod host {
 
     pub(super) fn diagnose(out: &mut impl Write) -> Result<(), CliError> {
         backend(GatewayConfig::default())?;
-        writeln!(out, "Seatbelt and process identity: OK")?;
+        writeln!(
+            out,
+            "Seatbelt and process identity: {}",
+            MessageStyle::Success.paint("OK")
+        )?;
         writeln!(
             out,
             "Embedded launch helper: {:?}",
@@ -64,7 +82,7 @@ mod host {
 
 #[cfg(target_os = "windows")]
 mod host {
-    use super::{CliError, native_config, probe_program};
+    use super::{CliError, MessageStyle, native_config, probe_program};
     use cageforge::{Cageforge, GatewayConfig, WindowsBackend};
     use std::io::Write;
 
@@ -74,7 +92,11 @@ mod host {
 
     pub(super) fn diagnose(out: &mut impl Write) -> Result<(), CliError> {
         let backend = backend(GatewayConfig::default())?;
-        writeln!(out, "Windows setup and pinned runner resources: OK")?;
+        writeln!(
+            out,
+            "Windows setup and pinned runner resources: {}",
+            MessageStyle::Success.paint("OK")
+        )?;
         // Check capability availability without creating or launching any workload.
         let runtime = Cageforge::builder()
             .windows_os_pipes()
@@ -82,8 +104,16 @@ mod host {
             .net("example.com:443")
             .build()?;
         match runtime.plan(vec![probe_program()?])?.check(&backend) {
-            Ok(()) => writeln!(out, "PSEC proxy preparation: available")?,
-            Err(e) => writeln!(out, "PSEC proxy preparation unavailable: {e}")?,
+            Ok(()) => writeln!(
+                out,
+                "PSEC proxy preparation (optional): {}",
+                MessageStyle::Success.paint("available")
+            )?,
+            Err(e) => writeln!(
+                out,
+                "PSEC proxy preparation (optional): {}\n  {e}",
+                MessageStyle::Warning.paint("unavailable")
+            )?,
         }
         Ok(())
     }
@@ -94,6 +124,7 @@ use std::io::{self, Write};
 
 use cageforge::{Cageforge, FilesystemTarget, LaunchPlan, Preset, SandboxRuntime};
 
+use crate::presentation::{MessageStyle, Presentation};
 use crate::{CliError, ProfileCommand, RunArgs};
 
 fn preset(name: &str) -> Result<Preset, CliError> {
@@ -103,12 +134,20 @@ fn preset(name: &str) -> Result<Preset, CliError> {
         .ok_or(CliError::InvalidOptions)
 }
 
-pub(crate) fn profile(command: ProfileCommand) -> Result<i32, CliError> {
-    let mut out = io::stdout().lock();
+pub(crate) fn profile(
+    command: ProfileCommand,
+    presentation: &Presentation,
+) -> Result<i32, CliError> {
+    let mut out = presentation.terminal_stdout().lock();
     match command {
         ProfileCommand::List => {
             for item in Preset::ALL {
-                writeln!(out, "{:<12} {}", item.name(), item.description())?;
+                writeln!(
+                    out,
+                    "{} {}",
+                    MessageStyle::Info.paint(&format!("{:<12}", item.name())),
+                    item.description()
+                )?;
             }
         }
         ProfileCommand::Show { name } => {
@@ -116,7 +155,7 @@ pub(crate) fn profile(command: ProfileCommand) -> Result<i32, CliError> {
             writeln!(
                 out,
                 "{} · {}\n\n{}",
-                item.name(),
+                MessageStyle::Info.paint(item.name()),
                 item.description(),
                 item.toml()
             )?;
@@ -139,7 +178,12 @@ pub(crate) fn has_overrides(args: &RunArgs) -> bool {
 }
 
 pub(crate) fn builtin(args: &RunArgs) -> Result<SandboxRuntime, CliError> {
-    let selected = preset(args.preset.as_deref().unwrap_or("read-only"))?;
+    let selected = args
+        .preset
+        .as_deref()
+        .map(preset)
+        .transpose()?
+        .unwrap_or(Preset::ReadOnly);
     let mut builder = Cageforge::builder().preset(selected);
     for path in &args.read {
         builder = builder.read(path);
@@ -181,8 +225,28 @@ pub(crate) fn probe_program() -> Result<OsString, CliError> {
     }
 }
 
-pub(crate) fn explain(plan: &LaunchPlan, policy_only: bool) -> Result<i32, CliError> {
-    let out = io::stdout().lock();
+pub(crate) fn explain(
+    plan: &LaunchPlan,
+    policy_only: bool,
+    source: Option<&cageforge::ProfileSourceContext>,
+    preset_name: Option<&str>,
+    presentation: &Presentation,
+) -> Result<i32, CliError> {
+    let mut out = presentation.terminal_stdout().lock();
+    let label = MessageStyle::Info.paint("Source");
+    if let Some(source) = source {
+        write!(out, "{label}        TOML profile {:?}", source.profile())?;
+        if let Some(path) = source.config_path() {
+            write!(out, " in {path:?}")?;
+        }
+        writeln!(out)?;
+    } else {
+        writeln!(
+            out,
+            "{label}        Built-in preset {:?}",
+            preset_name.unwrap_or(Preset::ReadOnly.name())
+        )?;
+    }
     describe(out, plan, policy_only)?;
     Ok(0)
 }
@@ -197,12 +261,12 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
         writeln!(out, "Program       (not supplied)")?;
     } else {
         let count = command.command().args().len();
-        let noun = if count == 1 { "argument" } else { "arguments" };
-        writeln!(
-            out,
-            "Program       {:?} ({count} {noun} hidden)",
-            command.command().program()
-        )?;
+        write!(out, "Program       {:?}", command.command().program())?;
+        if count > 0 {
+            let noun = if count == 1 { "argument" } else { "arguments" };
+            write!(out, " ({count} {noun} hidden)")?;
+        }
+        writeln!(out)?;
     }
     for root in context.workspace_roots() {
         writeln!(out, "Workspace     {root:?}")?;
@@ -218,10 +282,22 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
         env.filters().len()
     )?;
     writeln!(out, "Stdin         {:?}", command.stdio().stdin())?;
-    writeln!(out, "Approval      {:?}", plan.approval().mode())?;
+    let approval = plan.approval().mode();
+    writeln!(out, "Approval      {approval:?}")?;
+    if matches!(
+        approval,
+        cageforge::PermissionMode::OnDemand | cageforge::PermissionMode::PreflightAndOnDemand
+    ) {
+        writeln!(
+            out,
+            "  {} On-demand approval needs a host application. CLI run and check cannot use this profile.",
+            MessageStyle::Warning.paint("Preview only.")
+        )?;
+    }
+    let label = MessageStyle::Info.paint("Network");
     writeln!(
         out,
-        "Network       {:?} (domains {:?}, local {:?})",
+        "{label}       {:?} (domains {:?}, local {:?})",
         net.mode(),
         net.domain_mode(),
         net.local_network_access()
@@ -229,13 +305,24 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
     for d in net.domains() {
         writeln!(out, "  {:?} {:?}", d.access(), d.pattern())?;
     }
-    writeln!(out, "Unix sockets  {:?}", net.unix_socket_mode())?;
+    let label = MessageStyle::Info.paint("Unix sockets");
+    writeln!(out, "{label}  {:?}", net.unix_socket_mode())?;
     for endpoint in net.local_ipc() {
         writeln!(out, "  {:?} {:?}", endpoint.access(), endpoint.endpoint())?;
     }
     #[cfg(target_os = "windows")]
-    writeln!(out, "Named pipes   {:?}", net.windows_named_pipe_mode())?;
-    writeln!(out, "Filesystem    {:?}", fs.mode())?;
+    writeln!(
+        out,
+        "{}   {:?}",
+        MessageStyle::Info.paint("Named pipes"),
+        net.windows_named_pipe_mode()
+    )?;
+    writeln!(
+        out,
+        "{}    {:?}",
+        MessageStyle::Info.paint("Filesystem"),
+        fs.mode()
+    )?;
     let mut displayed = Vec::new();
     for rule in fs.entries() {
         match rule.target() {
@@ -253,7 +340,16 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
                         let access = fs
                             .access_for_path(&path, context)
                             .map_err(io::Error::other)?;
-                        writeln!(out, "  {access:?} {path:?}")?;
+                        let access = match access {
+                            cageforge::FilesystemDecision::Write => {
+                                MessageStyle::Warning.paint("Write")
+                            }
+                            cageforge::FilesystemDecision::Deny => {
+                                MessageStyle::Error.paint("Deny")
+                            }
+                            other => format!("{other:?}"),
+                        };
+                        writeln!(out, "  {access} {path:?}")?;
                         displayed.push(path);
                     }
                 }
@@ -293,7 +389,11 @@ pub(crate) fn native_config(
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-pub(crate) fn check(plan: &LaunchPlan, policy_only: bool) -> Result<i32, CliError> {
+pub(crate) fn check(
+    plan: &LaunchPlan,
+    policy_only: bool,
+    presentation: &Presentation,
+) -> Result<i32, CliError> {
     let backend = host::backend(plan.gateway().clone())?;
     plan.check(&backend)?;
     let scope = if policy_only {
@@ -302,15 +402,16 @@ pub(crate) fn check(plan: &LaunchPlan, policy_only: bool) -> Result<i32, CliErro
         "command"
     };
     writeln!(
-        io::stdout().lock(),
-        "OK: native preparation for {scope}. No workload started or permission granted."
+        presentation.terminal_stdout(),
+        "{}: native preparation for {scope}. No workload started or permission granted.",
+        MessageStyle::Success.paint("OK")
     )?;
     Ok(0)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-pub(crate) fn doctor() -> Result<i32, CliError> {
-    let mut out = io::stdout().lock();
+pub(crate) fn doctor(presentation: &Presentation) -> Result<i32, CliError> {
+    let mut out = presentation.terminal_stdout().lock();
     writeln!(
         out,
         "Cageforge · {} {}",
@@ -326,12 +427,12 @@ pub(crate) fn doctor() -> Result<i32, CliError> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-pub(crate) fn check(_: &LaunchPlan, _: bool) -> Result<i32, CliError> {
-    doctor()
+pub(crate) fn check(_: &LaunchPlan, _: bool, presentation: &Presentation) -> Result<i32, CliError> {
+    doctor(presentation)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-pub(crate) fn doctor() -> Result<i32, CliError> {
+pub(crate) fn doctor(_: &Presentation) -> Result<i32, CliError> {
     Err(cageforge::NativeSandboxError::UnsupportedPlatform {
         target_os: std::env::consts::OS,
     }

@@ -81,6 +81,10 @@ impl Presentation {
         })
     }
 
+    pub(crate) fn is_human(&self) -> bool {
+        self.options.format == DiagnosticFormat::Human
+    }
+
     pub(crate) fn trace_enabled(&self) -> bool {
         self.options.trace.is_some()
     }
@@ -322,7 +326,7 @@ impl MessageStyle {
     pub(crate) fn paint(self, label: &str) -> String {
         let code = match self {
             Self::Info => "36",
-            Self::Warning => "38;5;214",
+            Self::Warning => "33",
             Self::Error => "31",
             Self::Success => "32",
         };

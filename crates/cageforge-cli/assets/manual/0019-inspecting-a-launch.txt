@@ -1,7 +1,13 @@
-Use explain with the same profile and argv as run to see the selected
-program, directories, environment mode, stdin, approval and access rules.
-Argument and environment values stay hidden. Paths, domains and the program
-name remain visible. A policy preview cannot predict every native denial.
+Start with cageforge-cli explain to preview the default policy. If
+CAGEFORGE_CONFIG is set, this previews the selected file instead. Use
+explain --config sandbox.toml for a trusted file. Use --preset build for a
+built-in when no file is selected. The source line identifies which policy
+supplied the rules, even if the two profiles share a name.
+
+Pass -- PROGRAM ARGS to preview a command. Check the program, directories,
+environment mode, stdin, approval and access rules. Argument and environment
+values stay hidden. Paths, domains and the program name remain visible. A
+policy preview cannot predict every native denial.
 
 Use check to resolve the inputs and attempt native preparation. A policy
 without a program uses a system program as a probe. Neither command runs the

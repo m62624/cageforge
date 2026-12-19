@@ -1,0 +1,7 @@
+Examples:
+  {example}
+  cageforge-cli {action} --config sandbox.toml -- tool arg
+
+Use --config for a trusted file and -- before a program.
+Use --profile NAME with a file or --preset NAME for a built-in.
+{note}

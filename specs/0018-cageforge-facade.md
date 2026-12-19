@@ -32,6 +32,11 @@ Relative rules resolve against the selected workspace. A builder creates an
 immutable runtime. Commands on that runtime can replace argv but cannot add
 permissions. Keep policy, context, command and gateway together for launch.
 
+With the `config` feature, `Preset` selects a general access policy
+(`Minimal`, `ReadOnly`, `Workspace` or `Build`). Built-ins supply no command
+template. To define a program and environment for a toolchain, use a trusted
+TOML file and select it with `Cageforge::from_file(path)?.profile(name)?`.
+
 `output` closes stdin, drains both pipes concurrently and retains at most
 1 MiB per stream. Report truncation separately for each stream. `status` uses
 terminal streams and respects explicitly closed input. `spawn` returns the

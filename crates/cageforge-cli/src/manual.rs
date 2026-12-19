@@ -98,17 +98,36 @@ pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
     page.paragraph("cageforge-cli [OPTIONS] COMMAND [ARGS]")?;
     if cfg!(feature = "config") {
         page.section("EXAMPLES")?;
+        #[cfg(target_os = "windows")]
+        page.entry(
+            "cageforge-cli setup status",
+            "Check the Windows setup before the first launch.",
+        )?;
+        #[cfg(target_os = "windows")]
+        page.entry(
+            crate::cli::example_command(),
+            "Run echo only if you accept Windows pipe ACLs as the boundary.",
+        )?;
+        #[cfg(not(target_os = "windows"))]
+        page.entry(
+            crate::cli::example_command(),
+            "Start with the default read-only policy.",
+        )?;
+        page.entry(
+            "cageforge-cli explain --config sandbox.toml",
+            "Preview the default profile from a trusted file.",
+        )?;
         page.entry(
             "cageforge-cli explain --preset build -- tool",
             "Preview the build policy without running the program.",
         )?;
         page.entry(
-            "cageforge-cli profile export rust",
-            "Write the built-in Cargo profile to stdout as TOML.",
+            "cageforge-cli profile export read-only > sandbox.toml",
+            "Save a starting policy for your own tools. Edit it before use.",
         )?;
         page.entry(
-            "cageforge-cli run --config sandbox.toml -- cargo test",
-            "Run the test suite with the default profile in sandbox.toml.",
+            "cageforge-cli run --config sandbox.toml -- tool arg",
+            "Run your program under the saved policy. Put its arguments after the program name.",
         )?;
         page.entry(
             "cageforge-cli permissions list --page-size 10",
@@ -130,6 +149,10 @@ pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
             }
             page.paragraph(paragraph)?;
         }
+    }
+    if let Some(backend) = cageforge::TraceBackend::current() {
+        page.section("TRACE COVERAGE")?;
+        page.paragraph(backend.coverage_hint())?;
     }
     page.section("COMMANDS")?;
     page.commands(&cli, "")?;

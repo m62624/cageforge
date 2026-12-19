@@ -135,13 +135,15 @@ save a man page or read the text in PowerShell.
 ```sh
 cageforge-cli doctor
 cageforge-cli profile list
-cageforge-cli explain --preset rust -- cargo check
-cageforge-cli profile export rust > sandbox.toml
-cageforge-cli check --config sandbox.toml
+cageforge-cli explain --preset read-only -- echo hello
+cageforge-cli profile export read-only > sandbox.toml
+cageforge-cli explain --config sandbox.toml
 ```
 
-The CLI reads a file only when you select it with `--config` or
-`CAGEFORGE_CONFIG`. With neither set, `run -- PROGRAM` uses `read-only`.
+All four built-ins start offline. With no configuration selected,
+`run -- PROGRAM` uses `read-only`. Edit the exported file to
+[create profiles for your tools](crates/cageforge-cli/README.md#custom-profiles).
+Select a trusted file with `--config` or `CAGEFORGE_CONFIG`.
 The [CLI guide](crates/cageforge-cli/README.md#run-without-a-file) shows
 path grants, network destinations and Windows IPC options.
 

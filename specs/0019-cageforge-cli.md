@@ -37,17 +37,20 @@ affect unrelated processes.
 
 ### Built-in profiles
 
-Run `profile list` to see the names and `profile show rust` to inspect a
-policy. Save the exact TOML with `profile export rust`. Edit the saved file
-and pass it with `--config`. The exported file has its own default profile.
+All four built-ins start offline. Pass the program and arguments after
+`--`. The default `read-only` profile reads the workspace and platform
+runtime. Use `minimal` to read only the runtime and start in its system
+directory.
 
-All presets start offline. `minimal` reads the platform runtime and starts
-in its system directory. `read-only` also reads the workspace. `workspace`
-allows edits while protecting Git metadata. `build` grants writes in
-`dist` and `rust` in `target`. Create output directories before launch.
-`python` disables bytecode writes, `node` disables its compile cache and
-`rust` sets Cargo offline. These three include a default program. They do
-not discover language installations or grant access to home directories.
+Use `workspace` to edit files while protecting Git metadata. For builds
+that only need to write to `dist`, create that directory first and
+select `build`.
+
+Run `profile list` to see the names and `profile show build` to inspect a
+policy. To make a profile for your own tools, save the output of
+`cageforge-cli profile export read-only` to a trusted TOML file. Set the
+program, environment and paths for your system in that file. Select it
+with `--config PATH` and, for a named profile, `--profile NAME`.
 
 Repeat `--read PATH` and `--write PATH` to add paths. Relative paths use the
 workspace and cannot contain parent traversal. Use `--net HOST` to allow
@@ -57,8 +60,14 @@ secrets. A file-based policy is required for explicit denies and approval.
 
 ### Inspecting a launch
 
-Use `explain` with the same profile and argv as `run` to see the selected
-program, directories, environment mode, stdin, approval and access rules.
+Start with `cageforge-cli explain` to preview the default policy. If
+`CAGEFORGE_CONFIG` is set, this previews the selected file instead.
+Use `explain --config sandbox.toml` for a trusted file. Use `--preset build`
+for a built-in when no file is selected. The source line identifies which
+policy supplied the rules, even if the two profiles share a name.
+
+Pass `-- PROGRAM ARGS` to preview a command. Check the program, directories,
+environment mode, stdin, approval and access rules.
 Argument and environment values stay hidden. Paths, domains and the program
 name remain visible. A policy preview cannot predict every native denial.
 
@@ -77,8 +86,11 @@ A profile with `approval.mode = "preflight"` requires approval before launch.
 Review the request at the terminal. Without a saved grant or a terminal,
 the CLI refuses the request unless a trusted host supplies `--approve`.
 This option cannot expand the profile. Only a profile with persistent
-approval saves the grant for later runs. The CLI supports `disabled` and `preflight`.
-Use a host integration for on-demand requests.
+approval saves the grant for later runs. Use `explain` to inspect any resolved approval mode. The standalone CLI
+accepts `disabled` and `preflight` for `run` and `check`. Both reject
+`on-demand` and `preflight-and-on-demand` before native preparation.
+These modes need a host application that can review requests for a
+separate launch.
 
 ### Standard input
 
@@ -106,6 +118,17 @@ JSON tracing includes recorded events for both outcomes. Use
 `--diagnostic-log PATH` to append live events as JSON Lines.
 
 ### Presentation
+
+With no arguments, show top-level help on stderr and return the usage
+status. Human usage errors show examples for the deepest recognized command.
+Use only static help text for examples. Never quote rejected arguments or
+suggest a command assembled from them. JSON reports keep the same fields
+and exit codes.
+
+Use terminal palette colors for human-readable status labels. Keep each
+result readable without color. In auto mode, check the destination stream
+and respect `NO_COLOR`. Leave profile exports, schema, manual pages, JSON,
+diagnostic files and child streams free of CLI styling.
 
 Global options precede the child argument boundary. Launch warnings appear
 once before spawn and use the selected destination. JSON warnings contain

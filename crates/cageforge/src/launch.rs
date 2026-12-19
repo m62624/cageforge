@@ -19,10 +19,10 @@ use std::thread;
 use crate::runtime::{bind_policy, runtime_context};
 use crate::{
     AccessMode, ApprovalConfig, BackendRequest, CommandRequest, DomainAccess, DomainMode,
-    DynSandbox, EffectiveSandbox, FilesystemPolicy, FilesystemRule, GatewayConfig, NetworkPolicy,
-    PathResolutionContext, PathSelector, PermissionGrant, PermissionMode, PolicyCeiling,
-    PreflightAccessError, PreflightError, PreflightIdentity, PreflightPlan, RunError,
-    RuntimeInputError, SandboxChild, SandboxExecutionError, SandboxPolicy, StdioSpec,
+    DynSandbox, EffectiveSandbox, EnvironmentSpec, FilesystemPolicy, FilesystemRule, GatewayConfig,
+    NetworkPolicy, PathResolutionContext, PathSelector, PermissionGrant, PermissionMode,
+    PolicyCeiling, PreflightAccessError, PreflightError, PreflightIdentity, PreflightPlan,
+    RunError, RuntimeInputError, SandboxChild, SandboxExecutionError, SandboxPolicy, StdioSpec,
     resolve_lexical_path,
 };
 #[cfg(feature = "config")]
@@ -355,7 +355,7 @@ impl SandboxRuntime {
         }
     }
 
-    /// The template selected by a file or tool preset, if any.
+    /// The command template from a trusted profile, if any.
     pub fn template(&self) -> Option<&CommandRequest> {
         self.0.template.as_ref()
     }
@@ -506,11 +506,8 @@ impl SandboxBuilder {
             .paths
             .iter()
             .any(|(path, access)| *access == AccessMode::Write && crate::paths_equal(path, &root));
-        let (mut fs, template) = self.base(write_workspace)?;
-        let mut env = template
-            .as_ref()
-            .map(|c| c.environment().clone())
-            .unwrap_or_default();
+        let mut fs = self.base(write_workspace)?;
+        let mut env = EnvironmentSpec::inherit_core();
         for (key, value) in self.variables {
             env = env.with_var(key, value)?;
         }
@@ -538,13 +535,12 @@ impl SandboxBuilder {
         }
         let policy = SandboxPolicy::new(fs, net);
         let (effective, ceiling) = bind_policy(&policy, &env, &roots, PermissionMode::Disabled)?;
-        let template = template.map(|t| t.with_environment(env));
         Ok(SandboxRuntime(Arc::new(RuntimeState {
             policy,
             effective,
             ceiling,
             context,
-            template,
+            template: None,
             closed_input: false,
             gateway: GatewayConfig::default(),
             approval: ApprovalConfig::default(),
@@ -552,28 +548,22 @@ impl SandboxBuilder {
         })))
     }
 
-    fn base(
-        &self,
-        write_workspace: bool,
-    ) -> Result<(FilesystemPolicy, Option<CommandRequest>), RunError> {
+    fn base(&self, write_workspace: bool) -> Result<FilesystemPolicy, RunError> {
         #[cfg(feature = "config")]
         if let Some(preset) = self.preset {
             return preset.inline_policy(write_workspace);
         }
-        Ok((
-            FilesystemPolicy::restricted([
-                FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
-                FilesystemRule::new(
-                    PathSelector::workspace_root(),
-                    if write_workspace {
-                        AccessMode::Write
-                    } else {
-                        AccessMode::Read
-                    },
-                ),
-            ]),
-            None,
-        ))
+        Ok(FilesystemPolicy::restricted([
+            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(
+                PathSelector::workspace_root(),
+                if write_workspace {
+                    AccessMode::Write
+                } else {
+                    AccessMode::Read
+                },
+            ),
+        ]))
     }
 }
 
@@ -624,6 +614,7 @@ mod tests {
             let plan = runtime.command("program").plan().unwrap();
             assert_eq!(resolved.description(), Some(preset.description()));
             assert_eq!(plan.policy(), resolved.policy());
+            assert!(resolved.command().is_none());
             assert_eq!(runtime.template(), resolved.command());
             assert_eq!(plan.approval().mode(), PermissionMode::Disabled);
         }

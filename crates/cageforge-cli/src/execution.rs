@@ -104,9 +104,9 @@ pub(crate) fn execute_inner(
             execute_run(args, Action::Check, trace.as_deref_mut(), presentation)
         }
         #[cfg(feature = "config")]
-        Command::Doctor => crate::inspection::doctor(),
+        Command::Doctor => crate::inspection::doctor(presentation),
         #[cfg(feature = "config")]
-        Command::Profile(command) => crate::inspection::profile(command),
+        Command::Profile(command) => crate::inspection::profile(command, presentation),
         #[cfg(not(feature = "config"))]
         Command::Run(_)
         | Command::Check(_)
@@ -153,7 +153,7 @@ fn execute_permissions(
     presentation: &Presentation,
 ) -> Result<i32, CliError> {
     match command {
-        PermissionsCommand::List(args) => execute_permissions_list(args),
+        PermissionsCommand::List(args) => execute_permissions_list(args, presentation),
         PermissionsCommand::Revoke(args) => execute_permissions_revoke(args, presentation),
         PermissionsCommand::RevokeAll(args) => execute_permissions_revoke_all(args, presentation),
     }
@@ -175,7 +175,10 @@ fn open_permission_store(path: Option<&Path>) -> Result<cageforge::PermissionSto
 }
 
 #[cfg(feature = "config")]
-fn execute_permissions_list(args: PermissionsListArgs) -> Result<i32, CliError> {
+fn execute_permissions_list(
+    args: PermissionsListArgs,
+    presentation: &Presentation,
+) -> Result<i32, CliError> {
     let cursor = args
         .cursor
         .as_deref()
@@ -184,8 +187,24 @@ fn execute_permissions_list(args: PermissionsListArgs) -> Result<i32, CliError> 
     let request = cageforge::GrantPageRequest::new(args.page_size, cursor)?;
     let store = open_permission_store(args.permission_store.as_deref())?;
     let page = store.list_page(request)?;
+    // Keep the tab-separated stream empty when there are no rows.
+    if page.entries().is_empty() && io::stdout().is_terminal() && presentation.is_human() {
+        let message = if args.cursor.is_none() {
+            "No saved approvals."
+        } else {
+            "No more approvals."
+        };
+        writeln!(
+            presentation.terminal_stdout(),
+            "{}",
+            MessageStyle::Info.paint(message)
+        )?;
+        return Ok(0);
+    }
+    let mut out = io::stdout().lock();
     for entry in page.entries() {
-        println!(
+        writeln!(
+            out,
             "{}\t{}\t{}\t{}\t{}\t{}\t{}",
             entry.id,
             entry.tool_id,
@@ -196,10 +215,10 @@ fn execute_permissions_list(args: PermissionsListArgs) -> Result<i32, CliError> 
             entry
                 .expires_at
                 .map_or_else(|| "-".to_owned(), |value| value.to_string()),
-        );
+        )?;
     }
     if let Some(cursor) = page.next_cursor() {
-        println!("next-cursor\t{}", cursor.to_token());
+        writeln!(out, "next-cursor\t{}", cursor.to_token())?;
     }
     Ok(0)
 }
@@ -297,6 +316,15 @@ fn execute_run(
         argv.push(crate::inspection::probe_program()?);
     }
     let launch = runtime.plan(argv)?.terminal();
+    if action == Action::Explain {
+        return crate::inspection::explain(
+            &launch,
+            missing,
+            source.as_ref(),
+            args.preset.as_deref(),
+            presentation,
+        );
+    }
     let source = source.map(|s| {
         s.with_command(
             launch
@@ -314,10 +342,8 @@ fn execute_run(
     ) {
         return Err(cageforge::PreflightError::UnsupportedMode(settings.mode()).into());
     }
-    match action {
-        Action::Explain => return crate::inspection::explain(&launch, missing),
-        Action::Check => return crate::inspection::check(&launch, missing),
-        Action::Run => {}
+    if action == Action::Check {
+        return crate::inspection::check(&launch, missing, presentation);
     }
     let approval = if let Some(digest) = digest {
         let executable_bytes = std::fs::read(std::env::current_exe()?)?;

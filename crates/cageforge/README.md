@@ -102,16 +102,19 @@ Use `.net("api.example.org")` for a restricted gateway destination.
 also require explicit `.windows_os_sockets()` delegation. A bound runtime
 accepts new argv only. An attempt to add grants fails at planning.
 
-With the `config` feature, select a trusted file or a built-in such as
-`Cageforge::builder().preset(cageforge::Preset::Rust)`.
+With the `config` feature, choose `Preset::Minimal`, `Preset::ReadOnly`,
+`Preset::Workspace` or `Preset::Build` by the filesystem access you need.
+For example, `Cageforge::builder().preset(cageforge::Preset::Build)`
+allows writes under `dist`. For a toolchain, define your own named
+profile with its paths, environment and command in a trusted TOML file.
 
 ```rust,no_run
 # #[cfg(feature = "config")]
 # fn launch() -> Result<(), cageforge::RunError> {
 use cageforge::Cageforge;
 
-let sandbox = Cageforge::from_file("sandbox.toml")?.profile("build")?;
-let status = sandbox.command("cargo").arg("build").status()?;
+let sandbox = Cageforge::from_file("sandbox.toml")?.profile("report")?;
+let status = sandbox.command("report-tool").arg("input.txt").status()?;
 println!("{status}");
 # Ok(())
 # }

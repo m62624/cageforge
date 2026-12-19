@@ -117,6 +117,11 @@ fn run_outcome() -> CliRunOutcome {
     let cli = match parsed {
         Ok(cli) => cli,
         Err(error) => {
+            if arguments.len() == 1 {
+                // With no input clap has only static help to display.
+                let _ = error.print();
+                return CliRunOutcome::Status(error.exit_code());
+            }
             if error.use_stderr() {
                 let mut presentation = Presentation::new(requested);
                 let mut report = error::usage_report(error.kind());
@@ -128,7 +133,9 @@ fn run_outcome() -> CliRunOutcome {
                         report = report.with_trace(recorder.finish());
                     }
                 }
-                presentation.report(report, None);
+                let human = (report.trace.is_none() && presentation.is_human())
+                    .then(|| cli::usage_text(&report, &arguments));
+                presentation.report(report, human);
                 return CliRunOutcome::Status(error.exit_code());
             }
             let _ = error.print();
@@ -152,17 +159,20 @@ fn run_outcome() -> CliRunOutcome {
         }
         Err(error) => {
             let mut report = error.diagnostic_report();
-            let human = if let Some(mut recorder) = recorder {
+            if let Some(mut recorder) = recorder {
                 recorder.record_failure(&report);
                 if presentation.trace_enabled() {
                     report = report.with_trace(recorder.finish());
-                    None
-                } else {
-                    Some(error.render())
                 }
-            } else {
-                Some(error.render())
-            };
+            }
+            let human = (report.trace.is_none() && presentation.is_human()).then(|| match error {
+                CliError::MissingCommand
+                | CliError::InvalidOptions
+                | CliError::PermissionStoreConfirmationRequired => {
+                    cli::usage_text(&report, &arguments)
+                }
+                _ => error.render(),
+            });
             presentation.report(report, human);
             CliRunOutcome::Status(i32::from(error.exit_code()))
         }

@@ -79,6 +79,21 @@ fn command_and_facade() {
     let doctor = cli("doctor").output().unwrap();
     assert!(doctor.status.success(), "{doctor:?}");
     assert!(String::from_utf8_lossy(&doctor.stdout).contains(std::env::consts::OS));
+    assert!(!doctor.stdout.contains(&0x1b));
+    let colored = cli("doctor").args(["--color", "always"]).output().unwrap();
+    assert!(colored.status.success(), "{colored:?}");
+    assert!(String::from_utf8_lossy(&colored.stdout).contains("\x1b[32mOK\x1b[0m"));
+    let child = cli("run")
+        .args(["--color", "always"])
+        .args(OPTIONS)
+        .args(["--", PROGRAM])
+        .args(OUTPUT)
+        .output()
+        .unwrap();
+    assert!(child.status.success(), "{child:?}");
+    assert_eq!(String::from_utf8_lossy(&child.stdout).trim(), "sandbox");
+    #[cfg(unix)]
+    assert_eq!(child.stderr, b"error");
 
     for action in ["check", "explain", "run"] {
         let result = cli(action)

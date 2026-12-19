@@ -22,8 +22,10 @@ and [Windows token and ACL checks](0016-windows-backend-implementation.md). The 
 
 For local services, name the exact absolute Unix socket path in your
 profile. An offline profile with socket grants needs Landlock ABI 9 or
-later with pathname socket enforcement. If this support is unavailable,
-use a compatible kernel. Do not enable network access as a workaround.
+later with pathname socket enforcement. `doctor` probes this specific right.
+If it is unavailable, offline commands without socket grants can still run.
+A request for a socket grant fails before launch. Use a compatible kernel
+for that profile. Do not enable network access as a workaround.
 
 ## macOS sockets
 

@@ -5,14 +5,14 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 
 /// Cageforge command-line sandbox launcher.
 #[derive(Debug, Parser)]
 #[command(
     name = "cageforge-cli",
     version,
-    about = "Run an explicit command inside a Cageforge OS sandbox",
+    about = "Run a program in a sandbox with read-only workspace access and no network by default",
     after_help = after_help(),
     subcommand_required = true,
     arg_required_else_help = true
@@ -41,31 +41,57 @@ pub struct Cli {
 /// Supported CLI operations.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Run a program with a built-in or trusted TOML profile.
+    /// Run a program under the selected policy.
+    #[command(group(launch_input()), after_help = launch_help("run"),
+        override_usage = "cageforge-cli run [OPTIONS] -- PROGRAM [ARGS...]\n       cageforge-cli run --config PATH [--profile NAME] [-- PROGRAM [ARGS...]]")]
     Run(RunArgs),
-    /// Validate a profile and native preparation without running the program.
+    /// Check sandbox support for a policy without launching.
+    #[command(group(launch_input()), after_help = launch_help("check"),
+        override_usage = "cageforge-cli check [OPTIONS] -- PROGRAM [ARGS...]\n       cageforge-cli check (--config PATH | --preset NAME) [-- PROGRAM [ARGS...]]",
+        mut_arg("approve", |a| a.hide(true)), mut_arg("permission_store", |a| a.hide(true)))]
     Check(RunArgs),
-    /// Show the selected command and resolved permissions without launching.
+    /// Show where the rules come from and what they allow.
+    #[command(after_help = launch_help("explain"),
+        override_usage = "cageforge-cli explain [OPTIONS] [-- PROGRAM [ARGS...]]",
+        mut_arg("approve", |a| a.hide(true)), mut_arg("permission_store", |a| a.hide(true)))]
     Explain(RunArgs),
     /// Check the native backend and host prerequisites.
+    #[command(
+        after_help = "Try: cageforge-cli doctor\nOptional features matter only when a profile requests them."
+    )]
     Doctor,
     /// List, inspect or export built-in profiles.
-    #[command(subcommand)]
+    #[command(
+        subcommand,
+        after_help = "Try: cageforge-cli profile list\nFor a file profile, use cageforge-cli explain --config sandbox.toml --profile NAME."
+    )]
     Profile(ProfileCommand),
     /// Print the JSON schema for Cageforge TOML profiles.
+    #[command(
+        after_help = "Try: cageforge-cli schema\nUse the schema to check TOML field names and types."
+    )]
     Schema,
     /// Read the offline manual for this operating system.
+    #[command(
+        after_help = "Try: cageforge-cli manual\nUse --format man for a section 1 manual page."
+    )]
     Manual {
         /// Select text for a terminal or man for a section 1 manual page.
         #[arg(long, value_enum, default_value_t = ManualFormat::Text)]
         format: ManualFormat,
     },
     /// Inspect and revoke host-owned persistent permission grants.
-    #[command(subcommand)]
+    #[command(
+        subcommand,
+        after_help = "Try: cageforge-cli permissions list\nUse `permissions revoke-all --yes` to remove all persistent approvals."
+    )]
     Permissions(PermissionsCommand),
     /// Provision, inspect, or remove the Windows-native Cageforge setup.
     #[cfg(target_os = "windows")]
-    #[command(subcommand)]
+    #[command(
+        subcommand,
+        after_help = "Try: cageforge-cli setup status\nRun setup install before your first launch."
+    )]
     Setup(SetupCommand),
 }
 
@@ -73,13 +99,20 @@ pub enum Command {
 #[derive(Debug, Subcommand)]
 pub enum ProfileCommand {
     /// List available profiles.
+    #[command(after_help = "Try: cageforge-cli profile list")]
     List,
     /// Describe a built-in profile and its rules.
+    #[command(
+        after_help = "Try: cageforge-cli profile show read-only\nUse profile list to see the built-in names."
+    )]
     Show {
         /// Built-in name.
         name: String,
     },
     /// Write a standalone TOML document to stdout.
+    #[command(
+        after_help = "Try: cageforge-cli profile export read-only\nSave the output to a new TOML file to customize it."
+    )]
     Export {
         /// Built-in name.
         name: String,
@@ -90,10 +123,17 @@ pub enum ProfileCommand {
 #[derive(Debug, Subcommand)]
 pub enum PermissionsCommand {
     /// List one page of safe grant summaries.
+    #[command(after_help = "Try: cageforge-cli permissions list --page-size 10")]
     List(PermissionsListArgs),
     /// Revoke one grant for future launches.
+    #[command(
+        after_help = "Use permissions list to find the grant ID.\nThen use cageforge-cli permissions revoke --id GRANT_ID."
+    )]
     Revoke(PermissionsRevokeArgs),
     /// Revoke every grant while retaining the store file.
+    #[command(
+        after_help = "Review permissions list first. Removing every approval requires --yes."
+    )]
     RevokeAll(PermissionsRevokeAllArgs),
 }
 
@@ -176,23 +216,25 @@ pub struct PermissionsRevokeAllArgs {
 #[derive(Debug, Eq, PartialEq, Subcommand)]
 pub enum SetupCommand {
     /// Create or reconcile the persistent elevated Windows setup.
+    #[command(after_help = "Usage: cageforge-cli setup install")]
     Install,
     /// Report whether the persistent Windows setup is ready.
+    #[command(after_help = "Usage: cageforge-cli setup status")]
     Status,
     /// Remove Cageforge-owned Windows setup objects after all children stop.
+    #[command(after_help = "Usage: cageforge-cli setup uninstall")]
     Uninstall,
 }
 
 /// Arguments for one sandbox instance.
 #[derive(Debug, clap::Args)]
 pub struct RunArgs {
-    /// TOML file that defines the sandbox policy.
+    /// Load a trusted TOML file. All permissions come from this file.
     #[arg(
         long,
         env = "CAGEFORGE_CONFIG",
         hide_env_values = true,
-        value_name = "PATH",
-        required_unless_present_any = ["command", "preset"]
+        value_name = "PATH"
     )]
     pub config: Option<PathBuf>,
 
@@ -200,7 +242,7 @@ pub struct RunArgs {
     #[arg(long, requires = "config", value_name = "NAME")]
     pub profile: Option<String>,
 
-    /// Use a built-in policy (default read-only).
+    /// Choose a built-in policy (default read-only).
     #[arg(long, conflicts_with = "config", value_name = "NAME")]
     pub preset: Option<String>,
 
@@ -243,7 +285,7 @@ pub struct RunArgs {
     #[arg(
         last = true,
         value_name = "PROGRAM [ARGS...]",
-        help = "Pass argv after -- without shell parsing"
+        help = "Put -- before the program and its arguments. No shell is started"
     )]
     pub command: Vec<OsString>,
 }
@@ -257,14 +299,91 @@ fn after_help() -> String {
     #[cfg(not(target_os = "windows"))]
     let (setup_example, setup_note) = ("", "");
 
-    let coverage = cageforge::TraceBackend::current()
-        .map(cageforge::TraceBackend::coverage_hint)
-        .unwrap_or_default();
-
     format!(
         include_str!("../assets/after-help.txt"),
         setup_example = setup_example,
         setup_note = setup_note,
-        coverage = coverage,
+        example = example_command(),
     )
+}
+
+fn launch_input() -> clap::ArgGroup {
+    clap::ArgGroup::new("input")
+        .args(["config", "preset", "command"])
+        .multiple(true)
+        .required(true)
+}
+
+pub(crate) fn example_command() -> &'static str {
+    #[cfg(target_os = "windows")]
+    return r"cageforge-cli run --windows-os-pipes -- C:\Windows\System32\cmd.exe /d /c echo hello";
+    #[cfg(not(target_os = "windows"))]
+    "cageforge-cli run -- echo hello"
+}
+
+fn launch_help(action: &str) -> String {
+    let example = match action {
+        "run" => example_command(),
+        "check" => "cageforge-cli check --preset read-only",
+        _ => "cageforge-cli explain --config sandbox.toml",
+    };
+    let note = if action == "run" {
+        "With approval.mode = \"preflight\", review the request before launch."
+    } else {
+        "This command never runs the program or grants approval."
+    };
+    format!(
+        include_str!("../assets/launch-help.txt"),
+        action = action,
+        example = example,
+        note = note
+    )
+}
+
+/// Use only recognized command names and static examples from the help tree.
+/// Partial matches are for guidance only. Never execute them or print their values.
+pub(crate) fn usage_text(report: &cageforge::DiagnosticReport, arguments: &[OsString]) -> String {
+    format!(
+        "[{}] {}\n\n{}",
+        report.code,
+        report.message,
+        usage_guide(arguments)
+    )
+}
+
+fn usage_guide(arguments: &[OsString]) -> String {
+    let mut root = Cli::command().ignore_errors(true);
+    let partial = root.try_get_matches_from_mut(arguments);
+    let mut command = &root;
+    let mut path = String::from("cageforge-cli");
+    if let Ok(matches) = partial {
+        let mut current = &matches;
+        while let Some((name, next)) = current.subcommand() {
+            let Some(child) = command.find_subcommand(name) else {
+                break;
+            };
+            command = child;
+            path.push(' ');
+            path.push_str(child.get_name());
+            current = next;
+        }
+    }
+    if path == "cageforge-cli" {
+        return "Try: cageforge-cli profile list\nSee cageforge-cli --help for all commands."
+            .into();
+    }
+    let mut guide = match command.get_name() {
+        "run" | "check" | "explain" => format!(
+            "Use --config for a file, or -- before a program.\n  {path} --config sandbox.toml\n  {path} -- PROGRAM [ARGS...]\nFor built-in policies, see cageforge-cli profile list."
+        ),
+        _ => command
+            .get_after_help()
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+    };
+    if !guide.is_empty() {
+        guide.push('\n');
+    }
+    guide.push_str(&format!("See {path} --help for options."));
+    guide
 }

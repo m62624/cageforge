@@ -6,6 +6,3 @@ minimal      Read only the platform runtime
 read-only    Read the workspace and platform runtime
 workspace    Edit the workspace with protected Git metadata
 build        Write build artifacts under dist
-python       Read the workspace without Python bytecode writes
-node         Read the workspace without the Node compile cache
-rust         Run Cargo offline and write artifacts under target
