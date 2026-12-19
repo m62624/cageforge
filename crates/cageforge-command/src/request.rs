@@ -7,6 +7,7 @@
 //! process handle. Policy composition and native process ownership happen in
 //! adjacent layers.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -57,6 +58,32 @@ impl CommandRequest {
             stdio: StdioSpec::default(),
             timeout: TimeoutPolicy::default(),
         }
+    }
+
+    /// Builds a request from an executable followed by its arguments.
+    /// Empty arguments are preserved. No shell parsing takes place.
+    pub fn from_argv<I, S>(argv: I) -> Result<Self, CommandError>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<OsString>,
+    {
+        command_from_argv(argv).map(Self::new)
+    }
+
+    /// Replaces the executable and arguments. Keeps the working directory,
+    /// environment, stream routing and timeout of this request.
+    pub fn with_argv<I, S>(&self, argv: I) -> Result<Self, CommandError>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<OsString>,
+    {
+        Ok(Self {
+            command: command_from_argv(argv)?,
+            working_directory: self.working_directory.clone(),
+            environment: self.environment.clone(),
+            stdio: self.stdio,
+            timeout: self.timeout,
+        })
     }
 
     /// Sets the working directory.
@@ -150,4 +177,13 @@ impl CommandRequest {
     pub fn timeout_policy(&self) -> TimeoutPolicy {
         self.timeout
     }
+}
+
+fn command_from_argv<I, S>(argv: I) -> Result<CommandSpec, CommandError>
+where
+    I: IntoIterator<Item = S>,
+    S: Into<OsString>,
+{
+    let mut parts = argv.into_iter();
+    CommandSpec::new(parts.next().ok_or(CommandError::EmptyProgram)?)?.with_args(parts)
 }

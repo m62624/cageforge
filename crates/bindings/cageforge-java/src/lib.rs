@@ -1294,27 +1294,11 @@ fn command_request(
             .clone()
             .ok_or_else(|| "profile has no command; pass a non-empty argv".to_string());
     }
-    let mut parts = argv.into_iter();
-    let Some(program) = parts.next() else {
-        return Err("command argv must not be empty".to_string());
-    };
-    let spec = cageforge::CommandSpec::new(program)
-        .and_then(|spec| spec.with_args(parts))
-        .map_err(|error| error.to_string())?;
-    let mut request =
-        cageforge::CommandRequest::new(spec).with_stdio(cageforge::StdioSpec::captured());
-    if let Some(template) = &state.profile_command {
-        request = request
-            .with_environment(template.environment().clone())
-            .with_stdio(template.stdio())
-            .with_timeout_policy(template.timeout_policy());
-        if let Some(directory) = template.working_directory() {
-            request = request
-                .with_working_directory(directory.to_path_buf())
-                .map_err(|error| error.to_string())?;
-        }
+    match &state.profile_command {
+        Some(template) => template.with_argv(argv),
+        None => cageforge::CommandRequest::from_argv(argv),
     }
-    Ok(request)
+    .map_err(|error| error.to_string())
 }
 
 fn runtime_ref(handle: jlong) -> Result<&'static RuntimeState, String> {

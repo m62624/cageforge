@@ -591,20 +591,11 @@ fn command_from_args(
             .map(|request| request.with_stdio(cageforge::StdioSpec::inherited()))
             .ok_or(CliError::MissingCommand);
     }
-    let mut parts = command.into_iter();
-    let program = parts.next().ok_or(CliError::InvalidCommand)?;
-    let command_spec = cageforge::CommandSpec::new(program)?.with_args(parts)?;
-    let mut request =
-        cageforge::CommandRequest::new(command_spec).with_stdio(cageforge::StdioSpec::inherited());
-    if let Some(template) = profile.command() {
-        request = request
-            .with_environment(template.environment().clone())
-            .with_timeout_policy(template.timeout_policy());
-        if let Some(directory) = template.working_directory() {
-            request = request.with_working_directory(directory.to_path_buf())?;
-        }
-    }
-    Ok(request)
+    let request = match profile.command() {
+        Some(template) => template.with_argv(command)?,
+        None => cageforge::CommandRequest::from_argv(command)?,
+    };
+    Ok(request.with_stdio(cageforge::StdioSpec::inherited()))
 }
 
 #[cfg(feature = "config")]
