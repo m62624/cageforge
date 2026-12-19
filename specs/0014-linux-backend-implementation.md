@@ -61,6 +61,13 @@ tmpfs. Bind roots in specificity order. Apply narrower read-only mounts and
 masks after writable parents. Remount `/` read-only last. Explicit writable
 child mounts retain their own modes.
 
+Keep each nested writable root and each intervening writable directory as
+a separate descriptor-backed mount. Do not infer write access through a
+read-only boundary, an empty mask or the private device tree. Ordinary siblings
+remain writable. Keep existing file masks and their parent directories pinned
+until the helper is ready. Recheck the device and inode of both before
+releasing the command. A sibling change alone must not invalidate the launch.
+
 Expand deny globs within the configured scan depth. Include canonical targets
 of matching symlinks. Reject unsafe or excessive expansions. Keep host runtime
 aliases when the parent mount already supplies the same access. Omit missing
@@ -181,6 +188,7 @@ Cageforge owns the implementation and uses the official Bubblewrap source.
 | Codex area under `codex-rs/` | Cageforge behavior |
 | --- | --- |
 | `sandboxing/src/manager.rs`, `linux-sandbox/src/launcher.rs` | Backend-bound preparation replaces product request translation. |
+| `linux-sandbox/src/bwrap.rs` and `helper_mounts.rs` | Anchor nested writable paths and check file-mask parent identity. Cageforge checks each fresh launch at the helper handshake without caching a prepared helper. |
 | `sandboxing/src/bwrap.rs`, `linux-sandbox/src/linux_run_main.rs` | Mounts, masks and namespace setup use pinned executables, isolated IPC, explicit capability drop and no nested user namespaces. |
 | `linux-sandbox/src/seccomp.rs`, `process-hardening/src/lib.rs` | Preserve ABI and key-request restrictions. Cageforge also covers IPC tracing, offline socket grants, lifetime tracing and a private keyring. |
 | `linux-sandbox/src/proxy_routing.rs` | Ingress uses a per-launch key, an unlinked socket and bounded relay cleanup. |
