@@ -63,8 +63,8 @@ concurrency:
 #   windows-2025       — Windows x64 and ARM64 targets
 #
 # CI routing algorithm:
-# 1. Except for catalog-only updates, main is the full quality gate: common components and their feature
-#    combinations run on every target, and every sandbox lane is selected.
+# 1. Main runs all components and backends except for catalog-only updates
+#    and verified copies of a release that already passed full CI.
 # 2. A PR confined to crates/cageforge-cli runs CLI checks on Linux, macOS,
 #    and Windows. Release-note metadata gets a syntax and category check;
 #    it can accompany a CLI change without selecting extra Rust jobs.
@@ -87,6 +87,10 @@ concurrency:
 jobs:
   changes:
     name: classify changes
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     runs-on: ubuntu-latest
     outputs:
       mode: ${{ steps.classify.outputs.mode }}
@@ -110,6 +114,12 @@ jobs:
         name: Classify changed paths
         env:
           EVENT_NAME: ${{ github.event_name }}
+          PR_BRANCH: ${{ github.head_ref }}
+          SAME_REPO_MAIN_PR: ${{ github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository }}
+          GH_TOKEN: >-
+            ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+                (github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository &&
+                 startsWith(github.head_ref, 'rc/v'))) && github.token || '' }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           MANUAL_SCOPE: ${{ inputs.scope }}
@@ -148,15 +158,17 @@ jobs:
         run: |
           python3 ci/test-ci-routing.py
           python3 ci/test-artifacts.py
-      - name: Validate release-note categories and Labeler syntax
+      - name: Validate release metadata and version synchronization
         if: >-
           steps.classify.outputs.release_metadata_changed == 'true' ||
           steps.classify.outputs.mode == 'shared' ||
-          (github.ref == 'refs/heads/main' && steps.classify.outputs.mode != 'artifact-catalog') || inputs.full
+          (github.ref == 'refs/heads/main' && steps.classify.outputs.mode != 'artifact-catalog' &&
+            steps.classify.outputs.mode != 'release-sync') || inputs.full
         run: |
           python3 -m venv "$RUNNER_TEMP/release-metadata"
           "$RUNNER_TEMP/release-metadata/bin/pip" -q install PyYAML==6.0.3
           "$RUNNER_TEMP/release-metadata/bin/python" ci/check-release-metadata.py
+          "$RUNNER_TEMP/release-metadata/bin/python" ci/test-release-sync.py
 
   cli-linux:
     name: CLI (Linux)

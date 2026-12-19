@@ -309,12 +309,27 @@ The version comes from the workspace release process. Native CI checks the
 runnable profiles on each host. The Linux service stress case uses the
 bundled feature. The config-only binary has no bundled service fixture.
 
-The release workflow follows the workspace release sequence: it prepares a
-versioned RC branch, runs reusable CI against that branch, creates the final
-tag only after CI succeeds, builds the CLI artifacts, creates and publishes the
-GitHub release, publishes the workspace's publishable crates, and opens a PR
-that synchronizes the RC version back to `main`. Separate reusable workflows
-build the Python and JVM release artifacts.
+A `pin/vX.Y.Z` tag selects the source commit. The release workflow records
+that commit and the versioned candidate commit. Full CI and the final tag
+use the recorded candidate SHA. The registry jobs wait for the CLI, Python
+and JVM builds. After all publications and the GitHub release succeed, the
+workflow opens a version-sync PR for manual squash merge.
+
+If `main` advanced, the workflow applies only the workspace version update
+to the new base. That combination requires full CI. An equal or newer
+workspace version ends synchronization without a downgrade. The published
+tag stays on the original candidate.
+
+The [sync check](../ci/release-sync.py) can reuse the completed release
+checks for a same-repository release PR and the resulting push to `main`.
+The release must be public, its publication job must identify the tagged
+candidate, and the candidate's single parent must be the unchanged base.
+Only workspace version and local dependency pins in `Cargo.toml` and
+`Cargo.lock` may change. Compare the exact Git tree, including the PR merge
+result, so a new squash commit ID is harmless. Missing evidence, a changed
+base or any different contents require normal full validation. Explicit
+full CI and sandbox requests take precedence. The required `CI passed`
+check still runs.
 
 Release artifacts are built by a tag-driven workflow from the CLI package only.
 The release candidate checks each Rust target. The CLI packaging workflow uses
