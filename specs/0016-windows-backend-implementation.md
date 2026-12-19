@@ -897,6 +897,13 @@ protocol byte under the route's handshake deadline. A client therefore cannot
 escape the pre-gateway connection bound by obtaining a route and then stalling
 before the portable gateway acquires its own per-route connection permit.
 
+Concurrent launches for one setup share a single ingress startup. A waiting
+caller has one deadline for the full lookup, covering runner bootstrap,
+authenticated pipes, receiver startup and runtime readiness. Registry
+notifications do not renew that deadline. The receiver handshake and runtime
+readiness each retain their own shorter deadline. A waiting caller that times
+out cannot publish a replacement or launch its command through another route.
+
 The process-wide ingress is shared only while at least one routed child retains
 its route. When the last route is released, the owning ingress sends an explicit
 shutdown signal and performs a bounded join. It aborts any unfinished admission
