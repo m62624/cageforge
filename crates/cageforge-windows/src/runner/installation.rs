@@ -31,3 +31,29 @@ pub(crate) struct ProtectedCredentials {
     pub(crate) online_name: String,
     pub(crate) online_password: Vec<u8>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_one_records_keep_credentials_out_of_the_runner_manifest() {
+        let manifest = serde_json::json!({
+            "version": 1, "owner_sid": "owner", "group_name": "group", "group_sid": "g",
+            "offline_name": "offline", "offline_sid": "a", "online_name": "online",
+            "online_sid": "b", "command_runner_sha256": "0".repeat(64)
+        });
+        let credentials = serde_json::json!({
+            "version": 1, "offline_name": "offline", "offline_password": [0, 255],
+            "online_name": "online", "online_password": [255, 0]
+        });
+        let runner: RunnerManifest = serde_json::from_value(manifest.clone()).unwrap();
+        let protected: ProtectedCredentials = serde_json::from_value(credentials.clone()).unwrap();
+        assert_eq!(runner.version, RUNNER_MANIFEST_VERSION);
+        assert_eq!(protected.version, CREDENTIALS_VERSION);
+        assert_eq!(serde_json::to_value(runner).unwrap(), manifest);
+        assert_eq!(serde_json::to_value(protected).unwrap(), credentials);
+        assert!(serde_json::from_value::<RunnerManifest>(credentials).is_err());
+        assert!(serde_json::from_value::<ProtectedCredentials>(manifest).is_err());
+    }
+}
