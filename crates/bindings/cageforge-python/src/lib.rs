@@ -11,9 +11,12 @@
 #![deny(missing_docs)]
 #![deny(unsafe_code)]
 
-mod process;
-
+mod error;
 mod grants;
+mod process;
+mod setup;
+
+use error::*;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
@@ -386,215 +389,6 @@ pub struct SandboxProcess {
 #[pyclass(module = "cageforge._cageforge")]
 pub struct WindowsSetup;
 
-fn configuration_error(error: impl ToString) -> PyErr {
-    CageforgeConfigurationError::new_err(error.to_string())
-}
-
-fn runtime_input_error(error: cageforge::RuntimeInputError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgeConfigurationError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-fn configuration_diagnostic_error(error: impl Into<cageforge::ReportedConfigError>) -> PyErr {
-    let error = error.into();
-    let diagnostic = error.error().diagnostic();
-    let report = error.report();
-    let exception = CageforgeConfigurationError::new_err(report.render_human());
-    Python::attach(|py| {
-        let value = exception.value(py);
-        let set_result = (|| -> PyResult<()> {
-            value.setattr("diagnostic_json", report.to_json().ok())?;
-            value.setattr("code", diagnostic.code())?;
-            value.setattr("category", diagnostic.category())?;
-            value.setattr("hint", diagnostic.hint())?;
-            value.setattr(
-                "config_path",
-                diagnostic
-                    .config_path()
-                    .map(|path| path.display().to_string()),
-            )?;
-            value.setattr("profile", diagnostic.profile())?;
-            value.setattr(
-                "platform",
-                diagnostic.platform().map(|platform| platform.as_str()),
-            )?;
-            value.setattr("field", diagnostic.field())?;
-            value.setattr("command", diagnostic.command())?;
-            value.setattr("line", diagnostic.location().map(|location| location.line))?;
-            value.setattr(
-                "column",
-                diagnostic.location().map(|location| location.column),
-            )?;
-            Ok(())
-        })();
-        if let Err(attribute_error) = set_result {
-            return attribute_error;
-        }
-        exception
-    })
-}
-
-fn initialization_error(error: impl ToString) -> PyErr {
-    CageforgeInitializationError::new_err(error.to_string())
-}
-
-fn initialization_diagnostic_error(error: cageforge::NativeSandboxError) -> PyErr {
-    let report = cageforge::native_diagnostic_report(&error);
-    attach_diagnostic_report(
-        CageforgeInitializationError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-fn launch_error(error: impl ToString) -> PyErr {
-    CageforgeLaunchError::new_err(error.to_string())
-}
-
-fn launch_diagnostic_error(
-    source: &cageforge::ProfileSourceContext,
-    command: &cageforge::CommandRequest,
-    error: &(dyn std::error::Error + 'static),
-) -> PyErr {
-    let report = cageforge::native_diagnostic_report_with_source(
-        source,
-        Some(command.command().program()),
-        error,
-    );
-    let command = display_command(command);
-    let diagnostic =
-        cageforge::config_diagnostic_for_runtime_failure(source, Some(&command), error);
-    let exception = CageforgeLaunchError::new_err(report.render_human());
-    Python::attach(|py| {
-        let value = exception.value(py);
-        let set_result = (|| -> PyResult<()> {
-            value.setattr("diagnostic_json", report.to_json().ok())?;
-            value.setattr("code", diagnostic.code())?;
-            value.setattr("category", diagnostic.category())?;
-            value.setattr("hint", diagnostic.hint())?;
-            value.setattr(
-                "config_path",
-                diagnostic
-                    .config_path()
-                    .map(|path| path.display().to_string()),
-            )?;
-            value.setattr("profile", diagnostic.profile())?;
-            value.setattr(
-                "platform",
-                diagnostic.platform().map(|platform| platform.as_str()),
-            )?;
-            value.setattr("field", diagnostic.field())?;
-            value.setattr("command", diagnostic.command())?;
-            value.setattr("line", diagnostic.location().map(|location| location.line))?;
-            value.setattr(
-                "column",
-                diagnostic.location().map(|location| location.column),
-            )?;
-            Ok(())
-        })();
-        if let Err(attribute_error) = set_result {
-            return attribute_error;
-        }
-        exception
-    })
-}
-
-fn permission_error(error: impl ToString) -> PyErr {
-    CageforgePermissionError::new_err(error.to_string())
-}
-
-fn permission_model_error(error: cageforge::PermissionError) -> PyErr {
-    let report = cageforge::permission_diagnostic_report(&error);
-    attach_diagnostic_report(
-        CageforgePermissionError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-fn preflight_permission_error(error: cageforge::PreflightError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgePermissionError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-fn preflight_permission_access_error(error: cageforge::PreflightAccessError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgePermissionError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-fn preflight_escalation_access_error(error: cageforge::PreflightAccessError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgeEscalationError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-fn escalation_model_error(error: cageforge::PermissionError) -> PyErr {
-    let report = cageforge::permission_diagnostic_report(&error);
-    attach_diagnostic_report(
-        CageforgeEscalationError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-fn preflight_escalation_error(error: cageforge::PreflightError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgeEscalationError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-fn escalation_error(error: impl ToString) -> PyErr {
-    CageforgeEscalationError::new_err(error.to_string())
-}
-
-fn store_error(error: cageforge::StoreError) -> PyErr {
-    let report = cageforge::store_diagnostic_report(&error);
-    let message = report.render_human();
-    let exception = match error {
-        cageforge::StoreError::PathNotAbsolute { .. } => CageforgeStorePathError::new_err(message),
-        cageforge::StoreError::GrantNotFound => CageforgeGrantNotFoundError::new_err(message),
-        cageforge::StoreError::ListingSnapshotExpired => {
-            CageforgeListingSnapshotExpiredError::new_err(message)
-        }
-        cageforge::StoreError::InvalidGrantId => CageforgeInvalidGrantIdError::new_err(message),
-        cageforge::StoreError::InvalidCursor => CageforgeInvalidCursorError::new_err(message),
-        cageforge::StoreError::InvalidPageSize { .. } => {
-            CageforgeInvalidPageSizeError::new_err(message)
-        }
-        cageforge::StoreError::StoreLocked { .. } => CageforgeStoreLockedError::new_err(message),
-        cageforge::StoreError::Read { .. } => CageforgeStoreReadError::new_err(message),
-        cageforge::StoreError::Write { .. } => CageforgeStoreWriteError::new_err(message),
-        cageforge::StoreError::Format { .. } => CageforgeStoreFormatError::new_err(message),
-        cageforge::StoreError::UnsupportedSchema(_)
-        | cageforge::StoreError::Poisoned
-        | cageforge::StoreError::GrantMismatch
-        | cageforge::StoreError::NonPersistentGrant => CageforgeStoreError::new_err(message),
-    };
-    attach_diagnostic_report(exception, &report)
-}
-
-fn attach_diagnostic_report(exception: PyErr, report: &cageforge::DiagnosticReport) -> PyErr {
-    Python::attach(|py| {
-        match exception
-            .value(py)
-            .setattr("diagnostic_json", report.to_json().ok())
-        {
-            Ok(()) => exception,
-            Err(error) => error,
-        }
-    })
-}
-
 fn open_journal(path: Option<&Path>) -> PyResult<Option<cageforge::TraceJournal>> {
     path.map(cageforge::TraceJournal::open)
         .transpose()
@@ -605,37 +399,6 @@ fn open_journal(path: Option<&Path>) -> PyResult<Option<cageforge::TraceJournal>
                 &report,
             )
         })
-}
-
-fn process_call_error(error: ProcessCallError) -> PyErr {
-    let report = process_call_report(&error);
-    let message = report.render_human();
-    let exception = if matches!(error, ProcessCallError::Stream(_)) {
-        CageforgeStreamError::new_err(message)
-    } else {
-        CageforgeProcessError::new_err(message)
-    };
-    attach_diagnostic_report(exception, &report)
-}
-
-fn process_call_report(error: &ProcessCallError) -> cageforge::DiagnosticReport {
-    match error {
-        ProcessCallError::Process(error) | ProcessCallError::Stream(error) => {
-            error.diagnostic_report()
-        }
-        ProcessCallError::Native(error) => cageforge::native_diagnostic_report(error),
-        ProcessCallError::CloseWithRelated { primary, secondary } => {
-            process_call_report(primary).with_related(secondary.diagnostic_report())
-        }
-    }
-}
-
-fn process_error(error: ProcessAccessError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgeProcessError::new_err(report.render_human()),
-        &report,
-    )
 }
 
 fn display_command(command: &cageforge::CommandRequest) -> String {
@@ -675,15 +438,6 @@ fn permission_set_from_parts(
         permissions = permissions.with_network(cageforge::NetworkCapability::new(endpoint)?);
     }
     Ok(permissions)
-}
-
-#[cfg(target_os = "windows")]
-fn setup_error(error: impl cageforge::BackendDiagnostic) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgeWindowsSetupError::new_err(report.render_human()),
-        &report,
-    )
 }
 
 fn permission_scope(value: &str) -> Result<cageforge::PermissionScope, cageforge::PermissionError> {
@@ -1312,118 +1066,6 @@ impl Cageforge {
         self.close()?;
         Ok(false)
     }
-}
-
-#[gen_stub_pymethods]
-#[pymethods]
-impl WindowsSetup {
-    /// Returns whether this interpreter runs on Windows.
-    #[staticmethod]
-    fn is_supported() -> bool {
-        cfg!(target_os = "windows")
-    }
-
-    /// Installs or reconciles the owner-scoped Windows boundary.
-    #[staticmethod]
-    fn install(py: Python<'_>) -> PyResult<()> {
-        windows_setup_call(py, WindowsSetupOperation::Install)
-    }
-
-    /// Returns `"missing"`, `"stale"`, or `"ready"` without provisioning.
-    #[staticmethod]
-    fn status(py: Python<'_>) -> PyResult<String> {
-        windows_setup_status(py)
-    }
-
-    /// Verifies the complete owner-scoped Windows setup.
-    #[staticmethod]
-    fn verify(py: Python<'_>) -> PyResult<()> {
-        windows_setup_call(py, WindowsSetupOperation::Verify)
-    }
-
-    /// Removes the owner-scoped Windows boundary.
-    #[staticmethod]
-    fn uninstall(py: Python<'_>) -> PyResult<()> {
-        windows_setup_call(py, WindowsSetupOperation::Uninstall)
-    }
-}
-
-enum WindowsSetupOperation {
-    Install,
-    Verify,
-    Uninstall,
-}
-
-fn windows_setup_call(py: Python<'_>, operation: WindowsSetupOperation) -> PyResult<()> {
-    if !cfg!(target_os = "windows") {
-        return Err(UnsupportedPlatformError::new_err(
-            "Windows setup is available only on Windows",
-        ));
-    }
-    let native_directory = module_native_directory(py)?;
-    py.detach(move || {
-        #[cfg(target_os = "windows")]
-        {
-            let setup_config = cageforge::WindowsSetupConfig::new()
-                .with_setup_helper_path(native_directory.join("cageforge-windows-setup.exe"))
-                .map_err(setup_error)?
-                .with_command_runner_path(
-                    native_directory.join("cageforge-windows-command-runner.exe"),
-                )
-                .map_err(setup_error)?;
-            let setup = cageforge::WindowsSetup::new(setup_config);
-            match operation {
-                WindowsSetupOperation::Install => setup.install().map(|_| ()),
-                WindowsSetupOperation::Verify => setup.verify().map(|_| ()),
-                WindowsSetupOperation::Uninstall => setup.uninstall(),
-            }
-            .map_err(setup_error)
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            let _ = native_directory;
-            let _ = operation;
-            Err(UnsupportedPlatformError::new_err(
-                "Windows setup is available only on Windows",
-            ))
-        }
-    })
-}
-
-fn windows_setup_status(py: Python<'_>) -> PyResult<String> {
-    if !cfg!(target_os = "windows") {
-        return Err(UnsupportedPlatformError::new_err(
-            "Windows setup is available only on Windows",
-        ));
-    }
-    let native_directory = module_native_directory(py)?;
-    py.detach(move || {
-        #[cfg(target_os = "windows")]
-        {
-            let setup_config = cageforge::WindowsSetupConfig::new()
-                .with_setup_helper_path(native_directory.join("cageforge-windows-setup.exe"))
-                .map_err(setup_error)?
-                .with_command_runner_path(
-                    native_directory.join("cageforge-windows-command-runner.exe"),
-                )
-                .map_err(setup_error)?;
-            match cageforge::WindowsSetup::new(setup_config)
-                .status()
-                .map_err(setup_error)?
-            {
-                cageforge::WindowsSetupStatus::Missing { .. } => Ok("missing".to_string()),
-                cageforge::WindowsSetupStatus::Stale { .. } => Ok("stale".to_string()),
-                cageforge::WindowsSetupStatus::Ready(_) => Ok("ready".to_string()),
-            }
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            let _ = native_directory;
-            Err(UnsupportedPlatformError::new_err(
-                "Windows setup is available only on Windows",
-            ))
-        }
-    })
 }
 
 /// Access required on the directory being inspected.
