@@ -203,7 +203,8 @@ jobs:
           export PATH=/home/ubuntu/.cargo/bin:$PATH
           export CAGEFORGE_REQUIRE_OFFLINE_UNIX=1
           cd "${CAGEFORGE_SOURCE_ROOT:?}"
-          cargo test --locked -p cageforge-linux --test linux_backend offline_only_connects_to_an_explicit_unix_socket -- --exact
+          cargo test --locked -p cageforge-linux --test linux_backend offline_only_connects_to_an_explicit_unix_socket -- --exact --color never --format pretty |
+              awk -v name=offline_only_connects_to_an_explicit_unix_socket '{ print } $0 == "test " name " ... ok" { passed++ } END { exit (passed != 1) }'
           GUEST
 
       - name: Run native tests inside the guest
