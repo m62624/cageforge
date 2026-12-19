@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod api;
+mod network;
+mod rejection;
+mod security;
+mod target;
+
 use cageforge_command::{EnvironmentFilterAction, EnvironmentInput, EnvironmentSpec};
 use cageforge_config::{Config, ConfigError};
 use cageforge_policy::AccessMode;
