@@ -34,7 +34,8 @@ ci = "github"
 installers = ["shell", "powershell", "homebrew", "msi"]
 tap = "m62624/homebrew-cageforge"
 publish-jobs = ["homebrew"]
-allow-dirty = ["ci"]
+# WiX includes two binaries from cageforge-windows alongside the CLI.
+allow-dirty = ["ci", "msi"]
 targets = [
     "aarch64-apple-darwin",
     "aarch64-unknown-linux-gnu",

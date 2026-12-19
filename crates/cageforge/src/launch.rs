@@ -45,16 +45,16 @@ enum CommandSource {
     Rejected,
 }
 
-/// One command with the same policy and context used for review.
-pub struct LaunchPlan {
-    runtime: SandboxRuntime,
-    command: CommandRequest,
-}
-
 /// The reviewed command, effective policy and runtime context for one launch.
 pub struct AuthorizedLaunch {
     plan: LaunchPlan,
     effective: EffectiveSandbox,
+}
+
+/// One command with the same policy and context used for review.
+pub struct LaunchPlan {
+    runtime: SandboxRuntime,
+    command: CommandRequest,
 }
 
 /// An immutable sandbox policy. Each child receives its own native boundary.
@@ -228,6 +228,29 @@ impl SandboxCommand {
     }
 }
 
+impl AuthorizedLaunch {
+    /// Borrows the authorized command and its effective policy together.
+    pub fn request(&self) -> BackendRequest<'_> {
+        BackendRequest::new(&self.plan.command, &self.effective)
+    }
+
+    /// Returns the paths used to resolve the authorized policy.
+    pub fn context(&self) -> &PathResolutionContext {
+        self.plan.context()
+    }
+
+    /// Returns the gateway configuration of this runtime.
+    pub fn gateway(&self) -> &GatewayConfig {
+        self.plan.gateway()
+    }
+
+    /// Starts the authorized command on its runtime's native backend.
+    pub fn launch(self) -> Result<CommandChild, RunError> {
+        let backend = self.plan.runtime.backend()?;
+        Ok(backend.launch(self.request(), self.context())?)
+    }
+}
+
 impl LaunchPlan {
     /// Connects terminal streams while preserving explicit null input.
     pub fn terminal(mut self) -> Self {
@@ -320,29 +343,6 @@ impl LaunchPlan {
 
     fn launch(self) -> Result<CommandChild, RunError> {
         self.into_authorized(None)?.launch()
-    }
-}
-
-impl AuthorizedLaunch {
-    /// Borrows the authorized command and its effective policy together.
-    pub fn request(&self) -> BackendRequest<'_> {
-        BackendRequest::new(&self.plan.command, &self.effective)
-    }
-
-    /// Returns the paths used to resolve the authorized policy.
-    pub fn context(&self) -> &PathResolutionContext {
-        self.plan.context()
-    }
-
-    /// Returns the gateway configuration of this runtime.
-    pub fn gateway(&self) -> &GatewayConfig {
-        self.plan.gateway()
-    }
-
-    /// Starts the authorized command on its runtime's native backend.
-    pub fn launch(self) -> Result<CommandChild, RunError> {
-        let backend = self.plan.runtime.backend()?;
-        Ok(backend.launch(self.request(), self.context())?)
     }
 }
 

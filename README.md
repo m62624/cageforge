@@ -122,7 +122,8 @@ cargo install --locked --path crates/cageforge-cli
 
 Linux needs a compatible system Bubblewrap or the verified resource selected
 by `--features linux-bundled-bubblewrap`. Linux and macOS CLI binaries embed
-their launch helpers. On Windows, complete
+their launch helpers. On Windows, also [install the two helper binaries](crates/cageforge-cli/README.md#from-source)
+from the same checkout and complete
 [first-time setup](crates/cageforge-cli/README.md#windows-first-time-setup)
 before running a command.
 

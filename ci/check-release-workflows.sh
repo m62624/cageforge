@@ -35,6 +35,20 @@ jq --exit-status '
     mkdir -p "$CARGO_TARGET_DIR/distrib"
     printf '%s\n' "$plan" > "$CARGO_TARGET_DIR/distrib/plan-dist-manifest.json"
     dist build --artifacts=lies --output-format=json > "$CARGO_TARGET_DIR/dist-manifest.json"
+    verify_dist=(python3 ci/check-dist.py "$CARGO_TARGET_DIR/distrib" "$CARGO_TARGET_DIR/dist-manifest.json" --simulated)
+    "${verify_dist[@]}"
+
+    # A valid CLI alone used to pass CI while setup and the command runner were missing.
+    installer="$CARGO_TARGET_DIR/distrib/cageforge-cli-installer.ps1"
+    cp "$installer" "$CARGO_TARGET_DIR/installer.ps1"
+    sed -i 's/cageforge-windows-setup.exe/missing.exe/g' "$installer"
+    if "${verify_dist[@]}" >"$CARGO_TARGET_DIR/error" 2>&1; then
+        echo "accepted a broken PowerShell binary list" >&2
+        exit 1
+    fi
+    grep -Fq 'Wrong archive or binaries' "$CARGO_TARGET_DIR/error"
+    mv "$CARGO_TARGET_DIR/installer.ps1" "$installer"
+
     expected="$CARGO_TARGET_DIR/distrib/cageforge-cli.rb"
     cp "$expected" "$CARGO_TARGET_DIR/original.rb"
 

@@ -49,9 +49,7 @@ const KEYCTL_JOIN_SESSION_KEYRING: libc::c_long = 1;
 
 // Linux UAPI keeps these ptrace request numbers stable across the supported
 // architectures, while libc does not expose the legacy names on aarch64.
-#[cfg(target_os = "linux")]
 const PTRACE_GETREGS_REQUEST: libc::c_uint = 12;
-#[cfg(target_os = "linux")]
 const PTRACE_SETREGS_REQUEST: libc::c_uint = 13;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

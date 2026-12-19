@@ -192,40 +192,6 @@ pub enum SavedConfigError {
     Empty,
 }
 
-#[cfg(feature = "config")]
-impl SavedConfigError {
-    fn code(&self) -> &'static str {
-        match self {
-            Self::InvalidName => "cli_saved_config_invalid_name",
-            Self::ReservedName | Self::DeviceName => "cli_saved_config_reserved",
-            Self::Exists => "cli_saved_config_exists",
-            Self::Source => "cli_saved_config_source",
-            Self::Missing => "cli_saved_config_missing",
-            Self::Directory => "cli_saved_config_directory",
-            Self::UnsafeFile => "cli_saved_config_unsafe_file",
-            Self::Empty => "cli_saved_config_empty",
-        }
-    }
-}
-
-impl From<cageforge::RunError> for CliError {
-    fn from(error: cageforge::RunError) -> Self {
-        use cageforge::RunError;
-        match error {
-            RunError::Command(e) => Self::Command(e),
-            RunError::Inputs(e) => Self::RuntimeInput(e),
-            RunError::Policy(e) => Self::Policy(e),
-            RunError::Native(e) => Self::NativeSandbox(e),
-            RunError::Execution(e) => Self::Execution(e),
-            RunError::Preflight(e) => Self::Preflight(e),
-            RunError::Io(e) => Self::Io(e),
-            #[cfg(feature = "config")]
-            RunError::Config(e) => Self::Config(e),
-            other => Self::Run(Box::new(other)),
-        }
-    }
-}
-
 impl CliError {
     pub(crate) const fn exit_code(&self) -> u8 {
         2
@@ -421,6 +387,40 @@ impl CliError {
                 format!("configuration error:\n{}", error.report().render_human())
             }
             _ => self.diagnostic_report().render_human(),
+        }
+    }
+}
+
+impl From<cageforge::RunError> for CliError {
+    fn from(error: cageforge::RunError) -> Self {
+        use cageforge::RunError;
+        match error {
+            RunError::Command(e) => Self::Command(e),
+            RunError::Inputs(e) => Self::RuntimeInput(e),
+            RunError::Policy(e) => Self::Policy(e),
+            RunError::Native(e) => Self::NativeSandbox(e),
+            RunError::Execution(e) => Self::Execution(e),
+            RunError::Preflight(e) => Self::Preflight(e),
+            RunError::Io(e) => Self::Io(e),
+            #[cfg(feature = "config")]
+            RunError::Config(e) => Self::Config(e),
+            other => Self::Run(Box::new(other)),
+        }
+    }
+}
+
+#[cfg(feature = "config")]
+impl SavedConfigError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidName => "cli_saved_config_invalid_name",
+            Self::ReservedName | Self::DeviceName => "cli_saved_config_reserved",
+            Self::Exists => "cli_saved_config_exists",
+            Self::Source => "cli_saved_config_source",
+            Self::Missing => "cli_saved_config_missing",
+            Self::Directory => "cli_saved_config_directory",
+            Self::UnsafeFile => "cli_saved_config_unsafe_file",
+            Self::Empty => "cli_saved_config_empty",
         }
     }
 }

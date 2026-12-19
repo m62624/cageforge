@@ -11,6 +11,11 @@ readme = "README.md"
 keywords = ["sandbox", "security", "cli", "process", "isolation"]
 categories = ["command-line-utilities", "os"]
 
+# cargo-dist generates the PowerShell installer and release plan from these lists.
+[package.metadata.dist.binaries]
+x86_64-pc-windows-msvc = ["cageforge-cli", "cageforge-windows-setup", "cageforge-windows-command-runner"]
+aarch64-pc-windows-msvc = ["cageforge-cli", "cageforge-windows-setup", "cageforge-windows-command-runner"]
+
 [package.metadata.wix]
 upgrade-guid = "0C5C83B7-454A-4128-A1D9-2980AF6F09E8"
 path-guid = "A0A73124-2FEB-4865-B476-9E3D4868469F"

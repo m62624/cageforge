@@ -4,3 +4,6 @@ crates/cageforge-bwrap/assets/config.h.in text eol=lf
 crates/cageforge-cli/assets/**/*.txt text eol=lf
 crates/cageforge-cli/assets/*.toml text eol=lf
 crates/cageforge-macos/assets/seatbelt/*.sbpl text eol=lf
+
+# The checked-in WiX template uses Windows line endings.
+crates/cageforge-cli/wix/main.wxs whitespace=cr-at-eol
