@@ -67,23 +67,23 @@ explicit owner-scoped operation; it refuses to remove state while a backend or
 child still holds the lifecycle boundary and never recursively deletes unknown
 files.
 
-The default release layout is:
+The Windows CLI ships both helpers beside `cageforge-cli.exe`. Applications
+can also use a separate resource directory.
 
 ```text
 application/
 ├── bin/application.exe
 └── cageforge-resources/
     ├── cageforge-windows-setup.exe
-    ├── cageforge-windows-command-runner.exe
-    └── runner-manifest.json
+    └── cageforge-windows-command-runner.exe
 ```
 
 `WindowsSetupConfig` can instead select the sibling executables or explicit
 absolute paths. Resource selection uses pinned handles. Every helper and runner
 is checked for reparse and final-path changes, hashed, and retained through the
 operation that uses it. When the
-`bundled-helpers` feature is enabled, the default configuration selects the
-release resource layout shown above; without default features, it selects the
+`bundled-helpers` feature is enabled, the default configuration checks for siblings
+first, then packaged resources; without default features, it selects the
 sibling executable layout. The feature does not embed helper binaries or turn
 an unverified pathname into a trusted executable. An application can always
 select `Bundled`, `Sibling`, or an explicit absolute path through

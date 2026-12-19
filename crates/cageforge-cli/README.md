@@ -204,13 +204,31 @@ $ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/m62624/cageforge/rele
 > powershell -ExecutionPolicy Bypass -c "irm https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.ps1 | iex"
 ```
 
-### Windows `.msi`
+PowerShell downloads the Windows ZIP for your architecture and installs all
+three executables in `$env:CARGO_HOME\bin` (default `$HOME\.cargo\bin`).
+It does not register an MSI package.
+
+### Windows `.msi` and ZIP
 
 Download `cageforge-cli-*.msi` from the
 [Cageforge releases page](https://github.com/m62624/cageforge/releases). Double-click
-the installer; Windows registers it for normal upgrades and uninstalls.
+the installer. Windows registers it for upgrades and removal. The default
+installation directory is `C:\Program Files\cageforge-cli\bin`.
 
-### `cargo binstall`
+For a portable installation, extract the entire ZIP to a trusted directory.
+Keep these files from the same release and architecture together.
+
+```text
+cageforge-cli.exe
+cageforge-windows-setup.exe
+cageforge-windows-command-runner.exe
+```
+
+The CLI looks for the helpers beside its executable, independently of your
+working directory. Finish [Windows setup](#windows-first-time-setup) after
+installing the files.
+
+### `cargo binstall` (Linux and macOS)
 
 After the first crates.io release, [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall)
 can download the prebuilt binary instead of compiling it:
@@ -231,13 +249,19 @@ $ cargo install --locked cageforge-cli
 # Linux, with the verified embedded Bubblewrap resource
 $ cargo install --locked cageforge-cli --features linux-bundled-bubblewrap
 
-# Windows and macOS use the same command on their respective runners.
+# macOS and Windows
+$ cargo install --locked cageforge-cli
+
+# Windows also needs the matching helpers
+$ cargo install --locked cageforge-windows --bin cageforge-windows-setup --bin cageforge-windows-command-runner
 ```
 
 From a local Cageforge checkout:
 
 ```console
 $ cargo install --path crates/cageforge-cli --locked
+# Windows only
+$ cargo install --path crates/cageforge-windows --locked --bin cageforge-windows-setup --bin cageforge-windows-command-runner
 ```
 
 `linux-bundled-bubblewrap` is the only platform-specific build option. It
@@ -246,6 +270,10 @@ fall back to an ordinary unsandboxed process.
 
 ### Uninstall
 
+On Windows, stop all sandboxes and run `cageforge-cli setup uninstall`
+before removing the CLI. For a Cargo installation, also run
+`cargo uninstall cageforge-windows` if you installed the helpers separately.
+
 ```console
 $ cargo uninstall cageforge-cli
 ```
@@ -253,8 +281,8 @@ $ cargo uninstall cageforge-cli
 For Homebrew use `brew uninstall cageforge-cli`. For an MSI, uninstall
 `Cageforge CLI` from Windows Installed apps. Shell and PowerShell installers do
 not install an uninstaller; remove the installed binary manually from
-`~/.cargo/bin/cageforge-cli` on Linux/macOS or
-`%USERPROFILE%\.cargo\bin\cageforge-cli.exe` on Windows.
+`~/.cargo/bin/cageforge-cli` on Linux/macOS or remove all three
+executables from the Windows installation directory.
 
 The Linux release binary is self-contained: its authenticated hardening-helper
 entry point is included in the same executable, so a separate helper binary is
@@ -272,7 +300,9 @@ the Windows resources once with administrator approval.
 
 `setup install` may show a UAC prompt. It creates or verifies the persistent
 Windows sandbox accounts, ACLs, firewall/WFP rules, protected state, and helper
-resources. Later `cageforge-cli run` invocations only verify that setup and do
+resources. It stages protected copies of both helpers under
+`%ProgramData%\Cageforge\windows-sandbox\<owner-key>\bin`.
+Later `cageforge-cli run` invocations only verify that setup and do
 not request UAC for every command. If setup is missing or stale, the CLI stops before launch. Human output
 suggests `cageforge-cli setup install`. JSON output keeps the typed diagnostic.
 

@@ -67,7 +67,10 @@ The runner checks the API again. Disabled mode has no PSEC dependency.
 Scope the group, offline and online accounts to the real user's SID. One
 persistent binding selects that owner's state root. A missing root can be
 reconciled. A malformed or redirected root cannot. The helper verifies the
-default ProgramData path independently. Create protected directories with
+default ProgramData path independently. Its default state directory is
+`%ProgramData%\Cageforge\windows-sandbox\<owner-key>`, with the key derived
+from the owner SID. Stage both verified helpers and the generated runner
+manifest under its protected `bin` directory. Create protected directories with
 their final descriptors. Reject unexpected owners, hard links, reparse points
 and final-path changes. Pin resources without write or delete sharing.
 
@@ -81,8 +84,9 @@ rule or an incomplete read-back fails setup.
 The `Bundled` setup-resource source means resources supplied by the integrating
 application's release layout, not an implicit download or an unverified
 pathname. Resolution checks the executable directory for the named helper
-first, then `cageforge-resources/<name>`, and, when the executable is under a
-`bin` directory, the adjacent package-level `cageforge-resources/<name>`.
+first. For an executable under `bin`, it then checks the adjacent package-level
+`cageforge-resources/<name>`. Finally it checks `cageforge-resources/<name>`
+under the executable directory.
 `Sibling` selects only the direct executable-directory entry. A missing
 bundled resource is a typed setup error. Whichever layout is selected, the
 resolved file is passed through the same handle-pinned reparse, final-path,
