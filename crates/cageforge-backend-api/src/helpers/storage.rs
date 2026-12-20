@@ -110,7 +110,7 @@ pub(super) fn directory(path: &Path, create: bool) -> Result<bool, HelperError> 
             None if !create => return Ok(false),
             None => {
                 #[cfg(windows)]
-                let created = super::windows::create_directory(part);
+                let created = cageforge_permissions::create_owner_directory(part);
                 #[cfg(not(windows))]
                 let created = {
                     let builder = fs::DirBuilder::new();
@@ -143,7 +143,9 @@ fn open(path: &Path, write: bool) -> Result<File, HelperError> {
         check(path, &m, false, true)?
     }
     let mut opts = OpenOptions::new();
-    opts.read(true).write(write).create(write);
+    opts.read(true).write(write);
+    #[cfg(not(windows))]
+    opts.create(write);
     #[cfg(unix)]
     opts.mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
@@ -152,6 +154,17 @@ fn open(path: &Path, write: bool) -> Result<File, HelperError> {
         use std::os::windows::fs::OpenOptionsExt;
         opts.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
     }
+    #[cfg(windows)]
+    let file = if write {
+        match cageforge_permissions::create_owner_file(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => opts.open(path)?,
+            Err(e) => return Err(e.into()),
+        }
+    } else {
+        opts.open(path)?
+    };
+    #[cfg(not(windows))]
     let file = opts.open(path)?;
     check(path, &file.metadata()?, false, true)?;
     #[cfg(windows)]
@@ -188,6 +201,10 @@ fn stage(
     bytes: &[u8],
     executable: bool,
 ) -> Result<tempfile::NamedTempFile, HelperError> {
+    #[cfg(windows)]
+    let mut temp =
+        tempfile::Builder::new().make_in(dir, cageforge_permissions::create_owner_file)?;
+    #[cfg(not(windows))]
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     temp.write_all(bytes)?;
     #[cfg(unix)]

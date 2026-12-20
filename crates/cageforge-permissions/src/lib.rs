@@ -22,9 +22,9 @@ pub use store::{
 };
 
 pub use diagnostic::{PermissionDiagnosticCategory, PermissionDiagnosticMetadata};
-#[cfg(windows)]
-pub use owner_directory::verify_owner_file;
 pub use owner_directory::{OwnerDirectoryPolicy, open_owner_directory, verify_owner_directory};
+#[cfg(windows)]
+pub use owner_directory::{create_owner_directory, create_owner_file, verify_owner_file};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

@@ -92,6 +92,13 @@ exception categories; Rust remains the validation and storage authority.
 
 ## Host-owned directories
 
+On Windows, `cageforge_permissions::create_owner_directory` and
+`create_owner_file` create one new entry under a trusted parent. They use
+the effective user SID as owner, including when the token's default owner
+is a group. Only the owner, SYSTEM and built-in Administrators have access.
+The parent must already exist. An existing entry causes an error and keeps
+its original permissions and contents.
+
 A native embedding can check the directory containing its own control state.
 `verify_owner_directory(&File, OwnerDirectoryPolicy)` inspects the open object.
 `open_owner_directory(&Path, policy)` accepts an absolute native path with a

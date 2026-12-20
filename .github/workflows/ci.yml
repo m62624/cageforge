@@ -1186,6 +1186,24 @@ jobs:
           grep -Fq 'cageforge-cli setup install' first-run.err
           grep -Fq 'windows_setup_missing' first-run.err
           test ! -s first-run.out
+      - name: Check helper cache ownership from PowerShell before setup
+        if: matrix.feature_mode == 'all-features'
+        shell: pwsh
+        run: |
+          $cli = 'target/debug/cageforge-cli.exe'
+          $cache = Join-Path $env:RUNNER_TEMP 'Cageforge first use/cache'
+          & $cli helpers embedded --directory $cache
+          if ($LASTEXITCODE) { throw 'Cannot prepare the helper cache' }
+          $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+          $entries = @(Get-Item -LiteralPath $cache) + @(Get-ChildItem -Force -LiteralPath $cache)
+          foreach ($entry in $entries) {
+            $acl = Get-Acl -LiteralPath $entry.FullName
+            if ($acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -ne $user.Value) {
+              throw "Unexpected owner for $($entry.FullName)"
+            }
+          }
+          & $cli helpers verify --directory $cache
+          if ($LASTEXITCODE) { throw 'Cannot reopen the helper cache' }
       - name: Verify native PSEC Direct on localhost
         if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
         shell: pwsh

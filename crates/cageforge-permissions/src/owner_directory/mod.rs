@@ -15,6 +15,8 @@ use std::{fs::File, io, path::Path};
 use unix as native;
 #[cfg(windows)]
 use windows as native;
+#[cfg(windows)]
+pub use windows::{create_owner_directory, create_owner_file};
 
 /// Access an embedding requires for a host-owned directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

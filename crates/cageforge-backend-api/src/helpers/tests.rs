@@ -206,7 +206,24 @@ fn ordinary_windows_path_creates_private_cache_and_inheritable_file_permissions(
         let file = fs::File::open(set.directory().join(file.name())).unwrap();
         verify_owner_file(&file, policy).unwrap();
     }
+    for name in [RECORD, ".cageforge.lock"] {
+        let path = set.directory().join(name);
+        verify_owner_file(&fs::File::open(&path).unwrap(), policy).unwrap();
+        assert_eq!(
+            cageforge_permissions::create_owner_file(&path)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+    }
+    assert_eq!(
+        cageforge_permissions::create_owner_directory(set.directory())
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
     assert_eq!(manager.resolve().unwrap(), set);
+    assert_eq!(manager.embedded().unwrap(), set);
 }
 
 #[cfg(unix)]
