@@ -310,11 +310,13 @@ fn discover_and_probe_one(
         })?;
     if bundled {
         verify_bundled_digest(&path)?;
-    }
-    probe_help(&path)?;
-    probe_namespaces(&path)?;
-    if proc_mount == ProcMountPolicy::Required {
-        probe_proc_mount(&path)?;
+    } else {
+        // Bundled resources are probed on the sealed snapshot after pin validation.
+        probe_help(&path)?;
+        probe_namespaces(&path)?;
+        if proc_mount == ProcMountPolicy::Required {
+            probe_proc_mount(&path)?;
+        }
     }
     Ok(BubblewrapSelection {
         path,
@@ -417,7 +419,7 @@ fn sha256_bytes(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn sha256_file_handle(file: &File) -> io::Result<String> {
+pub(crate) fn sha256_file_handle(file: &File) -> io::Result<String> {
     let mut file = file.try_clone()?;
     file.seek(SeekFrom::Start(0))?;
     let mut hasher = Sha256::new();
@@ -429,6 +431,7 @@ fn sha256_file_handle(file: &File) -> io::Result<String> {
         }
         hasher.update(&buffer[..read]);
     }
+    file.rewind()?;
     Ok(hasher
         .finalize()
         .iter()

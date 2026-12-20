@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Cache transactions commit the validated file list last. An interrupted
+//! transaction leaves a pending record which prevents mixed generations.
+
+use super::{HelperError, MAX_RECORD, Manifest, NEXT, NativeHelpers, RECORD};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    path::{Component, Path, PathBuf},
+};
+
+pub(super) fn root() -> Result<PathBuf, HelperError> {
+    let env = |k| {
+        std::env::var_os(k)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    #[cfg(target_os = "linux")]
+    {
+        Ok(env("XDG_DATA_HOME")
+            .or_else(|| env("HOME").map(|p| p.join(".local/share")))
+            .ok_or(HelperError::Directory)?
+            .join("cageforge/helpers"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Ok(env("HOME")
+            .ok_or(HelperError::Directory)?
+            .join("Library/Application Support/Cageforge/helpers"))
+    }
+    #[cfg(windows)]
+    {
+        Ok(env("LOCALAPPDATA")
+            .ok_or(HelperError::Directory)?
+            .join("Cageforge")
+            .join("helpers"))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let _ = env;
+        Err(HelperError::Directory)
+    }
+}
+
+pub(super) fn absolute(path: &Path) -> Result<(), HelperError> {
+    if !path.is_absolute()
+        || path.parent().is_none()
+        || path.components().any(|c| c == Component::ParentDir)
+    {
+        return Err(HelperError::Unsafe(path.to_owned()));
+    }
+    Ok(())
+}
+
+fn metadata(path: &Path) -> Result<Option<fs::Metadata>, HelperError> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.is_symlink() => Err(HelperError::Unsafe(path.into())),
+        Ok(m) => Ok(Some(m)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub(super) fn exists(path: &Path) -> Result<bool, HelperError> {
+    Ok(metadata(path)?.is_some())
+}
+
+#[cfg(unix)]
+#[allow(unsafe_code)]
+pub(super) fn uid() -> u32 {
+    // SAFETY: geteuid takes no parameters or pointers.
+    unsafe { libc::geteuid() }
+}
+
+fn check(path: &Path, m: &fs::Metadata, dir: bool, leaf: bool) -> Result<(), HelperError> {
+    if (dir && !m.is_dir()) || (!dir && !m.is_file()) {
+        return Err(HelperError::Unsafe(path.into()));
+    }
+    #[cfg(unix)]
+    {
+        // User namespaces may map the filesystem root owner to an overflow UID.
+        let system = dir && !leaf && m.uid() == fs::metadata("/")?.uid();
+        let sticky = system && m.mode() & 0o1000 != 0;
+        if (m.uid() != uid() && m.uid() != 0 && !system)
+            || (!dir && m.nlink() != 1)
+            || (!sticky && m.mode() & 0o022 != 0)
+        {
+            return Err(HelperError::Unsafe(path.into()));
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = leaf;
+        super::windows::check(path, m)?;
+    }
+    Ok(())
+}
+
+pub(super) fn directory(path: &Path, create: bool) -> Result<bool, HelperError> {
+    absolute(path)?;
+    for part in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
+        if !part.has_root() {
+            continue;
+        }
+        let m = match metadata(part)? {
+            Some(m) => m,
+            None if !create => return Ok(false),
+            None => {
+                let builder = fs::DirBuilder::new();
+                #[cfg(unix)]
+                let mut builder = builder;
+                #[cfg(unix)]
+                builder.mode(0o700);
+                match builder.create(part) {
+                    Ok(()) => (),
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+                    Err(e) => return Err(e.into()),
+                }
+                fs::symlink_metadata(part)?
+            }
+        };
+        check(part, &m, true, part == path)?;
+    }
+    cageforge_permissions::open_owner_directory(
+        path,
+        cageforge_permissions::OwnerDirectoryPolicy::ExclusiveWrite,
+    )
+    .map_err(|_| HelperError::Unsafe(path.into()))?;
+    Ok(true)
+}
+
+fn open(path: &Path, write: bool) -> Result<File, HelperError> {
+    if let Some(m) = metadata(path)? {
+        check(path, &m, false, true)?
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(write).create(write);
+    #[cfg(unix)]
+    opts.mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = opts.open(path)?;
+    check(path, &file.metadata()?, false, true)?;
+    #[cfg(windows)]
+    super::windows::verify_file(path, &file)?;
+    Ok(file)
+}
+
+pub(super) fn lock(dir: &Path) -> Result<File, HelperError> {
+    let file = open(&dir.join(".cageforge.lock"), true)?;
+    fs2::FileExt::lock_exclusive(&file)?;
+    Ok(file)
+}
+
+pub(super) fn read(path: &Path, limit: u64) -> Result<Vec<u8>, HelperError> {
+    let mut bytes = Vec::new();
+    open(path, false)?.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(HelperError::Unsafe(path.into()));
+    }
+    Ok(bytes)
+}
+
+#[cfg(unix)]
+pub(super) fn executable(path: &Path) -> Result<(), HelperError> {
+    let mode = fs::symlink_metadata(path)?.mode();
+    if mode & 0o6100 != 0o100 {
+        return Err(HelperError::Unsafe(path.into()));
+    }
+    Ok(())
+}
+
+fn stage(
+    dir: &Path,
+    bytes: &[u8],
+    executable: bool,
+) -> Result<tempfile::NamedTempFile, HelperError> {
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    temp.write_all(bytes)?;
+    #[cfg(unix)]
+    if executable {
+        use std::os::unix::fs::PermissionsExt;
+        temp.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(unix))]
+    let _ = executable;
+    temp.as_file().sync_all()?;
+    Ok(temp)
+}
+
+pub(super) fn publish(
+    dir: PathBuf,
+    manifest: Manifest,
+    content: Vec<Vec<u8>>,
+    replace: bool,
+) -> Result<NativeHelpers, HelperError> {
+    if content.len() != manifest.files.len() {
+        return Err(HelperError::InvalidManifest);
+    }
+    let set = NativeHelpers {
+        directory: dir.clone(),
+        manifest,
+    };
+    let record = set.manifest()?;
+    let pending = dir.join(NEXT);
+    let committed = dir.join(RECORD);
+    let existing = if exists(&pending)? {
+        Some(&pending)
+    } else if exists(&committed)? {
+        Some(&committed)
+    } else {
+        None
+    };
+    if let Some(path) = existing {
+        let old: Manifest = serde_json::from_slice(&read(path, MAX_RECORD)?)?;
+        if !replace
+            || old.schema != 1
+            || old.target != set.target()
+            || old.version != set.version()
+            || old
+                .files
+                .iter()
+                .map(|f| &f.name)
+                .ne(set.files().iter().map(|f| &f.name))
+        {
+            return Err(HelperError::Conflict(dir));
+        }
+    }
+    let mut staged = Vec::new();
+    for (file, bytes) in set.files().iter().zip(content) {
+        file.check(&bytes)?;
+        let path = dir.join(&file.name);
+        if let Some(m) = metadata(&path)? {
+            check(&path, &m, false, true)?;
+            if existing.is_none() {
+                return Err(HelperError::Conflict(dir));
+            }
+        }
+        staged.push((stage(&dir, &bytes, file.name != "bwrap.sha256")?, path));
+    }
+    stage(&dir, &record, false)?
+        .persist(&pending)
+        .map_err(|e| e.error)?;
+    for (temp, path) in staged {
+        if existing.is_some() {
+            temp.persist(path)
+        } else {
+            temp.persist_noclobber(path)
+        }
+        .map_err(|e| e.error)?;
+    }
+    set.verify()?;
+    fs::rename(&pending, &committed)?;
+    Ok(set)
+}
+
+pub(super) fn remove(set: &NativeHelpers) -> Result<(), HelperError> {
+    let pending = set.directory.join(NEXT);
+    fs::rename(set.directory.join(RECORD), &pending)?;
+    for file in set.files() {
+        fs::remove_file(set.directory.join(&file.name))?;
+    }
+    fs::remove_file(pending)?;
+    Ok(())
+}
+
+pub(super) fn native_binary(data: &[u8]) -> bool {
+    let arm = cfg!(target_arch = "aarch64");
+    if !arm && !cfg!(target_arch = "x86_64") {
+        return false;
+    }
+    if cfg!(target_os = "linux") {
+        data.starts_with(b"\x7fELF\x02\x01")
+            && data.get(18..20) == Some(if arm { &[183, 0] } else { &[62, 0] })
+    } else if cfg!(target_os = "macos") {
+        data.starts_with(&[0xcf, 0xfa, 0xed, 0xfe, if arm { 12 } else { 7 }, 0, 0, 1])
+    } else if cfg!(windows) && data.starts_with(b"MZ") && data.len() >= 64 {
+        let offset = u32::from_le_bytes([data[60], data[61], data[62], data[63]]) as usize;
+        data.get(offset..).is_some_and(|pe| {
+            pe.starts_with(if arm {
+                b"PE\0\0\x64\xaa"
+            } else {
+                b"PE\0\0\x64\x86"
+            })
+        })
+    } else {
+        false
+    }
+}

@@ -12,7 +12,7 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 
-EXAMPLES = Path(__file__).resolve().parents[1] / "crates/cageforge-config/examples"
+EXAMPLES = Path(__file__).resolve().parents[2] / "crates/cageforge-config/examples"
 WINDOWS = sys.platform == "win32"
 PLATFORM = {"linux": "linux", "darwin": "macos", "win32": "windows"}[sys.platform]
 
@@ -54,7 +54,7 @@ def check_child_stdin(cli, root):
     source = (EXAMPLES / "runnable" / PLATFORM / "smoke.toml").read_text(encoding="utf-8")
     if WINDOWS:
         binary = work / "stdin-probe.exe"
-        subprocess.run(["rustc", "--edition=2024", Path(__file__).with_name("binding-process-fixture.rs"),
+        subprocess.run(["rustc", "--edition=2024", Path(__file__).resolve().parents[1] / "bindings/binding-process-fixture.rs",
                         "-o", binary], check=True)
         command = [binary, "stdin-probe"]
     else:

@@ -22,6 +22,7 @@ mod diagnostic;
 mod error;
 mod filesystem;
 mod firewall_contract;
+mod helpers;
 mod kernel_file;
 mod local_ipc;
 mod named_capability;
@@ -40,6 +41,9 @@ mod win;
 pub(crate) use setup::pinned::file as setup_pinned_file;
 
 pub use backend::WindowsBackend;
+pub use cageforge_backend_api::{
+    HelperError, HelperFile, HelperManager, HelperSource, HelperStatus, NativeHelpers,
+};
 pub use config::{
     CommandRunnerSource, SetupHelperSource, WindowsBackendConfig, WindowsSetupConfig,
     WindowsStateDirectorySource,
@@ -52,6 +56,7 @@ pub use error::{
     WindowsNetworkRuntimeFailure, WindowsRunnerProtocolError, WindowsSetupError,
     WindowsSetupVerificationError, WindowsStandardStreamError,
 };
+pub use helpers::helpers;
 
 pub use process::WindowsChild;
 pub use runner::protocol::{

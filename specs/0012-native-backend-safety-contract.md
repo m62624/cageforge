@@ -66,3 +66,11 @@ Each native backend must add tests on its own operating-system runner for:
 - unsupported capability paths returning typed errors.
 
 These tests cannot be replaced by portable lexical unit tests.
+
+## Native helper distribution
+
+Treat helper selection as host authority. Reject unknown provenance, wrong
+architecture and unsafe paths before execution. A writable manifest next
+to an executable cannot authorize it. Pin the checked bytes through handoff.
+Never widen the workload's filesystem policy to make a helper accessible.
+See the [resource lifecycle](0027-native-helper-distribution.md).

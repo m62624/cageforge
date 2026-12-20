@@ -25,6 +25,7 @@ report_memory_on_failure() {
 trap report_memory_on_failure EXIT
 free -m
 
+python3 ci/dist/prepare-native-helpers.py
 cargo fmt --all -- --check
 cargo clippy -p cageforge-bwrap --all-targets --locked -- -D warnings
 
@@ -51,7 +52,7 @@ cargo test -p cageforge --no-default-features --locked
 echo 'Running the CLI checks with the config feature.'
 cargo clippy -p cageforge-cli --no-default-features --features config --all-targets --locked -- -D warnings
 cargo test -p cageforge-cli --no-default-features --features config --locked
-bash ci/check-profile-launch.sh
+bash ci/cli/check-profile-launch.sh
 cargo doc -p cageforge-cli --no-default-features --features config --no-deps --locked
 
 echo 'Running the CLI checks with the bundled Bubblewrap feature.'

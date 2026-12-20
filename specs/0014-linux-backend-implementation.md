@@ -193,3 +193,11 @@ Cageforge owns the implementation and uses the official Bubblewrap source.
 | `linux-sandbox/src/seccomp.rs`, `process-hardening/src/lib.rs` | Preserve ABI and key-request restrictions. Cageforge also covers IPC tracing, offline socket grants, lifetime tracing and a private keyring. |
 | `linux-sandbox/src/proxy_routing.rs` | Ingress uses a per-launch key, an unlinked socket and bounded relay cleanup. |
 | `bwrap` | The separately licensed source and staging process follow [the build contract](0015-bundled-bubblewrap.md). |
+
+## Native helper distribution
+
+Codex's Linux launcher can dispatch through its current executable. Cageforge
+uses the separate `cageforge-linux-helper` executable for the CLI and facade.
+Keep the authenticated handoff, sealed snapshots, seccomp and namespace checks.
+Verify managed snapshots against the selected digests before use.
+See the [resource lifecycle](0027-native-helper-distribution.md).

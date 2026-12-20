@@ -125,7 +125,12 @@ impl ControlledDescriptors {
 
 impl LinuxBackend {
     /// Constructs a backend and verifies Bubblewrap's required namespace API.
-    pub fn new(config: LinuxBackendConfig) -> Result<Self, LinuxBackendError> {
+    pub fn new(mut config: LinuxBackendConfig) -> Result<Self, LinuxBackendError> {
+        if config.automatic
+            && let Some(set) = crate::helpers().automatic()?
+        {
+            config = config.with_helpers(&set)?;
+        }
         if !cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
             return Err(LinuxBackendError::UnsupportedSeccompArchitecture {
                 architecture: std::env::consts::ARCH.to_string(),
@@ -154,10 +159,27 @@ impl LinuxBackend {
             config.proc_mount(),
         )?;
         let bubblewrap_file = open_pinned(&bubblewrap)?;
+        if bubblewrap.bundled
+            && let Some(set) = &config.helpers
+            && set.files().iter().any(|f| f.name() == "bwrap")
+        {
+            set.check_digest(
+                "bwrap",
+                &crate::bwrap::sha256_file_handle(&bubblewrap_file)
+                    .map_err(crate::HelperError::Io)?,
+            )?;
+        }
         probe_pinned(&bubblewrap_file, config.proc_mount())?;
         let bubblewrap_file = Arc::new(bubblewrap_file);
         let hardening_helper =
             discover_hardening_helper(config.hardening_helper(), resource_directory.as_deref())?;
+        if let Some(set) = &config.helpers {
+            set.check_digest(
+                "cageforge-linux-helper",
+                &crate::bwrap::sha256_file_handle(&hardening_helper.file)
+                    .map_err(crate::HelperError::Io)?,
+            )?;
+        }
         let hardening_helper_path = hardening_helper.path;
         let hardening_helper_file = Arc::new(hardening_helper.file);
         Ok(Self {

@@ -23,8 +23,6 @@ jobs:
             runner: ubuntu-24.04
             rust_target: x86_64-unknown-linux-gnu
             feature_args: --features linux-bundled-bubblewrap
-            helper_package: cageforge-linux
-            helper_args: "--bin cageforge-linux-helper"
             library: libcageforge_java.so
             helper: cageforge-linux-helper
           - resource: linux-aarch64
@@ -32,40 +30,30 @@ jobs:
             runner: ubuntu-24.04-arm
             rust_target: aarch64-unknown-linux-gnu
             feature_args: --features linux-bundled-bubblewrap
-            helper_package: cageforge-linux
-            helper_args: "--bin cageforge-linux-helper"
             library: libcageforge_java.so
             helper: cageforge-linux-helper
           - resource: macos-x86_64
             arch: x86_64
             runner: macos-26-intel
             rust_target: x86_64-apple-darwin
-            helper_package: cageforge-macos
-            helper_args: "--bin cageforge-macos-helper"
             library: libcageforge_java.dylib
             helper: cageforge-macos-helper
           - resource: macos-aarch64
             arch: aarch64
             runner: macos-26
             rust_target: aarch64-apple-darwin
-            helper_package: cageforge-macos
-            helper_args: "--bin cageforge-macos-helper"
             library: libcageforge_java.dylib
             helper: cageforge-macos-helper
           - resource: windows-x86_64
             arch: x86_64
             runner: windows-2025
             rust_target: x86_64-pc-windows-msvc
-            helper_package: cageforge-windows
-            helper_args: "--bin cageforge-windows-setup --bin cageforge-windows-command-runner"
             library: cageforge_java.dll
             helper: cageforge-windows-setup.exe
           - resource: windows-aarch64
             arch: aarch64
             runner: windows-2025
             rust_target: aarch64-pc-windows-msvc
-            helper_package: cageforge-windows
-            helper_args: "--bin cageforge-windows-setup --bin cageforge-windows-command-runner"
             library: cageforge_java.dll
             helper: cageforge-windows-setup.exe
     runs-on: ${{ matrix.runner }}
@@ -91,21 +79,23 @@ jobs:
         if: startsWith(matrix.resource, 'linux-')
         run: |
           set -euo pipefail
-          output_dir="crates/cageforge-bwrap/assets/linux-${{ matrix.arch }}"
+          output_dir="$RUNNER_TEMP/bwrap-check"
           mkdir -p "$output_dir"
           cargo run --locked --release -p cageforge-bwrap -- \
             --output "$output_dir/bwrap"
+          (cd "$output_dir" && echo "$(cat bwrap.sha256)  bwrap" | sha256sum -c -)
+      - uses: actions/download-artifact@v8
+        with:
+          name: helpers-${{ matrix.rust_target }}
+          path: helpers
+      - name: Verify release helpers and stage their pins
+        run: python3 ci/dist/prepare-native-helpers.py --target ${{ matrix.rust_target }} --stage helpers
       - name: Build the JNI library
         run: |
           set -euo pipefail
           cargo build --locked --release -p cageforge-java \
             --target "${{ matrix.rust_target }}" \
             --no-default-features ${{ matrix.feature_args }}
-      - name: Build the platform helpers
-        run: |
-          set -euo pipefail
-          cargo build --locked --release -p "${{ matrix.helper_package }}" \
-            --target "${{ matrix.rust_target }}" ${{ matrix.helper_args }}
       - name: Stage the target resource directory
         run: |
           set -euo pipefail
@@ -113,13 +103,16 @@ jobs:
           output_dir="bundle/META-INF/native/${{ matrix.resource }}"
           mkdir -p "$output_dir"
           cp "$source_dir/${{ matrix.library }}" "$output_dir/"
+          if [[ "$RUNNER_OS" != Windows ]]; then
+            chmod +x helpers/cageforge-*-helper
+          fi
           case "${{ matrix.resource }}" in
             linux-*|macos-*)
-              cp "$source_dir/${{ matrix.helper }}" "$output_dir/"
+              cp "helpers/${{ matrix.helper }}" "$output_dir/"
               ;;
             windows-*)
-              cp "$source_dir/cageforge-windows-setup.exe" "$output_dir/"
-              cp "$source_dir/cageforge-windows-command-runner.exe" "$output_dir/"
+              cp "helpers/cageforge-windows-setup.exe" "$output_dir/"
+              cp "helpers/cageforge-windows-command-runner.exe" "$output_dir/"
               ;;
           esac
           if [[ "${{ matrix.resource }}" == linux-* ]]; then

@@ -2,6 +2,8 @@
 
 #[path = "cli/guidance.rs"]
 mod guidance;
+#[path = "cli/helpers.rs"]
+mod helpers;
 
 #[cfg(all(
     feature = "config",
@@ -171,6 +173,7 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
         "BUILT-IN PROFILES",
         "SAVED CONFIGURATIONS",
         "CONFIGURATION DIRECTORY",
+        "NATIVE HELPERS",
         "INSPECTION",
         "ARGUMENTS",
         "ACCESS",
@@ -567,11 +570,14 @@ fn no_command_is_a_usage_error() {
 #[test]
 fn parses_windows_setup_commands() {
     for (arguments, expected) in [
-        (["cageforge-cli", "setup", "install"], SetupCommand::Install),
+        (
+            ["cageforge-cli", "setup", "install"],
+            SetupCommand::Install { helpers_dir: None },
+        ),
         (["cageforge-cli", "setup", "status"], SetupCommand::Status),
         (
             ["cageforge-cli", "setup", "uninstall"],
-            SetupCommand::Uninstall,
+            SetupCommand::Uninstall { helpers_dir: None },
         ),
     ] {
         let cli = Cli::try_parse_from(arguments).expect("valid Windows setup command");
@@ -585,8 +591,8 @@ fn parses_windows_setup_commands() {
 #[cfg(all(feature = "linux-bundled-bubblewrap", target_os = "linux"))]
 #[test]
 fn service_startup_trace_preserves_config_read_outcomes() {
-    let script =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ci/service-startup-trace.py");
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../ci/cli/service-startup-trace.py");
     let status = ProcessCommand::new("python3")
         .arg(script)
         .arg(env!("CARGO_BIN_EXE_cageforge-cli"))
@@ -599,7 +605,7 @@ fn service_startup_trace_preserves_config_read_outcomes() {
 #[test]
 fn configuration_examples_launch_native_commands() {
     let script =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ci/config-examples.py");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ci/cli/config-examples.py");
     let status = ProcessCommand::new("python3")
         .arg(script)
         .arg(env!("CARGO_BIN_EXE_cageforge-cli"))
@@ -612,7 +618,8 @@ fn configuration_examples_launch_native_commands() {
 #[cfg(all(feature = "linux-bundled-bubblewrap", target_os = "linux"))]
 #[test]
 fn build_profile_clones_and_builds_with_a_cold_cache() {
-    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ci/build-profile.py");
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ci/cli/build-profile.py");
     let status = ProcessCommand::new("python3")
         .arg(script)
         .arg(env!("CARGO_BIN_EXE_cageforge-cli"))
@@ -623,7 +630,7 @@ fn build_profile_clones_and_builds_with_a_cold_cache() {
 
 #[cfg(all(feature = "linux-bundled-bubblewrap", target_os = "linux"))]
 #[test]
-fn linux_cli_starts_a_sandbox_with_its_self_hosted_helper_entrypoint() {
+fn linux_cli_starts_a_sandbox_with_its_embedded_native_helper() {
     let workspace = TempDir::new().expect("temporary workspace");
     let config = workspace.path().join("sandbox.toml");
     let workspace_path = workspace.path().to_str().expect("UTF-8 workspace path");

@@ -21,7 +21,7 @@ from uuid import uuid4
 from urllib.parse import urlsplit
 from urllib.request import HTTPSHandler, ProxyHandler, build_opener
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 OS = {"linux": "linux", "win32": "windows", "darwin": "macos"}[sys.platform]
 
 

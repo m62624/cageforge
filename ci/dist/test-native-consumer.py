@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Use a private, local Cargo index of the exact .crate archives from the release gate."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def run(command, directory, **kwargs):
+    subprocess.run(command, cwd=directory, check=True, **kwargs)
+
+
+def registry(staged, root):
+    index = root / "index"
+    index.mkdir()
+    (index / "config.json").write_text(json.dumps({
+        "dl": staged.as_uri() + "/{crate}-{version}.crate"
+    }))
+    for source in (staged / "index/ca/ge").glob("cageforge*"):
+        entry = json.loads(source.read_text())
+        name = entry["name"]
+        archive = staged / f'{name}-{entry["vers"]}.crate'
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != entry["cksum"]:
+            raise ValueError(f"Unverified package {name}")
+        for dep in entry["deps"]:
+            if (dep.get("package") or dep["name"]).startswith("cageforge"):
+                dep["registry"] = None
+        dest = index / "ca/ge" / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(json.dumps(entry) + "\n")
+    run(["git", "init", "-q"], index)
+    run(["git", "add", "."], index)
+    run(["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
+         "-c", "commit.gpgsign=false", "commit", "-qm", "Local registry"], index)
+    return index.as_uri()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("registry", type=Path)
+    parser.add_argument("--build-only", action="store_true")
+    args = parser.parse_args()
+    staged = args.registry.resolve(strict=True)
+    release = json.loads((staged / "index/ca/ge/cageforge").read_text())["vers"]
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp).resolve()
+        app = root / "consumer"
+        app.mkdir()
+        url = registry(staged, root)
+        (app / ".cargo").mkdir()
+        (app / ".cargo/config.toml").write_text(f'[registries.staged]\nindex = "{url}"\n')
+        (app / "Cargo.toml").write_text(
+            '[package]\nname="consumer"\nversion="0.0.0"\nedition="2024"\n'
+            f'[dependencies]\ncageforge={{version="={release}", registry="staged"}}\n'
+        )
+        shutil.copyfile(ROOT / "Cargo.lock", app / "Cargo.lock")
+        (app / "src").mkdir()
+        shutil.copyfile(ROOT / "ci/dist/native-consumer.rs", app / "src/main.rs")
+        build = root / "build"
+        run(["cargo", "build", "--target-dir", build], app)
+        metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--format-version", "1", "--locked"], cwd=app))
+        for package in metadata["packages"]:
+            if package["name"].startswith("cageforge") and package["source"] != "registry+" + url:
+                raise ValueError(f"Wrong package source: {package['name']} {package['source']}")
+        if args.build_only:
+            return
+        binary = "consumer.exe" if os.name == "nt" else "consumer"
+        isolated = root / "isolated"
+        isolated.mkdir()
+        shutil.copy2(build / "debug" / binary, isolated / binary)
+        shutil.rmtree(build)
+        shutil.rmtree(app)
+        home = root / "home"
+        home.mkdir()
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CARGO", "RUST"))}
+        env.update(HOME=str(home), XDG_DATA_HOME=str(home), LOCALAPPDATA=str(home),
+                   PATH=os.environ.get("SystemRoot", "C:\\Windows") + "\\System32" if os.name == "nt" else "/usr/bin:/bin",
+                   HTTPS_PROXY="http://127.0.0.1:1", HTTP_PROXY="http://127.0.0.1:1")
+        if shutil.which("cageforge-cli", path=env["PATH"]) or shutil.which("cargo", path=env["PATH"]):
+            env["PATH"] = str(isolated)
+        run([str(isolated / binary)], isolated, env=env, timeout=180)
+
+
+if __name__ == "__main__":
+    main()

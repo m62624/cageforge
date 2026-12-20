@@ -281,6 +281,10 @@ impl WindowsSetup {
         let details = marker.into_details(state_directory);
         verify_accounts(&details)?;
         crate::setup::verification::verify(&details, marker_file)?;
+        self.check_pair(
+            details.setup_helper_sha256(),
+            details.command_runner_sha256(),
+        )?;
         Ok(WindowsSetupStatus::Ready(Box::new(details)))
     }
 
@@ -362,18 +366,50 @@ impl WindowsSetup {
         }
     }
 
+    fn check_pair(&self, setup: &str, runner: &str) -> Result<(), WindowsSetupError> {
+        for (index, (name, actual)) in [(SETUP_HELPER_NAME, setup), (COMMAND_RUNNER_NAME, runner)]
+            .into_iter()
+            .enumerate()
+        {
+            if let Some(pins) = self.config.digests {
+                let expected: String = pins[index].iter().map(|b| format!("{b:02x}")).collect();
+                if expected != actual {
+                    return Err(crate::HelperError::Checksum(name.into()).into());
+                }
+            } else if let Some(set) = &self.config.helpers {
+                set.check_digest(name, actual)?;
+            } else {
+                crate::helpers().verify_release_file(name, actual)?;
+            }
+        }
+        Ok(())
+    }
+
     fn run_helper(&self, operation: SetupOperation) -> Result<(), WindowsSetupError> {
         let owner_sid = crate::win::current_user_sid()
             .map_err(|source| WindowsSetupError::CurrentUserSid { source })?;
         let state_directory = self.state_directory_for(&owner_sid)?;
-        let helper_source = self.resolve_setup_helper()?;
-        let runner_source = self.resolve_command_runner()?;
+        let managed = if self.config.automatic {
+            crate::helpers().automatic()?
+        } else {
+            None
+        };
+        let (helper_source, runner_source) = match &managed {
+            Some(set) => (
+                set.directory().join(SETUP_HELPER_NAME),
+                set.directory().join(COMMAND_RUNNER_NAME),
+            ),
+            None => (self.resolve_setup_helper()?, self.resolve_command_runner()?),
+        };
         let helper = pin_setup_resource(&helper_source)?;
         let runner = pin_setup_resource(&runner_source)?;
         let helper_path = helper.final_path().to_path_buf();
         let runner_path = runner.final_path().to_path_buf();
         let helper_sha256 = file_digest(&helper, &helper_path)?;
         let runner_sha256 = file_digest(&runner, &runner_path)?;
+        // Compare both pinned handles with a trust root outside the selected directory
+        // before constructing either the direct or the UAC request.
+        self.check_pair(&helper_sha256, &runner_sha256)?;
         let proxy_ports = vec![
             crate::firewall_contract::proxy_port_pair_for_state_directory(&state_directory)[0],
         ];

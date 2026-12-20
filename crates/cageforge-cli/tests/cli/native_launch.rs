@@ -13,12 +13,8 @@ mod host {
     pub(super) const EXIT: &[&str] = &["-c", "exit 7"];
 
     pub(super) fn configure(builder: SandboxBuilder) -> (SandboxBuilder, NativeSandboxConfig) {
-        let config = NativeSandboxConfig::new();
-        let cli = env!("CARGO_BIN_EXE_cageforge-cli");
-        #[cfg(target_os = "linux")]
-        let config = config.with_hardening_helper_path(cli);
-        #[cfg(target_os = "macos")]
-        let config = config.with_helper_executable(cli).unwrap();
+        let helpers = cageforge::Cageforge::helpers().embedded().unwrap();
+        let config = NativeSandboxConfig::new().with_helpers(&helpers).unwrap();
         (builder, config)
     }
 }
@@ -34,14 +30,8 @@ mod host {
     pub(super) const EXIT: &[&str] = &["/d", "/c", "exit", "7"];
 
     pub(super) fn configure(builder: SandboxBuilder) -> (SandboxBuilder, NativeSandboxConfig) {
-        let dir = std::path::Path::new(env!("CARGO_BIN_EXE_cageforge-cli"))
-            .parent()
-            .unwrap();
-        let setup = WindowsSetupConfig::new()
-            .with_setup_helper_path(dir.join("cageforge-windows-setup.exe"))
-            .unwrap()
-            .with_command_runner_path(dir.join("cageforge-windows-command-runner.exe"))
-            .unwrap();
+        let helpers = cageforge::Cageforge::helpers().embedded().unwrap();
+        let setup = WindowsSetupConfig::new().with_helpers(&helpers).unwrap();
         (
             builder.windows_os_pipes(),
             NativeSandboxConfig::new().with_setup(setup),

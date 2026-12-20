@@ -35,6 +35,9 @@ use thiserror::Error;
 /// child-process failures.
 #[derive(Debug, Error)]
 pub enum LinuxBackendError {
+    /// A managed helper failed authentication or installation.
+    #[error(transparent)]
+    NativeHelpers(#[from] crate::HelperError),
     /// The host could not create a ruleset for offline pathname socket connections.
     #[error(
         "offline Unix socket grants require Linux Landlock ABI 9 or later with pathname socket enforcement enabled: {source}"

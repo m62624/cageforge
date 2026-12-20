@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 JOBS = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
 LANES = {"common_components", "linux_sandbox", "windows_sandbox", "macos_sandbox",
          "java_binding", "python_binding", "cli_build"}
@@ -39,8 +39,8 @@ class ReleaseSync(unittest.TestCase):
         self.git("config", "commit.gpgsign", "false")
         self.git("init", "--bare", "-q", str(self.root / "remote"))
         self.git("remote", "add", "origin", str(self.root / "remote"))
-        (self.repo / "ci").mkdir()
-        shutil.copy(ROOT / "ci/release-sync.py", self.repo / "ci")
+        (self.repo / "ci/release").mkdir(parents=True)
+        shutil.copy(ROOT / "ci/release/release-sync.py", self.repo / "ci/release")
         (self.repo / "Cargo.toml").write_text(
             '[workspace.package]\nversion = "1.0.0"\n[workspace.dependencies]\n'
             'core = { path = "core", version = "1.0.0" }\nexternal = "1.0.0"\n')
@@ -125,7 +125,7 @@ else:
                     GITHUB_SHA=merge or head, BASE_SHA=base, HEAD_SHA=head, FORCE_FULL="false",
                     PR_BRANCH="" if push else "rc/v1.1.0", SAME_REPO_MAIN_PR="true",
                     MANUAL_SANDBOX="none", PR_LABELS="", API=json.dumps(self.api))
-        self.shell(f'bash "{ROOT}/ci/classify-changes.sh"', **{**args, **extra})
+        self.shell(f'bash "{ROOT}/ci/routing/classify-changes.sh"', **{**args, **extra})
         result = self.outputs()
         self.assertEqual(result["mode"] == "release-sync", fast, result)
         self.assertEqual({k for k in LANES if result[k] == "true"}, set() if fast else LANES)

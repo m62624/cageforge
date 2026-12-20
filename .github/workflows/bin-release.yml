@@ -12,10 +12,19 @@ on:
   pull_request:
     paths:
       - .github/workflows/bin-release.yml
-      - ci/build-windows-dist.py
-      - ci/check-dist.py
-      - ci/test-windows-installer.ps1
-      - ci/homebrew-manual.rb
+      - ci/dist/build-windows-dist.py
+      - ci/dist/prepare-native-helpers.py
+      - ci/dist/check-helper-packages.py
+      - ci/dist/test-native-consumer.py
+      - ci/dist/native-consumer.rs
+      - ci/dist/test-unix-installer.sh
+      - crates/cageforge-backend-api/src/helpers*
+      - crates/cageforge-backend-api/src/helpers/**
+      - crates/cageforge-*/src/helpers.rs
+      - crates/cageforge-*/build.rs
+      - ci/dist/check-dist.py
+      - ci/dist/test-windows-installer.ps1
+      - ci/dist/homebrew-manual.rb
       - crates/cageforge-cli/Cargo.toml
       - crates/cageforge-cli/wix/**
   workflow_call:
@@ -43,7 +52,7 @@ jobs:
           submodules: recursive
       - name: Install dist
         shell: bash
-        run: bash ci/install-dist.sh
+        run: bash ci/dist/install-dist.sh
       - name: Cache dist
         uses: actions/upload-artifact@v7
         with:
@@ -138,10 +147,18 @@ jobs:
         if: runner.os == 'Windows'
         with:
           python-version: '3.13'
+      - name: Build and pin the exact helper executables
+        shell: bash
+        run: python3 ci/dist/prepare-native-helpers.py --target "${{ matrix.targets[0] }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: helpers-${{ matrix.targets[0] }}
+          path: target/native-helpers/helpers-${{ matrix.targets[0] }}
+          if-no-files-found: error
       - name: Build Windows ZIP and MSI from the dist manifest
         if: runner.os == 'Windows'
         shell: pwsh
-        run: python ci/build-windows-dist.py --target=${{ matrix.targets[0] }} ${{ needs.plan.outputs.tag-flag }}
+        run: python ci/dist/build-windows-dist.py --target=${{ matrix.targets[0] }} ${{ needs.plan.outputs.tag-flag }}
       - name: Build artifacts
         if: runner.os != 'Windows'
         run: |
@@ -201,6 +218,10 @@ jobs:
           pattern: artifacts-*
           path: target/distrib/
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: helpers-*
+          path: target/native-helpers
       - id: cargo-dist
         shell: bash
         run: |
@@ -208,13 +229,14 @@ jobs:
           echo "dist ran successfully"
 
           # Update the formula before uploading it to the release and tap.
-          formula=$(ruby ci/homebrew-manual.rb dist-manifest.json)
+          formula=$(ruby ci/dist/homebrew-manual.rb dist-manifest.json)
           ruby -c "$formula"
-          python3 ci/check-dist.py target/distrib dist-manifest.json
+          python3 ci/dist/check-dist.py target/distrib dist-manifest.json --merge-helpers target/native-helpers
 
           # Parse out what we just built and upload it to scratch storage
           echo "paths<<EOF" >> "$GITHUB_OUTPUT"
           jq --raw-output ".upload_files[]" dist-manifest.json >> "$GITHUB_OUTPUT"
+          printf '%s\n' target/distrib/cageforge-helpers-* >> "$GITHUB_OUTPUT"
           echo "EOF" >> "$GITHUB_OUTPUT"
 
           cp dist-manifest.json "$BUILD_MANIFEST_NAME"
@@ -240,7 +262,53 @@ jobs:
           path: artifacts
           merge-multiple: true
       - name: Verify all files downloaded from Actions against the release plan
-        run: python3 ci/check-dist.py artifacts artifacts/global-dist-manifest.json
+        run: python3 ci/dist/check-dist.py artifacts artifacts/global-dist-manifest.json
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: helpers-*
+          path: target/native-helpers
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Inspect packaged binaries and construct a private Cargo registry
+        run: |
+          python3 ci/dist/prepare-native-helpers.py --stage-all target/native-helpers
+          python3 ci/dist/check-helper-packages.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tested-cargo-registry
+          path: target/package/tmp-registry/
+          if-no-files-found: error
+
+  verify-consumer:
+    needs: [plan, verify-packages]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v8
+        with:
+          name: tested-cargo-registry
+          path: registry
+      - uses: actions/download-artifact@v8
+        if: runner.os != 'Windows'
+        with:
+          pattern: artifacts-*
+          path: artifacts
+          merge-multiple: true
+      - name: Install and run the generated Unix package
+        if: runner.os != 'Windows'
+        run: bash ci/dist/test-unix-installer.sh "${{ matrix.targets[0] }}"
+      - name: Build an external application and run it from an empty directory
+        run: python ci/dist/test-native-consumer.py registry
 
   verify-windows:
     needs: [plan, verify-packages]
@@ -270,15 +338,15 @@ jobs:
         shell: pwsh
         env:
           CAGEFORGE_INSTALL_TEST_RUNNER: ${{ runner.environment }}
-        run: ./ci/test-windows-installer.ps1 -Target ${{ matrix.target }}
+        run: ./ci/dist/test-windows-installer.ps1 -Target ${{ matrix.target }}
 
   host:
     permissions:
       contents: write
-    needs: [plan, verify-windows, publish-homebrew-formula]
+    needs: [plan, verify-windows, verify-consumer, publish-homebrew-formula]
     if: >-
       always() && needs.plan.outputs.publishing == 'true' &&
-      needs.verify-windows.result == 'success' &&
+      needs.verify-windows.result == 'success' && needs.verify-consumer.result == 'success' &&
       (needs.publish-homebrew-formula.result == 'success' || needs.publish-homebrew-formula.result == 'skipped')
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -325,7 +393,7 @@ jobs:
           path: artifacts
           merge-multiple: true
       - name: Recheck the exact files destined for GitHub Releases
-        run: python3 ci/check-dist.py artifacts artifacts/global-dist-manifest.json
+        run: python3 ci/dist/check-dist.py artifacts artifacts/global-dist-manifest.json
       - name: Cleanup
         run: |
           # Remove the granular manifests
@@ -346,7 +414,7 @@ jobs:
           gh release create "${{ needs.plan.outputs.tag }}" --draft --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" artifacts/*
 
   publish-homebrew-formula:
-    needs: [plan, verify-windows]
+    needs: [plan, verify-windows, verify-consumer]
     runs-on: "ubuntu-22.04"
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

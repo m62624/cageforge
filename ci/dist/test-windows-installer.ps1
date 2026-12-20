@@ -87,17 +87,27 @@ if ((& $cli --version) -ne 'cageforge-cli 0.13.0') { throw 'Previous MSI install
 Invoke-Msi i $msi
 try {
     Assert-InstalledFiles $bin
+    $cache = "$work\verified"
+    Invoke-InstalledCli @('helpers', 'embedded', '--directory', $cache) | Out-Null
+    Invoke-InstalledCli @('helpers', 'verify', '--directory', $cache) | Out-Null
+    foreach ($name in $names[1..2]) {
+        if ((Get-FileHash "$cache\$name").Hash -ne (Get-FileHash "$bin\$name").Hash) {
+            throw "Embedded helper differs from MSI: $name"
+        }
+    }
     $products = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
         Where-Object DisplayName -eq 'cageforge-cli')
     if ($products.Count -ne 1 -or $products[0].DisplayVersion -eq '0.13.0') {
         throw 'MSI must replace the previous installation'
     }
+    Invoke-InstalledCli @('setup', 'install', '--helpers-dir', $cache) | Out-Null
     Invoke-InstalledCli @('setup', 'install') | Out-Null
     try {
         $output = Invoke-InstalledCli @('run', '--windows-os-pipes', '--',
             "$env:SystemRoot\System32\cmd.exe", '/d', '/c', 'echo', 'installed')
         if ($output -ne 'installed') { throw "Unexpected sandbox output: $output" }
     } finally {
+        Invoke-InstalledCli @('helpers', 'remove', '--yes') | Out-Null
         Invoke-InstalledCli @('setup', 'uninstall') | Out-Null
     }
 } finally {

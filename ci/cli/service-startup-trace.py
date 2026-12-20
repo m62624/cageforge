@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from threading import Barrier
 from uuid import uuid4
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CLI = Path(sys.argv[1]).resolve(strict=True)
 OS = {"darwin": "macos", "win32": "windows", "linux": "linux"}[sys.platform]
 
@@ -81,7 +81,7 @@ def exercise(workspace, service, profile, mode, output_format, *, audited_file=F
                     assert reads, ("expected Windows Security 4663 read on the audited fixture", audit)
                 if bool(requests) != denied:
                     subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File",
-                                    ROOT / "ci/windows-file-audit-fixture.ps1",
+                                    ROOT / "ci/cli/windows-file-audit-fixture.ps1",
                                     "-Action", "Inspect", "-FixturePath", path,
                                     "-FixturePid", str(fixture_pid)],
                                    check=True, timeout=20)
@@ -565,7 +565,7 @@ def main():
         runtime = workspace / "bin"
         runtime.mkdir()
         service = runtime / ("config-reader.exe" if OS == "windows" else "config-reader")
-        subprocess.run(["rustc", "--edition=2024", ROOT / "ci/config-reader.rs",
+        subprocess.run(["rustc", "--edition=2024", ROOT / "ci/cli/config-reader.rs",
                         "-o", service], check=True)
         (workspace / "settings.ini").write_text("secret-fixture-value", encoding="utf-8")
         base = ROOT / "crates/cageforge-config/examples/runnable" / OS / "smoke.toml"
@@ -594,7 +594,7 @@ def main():
             exercise(workspace, service, profile, "fatal", "json")
             blocked.write_bytes(b"secret-fixture-value")
             audit_setup = ["pwsh", "-NoProfile", "-NonInteractive", "-File",
-                           ROOT / "ci/windows-file-audit-fixture.ps1", "-FixturePath", blocked]
+                           ROOT / "ci/cli/windows-file-audit-fixture.ps1", "-FixturePath", blocked]
             subprocess.run([*audit_setup, "-Action", "Prepare"], check=True, timeout=30)
         elif OS == "windows":
             # Opening a directory as a regular file yields access denied on

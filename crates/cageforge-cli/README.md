@@ -224,9 +224,8 @@ cageforge-windows-setup.exe
 cageforge-windows-command-runner.exe
 ```
 
-The CLI looks for the helpers beside its executable, independently of your
-working directory. Finish [Windows setup](#windows-first-time-setup) after
-installing the files.
+The CLI carries a verified copy of the same pair. Finish
+[Windows setup](#windows-first-time-setup) after installing the files.
 
 ### `cargo binstall` (Linux and macOS)
 
@@ -239,34 +238,29 @@ $ cargo binstall cageforge-cli
 
 ### From source
 
-Source installation requires a Rust toolchain. The native backend is selected
-automatically for the target operating system:
+For published packages use `cargo install --locked cageforge-cli`.
+From a checkout, first build the resources for this target.
 
-```console
-# Linux, using a system Bubblewrap
-$ cargo install --locked cageforge-cli
-
-# Linux, with the verified embedded Bubblewrap resource
-$ cargo install --locked cageforge-cli --features linux-bundled-bubblewrap
-
-# macOS and Windows
-$ cargo install --locked cageforge-cli
-
-# Windows also needs the matching helpers
-$ cargo install --locked cageforge-windows --bin cageforge-windows-setup --bin cageforge-windows-command-runner
+```sh
+python3 ci/dist/prepare-native-helpers.py
+cargo install --path crates/cageforge-cli --locked
 ```
 
-From a local Cageforge checkout:
+### Native helpers
 
-```console
-$ cargo install --path crates/cageforge-cli --locked
-# Windows only
-$ cargo install --path crates/cageforge-windows --locked --bin cageforge-windows-setup --bin cageforge-windows-command-runner
-```
+Run `cageforge-cli helpers` for the location and status. Normal launches
+extract missing embedded resources. To prepare a separate directory, use
+`cageforge-cli helpers embedded --directory PATH` with an absolute path.
+Check it with `cageforge-cli helpers verify --directory PATH`. Its contents
+do not override the default cache. On Windows select an official pair with
+`cageforge-cli setup install --helpers-dir PATH`.
 
-`linux-bundled-bubblewrap` is the only platform-specific build option. It
-embeds the verified Bubblewrap resource for Linux; unsupported targets never
-fall back to an ordinary unsandboxed process.
+`helpers download` requests the matching release explicitly. `helpers build`
+uses Cargo as a regular user. Pass `--source PATH` for a trusted workspace.
+Keep a copy of the resulting manifest in a separate protected location
+and pass `--trusted-manifest PATH` to verify your build later. Use
+`--replace` only to repair a recognized installation. Clear verified cache
+files with `helpers remove --yes`. This leaves Windows setup intact.
 
 ### Uninstall
 
@@ -284,9 +278,8 @@ not install an uninstaller; remove the installed binary manually from
 `~/.cargo/bin/cageforge-cli` on Linux/macOS or remove all three
 executables from the Windows installation directory.
 
-The Linux release binary is self-contained: its authenticated hardening-helper
-entry point is included in the same executable, so a separate helper binary is
-not installed.
+Linux prefers a compatible system Bubblewrap. The CLI carries the fallback
+and extracts its standalone hardening helper before use.
 
 ### Windows first-time setup
 

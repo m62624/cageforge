@@ -83,7 +83,8 @@ pub(crate) fn execute_inner(
         Command::Permissions(_) => Some(TraceOperation::PermissionStore),
         #[cfg(target_os = "windows")]
         Command::Setup(_) => Some(TraceOperation::Setup),
-        Command::Manual { .. }
+        Command::Helpers { .. }
+        | Command::Manual { .. }
         | Command::Profile { .. }
         | Command::Check(_)
         | Command::Explain(_)
@@ -113,6 +114,16 @@ pub(crate) fn execute_inner(
         | Command::Explain(_)
         | Command::Profile { .. }
         | Command::Doctor => Err(CliError::ConfigFeatureRequired),
+        Command::Helpers {
+            command,
+            directory,
+            trusted_manifest,
+        } => crate::helpers::execute(
+            command.unwrap_or_default(),
+            directory,
+            trusted_manifest,
+            presentation,
+        ),
         Command::Schema => execute_schema(),
         Command::Manual { format } => {
             crate::manual::write(std::io::stdout().lock(), format)?;
@@ -539,9 +550,19 @@ fn prompt_for_approval(
 fn execute_setup(operation: SetupCommand, presentation: &Presentation) -> Result<i32, CliError> {
     use std::io::Write as _;
     let mut stdout = presentation.terminal_stdout().lock();
-    let setup = cageforge::WindowsSetup::new(cageforge::WindowsSetupConfig::new());
+    let config = cageforge::WindowsSetupConfig::new();
+    let config = match &operation {
+        SetupCommand::Install {
+            helpers_dir: Some(dir),
+        }
+        | SetupCommand::Uninstall {
+            helpers_dir: Some(dir),
+        } => config.with_helpers(&cageforge::Cageforge::helpers().directory(dir).resolve()?)?,
+        _ => config,
+    };
+    let setup = cageforge::WindowsSetup::new(config);
     match operation {
-        SetupCommand::Install => {
+        SetupCommand::Install { .. } => {
             let details = setup.install()?;
             writeln!(
                 stdout,
@@ -578,7 +599,7 @@ fn execute_setup(operation: SetupCommand, presentation: &Presentation) -> Result
                 )?;
             }
         },
-        SetupCommand::Uninstall => {
+        SetupCommand::Uninstall { .. } => {
             setup.uninstall()?;
             writeln!(
                 stdout,

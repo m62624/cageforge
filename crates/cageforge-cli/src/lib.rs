@@ -12,6 +12,7 @@
 mod cli;
 mod error;
 mod execution;
+mod helpers;
 #[cfg(feature = "config")]
 mod inspection;
 mod manual;
@@ -37,27 +38,18 @@ pub use error::CliError;
 #[cfg(feature = "config")]
 pub use error::SavedConfigError;
 pub use execution::{execute, execute_with_trace};
+pub use helpers::HelpersCommand;
 
 use presentation::{Presentation, PresentationOptions};
 
 // Cargo derives the default binary name from this package. Never trust argv[0] for examples.
 const CLI_NAME: &str = env!("CARGO_PKG_NAME");
 
-enum CliRunOutcome {
-    Status(i32),
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    NativeHelper(ExitCode),
-}
-
 /// Parses the process arguments, executes the selected command, and renders
 /// a concise diagnostic on failure. This embedding API retains its historical
 /// eight-bit `ExitCode` return value.
 pub fn run() -> ExitCode {
-    match run_outcome() {
-        CliRunOutcome::Status(code) => ExitCode::from(code as u8),
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        CliRunOutcome::NativeHelper(code) => code,
-    }
+    ExitCode::from(run_outcome() as u8)
 }
 
 /// Binary entry point. Preserves the full native exit code on Windows rather
@@ -66,11 +58,7 @@ pub fn run() -> ExitCode {
 /// May terminate the process directly after execution and rendering have
 /// finished when the native status cannot be represented by `ExitCode`.
 pub fn run_process() -> ExitCode {
-    match run_outcome() {
-        CliRunOutcome::Status(code) => finish_process(code),
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        CliRunOutcome::NativeHelper(code) => code,
-    }
+    finish_process(run_outcome())
 }
 
 fn finish_process(code: i32) -> ExitCode {
@@ -80,27 +68,7 @@ fn finish_process(code: i32) -> ExitCode {
     }
 }
 
-fn run_outcome() -> CliRunOutcome {
-    #[cfg(target_os = "macos")]
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|argument| argument == cageforge::MACOS_HELPER_ARGUMENT)
-    {
-        return CliRunOutcome::NativeHelper(cageforge::run_macos_helper());
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let mut arguments = std::env::args_os();
-        arguments.next();
-        if arguments
-            .next()
-            .is_some_and(|argument| argument == "--apply-hardening")
-        {
-            return CliRunOutcome::NativeHelper(cageforge::run_hardening_helper(
-                std::env::args_os().skip(1),
-            ));
-        }
-    }
+fn run_outcome() -> i32 {
     let arguments: Vec<_> = std::env::args_os().collect();
     let requested = PresentationOptions::requested(&arguments);
     let help_color = if requested.format == DiagnosticFormat::Json {
@@ -127,7 +95,7 @@ fn run_outcome() -> CliRunOutcome {
             if arguments.len() == 1 {
                 // With no input clap has only static help to display.
                 let _ = error.print();
-                return CliRunOutcome::Status(error.exit_code());
+                return error.exit_code();
             }
             if error.use_stderr() {
                 let mut presentation = Presentation::new(requested);
@@ -143,10 +111,10 @@ fn run_outcome() -> CliRunOutcome {
                 let human = (report.trace.is_none() && presentation.is_human())
                     .then(|| cli::usage_text(&report, &arguments));
                 presentation.report(report, human);
-                return CliRunOutcome::Status(error.exit_code());
+                return error.exit_code();
             }
             let _ = error.print();
-            return CliRunOutcome::Status(error.exit_code());
+            return error.exit_code();
         }
     };
     let mut presentation = Presentation::for_cli(&cli);
@@ -162,7 +130,7 @@ fn run_outcome() -> CliRunOutcome {
             {
                 presentation.trace(&recorder.finish());
             }
-            CliRunOutcome::Status(code)
+            code
         }
         Err(error) => {
             let mut report = error.diagnostic_report();
@@ -181,7 +149,7 @@ fn run_outcome() -> CliRunOutcome {
                 _ => error.render(),
             });
             presentation.report(report, human);
-            CliRunOutcome::Status(i32::from(error.exit_code()))
+            i32::from(error.exit_code())
         }
     }
 }

@@ -22,11 +22,11 @@ configured executable exists, is a regular file, and is not a symbolic link.
 An application with a different trusted package layout may select another
 absolute executable with `MacosBackendConfig`.
 
-Place `cageforge-macos-helper` beside the integrating application's executable,
-or select its absolute path with `MacosBackendConfig::with_helper_executable`.
-The Cageforge CLI embeds that helper in its own executable. Each launch creates
-a temporary unprivileged user-domain launchd service; no `sudo`, persistent
-installation, or `setup install` command is required on macOS.
+Enable `embedded-helpers` for the standalone `cageforge-macos-helper` or
+`download-helpers` for explicit downloads. Use `cageforge_macos::helpers()`
+and `MacosBackendConfig::with_helpers` for a custom directory. Existing
+applications can still ship a sibling executable or set an absolute path.
+Each launch creates a temporary unprivileged user-domain launchd service.
 
 The macOS host must provide Seatbelt, generation-bound process signalling
 (`proc_signal_with_audittoken`), and coalition accounting. These include native

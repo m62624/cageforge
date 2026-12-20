@@ -15,6 +15,11 @@ dist = false
 [package.metadata.docs.rs]
 targets = ["x86_64-apple-darwin", "aarch64-apple-darwin"]
 
+[features]
+embedded-helpers = []
+download-helpers = ["cageforge-backend-api/download-helpers"]
+default = []
+
 [lib]
 name = "cageforge_macos"
 path = "src/lib.rs"

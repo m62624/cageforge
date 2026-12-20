@@ -109,7 +109,7 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
       - name: Check the embedded CLI manual against the specifications
-        run: python3 ci/cli-manual.py
+        run: python3 ci/cli/cli-manual.py
       - id: classify
         name: Classify changed paths
         env:
@@ -126,17 +126,16 @@ jobs:
           MANUAL_SANDBOX: ${{ inputs.sandbox }}
           FORCE_FULL: ${{ inputs.full || false }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
-        run: bash ci/classify-changes.sh
+        run: bash ci/routing/classify-changes.sh
       - name: Select the catalog reader from main
         if: steps.classify.outputs.artifact_catalog_changed == 'true' || steps.classify.outputs.cli_build == 'true' || steps.classify.outputs.python_binding == 'true' || steps.classify.outputs.java_binding == 'true'
         run: |
           set -euo pipefail
           reader="$RUNNER_TEMP/ci-artifacts.py"
-          if git cat-file -e origin/main:ci/artifacts.py; then
-            git show origin/main:ci/artifacts.py > "$reader"
+          if git cat-file -e origin/main:ci/routing/artifacts.py; then
+            git show origin/main:ci/routing/artifacts.py > "$reader"
           else
-            # Bootstrap the first PR introducing the reader.
-            cp ci/artifacts.py "$reader"
+            git show origin/main:ci/artifacts.py > "$reader"
           fi
       - id: artifacts
         name: Read build artifact pins from main
@@ -156,8 +155,8 @@ jobs:
       - name: Test CI routing
         if: steps.classify.outputs.common_components == 'true'
         run: |
-          python3 ci/test-ci-routing.py
-          python3 ci/test-artifacts.py
+          python3 ci/routing/test-ci-routing.py
+          python3 ci/routing/test-artifacts.py
       - name: Validate release metadata and version synchronization
         if: >-
           steps.classify.outputs.release_metadata_changed == 'true' ||
@@ -167,8 +166,8 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/release-metadata"
           "$RUNNER_TEMP/release-metadata/bin/pip" -q install PyYAML==6.0.3
-          "$RUNNER_TEMP/release-metadata/bin/python" ci/check-release-metadata.py
-          "$RUNNER_TEMP/release-metadata/bin/python" ci/test-release-sync.py
+          "$RUNNER_TEMP/release-metadata/bin/python" ci/release/check-release-metadata.py
+          "$RUNNER_TEMP/release-metadata/bin/python" ci/release/test-release-sync.py
 
   cli-linux:
     name: CLI (Linux)
@@ -200,21 +199,21 @@ jobs:
           python-version: '3.10'
       - name: Test the CLI and its documentation
         shell: bash
-        run: bash ci/check-cli.sh
+        run: bash ci/cli/check-cli.sh
       - name: Check service startup and child diagnostics on macOS
         if: runner.os == 'macOS'
         run: |
           cargo build --locked -p cageforge-cli
-          bash ci/check-profile-launch.sh
-          python3 ci/service-startup-trace.py target/debug/cageforge-cli
+          bash ci/cli/check-profile-launch.sh
+          python3 ci/cli/service-startup-trace.py target/debug/cageforge-cli
       - name: Check service startup and child diagnostics on Windows
         if: runner.os == 'Windows'
         shell: bash
         run: |
           cargo build --locked -p cageforge-windows --bins -p cageforge-cli
           target/debug/cageforge-cli.exe setup install
-          bash ci/check-profile-launch.sh
-          python ci/service-startup-trace.py target/debug/cageforge-cli.exe
+          bash ci/cli/check-profile-launch.sh
+          python ci/cli/service-startup-trace.py target/debug/cageforge-cli.exe
 
   common-components:
     name: "common components (build target: ${{ matrix.target }})"
@@ -244,13 +243,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check workspace publication metadata
         if: matrix.target == 'Linux'
-        run: ci/check-workspace-metadata.sh
+        run: ci/checks/check-workspace-metadata.sh
       - name: Install the release planner
         if: matrix.target == 'Linux'
-        run: bash ci/install-dist.sh
+        run: bash ci/dist/install-dist.sh
       - name: Check release workflow contracts
         if: matrix.target == 'Linux'
-        run: ci/check-release-workflows.sh
+        run: ci/release/check-release-workflows.sh
       - name: Install Bubblewrap package verification dependencies
         if: matrix.target == 'Linux'
         run: |
@@ -269,11 +268,18 @@ jobs:
           cargo publish --workspace --dry-run --locked --allow-dirty
       - name: Check formatting
         if: matrix.target == 'Linux'
-        run: bash ci/cargo-common.sh fmt -- --check
+        run: bash ci/checks/cargo-common.sh fmt -- --check
       - name: Clippy for common components
-        run: bash ci/cargo-common.sh clippy --all-targets -- -D warnings
+        run: bash ci/checks/cargo-common.sh clippy --all-targets -- -D warnings
       - name: Test common components
-        run: bash ci/cargo-common.sh test
+        run: |
+          python3 ci/dist/prepare-native-helpers.py
+          bash ci/checks/cargo-common.sh test
+          export CAGEFORGE_TEST_ARCHIVE=$(python3 -c 'import pathlib; print(next(pathlib.Path("target/native-helpers").glob("helpers-*/cageforge-helpers-*")).resolve())')
+          cargo test --locked -p cageforge-backend-api --features download-helpers --lib helpers::download::tests::release_archive_round_trip -- --exact --ignored --format pretty |
+            awk '{ print } /^test result: ok[.] 1 passed; 0 failed;/ { passed++ } END { exit (passed != 1) }'
+          cargo test --locked -p cageforge-cli --test cli helpers:: -- --ignored --format pretty |
+            awk '{ print } /^test result: ok[.] 3 passed; 0 failed;/ { passed++ } END { exit (passed != 1) }'
       # Keep every public feature mode explicit. Workspace feature unification
       # can otherwise make a nominal --no-default-features check inherit the
       # proxy runtime from another selected package.
@@ -305,7 +311,7 @@ jobs:
         if: matrix.target == 'Linux'
         env:
           RUSTDOCFLAGS: -D warnings
-        run: bash ci/cargo-common.sh doc --no-deps
+        run: bash ci/checks/cargo-common.sh doc --no-deps
 
   java-binding:
     name: "Cageforge JVM binding (${{ matrix.target }})"
@@ -379,8 +385,14 @@ jobs:
       - name: Build Rust JNI binding and native helper
         run: |
           set -euo pipefail
+          python3 ci/dist/prepare-native-helpers.py
           cargo build --locked --release -p cageforge-java --no-default-features ${{ matrix.feature_args }}
-          cargo build --locked --release -p "${{ matrix.helper_package }}" ${{ matrix.helper_arguments }}
+          for arg in ${{ matrix.helper_arguments }}; do
+            [[ "$arg" == --bin ]] && continue
+            ext=""
+            if [[ "$RUNNER_OS" == Windows ]]; then ext=.exe; fi
+            cp "target/$(rustc -vV | awk '/^host:/{print $2}')/release/$arg$ext" target/release/
+          done
           version="$(cargo metadata --locked --no-deps --format-version 1 \
             | jq -r '.packages[] | select(.name == "cageforge-java") | .version')"
           test -n "$version" && test "$version" != null
@@ -477,7 +489,7 @@ jobs:
             -PbindingVersion="$CAGEFORGE_JVM_VERSION" \
             -PnativeCache="$NATIVE_CACHE" 2>&1 | tee "$smoke_log"
           repo_root="$(git rev-parse --show-toplevel)"
-          "$repo_root/ci/vm-suites/java/verify-output.sh" "$smoke_log"
+          "$repo_root/ci/vm/suites/java/verify-output.sh" "$smoke_log"
 
       - name: Package the Linux Java consumer for the QEMU smoke
         if: matrix.target == 'Linux'
@@ -558,8 +570,14 @@ jobs:
       - name: Build the binding and every target helper
         run: |
           set -euo pipefail
+          python3 ci/dist/prepare-native-helpers.py
           cargo build --locked --release -p cageforge-python --no-default-features ${{ matrix.feature_args }}
-          cargo build --locked --release -p "${{ matrix.helper_package }}" ${{ matrix.helper_arguments }}
+          for arg in ${{ matrix.helper_arguments }}; do
+            [[ "$arg" == --bin ]] && continue
+            ext=""
+            if [[ "$RUNNER_OS" == Windows ]]; then ext=.exe; fi
+            cp "target/$(rustc -vV | awk '/^host:/{print $2}')/release/$arg$ext" target/release/
+          done
       - name: Stage the complete native resource directory
         run: |
           set -euo pipefail
@@ -633,7 +651,7 @@ jobs:
           wheel=$(find dist -maxdepth 1 -type f -name '*.whl' -print -quit)
           test -n "$wheel"
           cp "$wheel" "$RUNNER_TEMP/cageforge-python-consumer/$(basename "$wheel")"
-          cp "$GITHUB_WORKSPACE/ci/vm-suites/python/run.py" "$RUNNER_TEMP/cageforge-python-consumer/"
+          cp "$GITHUB_WORKSPACE/ci/vm/suites/python/run.py" "$RUNNER_TEMP/cageforge-python-consumer/"
           tar --create --gzip --file="$RUNNER_TEMP/cageforge-python-consumer-smoke.tar.gz" --directory="$RUNNER_TEMP/cageforge-python-consumer" .
       - name: Upload the tested Linux Python consumer
         if: matrix.target == 'Linux'
@@ -670,7 +688,7 @@ jobs:
           BUILD_CATALOG: ${{ needs.changes.outputs.build_catalog }}
         run: |
           image="$RUNNER_TEMP/noble-server-cloudimg-amd64.img"
-          python3 ci/artifacts.py fetch noble_amd64 "$image" --catalog-json "$BUILD_CATALOG"
+          python3 ci/routing/artifacts.py fetch noble_amd64 "$image" --catalog-json "$BUILD_CATALOG"
           echo "CAGEFORGE_VM_IMAGE=$image" >> "$GITHUB_ENV"
 
       - name: Archive the checked-out source
@@ -681,7 +699,7 @@ jobs:
         run: |
           python_archive=$(find "$RUNNER_TEMP/cageforge-python-consumer" -name 'cageforge-python-consumer-smoke.tar.gz' -type f -print -quit)
           test -n "$python_archive"
-          ./ci/run-native-linux-vm.sh --image "$CAGEFORGE_VM_IMAGE" --source-archive "$RUNNER_TEMP/cageforge-source.tar.gz" --suite python --payload "python-wheel=$python_archive"
+          ./ci/vm/run-native-linux-vm.sh --image "$CAGEFORGE_VM_IMAGE" --source-archive "$RUNNER_TEMP/cageforge-source.tar.gz" --suite python --payload "python-wheel=$python_archive"
 
   java-linux-qemu:
     name: "Cageforge JVM Linux consumer in QEMU"
@@ -720,7 +738,7 @@ jobs:
           BUILD_CATALOG: ${{ needs.changes.outputs.build_catalog }}
         run: |
           image="$RUNNER_TEMP/noble-server-cloudimg-amd64.img"
-          python3 ci/artifacts.py fetch noble_amd64 "$image" --catalog-json "$BUILD_CATALOG"
+          python3 ci/routing/artifacts.py fetch noble_amd64 "$image" --catalog-json "$BUILD_CATALOG"
           echo "CAGEFORGE_VM_IMAGE=$image" >> "$GITHUB_ENV"
 
       - name: Archive the checked-out source
@@ -739,7 +757,7 @@ jobs:
           set -euo pipefail
           java_archive=$(find "$RUNNER_TEMP/cageforge-java-consumer" -name 'cageforge-java-consumer-smoke.tar.gz' -type f -print -quit)
           test -n "$java_archive"
-          ./ci/run-native-linux-vm.sh \
+          ./ci/vm/run-native-linux-vm.sh \
             --image "$CAGEFORGE_VM_IMAGE" \
             --source-archive "$RUNNER_TEMP/cageforge-source.tar.gz" \
             --suite java \
@@ -794,7 +812,7 @@ jobs:
           BUILD_CATALOG: ${{ needs.changes.outputs.build_catalog }}
         run: |
           archive="$RUNNER_TEMP/zig.tar.xz"
-          python3 ci/artifacts.py fetch zig_x86_64_linux "$archive" --catalog-json "$BUILD_CATALOG"
+          python3 ci/routing/artifacts.py fetch zig_x86_64_linux "$archive" --catalog-json "$BUILD_CATALOG"
           mkdir -p "$RUNNER_TEMP/zig"
           tar -xf "$archive" --strip-components=1 -C "$RUNNER_TEMP/zig"
           echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
@@ -809,6 +827,8 @@ jobs:
           if [[ "${{ matrix.zig }}" == true ]]; then
             build=(cargo zigbuild --locked --release -p cageforge-cli --target "${{ matrix.target }}" --no-default-features --features "${{ matrix.feature }}")
           fi
+          python3 ci/dist/prepare-native-helpers.py --target "${{ matrix.target }}" \
+            --builder "${{ matrix.zig && 'zigbuild' || 'build' }}"
           "${build[@]}"
 
   native-linux:
@@ -960,7 +980,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: trace-guest-bwrap-arm64
-          path: crates/cageforge-bwrap/assets/linux-aarch64/bwrap
+          path: |
+            crates/cageforge-bwrap/assets/linux-aarch64/bwrap
+            crates/cageforge-bwrap/assets/linux-aarch64/bwrap.sha256
           if-no-files-found: error
           retention-days: 1
 
@@ -989,9 +1011,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends qemu-system-arm qemu-efi-aarch64 qemu-utils genisoimage
           image="$RUNNER_TEMP/noble-server-cloudimg-arm64.img"
-          python3 ci/artifacts.py fetch noble_arm64 "$image" --catalog-json "$BUILD_CATALOG"
+          python3 ci/routing/artifacts.py fetch noble_arm64 "$image" --catalog-json "$BUILD_CATALOG"
+          python3 ci/dist/prepare-native-helpers.py
           cargo build --locked -p cageforge-cli
-          bash ci/run-arm64-trace-vm.sh "$image"
+          bash ci/vm/run-arm64-trace-vm.sh "$image"
 
   native-macos:
     name: macOS sandbox
@@ -1016,7 +1039,7 @@ jobs:
           set -euo pipefail
           probe_dir=$(mktemp -d "${RUNNER_TEMP}/cageforge-coalition.XXXXXX")
           probe_label="dev.cageforge.ci-coalition-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          rustc --edition 2024 -D warnings ci/macos-lifecycle-probe.rs -o "$probe_dir/probe"
+          rustc --edition 2024 -D warnings ci/native/macos-lifecycle-probe.rs -o "$probe_dir/probe"
           "$probe_dir/probe"
           sudo "$probe_dir/probe"
           # A root shell is not equivalent to a launchd-owned service. Measure
@@ -1041,7 +1064,7 @@ jobs:
           probe_dir=$(mktemp -d "${RUNNER_TEMP}/cageforge-families.XXXXXX")
           first_label="dev.cageforge.ci-family-first-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           second_label="dev.cageforge.ci-family-second-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          rustc --edition 2024 -D warnings ci/macos-lifecycle-probe.rs -o "$probe_dir/probe"
+          rustc --edition 2024 -D warnings ci/native/macos-lifecycle-probe.rs -o "$probe_dir/probe"
           mkdir "$probe_dir/first" "$probe_dir/second"
           trap 'launchctl remove "$first_label" || true; launchctl remove "$second_label" || true' EXIT
           launchctl submit -l "$first_label" -o "$probe_dir/first.out" -e "$probe_dir/first.err" -- "$probe_dir/probe" family "$probe_dir/first"
@@ -1074,26 +1097,27 @@ jobs:
         run: |
           set -euo pipefail
           cargo clippy -p cageforge-cli --no-default-features --features config --all-targets -- -D warnings
+          python3 ci/dist/prepare-native-helpers.py
           cargo test -p cageforge-cli --no-default-features --features config --all-targets
           cargo doc -p cageforge-cli --no-default-features --features config --no-deps
       - name: Verify native service startup diagnostics
         run: |
           cargo build --locked -p cageforge-cli
-          bash ci/check-profile-launch.sh
-          python3 ci/service-startup-trace.py target/debug/cageforge-cli
+          bash ci/cli/check-profile-launch.sh
+          python3 ci/cli/service-startup-trace.py target/debug/cageforge-cli
       - name: Verify the Homebrew manual in a temporary prefix
         env:
           HOMEBREW_DEVELOPER: '1'
           HOMEBREW_NO_AUTO_UPDATE: '1'
           HOMEBREW_NO_ANALYTICS: '1'
-        run: brew ruby ci/check-homebrew-manual.rb target/debug/cageforge-cli
+        run: brew ruby ci/dist/check-homebrew-manual.rb target/debug/cageforge-cli
       - name: Check unprivileged macOS sandbox diagnostics
         timeout-minutes: 3
-        run: python3 ci/macos-denial-probe.py target/debug/cageforge-cli
+        run: python3 ci/native/macos-denial-probe.py target/debug/cageforge-cli
       - name: Clone and build with the restricted build profile
-        run: python3 ci/build-profile.py target/debug/cageforge-cli
+        run: python3 ci/cli/build-profile.py target/debug/cageforge-cli
       - name: Run the configuration examples on macOS
-        run: python3 ci/config-examples.py target/debug/cageforge-cli offline network
+        run: python3 ci/cli/config-examples.py target/debug/cageforge-cli offline network
 
   native-windows:
     name: "Windows sandbox (${{ matrix.host }}, ${{ matrix.feature_mode }})"
@@ -1136,6 +1160,7 @@ jobs:
         if: matrix.feature_mode == 'all-features'
         run: |
           set -euo pipefail
+          python3 ci/dist/prepare-native-helpers.py
           cargo build --locked -p cageforge-windows --bins -p cageforge-cli
           cli=target/debug/cageforge-cli.exe
           profile=crates/cageforge-config/examples/runnable/windows/smoke.toml
@@ -1178,7 +1203,7 @@ jobs:
         env:
           WINDOWS_SUITE: ${{ matrix.suite }}
           FEATURE_MODE: ${{ matrix.feature_mode }}
-        run: ./ci/test-windows-backend.ps1
+        run: ./ci/native/test-windows-backend.ps1
       - name: Check Windows ARM64 target surfaces
         if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
         run: |
@@ -1209,21 +1234,21 @@ jobs:
         run: |
           cargo build --locked -p cageforge-windows --bins -p cageforge-cli
           target/debug/cageforge-cli.exe setup install
-          bash ci/check-profile-launch.sh
-          python ci/service-startup-trace.py target/debug/cageforge-cli.exe --audit-windows-fixture
+          bash ci/cli/check-profile-launch.sh
+          python ci/cli/service-startup-trace.py target/debug/cageforge-cli.exe --audit-windows-fixture
       - name: Clone and build with the restricted build profile
         if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
         run: |
           cargo build --locked -p cageforge-windows --bins -p cageforge-cli
           target/debug/cageforge-cli.exe setup install
-          bash ci/check-profile-launch.sh
-          python ci/build-profile.py target/debug/cageforge-cli.exe
+          bash ci/cli/check-profile-launch.sh
+          python ci/cli/build-profile.py target/debug/cageforge-cli.exe
       - name: Run offline configuration examples on Windows Server
         if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
-        run: python ci/config-examples.py target/debug/cageforge-cli.exe offline
+        run: python ci/cli/config-examples.py target/debug/cageforge-cli.exe offline
       - name: Run network configuration examples on Windows with PSEC
         if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
-        run: python ci/config-examples.py target/debug/cageforge-cli.exe network
+        run: python ci/cli/config-examples.py target/debug/cageforge-cli.exe network
       - name: Upload Windows native test report
         if: ${{ failure() && hashFiles('test-reports/**') != '' }}
         uses: actions/upload-artifact@v7

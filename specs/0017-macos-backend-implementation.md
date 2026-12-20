@@ -123,8 +123,7 @@ the gateway handle and retries; it never treats an unjoined runtime as clean.
 ## Process ownership
 
 Use a per-launch user-domain [launchd job](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html) with its own Mach service.
-No privileged installation is required. Register the configured sibling
-helper or CLI helper mode. Verify the peer with the kernel audit identity,
+No privileged installation is required. Register the verified launch helper selected by the host. Verify the peer with the kernel audit identity,
 including its PID generation. Reject unrelated clients without consuming
 the intended exchange. The helper must report its own distinct coalition.
 Adopt it before approving launch. Process group membership cannot establish
@@ -198,3 +197,11 @@ The native suite covers preference IPC, root replacement, protected ancestor
 rename, overlapping scratch and workspace rules, and descriptor mutations.
 The `seatbelt_fcntl_tests.rs` behavior applies to Cageforge's restricted
 profiles. Scratch grants remain explicit in Cageforge.
+
+## Native helper distribution
+
+Retain the trusted `/usr/bin/sandbox-exec` boundary used by Codex.
+Cageforge registers a separate helper with launchd. For a managed set,
+copy authenticated Mach-O bytes to a private executable for the initial
+handshake. Preserve code signatures, coalition checks and Seatbelt policy.
+See the [resource lifecycle](0027-native-helper-distribution.md).

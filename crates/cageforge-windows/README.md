@@ -67,6 +67,13 @@ explicit owner-scoped operation; it refuses to remove state while a backend or
 child still holds the lifecycle boundary and never recursively deletes unknown
 files.
 
+Enable `embedded-helpers` to supply the pair or `download-helpers` for explicit
+downloads. Use `cageforge_windows::helpers()` and `WindowsSetupConfig::with_helpers`.
+Both hashes must match trusted pins before elevation. For a custom toolchain
+use independent digests with `with_helper_digests`. Changing the source does
+not update installed components. Stop active sandboxes and explicitly run
+setup to install a different pair.
+
 The Windows CLI ships both helpers beside `cageforge-cli.exe`. Applications
 can also use a separate resource directory.
 
@@ -81,7 +88,7 @@ application/
 `WindowsSetupConfig` can instead select the sibling executables or explicit
 absolute paths. Resource selection uses pinned handles. Every helper and runner
 is checked for reparse and final-path changes, hashed, and retained through the
-operation that uses it. When the
+operation that uses it. Without a managed set, when the
 `bundled-helpers` feature is enabled, the default configuration checks for siblings
 first, then packaged resources; without default features, it selects the
 sibling executable layout. The feature does not embed helper binaries or turn

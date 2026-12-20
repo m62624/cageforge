@@ -53,7 +53,7 @@ def main():
         checked = {"artifact_catalog_changed"}
         for event in ("pull_request", "push"):
             check_route(repo, [catalog], checked, event=event)
-            check_route(repo, [catalog, "ci/artifacts.py"], FULL | checked, event=event)
+            check_route(repo, [catalog, "ci/routing/artifacts.py"], FULL | checked, event=event)
         check_route(repo, [catalog, CLI + "src/lib.rs"], {"cli_only"} | checked)
         check_route(repo, [catalog], {"linux_sandbox", "cli_build"} | checked, labels="sandbox-linux")
         for path in ("src/lib.rs", "README.md", "tests/cli.rs"):
@@ -69,7 +69,7 @@ def main():
         for backend in ("linux", "macos", "windows"):
             check_route(repo, [f"crates/cageforge-{backend}/src/lib.rs"],
                         {"common_components", f"{backend}_sandbox", "cli_build"} | BINDINGS)
-        for path in ("Cargo.lock", "ci/check-cli.sh", "crates/cageforge-policy/README.md"):
+        for path in ("Cargo.lock", "ci/cli/check-cli.sh", "crates/cageforge-policy/README.md"):
             check_route(repo, [path], FULL)
         check_route(repo, [CLI + "Cargo.toml", "crates/cageforge-windows/src/lib.rs"], FULL)
 

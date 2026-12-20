@@ -37,6 +37,13 @@ const WAIT_PROCESS: &str = "wait_process";
 impl BackendDiagnostic for LinuxBackendError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
         match self {
+            Self::NativeHelpers(error) => linux_report(
+                error.code(),
+                Category::Setup,
+                Stage::Prepare,
+                "verify_native_helpers",
+                "Verify the selected native helper set before retrying.",
+            ),
             Self::BubblewrapUnavailable { .. } => {
                 BackendDiagnosticMetadata::new(LINUX_NATIVE_ERROR, None)
                     .with_classification("linux_bubblewrap_unavailable", Category::Setup, Stage::Prepare, "The native Linux launcher could not be prepared. No authorization cause is established by this error.", Some(PLATFORM))

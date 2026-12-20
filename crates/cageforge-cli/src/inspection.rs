@@ -73,8 +73,11 @@ mod host {
         )?;
         writeln!(
             out,
-            "Embedded launch helper: {:?}",
-            std::env::current_exe()?
+            "Native helper: {:?}",
+            cageforge::Cageforge::helpers()
+                .resolve()?
+                .directory()
+                .join("cageforge-macos-helper")
         )?;
         Ok(())
     }
@@ -398,10 +401,8 @@ pub(crate) fn native_config(
     gateway: cageforge::GatewayConfig,
 ) -> Result<cageforge::NativeSandboxConfig, CliError> {
     let config = cageforge::NativeSandboxConfig::new().with_network_gateway(gateway);
-    #[cfg(target_os = "linux")]
-    let config = config.with_hardening_helper_path(std::env::current_exe()?);
-    #[cfg(target_os = "macos")]
-    let config = config.with_helper_executable(std::env::current_exe()?)?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let config = config.with_helpers(&cageforge::Cageforge::helpers().prepare()?)?;
     Ok(config)
 }
 

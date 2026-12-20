@@ -84,7 +84,7 @@ The bundled path comes from the configured resource directory or the sibling
 in a private directory. It verifies the executable and SHA-256 manifest
 and probes the selected binary before accepting it.
 
-The hardening helper uses the application sibling first and the same resource
+In legacy packaging mode the hardening helper uses the application sibling first and the same resource
 directory second. An application may select an explicit resource directory or
 explicit executable paths.
 
@@ -119,3 +119,11 @@ stages its digest, runs the embedded-resource check, and uploads the
 architecture-labelled resource artifact. The release packaging step must
 include both assets and their manifests before a crate containing the
 `bundled-bubblewrap` feature is published.
+
+## Native helper distribution
+
+Keep one copy of each pinned Bubblewrap asset in `cageforge-bwrap`.
+The managed set includes the executable and digest file. Probe a managed
+fallback only after authenticating the sealed executable. Preserve the
+system-first policy and explicit Bubblewrap selection.
+See the [resource lifecycle](0027-native-helper-distribution.md).

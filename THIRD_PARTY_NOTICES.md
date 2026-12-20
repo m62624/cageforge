@@ -20,3 +20,13 @@ The current repository includes the original LGPL-2.1 text at
 
 Bubblewrap upstream:
 <https://github.com/containers/bubblewrap/tree/v0.13.1>
+
+## Native launch resources
+
+Cageforge publishes its native launchers in the platform crates and standalone
+helper archives. Linux packages that carry Bubblewrap use the executable and
+checksum from `cageforge-bwrap`. The corresponding source and license are
+available in that crate and in the same release's source archive under
+`crates/cageforge-bwrap/vendor/bubblewrap/`. Preserve this notice, the
+[LGPL text](licenses/bubblewrap-COPYING) and the corresponding source when
+redistributing the component.

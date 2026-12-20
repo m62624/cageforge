@@ -17,6 +17,9 @@ use crate::PackagedNativeResource;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum RunError {
+    /// Native helper authentication failed.
+    #[error(transparent)]
+    Helpers(#[from] crate::HelperError),
     /// Invalid command or environment.
     #[error(transparent)]
     Command(#[from] crate::CommandError),

@@ -18,12 +18,16 @@ mod denial_log;
 mod diagnostic;
 mod error;
 mod filesystem;
+mod helpers;
 mod network;
 mod process;
 mod runtime;
 mod seatbelt;
 
 pub use backend::MacosBackend;
+pub use cageforge_backend_api::{
+    HelperError, HelperFile, HelperManager, HelperSource, HelperStatus, NativeHelpers,
+};
 pub use config::MacosBackendConfig;
 pub use error::{
     CoalitionError as MacosCoalitionError, FieldError as MacosHelperFieldError,
@@ -32,6 +36,7 @@ pub use error::{
     ProtocolError as MacosHelperProtocolError, SeatbeltProfileError,
     StorageError as MacosHelperStorageError,
 };
+pub use helpers::helpers;
 pub use process::MacosChild;
 
 pub use process::launchd::{

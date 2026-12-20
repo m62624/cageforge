@@ -134,3 +134,10 @@ language surface without adding a separate CLI runnable-smoke step.
 The generated `_cageforge.pyi` file is a checked-in release artifact. Any
 public binding change must regenerate it and fail CI if the committed stub is
 out of date.
+
+## Native helper distribution
+
+Stage the verified native set for the wheel target and keep executable
+permissions on Unix. The Python extension uses its packaged resources.
+No external CLI or runtime download is required.
+See the [resource lifecycle](0027-native-helper-distribution.md).

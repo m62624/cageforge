@@ -6,10 +6,10 @@ image=${1:?expected Noble ARM64 cloud image}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 payload="$work/payload"
-mkdir -p "$payload/ci" "$payload/crates/cageforge-config/examples/runnable/linux"
+mkdir -p "$payload/ci/cli" "$payload/crates/cageforge-config/examples/runnable/linux"
 cp target/debug/cageforge-cli crates/cageforge-bwrap/assets/linux-aarch64/bwrap "$payload/"
-rustc --edition=2024 ci/config-reader.rs -o "$payload/config-reader"
-cp ci/service-startup-trace.py "$payload/ci/"
+rustc --edition=2024 ci/cli/config-reader.rs -o "$payload/config-reader"
+cp ci/cli/service-startup-trace.py "$payload/ci/cli/"
 cp crates/cageforge-config/examples/direct-network.toml "$payload/crates/cageforge-config/examples/"
 cp crates/cageforge-config/examples/runnable/linux/smoke.toml "$payload/crates/cageforge-config/examples/runnable/linux/"
 cd "$work"
@@ -36,7 +36,7 @@ runcmd:
       install -m755 /mnt/bwrap /usr/bin/bwrap
       sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       sysctl -w kernel.unprivileged_userns_clone=1
-      runuser -u ubuntu -- python3 /mnt/ci/service-startup-trace.py /mnt/cageforge-cli --linux-trace-fixture /mnt/config-reader
+      runuser -u ubuntu -- python3 /mnt/ci/cli/service-startup-trace.py /mnt/cageforge-cli --linux-trace-fixture /mnt/config-reader
     )
     status=$?
     echo "CFTRACE_END status=$status"

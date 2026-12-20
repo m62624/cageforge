@@ -317,3 +317,12 @@ The diagnostic contract covers failures throughout the public API:
 Each error variant has a stable classification or a documented generic
 fallback. A newly supported operation or capability retains the same
 diagnostic semantics across the Rust API, CLI and bindings.
+
+## Native helper distribution
+
+Use stable `helper_*` diagnostic codes for missing components, unsafe paths,
+untrusted sets, integrity errors, incompatible versions and targets, interrupted
+updates and acquisition failures. Report the preparation stage. Human hints
+may include the matching release URL or an explicit repair command.
+Machine-readable diagnostics retain the typed failure.
+See the [resource lifecycle](0027-native-helper-distribution.md).

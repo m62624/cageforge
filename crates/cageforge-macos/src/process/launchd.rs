@@ -574,7 +574,7 @@ impl Drop for HelperBoundary {
     }
 }
 
-/// Runs the internal launchd helper selected by the backend or embedded CLI.
+/// Runs the internal launchd helper selected by the backend.
 /// This is a binary adapter, not an alternate unsandboxed command-launch API.
 pub fn helper_entry() -> ExitCode {
     let result = serve();

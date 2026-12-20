@@ -220,7 +220,7 @@ if [[ "$FORCE_FULL" != true && ( "$sync_pr" == true || "$mode" == main ) ]]; the
   if [[ "$manual_linux" == false && "$manual_macos" == false && "$manual_windows" == false ]] &&
       [[ "$sync_pr" != true || "${SAME_REPO_MAIN_PR:-}" == true ]] &&
       git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- . ':(exclude)Cargo.toml' ':(exclude)Cargo.lock' &&
-      git show "$BASE_SHA:ci/release-sync.py" |
+      git show "$BASE_SHA:ci/release/release-sync.py" |
         python3 -I - verify "$BASE_SHA" "$HEAD_SHA" "${GITHUB_SHA:-}" "${PR_BRANCH:-}"; then
     mode=release-sync
     common_components=false

@@ -1,0 +1,15 @@
+Run {cli} helpers to see the directory and status for this version
+and architecture. A normal launch reuses verified resources or extracts the
+embedded files on first use. It never invokes Cargo or contacts a release
+server.
+
+Use helpers verify to check an existing set. For a damaged managed cache,
+check the reported location before running helpers embedded --replace. Use
+helpers remove --yes to clear verified files for this version.
+
+Use helpers embedded --directory PATH to prepare an absolute directory for
+another application. Repeat --directory PATH when inspecting it. This does
+not change where later commands look. Use helpers download for the matching
+release or helpers build --source PATH for a trusted checkout. Keep a
+separate trusted copy of the build manifest for future verification with
+--trusted-manifest PATH.

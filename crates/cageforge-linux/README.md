@@ -21,6 +21,11 @@ Browse the [Linux TOML examples](https://github.com/m62624/cageforge/blob/main/c
 
 ## Linux requirements
 
+Enable `embedded-helpers` for the standalone Linux launcher and verified
+Bubblewrap fallback. Use `download-helpers` for explicit downloads.
+`cageforge_linux::helpers()` manages this target. Pass a verified custom
+set through `LinuxBackendConfig::with_helpers`.
+
 The backend prefers a compatible system Bubblewrap executable and falls back to
 the validated `cageforge-resources/bwrap` resource produced by
 `cageforge-bwrap`. Construction validates both executables, checks the bundled

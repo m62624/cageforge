@@ -5,11 +5,42 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import runpy
+import shutil
 from zipfile import ZipFile
 
 EXES = ["cageforge-cli.exe", "cageforge-windows-command-runner.exe", "cageforge-windows-setup.exe"]
 GLOBAL = {"cageforge-cli-installer.ps1", "cageforge-cli-installer.sh", "cageforge-cli.rb",
           "source.tar.gz", "source.tar.gz.sha256", "sha256.sum"}
+
+
+def helpers(directory, manifest, source):
+    native = runpy.run_path(str(Path(__file__).with_name("prepare-native-helpers.py")))
+    release, = [r for r in manifest["releases"] if r["app_name"] == "cageforge-cli"]
+    lines = []
+    for target in native["TARGETS"]:
+        name = native["archive_name"](target)
+        path = directory / name
+        if source:
+            bundle = source / ("helpers-" + target)
+            shutil.copyfile(bundle / name, path)
+            pins = json.loads((bundle / "manifest.json").read_text())
+            if pins["target"] != target or pins["version"] != release["app_version"]:
+                raise ValueError(f"Wrong target or version for {name}")
+            if hashlib.sha256(path.read_bytes()).hexdigest() != pins["archive_sha256"]:
+                raise ValueError(f"Unverified helper archive {name}")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        line = f"{digest} *{name}"
+        checksum = directory / (name + ".sha256")
+        if source:
+            checksum.write_text(line + "\n")
+        if not path.stat().st_size or checksum.read_text().strip() != line:
+            raise ValueError(f"Invalid helper archive {name}")
+        lines.append(line)
+    if source:
+        sums = directory / "sha256.sum"
+        sums.write_text(sums.read_text().rstrip() + "\n" + "\n".join(lines) + "\n")
+    return lines
 
 
 def check_windows(directory, manifest):
@@ -34,7 +65,7 @@ def check_windows(directory, manifest):
                 raise ValueError(f"Wrong archive or binaries in PowerShell installer for {target}")
 
 
-def check(directory, manifest, simulated):
+def check(directory, manifest, simulated, source=None):
     # After Actions merges outputs, producer paths may refer to another runner.
     uploads = [Path(p).name for p in manifest["upload_files"]]
     release, = [r for r in manifest["releases"] if r["app_name"] == "cageforge-cli"]
@@ -45,7 +76,7 @@ def check(directory, manifest, simulated):
         plan = json.loads((directory / "plan-dist-manifest.json").read_bytes())
         if set(plan["artifacts"]) != planned:
             raise ValueError("The merged artifact list differs from the original release plan")
-    sums = []
+    sums = [] if simulated else helpers(directory, manifest, source)
     for name in sorted(planned):
         path = directory / name
         if not path.is_file() or (not simulated and not path.stat().st_size):
@@ -69,5 +100,6 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--simulated", action="store_true", help="Check dist --artifacts=lies")
+    parser.add_argument("--merge-helpers", type=Path)
     args = parser.parse_args()
-    check(args.directory, json.loads(args.manifest.read_bytes()), args.simulated)
+    check(args.directory, json.loads(args.manifest.read_bytes()), args.simulated, args.merge_helpers)

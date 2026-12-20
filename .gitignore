@@ -6,3 +6,6 @@
 permissions.json
 *.json.lock
 *.json.tmp.*
+
+# Generated, target-specific release resources.
+/crates/cageforge-*/native-assets/

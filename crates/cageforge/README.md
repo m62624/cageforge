@@ -8,15 +8,12 @@ a separate boundary. For a terminal wrapper, use `cageforge-cli`.
 
 ## Add the crate
 
-For the API in this checkout, point Cargo at the local crate. Adjust the
-path to match your application directory.
+Run `cargo add cageforge` for the published facade. Cargo selects the native
+backend and enables `embedded-helpers`. No separate CLI is required.
 
-```toml
-[dependencies]
-cageforge = { path = "../cageforge/crates/cageforge", features = ["config"] }
-```
-
-Cargo selects the target backend. The default feature set is empty.
+For development from a checkout, run `python3 ci/dist/prepare-native-helpers.py`
+at the workspace root before building your application. Use a local path
+dependency on `crates/cageforge`.
 
 For the complete TOML flow and separate runnable profiles for each operating
 system, see the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md).
@@ -29,6 +26,8 @@ sandbox token and each pipe's existing Windows permissions. See the
 
 | Feature | Adds | Use it when |
 | --- | --- | --- |
+| `embedded-helpers` | Native executables for this target | Default, offline first launch |
+| `download-helpers` | HTTPS and archive support | Explicit release downloads |
 | `linux-bundled-bubblewrap` | Embedded verified Bubblewrap resource | The Linux binary should carry its fallback resource |
 | `config` | TOML profile API | Configuration is supplied as named profiles |
 | `network-runtime` | Gateway and resolver runtime | The application uses the standalone gateway API |
@@ -36,16 +35,58 @@ sandbox token and each pipe's existing Windows permissions. See the
 Linux packaging uses the pinned Bubblewrap v0.13.1 resource.
 The host still needs to support the required namespaces and system calls.
 
+## Native helpers
+
+The first use prepares the embedded files in a private, versioned directory.
+`Cageforge::helpers().status()?` shows the location. Inspect an existing
+installation with `resolve()` or `verify()`. A custom directory is used
+exactly as supplied and only by the manager and commands that receive it.
+
+```rust,no_run
+use cageforge::Cageforge;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let location = std::env::current_dir()?.join("app-helpers");
+    let helpers = Cageforge::helpers().directory(location).embedded()?;
+    let command = Cageforge::command("/bin/echo").helpers(&helpers).arg("hello");
+    println!("{}", helpers.directory().display());
+    #[cfg(unix)]
+    assert!(command.output()?.status.success());
+    Ok(())
+}
+```
+
+On Windows call `WindowsSetup::new(WindowsSetupConfig::new()).install()?`
+once with administrator approval. Use `WindowsSetupConfig::new().with_helpers(&helpers)?`
+to install a selected pair. Use the same set for launches. Stop active
+sandboxes before changing the installation.
+
+### Download official helpers
+
+To omit embedded files, set `default-features = false`. With
+`features = ["download-helpers"]`, call `Cageforge::helpers().download()?`
+to fetch the exact release. The compiled manifest authenticates the archive
+and each component. Reusing a valid set requires no connection.
+
+### Build from source
+
+Call `Cageforge::helpers().build_from_source()?` to build the matching native
+crate from crates.io. For a trusted checkout, use
+`Cageforge::helpers().source("/opt/src/cageforge").build_from_source()?`
+or `.source(r"D:\src\cageforge")` on Windows. Point to the workspace
+containing `Cargo.lock`. Use an unprivileged account and a separate directory
+for custom builds. Retain `helpers.manifest()?` in a trusted application
+resource for later use with `.trusted_manifest(bytes).resolve()?`. Never
+accept a digest read from the same writable cache as an independent pin.
+
 ## Run a command
 
 `Cageforge::command` uses the current workspace, a core environment and
 offline networking. The workspace and platform runtime are readable.
 Create output directories first and grant writes only where needed.
 
-The following Unix example assumes a system Python installation. The
-Linux backend needs Bubblewrap and the `cageforge-linux-helper` resource.
-On macOS, ship `cageforge-macos-helper` beside the executable. For custom
-helper paths, use `builder.build_with(native_config)`. Windows requires
+The following Unix example assumes a system Python installation.
+Windows requires
 [setup](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/README.md#windows-first-time-setup)
 and explicit pipe delegation, for example
 `Cageforge::command(program).windows_os_pipes()` on Windows. Only opt in
@@ -190,8 +231,7 @@ system baseline also needs an executable root.
 Reuse `native_sandbox()` across launches. Use `native_sandbox_with` for
 native settings. For a packaged helper directory, pass an absolute path and
 a `GatewayConfig` to `packaged_sandbox`. On Windows, install `WindowsSetup`
-explicitly before constructing the backend. On macOS supply the helper
-beside your application or configure its absolute path.
+explicitly before constructing the backend.
 
 The concrete `Sandbox` API exposes `prepare` and `spawn` separately.
 `NativeSandboxError` reports initialization failure. `SandboxExecutionError`

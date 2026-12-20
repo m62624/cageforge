@@ -76,6 +76,7 @@ struct RuntimeState {
 /// A host-owned policy. Validation and path resolution happen at `build`.
 #[derive(Default)]
 pub struct SandboxBuilder {
+    helpers: Option<Box<crate::NativeHelpers>>,
     workspace: Option<PathBuf>,
     paths: Vec<(PathBuf, AccessMode)>,
     domains: Vec<String>,
@@ -107,6 +108,23 @@ pub struct SandboxOutput {
 pub type CommandChild = Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>;
 
 impl Cageforge {
+    /// Manage release resources for this process's target.
+    ///
+    /// Inspection never installs or downloads anything.
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), cageforge::HelperError> {
+    /// let manager = cageforge::Cageforge::helpers();
+    /// let installed = manager.embedded()?;
+    /// assert_eq!(manager.resolve()?, installed);
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    pub fn helpers() -> crate::HelperManager {
+        crate::helpers()
+    }
+
     /// Starts with offline, read-only access to the current workspace.
     pub fn command(program: impl Into<OsString>) -> SandboxCommand {
         SandboxCommand {
@@ -128,6 +146,11 @@ impl Cageforge {
 }
 
 impl SandboxCommand {
+    /// Select a helper set for an inline command. Bound runtimes reject changes.
+    pub fn helpers(self, set: &crate::NativeHelpers) -> Self {
+        self.adjust(|b| b.helpers(set))
+    }
+
     /// Appends one native argument, without shell parsing.
     pub fn arg(mut self, arg: impl Into<OsString>) -> Self {
         self.argv.push(arg.into());
@@ -413,6 +436,12 @@ impl SandboxRuntime {
 }
 
 impl SandboxBuilder {
+    /// Bind an application-selected set of verified native executables.
+    pub fn helpers(mut self, set: &crate::NativeHelpers) -> Self {
+        self.helpers = Some(Box::new(set.clone()));
+        self
+    }
+
     /// Uses the given directory for workspace-relative rules and command startup.
     pub fn workspace(mut self, path: impl Into<PathBuf>) -> Self {
         self.workspace = Some(path.into());
@@ -477,7 +506,12 @@ impl SandboxBuilder {
         self,
         config: crate::NativeSandboxConfig,
     ) -> Result<SandboxRuntime, RunError> {
-        let runtime = self.build()?;
+        let mut builder = self;
+        let config = match builder.helpers.take() {
+            Some(set) => config.with_helpers(&set)?,
+            None => config,
+        };
+        let runtime = builder.build()?;
         let backend =
             crate::native_sandbox_with(config.with_network_gateway(runtime.0.gateway.clone()))?;
         runtime.0.backend.get_or_init(|| backend);
@@ -486,6 +520,10 @@ impl SandboxBuilder {
 
     /// Composes the host-owned restrictions without starting a command.
     pub fn build(mut self) -> Result<SandboxRuntime, RunError> {
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        if self.helpers.is_some() {
+            return self.build_with(crate::NativeSandboxConfig::new());
+        }
         let cwd = std::env::current_dir()?;
         let root = resolve_lexical_path(&cwd, self.workspace.as_deref().unwrap_or(Path::new(".")))
             .map_err(RuntimeInputError::from)?;

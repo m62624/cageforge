@@ -12,6 +12,30 @@ Windows sandbox. Choose the files, network destinations and environment
 that the program can use. The CLI, Rust, Python and JVM APIs share the same
 TOML profiles.
 
+## Start with the cageforge crate
+
+The published facade with `embedded-helpers` includes the launchers for your
+platform. Add it with `cargo add cageforge`. The first run prepares a verified
+local copy without a network connection. Windows requires explicit
+[setup](crates/cageforge-cli/README.md#windows-first-time-setup) and a pipe
+policy. This example runs on Linux and macOS.
+
+```rust
+use cageforge::{Cageforge, RunError};
+
+fn main() -> Result<(), RunError> {
+    let output = Cageforge::command("/bin/echo").arg("hello").output()?;
+    assert!(output.status.success());
+    print!("{}", String::from_utf8_lossy(&output.stdout));
+    Ok(())
+}
+```
+
+For a local checkout, first run `python3 ci/dist/prepare-native-helpers.py`
+from the repository root. Then point Cargo at `../cageforge/crates/cageforge`
+if your app lives next to this checkout. Enable `config` for TOML profiles.
+See [custom directories, downloads and builds](crates/cageforge/README.md#native-helpers).
+
 ## Choose your platform
 
 Start with the host requirements, then run the matching smoke profile from the
@@ -56,32 +80,7 @@ For application integration, use the [Rust facade](crates/cageforge/README.md),
 [Python package](crates/bindings/cageforge-python/README.md), or
 [Java/Kotlin binding](crates/bindings/cageforge-java/README.md).
 
-## Start with the cageforge crate
-
-For this example, put your application next to the Cageforge checkout.
-Add the [local facade](crates/cageforge/README.md) to its `Cargo.toml`. Cargo selects
-the backend for your target. Enable `config` to load TOML profiles.
-
-```toml
-[dependencies]
-cageforge = { path = "../cageforge/crates/cageforge", features = ["config"] }
-```
-
-For a one-off command, `Cageforge::command` starts offline with read access
-to the workspace and platform runtime. The host must provision the
-[native launch resources](crates/cageforge/README.md#run-a-command).
-On Windows, explicitly choose the pipe policy before launching.
-
-```rust
-use cageforge::{Cageforge, RunError};
-
-fn main() -> Result<(), RunError> {
-    let output = Cageforge::command("/bin/echo").arg("hello").output()?;
-    assert!(output.status.success());
-    print!("{}", String::from_utf8_lossy(&output.stdout));
-    Ok(())
-}
-```
+## Build a request
 
 For a host that supplies its own policy, build a request from native arguments. Use a template to keep the original
 directory, environment, standard streams and timeout when you change argv.
@@ -117,13 +116,12 @@ The [CLI guide](crates/cageforge-cli/README.md#install-the-cli) covers
 Homebrew, installers, MSI, Cargo and removal. Use this command from a workspace checkout.
 
 ```sh
+python3 ci/dist/prepare-native-helpers.py
 cargo install --locked --path crates/cageforge-cli
 ```
 
-Linux needs a compatible system Bubblewrap or the verified resource selected
-by `--features linux-bundled-bubblewrap`. Linux and macOS CLI binaries embed
-their launch helpers. On Windows, also [install the two helper binaries](crates/cageforge-cli/README.md#from-source)
-from the same checkout and complete
+Linux prefers compatible system Bubblewrap and carries a verified fallback.
+All three platforms include their matching helpers. On Windows complete
 [first-time setup](crates/cageforge-cli/README.md#windows-first-time-setup)
 before running a command.
 

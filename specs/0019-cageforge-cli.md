@@ -213,10 +213,10 @@ The manual packages the selected specification sections as text assets
 and embeds them at compile time. Both formats use the compiled Clap command tree and the target's host requirements.
 They work without a profile, installation privileges or network access.
 The CLI package embeds the selected paragraphs. Run
-`python3 ci/cli-manual.py --write` after editing these sections. The default
+`python3 ci/cli/cli-manual.py --write` after editing these sections. The default
 check rejects missing, duplicated or stale sections.
 
-[The generator](../ci/cli-manual.py) selects the following sources.
+[The generator](../ci/cli/cli-manual.py) selects the following sources.
 Each platform receives only its own first-run instructions, IPC rules
 and locations for saved configurations and grants.
 
@@ -238,15 +238,16 @@ The manual needs no native setup. Its output goes to stdout in both formats.
 
 ## Backend selection and features
 
-The CLI enables `config` by default. The compilation target selects the native backend.
+The CLI enables `config` and `download-helpers` by default and always selects the embedded native backend resources. The compilation target selects the native backend.
 
 | Feature | Native backend | Target |
 |---|---|---|
+| `download-helpers` | Explicit verified downloads | all targets |
 | `linux-bundled-bubblewrap` | Linux plus verified embedded Bubblewrap | Linux |
 | `config` | TOML profile loading | all targets |
 
 `linux-bundled-bubblewrap` enables both `config` and the embedded Linux resource.
-With `--no-default-features`, profile-based execution requires explicitly enabling one of these features.
+With `--no-default-features`, profile-based execution requires explicitly enabling `config` or `linux-bundled-bubblewrap`.
 
 Without `config`, `run`, `profile`, `explain`, `check`, `doctor`, `schema`
 and `permissions` report `cli_config_feature_required` and exit with
@@ -320,7 +321,7 @@ to the new base. That combination requires full CI. An equal or newer
 workspace version ends synchronization without a downgrade. The published
 tag stays on the original candidate.
 
-The [sync check](../ci/release-sync.py) can reuse the completed release
+The [sync check](../ci/release/release-sync.py) can reuse the completed release
 checks for a same-repository release PR and the resulting push to `main`.
 The release must be public, its publication job must identify the tagged
 candidate, and the candidate's single parent must be the unchanged base.
@@ -370,7 +371,7 @@ releases. The MSI product code can change with the release.
 | PowerShell | `%CARGO_HOME%\bin`, falling back to `%USERPROFILE%\.cargo\bin` |
 | ZIP | The directory where the user extracts the archive |
 
-The CLI locates its helpers relative to its own executable. The separate
+The CLI prepares its embedded pair unless an explicit helper directory is selected. The separate
 `setup install` step stages the two helpers under
 `%ProgramData%\Cageforge\windows-sandbox\<owner-key>\bin` by default.
 Follow the [Windows resource and owner checks](0016-windows-backend-implementation.md#owner-setup).
@@ -408,3 +409,11 @@ the process-boundary behavior is informed by the frozen Codex review baseline.
 No Codex CLI protocol, product type, telemetry, PTY, or network-proxy API is
 copied into this crate. Cageforge's public API and TOML schema remain the
 source of truth.
+
+## Native helper distribution
+
+The CLI uses the same verified sets as the Rust facade. Its executable never
+dispatches as its own launch helper. Keep the three Windows executables in
+the ZIP, PowerShell and MSI layouts. `setup install --helpers-dir PATH` selects
+an explicit verified directory. `helpers` defaults to read-only status.
+See the [resource lifecycle](0027-native-helper-distribution.md).

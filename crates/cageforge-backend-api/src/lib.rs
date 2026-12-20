@@ -3,9 +3,8 @@
 //! Backend capability negotiation and preflight for Cageforge execution.
 //!
 //! This crate is the typed boundary between [`cageforge_command`] and
-//! [`cageforge_policy_compose`] values and a native execution backend. It does
-//! not implement native filesystem or network I/O, resolve DNS, or select an
-//! operating-system sandbox. [`Sandbox`] and [`DynSandbox`] delegate execution
+//! [`cageforge_policy_compose`] values and a native execution backend. The host can
+//! prepare native resources separately with [`HelperManager`]. [`Sandbox`] and [`DynSandbox`] delegate execution
 //! to the selected native backend while [`SandboxChild`] exposes its lifecycle.
 //!
 //! Start with [`BackendRequest`] and [`BackendCapabilities`]. A native backend
@@ -21,6 +20,7 @@ mod capability;
 mod diagnostic;
 mod error;
 mod execution;
+mod helpers;
 mod model;
 mod report;
 mod requirements;
@@ -28,7 +28,8 @@ mod shared;
 mod streams;
 mod trace;
 
-pub use error::{BackendContractError, ProcessAccessError, SandboxExecutionError};
+pub use error::{BackendContractError, HelperError, ProcessAccessError, SandboxExecutionError};
+pub use helpers::{HelperFile, HelperManager, HelperSource, HelperStatus, NativeHelpers};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;

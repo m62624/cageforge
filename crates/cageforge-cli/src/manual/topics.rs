@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Generated from the specifications by ci/cli-manual.py --write.
+//! Generated from the specifications by ci/cli/cli-manual.py --write.
 
 pub(super) const TOPICS: &[(&str, &str)] = &[
     // 0009 - Choosing a profile
@@ -35,6 +35,11 @@ pub(super) const TOPICS: &[(&str, &str)] = &[
     (
         "CONFIGURATION DIRECTORY",
         include_str!("../../assets/manual/0019-windows-configuration-directory.txt"),
+    ),
+    // 0027 - Managing helpers
+    (
+        "NATIVE HELPERS",
+        include_str!("../../assets/manual/0027-managing-helpers.txt"),
     ),
     // 0019 - Inspecting a launch
     (

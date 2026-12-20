@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 import time
 
 CLI = Path(sys.argv[1]).resolve(strict=True)
-PROFILE = Path(__file__).resolve().parents[1] / "crates/cageforge-config/examples/runnable/macos/smoke.toml"
+PROFILE = Path(__file__).resolve().parents[2] / "crates/cageforge-config/examples/runnable/macos/smoke.toml"
 
 # Builtins keep each access in the process whose PID the fixture reports.
 COMMAND = """

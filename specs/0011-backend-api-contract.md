@@ -224,3 +224,10 @@ UPSTREAM.md. Upstream selects a native launch path using its product request;
 Cageforge retains composed policies and instance-bound preparation and exposes
 library-owned execution traits instead of product request or PTY types.
 This adapter does not change native enforcement, setup, or cleanup behavior.
+
+## Native helper distribution
+
+The host prepares resources through `HelperManager` before backend construction.
+`NativeHelpers` carries the selected directory and immutable expected digests.
+Neither type is part of a workload request or a policy capability.
+See the [resource lifecycle](0027-native-helper-distribution.md).

@@ -16,6 +16,12 @@ use thiserror::Error;
 /// Failure while parsing, preparing, or running a CLI request.
 #[derive(Debug, Error)]
 pub enum CliError {
+    /// Native resource selection or verification failed.
+    #[error(transparent)]
+    Helpers(#[from] cageforge::HelperError),
+    /// Removing a verified installation requires explicit confirmation.
+    #[error("Use --yes to confirm helper removal")]
+    ConfirmHelpers,
     /// The selected native backend could not be initialized.
     #[error("{0}")]
     NativeSandbox(#[from] cageforge::NativeSandboxError),
@@ -239,6 +245,20 @@ impl CliError {
             }
             Self::NativeSandbox(error) => return cageforge::native_diagnostic_report(error),
             Self::Execution(error) => return cageforge::native_diagnostic_report(error),
+            Self::Helpers(error) => {
+                return DiagnosticReport::new(
+                    Category::Setup,
+                    error.code(),
+                    Stage::Prepare,
+                    error.to_string(),
+                );
+            }
+            Self::ConfirmHelpers => (
+                Category::Configuration,
+                "cli_helpers_confirmation_required",
+                Stage::ConfigResolve,
+                "Use --yes to confirm helper removal.",
+            ),
             Self::InvalidOptions => (
                 Category::Configuration,
                 "cli_invalid_options",
@@ -367,6 +387,18 @@ impl CliError {
 
     pub(crate) fn render(&self) -> String {
         match self {
+            Self::Helpers(cageforge::HelperError::Missing(..)) => format!(
+                "{}\n  Try: {cli} helpers embedded or {cli} helpers download",
+                self.diagnostic_report().render_human(),
+                cli = crate::CLI_NAME
+            ),
+            Self::Helpers(
+                cageforge::HelperError::Checksum(_) | cageforge::HelperError::Untrusted,
+            ) => format!(
+                "{}\n  Verify the source before repair. For the default cache use {cli} helpers embedded --replace.",
+                self.diagnostic_report().render_human(),
+                cli = crate::CLI_NAME
+            ),
             #[cfg(feature = "config")]
             Self::SavedConfig(SavedConfigError::Exists) => format!(
                 "{}\n\n  Keep both    {cli} profile save FILE.toml --name NEW_NAME\n  Replace      {cli} profile save FILE.toml --name NAME --replace",
@@ -395,6 +427,7 @@ impl From<cageforge::RunError> for CliError {
     fn from(error: cageforge::RunError) -> Self {
         use cageforge::RunError;
         match error {
+            RunError::Helpers(e) => Self::Helpers(e),
             RunError::Command(e) => Self::Command(e),
             RunError::Inputs(e) => Self::RuntimeInput(e),
             RunError::Policy(e) => Self::Policy(e),

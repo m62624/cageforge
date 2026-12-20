@@ -30,6 +30,13 @@ const WAIT_SETUP_HELPER: &str = "wait_setup_helper";
 impl BackendDiagnostic for WindowsSetupError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
         match self {
+            Self::NativeHelpers(error) => windows_report(
+                error.code(),
+                Category::Setup,
+                Stage::Prepare,
+                "verify_native_helpers",
+                "Verify the native helper set and reinstall the matching pair using setup install.",
+            ),
             Self::ProgramDataUnavailable { code } => windows_report(
                 "windows_setup_program_data_unavailable",
                 Category::Setup,

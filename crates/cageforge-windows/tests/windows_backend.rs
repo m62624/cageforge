@@ -277,7 +277,7 @@ fn fixture_command(path: &Path) -> CommandSpec {
 fn with_test_backend(timeout: Duration, check: impl FnOnce(&WindowsBackend, &Path)) {
     let _guard = setup_test_lock();
     let temp = tempfile::tempdir().unwrap();
-    let config = WindowsSetupConfig::new()
+    let config = test_setup_config()
         .with_state_directory(temp.path().join("state"))
         .unwrap()
         .with_setup_helper_path(PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-setup")))
@@ -305,6 +305,15 @@ fn with_test_backend(timeout: Duration, check: impl FnOnce(&WindowsBackend, &Pat
         .uninstall()
         .expect("clean up verified Windows fixture");
     cleanup.armed = false;
+}
+
+fn test_setup_config() -> WindowsSetupConfig {
+    // Cargo builds the fixtures separately. Capture both trusted outputs before setup.
+    let pin = |path: &str| Sha256::digest(fs::read(path).expect("Cargo helper fixture")).into();
+    WindowsSetupConfig::new().with_helper_digests(
+        pin(env!("CARGO_BIN_EXE_cageforge-windows-setup")),
+        pin(env!("CARGO_BIN_EXE_cageforge-windows-command-runner")),
+    )
 }
 
 fn setup_test_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -526,7 +535,7 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
     let state_base_directory = temporary.path().join("state");
     let helper = PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-setup"));
     let runner = PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-command-runner"));
-    let config = WindowsSetupConfig::new()
+    let config = test_setup_config()
         .with_state_directory(&state_base_directory)
         .expect("absolute state directory")
         .with_setup_helper_path(helper)
@@ -1611,7 +1620,7 @@ fn parent_death_child_harness() {
         PathBuf::from(std::env::var_os(PARENT_DEATH_CHILD).expect("parent-death child marker"));
     let helper = PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-setup"));
     let runner = PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-command-runner"));
-    let setup_config = WindowsSetupConfig::new()
+    let setup_config = test_setup_config()
         .with_state_directory(&state_base_directory)
         .expect("parent-death state directory")
         .with_setup_helper_path(helper)
@@ -1675,11 +1684,38 @@ fn backend_configuration_rejects_a_zero_default_timeout() {
 }
 
 #[test]
+fn both_helper_hashes_are_checked_before_elevation() {
+    let setup = PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-setup"));
+    let runner = PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-command-runner"));
+    let setup_digest = Sha256::digest(fs::read(&setup).unwrap()).into();
+    let runner_digest = Sha256::digest(fs::read(&runner).unwrap()).into();
+    for (first, second, name) in [
+        ([0; 32], runner_digest, "cageforge-windows-setup.exe"),
+        (
+            setup_digest,
+            [0; 32],
+            "cageforge-windows-command-runner.exe",
+        ),
+    ] {
+        let config = WindowsSetupConfig::new()
+            .with_setup_helper_path(&setup)
+            .unwrap()
+            .with_command_runner_path(&runner)
+            .unwrap()
+            .with_helper_digests(first, second);
+        let error = WindowsSetup::new(config).install().expect_err("bad pin");
+        assert!(
+            matches!(error, WindowsSetupError::NativeHelpers(cageforge_windows::HelperError::Checksum(actual)) if actual == name)
+        );
+    }
+}
+
+#[test]
 fn setup_configuration_rejects_relative_security_paths() {
     let state_error = WindowsSetupConfig::new()
         .with_state_directory(PathBuf::from("relative-state"))
         .expect_err("relative state directory");
-    let helper_error = WindowsSetupConfig::new()
+    let helper_error = test_setup_config()
         .with_setup_helper_path(PathBuf::from("relative-helper.exe"))
         .expect_err("relative helper path");
     let runner_error = WindowsSetupConfig::new()
@@ -1715,7 +1751,7 @@ fn elevated_setup_rejects_a_reparse_state_root_before_touching_its_target() {
     std::os::windows::fs::symlink_dir(&target, &selected).expect("state-root directory symlink");
     let helper = PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-setup"));
     let runner = PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-command-runner"));
-    let config = WindowsSetupConfig::new()
+    let config = test_setup_config()
         .with_state_directory(&selected)
         .expect("absolute state directory")
         .with_setup_helper_path(helper)
@@ -1753,7 +1789,7 @@ fn check_concurrent_native_commands(network: NetworkPolicy) {
     let state_base_directory = temporary.path().join("state");
     let helper = PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-setup"));
     let runner = PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-command-runner"));
-    let config = WindowsSetupConfig::new()
+    let config = test_setup_config()
         .with_state_directory(&state_base_directory)
         .expect("absolute state directory")
         .with_setup_helper_path(helper)
@@ -1928,7 +1964,7 @@ fn explicit_read_file_root_supports_launch_and_exact_acl_cleanup() {
 fn check_read_file_root_and_cleanup(network: NetworkPolicy) {
     let _setup_test_guard = setup_test_lock();
     let temporary = tempfile::tempdir().expect("temporary state");
-    let config = WindowsSetupConfig::new()
+    let config = test_setup_config()
         .with_state_directory(temporary.path().join("state"))
         .expect("absolute state directory")
         .with_setup_helper_path(PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-setup")))
@@ -2120,7 +2156,7 @@ fn runnable_windows_profile_launches_through_the_native_backend_api() {
     let state_base_directory = temporary.path().join("state");
     let helper = PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-setup"));
     let runner = PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-command-runner"));
-    let setup_config = WindowsSetupConfig::new()
+    let setup_config = test_setup_config()
         .with_state_directory(&state_base_directory)
         .expect("absolute state directory")
         .with_setup_helper_path(helper)
@@ -2202,7 +2238,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
     let state_base_directory = temporary.path().join("state");
     let helper = PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-setup"));
     let runner = PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-command-runner"));
-    let config = WindowsSetupConfig::new()
+    let config = test_setup_config()
         .with_state_directory(&state_base_directory)
         .expect("absolute state directory")
         .with_setup_helper_path(helper)
@@ -2859,14 +2895,14 @@ fn different_setup_roots_for_one_owner_fail_closed_before_global_reconciliation(
     let second_base = temporary.path().join("second-state");
     let helper = PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-setup"));
     let runner = PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-command-runner"));
-    let first_config = WindowsSetupConfig::new()
+    let first_config = test_setup_config()
         .with_state_directory(&first_base)
         .expect("first state directory")
         .with_setup_helper_path(&helper)
         .expect("setup helper")
         .with_command_runner_path(&runner)
         .expect("command runner");
-    let second_config = WindowsSetupConfig::new()
+    let second_config = test_setup_config()
         .with_state_directory(&second_base)
         .expect("second state directory")
         .with_setup_helper_path(helper)
@@ -2898,7 +2934,7 @@ fn different_setup_roots_for_one_owner_fail_closed_before_global_reconciliation(
         .expect("first setup state directory");
     drop(first);
     fs::remove_dir_all(&abandoned_root).expect("remove abandoned setup root");
-    let recovered_config = WindowsSetupConfig::new()
+    let recovered_config = test_setup_config()
         .with_state_directory(temporary.path().join("recovered-state"))
         .expect("recovered state directory")
         .with_setup_helper_path(PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-setup")))

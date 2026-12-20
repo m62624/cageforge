@@ -31,7 +31,7 @@ done
 }
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-suite_dir="$script_dir/vm-suites/$suite"
+suite_dir="$script_dir/suites/$suite"
 [[ -d "$suite_dir" ]] || { echo "unknown VM suite: $suite" >&2; exit 64; }
 for required_file in packages bootstrap.sh prepare.sh run.sh; do
     [[ -f "$suite_dir/$required_file" ]] || {

@@ -193,3 +193,10 @@ Staging API using the token credentials, and promotes the completed deployment
 with the namespace endpoint. The internal Cargo binding remains
 `publish = false`; Cargo trusted publishing is independent of this JVM
 publication path.
+
+## Native helper distribution
+
+Ship the same verified per-target executables as the release bundles.
+Keep native resources inside the JAR and preserve the existing host resource
+selection. The binding does not enable a second embedded payload.
+See the [resource lifecycle](0027-native-helper-distribution.md).

@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import textwrap
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "crates/cageforge-cli"
 OUTPUT = CLI / "src/manual/topics.rs"
 ASSETS = CLI / "assets/manual"
@@ -19,6 +19,7 @@ TOPICS = (
     (19, "Linux configuration directory", "CONFIGURATION DIRECTORY", "linux"),
     (19, "macOS configuration directory", "CONFIGURATION DIRECTORY", "macos"),
     (19, "Windows configuration directory", "CONFIGURATION DIRECTORY", "windows"),
+    (27, "Managing helpers", "NATIVE HELPERS", None),
     (19, "Inspecting a launch", "INSPECTION", None),
     (8, "Program and arguments", "ARGUMENTS", None),
     (6, "Checking access", "ACCESS", None),
@@ -85,7 +86,7 @@ def generate():
     lines = [
         "// SPDX-License-Identifier: Apache-2.0",
         "",
-        "//! Generated from the specifications by ci/cli-manual.py --write.",
+        "//! Generated from the specifications by ci/cli/cli-manual.py --write.",
         "",
         "pub(super) const TOPICS: &[(&str, &str)] = &[",
     ]
@@ -119,7 +120,7 @@ if __name__ == "__main__":
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(text.encode())
         elif not path.is_file() or path.read_text(encoding="utf-8") != text:
-            raise SystemExit(f"Stale {path.name}. Run python3 ci/cli-manual.py --write")
+            raise SystemExit(f"Stale {path.name}. Run python3 ci/cli/cli-manual.py --write")
     extra = set(ASSETS.glob("*.txt")) - files.keys()
     if extra:
         raise SystemExit(f"Unreferenced manual assets: {sorted(extra)}")

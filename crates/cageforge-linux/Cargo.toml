@@ -16,6 +16,8 @@ dist = false
 targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 
 [features]
+embedded-helpers = ["bundled-bubblewrap"]
+download-helpers = ["cageforge-backend-api/download-helpers"]
 default = []
 bundled-bubblewrap = ["dep:cageforge-bwrap", "cageforge-bwrap/embedded"]
 

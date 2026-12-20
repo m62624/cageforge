@@ -389,7 +389,7 @@ The Windows Server job exercises setup, offline behavior and refusal without
 PSEC. Windows 11 ARM64 exercises Direct and proxy access. Require a working
 Direct localhost HTTP control before the PSEC suite. Test all three helper
 feature modes. Keep the native test inventory and exact filters in
-[the Windows runner](../ci/test-windows-backend.ps1).
+[the Windows runner](../ci/native/test-windows-backend.ps1).
 
 ## Frozen Codex correspondence
 
@@ -415,3 +415,15 @@ with the corresponding frozen Codex source review. The article is a behavioral
 design reference for the native Windows route—dedicated process identities,
 restricted tokens, filesystem permissions, and OS-enforced network controls—
 not a source-code dependency or a license for copying implementation text.
+
+## Native helper distribution
+
+Keep the Codex-style separate setup and command runner processes and explicit
+`runas` elevation. Sibling and packaged paths locate candidates. Before install
+or removal, pin both source handles and compare both hashes with release pins,
+a verified set or independent host digests. A mismatch stops before UAC.
+The elevated process rechecks both files. Verify protected installed digests
+against the expected pair before accepting a ready installation. A different
+pair requires an explicit `setup install` after stopping active sandboxes.
+Cache removal and MSI uninstall do not remove protected setup state.
+See the [resource lifecycle](0027-native-helper-distribution.md).

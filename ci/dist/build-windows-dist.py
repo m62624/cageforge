@@ -20,8 +20,8 @@ def build_binaries(target):
     env["RUSTFLAGS"] = env.get("RUSTFLAGS", "") + " -Ctarget-feature=+crt-static"
     output = subprocess.check_output([
         "cargo", "build", "--locked", "--profile", "dist", "--target", target,
-        "--all-features", "-p", "cageforge-cli", "-p", "cageforge-windows",
-        *(f"--bin={name}" for name in BINS), "--message-format=json-render-diagnostics",
+        "--all-features", "-p", "cageforge-cli",
+        "--bin=cageforge-cli", "--message-format=json-render-diagnostics",
     ], env=env)
     files = {}
     for line in output.splitlines():
@@ -30,6 +30,12 @@ def build_binaries(target):
             name = message["target"]["name"]
             if name in BINS:
                 files[name + ".exe"] = Path(message["executable"])
+    directory = files["cageforge-cli.exe"].parent
+    inputs = Path("crates/cageforge-windows/native-assets") / target
+    for binary in BINS[1:]:
+        name = binary + ".exe"
+        files[name] = directory / name
+        files[name].write_bytes((inputs / name).read_bytes())
     if set(files) != {name + ".exe" for name in BINS} or len({p.parent for p in files.values()}) != 1:
         raise ValueError(f"Expected three sibling Windows executables, got {files}")
     return files

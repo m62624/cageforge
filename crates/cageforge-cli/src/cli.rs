@@ -92,6 +92,19 @@ pub enum Command {
         after_help = format!("Try: {CLI_NAME} permissions list\nUse `permissions revoke-all --yes` to remove all persistent approvals.")
     )]
     Permissions(PermissionsCommand),
+    /// Inspect, verify or prepare native sandbox helpers.
+    #[command(after_help=format!("Try: {CLI_NAME} helpers status"))]
+    Helpers {
+        /// Use this exact absolute directory.
+        #[arg(long, global = true, value_name = "PATH")]
+        directory: Option<PathBuf>,
+        /// Independent SHA-256 pins for a host-built set. Keep outside the cache.
+        #[arg(long, global = true, value_name = "PATH")]
+        trusted_manifest: Option<PathBuf>,
+        /// Defaults to status.
+        #[command(subcommand)]
+        command: Option<crate::HelpersCommand>,
+    },
     /// Provision, inspect, or remove the Windows-native Cageforge setup.
     #[cfg(target_os = "windows")]
     #[command(
@@ -246,13 +259,21 @@ pub struct PermissionsRevokeAllArgs {
 pub enum SetupCommand {
     /// Create or reconcile the persistent elevated Windows setup.
     #[command(after_help = format!("Usage: {CLI_NAME} setup install"))]
-    Install,
+    Install {
+        /// Use a verified pair from an absolute directory.
+        #[arg(long, value_name = "PATH")]
+        helpers_dir: Option<PathBuf>,
+    },
     /// Report whether the persistent Windows setup is ready.
     #[command(after_help = format!("Usage: {CLI_NAME} setup status"))]
     Status,
     /// Remove Cageforge-owned Windows setup objects after all children stop.
     #[command(after_help = format!("Usage: {CLI_NAME} setup uninstall"))]
-    Uninstall,
+    Uninstall {
+        /// Use a verified pair from an absolute directory.
+        #[arg(long, value_name = "PATH")]
+        helpers_dir: Option<PathBuf>,
+    },
 }
 
 /// Arguments for one sandbox instance.

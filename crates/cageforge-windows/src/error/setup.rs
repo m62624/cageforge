@@ -13,6 +13,9 @@ use thiserror::Error;
 /// Provisioning, marker, account, firewall, or WFP verification failure.
 #[derive(Debug, Error)]
 pub enum WindowsSetupError {
+    /// A managed helper failed authentication or installation.
+    #[error(transparent)]
+    NativeHelpers(#[from] crate::HelperError),
     /// Windows could not resolve ProgramData.
     #[error("failed to resolve the Windows ProgramData directory (HRESULT {code:#x})")]
     ProgramDataUnavailable {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+root_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root_dir"
 
 python_workflow=.github/workflows/python-release.yml
@@ -35,7 +35,7 @@ jq --exit-status '
     mkdir -p "$CARGO_TARGET_DIR/distrib"
     printf '%s\n' "$plan" > "$CARGO_TARGET_DIR/distrib/plan-dist-manifest.json"
     dist build --artifacts=lies --output-format=json > "$CARGO_TARGET_DIR/dist-manifest.json"
-    verify_dist=(python3 ci/check-dist.py "$CARGO_TARGET_DIR/distrib" "$CARGO_TARGET_DIR/dist-manifest.json" --simulated)
+    verify_dist=(python3 ci/dist/check-dist.py "$CARGO_TARGET_DIR/distrib" "$CARGO_TARGET_DIR/dist-manifest.json" --simulated)
     "${verify_dist[@]}"
 
     # A valid CLI alone used to pass CI while setup and the command runner were missing.
@@ -56,7 +56,7 @@ jq --exit-status '
     for count in 0 2; do
         jq -n --arg file "$expected" --argjson count "$count" \
             '{upload_files: [range($count) | $file]}' > "$CARGO_TARGET_DIR/invalid.json"
-        if ruby ci/homebrew-manual.rb "$CARGO_TARGET_DIR/invalid.json" 2>"$CARGO_TARGET_DIR/error"; then
+        if ruby ci/dist/homebrew-manual.rb "$CARGO_TARGET_DIR/invalid.json" 2>"$CARGO_TARGET_DIR/error"; then
             echo "unexpected success for $count formula uploads" >&2
             exit 1
         fi
@@ -64,7 +64,7 @@ jq --exit-status '
         cmp "$expected" "$CARGO_TARGET_DIR/original.rb"
     done
 
-    formula=$(ruby ci/homebrew-manual.rb "$CARGO_TARGET_DIR/dist-manifest.json")
+    formula=$(ruby ci/dist/homebrew-manual.rb "$CARGO_TARGET_DIR/dist-manifest.json")
     [[ "$formula" -ef "$expected" ]]
     ruby -c "$formula"
     grep -Fq 'cageforge-cli.1' "$formula"
@@ -77,7 +77,7 @@ jq --exit-status '
     for target in {aarch64,x86_64}-{apple-darwin,unknown-linux-gnu}; do
         grep -Fq "cageforge-cli-$target.tar.xz" "$formula"
     done
-    grep -Fq 'ruby ci/homebrew-manual.rb dist-manifest.json' .github/workflows/bin-release.yml
+    grep -Fq 'ruby ci/dist/homebrew-manual.rb dist-manifest.json' .github/workflows/bin-release.yml
 )
 
 # The wheel audit is a heredoc script. The '-' is significant: without it,

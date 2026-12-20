@@ -42,7 +42,7 @@ end
 Dir.mktmpdir do |dir|
   root = Pathname.new(dir)
   source = root/"cageforge-cli.rb"
-  source.write HomebrewManual.add_to(formula)
+  source.write(formula.include?("cageforge-cli.1") ? formula : HomebrewManual.add_to(formula))
   load source
   package = CageforgeCli.new("cageforge-cli", source, :stable)
   package.define_singleton_method(:prefix) { |*| root/"prefix" }
