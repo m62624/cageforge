@@ -3,17 +3,11 @@
 """Compare the native resources of a wheel or JAR with the verified helper bundles."""
 import argparse
 from pathlib import Path
-import runpy
 from zipfile import ZipFile
 
-native = runpy.run_path(str(Path(__file__).with_name("prepare-native-helpers.py")))
-require = native["require"]
-targets = native["TARGETS"]
-libraries = {
-    "linux": ("lib_cageforge.so", "libcageforge_java.so"),
-    "macos": ("lib_cageforge.dylib", "libcageforge_java.dylib"),
-    "windows": ("_cageforge.dll", "cageforge_java.dll"),
-}
+import native
+from native import require
+from targets import LIBRARIES, TARGETS, bundle_name, resource_name
 
 
 def check(path, helpers, target):
@@ -24,12 +18,12 @@ def check(path, helpers, target):
         members = [name for name in archive.namelist() if not name.endswith("/")]
         require(len(members) == len(set(members)), f"{path} duplicate entries")
         expected = set()
-        for triple in [target] if target else targets:
-            system, _ = targets[triple]
-            prefix = f"{root}{system}-{triple.split('-')[0]}/"
-            bundle = helpers if target else helpers / ("helpers-" + triple)
-            files = native["payload"](triple, bundle)
-            library = prefix + libraries[system][0 if wheel else 1]
+        for triple in [target] if target else TARGETS:
+            system, _ = TARGETS[triple]
+            prefix = f"{root}{resource_name(triple)}/"
+            bundle = helpers if target else helpers / bundle_name(triple)
+            files = native.payload(triple, bundle)
+            library = prefix + LIBRARIES[system][0 if wheel else 1]
             expected.add(library)
             if wheel and system == "linux":
                 expected.add(prefix + "bubblewrap-COPYING")
@@ -48,7 +42,7 @@ def check(path, helpers, target):
                 require(actual == data, f"{path} changed {entry}")
             for entry in [library, *extensions]:
                 data = archive.read(entry)
-                native["verify_architecture"](triple, entry, data)
+                native.verify_architecture(triple, entry, data)
                 for name, binary in files.items():
                     if not name.endswith(".sha256"):
                         require(binary not in data, f"{path} {entry} embeds a second {name}")
@@ -60,7 +54,7 @@ def check(path, helpers, target):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", choices=targets, help="Single-target wheel or local JAR")
+    parser.add_argument("--target", choices=TARGETS, help="Single-target wheel or local JAR")
     parser.add_argument("--helpers", type=Path, required=True)
     parser.add_argument("packages", type=Path, nargs="+")
     args = parser.parse_args()

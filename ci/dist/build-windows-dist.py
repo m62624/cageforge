@@ -9,8 +9,10 @@ import subprocess
 import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 
+from targets import WINDOWS_EXES
+
 CLI = Path("crates/cageforge-cli")
-BINS = ("cageforge-cli", "cageforge-windows-setup", "cageforge-windows-command-runner")
+BINS = tuple(name.removesuffix(".exe") for name in WINDOWS_EXES)
 ARCH = {"x86_64-pc-windows-msvc": "x64", "aarch64-pc-windows-msvc": "arm64"}
 
 

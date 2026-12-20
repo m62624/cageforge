@@ -30,6 +30,7 @@ class ReleaseSync(unittest.TestCase):
         self.repo.mkdir()
         self.output = self.root / "outputs"
         self.env = dict(os.environ, GITHUB_REPOSITORY="fixture/repo", GITHUB_OUTPUT=str(self.output),
+                        GITHUB_STEP_SUMMARY="",
                         PATH=f"{self.root}:{os.environ['PATH']}", RC_BRANCH="rc/v1.1.0",
                         VERSION="1.1.0", TAG="v1.1.0", GITHUB_REF_NAME="pin/v1.1.0",
                         BASE_BRANCH="main", GH_TOKEN="fixture")
@@ -125,7 +126,7 @@ else:
                     GITHUB_SHA=merge or head, BASE_SHA=base, HEAD_SHA=head, FORCE_FULL="false",
                     PR_BRANCH="" if push else "rc/v1.1.0", SAME_REPO_MAIN_PR="true",
                     MANUAL_SANDBOX="none", PR_LABELS="", API=json.dumps(self.api))
-        self.shell(f'bash "{ROOT}/ci/routing/classify-changes.sh"', **{**args, **extra})
+        self.shell(f'python3 "{ROOT}/ci/routing/changes.py"', **{**args, **extra})
         result = self.outputs()
         self.assertEqual(result["mode"] == "release-sync", fast, result)
         self.assertEqual({k for k in LANES if result[k] == "true"}, set() if fast else LANES)
@@ -204,7 +205,7 @@ else:
 
     def test_full_manual_and_fork_checks_cannot_be_skipped(self):
         self.route(self.base, self.rc, FORCE_FULL="true")
-        self.route(self.base, self.rc, PR_LABELS="sandbox-linux")
+        self.route(self.base, self.rc, PR_LABELS='["sandbox-linux"]')
         self.route(self.base, self.rc, SAME_REPO_MAIN_PR="false")
         self.route(self.base, self.rc, PR_BRANCH="another-branch")
         self.route(self.base, self.rc, PR_BRANCH="rc/v1.1.1")

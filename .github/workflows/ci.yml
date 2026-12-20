@@ -43,47 +43,8 @@ concurrency:
   group: cageforge-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-# Current runners for common-component checks:
-#   ubuntu-24.04
-#   windows-latest
-#   macos-latest
-#
-# Current native sandbox runners:
-#   Linux x64       — disposable QEMU/KVM guest on ubuntu-24.04
-#   Linux ARM64     — cross-build on ubuntu-24.04
-#   Windows x64     — windows-2025 (non-PSEC tests and unsupported-host contract)
-#   Windows ARM64   — windows-11-arm (PSEC Direct and proxy tests)
-#   macOS ARM64     — native Seatbelt on macos-latest
-#
-# Release candidate CLI build matrix:
-#   ubuntu-24.04       — Linux x64
-#   ubuntu-24.04 + Zig  — Linux ARM64
-#   macos-26-intel     — macOS Intel
-#   macos-26           — macOS Apple Silicon
-#   windows-2025       — Windows x64 and ARM64 targets
-#
-# CI routing algorithm:
-# 1. Main runs all components and backends except for catalog-only updates
-#    and verified copies of a release that already passed full CI.
-# 2. A PR confined to crates/cageforge-cli runs CLI checks on Linux, macOS,
-#    and Windows. Release-note metadata gets a syntax and category check;
-#    it can accompany a CLI change without selecting extra Rust jobs.
-#    Editing the CLI manifest also selects the six-target CLI build matrix.
-#    AGENTS.md at any depth has no effect on package selection.
-# 3. A PR selects each sandbox whose crate or transitive workspace dependency
-#    changed. Workspace-wide inputs and shared CI changes select every sandbox.
-# 4. Manual PR labels sandbox-linux, sandbox-macos, and sandbox-windows force
-#    the requested lane. Labels are never applied automatically by the labeler.
-# 5. Sandbox crates never enter the common-component jobs. The Windows sandbox
-#    lane runs every cageforge-windows feature combination and its native tests;
-#    macOS runs its native Seatbelt backend and integration tests in its own
-#    sandbox job.
-# 6. JVM and Python bindings are scheduled independently. A core API/backend
-#    dependency selects both bindings, a binding crate selects only its own
-#    consumer, and CLI-only changes select neither final consumer.
-# 7. Release workflow changes select only the binding artifact workflow they
-#    affect; changes to this CI router itself remain shared and select both.
-#
+# ci/routing/changes.py selects the checks and writes the job summary.
+# See ci/README.md for the release and main-branch evidence requirements.
 jobs:
   changes:
     name: classify changes
@@ -93,7 +54,11 @@ jobs:
       pull-requests: read
     runs-on: ubuntu-latest
     outputs:
-      mode: ${{ steps.classify.outputs.mode }}
+      required: ${{ steps.classify.outputs.required }}
+      common_matrix: ${{ steps.classify.outputs.common_matrix }}
+      java_matrix: ${{ steps.classify.outputs.java_matrix }}
+      python_matrix: ${{ steps.classify.outputs.python_matrix }}
+      cli_matrix: ${{ steps.classify.outputs.cli_matrix }}
       build_catalog: ${{ steps.artifacts.outputs.catalog }}
       cli_only: ${{ steps.classify.outputs.cli_only }}
       cli_build: ${{ steps.classify.outputs.cli_build }}
@@ -109,8 +74,10 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
-      - name: Check the embedded CLI manual against the specifications
-        run: python3 ci/cli/cli-manual.py
+      - name: Check local links and the embedded CLI manual
+        run: |
+          python3 ci/checks/check-links.py
+          python3 ci/cli/cli-manual.py
       - id: classify
         name: Classify changed paths
         env:
@@ -126,8 +93,8 @@ jobs:
           MANUAL_SCOPE: ${{ inputs.scope }}
           MANUAL_SANDBOX: ${{ inputs.sandbox }}
           FORCE_FULL: ${{ inputs.full || false }}
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
-        run: bash ci/routing/classify-changes.sh
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name || fromJSON('[]')) }}
+        run: python3 ci/routing/changes.py
       - name: Select the catalog reader from main
         if: steps.classify.outputs.artifact_catalog_changed == 'true' || steps.classify.outputs.cli_build == 'true' || steps.classify.outputs.python_binding == 'true' || steps.classify.outputs.java_binding == 'true'
         run: |
@@ -158,13 +125,13 @@ jobs:
         run: |
           python3 ci/routing/test-ci-routing.py
           python3 ci/routing/test-artifacts.py
+          python3 ci/routing/test-reuse.py
       - name: Validate release metadata and version synchronization
         if: >-
           steps.classify.outputs.release_metadata_changed == 'true' ||
           steps.classify.outputs.cli_packages == 'true' ||
           steps.classify.outputs.mode == 'shared' ||
-          (github.ref == 'refs/heads/main' && steps.classify.outputs.mode != 'artifact-catalog' &&
-            steps.classify.outputs.mode != 'release-sync') || inputs.full
+          steps.classify.outputs.mode == 'main' || steps.classify.outputs.mode == 'full' || inputs.full
         run: |
           python3 -m venv "$RUNNER_TEMP/release-metadata"
           "$RUNNER_TEMP/release-metadata/bin/pip" -q install PyYAML==6.0.3
@@ -217,20 +184,53 @@ jobs:
           bash ci/cli/check-profile-launch.sh
           python ci/cli/service-startup-trace.py target/debug/cageforge-cli.exe
 
+  workspace:
+    name: Workspace and publication checks
+    needs: changes
+    if: needs.changes.outputs.common_components == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Check workspace publication metadata
+        run: ci/checks/check-workspace-metadata.sh
+      - name: Install the release planner
+        run: python3 ci/dist/install_dist.py
+      - name: Check release workflow contracts
+        run: ci/release/check-release-workflows.sh
+      - name: Install Bubblewrap package verification dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential pkg-config libcap-dev
+      - name: Check workspace packages publish cleanly
+        run: |
+          set -euo pipefail
+          # Verify this revision's tarballs together even when main still has a published version.
+          if ! cargo set-version --version >/dev/null 2>&1; then cargo install cargo-edit --locked; fi
+          git worktree add --quiet --detach "$RUNNER_TEMP/package-check" HEAD
+          cd "$RUNNER_TEMP/package-check"
+          cargo set-version --workspace "9999.0.0-ci.g$GITHUB_SHA"
+          cargo publish --workspace --dry-run --locked --allow-dirty
+      - name: Check formatting
+        run: bash ci/checks/cargo-common.sh fmt -- --check
+      - name: Check common component documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: bash ci/checks/cargo-common.sh doc --no-deps
+
   common-components:
     name: "common components (build target: ${{ matrix.target }})"
     needs: changes
     if: needs.changes.outputs.common_components == 'true'
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: Linux
-            runner: ubuntu-24.04
-          - target: macOS
-            runner: macos-latest
-          - target: Windows
-            runner: windows-latest
+      matrix: ${{ fromJSON(needs.changes.outputs.common_matrix) }}
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -243,41 +243,25 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-      - name: Check workspace publication metadata
-        if: matrix.target == 'Linux'
-        run: ci/checks/check-workspace-metadata.sh
-      - name: Install the release planner
-        if: matrix.target == 'Linux'
-        run: python3 ci/dist/install-dist.py
-      - name: Check release workflow contracts
-        if: matrix.target == 'Linux'
-        run: ci/release/check-release-workflows.sh
       - name: Install Bubblewrap package verification dependencies
         if: matrix.target == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
             build-essential pkg-config libcap-dev
-      - name: Check workspace packages publish cleanly
-        if: matrix.target == 'Linux'
+      - name: Build the pinned Bubblewrap resource for Linux consumers
+        if: matrix.target == 'Linux' && matrix.share
         run: |
-          set -euo pipefail
-          # Verify this revision's tarballs together even when main still has a published version.
-          if ! cargo set-version --version >/dev/null 2>&1; then cargo install cargo-edit --locked; fi
-          git worktree add --quiet --detach "$RUNNER_TEMP/package-check" HEAD
-          cd "$RUNNER_TEMP/package-check"
-          cargo set-version --workspace "9999.0.0-ci.g$GITHUB_SHA"
-          cargo publish --workspace --dry-run --locked --allow-dirty
-      - name: Check formatting
-        if: matrix.target == 'Linux'
-        run: bash ci/checks/cargo-common.sh fmt -- --check
+          cargo run --locked --release -p cageforge-bwrap -- \
+            --output "crates/cageforge-bwrap/assets/linux-$(uname -m)/bwrap"
       - name: Clippy for common components
         run: bash ci/checks/cargo-common.sh clippy --all-targets -- -D warnings
       - name: Test common components
         run: |
           python3 ci/dist/prepare-native-helpers.py
           bash ci/checks/cargo-common.sh test
-          export CAGEFORGE_TEST_ARCHIVE=$(python3 -c 'import pathlib; print(next(pathlib.Path("target/native-helpers").glob("helpers-*/cageforge-helpers-*")).resolve())')
+          export CAGEFORGE_TEST_ARCHIVE
+          CAGEFORGE_TEST_ARCHIVE=$(python3 -c 'import pathlib; print(next(pathlib.Path("target/native-helpers").glob("helpers-*/cageforge-helpers-*")).resolve())')
           cargo test --locked -p cageforge-backend-api --features download-helpers --lib helpers:: -- --ignored --format pretty |
             awk '{ print } /^test result: ok[.] 2 passed; 0 failed;/ { passed++ } END { exit (passed != 1) }'
           cargo test --locked -p cageforge-cli --test cli helpers:: -- --ignored --format pretty |
@@ -309,11 +293,14 @@ jobs:
           cargo test -p cageforge-network-proxy --all-features --all-targets
           cargo test -p cageforge-cli --no-default-features --lib --test cli
           cargo test -p cageforge-cli --no-default-features --features config --all-targets
-      - name: Check common component documentation
-        if: matrix.target == 'Linux'
-        env:
-          RUSTDOCFLAGS: -D warnings
-        run: bash ci/checks/cargo-common.sh doc --no-deps
+      - name: Share tested helpers with binding checks
+        if: matrix.share
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-helpers-${{ matrix.target }}
+          path: target/native-helpers/
+          if-no-files-found: error
+          retention-days: 1
 
   java-binding:
     name: "Cageforge JVM binding (${{ matrix.target }})"
@@ -321,25 +308,11 @@ jobs:
     # selected Rust component or native backend is still being validated.
     # Skipped native lanes are valid for a narrow PR; failures and cancellations
     # are rejected by the condition below.
-    needs: [changes, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable]
+    needs: [changes, workspace, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable]
     if: ${{ !cancelled() && needs.changes.outputs.java_binding == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: Linux
-            runner: ubuntu-24.04
-            feature_args: --features linux-bundled-bubblewrap
-            helper_package: cageforge-linux
-            helper_arguments: "--bin cageforge-linux-helper"
-          - target: macOS
-            runner: macos-latest
-            helper_package: cageforge-macos
-            helper_arguments: "--bin cageforge-macos-helper"
-          - target: Windows
-            runner: windows-2025
-            helper_package: cageforge-windows
-            helper_arguments: "--bin cageforge-windows-setup --bin cageforge-windows-command-runner"
+      matrix: ${{ fromJSON(needs.changes.outputs.java_matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     defaults:
@@ -366,35 +339,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
             build-essential pkg-config libcap-dev binutils
-      - name: Build the pinned Linux Bubblewrap resource
-        if: matrix.target == 'Linux'
-        run: |
-          set -euo pipefail
-          arch="$(uname -m)"
-          case "$arch" in
-            x86_64) resource_arch=x86_64 ;;
-            aarch64) resource_arch=aarch64 ;;
-            *) echo "unsupported Linux architecture: $arch" >&2; exit 1 ;;
-          esac
-          output_dir="crates/cageforge-bwrap/assets/linux-$resource_arch"
-          mkdir -p "$output_dir"
-          cargo run --locked --release -p cageforge-bwrap -- \
-            --output "$output_dir/bwrap"
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-helpers-${{ matrix.target }}
+          path: target/native-helpers
+      - name: Verify and stage tested helpers for this host
+        run: python3 ci/dist/stage_binding.py prepare
       - name: Check Rust JNI binding formatting
         run: cargo fmt --package cageforge-java -- --check
       - name: Lint Rust JNI binding
         run: cargo clippy --locked -p cageforge-java --no-default-features ${{ matrix.feature_args }} --all-targets -- -D warnings
-      - name: Build Rust JNI binding and native helper
+      - name: Build Rust JNI binding
         run: |
           set -euo pipefail
-          python3 ci/dist/prepare-native-helpers.py
           cargo build --locked --release -p cageforge-java --no-default-features
-          for arg in ${{ matrix.helper_arguments }}; do
-            [[ "$arg" == --bin ]] && continue
-            ext=""
-            if [[ "$RUNNER_OS" == Windows ]]; then ext=.exe; fi
-            cp "target/$(rustc -vV | awk '/^host:/{print $2}')/release/$arg$ext" target/release/
-          done
           version="$(cargo metadata --locked --no-deps --format-version 1 \
             | jq -r '.packages[] | select(.name == "cageforge-java") | .version')"
           test -n "$version" && test "$version" != null
@@ -402,51 +360,8 @@ jobs:
       - name: Run Java and Kotlin tests and linters
         working-directory: crates/bindings/cageforge-java/jvm
         run: gradle --no-daemon check ktlintCheck
-      - name: Stage the locally built native resources
-        working-directory: crates/bindings/cageforge-java/jvm
-        run: |
-          set -euo pipefail
-          case "$RUNNER_OS" in
-            Linux)
-              native_os=linux
-              library=libcageforge_java.so
-              ;;
-            macOS)
-              native_os=macos
-              library=libcageforge_java.dylib
-              ;;
-            Windows)
-              native_os=windows
-              library=cageforge_java.dll
-              ;;
-            *)
-              echo "unsupported runner OS: $RUNNER_OS" >&2
-              exit 1
-              ;;
-          esac
-          case "$(uname -m)" in
-            x86_64|amd64) native_arch=x86_64 ;;
-            aarch64|arm64) native_arch=aarch64 ;;
-            *) echo "unsupported runner architecture: $(uname -m)" >&2; exit 1 ;;
-          esac
-          target_id="$native_os-$native_arch"
-          resource_dir="$PWD/build/native/META-INF/native/$target_id"
-          repo_root="$(git rev-parse --show-toplevel)"
-          mkdir -p "$resource_dir"
-          cp "$repo_root/target/release/$library" "$resource_dir/"
-          case "$RUNNER_OS" in
-            Linux)
-              cp "$repo_root/target/release/cageforge-linux-helper" "$resource_dir/"
-              cp "$repo_root/crates/cageforge-bwrap/assets/linux-$native_arch/bwrap" "$resource_dir/"
-              cp "$repo_root/crates/cageforge-bwrap/assets/linux-$native_arch/bwrap.sha256" "$resource_dir/"
-              ;;
-            macOS) cp "$repo_root/target/release/cageforge-macos-helper" "$resource_dir/" ;;
-            Windows)
-              cp "$repo_root/target/release/cageforge-windows-setup.exe" "$resource_dir/"
-              cp "$repo_root/target/release/cageforge-windows-command-runner.exe" "$resource_dir/"
-              ;;
-          esac
-          echo "CAGEFORGE_JVM_EXPECTED_TARGET=$target_id" >> "$GITHUB_ENV"
+      - name: Stage the JVM native resources
+        run: python3 ci/dist/stage_binding.py java >> "$GITHUB_ENV"
       - name: Assemble the local JVM artifact
         working-directory: crates/bindings/cageforge-java/jvm
         run: gradle --no-daemon jar -PnativeResourcesDir=build/native -PreleaseVersion="$CAGEFORGE_JVM_VERSION"
@@ -515,25 +430,11 @@ jobs:
 
   python-binding:
     name: "Cageforge Python binding (${{ matrix.target }})"
-    needs: [changes, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable]
+    needs: [changes, workspace, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable]
     if: ${{ !cancelled() && needs.changes.outputs.python_binding == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: Linux
-            runner: ubuntu-24.04
-            feature_args: --features linux-bundled-bubblewrap
-            helper_package: cageforge-linux
-            helper_arguments: "--bin cageforge-linux-helper"
-          - target: macOS
-            runner: macos-latest
-            helper_package: cageforge-macos
-            helper_arguments: "--bin cageforge-macos-helper"
-          - target: Windows
-            runner: windows-2025
-            helper_package: cageforge-windows
-            helper_arguments: "--bin cageforge-windows-setup --bin cageforge-windows-command-runner"
+      matrix: ${{ fromJSON(needs.changes.outputs.python_matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     defaults:
@@ -560,58 +461,22 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends build-essential pkg-config libcap-dev binutils
-      - name: Build the pinned Linux Bubblewrap resource
-        if: matrix.target == 'Linux'
-        run: |
-          set -euo pipefail
-          arch="$(uname -m)"
-          output_dir="crates/cageforge-bwrap/assets/linux-$([[ "$arch" == x86_64 ]] && echo x86_64 || echo aarch64)"
-          mkdir -p "$output_dir"
-          cargo run --locked --release -p cageforge-bwrap -- --output "$output_dir/bwrap"
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-helpers-${{ matrix.target }}
+          path: target/native-helpers
+      - name: Verify and stage tested helpers for this host
+        run: python3 ci/dist/stage_binding.py prepare
       - name: Check and lint the Rust binding
         run: |
           cargo fmt --package cageforge-python -- --check
           cargo clippy --locked -p cageforge-python --no-default-features ${{ matrix.feature_args }} --all-targets -- -D warnings
-      - name: Build the binding and every target helper
+      - name: Build Rust Python binding
         run: |
           set -euo pipefail
-          python3 ci/dist/prepare-native-helpers.py
           cargo build --locked --release -p cageforge-python --no-default-features
-          for arg in ${{ matrix.helper_arguments }}; do
-            [[ "$arg" == --bin ]] && continue
-            ext=""
-            if [[ "$RUNNER_OS" == Windows ]]; then ext=.exe; fi
-            cp "target/$(rustc -vV | awk '/^host:/{print $2}')/release/$arg$ext" target/release/
-          done
-      - name: Stage the complete native resource directory
-        run: |
-          set -euo pipefail
-          case "$RUNNER_OS" in
-            Linux) os_name=linux; library=lib_cageforge.so ;;
-            macOS) os_name=macos; library=lib_cageforge.dylib ;;
-            Windows) os_name=windows; library=_cageforge.dll ;;
-          esac
-          case "$(uname -m)" in
-            x86_64|amd64) arch=x86_64 ;;
-            aarch64|arm64) arch=aarch64 ;;
-            *) echo "unsupported architecture" >&2; exit 1 ;;
-          esac
-          resource_dir="crates/bindings/cageforge-python/python/cageforge/native/$os_name-$arch"
-          mkdir -p "$resource_dir"
-          cp "target/release/$library" "$resource_dir/"
-          case "$RUNNER_OS" in
-            Linux)
-              cp target/release/cageforge-linux-helper "$resource_dir/"
-              cp "crates/cageforge-bwrap/assets/linux-$arch/bwrap" "$resource_dir/"
-              cp "crates/cageforge-bwrap/assets/linux-$arch/bwrap.sha256" "$resource_dir/"
-              cp crates/cageforge-bwrap/licenses/bubblewrap-COPYING "$resource_dir/"
-              ;;
-            macOS) cp target/release/cageforge-macos-helper "$resource_dir/" ;;
-            Windows)
-              cp target/release/cageforge-windows-setup.exe "$resource_dir/"
-              cp target/release/cageforge-windows-command-runner.exe "$resource_dir/"
-              ;;
-          esac
+      - name: Stage the Python native resources
+        run: python3 ci/dist/stage_binding.py python
       - name: Install maturin and Python test tools
         working-directory: crates/bindings/cageforge-python
         run: |
@@ -672,7 +537,7 @@ jobs:
   python-linux-qemu:
     name: "Cageforge Python Linux consumer in QEMU"
     needs: [changes, python-binding]
-    if: ${{ !cancelled() && needs.changes.outputs.python_binding == 'true' && needs.python-binding.result == 'success' }}
+    if: ${{ !cancelled() && contains(fromJSON(needs.changes.outputs.required), 'python-linux-qemu') && needs.python-binding.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -712,7 +577,7 @@ jobs:
   java-linux-qemu:
     name: "Cageforge JVM Linux consumer in QEMU"
     needs: [changes, java-binding]
-    if: ${{ !cancelled() && needs.changes.outputs.java_binding == 'true' && needs.java-binding.result == 'success' }}
+    if: ${{ !cancelled() && contains(fromJSON(needs.changes.outputs.required), 'java-linux-qemu') && needs.java-binding.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -773,36 +638,11 @@ jobs:
 
   cli-build:
     name: "Cageforge CLI cross-build (${{ matrix.target }})"
-    needs: [changes, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable, java-binding, java-linux-qemu, python-binding, python-linux-qemu]
+    needs: [changes, workspace, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable, java-binding, java-linux-qemu, python-binding, python-linux-qemu]
     if: ${{ !cancelled() && needs.changes.outputs.cli_build == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-24.04
-            feature: linux-bundled-bubblewrap
-            zig: false
-          - target: aarch64-unknown-linux-gnu
-            runner: ubuntu-24.04
-            feature: linux-bundled-bubblewrap
-            zig: true
-          - target: x86_64-pc-windows-msvc
-            runner: windows-2025
-            feature: config
-            zig: false
-          - target: aarch64-pc-windows-msvc
-            runner: windows-2025
-            feature: config
-            zig: false
-          - target: x86_64-apple-darwin
-            runner: macos-26-intel
-            feature: config
-            zig: false
-          - target: aarch64-apple-darwin
-            runner: macos-26
-            feature: config
-            zig: false
+      matrix: ${{ fromJSON(needs.changes.outputs.cli_matrix) }}
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -841,7 +681,7 @@ jobs:
 
   cli-packages:
     name: CLI packages
-    needs: [changes, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable, java-binding, java-linux-qemu, python-binding, python-linux-qemu]
+    needs: [changes, workspace, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable, java-binding, java-linux-qemu, python-binding, python-linux-qemu]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.cli_packages == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     uses: ./.github/workflows/cli-packages.yml
 
@@ -1295,7 +1135,7 @@ jobs:
     # TODO: Re-enable this mandatory metric after the project agrees on the
     # coverage policy and the right report destination. The intended gate is
     # at least 90 percent for the portable packages listed below.
-    if: ${{ false }}
+    if: contains(fromJSON(needs.changes.outputs.required), 'coverage-portable')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -1348,22 +1188,18 @@ jobs:
     name: CI passed
     if: ${{ always() }}
     needs:
-      [changes, cli-linux, cli-hosted, common-components, java-binding, java-linux-qemu, python-binding, python-linux-qemu, cli-build, cli-packages, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable]
+      [changes, workspace, cli-linux, cli-hosted, common-components, java-binding, java-linux-qemu, python-binding, python-linux-qemu, cli-build, cli-packages, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable]
     runs-on: ubuntu-latest
     steps:
-      - name: Fail if a selected job failed or was cancelled
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: |
-          echo "A selected CI job failed or was cancelled."
-          exit 1
-      - name: Require both CLI jobs for a CLI-only PR
-        if: needs.changes.outputs.cli_only == 'true' && (needs.cli-linux.result != 'success' || needs.cli-hosted.result != 'success')
-        run: exit 1
-      - name: Require the selected CLI build matrix
-        if: needs.changes.outputs.cli_build == 'true' && needs.cli-build.result != 'success'
-        run: exit 1
-      - name: Require the selected installer checks
-        if: needs.changes.outputs.cli_packages == 'true' && needs.cli-packages.result != 'success'
-        run: exit 1
-      - name: All selected checks passed
-        run: echo "Cageforge CI routing and selected checks passed."
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+          sparse-checkout: ci/routing
+      # Keep the check name stable. The jobs API retains this step even after
+      # the merge ref and the source branch have been deleted.
+      - name: Verify selected jobs (${{ github.event.pull_request.number || 0 }}@${{ github.sha }})
+        env:
+          REQUIRED: ${{ needs.changes.outputs.required }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 ci/routing/gate.py

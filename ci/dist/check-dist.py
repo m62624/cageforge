@@ -5,26 +5,25 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import runpy
 import shutil
 from zipfile import ZipFile
 
-EXES = ["cageforge-cli.exe", "cageforge-windows-command-runner.exe", "cageforge-windows-setup.exe"]
+import native
+from targets import TARGETS, WINDOWS_EXES, archive_name, bundle_name
+
+EXES = sorted(WINDOWS_EXES)
 GLOBAL = {"cageforge-cli-installer.ps1", "cageforge-cli-installer.sh", "cageforge-cli.rb",
           "source.tar.gz", "source.tar.gz.sha256", "sha256.sum"}
 
 
-native = runpy.run_path(str(Path(__file__).with_name("prepare-native-helpers.py")))
-
-
 def check_plan(plan):
-    packages = native["workspace"]()
-    version = native["version"](packages)
+    packages = native.workspace()
+    version = native.version(packages)
     cli = packages["cageforge-cli"]
     release, = plan["releases"]
     if (release["app_name"], release["app_version"]) != (cli["name"], version):
         raise ValueError("dist must release the workspace cageforge-cli version")
-    targets = native["TARGETS"]
+    targets = TARGETS
     jobs = plan["ci"]["github"]["artifacts_matrix"]["include"]
     if sorted(j["targets"] for j in jobs) != sorted([t] for t in targets):
         raise ValueError("Expected one dist job per native helper target")
@@ -53,11 +52,11 @@ def check_plan(plan):
 def helpers(directory, manifest, source):
     release, = [r for r in manifest["releases"] if r["app_name"] == "cageforge-cli"]
     lines = []
-    for target in native["TARGETS"]:
-        name = native["archive_name"](target)
+    for target in TARGETS:
+        name = archive_name(target)
         path = directory / name
         if source:
-            bundle = source / ("helpers-" + target)
+            bundle = source / bundle_name(target)
             shutil.copyfile(bundle / name, path)
             pins = json.loads((bundle / "manifest.json").read_text())
             if pins["target"] != target or pins["version"] != release["app_version"]:
@@ -131,8 +130,8 @@ def check(directory, manifest, simulated, source=None, final=False):
     if not simulated and not source:
         # Actions merges the per-target and global uploads into one directory.
         expected = planned | {"plan-dist-manifest.json", "global-dist-manifest.json"}
-        for target in native["TARGETS"]:
-            archive = native["archive_name"](target)
+        for target in TARGETS:
+            archive = archive_name(target)
             expected.update([archive, archive + ".sha256", target + "-dist-manifest.json"])
         if final:
             expected.add("dist-manifest.json")

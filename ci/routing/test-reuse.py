@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Use real squash and two-parent commits. Only GitHub's API is simulated."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import changes
+import gate
+import reuse
+
+
+class Reuse(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(tmp.name)
+        git = reuse.git
+        git("init", "-q", "-b", "main")
+        git("config", "user.name", "CI fixture")
+        git("config", "user.email", "test@example.org")
+        git("config", "commit.gpgsign", "false")
+        git("commit", "--allow-empty", "-qm", "base")
+        self.base = git("rev-parse", "HEAD")
+        git("switch", "-qc", "topic")
+        Path("README.md").write_text("proposed")
+        git("add", ".")
+        git("commit", "-qm", "proposal")
+        self.head = git("rev-parse", "HEAD")
+        tree = git("rev-parse", "HEAD^{tree}")
+        self.tested = git("commit-tree", tree, "-p", self.base, "-p", self.head, "-m", "merge")
+        git("switch", "-q", "main")
+        git("merge", "--squash", "topic")
+        git("commit", "-qm", "squashed")
+        self.merged = git("rev-parse", "HEAD")
+        self.assertEqual(len({self.tested, self.head, self.merged}), 3)
+
+        repo = {"full_name": "owner/project"}
+        self.env = dict(EVENT_NAME="push", GITHUB_REF="refs/heads/main", GH_TOKEN="fixture",
+                        BASE_SHA=self.base, HEAD_SHA=self.merged)
+        self.enterContext(patch.dict(os.environ, GITHUB_REPOSITORY=repo["full_name"]))
+        self.pr = dict(number=7, merged_at="2026-01-01T10:10:00Z", merge_commit_sha=self.merged,
+                       head=dict(sha=self.head, ref="topic", repo=repo),
+                       base=dict(sha=self.base, ref="main", repo=repo))
+        self.run = dict(id=42, head_sha=self.head, head_branch="topic", event="pull_request",
+                        repository=repo, head_repository=repo, path=".github/workflows/ci.yml",
+                        run_attempt=1, updated_at="2026-01-01T10:00:00Z", pull_requests=[],
+                        status="completed", conclusion="success")
+        self.step = dict(name=f"Verify selected jobs (7@{self.tested})", conclusion="success")
+        self.jobs = [dict(name="classify changes", conclusion="success"),
+                     dict(name="CI passed", conclusion="success", steps=[self.step])]
+        self.merge = dict(sha=self.tested, parents=[{"sha": self.base}, {"sha": self.head}],
+                          tree={"sha": tree})
+        self.source = dict(sha=self.head, tree={"sha": tree})
+        self.responses = {
+            f"commits/{self.merged}/pulls": [self.pr],
+            f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={self.head}&per_page=1":
+                dict(workflow_runs=[self.run]),
+            "actions/runs/42/attempts/1/jobs?per_page=100": dict(total_count=2, jobs=self.jobs),
+            f"git/commits/{self.tested}": self.merge,
+            f"git/commits/{self.head}": self.source,
+        }
+        self.api = self.enterContext(patch.object(reuse, "api", side_effect=self.responses.__getitem__))
+
+    def full(self):
+        plan = changes.select(self.env)
+        self.assertEqual(plan.native, changes.ALL)
+        self.assertEqual(len(plan.outputs()["cli_matrix"]["include"]), 6)
+
+    def test_deleted_branch_and_identical_squash(self):
+        self.assertEqual(changes.select(self.env).outputs()["required"], ["changes"])
+
+    def test_direct_push_and_missing_api(self):
+        self.responses[f"commits/{self.merged}/pulls"] = []
+        self.full()
+        for error in [OSError(), subprocess.TimeoutExpired("gh", 20), ValueError()]:
+            self.api.side_effect = error
+            self.full()
+
+    def test_reject_untrusted_outdated_or_incomplete_runs(self):
+        for subject, field, value in (
+            (self.pr, "merged_at", None), (self.pr, "merge_commit_sha", self.head),
+            (self.pr["base"], "sha", self.head), (self.pr["base"], "ref", "other"),
+            (self.pr["head"], "repo", {"full_name": "fork/repo"}),
+            (self.run, "event", "push"), (self.run, "path", ".github/workflows/other.yml"),
+            (self.run, "head_sha", self.base), (self.run, "conclusion", "failure"),
+            (self.run, "run_attempt", 2), (self.run, "status", "in_progress"),
+            (self.run, "updated_at", "2026-01-01T10:15:00Z"),
+            (self.jobs[0], "conclusion", "skipped"), (self.jobs[1], "conclusion", "cancelled"),
+            (self.step, "name", f"Verify selected jobs (8@{self.tested})"),
+            (self.step, "conclusion", "skipped"), (self.merge, "tree", {"sha": "different"}),
+            (self.source, "tree", {"sha": "different"}), (self.merge, "parents", [{"sha": self.base}]),
+        ):
+            with self.subTest(field=field, value=value), patch.dict(subject, {field: value}):
+                self.full()
+        self.jobs.pop()
+        self.full()
+
+    def test_intervening_merge_even_with_unchanged_tree(self):
+        prior = reuse.git("commit-tree", self.base + "^{tree}", "-p", self.base, "-m", "other")
+        self.merge["parents"][0]["sha"] = prior
+        self.full()
+        self.env["BASE_SHA"] = prior
+        self.full()
+
+    def test_ci_changes_always_run_locally_selected_checks(self):
+        for path in ["ci/routing/reuse.py", ".github/workflows/ci.yml"]:
+            with patch.object(changes, "changed_paths", return_value={path}):
+                self.full()
+        self.api.assert_not_called()
+
+
+class Gate(unittest.TestCase):
+    def test_package_workflow_requires_both_installer_and_consumer_checks(self):
+        outputs = {"windows": "success", "consumer": "success"}
+        needs = {"changes": {"result": "success"}, "cli-packages": {"result": "success", "outputs": outputs}}
+        gate.check_jobs(list(needs), needs)
+        for suite in outputs:
+            with patch.dict(outputs, {suite: "skipped"}), self.assertRaises(ValueError):
+                gate.check_jobs(list(needs), needs)
+
+    def test_all_required_jobs_must_run(self):
+        required = changes.select({"EVENT_NAME": "workflow_call", "FORCE_FULL": "true"}).outputs()["required"]
+        results = dict.fromkeys(required, "success")
+        gate.verify(required, {**results, "coverage-portable": "skipped"})
+        for job in required:
+            for result in ["cancelled", "skipped", "failure", None]:
+                with self.subTest(job=job, result=result), self.assertRaises(ValueError):
+                    gate.verify(required, {**results, job: result})
+        with self.assertRaises(ValueError):
+            gate.verify(required, {})
+        with self.assertRaises(ValueError):
+            gate.verify([], {})
+
+
+if __name__ == "__main__":
+    unittest.main()

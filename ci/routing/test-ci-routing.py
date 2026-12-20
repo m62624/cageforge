@@ -1,11 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise PR routing against real Git diffs without scheduling runners."""
+import json
 import os
 import subprocess
+import sys
 import tempfile
+import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-CLASSIFIER = Path(__file__).with_name("classify-changes.sh").resolve()
+import changes
+
+CLASSIFIER = Path(__file__).with_name("changes.py").resolve()
 CLI = "crates/cageforge-cli/"
 RELEASE_NOTES = ".github/release.yml"
 NATIVE = {"linux_sandbox", "macos_sandbox", "windows_sandbox"}
@@ -32,13 +38,14 @@ def check_route(repo, paths, expected, labels="", event="pull_request"):
     env = dict(os.environ, EVENT_NAME=event,
                GITHUB_REF="refs/heads/main" if event == "push" else "refs/pull/1/merge",
                BASE_SHA=base, HEAD_SHA=git(repo, "rev-parse", "HEAD"),
-               FORCE_FULL="false", MANUAL_SANDBOX="none", PR_LABELS=labels,
-               GITHUB_OUTPUT=str(report))
-    subprocess.run(["bash", CLASSIFIER], cwd=repo, env=env, check=True)
+               FORCE_FULL="false", MANUAL_SANDBOX="none", PR_LABELS=json.dumps(labels.split()), GH_TOKEN="",
+               GITHUB_STEP_SUMMARY="", GITHUB_OUTPUT=str(report))
+    subprocess.run([sys.executable, CLASSIFIER], cwd=repo, env=env, check=True)
     outputs = dict(line.split("=", 1) for line in report.read_text().splitlines())
     selected = {key for key, value in outputs.items() if value == "true"}
     if selected != expected:
         raise AssertionError(f"{paths}, labels={labels!r}: expected {expected}, got {selected}")
+    return outputs
 
 
 def main():
@@ -69,14 +76,101 @@ def main():
         for backend in ("linux", "macos", "windows"):
             check_route(repo, [f"crates/cageforge-{backend}/src/lib.rs"],
                         {"common_components", f"{backend}_sandbox", "cli_build"} | BINDINGS)
-        for path in ("Cargo.lock", "ci/cli/check-cli.sh", "crates/cageforge-policy/README.md"):
+        for path in ("Cargo.lock", "ci/cli/check-cli.sh", "crates/cageforge-policy/src/lib.rs",
+                     "crates/cageforge-backend-api/diagnostic-codes.md", "crates/new-backend/src/lib.rs"):
             check_route(repo, [path], FULL)
+        check_route(repo, ["crates/cageforge-policy/README.md"], {"common_components"})
+        check_route(repo, ["README.md", "specs/0001-example.md"], set())
         check_route(repo, [CLI + "Cargo.toml", "crates/cageforge-windows/src/lib.rs"], FULL | {"cli_packages"})
         check_route(repo, [CLI + "wix/main.wxs"], {"cli_only", "cli_packages"})
         check_route(repo, ["ci/dist/check-dist.py"], FULL | {"cli_packages"})
+        check_route(repo, ["Cargo.toml"], FULL | {"cli_packages"})
         check_route(repo, ["ci/dist/check-dist.py"], FULL, event="push")
-        check_route(repo, [".github/workflows/cli-packages.yml"], (FULL - BINDINGS) | {"cli_packages"})
+        check_route(repo, [".github/workflows/cli-packages.yml"], FULL | {"cli_packages"})
+
+
+class Selection(unittest.TestCase):
+    def test_host_and_target_sets(self):
+        for systems in ({"windows"}, {"linux"}, {"macos"}, {"linux", "windows"}, changes.ALL):
+            paths = {f"crates/cageforge-{s}/src/lib.rs" for s in systems}
+            result = changes.pull_request(paths).outputs()
+            for name in ("common", "java", "python"):
+                hosts = result[name + "_matrix"]["include"]
+                self.assertEqual({row["target"].lower() for row in hosts}, systems)
+                self.assertEqual(len(hosts), len(systems))
+            for row in result["common_matrix"]["include"]:
+                self.assertTrue(row["share"])
+            targets = result["cli_matrix"]["include"]
+            self.assertEqual(len(targets), 2 * len(systems))
+            for system, suffix in (("linux", "unknown-linux-gnu"), ("windows", "pc-windows-msvc"),
+                                   ("macos", "apple-darwin")):
+                for arch in ("aarch64", "x86_64"):
+                    self.assertEqual(f"{arch}-{suffix}" in {r["target"] for r in targets}, system in systems)
+            jobs = result["required"]
+            self.assertIn("workspace", jobs)
+            for job in ("java-linux-qemu", "python-linux-qemu", "linux-arm64-trace",
+                        "native-linux-offline-unix", "native-linux-arm64", "linux-bwrap-resources"):
+                self.assertEqual(job in jobs, "linux" in systems)
+        self.assertEqual(changes.pull_request({"crates/cageforge-bwrap/src/lib.rs"}).native, {"linux"})
+
+    def test_binding_pr_and_mixed_inputs(self):
+        java = "crates/bindings/cageforge-java/src/lib.rs"
+        python = "crates/bindings/cageforge-python/src/lib.rs"
+        for path, language, other in [(java, "java", "python"), (python, "python", "java")]:
+            plan = changes.pull_request({path})
+            self.assertEqual(getattr(plan, language), changes.ALL)
+            self.assertFalse(getattr(plan, other))
+            self.assertEqual(plan.native, changes.ALL if path == java else set())
+            mixed = changes.pull_request({path, "crates/cageforge-macos/src/lib.rs"})
+            self.assertEqual(getattr(mixed, other), {"macos"})
+        for path in ("crates/cageforge-linux/src/helpers.rs", "ci/dist/targets.py",
+                     "crates/cageforge-windows/build.rs"):
+            self.assertIn("cli-packages", changes.pull_request({path}).outputs()["required"])
+
+    def test_requested_runs(self):
+        for event, flag in [("workflow_dispatch", {"MANUAL_SCOPE": "full"}),
+                            ("workflow_call", {"FORCE_FULL": "true"}),
+                            ("push", {"GITHUB_REF": "refs/tags/pin/v1", "FORCE_FULL": "true"})]:
+            plan = changes.select(dict(EVENT_NAME=event, **flag))
+            for group in (plan.common, plan.native, plan.java, plan.python, plan.cli):
+                self.assertEqual(group, changes.ALL)
+            self.assertFalse(plan.packages)
+        one = changes.select(dict(EVENT_NAME="workflow_dispatch", MANUAL_SANDBOX="windows"))
+        self.assertEqual(one.cli, {"windows"})
+        with patch.object(changes, "changed_paths", return_value={"crates/cageforge-linux/src/lib.rs"}):
+            plan = changes.select(dict(EVENT_NAME="pull_request", BASE_SHA="1", HEAD_SHA="2",
+                                       PR_LABELS='["sandbox-macos","not sandbox-windows"]'))
+            self.assertEqual(plan.native, {"macos", "linux"})
+
+    def test_renames_and_deletions_include_old_owner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            git(repo, "init", "-q")
+            git(repo, "config", "user.email", "ci@example.invalid")
+            git(repo, "config", "user.name", "CI fixture")
+            git(repo, "config", "commit.gpgsign", "false")
+            git(repo, "commit", "--allow-empty", "-qm", "base")
+            old = "crates/cageforge-windows/src/path with spaces.rs"
+            new = "crates/cageforge-linux/src/two\nlines.rs"
+            check_route(repo, [old], {"common_components", "windows_sandbox", "cli_build"} | BINDINGS)
+            (repo / new).parent.mkdir(parents=True)
+            git(repo, "mv", old, new)
+            git(repo, "commit", "-qm", "rename")
+            cwd = Path.cwd()
+            try:
+                os.chdir(repo)
+                paths = changes.changed_paths("HEAD^", "HEAD", True)
+                self.assertEqual(paths, {old, new})
+                self.assertEqual(changes.pull_request(paths).native, {"linux", "windows"})
+                git(repo, "rm", new)
+                git(repo, "commit", "-qm", "delete")
+                paths = changes.changed_paths("HEAD^", "HEAD", True)
+                self.assertEqual(paths, {new})
+                self.assertEqual(changes.pull_request(paths).native, {"linux"})
+            finally:
+                os.chdir(cwd)
 
 
 if __name__ == "__main__":
     main()
+    unittest.main()

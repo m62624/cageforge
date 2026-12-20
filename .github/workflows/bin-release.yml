@@ -46,7 +46,7 @@ jobs:
           name: cargo-dist-cache
           path: ${{ runner.temp }}/dist-archive/
       - name: Install and verify cached dist
-        run: python3 ci/dist/install-dist.py --cached
+        run: python3 ci/dist/install_dist.py --cached
       # Fetch artifacts from scratch-storage
       - name: Fetch artifacts
         uses: actions/download-artifact@v8

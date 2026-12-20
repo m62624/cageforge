@@ -5,25 +5,25 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import runpy
 import subprocess
 import tarfile
 
-ROOT = Path(__file__).resolve().parents[2]
-native = runpy.run_path(str(ROOT / "ci/dist/prepare-native-helpers.py"))
+import native
+from native import ROOT
+from targets import TARGETS
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compare", type=Path)
     args = parser.parse_args()
-    packages = native["workspace"]()
-    release = native["version"](packages)
+    packages = native.workspace()
+    release = native.version(packages)
     expected = {f"{name}-{release}.crate" for name, p in packages.items() if p["publish"] != []}
     registry = ROOT / "target/package/tmp-registry"
     # Generated inputs are intentionally ignored by Git in developer checkouts.
     # Stage only the six allowlisted, verified sets in this disposable checkout.
-    for target, (system, files) in native["TARGETS"].items():
+    for target, (system, files) in TARGETS.items():
         directory = Path("crates") / ("cageforge-" + system) / "native-assets" / target
         for name in [*files, "manifest.json"]:
             subprocess.run(["git", "add", "-f", "--", directory / name], check=True)
@@ -44,9 +44,9 @@ def main():
             raise ValueError(f"Invalid package size: {archive}")
         if args.compare and archive.read_bytes() != (args.compare / archive.name).read_bytes():
             raise ValueError(f"Unverified package changed: {archive.name}")
-    for target, (system, files) in native["TARGETS"].items():
+    for target, (system, files) in TARGETS.items():
         if system == "linux":
-            assets = native["bubblewrap_assets"](target)
+            assets = native.bubblewrap_assets(target)
             with tarfile.open(registry / f"cageforge-bwrap-{release}.crate") as package:
                 for file in ("bwrap", "bwrap.sha256"):
                     member = f"cageforge-bwrap-{release}/assets/{assets.name}/{file}"
