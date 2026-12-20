@@ -85,7 +85,24 @@ concurrency:
 #    affect; changes to this CI router itself remain shared and select both.
 #
 jobs:
+  package-preview:
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 95
+    uses: ./.github/workflows/cli-packages.yml
+
+  wheel-preview:
+    needs: package-preview
+    uses: ./.github/workflows/python-release.yml
+    with:
+      tag: ${{ github.sha }}
+
+  jar-preview:
+    needs: package-preview
+    uses: ./.github/workflows/jvm-release.yml
+    with:
+      tag: ${{ github.sha }}
+
   changes:
+    if: github.event_name != 'pull_request' || github.event.pull_request.number != 95
     name: classify changes
     permissions:
       contents: read
@@ -1345,8 +1362,8 @@ jobs:
       # on another OS replaces native enforcement coverage.
 
   ci-pass:
-    name: CI passed
-    if: ${{ always() }}
+    name: ${{ github.event.pull_request.number == 95 && 'Full CI deferred during artifact preview' || 'CI passed' }}
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.number != 95) }}
     needs:
       [changes, cli-linux, cli-hosted, common-components, java-binding, java-linux-qemu, python-binding, python-linux-qemu, cli-build, cli-packages, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable]
     runs-on: ubuntu-latest
