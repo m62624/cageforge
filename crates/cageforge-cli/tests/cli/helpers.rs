@@ -6,6 +6,17 @@ use cageforge::{Cageforge, HelperError, HelperSource, HelperStatus};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
+pub(super) fn private_directory() -> tempfile::Builder<'static, 'static> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("helpers-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder
+}
+
 fn cli(dir: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_cageforge-cli"));
     cmd.args(["--diagnostic-format=json", "helpers", "--directory"])
@@ -15,7 +26,7 @@ fn cli(dir: &Path) -> Command {
 
 #[test]
 fn default_path_uses_the_native_data_directory_and_ignores_other_profiles() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_directory().tempdir().unwrap();
     let parent = root.path().canonicalize().unwrap();
     let home = parent.join("home");
     let data = parent.join("data");
@@ -61,7 +72,7 @@ fn default_path_uses_the_native_data_directory_and_ignores_other_profiles() {
 
 #[test]
 fn inspection_and_missing_verification_are_read_only() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_directory().tempdir().unwrap();
     let dir = root.path().canonicalize().unwrap().join("unused");
     let manager = Cageforge::helpers().directory(&dir);
     assert!(matches!(manager.status(), Ok(HelperStatus::Missing(_))));
@@ -85,7 +96,7 @@ fn inspection_and_missing_verification_are_read_only() {
 #[test]
 #[ignore = "requires prepared native release inputs"]
 fn concurrent_extraction_reuse_and_scoped_removal() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_directory().tempdir().unwrap();
     let dir = root.path().canonicalize().unwrap().join("custom directory");
     let manager = Cageforge::helpers().directory(&dir);
     assert!(manager.has_embedded());
@@ -138,7 +149,7 @@ fn concurrent_extraction_reuse_and_scoped_removal() {
 #[test]
 #[ignore = "requires prepared native release inputs"]
 fn cache_metadata_cannot_authorize_corruption_or_incomplete_updates() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_directory().tempdir().unwrap();
     let dir = root.path().canonicalize().unwrap().join("resources");
     let manager = Cageforge::helpers().directory(&dir);
     let set = manager.embedded().unwrap();
@@ -187,7 +198,7 @@ fn cache_metadata_cannot_authorize_corruption_or_incomplete_updates() {
 #[test]
 #[ignore = "requires prepared native release inputs"]
 fn redirected_or_writable_resources_are_rejected() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_directory().tempdir().unwrap();
     let parent = root.path().canonicalize().unwrap();
     let dir = parent.join("resources");
     let manager = Cageforge::helpers().directory(&dir);

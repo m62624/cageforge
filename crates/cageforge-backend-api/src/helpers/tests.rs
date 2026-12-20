@@ -5,6 +5,16 @@
 use super::*;
 use std::{fs, io::Read, sync::OnceLock};
 
+fn private_directory() -> tempfile::TempDir {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder.prefix("helpers-").tempdir().unwrap()
+}
+
 fn manager(root: &Path) -> HelperManager {
     let target = "fixture";
     // Use the actual test binary's header for this host architecture.
@@ -55,9 +65,24 @@ fn manager(root: &Path) -> HelperManager {
     m
 }
 
+#[cfg(unix)]
+#[test]
+fn group_writable_parent_is_rejected_before_cache_creation() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = private_directory();
+    let root = temp.path().canonicalize().unwrap();
+    let manager = manager(&root);
+    assert!(matches!(manager.status(), Ok(HelperStatus::Missing(_))));
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o770)).unwrap();
+    assert!(matches!(manager.status(), Err(HelperError::Unsafe(path)) if path == root));
+    assert!(matches!(manager.embedded(), Err(HelperError::Unsafe(path)) if path == root));
+    assert!(!root.join("cache").exists());
+}
+
 #[test]
 fn bootstrapping_and_thin_consumers_require_an_independent_pin() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = private_directory();
     let root = temp.path().canonicalize().unwrap();
     let m = manager(&root);
     let mut thin = m.clone();
@@ -72,7 +97,11 @@ fn bootstrapping_and_thin_consumers_require_an_independent_pin() {
     assert!(thin.embedded().is_err());
     thin.official = None;
     assert!(thin.resolve().is_err());
-    let pins = root.join("pins.json");
+    let pins = tempfile::Builder::new()
+        .suffix(".json")
+        .tempfile_in(&root)
+        .unwrap()
+        .into_temp_path();
     fs::write(&pins, installed.manifest().unwrap()).unwrap();
     let explicit = thin.trusted_manifest_file(pins).unwrap().resolve().unwrap();
     assert_eq!(explicit, installed);
@@ -97,7 +126,7 @@ fn bootstrapping_and_thin_consumers_require_an_independent_pin() {
 
 #[test]
 fn interrupted_or_stale_cache_fails_closed_until_explicit_repair() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = private_directory();
     let m = manager(&temp.path().canonicalize().unwrap());
     let installed = m.prepare().unwrap();
     let dir = installed.directory();

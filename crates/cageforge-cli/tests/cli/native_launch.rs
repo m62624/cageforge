@@ -87,7 +87,9 @@ fn command_and_facade() {
 
     // The saved copy lives outside the workspace. Both native preparation
     // and execution must still bind the policy to the caller's workspace.
-    let saved_home = tempfile::tempdir_in(path.parent().unwrap()).unwrap();
+    let saved_home = super::helpers::private_directory()
+        .tempdir_in(path.parent().unwrap())
+        .unwrap();
     let saved_cli = || {
         let mut command = super::saved::cli(saved_home.path());
         command.current_dir(path);

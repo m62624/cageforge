@@ -78,7 +78,7 @@ def main():
         shutil.rmtree(build)
         shutil.rmtree(app)
         home = root / "home"
-        home.mkdir()
+        home.mkdir(mode=0o700)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("CARGO", "RUST"))}
         env.update(HOME=str(home), XDG_DATA_HOME=str(home), LOCALAPPDATA=str(home),
                    PATH=os.environ.get("SystemRoot", "C:\\Windows") + "\\System32" if os.name == "nt" else "/usr/bin:/bin",
