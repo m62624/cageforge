@@ -265,7 +265,7 @@ jobs:
         run: ci/checks/check-workspace-metadata.sh
       - name: Install the release planner
         if: matrix.target == 'Linux'
-        run: bash ci/dist/install-dist.sh
+        run: python3 ci/dist/install-dist.py
       - name: Check release workflow contracts
         if: matrix.target == 'Linux'
         run: ci/release/check-release-workflows.sh

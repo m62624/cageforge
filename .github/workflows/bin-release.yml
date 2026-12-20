@@ -40,12 +40,13 @@ jobs:
           ref: ${{ inputs.tag || github.sha }}
           persist-credentials: false
           submodules: recursive
-      - name: Install cached dist
+      - name: Fetch the planner's dist archive
         uses: actions/download-artifact@v8
         with:
           name: cargo-dist-cache
-          path: ~/.cargo/bin/
-      - run: chmod +x ~/.cargo/bin/dist
+          path: ${{ runner.temp }}/dist-archive/
+      - name: Install and verify cached dist
+        run: python3 ci/dist/install-dist.py --cached
       # Fetch artifacts from scratch-storage
       - name: Fetch artifacts
         uses: actions/download-artifact@v8

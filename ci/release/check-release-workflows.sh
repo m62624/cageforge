@@ -7,6 +7,8 @@ cd "$root_dir"
 python_workflow=.github/workflows/python-release.yml
 release_workflow=.github/workflows/release.yml
 
+python3 ci/dist/test-install-dist.py
+
 # Check the matrix cargo-dist will hand to Actions, including its build host.
 plan=$(dist plan --output-format=json)
 python3 ci/dist/check-dist.py --plan /dev/stdin <<<"$plan"

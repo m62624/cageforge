@@ -39,12 +39,13 @@ jobs:
           submodules: recursive
       - name: Install dist
         shell: bash
-        run: bash ci/dist/install-dist.sh
+        run: python3 ci/dist/install-dist.py
       - name: Cache dist
         uses: actions/upload-artifact@v7
         with:
           name: cargo-dist-cache
-          path: ~/.cargo/bin/dist
+          path: ${{ runner.temp }}/dist-archive/
+          if-no-files-found: error
       - id: plan
         env:
           TAG: ${{ inputs.tag }}
@@ -76,7 +77,6 @@ jobs:
       #
       # - runner: the github runner
       # - dist-args: cli flags to pass to dist
-      # - install-dist: expression to run to install dist on the runner
       #
       # Typically there will be:
       # - 1 "global" task that builds universal installers
@@ -103,8 +103,13 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
-      - name: Install dist
-        run: ${{ matrix.install_dist.run }}
+      - uses: actions/setup-python@v7
+        if: runner.os == 'Windows'
+        with:
+          python-version: '3.13'
+      - name: Install and verify dist
+        shell: bash
+        run: python3 ci/dist/install-dist.py
       # Get the dist-manifest
       - name: Fetch local artifacts
         uses: actions/download-artifact@v8
@@ -129,10 +134,6 @@ jobs:
           Expand-Archive -Path "$env:RUNNER_TEMP\wix3.zip" -DestinationPath $dest -Force
           if (-not (Test-Path "$dest\candle.exe")) { throw "candle.exe missing after WiX install" }
           Add-Content -Path $env:GITHUB_PATH -Value $dest
-      - uses: actions/setup-python@v7
-        if: runner.os == 'Windows'
-        with:
-          python-version: '3.13'
       - name: Build Bubblewrap on the Linux release baseline
         if: runner.os == 'Linux'
         shell: bash
@@ -200,12 +201,13 @@ jobs:
           ref: ${{ inputs.tag || github.sha }}
           persist-credentials: false
           submodules: recursive
-      - name: Install cached dist
+      - name: Fetch the planner's dist archive
         uses: actions/download-artifact@v8
         with:
           name: cargo-dist-cache
-          path: ~/.cargo/bin/
-      - run: chmod +x ~/.cargo/bin/dist
+          path: ${{ runner.temp }}/dist-archive/
+      - name: Install and verify cached dist
+        run: python3 ci/dist/install-dist.py --cached
       # Get all the local artifacts for the global tasks to use (for e.g. checksums)
       - name: Fetch local artifacts
         uses: actions/download-artifact@v8
