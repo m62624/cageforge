@@ -1,15 +1,12 @@
-Run {cli} helpers to see the directory and status for this version
-and architecture. A normal launch reuses verified resources or extracts the
-embedded files on first use. It never invokes Cargo or contacts a release
-server.
+If you installed the CLI, start with {cli} helpers. A missing cache
+is normal on first use. The command prints the selected directory without
+creating it. Use {cli} helpers verify in a script that must fail if
+any required file is absent or invalid. Neither operation downloads or
+repairs files.
 
-Use helpers verify to check an existing set. For a damaged managed cache,
-check the reported location before running helpers embedded --replace. Use
-helpers remove --yes to clear verified files for this version.
-
-Use helpers embedded --directory PATH to prepare an absolute directory for
-another application. Repeat --directory PATH when inspecting it. This does
-not change where later commands look. Use helpers download for the matching
-release or helpers build --source PATH for a trusted checkout. Keep a
-separate trusted copy of the build manifest for future verification with
---trusted-manifest PATH.
+For an offline machine, use {cli} helpers embedded. It writes the
+files shipped in the CLI and verifies them. Repeating it reuses a matching
+set. Use helpers download when you want the official archive for this exact
+version and architecture. A valid matching set satisfies that request even
+offline. An empty cache requires HTTPS access to the release. Ordinary
+launches never download files or run Cargo.

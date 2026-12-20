@@ -14,33 +14,33 @@ use crate::{
 /// Explicit operations on one native helper installation.
 #[derive(Debug, Default, Subcommand)]
 pub enum HelpersCommand {
-    /// Show the selected directory and installed components.
+    /// Show the directory and state. A missing cache is a valid result.
     #[default]
     Status,
-    /// Recheck the complete installation.
+    /// Fail if the selected files are missing, unsafe or changed.
     Verify,
-    /// Extract the components shipped in this executable.
+    /// Prepare the shipped files offline or reuse a matching set.
     Embedded {
-        /// Repair a managed installation.
+        /// Replace a recognized set even when its files match.
         #[arg(long)]
         replace: bool,
     },
-    /// Download and verify the matching GitHub release archive.
+    /// Reuse verified files or fetch the exact release over HTTPS.
     Download {
-        /// Repair a managed installation.
+        /// Replace a recognized set even when its files match.
         #[arg(long)]
         replace: bool,
     },
-    /// Compile helpers with Cargo.
+    /// Build as a regular user. Keep the resulting manifest separately.
     Build {
         /// Absolute root of a trusted Cageforge checkout. Defaults to crates.io.
         #[arg(long, value_name = "PATH")]
         source: Option<PathBuf>,
-        /// Replace the installed components.
+        /// Rebuild a recognized set after changing source or compiler.
         #[arg(long)]
         replace: bool,
     },
-    /// Remove verified cached components without uninstalling the sandbox.
+    /// Clear this managed set. Later launches can restore embedded files.
     Remove {
         /// Confirm removal.
         #[arg(long)]

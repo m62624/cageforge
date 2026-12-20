@@ -32,7 +32,11 @@ fn main() -> Result<(), RunError> {
 ```
 
 Enable the `config` feature to load TOML profiles.
-See [custom directories, downloads and builds](crates/cageforge/README.md#native-helpers).
+Keep the default features for a self-contained application. If your installer
+already supplies the executables, see [custom directories, downloads and
+builds](crates/cageforge/README.md#native-helpers). The published native crates
+carry release files. A [source checkout](ci/README.md) needs a separate
+preparation step before embedding them.
 
 ## Choose your platform
 
@@ -120,7 +124,11 @@ cargo install --locked cageforge-cli
 Linux prefers compatible system Bubblewrap and carries a verified fallback.
 All three platforms include their matching helpers. On Windows complete
 [first-time setup](crates/cageforge-cli/README.md#windows-first-time-setup)
-before running a command.
+before running a command. [Remove setup before uninstalling the CLI](crates/cageforge-cli/README.md#uninstall).
+
+Choose the `cageforge-cli-` archive to run commands. The separate
+`cageforge-helpers-` archives are for applications supplying their own
+native files. Match the application's exact version and architecture.
 
 Run `cageforge-cli manual` for examples and the requirements for this OS.
 The [offline guide](crates/cageforge-cli/README.md#offline-help) shows how to

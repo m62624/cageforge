@@ -214,7 +214,11 @@ impl WindowsSetup {
         self.state_directory_for(&owner_sid)
     }
 
-    /// Reads the marker and verifies current account identities and membership.
+    /// Inspect protected installation state without invoking the elevated helper.
+    ///
+    /// Missing and stale state are successful observations. Use [`Self::verify`]
+    /// if the caller requires a ready installation. A trust failure can return
+    /// an error even when the marker exists.
     pub fn status(&self) -> Result<WindowsSetupStatus, WindowsSetupError> {
         let owner_sid = crate::win::current_user_sid()
             .map_err(|source| WindowsSetupError::CurrentUserSid { source })?;
@@ -301,6 +305,10 @@ impl WindowsSetup {
 
     /// Runs the administrator-approved helper and verifies the completed setup.
     ///
+    /// Stop active sandboxes before changing the source pair. No prior
+    /// uninstall is required. A repeat can prompt again even if the desired
+    /// installation already exists. Ordinary launches never call this method.
+    ///
     /// The helper is elevated through the Windows `runas` shell verb. Cancelling
     /// the UAC prompt is returned as [`WindowsSetupError::ElevationCanceled`].
     /// Setup is persistent and owner-scoped: repeated calls with the same
@@ -321,6 +329,10 @@ impl WindowsSetup {
     /// Backends pin the installed runner and manifest handles for their whole
     /// lifetime, so Windows correctly refuses to remove those files while a
     /// backend remains alive.
+    ///
+    /// A missing state directory succeeds. Removal leaves the application
+    /// files and user cache in place. Keep a trusted source pair available
+    /// until this operation finishes.
     ///
     /// Cleanup refuses to recursively delete unknown state. Unexpected files
     /// therefore produce a typed helper failure instead of widening deletion.

@@ -33,16 +33,32 @@ The host still needs to support the required namespaces and system calls.
 
 ## Native helpers
 
+| Deployment | First use | Later use |
+| --- | --- | --- |
+| Self-contained application | Keep the default features. Let the backend prepare its files. | Reuses a verified matching set offline. |
+| Your installer supplies the files | Unpack the matching official helper archive into a private directory. Call `directory(path).resolve()?`. | Pass the set to each new builder or command. The directory is never registered globally. |
+| Small executable with optional provisioning | Disable defaults, enable `download-helpers` and call `download()?` explicitly. | A matching cache avoids a request. An ordinary launch never downloads. |
+| Custom toolchain | Call `build_from_source()?` and retain its manifest separately. | Supply those trusted bytes to a new process before resolving the set. |
+
+Cargo downloads the same native `.crate` archive for a given version with
+or without `embedded-helpers`. Enabling the feature includes only the selected
+target's executables in your application. Disabling it keeps the release
+manifest for verification. Check `cargo tree -e features` if another dependency
+also enables embedding. Linux can include Bubblewrap independently.
+
 The first use prepares the embedded files in a private, versioned directory.
 `Cageforge::helpers().status()?` shows the location. Inspect an existing
 installation with `resolve()` or `verify()`. A custom directory is used
 exactly as supplied and only by the manager and commands that receive it.
+Set `APP_HELPER_DIR` in this example to a private absolute path outside the
+workload. If your installer already supplied the files, use `resolve()?`
+in place of `embedded()?`.
 
 ```rust,no_run
 use cageforge::Cageforge;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let location = std::env::current_dir()?.join("app-helpers");
+    let location = std::path::PathBuf::from(std::env::var("APP_HELPER_DIR")?);
     let helpers = Cageforge::helpers().directory(location).embedded()?;
     let command = Cageforge::command("/bin/echo").helpers(&helpers).arg("hello");
     println!("{}", helpers.directory().display());
@@ -55,7 +71,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 On Windows call `WindowsSetup::new(WindowsSetupConfig::new()).install()?`
 once with administrator approval. Use `WindowsSetupConfig::new().with_helpers(&helpers)?`
 to install a selected pair. Use the same set for launches. Stop active
-sandboxes before changing the installation.
+sandboxes before changing the installation. Repeating `install()` for the
+same owner and state directory reconciles the installation and may request
+UAC again. `status()` can report missing or stale state. `verify()` requires
+a ready installation. Call `uninstall()` before removing the application.
+
+A selection made on `Cageforge::builder().helpers(&helpers)` applies to all
+commands from that runtime. A command already bound to a runtime rejects
+attempts to switch sets. If a selected file changes, verification fails
+without switching to another copy.
 
 ### Download official helpers
 
@@ -74,6 +98,12 @@ containing `Cargo.lock`. Use an unprivileged account and a separate directory
 for custom builds. Retain `helpers.manifest()?` in a trusted application
 resource for later use with `.trusted_manifest(bytes).resolve()?`. Never
 accept a digest read from the same writable cache as an independent pin.
+
+A local executable can have a different SHA-256 from the official build.
+Cageforge checks it against your build's own hashes. Changing the compiler,
+target or checkout can invalidate reuse even if the version stays the same.
+Use a new directory or explicitly rebuild with `replace()` and save the new
+manifest. The checkout must be trusted, including its build scripts.
 
 ## Run a command
 

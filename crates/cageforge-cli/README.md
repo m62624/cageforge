@@ -171,10 +171,19 @@ cageforge-cli manual | Out-Host -Paging
 
 ## Install the CLI
 
-Release binaries are built for Linux, macOS, and Windows on x86_64 and ARM64
-on every tagged release. Choose one installation method; each installs the
-same `cageforge-cli` binary. Release assets include target-labelled archives,
-checksums, shell and PowerShell installers, and Windows `.msi` packages.
+Choose one delivery method for your OS and architecture. Mixing Cargo,
+Homebrew and a script installation can leave an older CLI first on `PATH`.
+Check `command -v cageforge-cli` on Unix or `Get-Command cageforge-cli` in
+PowerShell, then check `cageforge-cli --version`.
+
+| What you need | Choose | What it changes |
+| --- | --- | --- |
+| Package-managed CLI on macOS or Linux | Homebrew | Installs the CLI and its man page. Homebrew handles upgrades. |
+| CLI without Rust or a package manager | Shell or PowerShell installer | Downloads the CLI archive. You manage removal of the installed files. |
+| Registered Windows application | MSI | Installs three EXEs and registers upgrade and removal. Sandbox setup remains a separate step. |
+| Portable CLI | `cageforge-cli-TARGET.tar.xz` on Unix or `cageforge-cli-TARGET.zip` on Windows | Extract to a trusted location. Keep all Windows EXEs together. |
+| Application that already embeds the Rust library | Default crate features | No CLI installation is required. Windows still needs explicit setup through the API or CLI. |
+| Application that supplies separate executables | `cageforge-helpers-TARGET.tar.xz` or `.zip` | Contains the native files only. Match the consuming crate's exact version and target. |
 
 ### Homebrew (macOS / Linux)
 
@@ -243,38 +252,68 @@ For local builds see the [checkout instructions](https://github.com/m62624/cagef
 
 ### Native helpers
 
-Run `cageforge-cli helpers` for the location and status. Normal launches
-extract missing embedded resources. To prepare a separate directory, use
-`cageforge-cli helpers embedded --directory PATH` with an absolute path.
-Check it with `cageforge-cli helpers verify --directory PATH`. Its contents
-do not override the default cache. On Windows select an official pair with
-`cageforge-cli setup install --helpers-dir PATH`.
+For a normal CLI install, leave the default location in place. A missing
+cache before first use is expected. `cageforge-cli helpers` prints the
+selected directory, including the version and architecture. On Unix, even
+`check` or `doctor` can populate it during backend preparation.
 
-`helpers download` requests the matching release explicitly. `helpers build`
-uses Cargo as a regular user. Pass `--source PATH` for a trusted workspace.
-Keep a copy of the resulting manifest in a separate protected location
-and pass `--trusted-manifest PATH` to verify your build later. Use
-`--replace` only to repair a recognized installation. Clear verified cache
-files with `helpers remove --yes`. This leaves Windows setup intact.
+| Command after `cageforge-cli` | First use and repeats |
+| --- | --- |
+| `helpers status` | Read-only. Missing is a valid report. Unsafe or damaged files fail verification. |
+| `helpers verify` | Read-only. Fails on missing files too. Use this when a script requires a usable set. |
+| `helpers embedded` | Prepare the shipped files offline. Reuse matching files on repeat. |
+| `helpers download` | Reuse matching verified files. Otherwise fetch the exact official release over HTTPS for an empty cache. |
+| `helpers build` | Run Cargo as a regular user. A repeat requires matching build inputs and trusted output hashes. |
+| `helpers remove --yes` | Remove verified managed files for this version and architecture. Already absent succeeds. Other files and the lock can remain. |
+
+For an offline application installer, use `helpers embedded --directory PATH`
+with a private absolute path. If you already unpacked the official helper
+archive there, go straight to `helpers verify --directory PATH`. The archive
+contents belong directly in PATH. Preserve executable permissions on Unix.
+The selection applies to one invocation. It never changes the default
+location used by later `run` commands. An application can select the
+verified set with the Rust API.
+
+For a custom toolchain, run `helpers build --source ROOT --directory PATH`.
+ROOT is the trusted checkout containing `Cargo.lock`. Omit `--source` to use
+the matching crate from crates.io. Cargo may fetch dependencies. The resulting
+SHA-256 values can differ from the official release. Secure `manifest.json`
+separately at build time. On later invocations use
+`helpers verify --directory PATH --trusted-manifest FILE`. Pass those flags
+to repeat a build against the same trusted outputs. Never establish trust
+by copying the record from a cache you suspect was changed.
+
+If the toolchain or checkout changes, choose a fresh directory or rebuild
+with `--replace` and save the new trusted hashes. For the official cache,
+`helpers embedded --replace` can repair damaged files in a recognized layout.
+A malformed manifest or unsafe link still requires inspection. Stop workloads
+before repair. A forced download can contact the release server again.
 
 ### Uninstall
 
-On Windows, stop all sandboxes and run `cageforge-cli setup uninstall`
-before removing the CLI. For a Cargo installation, also run
-`cargo uninstall cageforge-windows` if you installed the helpers separately.
+On Windows, stop all sandboxed commands and close applications holding a
+backend. For a complete removal, perform these steps in order.
 
-```console
-$ cargo uninstall cageforge-cli
-```
+1. Run `cageforge-cli setup uninstall` while the CLI is still available.
+   This removes protected helper copies, accounts and rules for your user.
+   A missing state directory is already clean.
+2. Run `cageforge-cli helpers remove --yes` to clear the current managed
+   cache. Repeat with `--directory PATH` for other managed locations.
+   Keep independent pins for any locally built set until you remove it.
+3. Remove the program. Uninstalling **Cageforge CLI** in Installed apps
+   removes all three MSI-owned executables from the installation directory.
+   For ZIP or PowerShell, remove the three files listed above from the
+   directory you used. For Cargo, run `cargo uninstall cageforge-cli`.
 
-For Homebrew use `brew uninstall cageforge-cli`. For an MSI, uninstall
-`Cageforge CLI` from Windows Installed apps. Shell and PowerShell installers do
-not install an uninstaller; remove the installed binary manually from
-`~/.cargo/bin/cageforge-cli` on Linux/macOS or remove all three
-executables from the Windows installation directory.
+On Linux and macOS, clear the current cache first if desired. Then run
+`brew uninstall cageforge-cli` or `cargo uninstall cageforge-cli`. For the
+shell installer, remove the installed program, normally
+`~/.cargo/bin/cageforge-cli`. Homebrew removes its packaged manual page.
+Remove separately exported pages yourself. System Bubblewrap stays installed.
 
-Linux prefers a compatible system Bubblewrap. The CLI carries the fallback
-and extracts its standalone hardening helper before use.
+Removing the CLI alone leaves the user cache and any protected Windows
+installation in place. Cache removal alone can be temporary because an
+application with embedded helpers can prepare them on its next launch.
 
 ### Windows first-time setup
 
@@ -286,6 +325,17 @@ the Windows resources once with administrator approval.
 > cageforge-cli setup status
 ```
 
+Read the state printed by `setup status`. A successful query can report
+`missing` or `stale`. Run `setup install` to create or repair the same
+owner-scoped installation. Stop live sandboxes before changing versions.
+No prior uninstall is needed. Repeating install can request UAC again.
+
+`setup install --helpers-dir PATH` reads a verified official source pair
+from that absolute directory for one operation. The same option is available
+for `setup uninstall`. It does not change the MSI location, register a
+directory or redirect subsequent launches. For locally built pairs use
+the Rust API with independently trusted hashes.
+
 `setup install` may show a UAC prompt. It creates or verifies the persistent
 Windows sandbox accounts, ACLs, firewall/WFP rules, protected state, and helper
 resources. It stages protected copies of both helpers under
@@ -296,16 +346,8 @@ suggests `cageforge-cli setup install`. JSON output keeps the typed diagnostic.
 
 A Windows command requesting Direct or proxy networking can fail before launch with `windows_psec_unavailable`. Use a Windows build with the required PSEC capabilities, or choose a profile with `network.mode = "disabled"` when the command can work offline.
 
-To remove Cageforge-owned Windows setup objects after all sandbox processes
-have stopped:
-
-```console
-> cageforge-cli setup uninstall
-```
-
-This command removes the system setup, not the CLI executable. Uninstall the
-CLI separately through Installed apps, Homebrew, Cargo, or manual binary
-removal as described above.
+See [Uninstall](#uninstall) for the order of removal and which copies each
+operation owns.
 
 ### macOS launch resources
 

@@ -1,0 +1,12 @@
+If verification fails, first check the reported path and version. Stop
+workloads using the files. To restore the CLI's own cached files, use
+helpers embedded --replace. For an interrupted installation, repeat the
+original preparation command with --replace. Replacement still rejects
+unsafe links, incompatible layouts and unreadable records. For an unknown
+directory, inspect it separately and prepare a fresh private directory.
+
+Use helpers remove --yes to delete a verified managed set. Repeat
+--directory PATH for a custom location and supply independent pins for a
+local build. Removing an absent set succeeds. Other versions, unrelated
+files and the coordination lock can remain. A later launch can recreate
+missing embedded files. Removing the cache does not uninstall the CLI.

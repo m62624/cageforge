@@ -48,6 +48,23 @@ done
     verify_dist=(python3 ci/dist/check-dist.py "$CARGO_TARGET_DIR/distrib" "$CARGO_TARGET_DIR/dist-manifest.json" --simulated)
     "${verify_dist[@]}"
 
+    # Check the draft gate with the same metadata fields reported by gh release view.
+    draft="$CARGO_TARGET_DIR/draft"
+    mkdir "$draft"
+    asset=cageforge-helpers-x86_64-pc-windows-msvc.zip
+    printf 'example' > "$draft/$asset"
+    digest=$(sha256sum "$draft/$asset" | cut -d ' ' -f1)
+    jq -n --arg name "$asset" --arg digest "sha256:$digest" \
+        '{isDraft:true,assets:[{name:$name,state:"uploaded",size:7,digest:$digest}]}' > "$draft.json"
+    python3 ci/dist/check-dist.py --draft "$draft" "$draft.json"
+    for mutation in '.assets=[]' '.assets[0].digest="sha256:bad"' '.assets[0].size=1' \
+                    '.assets[0].state="new"' '.isDraft=false'; do
+        if jq "$mutation" "$draft.json" | python3 ci/dist/check-dist.py --draft "$draft" /dev/stdin 2>/dev/null; then
+            echo "accepted an invalid draft release: $mutation" >&2
+            exit 1
+        fi
+    done
+
     # A valid CLI alone used to pass CI while setup and the command runner were missing.
     installer="$CARGO_TARGET_DIR/distrib/cageforge-cli-installer.ps1"
     cp "$installer" "$CARGO_TARGET_DIR/installer.ps1"

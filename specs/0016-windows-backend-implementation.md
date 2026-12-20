@@ -21,22 +21,37 @@ On Windows, `WindowsBackend` requires administrator-provisioned sandbox accounts
 
 ## First run
 
-Run `cageforge-cli setup install` once. Check the administrator prompt
-before approving it. This creates or repairs the sandbox accounts, file
-permissions, firewall rules, protected resources and installation marker.
-Use `cageforge-cli setup status` to check the result.
+Installing the CLI with MSI, PowerShell or a ZIP puts the programs on disk.
+Run `cageforge-cli setup install` once as the Windows user who will launch
+sandboxes. Check the administrator prompt before approving it. Setup creates
+or repairs local accounts, file permissions, firewall rules, protected
+resources and the installation marker for that user.
 
-A normal run verifies the installation without requesting elevation.
-If it is missing or stale, run the install command again. The terminal
-shows this instruction on failure. JSON output keeps the typed error.
+Run `cageforge-cli setup status` to inspect the installation without elevation.
+Read the reported state. A successful status query can report missing or stale
+resources. Use `check` with your intended policy to test native preparation.
+Ordinary runs verify setup without prompting for administrator rights.
 
-After all sandbox processes and backends stop, use
-`cageforge-cli setup uninstall` to remove Cageforge-owned resources. This
-leaves the CLI executable in place.
+After an upgrade or a stale setup report, stop all sandboxes and retry
+`setup install`. The same user and state directory reuse one installation.
+A repeat can request administrator approval again. You can change the source
+pair without uninstalling first. Replacing files in the cache alone leaves the
+protected copies unchanged.
 
-Direct and proxy networking require a compatible process security
-environment (PSEC). If the host reports `windows_psec_unavailable`,
-choose a compatible host or an offline profile if the task needs no network.
+To remove the sandbox resources, stop children and close applications that
+still hold a backend. Run `cageforge-cli setup uninstall` before removing the
+CLI. This removes the protected copies, accounts and rules. If the state
+directory is already absent, removal succeeds.
+
+For a full removal, run `setup uninstall` first. Next use
+`helpers remove --yes` for the current cache. Finally uninstall the MSI to
+remove its three executables, delete the three files installed by PowerShell
+or ZIP, or use `cargo uninstall cageforge-cli` for a Cargo installation.
+Removing the program files alone leaves the protected installation intact.
+
+Direct and proxy networking require a compatible process security environment
+(PSEC). If the host reports `windows_psec_unavailable`, choose a compatible
+host or an offline profile if the task needs no network.
 
 ## Requirements
 

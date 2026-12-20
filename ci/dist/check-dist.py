@@ -144,8 +144,26 @@ def check(directory, manifest, simulated, source=None, final=False):
             raise ValueError(f"Unexpected merged release files: {found ^ expected}")
 
 
+def check_draft(directory, draft):
+    """Compare GitHub's uploaded assets with the exact files passed to gh release create."""
+    if draft["isDraft"] is not True:
+        raise ValueError("Expected an unpublished GitHub release")
+    files = {path.name: path for path in directory.iterdir()}
+    names = [asset["name"] for asset in draft["assets"]]
+    if sorted(names) != sorted(files):
+        raise ValueError(f"Draft asset list differs from upload: {names}")
+    for asset in draft["assets"]:
+        path = files[asset["name"]]
+        digest = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+        if (asset["state"] != "uploaded" or asset["size"] != path.stat().st_size
+                or asset["digest"] != digest):
+            raise ValueError(f"Unverified draft asset: {path.name}")
+    print(f"Verified {len(files)} GitHub draft assets")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--draft", action="store_true", help="Compare uploaded GitHub assets with local files")
     parser.add_argument("--plan", action="store_true", help="Check a dist plan before scheduling builders")
     parser.add_argument("directory", type=Path, nargs="?")
     parser.add_argument("manifest", type=Path)
@@ -154,7 +172,9 @@ if __name__ == "__main__":
     parser.add_argument("--final", action="store_true", help="Require the final dist manifest")
     args = parser.parse_args()
     manifest = json.loads(args.manifest.read_bytes())
-    if args.plan:
+    if args.draft and args.directory:
+        check_draft(args.directory, manifest)
+    elif args.plan:
         check_plan(manifest)
     elif args.directory:
         check(args.directory, manifest, args.simulated, args.merge_helpers, args.final)

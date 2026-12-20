@@ -27,6 +27,16 @@ Enable `embedded-helpers` for the standalone `cageforge-macos-helper` or
 and `MacosBackendConfig::with_helpers` for a custom directory. Existing
 applications can still ship a sibling executable or set an absolute path.
 Each launch creates a temporary unprivileged user-domain launchd service.
+The service ends with the workload. The verified executable can be reused
+across launches. Cache removal leaves system Seatbelt tools untouched.
+
+For your own package, place `cageforge-macos-helper` in a private directory
+and pass `helpers().directory(path).resolve()?` to the configuration.
+Use a physical absolute path. A temporary path beginning with `/var` may
+cross a symbolic link. Resolve the trusted parent when creating your own
+directory. Never follow an unexpected link to repair an existing cache.
+Running with `sudo` changes the user context and cannot repair a missing
+launchd domain in the intended session.
 
 The macOS host must provide Seatbelt, generation-bound process signalling
 (`proc_signal_with_audittoken`), and coalition accounting. These include native

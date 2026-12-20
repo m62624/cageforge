@@ -93,6 +93,19 @@ jobs:
           # public; it does not re-upload these artifacts.
           gh release create "${{ inputs.tag }}" --draft --target "$(git rev-parse HEAD)" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" artifacts/*
 
+      - name: Verify the GitHub draft before registry publication
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh release view "$TAG" --json isDraft,assets > draft.json &&
+              python3 ci/dist/check-dist.py --draft artifacts draft.json; then
+              exit 0
+            fi
+            if [[ "$attempt" != 3 ]]; then sleep 5; fi
+          done
+          exit 1
+
   publish-homebrew-formula:
     needs: packages
     runs-on: "ubuntu-22.04"

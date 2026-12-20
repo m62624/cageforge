@@ -1,4 +1,13 @@
-Run the CLI as your regular user. It starts a temporary launchd service to
-supervise the command and its descendants. No administrator installation is
-required. If launch fails, check that /usr/bin/sandbox-exec is available and
-the system accepts the Seatbelt profile.
+Run the CLI as your regular user in a session with a user launchd domain.
+Each command has its own temporary service for supervising descendants. The
+next command creates a fresh service and can reuse the verified executable.
+
+If doctor reports a missing /usr/bin/sandbox-exec or unsupported process
+identity checks, reinstalling the cached helper cannot supply these OS
+facilities. Use check with the intended profile to test Seatbelt preparation
+before starting the program.
+
+For a clean removal use helpers remove --yes before uninstalling the CLI.
+Homebrew removes its own manual page with brew uninstall cageforge-cli. Use
+cargo uninstall {cli} for Cargo or delete the executable installed
+by the shell script. Remove any manual page you exported yourself.

@@ -24,7 +24,17 @@ Browse the [Linux TOML examples](https://github.com/m62624/cageforge/blob/main/c
 Enable `embedded-helpers` for the standalone Linux launcher and verified
 Bubblewrap fallback. Use `download-helpers` for explicit downloads.
 `cageforge_linux::helpers()` manages this target. Pass a verified custom
-set through `LinuxBackendConfig::with_helpers`.
+set through `LinuxBackendConfig::with_helpers`. To ship a ready set, unpack
+the matching Linux helper archive with executable permissions intact. Keep
+`cageforge-linux-helper`, `bwrap` and `bwrap.sha256` together. A working system
+`bwrap` alone does not supply the Cageforge launcher.
+
+Use `helpers().resolve()?` to inspect an existing set without writing, or
+`helpers().embedded()?` to populate the versioned user cache offline.
+A first backend preparation can create files even without starting a child.
+Check the service account's `XDG_DATA_HOME` and `HOME` if a service cannot
+find files prepared by an interactive user. A helper upgrade cannot enable
+kernel or namespace features disabled by the host.
 
 The backend prefers a compatible system Bubblewrap executable and falls back to
 the validated `cageforge-resources/bwrap` resource produced by

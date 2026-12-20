@@ -41,6 +41,21 @@ pub(super) const TOPICS: &[(&str, &str)] = &[
         "NATIVE HELPERS",
         include_str!("../../assets/manual/0027-managing-helpers.txt"),
     ),
+    // 0027 - Using a separate directory
+    (
+        "CUSTOM HELPERS",
+        include_str!("../../assets/manual/0027-using-a-separate-directory.txt"),
+    ),
+    // 0027 - Building trusted helpers
+    (
+        "SOURCE BUILDS",
+        include_str!("../../assets/manual/0027-building-trusted-helpers.txt"),
+    ),
+    // 0027 - Repair and removal
+    (
+        "REPAIR AND REMOVAL",
+        include_str!("../../assets/manual/0027-repair-and-removal.txt"),
+    ),
     // 0027 - Linux helper directory
     #[cfg(target_os = "linux")]
     (

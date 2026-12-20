@@ -114,13 +114,20 @@ impl HelperManager {
         }
     }
 
-    /// Use exactly this absolute directory for this operation.
+    /// Select an absolute directory, without appending a version or target.
+    ///
+    /// Keep it private and outside the workload. This changes only this manager.
+    /// Pass the resolved set to the host to use it for a launch. Other managers
+    /// still use their default locations.
     pub fn directory(mut self, path: impl Into<PathBuf>) -> Self {
         self.directory = Some(path.into());
         self
     }
 
-    /// Build from the root of a trusted Cageforge workspace.
+    /// Select a trusted workspace root containing `Cargo.toml` and `Cargo.lock`.
+    ///
+    /// Only [`Self::build_from_source`] invokes Cargo. The checkout must match
+    /// the native crate version. Its build scripts can run as the caller.
     pub fn source(mut self, path: impl Into<PathBuf>) -> Self {
         self.source = Some(path.into());
         self
@@ -149,7 +156,11 @@ impl HelperManager {
         Ok(self.trusted_manifest(&manifest))
     }
 
-    /// Permit repair of a recognized installation. Never overwrite unrelated files.
+    /// Explicitly replace a recognized installation on the next preparation.
+    ///
+    /// This opts out of cache reuse, so downloading can contact the release
+    /// server again and building can run Cargo again. Unsafe links and unknown
+    /// layouts still fail. Calling this method alone writes nothing.
     pub fn replace(mut self) -> Self {
         self.replace = true;
         self
@@ -208,7 +219,11 @@ impl HelperManager {
         self.official
     }
 
-    /// Inspect the current directory without creating it or acquiring a write lock.
+    /// Inspect the selected directory without creating it or acquiring a write lock.
+    ///
+    /// An absent set returns [`HelperStatus::Missing`]. An incomplete or
+    /// untrusted installation returns an error. Use [`Self::verify`] when
+    /// absence must also fail.
     pub fn status(&self) -> Result<HelperStatus, HelperError> {
         let dir = self.location()?;
         if !storage::directory(&dir, false)? || !self.present(&dir)? {
@@ -217,7 +232,11 @@ impl HelperManager {
         self.resolve_at(&dir).map(HelperStatus::Verified)
     }
 
-    /// Resolve only existing files. This never builds, downloads, installs or repairs.
+    /// Verify existing files without creating, downloading or repairing them.
+    ///
+    /// An unpacked official archive can resolve without a cache record. For
+    /// a custom build in another process, supply [`Self::trusted_manifest`]
+    /// from an independent source. A failed selection never falls back.
     pub fn resolve(&self) -> Result<NativeHelpers, HelperError> {
         match self.status()? {
             HelperStatus::Verified(set) => Ok(set),
@@ -239,7 +258,10 @@ impl HelperManager {
         }
     }
 
-    /// Materialize or reuse the resources in the application.
+    /// Prepare the embedded set offline. Repeated calls reuse matching files.
+    ///
+    /// A missing payload returns [`HelperError::Unavailable`]. An invalid
+    /// existing set requires explicit repair or another directory.
     pub fn embedded(&self) -> Result<NativeHelpers, HelperError> {
         if !self.has_embedded() {
             return Err(HelperError::Unavailable(self.release_url()));
@@ -251,7 +273,11 @@ impl HelperManager {
         })
     }
 
-    /// Fetch the exact release archive only when explicitly requested.
+    /// Reuse a matching verified set or fetch the exact target archive over HTTPS.
+    ///
+    /// Requires `download-helpers` and release pins compiled into the native
+    /// crate. The archive and each file must match. This never selects a newer
+    /// release. Call [`Self::replace`] first to force a fresh request.
     pub fn download(&self) -> Result<NativeHelpers, HelperError> {
         #[cfg(feature = "download-helpers")]
         {
@@ -261,12 +287,22 @@ impl HelperManager {
         Err(HelperError::DownloadDisabled)
     }
 
-    /// Build only the required native executables from trusted sources.
+    /// Build the native executables from crates.io or a trusted [`Self::source`].
+    ///
+    /// Run as a regular user. Cargo can fetch dependencies. Local output
+    /// hashes may differ from the release. This process remembers the new
+    /// hashes. Save [`NativeHelpers::manifest`] outside the cache for use in
+    /// another process. A repeat checks the build inputs and compiler before
+    /// reuse. Choose a fresh directory or [`Self::replace`] if they changed.
     pub fn build_from_source(&self) -> Result<NativeHelpers, HelperError> {
         build::build(self)
     }
 
-    /// Remove only files named by a verified, managed installation.
+    /// Remove the verified managed set. An absent set succeeds.
+    ///
+    /// Unmanaged files, other versions and the coordination lock remain.
+    /// A launch can restore missing embedded files. On Windows this leaves
+    /// protected setup intact and requires an embedded recovery pair.
     pub fn remove(&self) -> Result<(), HelperError> {
         let dir = self.location()?;
         if !storage::directory(&dir, false)? {

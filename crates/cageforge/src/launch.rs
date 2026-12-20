@@ -146,7 +146,10 @@ impl Cageforge {
 }
 
 impl SandboxCommand {
-    /// Select a helper set for an inline command. Bound runtimes reject changes.
+    /// Use a verified set for this inline command only.
+    ///
+    /// Planning rechecks the files. Invalid files fail without a fallback.
+    /// A command from an existing runtime rejects changes with [`RunError::LockedProfile`].
     pub fn helpers(self, set: &crate::NativeHelpers) -> Self {
         self.adjust(|b| b.helpers(set))
     }
@@ -436,7 +439,11 @@ impl SandboxRuntime {
 }
 
 impl SandboxBuilder {
-    /// Bind an application-selected set of verified native executables.
+    /// Bind a verified set to every command created by this runtime.
+    ///
+    /// This selection overrides automatic discovery, including when calling
+    /// `build_with`. It never changes the default directory of another builder.
+    /// Windows still requires a matching protected installation.
     pub fn helpers(mut self, set: &crate::NativeHelpers) -> Self {
         self.helpers = Some(Box::new(set.clone()));
         self

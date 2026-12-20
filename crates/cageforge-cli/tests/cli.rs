@@ -174,6 +174,9 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
         "SAVED CONFIGURATIONS",
         "CONFIGURATION DIRECTORY",
         "NATIVE HELPERS",
+        "CUSTOM HELPERS",
+        "SOURCE BUILDS",
+        "REPAIR AND REMOVAL",
         "HELPER DIRECTORY",
         "INSPECTION",
         "ARGUMENTS",
@@ -285,7 +288,7 @@ fn help_output_is_snapshotted() {
         .replace("\r\n", "\n")
         .replace("cageforge-cli.exe", "cageforge-cli")
         .replace(
-            "  setup        Provision, inspect, or remove the Windows-native Cageforge setup\n",
+            "  setup        Manage the protected Windows sandbox installation\n",
             "",
         )
         .replace("  cageforge-cli setup status\n", "")

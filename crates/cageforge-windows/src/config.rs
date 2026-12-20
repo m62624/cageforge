@@ -131,7 +131,11 @@ impl WindowsSetupConfig {
         self
     }
 
-    /// Bind the verified native files before creating a backend.
+    /// Select and pin a verified source pair for this configuration.
+    ///
+    /// This does not provision protected copies. Install the selected pair
+    /// explicitly and use the same trust configuration for later checks.
+    /// A different source directory does not create a second setup root.
     pub fn with_helpers(mut self, set: &crate::NativeHelpers) -> Result<Self, crate::HelperError> {
         crate::helpers().validate(set)?;
         self.digests = None;

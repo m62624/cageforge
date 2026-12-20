@@ -2,20 +2,64 @@
 
 ## Managing helpers
 
-Run `cageforge-cli helpers` to see the directory and status for this version
-and architecture. A normal launch reuses verified resources or extracts the
-embedded files on first use. It never invokes Cargo or contacts a release server.
+If you installed the CLI, start with `cageforge-cli helpers`. A missing cache
+is normal on first use. The command prints the selected directory without
+creating it. Use `cageforge-cli helpers verify` in a script that must fail
+if any required file is absent or invalid. Neither operation downloads or
+repairs files.
 
-Use `helpers verify` to check an existing set. For a damaged managed cache,
-check the reported location before running `helpers embedded --replace`.
-Use `helpers remove --yes` to clear verified files for this version.
+For an offline machine, use `cageforge-cli helpers embedded`. It writes the
+files shipped in the CLI and verifies them. Repeating it reuses a matching
+set. Use `helpers download` when you want the official archive for this exact
+version and architecture. A valid matching set satisfies that request even
+offline. An empty cache requires HTTPS access to the release. Ordinary
+launches never download files or run Cargo.
 
-Use `helpers embedded --directory PATH` to prepare an absolute directory for
-another application. Repeat `--directory PATH` when inspecting it. This does
-not change where later commands look. Use `helpers download` for the matching
-release or `helpers build --source PATH` for a trusted checkout. Keep a separate
-trusted copy of the build manifest for future verification with
-`--trusted-manifest PATH`.
+## Using a separate directory
+
+Use `helpers embedded --directory PATH` to provision another application.
+Give an absolute path in a private directory outside the workload. Check it
+with `helpers verify --directory PATH`. This selection lasts for one command.
+Later commands still use their default directory unless you repeat the flag.
+
+If you already have the official helper archive, unpack its contents directly
+into the selected directory. Keep the executable permissions and verify the
+files there. A directory containing just the verified files can be used
+without creating a cache record. You manage removal of that directory.
+
+## Building trusted helpers
+
+Use `helpers build` as a regular user to compile the matching native crate
+from crates.io. To build a trusted checkout, pass `helpers build --source ROOT
+--directory PATH`. ROOT contains the workspace `Cargo.toml` and `Cargo.lock`.
+PATH is a separate output directory. Cargo may need the network for missing
+dependencies. Only build sources whose build scripts you trust.
+
+Local binaries may differ from the official release. Cageforge records the
+SHA-256 of your build. Keep its `manifest.json` in a separately protected
+location at build time. In a later process use
+`helpers verify --directory PATH --trusted-manifest FILE`. Copying a manifest
+from an untrusted directory after the fact cannot establish trust.
+
+A repeat build can reuse verified files when the recorded inputs, target and
+compiler match. Across CLI invocations pass the saved manifest again. After
+changing the toolchain or checkout, choose a fresh directory or explicitly
+replace a known installation. Save new trusted hashes after rebuilding.
+
+## Repair and removal
+
+If verification fails, first check the reported path and version. Stop
+workloads using the files. To restore the CLI's own cached files, use
+`helpers embedded --replace`. For an interrupted installation, repeat the
+original preparation command with `--replace`. Replacement still rejects
+unsafe links, incompatible layouts and unreadable records. For an unknown
+directory, inspect it separately and prepare a fresh private directory.
+
+Use `helpers remove --yes` to delete a verified managed set. Repeat
+`--directory PATH` for a custom location and supply independent pins for a
+local build. Removing an absent set succeeds. Other versions, unrelated
+files and the coordination lock can remain. A later launch can recreate
+missing embedded files. Removing the cache does not uninstall the CLI.
 
 ## Host contract
 
@@ -45,19 +89,39 @@ made. Use different directories for independently built sets.
 
 The default is `$XDG_DATA_HOME/cageforge/helpers/VERSION/TARGET`. Without an
 absolute XDG data directory, use `$HOME/.local/share/cageforge/helpers/VERSION/TARGET`.
-Run `cageforge-cli helpers` for the exact path.
+Run `cageforge-cli helpers` as the account that will launch the workload.
+A service account may have a different home from your interactive shell.
+
+The Linux helper archive contains `cageforge-linux-helper`, `bwrap` and
+`bwrap.sha256`. Keep all three when distributing the fallback. A compatible
+system Bubblewrap can still be selected. Run `doctor` to see which executable
+was chosen. Preparing the backend through `doctor` or `check` can populate
+the cache even though the requested program never runs.
 
 ### macOS helper directory
 
 The default is `$HOME/Library/Application Support/Cageforge/helpers/VERSION/TARGET`.
-Run `cageforge-cli helpers` for the exact path.
+Quote paths containing spaces. Run `cageforge-cli helpers` as the signed-in
+user. For a custom path use the physical directory shown by `pwd -P`.
+A path through a symbolic link such as `/var` can fail verification.
+
+The helper archive contains `cageforge-macos-helper`. A first `doctor`,
+`check` or `run` can prepare it. The executable can remain in the cache after
+the temporary launchd service has gone away. Stop running commands before
+removing it. No persistent administrator installation is required.
 
 ### Windows helper directory
 
 The default is `%LOCALAPPDATA%\Cageforge\helpers\VERSION\TARGET`.
-Run `cageforge-cli helpers` for the exact path. The protected installation
-is separate. Use `setup install --helpers-dir PATH` for a verified official
-pair in another directory.
+The helper ZIP contains `cageforge-windows-setup.exe` and
+`cageforge-windows-command-runner.exe`. Keep the pair from one release and
+architecture together. The portable CLI ZIP also includes `cageforge-cli.exe`.
+
+Use `setup install --helpers-dir PATH` to select a verified official pair in
+an absolute directory for this operation. The path selects the source of the
+two executables. Protected copies go under `%ProgramData%\Cageforge`.
+You can also select a verified pair for `setup uninstall`. Neither operation
+registers PATH as a new default. Ordinary runs use the protected installation.
 
 ## Trust and recovery
 
@@ -111,6 +175,10 @@ Publish `cageforge-helpers-TARGET.tar.xz` on Unix and
 `cageforge-helpers-TARGET.zip` on Windows under the exact version tag.
 The repository and version come from Cargo package metadata. The Linux
 archive reuses the pinned Bubblewrap resource from `cageforge-bwrap`.
+Each helper archive has its own `.sha256` sidecar and a matching entry in
+`sha256.sum`. The CLI archives remain separate. Check the complete merged
+upload list and compare the draft's asset names, sizes and SHA-256 digests
+against the local files before publishing packages to registries.
 
 Validate all six archives, the Cargo packages, installed CLIs and a standalone
 application built from an isolated registry before publication. The application
