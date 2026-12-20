@@ -6,46 +6,9 @@
 Use the [Rust facade](https://crates.io/crates/cageforge) for automatic backend
 selection. Use this crate directly for platform-specific preparation and errors.
 
-## Basic use
-
-For an application that carries its own Linux helpers, add this dependency
-to `Cargo.toml`. The native crate requires an explicit opt-in to embedding.
-
-```toml
-[dependencies]
-cageforge-linux = { version = "0.15", features = ["embedded-helpers"] }
-```
-
-Create the backend once and reuse it. Construction prepares the files
-offline and checks whether the host can run Bubblewrap. No separate
-installation command or CLI is needed.
-
-```rust,no_run
-use cageforge_linux::{LinuxBackend, LinuxBackendConfig};
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let backend = LinuxBackend::new(LinuxBackendConfig::new())?;
-    println!("Launcher: {}", backend.hardening_helper_path().display());
-    println!("Bubblewrap: {}", backend.bubblewrap_path().display());
-    Ok(())
-}
-```
-
-Cargo gets `cageforge-linux-helper` from this crate and Bubblewrap from
-`cageforge-bwrap`. Your application carries both for its target. The first
-construction writes them and `bwrap.sha256` under
-`$XDG_DATA_HOME/cageforge/helpers/VERSION/TARGET`. If `XDG_DATA_HOME` is
-missing or relative, the base is `$HOME/.local/share`. Later constructions
-verify and reuse the files. A compatible system `bwrap` takes priority
-over the cached fallback. The Cageforge launcher is required either way.
-
-Use `backend.bubblewrap_origin()` to see which source the backend selected.
-If a system candidate failed its compatibility check,
-`backend.rejected_system_bubblewrap_path()` identifies it.
-
 Pass a validated command, an effective policy and its runtime context to
 `prepare`. Use the same backend for `spawn`. Each child owns its process
-tree and cleanup. See [Prepare and launch a command](#prepare-and-launch-a-command).
+tree and cleanup. The host must support all required native controls.
 The [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
 explains `minimal` and additional runtime paths.
 
@@ -58,16 +21,13 @@ Browse the [Linux TOML examples](https://github.com/m62624/cageforge/blob/main/c
 
 ## Linux requirements
 
-Call `cageforge_linux::helpers().embedded()?` to prepare files ahead of
-time. Use `helpers().resolve()?` to verify an existing set without writing.
-Run these as the intended user. A service account may have a different
-`XDG_DATA_HOME` or `HOME` from your interactive shell.
-
-For explicit downloads, enable `download-helpers`. To supply your own
-directory, unpack the matching Linux helper archive with executable
-permissions intact. Keep `cageforge-linux-helper`, `bwrap` and `bwrap.sha256`
-together. Pass the result of `helpers().directory(path).resolve()?` to
-`LinuxBackendConfig::with_helpers`.
+Enable `embedded-helpers` for the standalone Linux launcher and verified
+Bubblewrap fallback. Use `download-helpers` for explicit downloads.
+`cageforge_linux::helpers()` manages this target. Pass a verified custom
+set through `LinuxBackendConfig::with_helpers`. To ship a ready set, unpack
+the matching Linux helper archive with executable permissions intact. Keep
+`cageforge-linux-helper`, `bwrap` and `bwrap.sha256` together. A working system
+`bwrap` alone does not supply the Cageforge launcher.
 
 The bundled executable uses the host's glibc and libcap. Test the installed
 CLI with `cageforge-cli doctor` on the oldest distribution you deploy to.
@@ -82,47 +42,63 @@ cargo run --locked --release -p cageforge-bwrap -- \
 
 This replaces the checkout's target-specific executable and its digest.
 
-### Package external resources
+Use `helpers().resolve()?` to inspect an existing set without writing, or
+`helpers().embedded()?` to populate the versioned user cache offline.
+A first backend preparation can create files even without starting a child.
+Check the service account's `XDG_DATA_HOME` and `HOME` if a service cannot
+find files prepared by an interactive user. A helper upgrade cannot enable
+kernel or namespace features disabled by the host.
 
-`LinuxBackendConfig` also accepts explicit executable and resource paths.
-The backend validates the executables, checks the bundled digest and probes
-the required Bubblewrap options. For the sibling resource layout, keep
-the files together beside the application executable.
+The backend prefers a compatible system Bubblewrap executable and falls back to
+the validated `cageforge-resources/bwrap` resource produced by
+`cageforge-bwrap`. Construction validates both executables, checks the bundled
+SHA-256 manifest when applicable, and probes the Bubblewrap options required by
+the backend. `LinuxBackendConfig` also supports explicit executable and
+resource-directory paths for applications with a custom package layout.
+
+A release package can use this layout:
 
 ```text
 application/
-├── application
+├── bin/application
 └── cageforge-resources/
     ├── bwrap
     ├── bwrap.sha256
     └── cageforge-linux-helper
 ```
 
-Build and stage an external Bubblewrap resource from the workspace root.
+Build and stage an external Bubblewrap resource with:
 
-```sh
+```text
 cargo run -p cageforge-bwrap -- --output cageforge-resources/bwrap
 ```
 
-### Supply the launcher separately
+The source-builder needs a Linux C compiler, `pkg-config`, and `libcap`
+development files. The system executable remains the first choice so Linux
+distributions can provide their maintained package; the staged executable is
+the fallback for application distributions.
 
-If you already package `cageforge-linux-helper`, enable just
-`bundled-bubblewrap` to embed the fallback on x86_64 or AArch64. The full
-`embedded-helpers` feature already includes it. With only
-`bundled-bubblewrap`, Cageforge can stage the pinned executable in a
-private temporary directory. You still need to supply the launcher.
-Without either feature, provide a compatible system Bubblewrap or a
-packaged `cageforge-resources/bwrap`. An explicit resource directory takes
-priority over automatic staging. The downstream build never compiles or
-downloads Bubblewrap.
+Applications that want Cageforge to build and provide the fallback
+automatically can enable the Linux-only `bundled-bubblewrap` feature:
+
+```toml
+cageforge-linux = { version = "0.1", features = ["bundled-bubblewrap"] }
+```
+
+With that feature, a prebuilt pinned Bubblewrap executable for the compilation
+target (`x86_64` or `aarch64`) is embedded in the published dependency and
+materialized into a private temporary resource directory when the backend
+needs a bundled fallback. The downstream build does not compile or download
+Bubblewrap. Without the feature, Cageforge uses a compatible system executable
+or an explicitly packaged `cageforge-resources/bwrap`; it does not download or
+compile Bubblewrap implicitly. An explicit resource directory remains
+authoritative in both modes.
 
 The embedded executable remains the unchanged upstream Bubblewrap component
 under LGPL-2.1-or-later; enabling this feature does not relicense it as
 Apache-2.0. A distribution that ships the embedded mode must preserve the
 Bubblewrap license notice and corresponding machine-readable source. The
 `cageforge-bwrap` crate contains both in its published package.
-
-### Host requirements
 
 The host kernel must permit the user, mount, PID, IPC, and, when requested,
 network namespaces used by Bubblewrap. It must also support anonymous executable files
@@ -202,7 +178,7 @@ The runtime errors remain distinct: `NamespaceUnavailable` names one namespace,
 and `ProcMountUnavailable` covers the procfs mount. Cageforge preserves the
 Bubblewrap diagnostic in each error.
 
-## Command configuration
+## Basic use
 
 ### TOML profile rule for the Linux runtime
 
@@ -226,14 +202,6 @@ Replace the example path and profile name with the ones used by your command. Se
 
 The runnable example is
 [`runnable/linux/smoke.toml`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/linux/smoke.toml).
-
-### Prepare and launch a command
-
-For the full policy example, add the matching versions of the shared crates.
-
-```sh
-cargo add cageforge-backend-api@0.15 cageforge-command@0.15 cageforge-policy@0.15 cageforge-policy-compose@0.15
-```
 
 Build and compose the portable values first, provide the runtime paths used by
 symbolic selectors, then prepare and spawn through the same backend instance:
