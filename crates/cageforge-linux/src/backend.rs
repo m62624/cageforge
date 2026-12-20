@@ -31,7 +31,8 @@ use crate::bwrap::{
 use crate::config::LinuxBackendConfig;
 use crate::environment_transport::write_environment;
 use crate::error::{
-    BubblewrapFlag, LinuxBackendError, NetworkCombinationError, NetworkLoweringError,
+    BubblewrapFlag, BubblewrapOrigin, LinuxBackendError, NetworkCombinationError,
+    NetworkLoweringError,
 };
 use crate::filesystem::FilesystemPlan;
 use crate::filesystem::protected_create::ProtectedCreateMonitor;
@@ -159,7 +160,7 @@ impl LinuxBackend {
             config.proc_mount(),
         )?;
         let bubblewrap_file = open_pinned(&bubblewrap)?;
-        if bubblewrap.bundled
+        if bubblewrap.origin == BubblewrapOrigin::Bundled
             && let Some(set) = &config.helpers
             && set.files().iter().any(|f| f.name() == "bwrap")
         {
@@ -169,7 +170,7 @@ impl LinuxBackend {
                     .map_err(crate::HelperError::Io)?,
             )?;
         }
-        probe_pinned(&bubblewrap_file, config.proc_mount())?;
+        probe_pinned(&bubblewrap_file, bubblewrap.origin, config.proc_mount())?;
         let bubblewrap_file = Arc::new(bubblewrap_file);
         let hardening_helper =
             discover_hardening_helper(config.hardening_helper(), resource_directory.as_deref())?;

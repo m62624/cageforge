@@ -78,6 +78,20 @@ By default, `cageforge-linux` selects a compatible system `bwrap` from
 the flag or help compatibility check, the backend tries the bundled resource.
 Namespace and required proc-mount probe failures stop initialization.
 
+Like the upstream Codex launcher, Cageforge checks a system candidate's
+help before choosing a bundled fallback. Cageforge requires a successful
+exit before interpreting advertised options. On failure, compare mandatory
+`GLIBC_*` versions required from `libc.so.6` in the open ELF file with the
+GNU C Library release of the host process. This inspection is diagnostic
+only and cannot authorize execution. If the executable is too large for
+inspection, metadata is unavailable or no mismatch is established, retain
+the failed probe status. Never infer a library version from stderr.
+
+The diagnostic identifies a system, bundled or explicitly selected
+executable. `linux_bubblewrap_glibc_incompatible` reports both versions.
+`linux_bubblewrap_help_failed` reports the unsuccessful status.
+`linux_bubblewrap_incompatible` identifies missing options after success.
+
 The bundled path comes from the configured resource directory or the sibling
 `cageforge-resources` directory. When no resource directory is available and
 `bundled-bubblewrap` is enabled, the backend materializes the embedded bytes

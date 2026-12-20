@@ -115,6 +115,15 @@ namespaces and the subordinate namespace operations listed below. If an outer
 container or host security policy disables them, Cageforge reports the exact
 unavailable operation instead of requesting elevation or weakening the policy.
 
+If the compatibility check fails, match the Rust error or the diagnostic
+code from `doctor`. `BubblewrapGlibcIncompatible`
+(`linux_bubblewrap_glibc_incompatible`) identifies the selected executable,
+its required glibc version and the host version. A compatible distribution
+package or a rebuild for the target host can fix that mismatch.
+`BubblewrapHelpFailed` (`linux_bubblewrap_help_failed`) retains the exit
+status when the cause is uncertain. Check that the selected executable can
+load its runtime libraries, including libcap.
+
 Cageforge passes all Bubblewrap flags itself; applications and end users do not
 add them to the command line. If a system executable lacks an option,
 `LinuxBackendError::BubblewrapIncompatible` returns a typed `BubblewrapFlag` for

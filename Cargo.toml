@@ -94,6 +94,7 @@ globset = "0.4.20"
 wildmatch = "2.6.1"
 libc = "0.2.177"
 seccompiler = "0.5.0"
+object = { version = "0.40", default-features = false, features = ["read_core", "elf", "unaligned"] }
 bytes = "1.12.1"
 cc = "1.4.4"
 getrandom = "0.4.3"

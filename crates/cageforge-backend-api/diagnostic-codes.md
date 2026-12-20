@@ -65,6 +65,8 @@ may have a known file path without a source excerpt or native error number.
 | linux_bundled_bubblewrap_materialization | setup | prepare |
 | linux_bubblewrap_hash_failed | setup | prepare |
 | linux_hardening_helper_path_collision | configuration | prepare |
+| linux_bubblewrap_glibc_incompatible | unsupported | prepare |
+| linux_bubblewrap_help_failed | setup | prepare |
 | linux_bubblewrap_incompatible | unsupported | prepare |
 | linux_bubblewrap_probe_failed | setup | prepare |
 | linux_bubblewrap_probe_timed_out | timeout | prepare |

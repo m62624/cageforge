@@ -40,14 +40,15 @@ pub use config::{
     ResourceDirectorySource, linux_minimal_runtime_aliases,
 };
 pub use error::{
-    BubblewrapFlag, EnvironmentFrameError, ExecutableSnapshotOperation, FilesystemLoweringError,
-    FilesystemMetadataOperation, LinuxBackendConfigError, LinuxBackendError, LinuxBridgeError,
-    LinuxBridgeOperation, LinuxExecutable, LinuxHardeningError, LinuxHardeningOperation,
-    LinuxHelperRuntimeFailure, LinuxHelperRuntimeFailureKind, LinuxHelperSetupFailure,
-    LinuxHelperSetupFailureKind, LinuxNamespace, LocalIpcFrameError, NetworkCombinationError,
-    NetworkGatewayIngressError, NetworkGatewayRuntimeError, NetworkGatewayRuntimeFailure,
-    NetworkGatewaySetupError, NetworkGatewayTransportError, NetworkLoweringError,
-    PolicyLoweringExpectation, SeccompBuildError, SetupHandshakeError, StatusFrameError,
+    BubblewrapFlag, BubblewrapOrigin, EnvironmentFrameError, ExecutableSnapshotOperation,
+    FilesystemLoweringError, FilesystemMetadataOperation, GlibcVersion, LinuxBackendConfigError,
+    LinuxBackendError, LinuxBridgeError, LinuxBridgeOperation, LinuxExecutable,
+    LinuxHardeningError, LinuxHardeningOperation, LinuxHelperRuntimeFailure,
+    LinuxHelperRuntimeFailureKind, LinuxHelperSetupFailure, LinuxHelperSetupFailureKind,
+    LinuxNamespace, LocalIpcFrameError, NetworkCombinationError, NetworkGatewayIngressError,
+    NetworkGatewayRuntimeError, NetworkGatewayRuntimeFailure, NetworkGatewaySetupError,
+    NetworkGatewayTransportError, NetworkLoweringError, PolicyLoweringExpectation,
+    SeccompBuildError, SetupHandshakeError, StatusFrameError,
 };
 pub use helpers::helpers;
 

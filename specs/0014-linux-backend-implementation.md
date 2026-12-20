@@ -47,7 +47,9 @@ The backend checks flags and operations separately.
 
 | Failure | What failed |
 | --- | --- |
-| `BubblewrapIncompatible` | A required command-line flag is missing. |
+| `BubblewrapGlibcIncompatible` | The selected executable requires a newer glibc than the host provides. |
+| `BubblewrapHelpFailed` | The help command exited unsuccessfully. Inspect the status and check the runtime libraries. |
+| `BubblewrapIncompatible` | The help command succeeded but a required command-line flag is missing. |
 | `NamespaceUnavailable` | The host denied the specified namespace. |
 | `ProcMountUnavailable` | The required procfs mount failed. |
 | `CapabilityDropUnavailable` | The child cannot drop its capabilities. |
