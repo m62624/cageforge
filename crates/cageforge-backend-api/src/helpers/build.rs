@@ -145,7 +145,14 @@ pub(super) fn build(m: &HelperManager) -> Result<NativeHelpers, HelperError> {
         }
         return Err(HelperError::Conflict(dir));
     }
-    let stage = tempfile::tempdir()?;
+    let mut staging = tempfile::Builder::new();
+    staging.prefix("cageforge-build-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        staging.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let stage = staging.tempdir()?;
     let package = format!("cageforge-{}", std::env::consts::OS);
     let mut cargo = Command::new("cargo");
     cargo
@@ -185,6 +192,19 @@ pub(super) fn build(m: &HelperManager) -> Result<NativeHelpers, HelperError> {
     }
     for name in m.binaries {
         cargo.arg("--bin").arg(name.trim_end_matches(".exe"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: only the child changes its mask. umask is async-signal-safe
+        // and keeps Cargo outputs private even with a group-writable host umask.
+        #[allow(unsafe_code)]
+        unsafe {
+            cargo.pre_exec(|| {
+                libc::umask(0o077);
+                Ok(())
+            });
+        }
     }
     let status = cargo
         .stdin(Stdio::null())

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Bootstrap and cache invariants without executing a native process.
+//! Bootstrap, trust and cache invariants. Never launch the generated helper.
 
 use super::*;
 use std::{fs, io::Read, sync::OnceLock};
 
-fn private_directory() -> tempfile::TempDir {
+pub(super) fn private_directory() -> tempfile::TempDir {
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     {
@@ -13,6 +13,35 @@ fn private_directory() -> tempfile::TempDir {
         builder.permissions(fs::Permissions::from_mode(0o700));
     }
     builder.prefix("helpers-").tempdir().unwrap()
+}
+
+#[cfg(feature = "download-helpers")]
+pub(super) fn release_manager(cache: &Path) -> HelperManager {
+    static PINS: OnceLock<Vec<u8>> = OnceLock::new();
+    static RELEASE: OnceLock<Manifest> = OnceLock::new();
+    static BINARIES: OnceLock<Vec<&str>> = OnceLock::new();
+    let pins = PINS.get_or_init(|| {
+        let archive = PathBuf::from(std::env::var_os("CAGEFORGE_TEST_ARCHIVE").unwrap());
+        fs::read(archive.with_file_name(RECORD)).unwrap()
+    });
+    let release = RELEASE.get_or_init(|| serde_json::from_slice(pins).unwrap());
+    let binaries = BINARIES.get_or_init(|| {
+        release
+            .files
+            .iter()
+            .map(|file| file.name.as_str())
+            .filter(|name| name.starts_with("cageforge-"))
+            .collect()
+    });
+    HelperManager::new(
+        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_REPOSITORY"),
+        &release.target,
+        binaries,
+        vec![],
+        Some(pins),
+    )
+    .directory(cache)
 }
 
 fn manager(root: &Path) -> HelperManager {
@@ -65,6 +94,104 @@ fn manager(root: &Path) -> HelperManager {
     m
 }
 
+#[cfg(feature = "download-helpers")]
+#[test]
+#[ignore = "uses the host target and binary names from the prepared release"]
+fn source_build_checks_identity_and_reuses_the_verified_installation() {
+    use std::process::Command;
+
+    let home = private_directory();
+    let root = home.path().canonicalize().unwrap();
+    let cache = root.join("cache");
+    let source = root.join("source");
+    let manager = release_manager(&cache).source(&source);
+    #[cfg(windows)]
+    let elevated = windows::elevated().unwrap();
+    #[cfg(not(windows))]
+    let elevated = storage::uid() == 0;
+    if elevated {
+        assert!(matches!(
+            manager.build_from_source(),
+            Err(HelperError::Elevated)
+        ));
+        assert!(!cache.exists());
+        return;
+    }
+
+    // Exercise cargo install with the real package layout and no dependencies.
+    let package = format!("cageforge-{}", std::env::consts::OS);
+    let crate_dir = source.join("crates").join(&package);
+    let bin = crate_dir.join("src/bin");
+    storage::directory(&bin, true).unwrap();
+    fs::write(
+        source.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"3\"\n",
+    )
+    .unwrap();
+    fs::write(
+        crate_dir.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"{package}\"\nversion = \"{}\"\nedition = \"2024\"\n",
+            manager.version
+        ),
+    )
+    .unwrap();
+    for binary in manager.binaries {
+        fs::write(
+            bin.join(format!("{}.rs", binary.trim_end_matches(".exe"))),
+            "fn main() {}",
+        )
+        .unwrap();
+    }
+    assert!(
+        Command::new("cargo")
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(&source)
+            .status()
+            .unwrap()
+            .success()
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let inputs = [
+            source.join("Cargo.toml"),
+            source.join("Cargo.lock"),
+            crate_dir.join("Cargo.toml"),
+        ];
+        for path in inputs.into_iter().chain(
+            fs::read_dir(&bin)
+                .unwrap()
+                .map(|entry| entry.unwrap().path()),
+        ) {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+    let built = manager.build_from_source().unwrap();
+    assert_eq!(built.source(), HelperSource::Built);
+    built.verify().unwrap();
+    let record = cache.join(RECORD);
+    let before = fs::metadata(&record).unwrap().modified().unwrap();
+    assert_eq!(manager.build_from_source().unwrap(), built);
+    assert_eq!(fs::metadata(&record).unwrap().modified().unwrap(), before);
+    fs::write(
+        bin.join(format!(
+            "{}.rs",
+            manager.binaries[0].trim_end_matches(".exe")
+        )),
+        "fn main() { std::process::exit(1) }",
+    )
+    .unwrap();
+    assert!(matches!(
+        manager.build_from_source(),
+        Err(HelperError::Conflict(_))
+    ));
+    build::forget(&cache);
+    assert!(manager.resolve().is_err());
+    let pinned = manager.trusted_manifest(&built.manifest().unwrap());
+    assert_eq!(pinned.resolve().unwrap(), built);
+}
+
 #[cfg(unix)]
 #[test]
 fn group_writable_parent_is_rejected_before_cache_creation() {
@@ -93,6 +220,11 @@ fn bootstrapping_and_thin_consumers_require_an_independent_pin() {
     let installed = m.automatic().unwrap().unwrap();
     assert_eq!(thin.prepare().unwrap(), installed);
     assert!(!thin.has_embedded());
+    #[cfg(not(feature = "download-helpers"))]
+    assert!(matches!(
+        thin.download(),
+        Err(HelperError::DownloadDisabled)
+    ));
     assert!(thin.release_manifest().is_some());
     assert!(thin.embedded().is_err());
     thin.official = None;

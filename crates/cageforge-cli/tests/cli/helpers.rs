@@ -129,7 +129,15 @@ fn concurrent_extraction_reuse_and_scoped_removal() {
         set.target()
     )));
     #[cfg(feature = "download-helpers")]
-    assert_eq!(set, manager.download().unwrap());
+    {
+        assert_eq!(set, manager.download().unwrap());
+        let output = cli(&dir).arg("download").output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap()["verified"],
+            true
+        );
+    }
     fs::write(dir.join("keep"), b"mine").unwrap();
     assert!(!cli(&dir).arg("remove").output().unwrap().status.success());
     manager.verify().unwrap();
@@ -193,6 +201,73 @@ fn cache_metadata_cannot_authorize_corruption_or_incomplete_updates() {
     assert!(matches!(manager.resolve(), Err(HelperError::Conflict(_))));
     manager.clone().replace().embedded().unwrap();
     set.verify().unwrap();
+}
+
+#[test]
+#[ignore = "requires prepared native release inputs"]
+fn custom_files_are_verified_without_creating_managed_state() {
+    let home = private_directory().tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    let original = Cageforge::helpers()
+        .directory(root.join("managed"))
+        .embedded()
+        .unwrap();
+    let directory = private_directory().tempdir_in(&root).unwrap();
+    let dir = directory.path();
+    for file in original.files() {
+        fs::copy(
+            original.directory().join(file.name()),
+            dir.join(file.name()),
+        )
+        .unwrap();
+    }
+    let pins = tempfile::NamedTempFile::new_in(&root)
+        .unwrap()
+        .into_temp_path();
+    fs::write(&pins, original.manifest().unwrap()).unwrap();
+    let manager = Cageforge::helpers().directory(dir);
+    let set = manager.resolve().unwrap();
+    assert_eq!(set.source(), HelperSource::Custom);
+    assert_eq!(set.directory(), dir);
+    assert_eq!(
+        manager
+            .clone()
+            .trusted_manifest_file(&pins)
+            .unwrap()
+            .resolve()
+            .unwrap(),
+        set
+    );
+    let verify = || {
+        cli(dir)
+            .arg("verify")
+            .arg("--trusted-manifest")
+            .arg(&pins)
+            .output()
+            .unwrap()
+    };
+    let output = verify();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["source"],
+        "custom"
+    );
+    assert_eq!(fs::read_dir(dir).unwrap().count(), original.files().len());
+    fs::write(&pins, b"{}").unwrap();
+    assert!(!verify().status.success());
+    fs::write(&pins, original.manifest().unwrap()).unwrap();
+    fs::remove_file(dir.join(set.files()[0].name())).unwrap();
+    assert!(!verify().status.success());
+    assert!(manager.resolve().is_err());
+    assert!(!dir.join("manifest.json").exists());
+    assert!(matches!(
+        Cageforge::builder().helpers(&set).build(),
+        Err(cageforge::RunError::Helpers(_))
+    ));
+    assert!(matches!(
+        Cageforge::command("unused").helpers(&set).plan(),
+        Err(cageforge::RunError::Helpers(_))
+    ));
 }
 
 #[test]

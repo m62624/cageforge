@@ -159,6 +159,20 @@ fn command_and_facade() {
 
     let (builder, config) = host::configure(Cageforge::builder().workspace(path));
     let runtime = builder.build_with(config).unwrap();
+    let selected = Cageforge::helpers()
+        .directory(saved_home.path().join("selected"))
+        .embedded()
+        .unwrap();
+    let inline = Cageforge::command(PROGRAM).helpers(&selected).args(OUTPUT);
+    #[cfg(windows)]
+    let inline = inline.windows_os_pipes();
+    let explicit = inline.output().unwrap();
+    assert!(explicit.status.success(), "{explicit:?}");
+    assert_eq!(String::from_utf8_lossy(&explicit.stdout).trim(), "sandbox");
+    assert!(matches!(
+        runtime.command(PROGRAM).helpers(&selected).plan(),
+        Err(cageforge::RunError::LockedProfile)
+    ));
     let output = runtime.command(PROGRAM).args(OUTPUT).output().unwrap();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "sandbox");

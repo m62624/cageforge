@@ -255,10 +255,7 @@ impl HelperManager {
     pub fn download(&self) -> Result<NativeHelpers, HelperError> {
         #[cfg(feature = "download-helpers")]
         {
-            let mut expected = self.release()?;
-            expected.source = HelperSource::Downloaded;
-            let url = self.release_url();
-            self.install(expected.clone(), || download::fetch(&url, &expected))
+            download::install(self, download::fetch)
         }
         #[cfg(not(feature = "download-helpers"))]
         Err(HelperError::DownloadDisabled)
