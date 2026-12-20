@@ -7,7 +7,10 @@ use cageforge::Cageforge;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manager = Cageforge::helpers();
     assert!(manager.has_embedded());
-    assert!(matches!(manager.status()?, cageforge::HelperStatus::Missing(_)));
+    assert!(matches!(
+        manager.status()?,
+        cageforge::HelperStatus::Missing(_)
+    ));
     #[cfg(windows)]
     let setup = cageforge::WindowsSetup::new(cageforge::WindowsSetupConfig::new());
     #[cfg(windows)]
@@ -26,6 +29,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(String::from_utf8(output.stdout)?.trim(), "standalone");
     let set = manager.resolve()?;
     assert_eq!(set.source(), cageforge::HelperSource::Embedded);
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    #[cfg(target_os = "linux")]
+    let root = home.join("cageforge/helpers");
+    #[cfg(target_os = "macos")]
+    let root = home.join("Library/Application Support/Cageforge/helpers");
+    #[cfg(windows)]
+    let root = home.join("Cageforge").join("helpers");
+    assert_eq!(set.directory(), root.join(set.version()).join(set.target()));
     set.verify()?;
     Ok(())
 }

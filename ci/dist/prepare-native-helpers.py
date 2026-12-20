@@ -50,7 +50,7 @@ def payload(target, directory):
             ok = data.startswith(b"\x7fELF\x02\x01") and data[18:20] == (b"\xb7\0" if arm else b">\0")
         elif system == "windows":
             offset = int.from_bytes(data[60:64], "little")
-            ok = data.startswith(b"MZ") and data[offset:offset+6] == b"PE\0\0" + (b"d\xaa" if arm else b"d\x86")
+            ok = data.startswith(b"MZ") and offset >= 64 and data[offset:offset+6] == b"PE\0\0" + (b"d\xaa" if arm else b"d\x86")
         else:
             ok = data.startswith(b"\xcf\xfa\xed\xfe" + (b"\x0c" if arm else b"\x07") + b"\0\0\x01")
         require(ok, f"{target} {name} architecture")

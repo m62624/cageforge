@@ -41,6 +41,24 @@ pub(super) const TOPICS: &[(&str, &str)] = &[
         "NATIVE HELPERS",
         include_str!("../../assets/manual/0027-managing-helpers.txt"),
     ),
+    // 0027 - Linux helper directory
+    #[cfg(target_os = "linux")]
+    (
+        "HELPER DIRECTORY",
+        include_str!("../../assets/manual/0027-linux-helper-directory.txt"),
+    ),
+    // 0027 - macOS helper directory
+    #[cfg(target_os = "macos")]
+    (
+        "HELPER DIRECTORY",
+        include_str!("../../assets/manual/0027-macos-helper-directory.txt"),
+    ),
+    // 0027 - Windows helper directory
+    #[cfg(target_os = "windows")]
+    (
+        "HELPER DIRECTORY",
+        include_str!("../../assets/manual/0027-windows-helper-directory.txt"),
+    ),
     // 0019 - Inspecting a launch
     (
         "INSPECTION",

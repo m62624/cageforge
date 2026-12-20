@@ -1,0 +1,4 @@
+The default is %LOCALAPPDATA%\Cageforge\helpers\VERSION\TARGET. Run
+{cli} helpers for the exact path. The protected installation is
+separate. Use setup install --helpers-dir PATH for a verified official pair
+in another directory.

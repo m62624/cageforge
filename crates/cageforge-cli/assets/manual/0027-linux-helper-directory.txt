@@ -1,0 +1,4 @@
+The default is $XDG_DATA_HOME/cageforge/helpers/VERSION/TARGET. Without an
+absolute XDG data directory, use
+$HOME/.local/share/cageforge/helpers/VERSION/TARGET. Run
+{cli} helpers for the exact path.

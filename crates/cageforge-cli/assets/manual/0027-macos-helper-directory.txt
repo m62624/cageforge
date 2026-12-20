@@ -1,0 +1,3 @@
+The default is
+$HOME/Library/Application Support/Cageforge/helpers/VERSION/TARGET. Run
+{cli} helpers for the exact path.

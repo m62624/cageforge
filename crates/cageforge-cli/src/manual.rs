@@ -56,15 +56,27 @@ impl<W: Write> Manual<W> {
                     }
                 }
             }
-            self.options(command, false)?;
+            self.options(command, Some(parent))?;
             self.commands(command, &format!("{name} "))?;
         }
         Ok(())
     }
 
-    fn options(&mut self, command: &clap::Command, global: bool) -> io::Result<()> {
+    fn options(
+        &mut self,
+        command: &clap::Command,
+        parent: Option<&clap::Command>,
+    ) -> io::Result<()> {
         for arg in command.get_arguments() {
-            if arg.is_hide_set() || (!global && (arg.is_global_set() || arg.get_id() == "help")) {
+            // A global flag belongs to the command that declares it, which
+            // can itself be a subcommand. Skip only inherited copies.
+            let inherited = arg.is_global_set()
+                && parent.is_some_and(|parent| {
+                    parent
+                        .get_arguments()
+                        .any(|other| other.is_global_set() && other.get_id() == arg.get_id())
+                });
+            if arg.is_hide_set() || inherited || (parent.is_some() && arg.get_id() == "help") {
                 continue;
             }
             if let Some(help) = arg.get_help() {
@@ -166,7 +178,7 @@ pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
     page.section("COMMANDS")?;
     page.commands(&cli, "")?;
     page.section("GLOBAL OPTIONS")?;
-    page.options(&cli, true)?;
+    page.options(&cli, None)?;
     page.out.flush()
 }
 

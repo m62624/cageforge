@@ -31,9 +31,7 @@ fn main() -> Result<(), RunError> {
 }
 ```
 
-For a local checkout, first run `python3 ci/dist/prepare-native-helpers.py`
-from the repository root. Then point Cargo at `../cageforge/crates/cageforge`
-if your app lives next to this checkout. Enable `config` for TOML profiles.
+Enable the `config` feature to load TOML profiles.
 See [custom directories, downloads and builds](crates/cageforge/README.md#native-helpers).
 
 ## Choose your platform
@@ -113,11 +111,10 @@ and [approval flow](crates/cageforge/README.md#rust-preflight-integration).
 ## Install the command-line adapter
 
 The [CLI guide](crates/cageforge-cli/README.md#install-the-cli) covers
-Homebrew, installers, MSI, Cargo and removal. Use this command from a workspace checkout.
+Homebrew, installers, MSI, Cargo and removal.
 
 ```sh
-python3 ci/dist/prepare-native-helpers.py
-cargo install --locked --path crates/cageforge-cli
+cargo install --locked cageforge-cli
 ```
 
 Linux prefers compatible system Bubblewrap and carries a verified fallback.

@@ -239,12 +239,7 @@ $ cargo binstall cageforge-cli
 ### From source
 
 For published packages use `cargo install --locked cageforge-cli`.
-From a checkout, first build the resources for this target.
-
-```sh
-python3 ci/dist/prepare-native-helpers.py
-cargo install --path crates/cageforge-cli --locked
-```
+For local builds see the [checkout instructions](https://github.com/m62624/cageforge/blob/main/ci/README.md).
 
 ### Native helpers
 

@@ -174,6 +174,7 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
         "SAVED CONFIGURATIONS",
         "CONFIGURATION DIRECTORY",
         "NATIVE HELPERS",
+        "HELPER DIRECTORY",
         "INSPECTION",
         "ARGUMENTS",
         "ACCESS",
@@ -204,6 +205,7 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
     assert_eq!(text.contains("LOCALAPPDATA"), cfg!(target_os = "windows"));
     assert_eq!(text.contains("named pipes"), cfg!(target_os = "windows"));
     assert_eq!(text.contains("Bubblewrap"), cfg!(target_os = "linux"));
+    assert_eq!(text.contains("XDG_DATA_HOME"), cfg!(target_os = "linux"));
     assert_eq!(text.contains("XDG_STATE_HOME"), cfg!(target_os = "linux"));
     assert_eq!(text.contains("Landlock"), cfg!(target_os = "linux"));
     assert_eq!(text.contains("Seatbelt"), cfg!(target_os = "macos"));
@@ -242,6 +244,17 @@ fn manual_exports_a_section_one_page_with_literal_option_names() {
     assert!(page.starts_with(".TH CAGEFORGE-CLI 1 "));
     assert!(page.contains(".SH SYNOPSIS\n"));
     assert!(page.contains(".SS permissions list\n"));
+    let helpers = page
+        .split_once(".SS helpers\n")
+        .unwrap()
+        .1
+        .split(".SS ")
+        .next()
+        .unwrap();
+    for option in [r"\-\-directory", r"\-\-trusted\-manifest"] {
+        assert!(helpers.contains(option), "{helpers}");
+        assert_eq!(page.matches(&format!("\n.B \\&{option}")).count(), 1);
+    }
     assert!(page.contains(r"\-\-permission\-store"));
     assert!(!page.contains('\x1b'));
     assert_eq!(

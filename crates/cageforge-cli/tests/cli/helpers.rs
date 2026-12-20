@@ -14,6 +14,52 @@ fn cli(dir: &Path) -> Command {
 }
 
 #[test]
+fn default_path_uses_the_native_data_directory_and_ignores_other_profiles() {
+    let root = tempfile::tempdir().unwrap();
+    let parent = root.path().canonicalize().unwrap();
+    let home = parent.join("home");
+    let data = parent.join("data");
+    let local = parent.join("local");
+    let status = |xdg: &Path| {
+        let result = Command::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .env("HOME", &home)
+            .env("LOCALAPPDATA", &local)
+            .env("XDG_DATA_HOME", xdg)
+            .env("XDG_CONFIG_HOME", parent.join("config"))
+            .env("CAGEFORGE_CONFIG", parent.join("absent.toml"))
+            .args(["--diagnostic-format=json", "helpers"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let json: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(json["installed"], false);
+        std::path::PathBuf::from(json["directory"].as_str().unwrap())
+    };
+    let observed = status(&data);
+    #[cfg(target_os = "linux")]
+    let base = data.join("cageforge/helpers");
+    #[cfg(target_os = "macos")]
+    let base = home.join("Library/Application Support/Cageforge/helpers");
+    #[cfg(windows)]
+    let base = local.join("Cageforge").join("helpers");
+    let target = observed.file_name().unwrap().to_str().unwrap();
+    assert!(target.starts_with(std::env::consts::ARCH));
+    assert!(
+        Cageforge::helpers()
+            .release_url()
+            .contains(&format!("helpers-{target}."))
+    );
+    let suffix = Path::new(env!("CARGO_PKG_VERSION")).join(target);
+    assert_eq!(observed, base.join(&suffix));
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        status(Path::new("relative")),
+        home.join(".local/share/cageforge/helpers").join(suffix)
+    );
+    assert!(!observed.exists());
+}
+
+#[test]
 fn inspection_and_missing_verification_are_read_only() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().canonicalize().unwrap().join("unused");

@@ -282,16 +282,25 @@ pub(super) fn native_binary(data: &[u8]) -> bool {
             && data.get(18..20) == Some(if arm { &[183, 0] } else { &[62, 0] })
     } else if cfg!(target_os = "macos") {
         data.starts_with(&[0xcf, 0xfa, 0xed, 0xfe, if arm { 12 } else { 7 }, 0, 0, 1])
-    } else if cfg!(windows) && data.starts_with(b"MZ") && data.len() >= 64 {
-        let offset = u32::from_le_bytes([data[60], data[61], data[62], data[63]]) as usize;
-        data.get(offset..).is_some_and(|pe| {
-            pe.starts_with(if arm {
-                b"PE\0\0\x64\xaa"
-            } else {
-                b"PE\0\0\x64\x86"
-            })
-        })
+    } else if cfg!(windows) {
+        pe_machine(data) == Some(if arm { 0xaa64 } else { 0x8664 })
     } else {
         false
     }
+}
+
+// PE/COFF places the file offset of the PE signature in the final
+// four bytes of the 64-byte DOS header. Machine follows the signature.
+pub(super) fn pe_machine(data: &[u8]) -> Option<u16> {
+    const DOS_HEADER_SIZE: usize = 64;
+    let dos = data.get(..DOS_HEADER_SIZE)?;
+    if !dos.starts_with(b"MZ") {
+        return None;
+    }
+    let offset = u32::from_le_bytes(dos[0x3c..].try_into().ok()?) as usize;
+    if offset < DOS_HEADER_SIZE {
+        return None;
+    }
+    let coff = data.get(offset..)?.strip_prefix(b"PE\0\0")?;
+    Some(u16::from_le_bytes(coff.get(..2)?.try_into().ok()?))
 }

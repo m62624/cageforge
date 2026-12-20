@@ -11,10 +11,6 @@ a separate boundary. For a terminal wrapper, use `cageforge-cli`.
 Run `cargo add cageforge` for the published facade. Cargo selects the native
 backend and enables `embedded-helpers`. No separate CLI is required.
 
-For development from a checkout, run `python3 ci/dist/prepare-native-helpers.py`
-at the workspace root before building your application. Use a local path
-dependency on `crates/cageforge`.
-
 For the complete TOML flow and separate runnable profiles for each operating
 system, see the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md).
 

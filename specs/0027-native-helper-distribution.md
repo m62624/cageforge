@@ -37,17 +37,27 @@ sandbox no extra access to the resource directory.
 
 ## Locations
 
-Append the exact version and Rust target triple as two path components.
-
-| Platform | Root |
-| --- | --- |
-| Linux | `$XDG_DATA_HOME/cageforge/helpers`, falling back to `$HOME/.local/share/cageforge/helpers` |
-| macOS | `$HOME/Library/Application Support/Cageforge/helpers` |
-| Windows | `%LOCALAPPDATA%\Cageforge\helpers` |
-
 `directory(path)` selects the exact absolute directory. It affects only the
 manager and sets obtained from it. No global registration or second copy is
 made. Use different directories for independently built sets.
+
+### Linux helper directory
+
+The default is `$XDG_DATA_HOME/cageforge/helpers/VERSION/TARGET`. Without an
+absolute XDG data directory, use `$HOME/.local/share/cageforge/helpers/VERSION/TARGET`.
+Run `cageforge-cli helpers` for the exact path.
+
+### macOS helper directory
+
+The default is `$HOME/Library/Application Support/Cageforge/helpers/VERSION/TARGET`.
+Run `cageforge-cli helpers` for the exact path.
+
+### Windows helper directory
+
+The default is `%LOCALAPPDATA%\Cageforge\helpers\VERSION\TARGET`.
+Run `cageforge-cli helpers` for the exact path. The protected installation
+is separate. Use `setup install --helpers-dir PATH` for a verified official
+pair in another directory.
 
 ## Trust and recovery
 

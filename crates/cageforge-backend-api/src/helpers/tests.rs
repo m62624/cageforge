@@ -3,30 +3,22 @@
 //! Bootstrap and cache invariants without executing a native process.
 
 use super::*;
-use std::fs;
+use std::{fs, io::Read, sync::OnceLock};
 
 fn manager(root: &Path) -> HelperManager {
     let target = "fixture";
-    let bytes: &[u8] = if cfg!(target_os = "linux") {
-        if cfg!(target_arch = "aarch64") {
-            b"\x7fELF\x02\x01............\xb7\0"
-        } else {
-            b"\x7fELF\x02\x01............>\0"
-        }
-    } else if cfg!(target_os = "macos") {
-        if cfg!(target_arch = "aarch64") {
-            b"\xcf\xfa\xed\xfe\x0c\0\0\x01"
-        } else {
-            b"\xcf\xfa\xed\xfe\x07\0\0\x01"
-        }
-    } else {
-        // Only read bytes. No attempt to run the fixture.
-        if cfg!(target_arch = "aarch64") {
-            b"MZPE\0\0\x64\xaa....................................................\x02\0\0\0"
-        } else {
-            b"MZPE\0\0\x64\x86....................................................\x02\0\0\0"
-        }
-    };
+    // Use the actual test binary's header for this host architecture.
+    static HEADER: OnceLock<Vec<u8>> = OnceLock::new();
+    static PINS: OnceLock<Vec<u8>> = OnceLock::new();
+    static DIGEST: OnceLock<String> = OnceLock::new();
+    let bytes = HEADER.get_or_init(|| {
+        let mut header = vec![0; 4096];
+        fs::File::open(std::env::current_exe().unwrap())
+            .unwrap()
+            .read_exact(&mut header)
+            .unwrap();
+        header
+    });
     let mut m = HelperManager::new(
         "1.0.0",
         "https://example.org",
@@ -37,7 +29,10 @@ fn manager(root: &Path) -> HelperManager {
     )
     .directory(root.join("cache"));
     if cfg!(target_os = "linux") {
-        m.resources.extend([bytes, digest(bytes).leak().as_bytes()]);
+        m.resources.extend([
+            bytes.as_slice(),
+            DIGEST.get_or_init(|| digest(bytes)).as_bytes(),
+        ]);
     }
     let manifest = Manifest {
         schema: 1,
@@ -56,7 +51,7 @@ fn manager(root: &Path) -> HelperManager {
         source: HelperSource::Embedded,
         fingerprint: None,
     };
-    m.official = Some(serde_json::to_vec(&manifest).unwrap().leak());
+    m.official = Some(PINS.get_or_init(|| serde_json::to_vec(&manifest).unwrap()));
     m
 }
 
@@ -128,4 +123,21 @@ fn interrupted_or_stale_cache_fails_closed_until_explicit_repair() {
     m.remove().unwrap();
     assert!(matches!(m.status(), Ok(HelperStatus::Missing(_))));
     assert_eq!(fs::read(dir.join("other")).unwrap(), b"other");
+}
+
+#[test]
+fn pe_machine_requires_a_complete_signature_after_the_dos_header() {
+    let mut header = [0_u8; 128];
+    header[..2].copy_from_slice(b"MZ");
+    for offset in [2_u32, 64] {
+        header[0x3c..0x40].copy_from_slice(&offset.to_le_bytes());
+        let start = offset as usize;
+        header[start..start + 4].copy_from_slice(b"PE\0\0");
+        header[start + 4..start + 6].copy_from_slice(&0x8664_u16.to_le_bytes());
+        let expected = (offset == 64).then_some(0x8664);
+        assert_eq!(storage::pe_machine(&header), expected);
+    }
+    assert_eq!(storage::pe_machine(&header[..69]), None);
+    header[64] = 0;
+    assert_eq!(storage::pe_machine(&header), None);
 }
