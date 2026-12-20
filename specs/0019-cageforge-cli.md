@@ -351,9 +351,10 @@ architecture. Each artifact name includes its target triple. Normal feature
 work does not bump workspace or protocol versions; release preparation owns
 deliberate version changes.
 
-The [packaging workflow](../.github/workflows/bin-release.yml) builds the
-same local and global artifacts on packaging PRs and release tags. Only
-the tagged release workflow may publish. Before publishing, verify the
+The [packaging workflow](../.github/workflows/cli-packages.yml) builds the
+same local and global artifacts on packaging PRs and release tags. PR builds
+wait for the selected lint and test jobs. Only the [tagged release
+workflow](../.github/workflows/bin-release.yml) may publish. Before publishing, verify the
 downloaded files against the original plan, per-artifact checksums and
 `sha256.sum`.
 

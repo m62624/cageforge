@@ -31,10 +31,19 @@ def require(ok, detail):
         raise SystemExit(f"Native helper verification failed: {detail}")
 
 
-def version():
-    return json.loads(subprocess.check_output(
+def workspace():
+    metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--format-version", "1", "--no-deps"], cwd=ROOT
-    ))["packages"][0]["version"]
+    ))
+    return {p["name"]: p for p in metadata["packages"] if p["id"] in metadata["workspace_members"]}
+
+
+def version(packages=None):
+    packages = packages or workspace()
+    release = packages["cageforge-cli"]["version"]
+    for package in packages.values():
+        require(package["version"] == release, f"{package['name']} must match cageforge-cli {release}")
+    return release
 
 
 def archive_name(target):

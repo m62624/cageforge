@@ -97,6 +97,7 @@ jobs:
       build_catalog: ${{ steps.artifacts.outputs.catalog }}
       cli_only: ${{ steps.classify.outputs.cli_only }}
       cli_build: ${{ steps.classify.outputs.cli_build }}
+      cli_packages: ${{ steps.classify.outputs.cli_packages }}
       common_components: ${{ steps.classify.outputs.common_components }}
       linux_sandbox: ${{ steps.classify.outputs.linux_sandbox }}
       macos_sandbox: ${{ steps.classify.outputs.macos_sandbox }}
@@ -160,6 +161,7 @@ jobs:
       - name: Validate release metadata and version synchronization
         if: >-
           steps.classify.outputs.release_metadata_changed == 'true' ||
+          steps.classify.outputs.cli_packages == 'true' ||
           steps.classify.outputs.mode == 'shared' ||
           (github.ref == 'refs/heads/main' && steps.classify.outputs.mode != 'artifact-catalog' &&
             steps.classify.outputs.mode != 'release-sync') || inputs.full
@@ -319,7 +321,7 @@ jobs:
     # selected Rust component or native backend is still being validated.
     # Skipped native lanes are valid for a narrow PR; failures and cancellations
     # are rejected by the condition below.
-    needs: [changes, common-components, native-linux, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows]
+    needs: [changes, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable]
     if: ${{ !cancelled() && needs.changes.outputs.java_binding == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     strategy:
       fail-fast: false
@@ -510,7 +512,7 @@ jobs:
 
   python-binding:
     name: "Cageforge Python binding (${{ matrix.target }})"
-    needs: [changes, common-components, native-linux, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows]
+    needs: [changes, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable]
     if: ${{ !cancelled() && needs.changes.outputs.python_binding == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     strategy:
       fail-fast: false
@@ -765,7 +767,7 @@ jobs:
 
   cli-build:
     name: "Cageforge CLI cross-build (${{ matrix.target }})"
-    needs: [changes, cli-linux, cli-hosted, common-components, native-linux, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows]
+    needs: [changes, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable, java-binding, java-linux-qemu, python-binding, python-linux-qemu]
     if: ${{ !cancelled() && needs.changes.outputs.cli_build == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     strategy:
       fail-fast: false
@@ -830,6 +832,12 @@ jobs:
           python3 ci/dist/prepare-native-helpers.py --target "${{ matrix.target }}" \
             --builder "${{ matrix.zig && 'zigbuild' || 'build' }}"
           "${build[@]}"
+
+  cli-packages:
+    name: CLI packages
+    needs: [changes, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable, java-binding, java-linux-qemu, python-binding, python-linux-qemu]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.cli_packages == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    uses: ./.github/workflows/cli-packages.yml
 
   native-linux:
     name: Linux sandbox (QEMU/KVM)
@@ -1316,7 +1324,7 @@ jobs:
     name: CI passed
     if: ${{ always() }}
     needs:
-      [changes, cli-linux, cli-hosted, common-components, java-binding, java-linux-qemu, python-binding, python-linux-qemu, cli-build, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable]
+      [changes, cli-linux, cli-hosted, common-components, java-binding, java-linux-qemu, python-binding, python-linux-qemu, cli-build, cli-packages, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if a selected job failed or was cancelled
@@ -1329,6 +1337,9 @@ jobs:
         run: exit 1
       - name: Require the selected CLI build matrix
         if: needs.changes.outputs.cli_build == 'true' && needs.cli-build.result != 'success'
+        run: exit 1
+      - name: Require the selected installer checks
+        if: needs.changes.outputs.cli_packages == 'true' && needs.cli-packages.result != 'success'
         run: exit 1
       - name: All selected checks passed
         run: echo "Cageforge CI routing and selected checks passed."

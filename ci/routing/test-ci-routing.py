@@ -58,9 +58,9 @@ def main():
         check_route(repo, [catalog], {"linux_sandbox", "cli_build"} | checked, labels="sandbox-linux")
         for path in ("src/lib.rs", "README.md", "tests/cli.rs"):
             check_route(repo, [CLI + path], {"cli_only"})
-        check_route(repo, [CLI + "Cargo.toml"], {"cli_only", "cli_build"})
+        check_route(repo, [CLI + "Cargo.toml"], {"cli_only", "cli_build", "cli_packages"})
         check_route(repo, [CLI + "Cargo.toml", RELEASE_NOTES, "AGENTS.md"],
-                    {"cli_only", "cli_build", "release_metadata_changed"})
+                    {"cli_only", "cli_build", "cli_packages", "release_metadata_changed"})
         check_route(repo, ["AGENTS.md", CLI + "AGENTS.md"], set())
         check_route(repo, [RELEASE_NOTES, ".github/workflows/labeler.yml"],
                     {"release_metadata_changed"})
@@ -71,7 +71,11 @@ def main():
                         {"common_components", f"{backend}_sandbox", "cli_build"} | BINDINGS)
         for path in ("Cargo.lock", "ci/cli/check-cli.sh", "crates/cageforge-policy/README.md"):
             check_route(repo, [path], FULL)
-        check_route(repo, [CLI + "Cargo.toml", "crates/cageforge-windows/src/lib.rs"], FULL)
+        check_route(repo, [CLI + "Cargo.toml", "crates/cageforge-windows/src/lib.rs"], FULL | {"cli_packages"})
+        check_route(repo, [CLI + "wix/main.wxs"], {"cli_only", "cli_packages"})
+        check_route(repo, ["ci/dist/check-dist.py"], FULL | {"cli_packages"})
+        check_route(repo, ["ci/dist/check-dist.py"], FULL, event="push")
+        check_route(repo, [".github/workflows/cli-packages.yml"], (FULL - BINDINGS) | {"cli_packages"})
 
 
 if __name__ == "__main__":

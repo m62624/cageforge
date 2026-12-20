@@ -9,6 +9,7 @@ release_workflow=.github/workflows/release.yml
 
 # Check the matrix cargo-dist will hand to Actions, including its build host.
 plan=$(dist plan --output-format=json)
+python3 ci/dist/check-dist.py --plan /dev/stdin <<<"$plan"
 jq --exit-status '
     [.ci.github.artifacts_matrix.include[] as $job | $job.targets[] |
         select(endswith("-apple-darwin")) | [., $job.runner, $job.host]] | sort == [
@@ -24,6 +25,15 @@ jq --exit-status '
         ["x86_64-pc-windows-msvc", "windows-2025", "x86_64-pc-windows-msvc"]
     ]
 ' <<<"$plan" >/dev/null || { echo "unexpected cargo-dist Windows release matrix" >&2; exit 1; }
+
+# A renamed target or archive would break the later Actions downloads.
+for mutation in '.ci.github.artifacts_matrix.include[0].targets = ["missing"]' \
+                '.releases[0].artifacts[0] = "wrong-name.zip"'; do
+    if jq "$mutation" <<<"$plan" | python3 ci/dist/check-dist.py --plan /dev/stdin 2>/dev/null; then
+        echo "accepted an inconsistent dist plan: $mutation" >&2
+        exit 1
+    fi
+done
 
 # Check cargo-dist's real formula template without publishing. Keep
 # simulated archives outside the real distribution directory.
@@ -77,7 +87,7 @@ jq --exit-status '
     for target in {aarch64,x86_64}-{apple-darwin,unknown-linux-gnu}; do
         grep -Fq "cageforge-cli-$target.tar.xz" "$formula"
     done
-    grep -Fq 'ruby ci/dist/homebrew-manual.rb dist-manifest.json' .github/workflows/bin-release.yml
+    grep -Fq 'ruby ci/dist/homebrew-manual.rb dist-manifest.json' .github/workflows/cli-packages.yml
 )
 
 # The wheel audit is a heredoc script. The '-' is significant: without it,

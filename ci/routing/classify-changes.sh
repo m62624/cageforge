@@ -8,6 +8,7 @@ cli_only=false
 common_components=true
 cli_changed=false
 cli_build=false
+cli_packages=false
 other_changed=false
 release_metadata_changed=false
 linux_sandbox=false
@@ -86,6 +87,15 @@ case "$mode" in
 esac
 
 for path in "${changed_paths[@]}"; do
+  if [[ "$EVENT_NAME" == pull_request ]]; then
+    case "$path" in
+      .github/workflows/bin-release.yml|.github/workflows/cli-packages.yml|ci/dist/*|\
+      crates/cageforge-backend-api/src/helpers*|crates/cageforge-*/src/helpers.rs|\
+      crates/cageforge-*/build.rs|crates/cageforge-cli/Cargo.toml|crates/cageforge-cli/wix/*)
+        cli_packages=true
+        ;;
+    esac
+  fi
   case "$path" in
     ci/artifacts.toml)
       artifact_catalog_changed=true
@@ -223,6 +233,7 @@ if [[ "$FORCE_FULL" != true && ( "$sync_pr" == true || "$mode" == main ) ]]; the
       git show "$BASE_SHA:ci/release/release-sync.py" |
         python3 -I - verify "$BASE_SHA" "$HEAD_SHA" "${GITHUB_SHA:-}" "${PR_BRANCH:-}"; then
     mode=release-sync
+    cli_packages=false
     common_components=false
     cli_build=false
     linux_sandbox=false
@@ -257,6 +268,7 @@ fi
 {
   echo "artifact_catalog_changed=${artifact_catalog_changed}"
   echo "cli_build=${cli_build}"
+  echo "cli_packages=${cli_packages}"
   echo "mode=${mode}"
   echo "cli_only=${cli_only}"
   echo "common_components=${common_components}"

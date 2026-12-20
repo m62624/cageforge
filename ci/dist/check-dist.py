@@ -14,8 +14,43 @@ GLOBAL = {"cageforge-cli-installer.ps1", "cageforge-cli-installer.sh", "cageforg
           "source.tar.gz", "source.tar.gz.sha256", "sha256.sum"}
 
 
+native = runpy.run_path(str(Path(__file__).with_name("prepare-native-helpers.py")))
+
+
+def check_plan(plan):
+    packages = native["workspace"]()
+    version = native["version"](packages)
+    cli = packages["cageforge-cli"]
+    release, = plan["releases"]
+    if (release["app_name"], release["app_version"]) != (cli["name"], version):
+        raise ValueError("dist must release the workspace cageforge-cli version")
+    targets = native["TARGETS"]
+    jobs = plan["ci"]["github"]["artifacts_matrix"]["include"]
+    if sorted(j["targets"] for j in jobs) != sorted([t] for t in targets):
+        raise ValueError("Expected one dist job per native helper target")
+    for job in jobs:
+        if job["host"] != job["targets"][0]:
+            raise ValueError(f"Native installer tests require a matching host: {job}")
+    expected = GLOBAL.copy()
+    for target, (system, files) in targets.items():
+        backend = packages["cageforge-" + system]
+        binaries = {t["name"] for t in backend["targets"] if "bin" in t["kind"]}
+        required = [name.removesuffix(".exe") for name in files]
+        if not set(required) <= binaries:
+            raise ValueError(f"Missing Cargo binaries for {target}: {set(required) - binaries}")
+        if system == "windows":
+            names = cli["metadata"]["dist"]["binaries"][target]
+            if sorted(names) != sorted([cli["name"], *required]):
+                raise ValueError(f"Unexpected Windows installer binaries for {target}: {names}")
+        for ext in (["zip", "msi"] if system == "windows" else ["tar.xz"]):
+            archive = f"{cli['name']}-{target}.{ext}"
+            expected.update([archive, archive + ".sha256"])
+    for items in [release["artifacts"], plan["artifacts"]]:
+        if sorted(items) != sorted(expected):
+            raise ValueError(f"Unexpected dist artifacts: {set(items) ^ expected}")
+
+
 def helpers(directory, manifest, source):
-    native = runpy.run_path(str(Path(__file__).with_name("prepare-native-helpers.py")))
     release, = [r for r in manifest["releases"] if r["app_name"] == "cageforge-cli"]
     lines = []
     for target in native["TARGETS"]:
@@ -65,7 +100,7 @@ def check_windows(directory, manifest):
                 raise ValueError(f"Wrong archive or binaries in PowerShell installer for {target}")
 
 
-def check(directory, manifest, simulated, source=None):
+def check(directory, manifest, simulated, source=None, final=False):
     # After Actions merges outputs, producer paths may refer to another runner.
     uploads = [Path(p).name for p in manifest["upload_files"]]
     release, = [r for r in manifest["releases"] if r["app_name"] == "cageforge-cli"]
@@ -93,13 +128,35 @@ def check(directory, manifest, simulated, source=None):
     if sorted((directory / "sha256.sum").read_text().strip().splitlines()) != sorted(sums):
         raise ValueError("sha256.sum does not match the release artifacts")
     check_windows(directory, manifest)
+    if not simulated and not source:
+        # Actions merges the per-target and global uploads into one directory.
+        expected = planned | {"plan-dist-manifest.json", "global-dist-manifest.json"}
+        for target in native["TARGETS"]:
+            archive = native["archive_name"](target)
+            expected.update([archive, archive + ".sha256", target + "-dist-manifest.json"])
+        if final:
+            expected.add("dist-manifest.json")
+            published = json.loads((directory / "dist-manifest.json").read_bytes())
+            if set(published["artifacts"]) != planned:
+                raise ValueError("Final dist manifest differs from the tested artifact set")
+        found = {p.name for p in directory.iterdir()}
+        if found != expected:
+            raise ValueError(f"Unexpected merged release files: {found ^ expected}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path)
+    parser.add_argument("--plan", action="store_true", help="Check a dist plan before scheduling builders")
+    parser.add_argument("directory", type=Path, nargs="?")
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--simulated", action="store_true", help="Check dist --artifacts=lies")
     parser.add_argument("--merge-helpers", type=Path)
+    parser.add_argument("--final", action="store_true", help="Require the final dist manifest")
     args = parser.parse_args()
-    check(args.directory, json.loads(args.manifest.read_bytes()), args.simulated, args.merge_helpers)
+    manifest = json.loads(args.manifest.read_bytes())
+    if args.plan:
+        check_plan(manifest)
+    elif args.directory:
+        check(args.directory, manifest, args.simulated, args.merge_helpers, args.final)
+    else:
+        parser.error("expected directory and manifest or --plan manifest")

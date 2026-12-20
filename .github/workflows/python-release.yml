@@ -31,7 +31,6 @@ jobs:
             expected_machine: "Advanced Micro Devices X86-64"
             manylinux: auto
             feature_args: --features linux-bundled-bubblewrap
-            helper_arguments: "--bin cageforge-linux-helper"
           - resource: linux-aarch64
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
@@ -41,7 +40,6 @@ jobs:
             expected_machine: AArch64
             manylinux: auto
             feature_args: --features linux-bundled-bubblewrap
-            helper_arguments: "--bin cageforge-linux-helper"
           - resource: macos-x86_64
             runner: macos-26-intel
             target: x86_64-apple-darwin
@@ -49,7 +47,6 @@ jobs:
             python_build_version: '3.10'
             freethreaded: true
             manylinux: "off"
-            helper_arguments: "--bin cageforge-macos-helper"
           - resource: macos-aarch64
             runner: macos-26
             target: aarch64-apple-darwin
@@ -57,7 +54,6 @@ jobs:
             python_build_version: '3.10'
             freethreaded: true
             manylinux: "off"
-            helper_arguments: "--bin cageforge-macos-helper"
           - resource: windows-x86_64
             runner: windows-2025
             target: x86_64-pc-windows-msvc
@@ -65,7 +61,6 @@ jobs:
             python_build_version: '3.10'
             freethreaded: true
             manylinux: "off"
-            helper_arguments: "--bin cageforge-windows-setup --bin cageforge-windows-command-runner"
           - resource: windows-aarch64
             runner: windows-11-arm
             target: aarch64-pc-windows-msvc
@@ -75,7 +70,6 @@ jobs:
             python_build_version: '3.11'
             freethreaded: true
             manylinux: "off"
-            helper_arguments: "--bin cageforge-windows-setup --bin cageforge-windows-command-runner"
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
