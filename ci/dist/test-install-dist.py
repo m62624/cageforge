@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise the dist installer without downloading or running an untrusted tool."""
 import hashlib
-import runpy
 import subprocess
 import tempfile
 import unittest
@@ -9,16 +8,14 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
-dist = runpy.run_path(str(Path(__file__).with_name("install-dist.py")))
-install = dist["install"]
-host = dist["host"]
+from install_dist import DIGESTS, host, install
 
 
 class DistInstallation(unittest.TestCase):
     def test_runner_matrix(self):
         tools = {host(system, arch) for system in ("Linux", "macOS", "Windows")
                  for arch in ("X64", "ARM64")}
-        self.assertEqual(tools, set(dist["DIGESTS"]))
+        self.assertEqual(tools, set(DIGESTS))
         self.assertEqual(host("Windows", "ARM64"), "x86_64-pc-windows-msvc")
         with self.assertRaises(SystemExit):
             host("Linux", "ARM")
@@ -48,7 +45,7 @@ class DistInstallation(unittest.TestCase):
                 install(target, root, True)
             probe.assert_not_called()
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            with patch.dict(dist["DIGESTS"], {target: digest}):
+            with patch.dict(DIGESTS, {target: digest}):
                 probe.return_value = "cargo-dist 0.0.1"
                 with self.assertRaisesRegex(SystemExit, "Unexpected dist version"):
                     install(target, root, True)

@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Select hosts for common checks, native binding consumers and CLI cross builds."""
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dist"))
+from targets import SYSTEMS, TARGETS
+
+HOSTS = {
+    "linux": ("Linux", "ubuntu-24.04"),
+    "macos": ("macOS", "macos-latest"),
+    "windows": ("Windows", "windows-2025"),
+}
+
+
+def hosts(systems, consumers):
+    return [{"target": name, "runner": runner, "share": key in consumers}
+            for key, (name, runner) in HOSTS.items() if key in systems]
+
+
+def bindings(systems):
+    return [{"target": name, "runner": runner,
+             "feature_args": "--features linux-bundled-bubblewrap" if key == "linux" else ""}
+            for key, (name, runner) in HOSTS.items() if key in systems]
+
+
+def builds(systems):
+    rows = []
+    for target, (system, _) in TARGETS.items():
+        if system not in systems:
+            continue
+        runner = HOSTS[system][1]
+        if system == "macos":
+            runner = "macos-26-intel" if target.startswith("x86_64-") else "macos-26"
+        rows.append(dict(target=target, runner=runner,
+                         feature="linux-bundled-bubblewrap" if system == "linux" else "config",
+                         zig=system == "linux" and target.startswith("aarch64-")))
+    return rows

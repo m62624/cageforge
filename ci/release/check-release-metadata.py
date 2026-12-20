@@ -1,10 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Validate release notes, workflow artifact handoffs and installer test coverage."""
-import runpy
 import subprocess
+import sys
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "routing"))
+from changes import select
+from targets import TARGETS, bundle_name, resource_name
 
 
 def load_yaml(path):
@@ -16,7 +20,7 @@ def string_list(value):
 
 
 def check_packages():
-    targets = runpy.run_path("ci/dist/prepare-native-helpers.py")["TARGETS"]
+    targets = TARGETS
     workflows = {name: load_yaml(f".github/workflows/{name}.yml")["jobs"] for name in
                  ("ci", "cli-packages", "bin-release", "release", "jvm-release", "python-release")}
     ci = workflows["ci"]
@@ -37,17 +41,36 @@ def check_packages():
         return job["strategy"]["matrix"]["include"]
 
     uploaded = set(artifacts(builders["build-local-artifacts"], "upload"))
-    if "helpers-${{ matrix.targets[0] }}" not in uploaded:
+    if bundle_name("${{ matrix.targets[0] }}") not in uploaded:
         raise ValueError("Missing per-target helper upload")
     windows = [t for t, (system, _) in targets.items() if system == "windows"]
     if sorted(row["target"] for row in matrix(builders["verify-windows"])) != sorted(windows):
         raise ValueError("Windows installation tests must cover both MSI targets")
-    if sorted(row["target"] for row in matrix(ci["cli-build"])) != sorted(targets):
+    full = select({"EVENT_NAME": "workflow_call", "FORCE_FULL": "true"}).outputs()
+    for job, key in [("cli-build", "cli"), ("common-components", "common"),
+                     ("java-binding", "java"), ("python-binding", "python")]:
+        output = key + "_matrix"
+        if (ci[job]["strategy"]["matrix"] != "${{ fromJSON(needs.changes.outputs." + output + ") }}"
+                or ci["changes"]["outputs"].get(output) != "${{ steps.classify.outputs." + output + " }}"):
+            raise ValueError(f"{job} must consume the generated {output}")
+    if set(ci["ci-pass"]["needs"]) != ci.keys() - {"ci-pass"}:
+        raise ValueError("Every job must report to CI passed")
+    if set(full["required"]) != ci.keys() - {"ci-pass", "cli-packages", "cli-linux", "cli-hosted", "coverage-portable"}:
+        raise ValueError("Required release jobs missing from CI")
+    shared = "ci-helpers-${{ matrix.target }}"
+    if shared not in artifacts(ci["common-components"], "upload"):
+        raise ValueError("Missing tested host helper bundle")
+    for name in ("python", "java"):
+        checks = ci[name + "-binding"]
+        if ("common-components" not in checks["needs"] or shared not in artifacts(checks, "download")
+                or "workspace" not in checks["needs"]):
+            raise ValueError(f"Missing verified host resources for {name}")
+    if sorted(row["target"] for row in full["cli_matrix"]["include"]) != sorted(targets):
         raise ValueError("CLI builds and helper targets differ")
     for workflow, job, key in [("jvm-release", "native", "rust_target"),
                                ("python-release", "wheel", "target")]:
         binding = workflows[workflow][job]
-        expected = "helpers-${{ matrix." + key + " }}"
+        expected = bundle_name("${{ matrix." + key + " }}")
         if expected not in artifacts(binding, "download"):
             raise ValueError(f"{workflow} must download {expected}")
         rows = matrix(binding)
@@ -56,7 +79,7 @@ def check_packages():
         for row in rows:
             target = row[key]
             system, binaries = targets[target]
-            if row["resource"] != system + "-" + target.split("-")[0]:
+            if row["resource"] != resource_name(target):
                 raise ValueError(f"Wrong resource for {target}: {row['resource']}")
             if job == "native" and system != "windows" and row["helper"] != binaries[0]:
                 raise ValueError(f"Wrong JVM helper for {target}")

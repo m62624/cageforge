@@ -39,7 +39,7 @@ jobs:
           submodules: recursive
       - name: Install dist
         shell: bash
-        run: python3 ci/dist/install-dist.py
+        run: python3 ci/dist/install_dist.py
       - name: Cache dist
         uses: actions/upload-artifact@v7
         with:
@@ -109,7 +109,7 @@ jobs:
           python-version: '3.13'
       - name: Install and verify dist
         shell: bash
-        run: python3 ci/dist/install-dist.py
+        run: python3 ci/dist/install_dist.py
       # Get the dist-manifest
       - name: Fetch local artifacts
         uses: actions/download-artifact@v8
@@ -207,7 +207,7 @@ jobs:
           name: cargo-dist-cache
           path: ${{ runner.temp }}/dist-archive/
       - name: Install and verify cached dist
-        run: python3 ci/dist/install-dist.py --cached
+        run: python3 ci/dist/install_dist.py --cached
       # Get all the local artifacts for the global tasks to use (for e.g. checksums)
       - name: Fetch local artifacts
         uses: actions/download-artifact@v8
