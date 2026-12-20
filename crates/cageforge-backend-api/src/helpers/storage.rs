@@ -212,14 +212,12 @@ pub(super) fn publish(
     let record = set.manifest()?;
     let pending = dir.join(NEXT);
     let committed = dir.join(RECORD);
-    let existing = if exists(&pending)? {
-        Some(&pending)
-    } else if exists(&committed)? {
-        Some(&committed)
-    } else {
-        None
-    };
-    if let Some(path) = existing {
+    let mut existing = false;
+    for path in [&pending, &committed] {
+        if !exists(path)? {
+            continue;
+        }
+        existing = true;
         let old: Manifest = serde_json::from_slice(&read(path, MAX_RECORD)?)?;
         if !replace
             || old.schema != 1
@@ -238,19 +236,25 @@ pub(super) fn publish(
     for (file, bytes) in set.files().iter().zip(content) {
         file.check(&bytes)?;
         let path = dir.join(&file.name);
-        if let Some(m) = metadata(&path)? {
-            check(&path, &m, false, true)?;
-            if existing.is_none() {
+        let occupied = exists(&path)?;
+        if occupied {
+            // Windows exposes the link count and ownership checks through the open handle.
+            open(&path, false)?;
+            if !existing {
                 return Err(HelperError::Conflict(dir));
             }
         }
-        staged.push((stage(&dir, &bytes, file.name != "bwrap.sha256")?, path));
+        staged.push((
+            stage(&dir, &bytes, file.name != "bwrap.sha256")?,
+            path,
+            occupied,
+        ));
     }
     stage(&dir, &record, false)?
         .persist(&pending)
         .map_err(|e| e.error)?;
-    for (temp, path) in staged {
-        if existing.is_some() {
+    for (temp, path, occupied) in staged {
+        if occupied {
             temp.persist(path)
         } else {
             temp.persist_noclobber(path)

@@ -125,6 +125,47 @@ fn bootstrapping_and_thin_consumers_require_an_independent_pin() {
 }
 
 #[test]
+fn replacement_rejects_linked_files_and_both_records_before_commit() {
+    let temp = private_directory();
+    let root = temp.path().canonicalize().unwrap();
+    let manager = manager(&root);
+    let installed = manager.prepare().unwrap();
+    let dir = installed.directory();
+    let record = dir.join(RECORD);
+    let pending = dir.join(NEXT);
+    let binary = dir.join(installed.files()[0].name());
+    let outside = root.join("outside");
+    let original = fs::read(&record).unwrap();
+
+    for path in [&binary, &record] {
+        fs::hard_link(path, &outside).unwrap();
+        let result = manager.clone().replace().embedded();
+        assert!(
+            matches!(result, Err(HelperError::Unsafe(ref bad)) if bad == path),
+            "{result:?}"
+        );
+        assert!(!pending.exists());
+        assert_eq!(fs::read(&record).unwrap(), original);
+        assert_eq!(fs::read(path).unwrap(), fs::read(&outside).unwrap());
+        fs::remove_file(&outside).unwrap();
+    }
+
+    fs::copy(&record, &pending).unwrap();
+    for path in [&pending, &record] {
+        fs::hard_link(path, &outside).unwrap();
+        let result = manager.clone().replace().embedded();
+        assert!(
+            matches!(result, Err(HelperError::Unsafe(ref bad)) if bad == path),
+            "{result:?}"
+        );
+        assert_eq!(fs::read(&pending).unwrap(), original);
+        assert_eq!(fs::read(&record).unwrap(), original);
+        fs::remove_file(&outside).unwrap();
+    }
+    assert_eq!(manager.replace().embedded().unwrap(), installed);
+}
+
+#[test]
 fn interrupted_or_stale_cache_fails_closed_until_explicit_repair() {
     let temp = private_directory();
     let m = manager(&temp.path().canonicalize().unwrap());
