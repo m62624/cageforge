@@ -6,7 +6,7 @@ profile with `Cageforge.checkToml`. For preflight, review
 `Cageforge.permissionRequest` before passing the request and its grant
 to `Cageforge.fromTomlFile`. Close the process before the sandbox.
 
-- Build the Rust adapter with profile support. The only optional adapter feature is `linux-bundled-bubblewrap`.
+- Build the JNI adapter with profile support. Keep Linux Bubblewrap in the JAR resource directory, with no second copy in the adapter.
 - Validate handles and inputs at the JNI boundary. Map typed failures to stable exception categories.
 - Retain every handle until its last active JNI call finishes.
 

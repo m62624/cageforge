@@ -242,7 +242,8 @@ resource shipped in the wheel. macOS uses the packaged native helper.
 ## Development
 
 The Rust adapter always includes TOML support. Omit `--features config`.
-For an embedded Linux resource use `--features linux-bundled-bubblewrap`.
+Linux wheels ship `bwrap` as a separate resource. Leave
+`linux-bundled-bubblewrap` off to avoid embedding it again in the extension.
 
 Stage the matching [native resources](https://github.com/m62624/cageforge/blob/main/specs/0021-cageforge-python-binding.md#native-resource-layout)
 before building. In this directory run `maturin develop` and

@@ -55,20 +55,25 @@ def bubblewrap_assets(target):
     return ROOT / "crates/cageforge-bwrap/assets" / ("linux-" + arch)
 
 
+def verify_architecture(target, name, data):
+    system, _ = TARGETS[target]
+    arm = target.startswith("aarch64")
+    if system == "linux":
+        ok = data.startswith(b"\x7fELF\x02\x01") and data[18:20] == (b"\xb7\0" if arm else b">\0")
+    elif system == "windows":
+        offset = int.from_bytes(data[60:64], "little")
+        ok = data.startswith(b"MZ") and offset >= 64 and data[offset:offset+6] == b"PE\0\0" + (b"d\xaa" if arm else b"d\x86")
+    else:
+        ok = data.startswith(b"\xcf\xfa\xed\xfe" + (b"\x0c" if arm else b"\x07") + b"\0\0\x01")
+    require(ok, f"{target} {name} architecture")
+
+
 def payload(target, directory):
     system, binaries = TARGETS[target]
     executables = [*binaries, "bwrap"] if system == "linux" else binaries
     files = {name: (directory / name).read_bytes() for name in executables}
-    arm = target.startswith("aarch64")
     for name, data in files.items():
-        if system == "linux":
-            ok = data.startswith(b"\x7fELF\x02\x01") and data[18:20] == (b"\xb7\0" if arm else b">\0")
-        elif system == "windows":
-            offset = int.from_bytes(data[60:64], "little")
-            ok = data.startswith(b"MZ") and offset >= 64 and data[offset:offset+6] == b"PE\0\0" + (b"d\xaa" if arm else b"d\x86")
-        else:
-            ok = data.startswith(b"\xcf\xfa\xed\xfe" + (b"\x0c" if arm else b"\x07") + b"\0\0\x01")
-        require(ok, f"{target} {name} architecture")
+        verify_architecture(target, name, data)
     if system == "linux":
         files["bwrap.sha256"] = (directory / "bwrap.sha256").read_bytes().strip()
         require(digest(files["bwrap"]).encode() == files["bwrap.sha256"], "Bubblewrap digest")

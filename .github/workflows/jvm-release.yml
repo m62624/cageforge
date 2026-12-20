@@ -22,14 +22,12 @@ jobs:
             arch: x86_64
             runner: ubuntu-24.04
             rust_target: x86_64-unknown-linux-gnu
-            feature_args: --features linux-bundled-bubblewrap
             library: libcageforge_java.so
             helper: cageforge-linux-helper
           - resource: linux-aarch64
             arch: aarch64
             runner: ubuntu-24.04-arm
             rust_target: aarch64-unknown-linux-gnu
-            feature_args: --features linux-bundled-bubblewrap
             library: libcageforge_java.so
             helper: cageforge-linux-helper
           - resource: macos-x86_64
@@ -95,7 +93,7 @@ jobs:
           set -euo pipefail
           cargo build --locked --release -p cageforge-java \
             --target "${{ matrix.rust_target }}" \
-            --no-default-features ${{ matrix.feature_args }}
+            --no-default-features
       - name: Stage the target resource directory
         run: |
           set -euo pipefail
@@ -164,6 +162,15 @@ jobs:
           gradle --no-daemon verifyMavenPublication \
             -PnativeResourcesDir=build/native \
             -PreleaseVersion="${{ steps.version.outputs.version }}"
+      - name: Download the verified helper bundles for comparison
+        uses: actions/download-artifact@v8
+        with:
+          pattern: helpers-*
+          path: target/native-helpers
+      - name: Compare all six JAR resource sets with the release helpers
+        run: |
+          python3 ci/dist/check-binding-resources.py --helpers target/native-helpers \
+            "crates/bindings/cageforge-java/jvm/build/libs/cageforge-java-${{ steps.version.outputs.version }}.jar"
       - name: Upload the manually publishable JVM package
         uses: actions/upload-artifact@v7
         with:

@@ -388,7 +388,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 ci/dist/prepare-native-helpers.py
-          cargo build --locked --release -p cageforge-java --no-default-features ${{ matrix.feature_args }}
+          cargo build --locked --release -p cageforge-java --no-default-features
           for arg in ${{ matrix.helper_arguments }}; do
             [[ "$arg" == --bin ]] && continue
             ext=""
@@ -466,6 +466,9 @@ jobs:
             *) echo "unsupported runner architecture: $(uname -m)" >&2; exit 1 ;;
           esac
           jar_file="build/libs/cageforge-java-$CAGEFORGE_JVM_VERSION.jar"
+          target="$(rustc -vV | awk '/^host:/{print $2}')"
+          python3 ../../../../ci/dist/check-binding-resources.py --target "$target" \
+            --helpers "../../../../target/native-helpers/helpers-$target" "$jar_file"
           jar tf "$jar_file" | grep -F "META-INF/native/$native_os-$native_arch/$library"
           if [[ -n "$helper" ]]; then
             jar tf "$jar_file" | grep -F "META-INF/native/$native_os-$native_arch/$helper"
@@ -573,7 +576,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 ci/dist/prepare-native-helpers.py
-          cargo build --locked --release -p cageforge-python --no-default-features ${{ matrix.feature_args }}
+          cargo build --locked --release -p cageforge-python --no-default-features
           for arg in ${{ matrix.helper_arguments }}; do
             [[ "$arg" == --bin ]] && continue
             ext=""
@@ -620,7 +623,7 @@ jobs:
         working-directory: crates/bindings/cageforge-python
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then maturin=.venv/Scripts/maturin.exe; else maturin=.venv/bin/maturin; fi
-          "$maturin" develop --locked --release ${{ matrix.feature_args }}
+          "$maturin" develop --locked --release
       - name: Verify generated stubs, typing, lint, and Python tests
         working-directory: crates/bindings/cageforge-python
         env:
@@ -648,10 +651,13 @@ jobs:
         if: matrix.target == 'Linux'
         working-directory: crates/bindings/cageforge-python
         run: |
-          .venv/bin/maturin build --locked --release ${{ matrix.feature_args }} --compatibility linux --out dist
+          .venv/bin/maturin build --locked --release --compatibility linux --out dist
           mkdir -p "$RUNNER_TEMP/cageforge-python-consumer"
           wheel=$(find dist -maxdepth 1 -type f -name '*.whl' -print -quit)
           test -n "$wheel"
+          target="$(rustc -vV | awk '/^host:/{print $2}')"
+          python ../../../ci/dist/check-binding-resources.py --target "$target" \
+            --helpers "../../../target/native-helpers/helpers-$target" "$wheel"
           cp "$wheel" "$RUNNER_TEMP/cageforge-python-consumer/$(basename "$wheel")"
           cp "$GITHUB_WORKSPACE/ci/vm/suites/python/run.py" "$RUNNER_TEMP/cageforge-python-consumer/"
           tar --create --gzip --file="$RUNNER_TEMP/cageforge-python-consumer-smoke.tar.gz" --directory="$RUNNER_TEMP/cageforge-python-consumer" .
