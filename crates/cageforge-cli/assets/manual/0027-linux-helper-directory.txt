@@ -9,3 +9,9 @@ bwrap.sha256. Keep all three when distributing the fallback. A compatible
 system Bubblewrap can still be selected. Run doctor to see which executable
 was chosen. Preparing the backend through doctor or check can populate the
 cache even though the requested program never runs.
+
+Verification checks the files. Use doctor on the destination host to test
+the launcher with its system libraries and kernel. The bundled executable
+still needs glibc and the libcap runtime. If the loader reports a missing
+glibc version, use a compatible distribution build of Bubblewrap or rebuild
+the resource on the oldest Linux release you support.

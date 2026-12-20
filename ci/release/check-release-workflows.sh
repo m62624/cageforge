@@ -26,6 +26,15 @@ jq --exit-status '
     ]
 ' <<<"$plan" >/dev/null || { echo "unexpected cargo-dist Windows release matrix" >&2; exit 1; }
 
+# Build and execute the bundled fallback on the same glibc baseline as the CLI.
+jq --exit-status '
+    [.ci.github.artifacts_matrix.include[] as $job | $job.targets[] |
+        select(endswith("-unknown-linux-gnu")) | [., $job.runner]] | sort == [
+        ["aarch64-unknown-linux-gnu", "ubuntu-22.04-arm"],
+        ["x86_64-unknown-linux-gnu", "ubuntu-22.04"]
+    ]
+' <<<"$plan" >/dev/null || { echo "unexpected cargo-dist Linux release matrix" >&2; exit 1; }
+
 # A renamed target or archive would break the later Actions downloads.
 for mutation in '.ci.github.artifacts_matrix.include[0].targets = ["missing"]' \
                 '.releases[0].artifacts[0] = "wrong-name.zip"'; do

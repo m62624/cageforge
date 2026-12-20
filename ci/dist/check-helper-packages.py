@@ -45,6 +45,13 @@ def main():
         if args.compare and archive.read_bytes() != (args.compare / archive.name).read_bytes():
             raise ValueError(f"Unverified package changed: {archive.name}")
     for target, (system, files) in native["TARGETS"].items():
+        if system == "linux":
+            assets = native["bubblewrap_assets"](target)
+            with tarfile.open(registry / f"cageforge-bwrap-{release}.crate") as package:
+                for file in ("bwrap", "bwrap.sha256"):
+                    member = f"cageforge-bwrap-{release}/assets/{assets.name}/{file}"
+                    if package.extractfile(member).read() != (assets / file).read_bytes():
+                        raise ValueError(f"Wrong packaged Bubblewrap resource for {target}")
         name = "cageforge-" + system
         archive = registry / f"{name}-{release}.crate"
         with tarfile.open(archive) as package:

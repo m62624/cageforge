@@ -109,12 +109,18 @@ pub(super) fn directory(path: &Path, create: bool) -> Result<bool, HelperError> 
             Some(m) => m,
             None if !create => return Ok(false),
             None => {
-                let builder = fs::DirBuilder::new();
-                #[cfg(unix)]
-                let mut builder = builder;
-                #[cfg(unix)]
-                builder.mode(0o700);
-                match builder.create(part) {
+                #[cfg(windows)]
+                let created = super::windows::create_directory(part);
+                #[cfg(not(windows))]
+                let created = {
+                    let builder = fs::DirBuilder::new();
+                    #[cfg(unix)]
+                    let mut builder = builder;
+                    #[cfg(unix)]
+                    builder.mode(0o700);
+                    builder.create(part)
+                };
+                match created {
                     Ok(()) => (),
                     Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
                     Err(e) => return Err(e.into()),
@@ -128,7 +134,7 @@ pub(super) fn directory(path: &Path, create: bool) -> Result<bool, HelperError> 
         path,
         cageforge_permissions::OwnerDirectoryPolicy::ExclusiveWrite,
     )
-    .map_err(|_| HelperError::Unsafe(path.into()))?;
+    .map_err(|source| HelperError::Permissions(path.into(), source))?;
     Ok(true)
 }
 

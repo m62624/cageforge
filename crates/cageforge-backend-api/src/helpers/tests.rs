@@ -192,6 +192,23 @@ fn source_build_checks_identity_and_reuses_the_verified_installation() {
     assert_eq!(pinned.resolve().unwrap(), built);
 }
 
+#[cfg(windows)]
+#[test]
+fn ordinary_windows_path_creates_private_cache_and_inheritable_file_permissions() {
+    use cageforge_permissions::{OwnerDirectoryPolicy, open_owner_directory, verify_owner_file};
+
+    let temp = private_directory();
+    let manager = manager(&temp.path().join("first use"));
+    let set = manager.embedded().unwrap();
+    let policy = OwnerDirectoryPolicy::ExclusiveAccess;
+    open_owner_directory(set.directory(), policy).unwrap();
+    for file in set.files() {
+        let file = fs::File::open(set.directory().join(file.name())).unwrap();
+        verify_owner_file(&file, policy).unwrap();
+    }
+    assert_eq!(manager.resolve().unwrap(), set);
+}
+
 #[cfg(unix)]
 #[test]
 fn group_writable_parent_is_rejected_before_cache_creation() {

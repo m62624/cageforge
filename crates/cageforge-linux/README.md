@@ -29,6 +29,19 @@ the matching Linux helper archive with executable permissions intact. Keep
 `cageforge-linux-helper`, `bwrap` and `bwrap.sha256` together. A working system
 `bwrap` alone does not supply the Cageforge launcher.
 
+The bundled executable uses the host's glibc and libcap. Test the installed
+CLI with `cageforge-cli doctor` on the oldest distribution you deploy to.
+When building from a checkout on an older system, you can rebuild the pinned
+fallback before preparing the native helpers. Install a C compiler, pkg-config
+and the libcap development files, then run this from the workspace root.
+
+```sh
+cargo run --locked --release -p cageforge-bwrap -- \
+  --output "crates/cageforge-bwrap/assets/linux-$(uname -m)/bwrap"
+```
+
+This replaces the checkout's target-specific executable and its digest.
+
 Use `helpers().resolve()?` to inspect an existing set without writing, or
 `helpers().embedded()?` to populate the versioned user cache offline.
 A first backend preparation can create files even without starting a child.

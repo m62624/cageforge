@@ -50,9 +50,15 @@ def archive_name(target):
     return f"cageforge-helpers-{target}" + (".zip" if "windows" in target else ".tar.xz")
 
 
+def bubblewrap_assets(target):
+    arch = target.split("-")[0]
+    return ROOT / "crates/cageforge-bwrap/assets" / ("linux-" + arch)
+
+
 def payload(target, directory):
     system, binaries = TARGETS[target]
-    files = {name: (directory / name).read_bytes() for name in binaries}
+    executables = [*binaries, "bwrap"] if system == "linux" else binaries
+    files = {name: (directory / name).read_bytes() for name in executables}
     arm = target.startswith("aarch64")
     for name, data in files.items():
         if system == "linux":
@@ -64,10 +70,7 @@ def payload(target, directory):
             ok = data.startswith(b"\xcf\xfa\xed\xfe" + (b"\x0c" if arm else b"\x07") + b"\0\0\x01")
         require(ok, f"{target} {name} architecture")
     if system == "linux":
-        arch = target.split("-")[0]
-        assets = ROOT / "crates/cageforge-bwrap/assets" / ("linux-" + arch)
-        files["bwrap"] = (assets / "bwrap").read_bytes()
-        files["bwrap.sha256"] = (assets / "bwrap.sha256").read_bytes().strip()
+        files["bwrap.sha256"] = (directory / "bwrap.sha256").read_bytes().strip()
         require(digest(files["bwrap"]).encode() == files["bwrap.sha256"], "Bubblewrap digest")
     return files
 
@@ -86,7 +89,7 @@ def write_archive(path, files):
                 archive.addfile(item, io.BytesIO(data))
 
 
-def stage(target, bundle, release, commit):
+def stage(target, bundle, release, commit, *, restore_resources=True):
     system, binaries = TARGETS[target]
     path = bundle / archive_name(target)
     files = payload(target, bundle)
@@ -103,6 +106,13 @@ def stage(target, bundle, release, commit):
             require(tar.getnames() == list(files), path)
             for name, data in files.items():
                 require(tar.getmember(name).isfile() and tar.extractfile(name).read() == data, name)
+    if system == "linux" and restore_resources:
+        # The checked-in development resource can require a newer libc. All release
+        # consumers must use the bytes authenticated by this target's archive.
+        assets = bubblewrap_assets(target)
+        (assets / "bwrap").write_bytes(files["bwrap"])
+        (assets / "bwrap").chmod(0o755)
+        (assets / "bwrap.sha256").write_bytes(files["bwrap.sha256"] + b"\n")
     dest = ROOT / "crates" / ("cageforge-" + system) / "native-assets" / target
     dest.mkdir(parents=True, exist_ok=True)
     for name in [*binaries, "manifest.json"]:
@@ -149,12 +159,15 @@ def main():
     bundle.mkdir(parents=True, exist_ok=True)
     for name in binaries:
         shutil.copyfile(built / name, bundle / name)
+    if system == "linux":
+        for name in ("bwrap", "bwrap.sha256"):
+            shutil.copyfile(bubblewrap_assets(target) / name, bundle / name)
     files = payload(target, bundle)
     path = bundle / archive_name(target)
     write_archive(path, files)
     (bundle / "manifest.json").write_text(json.dumps(manifest(target, release, files, path), indent=2))
     (bundle / "commit").write_text(commit)
-    stage(target, bundle, release, commit)
+    stage(target, bundle, release, commit, restore_resources=False)
 
 
 if __name__ == "__main__":

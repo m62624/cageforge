@@ -133,6 +133,15 @@ jobs:
         if: runner.os == 'Windows'
         with:
           python-version: '3.13'
+      - name: Build Bubblewrap on the Linux release baseline
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends build-essential pkg-config libcap-dev
+          resource="crates/cageforge-bwrap/assets/linux-$(uname -m)/bwrap"
+          cargo run --locked --release -p cageforge-bwrap -- --output "$resource"
+          "$resource" --version
       - name: Build and pin the exact helper executables
         shell: bash
         run: python3 ci/dist/prepare-native-helpers.py --target "${{ matrix.targets[0] }}"
@@ -305,6 +314,7 @@ jobs:
     needs: [plan, verify-packages]
     timeout-minutes: 6
     strategy:
+      fail-fast: false
       matrix:
         include:
           - target: x86_64-pc-windows-msvc

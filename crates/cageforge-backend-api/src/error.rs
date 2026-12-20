@@ -29,6 +29,12 @@ pub enum HelperError {
     /// The path is not suitable for trusted executable storage.
     #[error("Unsafe native helper path {0:?}")]
     Unsafe(PathBuf),
+    /// Ownership or access to the selected native resource could not be verified.
+    #[error("Unsafe native helper permissions at {0:?}: {1}")]
+    Permissions(
+        PathBuf,
+        #[source] cageforge_permissions::OwnerDirectoryError,
+    ),
     /// A file differs from the pinned bytes.
     #[error("Native helper integrity check failed for {0}")]
     Checksum(String),
@@ -245,7 +251,7 @@ impl HelperError {
         match self {
             Self::Checksum(_) => "helper_checksum_mismatch",
             Self::Untrusted => "helper_untrusted",
-            Self::Unsafe(_) | Self::Directory => "helper_unsafe_path",
+            Self::Unsafe(_) | Self::Permissions(..) | Self::Directory => "helper_unsafe_path",
             Self::InvalidManifest | Self::Metadata(_) => "helper_invalid_manifest",
             Self::Missing(..) => "helper_not_found",
             Self::Version(_) => "helper_version_mismatch",

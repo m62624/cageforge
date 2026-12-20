@@ -98,6 +98,12 @@ system Bubblewrap can still be selected. Run `doctor` to see which executable
 was chosen. Preparing the backend through `doctor` or `check` can populate
 the cache even though the requested program never runs.
 
+Verification checks the files. Use `doctor` on the destination host to test
+the launcher with its system libraries and kernel. The bundled executable
+still needs glibc and the libcap runtime. If the loader reports a missing
+glibc version, use a compatible distribution build of Bubblewrap or rebuild
+the resource on the oldest Linux release you support.
+
 ### macOS helper directory
 
 The default is `$HOME/Library/Application Support/Cageforge/helpers/VERSION/TARGET`.
@@ -141,6 +147,10 @@ pin the result of `set.manifest()` in the application or a separately protected
 file. The user must establish trust in that build. A cache record alone
 cannot authenticate any executable, even if its hash matches.
 
+Create new Windows cache directories with a protected, inheritable access
+list limited to the owner, SYSTEM and Administrators. Keep existing ACLs
+intact and verify access before writing.
+
 Reject unsafe permissions, redirected paths, linked files and unsupported
 filesystem checks. Serialize writers per directory. Validate and stage all
 components before committing. A pending record blocks use of a partially
@@ -174,7 +184,9 @@ embedding disabled before building the application.
 Publish `cageforge-helpers-TARGET.tar.xz` on Unix and
 `cageforge-helpers-TARGET.zip` on Windows under the exact version tag.
 The repository and version come from Cargo package metadata. The Linux
-archive reuses the pinned Bubblewrap resource from `cageforge-bwrap`.
+archive uses the pinned Bubblewrap source built by `cageforge-bwrap` on
+the release baseline for each architecture. Use the same executable and
+digest in the CLI, native archives, Cargo packages and language bindings.
 Each helper archive has its own `.sha256` sidecar and a matching entry in
 `sha256.sum`. The CLI archives remain separate. Check the complete merged
 upload list and compare the draft's asset names, sizes and SHA-256 digests
