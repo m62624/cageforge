@@ -277,6 +277,10 @@ jobs:
           if-no-files-found: error
 
   verify-consumer:
+    name: >-
+      Test embedded helpers (${{ contains(matrix.host, '-apple-') && 'macOS' ||
+      contains(matrix.host, '-windows-') && 'Windows' || 'Linux' }}
+      ${{ startsWith(matrix.host, 'aarch64-') && 'ARM64' || 'x64' }})
     outputs:
       checked: ${{ steps.verify.outcome }}
     needs: [plan, verify-packages]
@@ -307,10 +311,11 @@ jobs:
         if: runner.os != 'Windows'
         run: bash ci/dist/test-unix-installer.sh "${{ matrix.targets[0] }}"
       - id: verify
-        name: Build an external application and run it from an empty directory
+        name: Run a standalone Rust app with embedded helpers
         run: python ci/dist/test-native-consumer.py registry
 
   verify-windows:
+    name: Test Windows installers (${{ startsWith(matrix.target, 'aarch64-') && 'ARM64' || 'x64' }})
     outputs:
       checked: ${{ steps.verify.outcome }}
     needs: [plan, verify-packages]
