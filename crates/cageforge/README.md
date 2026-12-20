@@ -8,34 +8,88 @@ a separate boundary. For a terminal wrapper, use `cageforge-cli`.
 
 ## Add the crate
 
-Run `cargo add cageforge` for the published facade. Cargo selects the native
-backend and enables `embedded-helpers`. No separate CLI is required.
+Add the published crate to your application's `Cargo.toml`.
 
-For the complete TOML flow and separate runnable profiles for each operating
-system, see the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md).
+```toml
+[dependencies]
+cageforge = "0.15"
+```
 
-Linux and macOS profiles can request Unix sockets by absolute path. Windows
-commands default to strict pipe isolation and the backend refuses them before launch.
-The owner can select `windows_named_pipe_mode = "os_policy"` to use the
-sandbox token and each pipe's existing Windows permissions. See the
-[Windows pipe modes](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/README.md#windows-named-pipes).
+Cargo selects the backend for your target. The default `embedded-helpers`
+feature includes its executables in your application. You can ship the
+application without installing the CLI or downloading a helper archive.
 
-| Feature | Adds | Use it when |
-| --- | --- | --- |
-| `embedded-helpers` | Native executables for this target | Default, offline first launch |
-| `download-helpers` | HTTPS and archive support | Explicit release downloads |
-| `linux-bundled-bubblewrap` | Embedded verified Bubblewrap resource | The Linux binary should carry its fallback resource |
-| `config` | TOML profile API | Configuration is supplied as named profiles |
-| `network-runtime` | Gateway and resolver runtime | The application uses the standalone gateway API |
+## Run a command
 
-Linux packaging uses the pinned Bubblewrap v0.13.1 resource.
-The host still needs to support the required namespaces and system calls.
+On **Linux and macOS**, run this example with `cargo run`. The backend
+prepares its helpers automatically. On **Windows**, first run
+`cargo run -- --setup` once as the user who will run the sandbox and approve
+the UAC prompt if requested. Then use `cargo run` for ordinary launches.
+The example defines `--setup` so installation stays separate from execution.
+
+```rust,no_run
+use cageforge::Cageforge;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(unix)]
+    let command = Cageforge::command("/bin/echo").arg("hello");
+
+    #[cfg(windows)]
+    let command = {
+        use cageforge::{WindowsSetup, WindowsSetupConfig};
+
+        if std::env::args_os().nth(1).is_some_and(|arg| arg == "--setup") {
+            WindowsSetup::new(WindowsSetupConfig::new()).install()?;
+            return Ok(());
+        }
+        let root = std::path::PathBuf::from(std::env::var("SystemRoot")?);
+        Cageforge::command(root.join(r"System32\cmd.exe"))
+            .windows_os_pipes()
+            .args(["/d", "/c", "echo", "hello"])
+    };
+
+    let output = command.output()?;
+    assert!(output.status.success());
+    print!("{}", String::from_utf8_lossy(&output.stdout));
+    Ok(())
+}
+```
+
+The command can read the current workspace and platform runtime. It gets
+a core environment and runs offline. On Windows the default strict pipe
+policy blocks launch. Use `.windows_os_pipes()` only if you accept access
+under the sandbox token and each pipe's Windows permissions. In a TOML
+profile the equivalent is `windows_named_pipe_mode = "os_policy"`.
+See [Windows pipe modes](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/README.md#windows-named-pipes).
 
 ## Native helpers
 
+On Linux and macOS, creating the first backend writes the helper files to
+a private directory. On Windows, setup writes them there before elevation.
+Cageforge checks their hashes before use and reuses matching files offline.
+Run preparation as the account that will use the sandbox. Each crate
+version and target gets its own directory.
+
+| OS | Default helper directory | What runs |
+| --- | --- | --- |
+| Linux | `$XDG_DATA_HOME/cageforge/helpers/VERSION/TARGET` or `$HOME/.local/share/cageforge/helpers/VERSION/TARGET` | `cageforge-linux-helper` and a compatible system `bwrap` when available. The cache includes a verified `bwrap` fallback and `bwrap.sha256`. |
+| macOS | `$HOME/Library/Application Support/Cageforge/helpers/VERSION/TARGET` | A temporary user-domain launchd service runs `cageforge-macos-helper` for each command. The executable stays in the cache. |
+| Windows | `%LOCALAPPDATA%\Cageforge\helpers\VERSION\TARGET` | Setup verifies `cageforge-windows-setup.exe` and `cageforge-windows-command-runner.exe` before elevation. Ordinary launches use protected copies under `%ProgramData%\Cageforge`. |
+
+To prepare the files ahead of time, call `Cageforge::helpers().embedded()?`.
+This only populates the user cache. On Windows, call `install()` on
+`WindowsSetup` as shown above to provision accounts and protected files.
+Stop active sandboxes before changing the installation. Repeating
+`install()` for the same owner and state directory reconciles the
+installation and may request UAC again. `status()` on that setup reports
+missing or stale state. `verify()` requires a ready installation.
+Call `uninstall()` before removing the application.
+
+### Choose a deployment
+
 | Deployment | First use | Later use |
 | --- | --- | --- |
-| Self-contained application | Keep the default features. Let the backend prepare its files. | Reuses a verified matching set offline. |
+| Self-contained application | Keep the default features. On Windows run the setup step above. | Reuses a verified matching set offline. |
 | Your installer supplies the files | Unpack the matching official helper archive into a private directory. Call `directory(path).resolve()?`. | Pass the set to each new builder or command. The directory is never registered globally. |
 | Small executable with optional provisioning | Disable defaults, enable `download-helpers` and call `download()?` explicitly. | A matching cache avoids a request. An ordinary launch never downloads. |
 | Custom toolchain | Call `build_from_source()?` and retain its manifest separately. | Supply those trusted bytes to a new process before resolving the set. |
@@ -46,13 +100,14 @@ target's executables in your application. Disabling it keeps the release
 manifest for verification. Check `cargo tree -e features` if another dependency
 also enables embedding. Linux can include Bubblewrap independently.
 
-The first use prepares the embedded files in a private, versioned directory.
+### Use a custom directory
+
 `Cageforge::helpers().status()?` shows the location. Inspect an existing
 installation with `resolve()` or `verify()`. A custom directory is used
 exactly as supplied and only by the manager and commands that receive it.
-Set `APP_HELPER_DIR` in this example to a private absolute path outside the
-workload. If your installer already supplied the files, use `resolve()?`
-in place of `embedded()?`.
+For this Unix example, set `APP_HELPER_DIR` to a private absolute path
+outside the workload. If your installer already supplied the files, use
+`resolve()?` in place of `embedded()?`.
 
 ```rust,no_run
 use cageforge::Cageforge;
@@ -68,13 +123,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-On Windows call `WindowsSetup::new(WindowsSetupConfig::new()).install()?`
-once with administrator approval. Use `WindowsSetupConfig::new().with_helpers(&helpers)?`
-to install a selected pair. Use the same set for launches. Stop active
-sandboxes before changing the installation. Repeating `install()` for the
-same owner and state directory reconciles the installation and may request
-UAC again. `status()` can report missing or stale state. `verify()` requires
-a ready installation. Call `uninstall()` before removing the application.
+On Windows pass `WindowsSetupConfig::new().with_helpers(&helpers)?` to
+`WindowsSetup::new` before installation. Select the same set for launches.
 
 A selection made on `Cageforge::builder().helpers(&helpers)` applies to all
 commands from that runtime. A command already bound to a runtime rejects
@@ -105,18 +155,26 @@ target or checkout can invalidate reuse even if the version stays the same.
 Use a new directory or explicitly rebuild with `replace()` and save the new
 manifest. The checkout must be trusted, including its build scripts.
 
-## Run a command
+## Optional features
 
-`Cageforge::command` uses the current workspace, a core environment and
-offline networking. The workspace and platform runtime are readable.
+| Feature | Adds | Use it when |
+| --- | --- | --- |
+| `embedded-helpers` | Native executables for this target | Default, offline first launch |
+| `download-helpers` | HTTPS and archive support | Explicit release downloads |
+| `linux-bundled-bubblewrap` | Only the verified Bubblewrap fallback | You supply the Linux launcher separately. Already included with `embedded-helpers`. |
+| `config` | TOML profile API | Configuration is supplied as named profiles |
+| `network-runtime` | Gateway and resolver runtime | The application uses the standalone gateway API |
+
+Linux packages include the pinned Bubblewrap v0.13.1 fallback by default.
+The host still needs to support the required namespaces and system calls.
+Linux and macOS profiles can request Unix sockets by absolute path.
+For the complete TOML flow and runnable profiles for each operating system,
+see the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md).
+
+## Grant write access
+
 Create output directories first and grant writes only where needed.
-
-The following Unix example assumes a system Python installation.
-Windows requires
-[setup](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/README.md#windows-first-time-setup)
-and explicit pipe delegation, for example
-`Cageforge::command(program).windows_os_pipes()` on Windows. Only opt in
-if the sandbox token and pipe ACLs provide the access you intend.
+This Unix example assumes a system Python installation.
 
 ```rust,no_run
 use cageforge::{Cageforge, RunError};

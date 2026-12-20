@@ -6,9 +6,50 @@
 Use the [Rust facade](https://crates.io/crates/cageforge) for automatic backend
 selection. Use this crate directly for platform-specific preparation and errors.
 
+## Basic use
+
+Add this dependency to `Cargo.toml` to ship a single application EXE.
+The native crate's default `bundled-helpers` feature looks for files on
+disk. Enable `embedded-helpers` to include the two executables from the
+published crate in your application.
+
+```toml
+[dependencies]
+cageforge-windows = { version = "0.15", features = ["embedded-helpers"] }
+```
+
+Run this example once with `cargo run -- --setup` as the user who will
+run the sandbox. Approve the UAC prompt if requested. Setup creates
+persistent local accounts, installs protected executables and configures
+network isolation. Then run `cargo run` to verify the installation and
+print the path of the protected runner.
+
+```rust,no_run
+use cageforge_windows::{WindowsBackend, WindowsBackendConfig, WindowsSetup, WindowsSetupConfig};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--setup") {
+        WindowsSetup::new(WindowsSetupConfig::new()).install()?;
+        return Ok(());
+    }
+    let backend = WindowsBackend::new(WindowsBackendConfig::new())?;
+    println!("Runner: {}", backend.command_runner_path().display());
+    Ok(())
+}
+```
+
+The example's `--setup` branch writes `cageforge-windows-setup.exe` and
+`cageforge-windows-command-runner.exe` to
+`%LOCALAPPDATA%\Cageforge\helpers\VERSION\TARGET` and verifies both hashes
+before elevation. Setup places protected copies in
+`%ProgramData%\Cageforge\windows-sandbox\<owner-key>\bin` by default.
+Ordinary commands use that installation without requesting UAC.
+Calling `cageforge_windows::helpers().embedded()?` alone only prepares
+the user cache.
+
 Pass a validated command, an effective policy and its runtime context to
 `prepare`. Use the same backend for `spawn`. Each child owns its process
-tree and cleanup. The host must support all required native controls.
+tree and cleanup. See [Prepare and launch a command](#prepare-and-launch-a-command).
 The [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
 explains `minimal` and additional runtime paths.
 
@@ -67,8 +108,8 @@ explicit owner-scoped operation; it refuses to remove state while a backend or
 child still holds the lifecycle boundary and never recursively deletes unknown
 files.
 
-Enable `embedded-helpers` to supply the pair or `download-helpers` for explicit
-downloads. Use `cageforge_windows::helpers()` and `WindowsSetupConfig::with_helpers`.
+For explicit downloads, enable `download-helpers`. Pass the result of
+`cageforge_windows::helpers().download()?` to `WindowsSetupConfig::with_helpers`.
 Both hashes must match trusted pins before elevation. For a custom toolchain
 use independent digests with `with_helper_digests`. Changing the source does
 not update installed components. Stop active sandboxes and explicitly run
@@ -124,7 +165,7 @@ targets = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]
 Native enforcement is performed by Windows APIs. Cross-compiling the library
 checks its target surface; native enforcement requires Windows.
 
-## Basic use
+## Command configuration
 
 ### TOML profile rule for the Windows runtime
 
@@ -153,8 +194,17 @@ Replace the example path and profile name with the ones used by your command. Se
 The runnable example is
 [`runnable/windows/smoke.toml`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/smoke.toml).
 
-Provision the setup explicitly, compose the portable values, then prepare and
-spawn through the same backend instance:
+### Prepare and launch a command
+
+For the full policy example, add the matching versions of the shared crates.
+
+```sh
+cargo add cageforge-backend-api@0.15 cageforge-command@0.15 cageforge-policy@0.15 cageforge-policy-compose@0.15
+```
+
+Run the [one-time setup](#basic-use) first. The backend verifies the
+installation when you construct it. This example delegates named-pipe
+access to the sandbox token and Windows pipe permissions.
 
 ```rust,no_run
 use std::path::PathBuf;
@@ -166,13 +216,9 @@ use cageforge_policy::{
     PathSelector, SandboxPolicy, WindowsNamedPipeMode,
 };
 use cageforge_policy_compose::{compose, CompositionRequest, PolicyCeiling};
-use cageforge_windows::{WindowsBackend, WindowsBackendConfig, WindowsSetup, WindowsSetupConfig};
+use cageforge_windows::{WindowsBackend, WindowsBackendConfig};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let setup_config = WindowsSetupConfig::new();
-    let setup = WindowsSetup::new(setup_config.clone());
-    setup.install()?; // Administrator approval through UAC, when required.
-
     let workspace = std::env::current_dir()?;
     let environment = EnvironmentSpec::inherit_core();
     let requested = SandboxPolicy::new(
@@ -201,9 +247,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_minimal_path(system32)?
         .with_current_directory(workspace)?;
 
-    let backend = WindowsBackend::new(
-        WindowsBackendConfig::new().with_setup(setup_config),
-    )?;
+    let backend = WindowsBackend::new(WindowsBackendConfig::new())?;
     let prepared = backend.prepare(BackendRequest::new(&command, &effective), &context)?;
     let status = backend.spawn(prepared)?.wait()?;
     assert!(status.success());
