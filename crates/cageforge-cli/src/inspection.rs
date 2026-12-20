@@ -6,7 +6,10 @@
 #[cfg(target_os = "linux")]
 mod host {
     use super::{CliError, MessageStyle, native_config, probe_program};
-    use cageforge::{Config, GatewayConfig, LinuxBackend, SandboxRuntime};
+    use cageforge::{
+        BubblewrapOrigin, Config, GatewayConfig, LinuxBackend, ResourceDirectorySource,
+        SandboxRuntime,
+    };
     use std::io::Write;
 
     pub(super) fn backend(gateway: GatewayConfig) -> Result<LinuxBackend, CliError> {
@@ -17,10 +20,33 @@ mod host {
         let backend = backend(GatewayConfig::default())?;
         writeln!(
             out,
-            "Bubblewrap and user namespaces: {} ({:?})",
+            "Bubblewrap and user namespaces: {}",
             MessageStyle::Success.paint("OK"),
-            backend.bubblewrap_path()
         )?;
+        let selected = backend.bubblewrap_path();
+        match backend.bubblewrap_origin() {
+            BubblewrapOrigin::System => {
+                writeln!(out, "  System bwrap: selected ({selected:?})")?;
+                if let ResourceDirectorySource::Explicit(dir) =
+                    backend.config().resource_directory_source()
+                {
+                    writeln!(
+                        out,
+                        "  Embedded bwrap: SHA-256 verified ({:?})",
+                        dir.join("bwrap")
+                    )?;
+                }
+            }
+            BubblewrapOrigin::Bundled => {
+                if let Some(path) = backend.rejected_system_bubblewrap_path() {
+                    writeln!(out, "  System bwrap: compatibility check failed ({path:?})")?;
+                } else {
+                    writeln!(out, "  System bwrap: no usable executable on PATH")?;
+                }
+                writeln!(out, "  Embedded bwrap: selected ({selected:?})")?;
+            }
+            BubblewrapOrigin::Explicit => writeln!(out, "  Custom bwrap: selected ({selected:?})")?,
+        }
         writeln!(
             out,
             "Native helper: {} ({:?})",

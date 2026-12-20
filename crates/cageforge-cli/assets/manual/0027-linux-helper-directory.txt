@@ -5,10 +5,14 @@ $HOME/.local/share/cageforge/helpers/VERSION/TARGET. Run
 service account may have a different home from your interactive shell.
 
 The Linux helper archive contains cageforge-linux-helper, bwrap and
-bwrap.sha256. Keep all three when distributing the fallback. A compatible
-system Bubblewrap can still be selected. Run doctor to see which executable
-was chosen. Preparing the backend through doctor or check can populate the
-cache even though the requested program never runs.
+bwrap.sha256. Keep all three when distributing the fallback. Run doctor to
+see which bwrap was selected. A compatible system copy on PATH takes
+priority. In that case, SHA-256 verified means the embedded fallback passed
+the file integrity check. Only the selected copy was tested with namespaces.
+When the embedded copy is selected, doctor distinguishes an unusable search
+path from a failed compatibility check and shows the rejected executable in
+the latter case. Both doctor and check can populate the cache without
+running the requested program.
 
 Verification checks the files. Use doctor on the destination host to test
 the launcher with its system libraries and kernel. If Bubblewrap needs a

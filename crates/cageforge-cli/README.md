@@ -257,6 +257,11 @@ cache before first use is expected. `cageforge-cli helpers` prints the
 selected directory, including the version and architecture. On Unix, even
 `check` or `doctor` can populate it during backend preparation.
 
+On Linux, `doctor` marks the selected `bwrap`. When it uses the system
+copy, `SHA-256 verified` confirms the integrity of the embedded fallback.
+Only the selected copy undergoes namespace checks. If the system copy
+failed its compatibility check, the report also shows its path.
+
 | Command after `cageforge-cli` | First use and repeats |
 | --- | --- |
 | `helpers status` | Read-only. Missing is a valid report. Unsafe or damaged files fail verification. |

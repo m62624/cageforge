@@ -25,8 +25,8 @@ use command_fds::{CommandFdExt, FdMapping};
 #[cfg(feature = "bundled-bubblewrap")]
 use crate::bwrap::materialize_bundled_resource;
 use crate::bwrap::{
-    discover_and_probe, discover_hardening_helper, namespace_args, open_pinned, probe_pinned,
-    resource_directory,
+    BubblewrapSelection, discover_and_probe, discover_hardening_helper, namespace_args,
+    open_pinned, probe_pinned, resource_directory,
 };
 use crate::config::LinuxBackendConfig;
 use crate::environment_transport::write_environment;
@@ -86,7 +86,7 @@ pub(crate) struct LinuxLaunchPlan {
 #[derive(Debug, Clone)]
 pub struct LinuxBackend {
     config: LinuxBackendConfig,
-    bubblewrap: PathBuf,
+    bubblewrap: BubblewrapSelection,
     bubblewrap_file: Arc<File>,
     hardening_helper: PathBuf,
     hardening_helper_file: Arc<File>,
@@ -185,7 +185,7 @@ impl LinuxBackend {
         let hardening_helper_file = Arc::new(hardening_helper.file);
         Ok(Self {
             config,
-            bubblewrap: bubblewrap.path,
+            bubblewrap,
             bubblewrap_file,
             hardening_helper: hardening_helper_path,
             hardening_helper_file,
@@ -198,7 +198,21 @@ impl LinuxBackend {
 
     /// Returns the validated Bubblewrap executable path.
     pub fn bubblewrap_path(&self) -> &Path {
-        &self.bubblewrap
+        &self.bubblewrap.path
+    }
+
+    /// Reports how this backend selected its pinned Bubblewrap executable.
+    ///
+    /// Unlike [`LinuxBackendConfig::bubblewrap_source`], this records the
+    /// outcome of discovery and probing, even if `PATH` changes later.
+    pub const fn bubblewrap_origin(&self) -> BubblewrapOrigin {
+        self.bubblewrap.origin
+    }
+
+    /// Returns the system candidate that failed the compatibility probe before
+    /// a successful fallback. The path is diagnostic only and is never reused.
+    pub fn rejected_system_bubblewrap_path(&self) -> Option<&Path> {
+        self.bubblewrap.rejected_system.as_deref()
     }
 
     /// Returns the validated hardening-helper executable path.
