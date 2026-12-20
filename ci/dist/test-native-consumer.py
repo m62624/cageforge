@@ -8,7 +8,10 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
+
+import native
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -83,9 +86,20 @@ def main():
         env.update(HOME=str(home), XDG_DATA_HOME=str(home), LOCALAPPDATA=str(home),
                    PATH=os.environ.get("SystemRoot", "C:\\Windows") + "\\System32" if os.name == "nt" else "/usr/bin:/bin",
                    HTTPS_PROXY="http://127.0.0.1:1", HTTP_PROXY="http://127.0.0.1:1")
-        if shutil.which("cageforge-cli", path=env["PATH"]) or shutil.which("cargo", path=env["PATH"]):
+        # Force the Linux launch to use the embedded fallback even on hosts with system bwrap.
+        if sys.platform == "linux" or any(
+            shutil.which(tool, path=env["PATH"]) for tool in ("cageforge-cli", "cargo")
+        ):
             env["PATH"] = str(isolated)
         run([str(isolated / binary)], isolated, env=env, timeout=180)
+        if sys.platform == "linux":
+            bwrap, = (home / "cageforge/helpers" / release).glob("*/bwrap")
+            target = bwrap.parent.name
+            files = native.payload(target, bwrap.parent)
+            native.verify_linux_embedding(
+                target, binary, (isolated / binary).read_bytes(),
+                files["cageforge-linux-helper"], files["bwrap"],
+            )
 
 
 if __name__ == "__main__":

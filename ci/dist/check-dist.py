@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import tarfile
 from zipfile import ZipFile
 
 import native
@@ -70,6 +71,13 @@ def helpers(directory, manifest, source):
             checksum.write_text(line + "\n")
         if not path.stat().st_size or checksum.read_text().strip() != line:
             raise ValueError(f"Invalid helper archive {name}")
+        if TARGETS[target][0] == "linux":
+            stem = f"cageforge-cli-{target}"
+            with tarfile.open(directory / (stem + ".tar.xz")) as cli, tarfile.open(path) as bundle:
+                native.verify_linux_embedding(
+                    target, "cageforge-cli", cli.extractfile(f"{stem}/cageforge-cli").read(),
+                    bundle.extractfile("cageforge-linux-helper").read(), bundle.extractfile("bwrap").read(),
+                )
         lines.append(line)
     if source:
         sums = directory / "sha256.sum"

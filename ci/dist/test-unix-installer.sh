@@ -28,4 +28,8 @@ test -s "$work/cageforge-cli.1"
 cd "$work"
 test "$("$cli" run -- /bin/echo installed)" = installed
 "$cli" helpers remove --yes
+if [[ "$target" == *-linux-gnu ]]; then
+    # Restore and run with no system bwrap on PATH.
+    export PATH="$CAGEFORGE_CLI_INSTALL_DIR/bin"
+fi
 test "$("$cli" run -- /bin/echo restored)" = restored
