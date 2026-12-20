@@ -8,15 +8,16 @@
 mod embedded {
     // These bytes are executables produced from the pinned, original
     // Bubblewrap sources in `vendor/bubblewrap/`; they are not Cageforge Rust
-    // code.
+    // code. A static lets the fallback and helper manager share one payload
+    // even when the linker keeps separate copies of inlined constants.
     #[cfg(all(feature = "embedded", target_arch = "x86_64"))]
-    pub(super) const BINARY: &[u8] = include_bytes!("../assets/linux-x86_64/bwrap");
+    pub(super) static BINARY: &[u8] = include_bytes!("../assets/linux-x86_64/bwrap");
 
     #[cfg(all(feature = "embedded", target_arch = "x86_64"))]
     pub(super) const DIGEST: &str = include_str!("../assets/linux-x86_64/bwrap.sha256");
 
     #[cfg(all(feature = "embedded", target_arch = "aarch64"))]
-    pub(super) const BINARY: &[u8] = include_bytes!("../assets/linux-aarch64/bwrap");
+    pub(super) static BINARY: &[u8] = include_bytes!("../assets/linux-aarch64/bwrap");
 
     #[cfg(all(feature = "embedded", target_arch = "aarch64"))]
     pub(super) const DIGEST: &str = include_str!("../assets/linux-aarch64/bwrap.sha256");

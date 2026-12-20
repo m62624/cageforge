@@ -70,6 +70,42 @@ fn command_and_facade() {
     assert!(doctor.status.success(), "{doctor:?}");
     assert!(String::from_utf8_lossy(&doctor.stdout).contains(std::env::consts::OS));
     assert!(!doctor.stdout.contains(&0x1b));
+    #[cfg(target_os = "linux")]
+    {
+        // Select the same verified executable through both routes. Comparing
+        // filenames alone cannot tell how the backend made its choice.
+        let helpers = Cageforge::helpers().resolve().unwrap();
+        let bwrap = helpers.directory().join("bwrap");
+        let incompatible = tempfile::tempdir().unwrap();
+        let rejected = incompatible.path().join("bwrap");
+        fs::copy("/bin/false", &rejected).unwrap();
+        for (search, system, embedded) in [
+            (
+                helpers.directory(),
+                format!("selected ({bwrap:?})"),
+                format!("SHA-256 verified ({bwrap:?})"),
+            ),
+            (
+                path,
+                "no usable executable on PATH".into(),
+                format!("selected ({bwrap:?})"),
+            ),
+            (
+                incompatible.path(),
+                format!("compatibility check failed ({rejected:?})"),
+                format!("selected ({bwrap:?})"),
+            ),
+        ] {
+            let result = cli("doctor").env("PATH", search).output().unwrap();
+            assert!(result.status.success(), "{result:?}");
+            let text = String::from_utf8_lossy(&result.stdout);
+            assert!(text.contains(&format!("System bwrap: {system}")), "{text}");
+            assert!(
+                text.contains(&format!("Embedded bwrap: {embedded}")),
+                "{text}"
+            );
+        }
+    }
     let colored = cli("doctor").args(["--color", "always"]).output().unwrap();
     assert!(colored.status.success(), "{colored:?}");
     assert!(String::from_utf8_lossy(&colored.stdout).contains("\x1b[32mOK\x1b[0m"));

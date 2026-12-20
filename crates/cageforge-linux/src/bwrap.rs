@@ -34,10 +34,11 @@ const MFD_EXEC: libc::c_uint = 0x0010;
 #[cfg(feature = "bundled-bubblewrap")]
 const BUNDLED_RESOURCE_PREFIX: &str = "cageforge-bwrap-";
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct BubblewrapSelection {
     pub(crate) path: PathBuf,
     pub(crate) origin: BubblewrapOrigin,
+    pub(crate) rejected_system: Option<PathBuf>,
     pub(crate) identity: FileIdentity,
 }
 
@@ -191,8 +192,9 @@ pub(crate) fn discover_and_probe(
             discover_and_probe_one(&path, proc_mount, BubblewrapOrigin::Bundled)
         }
         BubblewrapSource::SystemThenBundled => {
-            if let Some(path) = find_on_path("bwrap") {
-                match discover_and_probe_one(&path, proc_mount, BubblewrapOrigin::System) {
+            let system = find_on_path("bwrap");
+            if let Some(path) = &system {
+                match discover_and_probe_one(path, proc_mount, BubblewrapOrigin::System) {
                     Ok(path) => return Ok(path),
                     Err(error)
                         if resource_directory.is_some() && can_fall_back_to_bundled(&error) => {}
@@ -200,7 +202,10 @@ pub(crate) fn discover_and_probe(
                 }
             }
             let path = bundled_path(resource_directory)?;
-            discover_and_probe_one(&path, proc_mount, BubblewrapOrigin::Bundled)
+            let mut selection =
+                discover_and_probe_one(&path, proc_mount, BubblewrapOrigin::Bundled)?;
+            selection.rejected_system = system;
+            Ok(selection)
         }
         BubblewrapSource::Explicit(path) => {
             discover_and_probe_one(path, proc_mount, BubblewrapOrigin::Explicit)
@@ -330,6 +335,7 @@ fn discover_and_probe_one(
     Ok(BubblewrapSelection {
         path,
         origin,
+        rejected_system: None,
         identity,
     })
 }

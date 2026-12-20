@@ -1,9 +1,12 @@
 # Specification 0015: Bundled Bubblewrap Build and Resources
 
-Choose system Bubblewrap or enable `linux-bundled-bubblewrap` on the
-Linux CLI or facade. Applications that use a staged executable can skip
-the source build. Packagers use `cageforge-bwrap` to build and verify the
-resource for the target architecture.
+The published Linux CLI always includes the Bubblewrap fallback. The
+facade includes it by default through `embedded-helpers`. Enable that
+feature explicitly on `cageforge-linux` to include both the hardening
+helper and Bubblewrap. With embedding disabled, `linux-bundled-bubblewrap`
+on the facade or `bundled-bubblewrap` on the native crate supplies only
+Bubblewrap. The fallback and helper manager share one copy of the target
+executable. Packagers use `cageforge-bwrap` to build and verify it.
 
 - Only `build-from-source` builds third-party C code. It also selects the digest builder.
 - `embedded` selects an architecture-specific executable and digest.
@@ -77,6 +80,14 @@ By default, `cageforge-linux` selects a compatible system `bwrap` from
 `PATH`, excluding the current working directory. If it is missing or fails
 the flag or help compatibility check, the backend tries the bundled resource.
 Namespace and required proc-mount probe failures stop initialization.
+
+Like the upstream launcher, Cageforge retains the result of selection.
+`LinuxBackend::bubblewrap_origin()` and `bubblewrap_path()` describe the
+executable pinned by this backend instance. The origin distinguishes a
+`PATH` lookup, a verified bundled resource and an explicit executable even
+if they resolve to the same file. On fallback,
+`rejected_system_bubblewrap_path()` identifies a candidate that failed
+the compatibility probe, if any. Diagnostics never repeat discovery.
 
 Like the upstream Codex launcher, Cageforge checks a system candidate's
 help before choosing a bundled fallback. Cageforge requires a successful

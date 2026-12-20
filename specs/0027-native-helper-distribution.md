@@ -93,10 +93,11 @@ Run `cageforge-cli helpers` as the account that will launch the workload.
 A service account may have a different home from your interactive shell.
 
 The Linux helper archive contains `cageforge-linux-helper`, `bwrap` and
-`bwrap.sha256`. Keep all three when distributing the fallback. A compatible
-system Bubblewrap can still be selected. Run `doctor` to see which executable
-was chosen. Preparing the backend through `doctor` or `check` can populate
-the cache even though the requested program never runs.
+`bwrap.sha256`. Keep all three files together. Run `doctor` to see which
+`bwrap` the backend selected. It prefers a compatible system copy. If that
+copy fails the compatibility check, the report shows its path.
+`SHA-256 verified` means the file passed the integrity check. Only the
+selected copy runs the namespace tests.
 
 Verification checks the files. Use `doctor` on the destination host to test
 the launcher with its system libraries and kernel. If Bubblewrap needs a

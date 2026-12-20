@@ -55,6 +55,16 @@ def verify_architecture(target, name, data):
     require(ok, f"{target} {name} architecture")
 
 
+def verify_linux_embedding(target, name, executable, helper, bwrap):
+    verify_architecture(target, name, executable)
+    verify_architecture(target, "cageforge-linux-helper", helper)
+    verify_architecture(target, "bwrap", bwrap)
+    require(bwrap not in helper, f"{target} launcher contains a nested bwrap")
+    for resource, data in (("cageforge-linux-helper", helper), ("bwrap", bwrap)):
+        copies = executable.count(data)
+        require(copies == 1, f"{target} {name} contains {copies} copies of {resource}, expected one")
+
+
 def payload(target, directory):
     system, binaries = TARGETS[target]
     executables = [*binaries, "bwrap"] if system == "linux" else binaries
