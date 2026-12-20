@@ -197,7 +197,18 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
     let mut cli = Cli::command();
     cli.build();
     assert_manual_commands(&cli, "", &text);
-    assert_eq!(text.matches("--help").count(), 1);
+    assert_eq!(
+        text.split_whitespace()
+            .filter(|word| *word == "--help")
+            .count(),
+        1
+    );
+    assert_eq!(
+        text.lines()
+            .filter(|line| line.starts_with("  --helpers-dir "))
+            .count(),
+        if cfg!(windows) { 2 } else { 0 }
+    );
     let hint = cageforge::TraceBackend::current().unwrap().coverage_hint();
     assert!(text.contains(hint));
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -598,6 +609,32 @@ fn parses_windows_setup_commands() {
             panic!("expected Windows setup command");
         };
         assert_eq!(actual, expected);
+    }
+
+    let directory = r"C:\Program Files\Cageforge\bin";
+    for (operation, expected) in [
+        (
+            "install",
+            SetupCommand::Install {
+                helpers_dir: Some(directory.into()),
+            },
+        ),
+        (
+            "uninstall",
+            SetupCommand::Uninstall {
+                helpers_dir: Some(directory.into()),
+            },
+        ),
+    ] {
+        let cli = Cli::try_parse_from([
+            "cageforge-cli",
+            "setup",
+            operation,
+            "--helpers-dir",
+            directory,
+        ])
+        .expect("valid Windows helper directory");
+        assert!(matches!(cli.command, Command::Setup(actual) if actual == expected));
     }
 }
 
