@@ -177,7 +177,6 @@ impl Presentation {
         AutoStream::new(stderr, choice)
     }
 
-    #[cfg(any(feature = "config", target_os = "windows"))]
     pub(crate) fn terminal_stdout(&self) -> AutoStream<io::Stdout> {
         let stdout = io::stdout();
         let choice = self.color_choice(stdout.is_terminal());

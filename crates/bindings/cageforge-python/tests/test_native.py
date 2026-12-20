@@ -152,7 +152,7 @@ def windows_process_fixture(tmp_path_factory: pytest.TempPathFactory) -> Path | 
         return None
     binary = tmp_path_factory.mktemp("binding-process") / "binding-process.exe"
     subprocess.run(
-        ["rustc", "--edition=2024", ROOT / "ci/binding-process-fixture.rs", "-o", binary],
+        ["rustc", "--edition=2024", ROOT / "ci/bindings/binding-process-fixture.rs", "-o", binary],
         check=True,
     )
     return binary

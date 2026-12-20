@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Generated from the specifications by ci/cli-manual.py --write.
+//! Generated from the specifications by ci/cli/cli-manual.py --write.
 
 pub(super) const TOPICS: &[(&str, &str)] = &[
     // 0009 - Choosing a profile
@@ -35,6 +35,44 @@ pub(super) const TOPICS: &[(&str, &str)] = &[
     (
         "CONFIGURATION DIRECTORY",
         include_str!("../../assets/manual/0019-windows-configuration-directory.txt"),
+    ),
+    // 0027 - Managing helpers
+    (
+        "NATIVE HELPERS",
+        include_str!("../../assets/manual/0027-managing-helpers.txt"),
+    ),
+    // 0027 - Using a separate directory
+    (
+        "CUSTOM HELPERS",
+        include_str!("../../assets/manual/0027-using-a-separate-directory.txt"),
+    ),
+    // 0027 - Building trusted helpers
+    (
+        "SOURCE BUILDS",
+        include_str!("../../assets/manual/0027-building-trusted-helpers.txt"),
+    ),
+    // 0027 - Repair and removal
+    (
+        "REPAIR AND REMOVAL",
+        include_str!("../../assets/manual/0027-repair-and-removal.txt"),
+    ),
+    // 0027 - Linux helper directory
+    #[cfg(target_os = "linux")]
+    (
+        "HELPER DIRECTORY",
+        include_str!("../../assets/manual/0027-linux-helper-directory.txt"),
+    ),
+    // 0027 - macOS helper directory
+    #[cfg(target_os = "macos")]
+    (
+        "HELPER DIRECTORY",
+        include_str!("../../assets/manual/0027-macos-helper-directory.txt"),
+    ),
+    // 0027 - Windows helper directory
+    #[cfg(target_os = "windows")]
+    (
+        "HELPER DIRECTORY",
+        include_str!("../../assets/manual/0027-windows-helper-directory.txt"),
     ),
     // 0019 - Inspecting a launch
     (

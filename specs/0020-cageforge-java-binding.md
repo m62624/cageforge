@@ -6,7 +6,7 @@ profile with `Cageforge.checkToml`. For preflight, review
 `Cageforge.permissionRequest` before passing the request and its grant
 to `Cageforge.fromTomlFile`. Close the process before the sandbox.
 
-- Build the Rust adapter with profile support. The only optional adapter feature is `linux-bundled-bubblewrap`.
+- Build the JNI adapter with profile support. Keep Linux Bubblewrap in the JAR resource directory, with no second copy in the adapter.
 - Validate handles and inputs at the JNI boundary. Map typed failures to stable exception categories.
 - Retain every handle until its last active JNI call finishes.
 
@@ -193,3 +193,10 @@ Staging API using the token credentials, and promotes the completed deployment
 with the namespace endpoint. The internal Cargo binding remains
 `publish = false`; Cargo trusted publishing is independent of this JVM
 publication path.
+
+## Native helper distribution
+
+Ship the same verified per-target executables as the release bundles.
+Keep native resources inside the JAR and preserve the existing host resource
+selection. The binding does not enable a second embedded payload.
+See the [resource lifecycle](0027-native-helper-distribution.md).

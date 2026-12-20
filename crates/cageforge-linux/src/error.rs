@@ -35,6 +35,9 @@ use thiserror::Error;
 /// child-process failures.
 #[derive(Debug, Error)]
 pub enum LinuxBackendError {
+    /// A managed helper failed authentication or installation.
+    #[error(transparent)]
+    NativeHelpers(#[from] crate::HelperError),
     /// The host could not create a ruleset for offline pathname socket connections.
     #[error(
         "offline Unix socket grants require Linux Landlock ABI 9 or later with pathname socket enforcement enabled: {source}"
@@ -170,6 +173,28 @@ pub enum LinuxBackendError {
     HardeningHelperPathCollision {
         /// Reserved path requested as the user command.
         path: PathBuf,
+    },
+    /// The selected executable needs newer glibc symbols than the host provides.
+    #[error(
+        "{origin} Bubblewrap requires glibc {required} or newer. The host uses glibc {host}. Use a compatible Bubblewrap package from your distribution or rebuild it for this host."
+    )]
+    BubblewrapGlibcIncompatible {
+        /// Selected launcher, without exposing the host's file paths.
+        origin: BubblewrapOrigin,
+        /// Highest mandatory GLIBC symbol version in the ELF requirements.
+        required: GlibcVersion,
+        /// Version used by the calling process.
+        host: GlibcVersion,
+    },
+    /// The help probe exited unsuccessfully before flags could be checked.
+    #[error(
+        "{origin} Bubblewrap failed during the --help check ({status}). Check the executable and its runtime libraries, including glibc and libcap."
+    )]
+    BubblewrapHelpFailed {
+        /// How this executable was selected.
+        origin: BubblewrapOrigin,
+        /// Observed exit status or signal of the probe.
+        status: std::process::ExitStatus,
     },
     /// Bubblewrap did not expose the flags required by this backend.
     #[error(
@@ -512,6 +537,48 @@ pub enum LinuxBackendConfigError {
     /// A zero default timeout would make default-timed commands expire immediately.
     #[error("default command timeout must be greater than zero")]
     ZeroDefaultTimeout,
+}
+
+/// Origin of the actual launcher used in a compatibility check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BubblewrapOrigin {
+    /// Selected from the host search path.
+    System,
+    /// Verified resource from the helper or resource directory.
+    Bundled,
+    /// Path selected explicitly by the host.
+    Explicit,
+}
+
+/// Numeric GNU C Library release. A missing patch component is zero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GlibcVersion {
+    /// Major release.
+    pub major: u16,
+    /// Minor release.
+    pub minor: u16,
+    /// Patch release.
+    pub patch: u16,
+}
+
+impl std::fmt::Display for BubblewrapOrigin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::System => "System",
+            Self::Bundled => "Bundled",
+            Self::Explicit => "Explicitly selected",
+        })
+    }
+}
+
+impl std::fmt::Display for GlibcVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)?;
+        if self.patch != 0 {
+            write!(f, ".{}", self.patch)?;
+        }
+        Ok(())
+    }
 }
 
 fn format_missing_bubblewrap_flags(flags: &[BubblewrapFlag]) -> String {

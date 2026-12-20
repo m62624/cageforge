@@ -1,0 +1,209 @@
+# Specification 0027: Native Helper Distribution
+
+## Managing helpers
+
+If you installed the CLI, start with `cageforge-cli helpers`. A missing cache
+is normal on first use. The command prints the selected directory without
+creating it. Use `cageforge-cli helpers verify` in a script that must fail
+if any required file is absent or invalid. Neither operation downloads or
+repairs files.
+
+For an offline machine, use `cageforge-cli helpers embedded`. It writes the
+files shipped in the CLI and verifies them. Repeating it reuses a matching
+set. Use `helpers download` when you want the official archive for this exact
+version and architecture. A valid matching set satisfies that request even
+offline. An empty cache requires HTTPS access to the release. Ordinary
+launches never download files or run Cargo.
+
+## Using a separate directory
+
+Use `helpers embedded --directory PATH` to provision another application.
+Give an absolute path in a private directory outside the workload. Check it
+with `helpers verify --directory PATH`. This selection lasts for one command.
+Later commands still use their default directory unless you repeat the flag.
+
+If you already have the official helper archive, unpack its contents directly
+into the selected directory. Keep the executable permissions and verify the
+files there. A directory containing just the verified files can be used
+without creating a cache record. You manage removal of that directory.
+
+## Building trusted helpers
+
+Use `helpers build` as a regular user to compile the matching native crate
+from crates.io. To build a trusted checkout, pass `helpers build --source ROOT
+--directory PATH`. ROOT contains the workspace `Cargo.toml` and `Cargo.lock`.
+PATH is a separate output directory. Cargo may need the network for missing
+dependencies. Only build sources whose build scripts you trust.
+
+Local binaries may differ from the official release. Cageforge records the
+SHA-256 of your build. Keep its `manifest.json` in a separately protected
+location at build time. In a later process use
+`helpers verify --directory PATH --trusted-manifest FILE`. Copying a manifest
+from an untrusted directory after the fact cannot establish trust.
+
+A repeat build can reuse verified files when the recorded inputs, target and
+compiler match. Across CLI invocations pass the saved manifest again. After
+changing the toolchain or checkout, choose a fresh directory or explicitly
+replace a known installation. Save new trusted hashes after rebuilding.
+
+## Repair and removal
+
+If verification fails, first check the reported path and version. Stop
+workloads using the files. To restore the CLI's own cached files, use
+`helpers embedded --replace`. For an interrupted installation, repeat the
+original preparation command with `--replace`. Replacement still rejects
+unsafe links, incompatible layouts and unreadable records. For an unknown
+directory, inspect it separately and prepare a fresh private directory.
+
+Use `helpers remove --yes` to delete a verified managed set. Repeat
+`--directory PATH` for a custom location and supply independent pins for a
+local build. Removing an absent set succeeds. Other versions, unrelated
+files and the coordination lock can remain. A later launch can recreate
+missing embedded files. Removing the cache does not uninstall the CLI.
+
+## Host contract
+
+The facade exposes `Cageforge::helpers()`. Each native crate exposes `helpers()`.
+The manager selects one compilation target and the exact native crate version.
+`embedded()`, `download()`, `build_from_source()` and `resolve()` return an immutable
+`NativeHelpers`. Its accessors expose the directory, source, version, target,
+file names and SHA-256 values. `verify()` rechecks the files. `status()` distinguishes
+an absent installation from a verified one. Invalid installations return errors.
+Inspection, verification and resolution are read-only, including on an empty host.
+
+An explicit selection through `command.helpers(&set)`, `builder.helpers(&set)`
+or native configuration takes precedence. Otherwise prefer the embedded set,
+then a trusted prepared set at the default location. Backends with existing
+application packaging modes may use those modes when no set was selected.
+An invalid selection fails without fallback. Never discover helpers via the
+working directory, a workload's PATH, or a TOML profile. The host gives the
+sandbox no extra access to the resource directory.
+
+## Locations
+
+`directory(path)` selects the exact absolute directory. It affects only the
+manager and sets obtained from it. No global registration or second copy is
+made. Use different directories for independently built sets.
+
+### Linux helper directory
+
+The default is `$XDG_DATA_HOME/cageforge/helpers/VERSION/TARGET`. Without an
+absolute XDG data directory, use `$HOME/.local/share/cageforge/helpers/VERSION/TARGET`.
+Run `cageforge-cli helpers` as the account that will launch the workload.
+A service account may have a different home from your interactive shell.
+
+The Linux helper archive contains `cageforge-linux-helper`, `bwrap` and
+`bwrap.sha256`. Keep all three when distributing the fallback. A compatible
+system Bubblewrap can still be selected. Run `doctor` to see which executable
+was chosen. Preparing the backend through `doctor` or `check` can populate
+the cache even though the requested program never runs.
+
+Verification checks the files. Use `doctor` on the destination host to test
+the launcher with its system libraries and kernel. If Bubblewrap needs a
+newer glibc, the report identifies the selected launcher and shows both
+versions. Install a compatible Bubblewrap package from your distribution
+or rebuild Bubblewrap for the oldest host you support. Downloading the same
+archive again will keep the same library requirements.
+
+If the help check fails without a confirmed version mismatch, check the
+executable and its runtime libraries, including libcap. Missing command
+options are reported only after the help check succeeds.
+
+### macOS helper directory
+
+The default is `$HOME/Library/Application Support/Cageforge/helpers/VERSION/TARGET`.
+Quote paths containing spaces. Run `cageforge-cli helpers` as the signed-in
+user. For a custom path use the physical directory shown by `pwd -P`.
+A path through a symbolic link such as `/var` can fail verification.
+
+The helper archive contains `cageforge-macos-helper`. A first `doctor`,
+`check` or `run` can prepare it. The executable can remain in the cache after
+the temporary launchd service has gone away. Stop running commands before
+removing it. No persistent administrator installation is required.
+
+### Windows helper directory
+
+The default is `%LOCALAPPDATA%\Cageforge\helpers\VERSION\TARGET`.
+The helper ZIP contains `cageforge-windows-setup.exe` and
+`cageforge-windows-command-runner.exe`. Keep the pair from one release and
+architecture together. The portable CLI ZIP also includes `cageforge-cli.exe`.
+
+Prepare the cache as the user who will run Cageforge. A cache created by
+another account fails ownership checks, even if you can read the files.
+Choose an empty directory under your own account to recover. Cageforge
+leaves ownership and permissions on existing entries unchanged.
+
+Use `setup install --helpers-dir PATH` to select a verified official pair in
+an absolute directory for this operation. The path selects the source of the
+two executables. Protected copies go under `%ProgramData%\Cageforge`.
+You can also select a verified pair for `setup uninstall`. Neither operation
+registers PATH as a new default. Ordinary runs use the protected installation.
+
+## Trust and recovery
+
+Release manifests bind schema 1, version, target, ordered component names,
+per-file SHA-256 and archive SHA-256. The manifest compiled into the native
+crate remains available with embedding disabled. Authenticate the bounded
+HTTPS response before parsing. Read only regular files with the exact expected
+names and lengths within the limits. Verify each digest and executable format
+for the host architecture. Never extract to archive-selected paths.
+
+Only an explicit build may invoke unprivileged Cargo. Build the matching
+version with the lockfile and only the platform helper binaries. A local
+`source(path)` names the trusted workspace root. Include source contents,
+lockfile, target, compiler and build options in cache identity. Keep the
+trusted output hashes in the building process. For reuse by another process,
+pin the result of `set.manifest()` in the application or a separately protected
+file. The user must establish trust in that build. A cache record alone
+cannot authenticate any executable, even if its hash matches.
+
+Create new Windows cache directories with a protected, inheritable access
+list limited to the owner, SYSTEM and Administrators. Keep existing ACLs
+intact and verify access before writing.
+
+Reject unsafe permissions, redirected paths, linked files and unsupported
+filesystem checks. Serialize writers per directory. Validate and stage all
+components before committing. A pending record blocks use of a partially
+published set. Explicit replacement repairs a recognized set with the same
+layout. A malformed record or unknown layout requires separate inspection.
+Removal touches only verified managed components and metadata. Preserve other
+files, the lock, other versions and unrelated directories.
+
+## Native boundaries
+
+Linux retains system Bubblewrap selection and checks managed executables on
+sealed descriptors. macOS supplies a private copy of the authenticated helper
+to launchd. Windows verifies both source executables before elevation and the
+protected installed copies before use. Only explicit setup can change the
+owner's Windows installation. Removing a cache must preserve an independently
+trusted path to uninstall. MSI owns its application files separately.
+
+See [Linux](0014-linux-backend-implementation.md),
+[Bubblewrap](0015-bundled-bubblewrap.md),
+[Windows](0016-windows-backend-implementation.md) and
+[macOS](0017-macos-backend-implementation.md).
+
+## Publication
+
+Build x86_64 and aarch64 on Linux GNU, macOS and Windows MSVC from a single
+revision. Stage one manifest per target and both architectures per native
+crate. The compiled program includes only its target. Keep generated resources
+out of Git. Build scripts only select staged inputs. Bootstrap binaries with
+embedding disabled before building the application.
+
+Publish `cageforge-helpers-TARGET.tar.xz` on Unix and
+`cageforge-helpers-TARGET.zip` on Windows under the exact version tag.
+The repository and version come from Cargo package metadata. The Linux
+archive uses the pinned Bubblewrap source built by `cageforge-bwrap` on
+the release baseline for each architecture. Use the same executable and
+digest in the CLI, native archives, Cargo packages and language bindings.
+Each helper archive has its own `.sha256` sidecar and a matching entry in
+`sha256.sum`. The CLI archives remain separate. Check the complete merged
+upload list and compare the draft's asset names, sizes and SHA-256 digests
+against the local files before publishing packages to registries.
+
+Validate all six archives, the Cargo packages, installed CLIs and a standalone
+application built from an isolated registry before publication. The application
+must work offline with no CLI, Cargo or checkout on its runtime search path.
+On Windows it explicitly installs and removes the sandbox. Recheck the
+packaged payloads before publishing with the trusted registry identity.

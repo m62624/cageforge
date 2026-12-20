@@ -15,6 +15,8 @@ use std::{fs::File, io, path::Path};
 use unix as native;
 #[cfg(windows)]
 use windows as native;
+#[cfg(windows)]
+pub use windows::{create_owner_directory, create_owner_file};
 
 /// Access an embedding requires for a host-owned directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,4 +80,17 @@ pub fn verify_owner_directory(
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     Err(OwnerDirectoryError::Unsupported)
+}
+
+/// Verify a regular file on a persistent Windows ACL volume by its open handle.
+#[cfg(windows)]
+pub fn verify_owner_file(
+    file: &File,
+    policy: OwnerDirectoryPolicy,
+) -> Result<(), OwnerDirectoryError> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(OwnerDirectoryError::Unsupported);
+    }
+    native::verify(file, &metadata, policy)
 }

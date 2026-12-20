@@ -24,7 +24,7 @@ use cageforge_backend_api::{BackendCapability, BackendDiagnostic, BackendRequest
 use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec, StdioSpec};
 use cageforge_config::Config;
 use cageforge_linux::{
-    BubblewrapFlag, FilesystemLoweringError, HardeningHelperSource, LinuxBackend,
+    BubblewrapFlag, BubblewrapOrigin, FilesystemLoweringError, HardeningHelperSource, LinuxBackend,
     LinuxBackendConfig, LinuxBackendConfigError, LinuxBackendError, LinuxHelperRuntimeFailureKind,
     LinuxHelperSetupFailureKind, NetworkCombinationError, SetupHandshakeError,
 };
@@ -1568,9 +1568,25 @@ fn backend_configuration_rejects_a_zero_default_timeout() {
 }
 
 #[test]
-fn incompatible_bubblewrap_reports_every_missing_flag_with_its_purpose() {
+fn failed_bubblewrap_help_preserves_the_exit_status() {
     let config = LinuxBackendConfig::new()
         .with_bubblewrap_path("/bin/false")
+        .with_hardening_helper_path(env!("CARGO_BIN_EXE_cageforge-linux-helper"));
+
+    match LinuxBackend::new(config) {
+        Err(LinuxBackendError::BubblewrapHelpFailed {
+            origin: BubblewrapOrigin::Explicit,
+            status,
+        }) => assert_eq!(status.code(), Some(1)),
+        Err(error) => panic!("unexpected error: {error}"),
+        Ok(_) => panic!("an unsuccessful help probe must be rejected"),
+    }
+}
+
+#[test]
+fn incompatible_bubblewrap_reports_every_missing_flag_with_its_purpose() {
+    let config = LinuxBackendConfig::new()
+        .with_bubblewrap_path("/bin/true")
         .with_hardening_helper_path(env!("CARGO_BIN_EXE_cageforge-linux-helper"));
 
     let error = match LinuxBackend::new(config) {

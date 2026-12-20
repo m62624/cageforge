@@ -9,6 +9,82 @@ use thiserror::Error;
 
 use crate::BackendCapability;
 
+/// Failures while locating, authenticating or preparing native resources.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum HelperError {
+    /// The host has no local installation.
+    #[error(
+        "No native helpers in {0:?}. Enable embedded-helpers, download the matching release or build from source. {1}"
+    )]
+    Missing(PathBuf, String),
+    /// This checkout has no release payload.
+    #[error(
+        "Native resources unavailable. Prepare the checkout with ci/dist/prepare-native-helpers.py or use a published build. {0}"
+    )]
+    Unavailable(String),
+    /// No application data directory can be selected safely.
+    #[error("Select an absolute helper directory")]
+    Directory,
+    /// The path is not suitable for trusted executable storage.
+    #[error("Unsafe native helper path {0:?}")]
+    Unsafe(PathBuf),
+    /// Ownership or access to the selected native resource could not be verified.
+    #[error("Unsafe native helper permissions at {0:?}: {1}")]
+    Permissions(
+        PathBuf,
+        #[source] cageforge_permissions::OwnerDirectoryError,
+    ),
+    /// A file differs from the pinned bytes.
+    #[error("Native helper integrity check failed for {0}")]
+    Checksum(String),
+    /// Existing resources have no independent proof of origin.
+    #[error("Native helper set does not match trusted pins")]
+    Untrusted,
+    /// Unknown schema, wrong files, or malformed data.
+    #[error("Invalid native helper manifest")]
+    InvalidManifest,
+    /// Malformed metadata.
+    #[error("Cannot read native helper metadata: {0}")]
+    Metadata(#[from] serde_json::Error),
+    /// Incompatible release.
+    #[error("Incompatible native helper version {0}")]
+    Version(String),
+    /// Incompatible architecture or executable format.
+    #[error("Incompatible native helper target or executable {0}")]
+    Target(String),
+    /// Existing files require explicit repair.
+    #[error(
+        "Conflicting or incomplete helpers in {0:?}. Use --replace to repair a managed installation"
+    )]
+    Conflict(PathBuf),
+    /// The component is needed for teardown.
+    #[error("Keep a verified Windows setup source available for uninstall")]
+    InUse,
+    /// Filesystem or process error.
+    #[error("Native helper I/O failed: {0}")]
+    Io(#[from] std::io::Error),
+    /// Networking is not enabled in this build.
+    #[error("Enable the download-helpers feature to download helpers")]
+    DownloadDisabled,
+    /// HTTPS failed.
+    #[cfg(feature = "download-helpers")]
+    #[error("Helper download failed: {0}")]
+    Download(#[source] Box<ureq::Error>),
+    /// Unexpected archive format, size or entries.
+    #[error("Invalid native helper archive")]
+    Archive,
+    /// Cargo is required only for an explicit source build.
+    #[error("Could not start Cargo: {0}")]
+    Cargo(#[source] std::io::Error),
+    /// Cargo failed to build the selected binaries.
+    #[error("Native helper build failed with {0}")]
+    Build(std::process::ExitStatus),
+    /// Never run an arbitrary build script with elevated privileges.
+    #[error("Build helpers from a trusted checkout as a regular user")]
+    Elevated,
+}
+
 /// Common failures at the portable backend contract boundary.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum BackendContractError {
@@ -167,6 +243,30 @@ pub enum ProcessAccessError {
         #[source]
         source: std::io::Error,
     },
+}
+
+impl HelperError {
+    /// Stable code for command-line and host diagnostics.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Checksum(_) => "helper_checksum_mismatch",
+            Self::Untrusted => "helper_untrusted",
+            Self::Unsafe(_) | Self::Permissions(..) | Self::Directory => "helper_unsafe_path",
+            Self::InvalidManifest | Self::Metadata(_) => "helper_invalid_manifest",
+            Self::Missing(..) => "helper_not_found",
+            Self::Version(_) => "helper_version_mismatch",
+            Self::Target(_) => "helper_target_mismatch",
+            Self::Conflict(_) => "helper_conflict",
+            Self::InUse => "helper_in_use",
+            Self::DownloadDisabled | Self::Unavailable(_) => "helper_unavailable",
+            Self::Archive => "helper_invalid_archive",
+            #[cfg(feature = "download-helpers")]
+            Self::Download(_) => "helper_download_failed",
+            Self::Build(_) | Self::Elevated => "helper_build_failed",
+            Self::Cargo(_) => "helper_cargo_unavailable",
+            Self::Io(_) => "helper_io",
+        }
+    }
 }
 
 impl SandboxExecutionError {

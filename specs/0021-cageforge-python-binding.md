@@ -6,7 +6,7 @@ to check a TOML profile with `Cageforge.check_toml`. For preflight, review
 context manager inside the sandbox context so the process closes first.
 The CPython package includes the native PyO3 adapter and TOML support.
 
-- Build one resource set per wheel target. Use `linux-bundled-bubblewrap` only for the Linux resource.
+- Build one resource set per wheel target. Keep Linux Bubblewrap in the wheel resource directory, with no second copy in the CPython extension or adapter.
 - Release the GIL for blocking calls. Keep errors typed until the detached operation finishes.
 - Generate the type stub from the same API that ships in the wheel.
 
@@ -134,3 +134,10 @@ language surface without adding a separate CLI runnable-smoke step.
 The generated `_cageforge.pyi` file is a checked-in release artifact. Any
 public binding change must regenerate it and fail CI if the committed stub is
 out of date.
+
+## Native helper distribution
+
+Stage the verified native set for the wheel target and keep executable
+permissions on Unix. The Python extension uses its packaged resources.
+No external CLI or runtime download is required.
+See the [resource lifecycle](0027-native-helper-distribution.md).

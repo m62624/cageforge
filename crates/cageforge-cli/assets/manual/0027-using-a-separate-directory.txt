@@ -1,0 +1,10 @@
+Use helpers embedded --directory PATH to provision another application. Give
+an absolute path in a private directory outside the workload. Check it with
+helpers verify --directory PATH. This selection lasts for one command. Later
+commands still use their default directory unless you repeat the flag.
+
+If you already have the official helper archive, unpack its contents
+directly into the selected directory. Keep the executable permissions and
+verify the files there. A directory containing just the verified files can
+be used without creating a cache record. You manage removal of that
+directory.

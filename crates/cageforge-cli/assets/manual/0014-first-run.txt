@@ -1,4 +1,16 @@
-Use a CLI with bundled Bubblewrap or install a compatible bwrap on the host.
-If launch fails, check the reported operation. The host must allow the
-sandbox to create namespaces, mount procfs and drop capabilities. WSL1 lacks
-the required isolation.
+Use the release CLI as your normal user. It carries the launcher and a
+Bubblewrap fallback. Run {cli} doctor before changing permissions.
+If the host prevents user namespaces, mounting procfs or dropping
+capabilities, downloading another helper will not fix that restriction. WSL1
+lacks the required isolation.
+
+An optional offline socket warning concerns explicit Unix socket grants. A
+command that needs no such grant can still run offline. If the policy
+requires one, use check with that policy on the destination host. Cageforge
+rejects the request when the kernel cannot enforce it.
+
+Before uninstalling, use helpers remove --yes if you want to clear the
+current cache. Then use brew uninstall {cli} or
+cargo uninstall {cli} for that package manager. For the shell
+installer or a manual extraction, remove the installed CLI executable. A
+system installation of Bubblewrap remains available to other applications.

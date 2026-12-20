@@ -3,21 +3,11 @@
 # Copyright 2022-2024, axodotdev
 # SPDX-License-Identifier: MIT or Apache-2.0
 #
-# Test the same local and global artifacts on packaging PRs and tagged releases.
-name: CLI packages
+name: CLI release
 permissions:
   contents: read
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/bin-release.yml
-      - ci/build-windows-dist.py
-      - ci/check-dist.py
-      - ci/test-windows-installer.ps1
-      - ci/homebrew-manual.rb
-      - crates/cageforge-cli/Cargo.toml
-      - crates/cageforge-cli/wix/**
   workflow_call:
     inputs:
       tag:
@@ -25,260 +15,19 @@ on:
         type: string
 
 jobs:
-  # Run 'dist plan' (or host) to determine what tasks we need to do
-  plan:
-    runs-on: "ubuntu-22.04"
-    outputs:
-      val: ${{ steps.plan.outputs.manifest }}
+  packages:
+    uses: ./.github/workflows/cli-packages.yml
+    with:
       tag: ${{ inputs.tag }}
-      tag-flag: ${{ inputs.tag && format('--tag={0}', inputs.tag) || '' }}
-      publishing: ${{ github.event_name == 'push' && inputs.tag != '' }}
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag || github.sha }}
-          persist-credentials: false
-          submodules: recursive
-      - name: Install dist
-        shell: bash
-        run: bash ci/install-dist.sh
-      - name: Cache dist
-        uses: actions/upload-artifact@v7
-        with:
-          name: cargo-dist-cache
-          path: ~/.cargo/bin/dist
-      - id: plan
-        env:
-          TAG: ${{ inputs.tag }}
-        run: |
-          if [[ -n "$TAG" ]]; then
-            dist host --steps=create --tag="$TAG" --output-format=json > plan-dist-manifest.json
-          else
-            dist plan --output-format=json > plan-dist-manifest.json
-          fi
-          echo "dist ran successfully"
-          cat plan-dist-manifest.json
-          echo "manifest=$(jq -c "." plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
-      - name: "Upload dist-manifest.json"
-        uses: actions/upload-artifact@v7
-        with:
-          name: artifacts-plan-dist-manifest
-          path: plan-dist-manifest.json
-
-  # Build and packages all the platform-specific things
-  build-local-artifacts:
-    name: build-local-artifacts (${{ join(matrix.targets, ', ') }})
-    # Let the initial task tell us to not run (currently very blunt)
-    needs:
-      - plan
-    if: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix.include != null }}
-    strategy:
-      fail-fast: false
-      # Target platforms/runners are computed by dist in create-release.
-      # Each member of the matrix has the following arguments:
-      #
-      # - runner: the github runner
-      # - dist-args: cli flags to pass to dist
-      # - install-dist: expression to run to install dist on the runner
-      #
-      # Typically there will be:
-      # - 1 "global" task that builds universal installers
-      # - N "local" tasks that build each platform's binaries and platform-specific installers
-      matrix: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix }}
-    runs-on: ${{ matrix.runner }}
-    container: ${{ matrix.container && matrix.container.image || null }}
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      BUILD_MANIFEST_NAME: target/distrib/${{ join(matrix.targets, '-') }}-dist-manifest.json
-    steps:
-      - name: enable windows longpaths
-        run: |
-          git config --global core.longpaths true
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag || github.sha }}
-          persist-credentials: false
-          submodules: recursive
-      - name: Install Rust non-interactively if not already installed
-        if: ${{ matrix.container }}
-        run: |
-          if ! command -v cargo > /dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-            echo "$HOME/.cargo/bin" >> $GITHUB_PATH
-          fi
-      - name: Install dist
-        run: ${{ matrix.install_dist.run }}
-      # Get the dist-manifest
-      - name: Fetch local artifacts
-        uses: actions/download-artifact@v8
-        with:
-          name: artifacts-plan-dist-manifest
-          path: target/distrib/
-          merge-multiple: true
-      - name: Install dependencies
-        run: |
-          ${{ matrix.packages_install }}
-      # The checked-in WiX template uses the v3 candle and light tools.
-      - name: Install WiX v3 (Windows, for the .msi installer)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $url = "https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip"
-          $dest = "$env:RUNNER_TEMP\wix3"
-          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\wix3.zip"
-          if ((Get-FileHash "$env:RUNNER_TEMP\wix3.zip").Hash -ne "6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31") {
-            throw "Unexpected WiX 3.14.1 archive"
-          }
-          Expand-Archive -Path "$env:RUNNER_TEMP\wix3.zip" -DestinationPath $dest -Force
-          if (-not (Test-Path "$dest\candle.exe")) { throw "candle.exe missing after WiX install" }
-          Add-Content -Path $env:GITHUB_PATH -Value $dest
-      - uses: actions/setup-python@v7
-        if: runner.os == 'Windows'
-        with:
-          python-version: '3.13'
-      - name: Build Windows ZIP and MSI from the dist manifest
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: python ci/build-windows-dist.py --target=${{ matrix.targets[0] }} ${{ needs.plan.outputs.tag-flag }}
-      - name: Build artifacts
-        if: runner.os != 'Windows'
-        run: |
-          dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
-          archive="cageforge-cli-${{ matrix.targets[0] }}"
-          tar -xJf "target/distrib/$archive.tar.xz" -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/$archive/cageforge-cli" --version
-          "$RUNNER_TEMP/$archive/cageforge-cli" manual --format man > "$RUNNER_TEMP/cageforge-cli.1"
-          test -s "$RUNNER_TEMP/cageforge-cli.1"
-      - id: cargo-dist
-        name: Post-build
-        # We force bash here just because github makes it really hard to get values up
-        # to "real" actions without writing to env-vars, and writing to env-vars has
-        # inconsistent syntax between shell and powershell.
-        shell: bash
-        run: |
-          # Parse out what we just built and upload it to scratch storage
-          echo "paths<<EOF" >> "$GITHUB_OUTPUT"
-          dist print-upload-files-from-manifest --manifest dist-manifest.json >> "$GITHUB_OUTPUT"
-          echo "EOF" >> "$GITHUB_OUTPUT"
-
-          cp dist-manifest.json "$BUILD_MANIFEST_NAME"
-      - name: "Upload artifacts"
-        uses: actions/upload-artifact@v7
-        with:
-          if-no-files-found: error
-          name: artifacts-build-local-${{ join(matrix.targets, '_') }}
-          path: |
-            ${{ steps.cargo-dist.outputs.paths }}
-            ${{ env.BUILD_MANIFEST_NAME }}
-
-  # Build and package all the platform-agnostic(ish) things
-  build-global-artifacts:
-    needs:
-      - plan
-      - build-local-artifacts
-    runs-on: "ubuntu-22.04"
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      BUILD_MANIFEST_NAME: target/distrib/global-dist-manifest.json
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag || github.sha }}
-          persist-credentials: false
-          submodules: recursive
-      - name: Install cached dist
-        uses: actions/download-artifact@v8
-        with:
-          name: cargo-dist-cache
-          path: ~/.cargo/bin/
-      - run: chmod +x ~/.cargo/bin/dist
-      # Get all the local artifacts for the global tasks to use (for e.g. checksums)
-      - name: Fetch local artifacts
-        uses: actions/download-artifact@v8
-        with:
-          pattern: artifacts-*
-          path: target/distrib/
-          merge-multiple: true
-      - id: cargo-dist
-        shell: bash
-        run: |
-          dist build ${{ needs.plan.outputs.tag-flag }} --output-format=json "--artifacts=global" > dist-manifest.json
-          echo "dist ran successfully"
-
-          # Update the formula before uploading it to the release and tap.
-          formula=$(ruby ci/homebrew-manual.rb dist-manifest.json)
-          ruby -c "$formula"
-          python3 ci/check-dist.py target/distrib dist-manifest.json
-
-          # Parse out what we just built and upload it to scratch storage
-          echo "paths<<EOF" >> "$GITHUB_OUTPUT"
-          jq --raw-output ".upload_files[]" dist-manifest.json >> "$GITHUB_OUTPUT"
-          echo "EOF" >> "$GITHUB_OUTPUT"
-
-          cp dist-manifest.json "$BUILD_MANIFEST_NAME"
-      - name: "Upload artifacts"
-        uses: actions/upload-artifact@v7
-        with:
-          if-no-files-found: error
-          name: artifacts-build-global
-          path: |
-            ${{ steps.cargo-dist.outputs.paths }}
-            ${{ env.BUILD_MANIFEST_NAME }}
-  verify-packages:
-    needs: [plan, build-global-artifacts]
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag || github.sha }}
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: artifacts-*
-          path: artifacts
-          merge-multiple: true
-      - name: Verify all files downloaded from Actions against the release plan
-        run: python3 ci/check-dist.py artifacts artifacts/global-dist-manifest.json
-
-  verify-windows:
-    needs: [plan, verify-packages]
-    timeout-minutes: 6
-    strategy:
-      matrix:
-        include:
-          - target: x86_64-pc-windows-msvc
-            runner: windows-2025
-          - target: aarch64-pc-windows-msvc
-            runner: windows-11-arm
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag || github.sha }}
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          name: artifacts-build-local-${{ matrix.target }}
-          path: artifacts
-      - uses: actions/download-artifact@v8
-        with:
-          name: artifacts-build-global
-          path: artifacts
-      - name: Test ZIP, generated PowerShell installer and MSI upgrade
-        shell: pwsh
-        env:
-          CAGEFORGE_INSTALL_TEST_RUNNER: ${{ runner.environment }}
-        run: ./ci/test-windows-installer.ps1 -Target ${{ matrix.target }}
 
   host:
     permissions:
       contents: write
-    needs: [plan, verify-windows, publish-homebrew-formula]
+    needs: [packages, publish-homebrew-formula]
     if: >-
-      always() && needs.plan.outputs.publishing == 'true' &&
-      needs.verify-windows.result == 'success' &&
+      always() && github.event_name == 'push' && inputs.tag != '' &&
+      needs.packages.result == 'success' && needs.packages.outputs.windows == 'success' &&
+      needs.packages.outputs.consumer == 'success' &&
       (needs.publish-homebrew-formula.result == 'success' || needs.publish-homebrew-formula.result == 'skipped')
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -291,12 +40,13 @@ jobs:
           ref: ${{ inputs.tag || github.sha }}
           persist-credentials: false
           submodules: recursive
-      - name: Install cached dist
+      - name: Fetch the planner's dist archive
         uses: actions/download-artifact@v8
         with:
           name: cargo-dist-cache
-          path: ~/.cargo/bin/
-      - run: chmod +x ~/.cargo/bin/dist
+          path: ${{ runner.temp }}/dist-archive/
+      - name: Install and verify cached dist
+        run: python3 ci/dist/install-dist.py --cached
       # Fetch artifacts from scratch-storage
       - name: Fetch artifacts
         uses: actions/download-artifact@v8
@@ -307,7 +57,7 @@ jobs:
       - id: host
         shell: bash
         run: |
-          dist host ${{ needs.plan.outputs.tag-flag }} --steps=upload --steps=release --output-format=json > dist-manifest.json
+          dist host --tag="${{ inputs.tag }}" --steps=upload --steps=release --output-format=json > dist-manifest.json
           echo "artifacts uploaded and released successfully"
           cat dist-manifest.json
           echo "manifest=$(jq -c "." dist-manifest.json)" >> "$GITHUB_OUTPUT"
@@ -325,7 +75,7 @@ jobs:
           path: artifacts
           merge-multiple: true
       - name: Recheck the exact files destined for GitHub Releases
-        run: python3 ci/check-dist.py artifacts artifacts/global-dist-manifest.json
+        run: python3 ci/dist/check-dist.py artifacts artifacts/global-dist-manifest.json --final
       - name: Cleanup
         run: |
           # Remove the granular manifests
@@ -335,7 +85,6 @@ jobs:
           PRERELEASE_FLAG: "${{ fromJson(steps.host.outputs.manifest).announcement_is_prerelease && '--prerelease' || '' }}"
           ANNOUNCEMENT_TITLE: "${{ fromJson(steps.host.outputs.manifest).announcement_title }}"
           ANNOUNCEMENT_BODY: "${{ fromJson(steps.host.outputs.manifest).announcement_github_body }}"
-          RELEASE_COMMIT: "${{ github.sha }}"
         run: |
           # Write and read notes from a file to avoid quoting breaking things
           echo "$ANNOUNCEMENT_BODY" > $RUNNER_TEMP/notes.txt
@@ -343,19 +92,34 @@ jobs:
           # Keep the release private until the outer workflow has prepended the
           # changelog. The final publish job flips this existing release to
           # public; it does not re-upload these artifacts.
-          gh release create "${{ needs.plan.outputs.tag }}" --draft --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" artifacts/*
+          gh release create "${{ inputs.tag }}" --draft --target "$(git rev-parse HEAD)" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" artifacts/*
+
+      - name: Verify the GitHub draft before registry publication
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh release view "$TAG" --json isDraft,assets > draft.json &&
+              python3 ci/dist/check-dist.py --draft artifacts draft.json; then
+              exit 0
+            fi
+            if [[ "$attempt" != 3 ]]; then sleep 5; fi
+          done
+          exit 1
 
   publish-homebrew-formula:
-    needs: [plan, verify-windows]
+    needs: packages
     runs-on: "ubuntu-22.04"
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      PLAN: ${{ needs.plan.outputs.val }}
+      PLAN: ${{ needs.packages.outputs.plan }}
       GITHUB_USER: "github-actions[bot]"
       GITHUB_EMAIL: "41898282+github-actions[bot]@users.noreply.github.com"
     if: >-
-      needs.plan.outputs.publishing == 'true' &&
-      (!fromJson(needs.plan.outputs.val).announcement_is_prerelease || fromJson(needs.plan.outputs.val).publish_prereleases)
+      github.event_name == 'push' && inputs.tag != '' &&
+      needs.packages.result == 'success' && needs.packages.outputs.windows == 'success' &&
+      needs.packages.outputs.consumer == 'success' &&
+      (!fromJson(needs.packages.outputs.plan).announcement_is_prerelease || fromJson(needs.packages.outputs.plan).publish_prereleases)
     steps:
       - uses: actions/checkout@v7
         with:
@@ -396,7 +160,7 @@ jobs:
 
   announce:
     needs:
-      - plan
+      - packages
       - host
       - publish-homebrew-formula
     # use "always() && ..." to allow us to wait for all publish jobs while

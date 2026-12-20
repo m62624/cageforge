@@ -1,0 +1,15 @@
+The default is %LOCALAPPDATA%\Cageforge\helpers\VERSION\TARGET. The helper
+ZIP contains cageforge-windows-setup.exe and
+cageforge-windows-command-runner.exe. Keep the pair from one release and
+architecture together. The portable CLI ZIP also includes cageforge-cli.exe.
+
+Prepare the cache as the user who will run Cageforge. A cache created by
+another account fails ownership checks, even if you can read the files.
+Choose an empty directory under your own account to recover. Cageforge
+leaves ownership and permissions on existing entries unchanged.
+
+Use setup install --helpers-dir PATH to select a verified official pair in
+an absolute directory for this operation. The path selects the source of the
+two executables. Protected copies go under %ProgramData%\Cageforge. You can
+also select a verified pair for setup uninstall. Neither operation registers
+PATH as a new default. Ordinary runs use the protected installation.

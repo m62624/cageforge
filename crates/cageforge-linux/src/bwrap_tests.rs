@@ -299,7 +299,7 @@ fn pinned_bubblewrap_keeps_the_validated_file_after_path_replacement() {
     let selected_file = File::open(&binary).expect("open selected executable");
     let selection = super::BubblewrapSelection {
         path: binary.clone(),
-        bundled: true,
+        origin: super::BubblewrapOrigin::Bundled,
         identity: super::file_identity(&selected_file).expect("selected executable identity"),
     };
     let pinned = super::open_pinned(&selection).expect("pin bundled executable");
@@ -325,7 +325,7 @@ fn pinned_bubblewrap_keeps_an_immutable_snapshot_after_in_place_mutation() {
     let selected_file = File::open(&binary).expect("open selected executable");
     let selection = super::BubblewrapSelection {
         path: binary.clone(),
-        bundled: true,
+        origin: super::BubblewrapOrigin::Bundled,
         identity: super::file_identity(&selected_file).expect("selected executable identity"),
     };
     let pinned = super::open_pinned(&selection).expect("pin bundled executable");
@@ -350,7 +350,7 @@ fn pinned_bubblewrap_snapshot_uses_a_read_only_launch_descriptor() {
     let selected_file = File::open(&binary).expect("open selected executable");
     let selection = super::BubblewrapSelection {
         path: binary,
-        bundled: true,
+        origin: super::BubblewrapOrigin::Bundled,
         identity: super::file_identity(&selected_file).expect("selected executable identity"),
     };
     let pinned = super::open_pinned(&selection).expect("pin bundled executable");
@@ -369,7 +369,7 @@ fn pinned_bubblewrap_rejects_a_replaced_path_before_launch() {
     let selected_file = File::open(&binary).expect("open selected executable");
     let selection = super::BubblewrapSelection {
         path: binary.clone(),
-        bundled: false,
+        origin: super::BubblewrapOrigin::System,
         identity: super::file_identity(&selected_file).expect("selected executable identity"),
     };
     fs::remove_file(&binary).expect("remove selected path");

@@ -9,8 +9,9 @@ the complete descendant process boundary.
 
 Use the [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
 for runtime paths and platform settings. Source builds of the Rust JNI adapter
-include TOML support. Omit `--features config`. Only Linux builds that package
-Bubblewrap need `--features linux-bundled-bubblewrap`.
+include TOML support. Omit `--features config`. The JAR supplies `bwrap` as a separate
+Linux resource. Leave `linux-bundled-bubblewrap` off when building the JNI
+adapter for that package.
 
 ## Install
 

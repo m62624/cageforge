@@ -36,7 +36,12 @@ pub struct MacosBackend {
 
 impl MacosBackend {
     /// Constructs a backend after validating the fixed Seatbelt executable.
-    pub fn new(config: MacosBackendConfig) -> Result<Self, MacosBackendError> {
+    pub fn new(mut config: MacosBackendConfig) -> Result<Self, MacosBackendError> {
+        if config.automatic
+            && let Some(set) = crate::helpers().automatic()?
+        {
+            config = config.with_helpers(&set)?;
+        }
         let path = config.seatbelt_executable().to_path_buf();
         let metadata = fs::symlink_metadata(&path).map_err(|source| {
             MacosBackendError::SeatbeltExecutable {
@@ -173,7 +178,25 @@ impl MacosBackend {
             .config
             .helper_executable()
             .map_err(|source| MacosBackendError::ProcessStart { source })?;
-        let session = launchd::Session::launch(&helper, &command, timeout, &stdio, gateway.take())?;
+        // launchd accepts a path. Keep a private copy of the checked bytes
+        // through XPC authentication so cache replacement cannot redirect it.
+        let snapshot = if let Some(set) = &self.config.helpers {
+            use std::os::unix::fs::PermissionsExt;
+            let bytes = set.verified_bytes("cageforge-macos-helper")?;
+            let mut temp =
+                tempfile::NamedTempFile::new_in(set.directory()).map_err(crate::HelperError::Io)?;
+            std::io::Write::write_all(&mut temp, &bytes).map_err(crate::HelperError::Io)?;
+            temp.as_file()
+                .set_permissions(std::fs::Permissions::from_mode(0o500))
+                .map_err(crate::HelperError::Io)?;
+            Some(temp.into_temp_path())
+        } else {
+            None
+        };
+        let path = snapshot
+            .as_ref()
+            .map_or(helper.as_path(), |file| file.as_ref());
+        let session = launchd::Session::launch(path, &command, timeout, &stdio, gateway.take())?;
         Ok(MacosChild::from_session(session, collector))
     }
 

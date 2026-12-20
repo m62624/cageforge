@@ -2,11 +2,12 @@
 
 //! Typed Linux report fixtures; no native operations are performed.
 
+use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 
 use cageforge::{
-    BackendDiagnostic, ExecutableSnapshotOperation, FilesystemLoweringError,
-    LinuxBackendError as Error, LinuxExecutable, LinuxHelperRuntimeFailure,
+    BackendDiagnostic, BubblewrapOrigin, ExecutableSnapshotOperation, FilesystemLoweringError,
+    GlibcVersion, LinuxBackendError as Error, LinuxExecutable, LinuxHelperRuntimeFailure,
     LinuxHelperRuntimeFailureKind, LinuxNamespace, LocalIpcFrameError, NetworkCombinationError,
     NetworkGatewayRuntimeError, NetworkGatewaySetupError, NetworkLoweringError,
     PolicyLoweringExpectation, SetupHandshakeError, StatusFrameError,
@@ -120,6 +121,29 @@ fn linux_extended_report_codes_have_individual_snapshots() {
             Error::BubblewrapIdentityFailed {
                 path: path(),
                 source: io(),
+            },
+        ),
+        (
+            "linux_bubblewrap_glibc_incompatible",
+            Error::BubblewrapGlibcIncompatible {
+                origin: BubblewrapOrigin::Bundled,
+                required: GlibcVersion {
+                    major: 2,
+                    minor: 38,
+                    patch: 0,
+                },
+                host: GlibcVersion {
+                    major: 2,
+                    minor: 35,
+                    patch: 0,
+                },
+            },
+        ),
+        (
+            "linux_bubblewrap_help_failed",
+            Error::BubblewrapHelpFailed {
+                origin: BubblewrapOrigin::System,
+                status: std::process::ExitStatus::from_raw(127 << 8),
             },
         ),
         (

@@ -84,7 +84,7 @@ pub(super) fn check_twenty_readers(network: NetworkPolicy) {
 fn independent_hosts_keep_the_surviving_file_policy() {
     if let Some(directory) = std::env::var_os(PEER_DIRECTORY) {
         let directory = PathBuf::from(directory);
-        let config = super::WindowsSetupConfig::new()
+        let config = super::test_setup_config()
             .with_state_directory(directory.join("state"))
             .unwrap()
             .with_setup_helper_path(PathBuf::from(env!("CARGO_BIN_EXE_cageforge-windows-setup")))

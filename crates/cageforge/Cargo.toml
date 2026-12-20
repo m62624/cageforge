@@ -24,7 +24,9 @@ targets = [
 ]
 
 [features]
-default = []
+embedded-helpers = ["cageforge-linux/embedded-helpers", "cageforge-macos/embedded-helpers", "cageforge-windows/embedded-helpers"]
+download-helpers = ["cageforge-linux/download-helpers", "cageforge-macos/download-helpers", "cageforge-windows/download-helpers"]
+default = ["embedded-helpers"]
 config = ["dep:cageforge-config"]
 network-runtime = ["cageforge-network-proxy/runtime"]
 linux-bundled-bubblewrap = ["cageforge-linux/bundled-bubblewrap"]

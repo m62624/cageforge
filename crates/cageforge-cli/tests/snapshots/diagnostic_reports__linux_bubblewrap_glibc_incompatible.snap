@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_bubblewrap_glibc_incompatible] Bundled Bubblewrap requires glibc 2.38 or newer. The host uses glibc 2.35. Use a compatible Bubblewrap package from your distribution or rebuild it for this host.
+  stage: prepare backend
+  platform: linux
+  operation: verify_launcher
+  decision source: unknown
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "linux_bubblewrap_glibc_incompatible",
+  "decision_source": "unknown",
+  "message": "Bundled Bubblewrap requires glibc 2.38 or newer. The host uses glibc 2.35. Use a compatible Bubblewrap package from your distribution or rebuild it for this host.",
+  "operation": "verify_launcher",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

@@ -16,7 +16,18 @@ dist = false
 name = "cageforge_backend_api"
 path = "src/lib.rs"
 
+[features]
+download-helpers = ["dep:ureq", "dep:tar", "dep:lzma-rust2", "dep:zip"]
+
 [dependencies]
+cageforge-permissions.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+fs2 = "0.4.3"
+ureq = { version = "3.1", optional = true, default-features = false, features = ["rustls"] }
+tar = { version = "0.4.44", optional = true, default-features = false }
+lzma-rust2 = { version = "0.15", optional = true, default-features = false, features = ["std", "xz"] }
+zip = { version = "6", optional = true, default-features = false }
 cageforge-command.workspace = true
 cageforge-path.workspace = true
 cageforge-policy.workspace = true
@@ -25,8 +36,11 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Security_Authentication_Identity"] }
+windows-sys = { workspace = true, features = ["Win32_Security_Authentication_Identity", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_Foundation"] }
 
 [dev-dependencies]
 pretty_assertions.workspace = true

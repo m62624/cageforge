@@ -132,7 +132,7 @@ jobs:
 
   jvm:
     name: Build JVM artifact
-    needs: [prepare, tests, tag]
+    needs: [prepare, tests, tag, dist]
     uses: ./.github/workflows/jvm-release.yml
     with:
       tag: ${{ needs.prepare.outputs.tag }}
@@ -200,7 +200,7 @@ jobs:
 
   python:
     name: Build Python artifacts
-    needs: [prepare, tests, tag]
+    needs: [prepare, tests, tag, dist]
     uses: ./.github/workflows/python-release.yml
     with:
       tag: ${{ needs.prepare.outputs.tag }}
@@ -305,15 +305,26 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
             build-essential pkg-config libcap-dev
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: helpers-*
+          path: target/native-helpers
+      - uses: actions/download-artifact@v8
+        with:
+          name: tested-cargo-registry
+          path: target/verified-registry
       - name: Verify the versioned workspace publish plan
-        run: cargo publish --workspace --dry-run --locked
+        run: |
+          python3 ci/dist/prepare-native-helpers.py --stage-all target/native-helpers
+          python3 ci/dist/check-helper-packages.py --compare target/verified-registry
+          cargo publish --workspace --dry-run --locked --allow-dirty
       - name: Authenticate with crates.io trusted publishing
         id: auth
         uses: rust-lang/crates-io-auth-action@v1
       - name: Publish with trusted publishing token
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish --workspace --locked
+        run: cargo publish --workspace --locked --allow-dirty
 
   sync:
     name: Open version-sync PR
@@ -338,7 +349,7 @@ jobs:
         run: |
           set -euo pipefail
           main=$(git rev-parse "refs/remotes/origin/$BASE_BRANCH")
-          plan=$(python3 ci/release-sync.py plan "$BASE_SHA" "$RC_SHA" "$main" "$VERSION")
+          plan=$(python3 ci/release/release-sync.py plan "$BASE_SHA" "$RC_SHA" "$main" "$VERSION")
           echo "mode=$plan" >> "$GITHUB_OUTPUT"
           echo "main=$main" >> "$GITHUB_OUTPUT"
           echo "Version sync for $main: $plan"

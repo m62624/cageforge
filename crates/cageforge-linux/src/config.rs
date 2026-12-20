@@ -11,6 +11,8 @@ use cageforge_network_proxy::GatewayConfig;
 /// Configuration for one Linux enforcement instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinuxBackendConfig {
+    pub(crate) helpers: Option<crate::NativeHelpers>,
+    pub(crate) automatic: bool,
     bubblewrap: BubblewrapSource,
     resource_directory: ResourceDirectorySource,
     hardening_helper: HardeningHelperSource,
@@ -64,6 +66,19 @@ pub enum ProcMountPolicy {
 }
 
 impl LinuxBackendConfig {
+    /// Bind the verified native files before creating a backend.
+    pub fn with_helpers(mut self, set: &crate::NativeHelpers) -> Result<Self, crate::HelperError> {
+        crate::helpers().validate(set)?;
+        self.hardening_helper =
+            HardeningHelperSource::Explicit(set.directory().join("cageforge-linux-helper"));
+        if set.files().iter().any(|f| f.name() == "bwrap") {
+            self.resource_directory = ResourceDirectorySource::Explicit(set.directory().to_owned());
+        }
+        self.automatic = false;
+        self.helpers = Some(set.clone());
+        Ok(self)
+    }
+
     /// Creates the secure default configuration.
     pub fn new() -> Self {
         Self::default()
@@ -89,24 +104,32 @@ impl LinuxBackendConfig {
 
     /// Uses the hardening helper next to the current executable.
     pub fn with_sibling_hardening_helper(mut self) -> Self {
+        self.automatic = false;
+        self.helpers = None;
         self.hardening_helper = HardeningHelperSource::Sibling;
         self
     }
 
     /// Uses the hardening helper from the resource directory.
     pub fn with_resource_hardening_helper(mut self) -> Self {
+        self.automatic = false;
+        self.helpers = None;
         self.hardening_helper = HardeningHelperSource::Resource;
         self
     }
 
     /// Prefers the sibling hardening helper and then the resource directory.
     pub fn with_sibling_then_resource_hardening_helper(mut self) -> Self {
+        self.automatic = false;
+        self.helpers = None;
         self.hardening_helper = HardeningHelperSource::SiblingThenResource;
         self
     }
 
     /// Uses a specific resource directory for bundled executables.
     pub fn with_resource_directory(mut self, path: impl Into<PathBuf>) -> Self {
+        self.automatic = false;
+        self.helpers = None;
         self.resource_directory = ResourceDirectorySource::Explicit(path.into());
         self
     }
@@ -119,6 +142,8 @@ impl LinuxBackendConfig {
 
     /// Uses an explicitly selected in-sandbox hardening helper.
     pub fn with_hardening_helper_path(mut self, path: impl Into<PathBuf>) -> Self {
+        self.automatic = false;
+        self.helpers = None;
         self.hardening_helper = HardeningHelperSource::Explicit(path.into());
         self
     }
@@ -215,6 +240,8 @@ impl LinuxBackendConfig {
 impl Default for LinuxBackendConfig {
     fn default() -> Self {
         Self {
+            helpers: None,
+            automatic: true,
             bubblewrap: BubblewrapSource::SystemThenBundled,
             resource_directory: ResourceDirectorySource::Sibling,
             hardening_helper: HardeningHelperSource::SiblingThenResource,

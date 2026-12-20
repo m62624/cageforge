@@ -19,6 +19,9 @@ pub struct WindowsBackendConfig {
 /// Settings used to locate and provision the elevated Windows boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowsSetupConfig {
+    pub(crate) digests: Option<[[u8; 32]; 2]>,
+    pub(crate) helpers: Option<crate::NativeHelpers>,
+    pub(crate) automatic: bool,
     state_directory: WindowsStateDirectorySource,
     setup_helper: SetupHelperSource,
     command_runner: CommandRunnerSource,
@@ -58,6 +61,12 @@ pub enum CommandRunnerSource {
 }
 
 impl WindowsBackendConfig {
+    /// Require the installed setup to match this verified pair.
+    pub fn with_helpers(mut self, set: &crate::NativeHelpers) -> Result<Self, crate::HelperError> {
+        self.setup = self.setup.with_helpers(set)?;
+        Ok(self)
+    }
+
     /// Creates the secure default configuration.
     pub fn new() -> Self {
         Self::default()
@@ -114,6 +123,32 @@ impl Default for WindowsBackendConfig {
 }
 
 impl WindowsSetupConfig {
+    /// Pin both SHA-256 values from the host's trusted build or package.
+    /// Never calculate these pins from the installation being verified.
+    pub fn with_helper_digests(mut self, setup: [u8; 32], runner: [u8; 32]) -> Self {
+        self.automatic = false;
+        self.digests = Some([setup, runner]);
+        self
+    }
+
+    /// Select and pin a verified source pair for this configuration.
+    ///
+    /// This does not provision protected copies. Install the selected pair
+    /// explicitly and use the same trust configuration for later checks.
+    /// A different source directory does not create a second setup root.
+    pub fn with_helpers(mut self, set: &crate::NativeHelpers) -> Result<Self, crate::HelperError> {
+        crate::helpers().validate(set)?;
+        self.digests = None;
+        self.setup_helper =
+            SetupHelperSource::Explicit(set.directory().join("cageforge-windows-setup.exe"));
+        self.command_runner = CommandRunnerSource::Explicit(
+            set.directory().join("cageforge-windows-command-runner.exe"),
+        );
+        self.automatic = false;
+        self.helpers = Some(set.clone());
+        Ok(self)
+    }
+
     /// Creates the secure default setup configuration.
     pub fn new() -> Self {
         Self::default()
@@ -134,6 +169,8 @@ impl WindowsSetupConfig {
 
     /// Uses the setup helper next to the current executable.
     pub fn with_sibling_setup_helper(mut self) -> Self {
+        self.automatic = false;
+        self.helpers = None;
         self.setup_helper = SetupHelperSource::Sibling;
         self
     }
@@ -141,6 +178,8 @@ impl WindowsSetupConfig {
     /// Uses a release-packaged helper resolved by the `bundled-helpers`
     /// resource layout.
     pub fn with_bundled_setup_helper(mut self) -> Self {
+        self.automatic = false;
+        self.helpers = None;
         self.setup_helper = SetupHelperSource::Bundled;
         self
     }
@@ -154,6 +193,8 @@ impl WindowsSetupConfig {
         if !path.is_absolute() {
             return Err(WindowsBackendConfigError::RelativeSetupHelper { path });
         }
+        self.automatic = false;
+        self.helpers = None;
         self.setup_helper = SetupHelperSource::Explicit(path);
         Ok(self)
     }
@@ -186,6 +227,8 @@ impl WindowsSetupConfig {
 
     /// Uses the command runner next to the current executable.
     pub fn with_sibling_command_runner(mut self) -> Self {
+        self.automatic = false;
+        self.helpers = None;
         self.command_runner = CommandRunnerSource::Sibling;
         self
     }
@@ -193,6 +236,8 @@ impl WindowsSetupConfig {
     /// Uses a release-packaged command runner resolved by the
     /// `bundled-helpers` resource layout.
     pub fn with_bundled_command_runner(mut self) -> Self {
+        self.automatic = false;
+        self.helpers = None;
         self.command_runner = CommandRunnerSource::Bundled;
         self
     }
@@ -206,6 +251,8 @@ impl WindowsSetupConfig {
         if !path.is_absolute() {
             return Err(WindowsBackendConfigError::RelativeCommandRunner { path });
         }
+        self.automatic = false;
+        self.helpers = None;
         self.command_runner = CommandRunnerSource::Explicit(path);
         Ok(self)
     }
@@ -227,6 +274,9 @@ impl WindowsSetupConfig {
 impl Default for WindowsSetupConfig {
     fn default() -> Self {
         Self {
+            helpers: None,
+            automatic: true,
+            digests: None,
             state_directory: WindowsStateDirectorySource::ProgramData,
             setup_helper: default_setup_helper_source(),
             command_runner: default_command_runner_source(),

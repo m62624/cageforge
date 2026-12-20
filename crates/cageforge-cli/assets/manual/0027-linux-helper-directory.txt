@@ -1,0 +1,22 @@
+The default is $XDG_DATA_HOME/cageforge/helpers/VERSION/TARGET. Without an
+absolute XDG data directory, use
+$HOME/.local/share/cageforge/helpers/VERSION/TARGET. Run
+{cli} helpers as the account that will launch the workload. A
+service account may have a different home from your interactive shell.
+
+The Linux helper archive contains cageforge-linux-helper, bwrap and
+bwrap.sha256. Keep all three when distributing the fallback. A compatible
+system Bubblewrap can still be selected. Run doctor to see which executable
+was chosen. Preparing the backend through doctor or check can populate the
+cache even though the requested program never runs.
+
+Verification checks the files. Use doctor on the destination host to test
+the launcher with its system libraries and kernel. If Bubblewrap needs a
+newer glibc, the report identifies the selected launcher and shows both
+versions. Install a compatible Bubblewrap package from your distribution or
+rebuild Bubblewrap for the oldest host you support. Downloading the same
+archive again will keep the same library requirements.
+
+If the help check fails without a confirmed version mismatch, check the
+executable and its runtime libraries, including libcap. Missing command
+options are reported only after the help check succeeds.

@@ -13,6 +13,20 @@ preflight contract. `BackendRequest::prepare_for` accepts a request built from
 and returns a prepared request or a typed error that identifies the failed
 requirement.
 
+## Choose the source of native files
+
+Obtain a `HelperManager` from the facade or native crate. `resolve()` verifies
+existing files without modifying them. `prepare()` can extract embedded
+files. Only `download()` can fetch release files and only `build_from_source()`
+invokes Cargo. Neither happens as a fallback after failed verification.
+
+The resulting `NativeHelpers` describes the files verified at selection time.
+Use `verify()` again before handing off paths. For a private build, retain
+`manifest()` in a protected application resource. A new process needs those
+pins to distinguish your binaries from modified cache files. An explicit
+`replace()` permits repair of a known layout and still checks ownership and
+links. See the [distribution contract](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).
+
 ## Share a dynamic child
 
 Use `SharedChild::new` with the child returned by `DynSandbox::launch`.

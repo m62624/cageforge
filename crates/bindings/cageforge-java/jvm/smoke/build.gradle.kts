@@ -36,7 +36,7 @@ application {
 }
 
 if (System.getProperty("os.name").startsWith("Windows")) {
-    val source = layout.projectDirectory.file("../../../../../ci/binding-process-fixture.rs")
+    val source = layout.projectDirectory.file("../../../../../ci/bindings/binding-process-fixture.rs")
     val binary = layout.buildDirectory.file("fixtures/binding-process.exe")
     val compileFixture by tasks.registering(Exec::class) {
         inputs.file(source)

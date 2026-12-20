@@ -20,10 +20,22 @@ On Linux, `LinuxBackend` builds a separate process and mount boundary for each p
 
 ## First run
 
-Use a CLI with bundled Bubblewrap or install a compatible `bwrap` on the
-host. If launch fails, check the reported operation. The host must allow
-the sandbox to create namespaces, mount procfs and drop capabilities.
-WSL1 lacks the required isolation.
+Use the release CLI as your normal user. It carries the launcher and a
+Bubblewrap fallback. Run `cageforge-cli doctor` before changing permissions.
+If the host prevents user namespaces, mounting procfs or dropping capabilities,
+downloading another helper will not fix that restriction. WSL1 lacks the
+required isolation.
+
+An optional offline socket warning concerns explicit Unix socket grants.
+A command that needs no such grant can still run offline. If the policy
+requires one, use `check` with that policy on the destination host. Cageforge
+rejects the request when the kernel cannot enforce it.
+
+Before uninstalling, use `helpers remove --yes` if you want to clear the
+current cache. Then use `brew uninstall cageforge-cli` or
+`cargo uninstall cageforge-cli` for that package manager. For the shell
+installer or a manual extraction, remove the installed CLI executable.
+A system installation of Bubblewrap remains available to other applications.
 
 ## Host requirements
 
@@ -35,7 +47,9 @@ The backend checks flags and operations separately.
 
 | Failure | What failed |
 | --- | --- |
-| `BubblewrapIncompatible` | A required command-line flag is missing. |
+| `BubblewrapGlibcIncompatible` | The selected executable requires a newer glibc than the host provides. |
+| `BubblewrapHelpFailed` | The help command exited unsuccessfully. Inspect the status and check the runtime libraries. |
+| `BubblewrapIncompatible` | The help command succeeded but a required command-line flag is missing. |
 | `NamespaceUnavailable` | The host denied the specified namespace. |
 | `ProcMountUnavailable` | The required procfs mount failed. |
 | `CapabilityDropUnavailable` | The child cannot drop its capabilities. |
@@ -193,3 +207,11 @@ Cageforge owns the implementation and uses the official Bubblewrap source.
 | `linux-sandbox/src/seccomp.rs`, `process-hardening/src/lib.rs` | Preserve ABI and key-request restrictions. Cageforge also covers IPC tracing, offline socket grants, lifetime tracing and a private keyring. |
 | `linux-sandbox/src/proxy_routing.rs` | Ingress uses a per-launch key, an unlinked socket and bounded relay cleanup. |
 | `bwrap` | The separately licensed source and staging process follow [the build contract](0015-bundled-bubblewrap.md). |
+
+## Native helper distribution
+
+Codex's Linux launcher can dispatch through its current executable. Cageforge
+uses the separate `cageforge-linux-helper` executable for the CLI and facade.
+Keep the authenticated handoff, sealed snapshots, seccomp and namespace checks.
+Verify managed snapshots against the selected digests before use.
+See the [resource lifecycle](0027-native-helper-distribution.md).

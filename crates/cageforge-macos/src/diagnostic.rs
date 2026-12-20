@@ -158,6 +158,13 @@ impl BackendDiagnostic for MacosFilesystemError {
 impl BackendDiagnostic for MacosBackendError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
         match self {
+            Self::NativeHelpers(error) => macos_report(
+                error.code(),
+                Category::Setup,
+                Stage::Prepare,
+                "verify_native_helpers",
+                "Verify the selected native helper set before retrying.",
+            ),
             Self::Filesystem(error) => error.diagnostic_metadata(),
             Self::ProcessStart { source } => {
                 let metadata = BackendDiagnosticMetadata::new(MACOS_NATIVE_ERROR, None)

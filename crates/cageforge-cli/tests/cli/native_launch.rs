@@ -13,12 +13,8 @@ mod host {
     pub(super) const EXIT: &[&str] = &["-c", "exit 7"];
 
     pub(super) fn configure(builder: SandboxBuilder) -> (SandboxBuilder, NativeSandboxConfig) {
-        let config = NativeSandboxConfig::new();
-        let cli = env!("CARGO_BIN_EXE_cageforge-cli");
-        #[cfg(target_os = "linux")]
-        let config = config.with_hardening_helper_path(cli);
-        #[cfg(target_os = "macos")]
-        let config = config.with_helper_executable(cli).unwrap();
+        let helpers = cageforge::Cageforge::helpers().embedded().unwrap();
+        let config = NativeSandboxConfig::new().with_helpers(&helpers).unwrap();
         (builder, config)
     }
 }
@@ -34,14 +30,8 @@ mod host {
     pub(super) const EXIT: &[&str] = &["/d", "/c", "exit", "7"];
 
     pub(super) fn configure(builder: SandboxBuilder) -> (SandboxBuilder, NativeSandboxConfig) {
-        let dir = std::path::Path::new(env!("CARGO_BIN_EXE_cageforge-cli"))
-            .parent()
-            .unwrap();
-        let setup = WindowsSetupConfig::new()
-            .with_setup_helper_path(dir.join("cageforge-windows-setup.exe"))
-            .unwrap()
-            .with_command_runner_path(dir.join("cageforge-windows-command-runner.exe"))
-            .unwrap();
+        let helpers = cageforge::Cageforge::helpers().embedded().unwrap();
+        let setup = WindowsSetupConfig::new().with_helpers(&helpers).unwrap();
         (
             builder.windows_os_pipes(),
             NativeSandboxConfig::new().with_setup(setup),
@@ -97,7 +87,9 @@ fn command_and_facade() {
 
     // The saved copy lives outside the workspace. Both native preparation
     // and execution must still bind the policy to the caller's workspace.
-    let saved_home = tempfile::tempdir().unwrap();
+    let saved_home = super::helpers::private_directory()
+        .tempdir_in(path.parent().unwrap())
+        .unwrap();
     let saved_cli = || {
         let mut command = super::saved::cli(saved_home.path());
         command.current_dir(path);
@@ -167,6 +159,20 @@ fn command_and_facade() {
 
     let (builder, config) = host::configure(Cageforge::builder().workspace(path));
     let runtime = builder.build_with(config).unwrap();
+    let selected = Cageforge::helpers()
+        .directory(saved_home.path().join("selected"))
+        .embedded()
+        .unwrap();
+    let inline = Cageforge::command(PROGRAM).helpers(&selected).args(OUTPUT);
+    #[cfg(windows)]
+    let inline = inline.windows_os_pipes();
+    let explicit = inline.output().unwrap();
+    assert!(explicit.status.success(), "{explicit:?}");
+    assert_eq!(String::from_utf8_lossy(&explicit.stdout).trim(), "sandbox");
+    assert!(matches!(
+        runtime.command(PROGRAM).helpers(&selected).plan(),
+        Err(cageforge::RunError::LockedProfile)
+    ));
     let output = runtime.command(PROGRAM).args(OUTPUT).output().unwrap();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "sandbox");

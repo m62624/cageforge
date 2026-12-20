@@ -16,6 +16,9 @@ use thiserror::Error;
 /// Errors returned by the macOS backend.
 #[derive(Debug, Error)]
 pub enum MacosBackendError {
+    /// A managed helper failed authentication or installation.
+    #[error(transparent)]
+    NativeHelpers(#[from] crate::HelperError),
     /// Authenticated helper launch or complete-coalition cleanup failed.
     #[error(transparent)]
     Helper(#[from] LaunchError),

@@ -69,11 +69,13 @@ The package exposes these features:
 
 | Feature | Enables | Target |
 | --- | --- | --- |
+| `embedded-helpers` | Matching native launchers and Linux Bubblewrap | native targets |
+| `download-helpers` | Explicit HTTPS retrieval and archive validation | native targets |
 | `linux-bundled-bubblewrap` | `cageforge-linux` with its embedded Bubblewrap resource | Linux |
 | `config` | `cageforge-config` and TOML profile re-exports | all targets |
 | `network-runtime` | `cageforge-network-proxy` runtime | all targets |
 
-The default feature set is empty. Portable model crates are always available;
+The default feature is `embedded-helpers`. Portable model crates are always available;
 the config crate is optional. Native dependencies are unconditional inside
 target-specific dependency sections, so Cargo selects only the backend for the
 compilation target. The facade must not compile a native backend module on a

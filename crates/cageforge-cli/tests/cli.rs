@@ -2,6 +2,8 @@
 
 #[path = "cli/guidance.rs"]
 mod guidance;
+#[path = "cli/helpers.rs"]
+mod helpers;
 
 #[cfg(all(
     feature = "config",
@@ -171,6 +173,11 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
         "BUILT-IN PROFILES",
         "SAVED CONFIGURATIONS",
         "CONFIGURATION DIRECTORY",
+        "NATIVE HELPERS",
+        "CUSTOM HELPERS",
+        "SOURCE BUILDS",
+        "REPAIR AND REMOVAL",
+        "HELPER DIRECTORY",
         "INSPECTION",
         "ARGUMENTS",
         "ACCESS",
@@ -193,7 +200,18 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
     let mut cli = Cli::command();
     cli.build();
     assert_manual_commands(&cli, "", &text);
-    assert_eq!(text.matches("--help").count(), 1);
+    assert_eq!(
+        text.split_whitespace()
+            .filter(|word| *word == "--help")
+            .count(),
+        1
+    );
+    assert_eq!(
+        text.lines()
+            .filter(|line| line.starts_with("  --helpers-dir "))
+            .count(),
+        if cfg!(windows) { 2 } else { 0 }
+    );
     let hint = cageforge::TraceBackend::current().unwrap().coverage_hint();
     assert!(text.contains(hint));
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -201,6 +219,7 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
     assert_eq!(text.contains("LOCALAPPDATA"), cfg!(target_os = "windows"));
     assert_eq!(text.contains("named pipes"), cfg!(target_os = "windows"));
     assert_eq!(text.contains("Bubblewrap"), cfg!(target_os = "linux"));
+    assert_eq!(text.contains("XDG_DATA_HOME"), cfg!(target_os = "linux"));
     assert_eq!(text.contains("XDG_STATE_HOME"), cfg!(target_os = "linux"));
     assert_eq!(text.contains("Landlock"), cfg!(target_os = "linux"));
     assert_eq!(text.contains("Seatbelt"), cfg!(target_os = "macos"));
@@ -239,6 +258,17 @@ fn manual_exports_a_section_one_page_with_literal_option_names() {
     assert!(page.starts_with(".TH CAGEFORGE-CLI 1 "));
     assert!(page.contains(".SH SYNOPSIS\n"));
     assert!(page.contains(".SS permissions list\n"));
+    let helpers = page
+        .split_once(".SS helpers\n")
+        .unwrap()
+        .1
+        .split(".SS ")
+        .next()
+        .unwrap();
+    for option in [r"\-\-directory", r"\-\-trusted\-manifest"] {
+        assert!(helpers.contains(option), "{helpers}");
+        assert_eq!(page.matches(&format!("\n.B \\&{option}")).count(), 1);
+    }
     assert!(page.contains(r"\-\-permission\-store"));
     assert!(!page.contains('\x1b'));
     assert_eq!(
@@ -258,7 +288,7 @@ fn help_output_is_snapshotted() {
         .replace("\r\n", "\n")
         .replace("cageforge-cli.exe", "cageforge-cli")
         .replace(
-            "  setup        Provision, inspect, or remove the Windows-native Cageforge setup\n",
+            "  setup        Manage the protected Windows sandbox installation\n",
             "",
         )
         .replace("  cageforge-cli setup status\n", "")
@@ -567,11 +597,14 @@ fn no_command_is_a_usage_error() {
 #[test]
 fn parses_windows_setup_commands() {
     for (arguments, expected) in [
-        (["cageforge-cli", "setup", "install"], SetupCommand::Install),
+        (
+            ["cageforge-cli", "setup", "install"],
+            SetupCommand::Install { helpers_dir: None },
+        ),
         (["cageforge-cli", "setup", "status"], SetupCommand::Status),
         (
             ["cageforge-cli", "setup", "uninstall"],
-            SetupCommand::Uninstall,
+            SetupCommand::Uninstall { helpers_dir: None },
         ),
     ] {
         let cli = Cli::try_parse_from(arguments).expect("valid Windows setup command");
@@ -580,13 +613,39 @@ fn parses_windows_setup_commands() {
         };
         assert_eq!(actual, expected);
     }
+
+    let directory = r"C:\Program Files\Cageforge\bin";
+    for (operation, expected) in [
+        (
+            "install",
+            SetupCommand::Install {
+                helpers_dir: Some(directory.into()),
+            },
+        ),
+        (
+            "uninstall",
+            SetupCommand::Uninstall {
+                helpers_dir: Some(directory.into()),
+            },
+        ),
+    ] {
+        let cli = Cli::try_parse_from([
+            "cageforge-cli",
+            "setup",
+            operation,
+            "--helpers-dir",
+            directory,
+        ])
+        .expect("valid Windows helper directory");
+        assert!(matches!(cli.command, Command::Setup(actual) if actual == expected));
+    }
 }
 
 #[cfg(all(feature = "linux-bundled-bubblewrap", target_os = "linux"))]
 #[test]
 fn service_startup_trace_preserves_config_read_outcomes() {
-    let script =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ci/service-startup-trace.py");
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../ci/cli/service-startup-trace.py");
     let status = ProcessCommand::new("python3")
         .arg(script)
         .arg(env!("CARGO_BIN_EXE_cageforge-cli"))
@@ -599,7 +658,7 @@ fn service_startup_trace_preserves_config_read_outcomes() {
 #[test]
 fn configuration_examples_launch_native_commands() {
     let script =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ci/config-examples.py");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ci/cli/config-examples.py");
     let status = ProcessCommand::new("python3")
         .arg(script)
         .arg(env!("CARGO_BIN_EXE_cageforge-cli"))
@@ -612,7 +671,8 @@ fn configuration_examples_launch_native_commands() {
 #[cfg(all(feature = "linux-bundled-bubblewrap", target_os = "linux"))]
 #[test]
 fn build_profile_clones_and_builds_with_a_cold_cache() {
-    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ci/build-profile.py");
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ci/cli/build-profile.py");
     let status = ProcessCommand::new("python3")
         .arg(script)
         .arg(env!("CARGO_BIN_EXE_cageforge-cli"))
@@ -623,7 +683,7 @@ fn build_profile_clones_and_builds_with_a_cold_cache() {
 
 #[cfg(all(feature = "linux-bundled-bubblewrap", target_os = "linux"))]
 #[test]
-fn linux_cli_starts_a_sandbox_with_its_self_hosted_helper_entrypoint() {
+fn linux_cli_starts_a_sandbox_with_its_embedded_native_helper() {
     let workspace = TempDir::new().expect("temporary workspace");
     let config = workspace.path().join("sandbox.toml");
     let workspace_path = workspace.path().to_str().expect("UTF-8 workspace path");

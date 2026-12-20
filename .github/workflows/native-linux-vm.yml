@@ -180,24 +180,24 @@ jobs:
           IMAGE_KEY: ${{ inputs.offline_unix && 'landlock_amd64' || 'noble_amd64' }}
         run: |
           image="$RUNNER_TEMP/linux-server-cloudimg-amd64.img"
-          python3 ci/artifacts.py fetch "$IMAGE_KEY" "$image"
+          python3 ci/routing/artifacts.py fetch "$IMAGE_KEY" "$image"
           echo "CAGEFORGE_VM_IMAGE=$image" >> "$GITHUB_ENV"
 
       - name: Select the CLI suite
         if: inputs.cli_only
         run: |
-          cat > ci/vm-suites/native/run.sh <<'GUEST'
+          cat > ci/vm/suites/native/run.sh <<'GUEST'
           #!/usr/bin/env bash
           set -euo pipefail
           export PATH=/home/ubuntu/.cargo/bin:$PATH
           cd "${CAGEFORGE_SOURCE_ROOT:?}"
-          exec bash ci/check-cli.sh
+          exec bash ci/cli/check-cli.sh
           GUEST
 
       - name: Select the focused offline IPC suite for the newer kernel
         if: inputs.offline_unix
         run: |
-          cat > ci/vm-suites/native/run.sh <<'GUEST'
+          cat > ci/vm/suites/native/run.sh <<'GUEST'
           #!/usr/bin/env bash
           set -euo pipefail
           export PATH=/home/ubuntu/.cargo/bin:$PATH
@@ -212,6 +212,6 @@ jobs:
           GITHUB_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          ./ci/run-native-linux-vm.sh \
+          ./ci/vm/run-native-linux-vm.sh \
             --image "$CAGEFORGE_VM_IMAGE" \
             --source-archive "$RUNNER_TEMP/cageforge-source.tar.gz"

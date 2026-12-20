@@ -22,10 +22,19 @@
 
 ## First run
 
-Run the CLI as your regular user. It starts a temporary launchd service
-to supervise the command and its descendants. No administrator installation
-is required. If launch fails, check that `/usr/bin/sandbox-exec` is
-available and the system accepts the Seatbelt profile.
+Run the CLI as your regular user in a session with a user launchd domain.
+Each command has its own temporary service for supervising descendants.
+The next command creates a fresh service and can reuse the verified executable.
+
+If `doctor` reports a missing `/usr/bin/sandbox-exec` or unsupported process
+identity checks, reinstalling the cached helper cannot supply these OS
+facilities. Use `check` with the intended profile to test Seatbelt preparation
+before starting the program.
+
+For a clean removal use `helpers remove --yes` before uninstalling the CLI.
+Homebrew removes its own manual page with `brew uninstall cageforge-cli`.
+Use `cargo uninstall cageforge-cli` for Cargo or delete the executable
+installed by the shell script. Remove any manual page you exported yourself.
 
 ## Host and policy
 
@@ -123,8 +132,7 @@ the gateway handle and retries; it never treats an unjoined runtime as clean.
 ## Process ownership
 
 Use a per-launch user-domain [launchd job](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html) with its own Mach service.
-No privileged installation is required. Register the configured sibling
-helper or CLI helper mode. Verify the peer with the kernel audit identity,
+No privileged installation is required. Register the verified launch helper selected by the host. Verify the peer with the kernel audit identity,
 including its PID generation. Reject unrelated clients without consuming
 the intended exchange. The helper must report its own distinct coalition.
 Adopt it before approving launch. Process group membership cannot establish
@@ -198,3 +206,11 @@ The native suite covers preference IPC, root replacement, protected ancestor
 rename, overlapping scratch and workspace rules, and descriptor mutations.
 The `seatbelt_fcntl_tests.rs` behavior applies to Cageforge's restricted
 profiles. Scratch grants remain explicit in Cageforge.
+
+## Native helper distribution
+
+Retain the trusted `/usr/bin/sandbox-exec` boundary used by Codex.
+Cageforge registers a separate helper with launchd. For a managed set,
+copy authenticated Mach-O bytes to a private executable for the initial
+handshake. Preserve code signatures, coalition checks and Seatbelt policy.
+See the [resource lifecycle](0027-native-helper-distribution.md).

@@ -65,6 +65,8 @@ may have a known file path without a source excerpt or native error number.
 | linux_bundled_bubblewrap_materialization | setup | prepare |
 | linux_bubblewrap_hash_failed | setup | prepare |
 | linux_hardening_helper_path_collision | configuration | prepare |
+| linux_bubblewrap_glibc_incompatible | unsupported | prepare |
+| linux_bubblewrap_help_failed | setup | prepare |
 | linux_bubblewrap_incompatible | unsupported | prepare |
 | linux_bubblewrap_probe_failed | setup | prepare |
 | linux_bubblewrap_probe_timed_out | timeout | prepare |
@@ -540,7 +542,7 @@ native event, even when a native test exercises the underlying operation.
 |---|---|---|---|---|
 | Installed Python / JVM launch and wait | Linux, macOS, Windows | ordinary successful command | process result, exit 0 and child stdout; no error report | Python native profile launch and QEMU smoke; JVM consumer-smoke |
 | Installed Python / JVM launch and wait | Linux, macOS, Windows | ordinary nonzero command exit | process result, exit 7 on Unix or 513 on Windows, not a policy failure | test_native_nonzero_exit_is_an_ordinary_process_result; Python QEMU nonzero-exit check; JVM nonzero-exit-result |
-| CLI run (bundled native smoke) | Linux | ordinary nonzero exit, plain/human/JSON trace | unchanged child stdout, stderr prefix and exit 7; workload exit observation | linux_cli_starts_a_sandbox_with_its_self_hosted_helper_entrypoint |
+| CLI run (bundled native smoke) | Linux | ordinary nonzero exit, plain/human/JSON trace | unchanged child stdout, stderr prefix and exit 7; workload exit observation | linux_cli_starts_a_sandbox_with_its_embedded_native_helper |
 | CLI binary / shared trace recorder | Windows | full-width process status | unchanged OS status bit pattern; unsigned trace exit code | binary_exit_preserves_windows_status_beyond_eight_bits; windows_workload_exit_keeps_the_unsigned_status_in_both_formats |
 | JVM launch | Linux, macOS, Windows | concurrent ordinary commands | each process returns its own result | installed JVM concurrent-instances check |
 | Shared trace recorder | Linux, macOS, Windows | concurrent recorders | distinct execution IDs and sequences | parallel_recorders_have_separate_sequences |

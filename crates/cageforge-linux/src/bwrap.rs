@@ -2,6 +2,8 @@
 
 //! Bubblewrap discovery, probing, and common namespace arguments.
 
+mod runtime;
+
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -19,7 +21,8 @@ use crate::config::{
     BubblewrapSource, HardeningHelperSource, ProcMountPolicy, ResourceDirectorySource,
 };
 use crate::error::{
-    BubblewrapFlag, ExecutableSnapshotOperation, LinuxBackendError, LinuxExecutable, LinuxNamespace,
+    BubblewrapFlag, BubblewrapOrigin, ExecutableSnapshotOperation, LinuxBackendError,
+    LinuxExecutable, LinuxNamespace,
 };
 
 const HARDENING_HELPER_NAME: &str = "cageforge-linux-helper";
@@ -34,7 +37,7 @@ const BUNDLED_RESOURCE_PREFIX: &str = "cageforge-bwrap-";
 #[derive(Debug)]
 pub(crate) struct BubblewrapSelection {
     pub(crate) path: PathBuf,
-    pub(crate) bundled: bool,
+    pub(crate) origin: BubblewrapOrigin,
     pub(crate) identity: FileIdentity,
 }
 
@@ -181,24 +184,27 @@ pub(crate) fn discover_and_probe(
     match source {
         BubblewrapSource::System => {
             let path = find_on_path("bwrap").ok_or(LinuxBackendError::BubblewrapUnavailable)?;
-            discover_and_probe_one(&path, proc_mount, false)
+            discover_and_probe_one(&path, proc_mount, BubblewrapOrigin::System)
         }
         BubblewrapSource::Bundled => {
             let path = bundled_path(resource_directory)?;
-            discover_and_probe_one(&path, proc_mount, true)
+            discover_and_probe_one(&path, proc_mount, BubblewrapOrigin::Bundled)
         }
         BubblewrapSource::SystemThenBundled => {
             if let Some(path) = find_on_path("bwrap") {
-                match discover_and_probe_one(&path, proc_mount, false) {
+                match discover_and_probe_one(&path, proc_mount, BubblewrapOrigin::System) {
                     Ok(path) => return Ok(path),
-                    Err(error) if can_fall_back_to_bundled(&error) => {}
+                    Err(error)
+                        if resource_directory.is_some() && can_fall_back_to_bundled(&error) => {}
                     Err(error) => return Err(error),
                 }
             }
             let path = bundled_path(resource_directory)?;
-            discover_and_probe_one(&path, proc_mount, true)
+            discover_and_probe_one(&path, proc_mount, BubblewrapOrigin::Bundled)
         }
-        BubblewrapSource::Explicit(path) => discover_and_probe_one(path, proc_mount, false),
+        BubblewrapSource::Explicit(path) => {
+            discover_and_probe_one(path, proc_mount, BubblewrapOrigin::Explicit)
+        }
     }
 }
 
@@ -207,6 +213,8 @@ fn can_fall_back_to_bundled(error: &LinuxBackendError) -> bool {
         error,
         LinuxBackendError::BubblewrapUnavailable
             | LinuxBackendError::BubblewrapIncompatible { .. }
+            | LinuxBackendError::BubblewrapHelpFailed { .. }
+            | LinuxBackendError::BubblewrapGlibcIncompatible { .. }
             | LinuxBackendError::BubblewrapProbeFailed { stage: "help", .. }
             | LinuxBackendError::BubblewrapProbeTimedOut { stage: "help" }
             | LinuxBackendError::BubblewrapProbeOutputLimitExceeded { stage: "help", .. }
@@ -229,7 +237,7 @@ pub(crate) fn open_pinned(selection: &BubblewrapSelection) -> Result<File, Linux
         });
     }
     validate_executable_file(&selection.path, &file)?;
-    if selection.bundled {
+    if selection.origin == BubblewrapOrigin::Bundled {
         verify_bundled_digest_file(&file, &selection.path)?;
     }
     snapshot_executable(&file, LinuxExecutable::Bubblewrap)
@@ -237,10 +245,11 @@ pub(crate) fn open_pinned(selection: &BubblewrapSelection) -> Result<File, Linux
 
 pub(crate) fn probe_pinned(
     executable: &File,
+    origin: BubblewrapOrigin,
     proc_mount: ProcMountPolicy,
 ) -> Result<(), LinuxBackendError> {
     let path = PathBuf::from(format!("/proc/self/fd/{}", executable.as_raw_fd()));
-    probe_help(&path)?;
+    probe_help(&path, executable, origin)?;
     probe_namespaces(&path)?;
     if proc_mount == ProcMountPolicy::Required {
         probe_proc_mount(&path)?;
@@ -286,7 +295,7 @@ fn bundled_path(resource_directory: Option<&Path>) -> Result<PathBuf, LinuxBacke
 fn discover_and_probe_one(
     path: &Path,
     proc_mount: ProcMountPolicy,
-    bundled: bool,
+    origin: BubblewrapOrigin,
 ) -> Result<BubblewrapSelection, LinuxBackendError> {
     let path = fs::canonicalize(path).map_err(|source| {
         if source.kind() == io::ErrorKind::NotFound {
@@ -308,17 +317,19 @@ fn discover_and_probe_one(
             path: path.clone(),
             source,
         })?;
-    if bundled {
+    if origin == BubblewrapOrigin::Bundled {
         verify_bundled_digest(&path)?;
-    }
-    probe_help(&path)?;
-    probe_namespaces(&path)?;
-    if proc_mount == ProcMountPolicy::Required {
-        probe_proc_mount(&path)?;
+    } else {
+        // Bundled resources are probed on the sealed snapshot after pin validation.
+        probe_help(&path, &file, origin)?;
+        probe_namespaces(&path)?;
+        if proc_mount == ProcMountPolicy::Required {
+            probe_proc_mount(&path)?;
+        }
     }
     Ok(BubblewrapSelection {
         path,
-        bundled,
+        origin,
         identity,
     })
 }
@@ -417,7 +428,7 @@ fn sha256_bytes(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn sha256_file_handle(file: &File) -> io::Result<String> {
+pub(crate) fn sha256_file_handle(file: &File) -> io::Result<String> {
     let mut file = file.try_clone()?;
     file.seek(SeekFrom::Start(0))?;
     let mut hasher = Sha256::new();
@@ -429,6 +440,7 @@ fn sha256_file_handle(file: &File) -> io::Result<String> {
         }
         hasher.update(&buffer[..read]);
     }
+    file.rewind()?;
     Ok(hasher
         .finalize()
         .iter()
@@ -579,9 +591,12 @@ pub(crate) fn file_identity(file: &File) -> io::Result<FileIdentity> {
     })
 }
 
-fn probe_help(path: &Path) -> Result<(), LinuxBackendError> {
+fn probe_help(path: &Path, file: &File, origin: BubblewrapOrigin) -> Result<(), LinuxBackendError> {
     let output =
         run_probe(path, &["--help"], PROBE_TIMEOUT).map_err(|error| probe_error("help", error))?;
+    if !output.status.success() {
+        return Err(runtime::help_failure(file, origin, output.status));
+    }
     let mut help = String::from_utf8_lossy(&output.stdout).into_owned();
     help.push_str(&String::from_utf8_lossy(&output.stderr));
     let missing = missing_help_flags(&help);

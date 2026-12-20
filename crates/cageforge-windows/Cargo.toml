@@ -16,6 +16,8 @@ dist = false
 targets = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]
 
 [features]
+embedded-helpers = []
+download-helpers = ["cageforge-backend-api/download-helpers"]
 default = ["bundled-helpers"]
 bundled-helpers = []
 

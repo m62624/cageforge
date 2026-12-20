@@ -14,6 +14,8 @@ pub(crate) const DEFAULT_SEATBELT_EXECUTABLE: &str = "/usr/bin/sandbox-exec";
 /// Configuration for one reusable macOS enforcement backend.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MacosBackendConfig {
+    pub(crate) helpers: Option<crate::NativeHelpers>,
+    pub(crate) automatic: bool,
     helper_executable: Option<PathBuf>,
     seatbelt_executable: PathBuf,
     default_timeout: Duration,
@@ -21,6 +23,15 @@ pub struct MacosBackendConfig {
 }
 
 impl MacosBackendConfig {
+    /// Bind the verified native files before creating a backend.
+    pub fn with_helpers(mut self, set: &crate::NativeHelpers) -> Result<Self, crate::HelperError> {
+        crate::helpers().validate(set)?;
+        self.helper_executable = Some(set.directory().join("cageforge-macos-helper"));
+        self.automatic = false;
+        self.helpers = Some(set.clone());
+        Ok(self)
+    }
+
     /// Selects a standalone helper or an application embedding the helper entry point.
     pub fn with_helper_executable(
         mut self,
@@ -30,6 +41,8 @@ impl MacosBackendConfig {
         if !path.is_absolute() {
             return Err(MacosBackendConfigError::HelperNotAbsolute { path });
         }
+        self.automatic = false;
+        self.helpers = None;
         self.helper_executable = Some(path);
         Ok(self)
     }
@@ -106,6 +119,8 @@ impl MacosBackendConfig {
 impl Default for MacosBackendConfig {
     fn default() -> Self {
         Self {
+            helpers: None,
+            automatic: true,
             helper_executable: None,
             seatbelt_executable: PathBuf::from(DEFAULT_SEATBELT_EXECUTABLE),
             default_timeout: Duration::from_secs(300),

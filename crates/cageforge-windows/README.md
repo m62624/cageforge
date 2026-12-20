@@ -32,8 +32,8 @@ Browse the [Windows TOML examples](https://github.com/m62624/cageforge/blob/main
 ## Windows requirements and setup
 
 The strong Windows backend has one administrator-approved provisioning step.
-`WindowsSetup::install` requests UAC only when setup state must be created or
-reconciled. Ordinary `WindowsBackend::new`, `prepare`, and `spawn` calls use
+An explicit `WindowsSetup::install` can request UAC again even when
+the same setup is already present. Ordinary `WindowsBackend::new`, `prepare`, and `spawn` calls use
 the verified installed state and do not request UAC for every command.
 
 `WindowsSetup` represents this persistent owner-scoped provisioning, not a
@@ -67,6 +67,30 @@ explicit owner-scoped operation; it refuses to remove state while a backend or
 child still holds the lifecycle boundary and never recursively deletes unknown
 files.
 
+Enable `embedded-helpers` to supply the pair or `download-helpers` for explicit
+downloads. Use `cageforge_windows::helpers()` and `WindowsSetupConfig::with_helpers`.
+Both hashes must match trusted pins before elevation. For a custom toolchain
+use independent digests with `with_helper_digests`. Changing the source does
+not update installed components. Stop active sandboxes and explicitly run
+setup to install a different pair. The two locally built EXEs can differ
+from the official release. Save their hashes at build time. Keep the same
+pins available for later verification and removal.
+
+| Operation | Consequence for an existing installation |
+| --- | --- |
+| `status()` | Reads the state for this user. Missing and stale are valid results. Use `verify()` when either must fail. |
+| `install()` | Creates or reconciles the same protected installation. Stop live sandboxes before changing the pair. No prior uninstall is needed. |
+| `with_helpers(&set)` | Selects verified sources for this configuration. It neither copies files into protected storage nor changes other configurations. |
+| `uninstall()` | Removes owner-scoped resources and protected copies. An absent state directory succeeds. Stop children and drop backends first. |
+| `helpers().remove()` | Clears a verified managed cache independently of setup. A build without an embedded recovery pair can refuse removal. |
+
+For the CLI, `setup install --helpers-dir PATH` selects a verified source
+pair for that call. The protected destination is independent of PATH.
+For complete removal, run `setup uninstall`, then `helpers remove --yes`,
+then uninstall the MSI or remove the three portable program files. The MSI
+owns only its installed files. Keep the CLI available through the first two
+steps so it can verify and remove the resources.
+
 The Windows CLI ships both helpers beside `cageforge-cli.exe`. Applications
 can also use a separate resource directory.
 
@@ -81,7 +105,7 @@ application/
 `WindowsSetupConfig` can instead select the sibling executables or explicit
 absolute paths. Resource selection uses pinned handles. Every helper and runner
 is checked for reparse and final-path changes, hashed, and retained through the
-operation that uses it. When the
+operation that uses it. Without a managed set, when the
 `bundled-helpers` feature is enabled, the default configuration checks for siblings
 first, then packaged resources; without default features, it selects the
 sibling executable layout. The feature does not embed helper binaries or turn

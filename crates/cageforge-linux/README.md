@@ -21,6 +21,34 @@ Browse the [Linux TOML examples](https://github.com/m62624/cageforge/blob/main/c
 
 ## Linux requirements
 
+Enable `embedded-helpers` for the standalone Linux launcher and verified
+Bubblewrap fallback. Use `download-helpers` for explicit downloads.
+`cageforge_linux::helpers()` manages this target. Pass a verified custom
+set through `LinuxBackendConfig::with_helpers`. To ship a ready set, unpack
+the matching Linux helper archive with executable permissions intact. Keep
+`cageforge-linux-helper`, `bwrap` and `bwrap.sha256` together. A working system
+`bwrap` alone does not supply the Cageforge launcher.
+
+The bundled executable uses the host's glibc and libcap. Test the installed
+CLI with `cageforge-cli doctor` on the oldest distribution you deploy to.
+When building from a checkout on an older system, you can rebuild the pinned
+fallback before preparing the native helpers. Install a C compiler, pkg-config
+and the libcap development files, then run this from the workspace root.
+
+```sh
+cargo run --locked --release -p cageforge-bwrap -- \
+  --output "crates/cageforge-bwrap/assets/linux-$(uname -m)/bwrap"
+```
+
+This replaces the checkout's target-specific executable and its digest.
+
+Use `helpers().resolve()?` to inspect an existing set without writing, or
+`helpers().embedded()?` to populate the versioned user cache offline.
+A first backend preparation can create files even without starting a child.
+Check the service account's `XDG_DATA_HOME` and `HOME` if a service cannot
+find files prepared by an interactive user. A helper upgrade cannot enable
+kernel or namespace features disabled by the host.
+
 The backend prefers a compatible system Bubblewrap executable and falls back to
 the validated `cageforge-resources/bwrap` resource produced by
 `cageforge-bwrap`. Construction validates both executables, checks the bundled
@@ -86,6 +114,15 @@ capabilities granted to the application. The host must allow unprivileged user
 namespaces and the subordinate namespace operations listed below. If an outer
 container or host security policy disables them, Cageforge reports the exact
 unavailable operation instead of requesting elevation or weakening the policy.
+
+If the compatibility check fails, match the Rust error or the diagnostic
+code from `doctor`. `BubblewrapGlibcIncompatible`
+(`linux_bubblewrap_glibc_incompatible`) identifies the selected executable,
+its required glibc version and the host version. A compatible distribution
+package or a rebuild for the target host can fix that mismatch.
+`BubblewrapHelpFailed` (`linux_bubblewrap_help_failed`) retains the exit
+status when the cause is uncertain. Check that the selected executable can
+load its runtime libraries, including libcap.
 
 Cageforge passes all Bubblewrap flags itself; applications and end users do not
 add them to the command line. If a system executable lacks an option,

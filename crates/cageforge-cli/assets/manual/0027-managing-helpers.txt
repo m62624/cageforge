@@ -1,0 +1,12 @@
+If you installed the CLI, start with {cli} helpers. A missing cache
+is normal on first use. The command prints the selected directory without
+creating it. Use {cli} helpers verify in a script that must fail if
+any required file is absent or invalid. Neither operation downloads or
+repairs files.
+
+For an offline machine, use {cli} helpers embedded. It writes the
+files shipped in the CLI and verifies them. Repeating it reuses a matching
+set. Use helpers download when you want the official archive for this exact
+version and architecture. A valid matching set satisfies that request even
+offline. An empty cache requires HTTPS access to the release. Ordinary
+launches never download files or run Cargo.

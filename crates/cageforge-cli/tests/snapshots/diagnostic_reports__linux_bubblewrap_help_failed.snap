@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[linux_bubblewrap_help_failed] System Bubblewrap failed during the --help check (exit status: 127). Check the executable and its runtime libraries, including glibc and libcap.
+  stage: prepare backend
+  platform: linux
+  operation: verify_launcher
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "linux_bubblewrap_help_failed",
+  "decision_source": "unknown",
+  "message": "System Bubblewrap failed during the --help check (exit status: 127). Check the executable and its runtime libraries, including glibc and libcap.",
+  "operation": "verify_launcher",
+  "platform": "linux",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

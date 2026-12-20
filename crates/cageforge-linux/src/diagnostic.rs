@@ -37,6 +37,13 @@ const WAIT_PROCESS: &str = "wait_process";
 impl BackendDiagnostic for LinuxBackendError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
         match self {
+            Self::NativeHelpers(error) => linux_report(
+                error.code(),
+                Category::Setup,
+                Stage::Prepare,
+                "verify_native_helpers",
+                "Verify the selected native helper set before retrying.",
+            ),
             Self::BubblewrapUnavailable { .. } => {
                 BackendDiagnosticMetadata::new(LINUX_NATIVE_ERROR, None)
                     .with_classification("linux_bubblewrap_unavailable", Category::Setup, Stage::Prepare, "The native Linux launcher could not be prepared. No authorization cause is established by this error.", Some(PLATFORM))
@@ -98,6 +105,8 @@ impl BackendDiagnostic for LinuxBackendError {
             Self::BundledBubblewrapMaterialization { source, .. } => linux_io_report("linux_bundled_bubblewrap_materialization", Category::Setup, Stage::Prepare, PREPARE_LAUNCHER, "The packaged Linux launcher could not be prepared.", source),
             Self::BubblewrapHashFailed { source, .. } => linux_io_report("linux_bubblewrap_hash_failed", Category::Setup, Stage::Prepare, VERIFY_LAUNCHER, "The launcher integrity check could not be completed.", source),
             Self::HardeningHelperPathCollision { .. } => linux_report("linux_hardening_helper_path_collision", Category::Configuration, Stage::Prepare, "validate_executable", "The requested executable conflicts with a reserved backend resource."),
+            Self::BubblewrapGlibcIncompatible { .. } => linux_report("linux_bubblewrap_glibc_incompatible", Category::Unsupported, Stage::Prepare, VERIFY_LAUNCHER, "Bubblewrap requires a newer glibc than the host provides."),
+            Self::BubblewrapHelpFailed { .. } => linux_report("linux_bubblewrap_help_failed", Category::Setup, Stage::Prepare, VERIFY_LAUNCHER, "Bubblewrap exited unsuccessfully during the --help check. Check its runtime libraries."),
             Self::BubblewrapIncompatible { .. } => linux_report("linux_bubblewrap_incompatible", Category::Unsupported, Stage::Prepare, VERIFY_LAUNCHER, "The installed launcher is incompatible with this Cageforge build."),
             Self::BubblewrapProbeFailed { source, .. } => linux_io_report("linux_bubblewrap_probe_failed", Category::Setup, Stage::Prepare, VERIFY_LAUNCHER, "A launcher compatibility check could not be completed.", source),
             Self::BubblewrapProbeTimedOut { .. } => linux_report("linux_bubblewrap_probe_timed_out", Category::Timeout, Stage::Prepare, VERIFY_LAUNCHER, "A launcher compatibility check exceeded its deadline."),
@@ -162,6 +171,13 @@ impl BackendDiagnostic for LinuxBackendError {
             report
         } else {
             let mut report = self.diagnostic_metadata().diagnostic_report();
+            if matches!(
+                self,
+                Self::BubblewrapGlibcIncompatible { .. } | Self::BubblewrapHelpFailed { .. }
+            ) {
+                // Only typed origin, numeric versions and exit status enter this message.
+                report.message = self.to_string();
+            }
             // Preserve numeric I/O facts from typed sources, without parsing
             // error text or treating a status as an authorization decision.
             if report.native.is_empty() {

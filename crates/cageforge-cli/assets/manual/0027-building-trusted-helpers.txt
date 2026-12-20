@@ -1,0 +1,17 @@
+Use helpers build as a regular user to compile the matching native crate
+from crates.io. To build a trusted checkout, pass
+helpers build --source ROOT --directory PATH. ROOT contains the workspace
+Cargo.toml and Cargo.lock. PATH is a separate output directory. Cargo may
+need the network for missing dependencies. Only build sources whose build
+scripts you trust.
+
+Local binaries may differ from the official release. Cageforge records the
+SHA-256 of your build. Keep its manifest.json in a separately protected
+location at build time. In a later process use
+helpers verify --directory PATH --trusted-manifest FILE. Copying a manifest
+from an untrusted directory after the fact cannot establish trust.
+
+A repeat build can reuse verified files when the recorded inputs, target and
+compiler match. Across CLI invocations pass the saved manifest again. After
+changing the toolchain or checkout, choose a fresh directory or explicitly
+replace a known installation. Save new trusted hashes after rebuilding.

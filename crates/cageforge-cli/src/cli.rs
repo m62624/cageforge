@@ -92,11 +92,24 @@ pub enum Command {
         after_help = format!("Try: {CLI_NAME} permissions list\nUse `permissions revoke-all --yes` to remove all persistent approvals.")
     )]
     Permissions(PermissionsCommand),
-    /// Provision, inspect, or remove the Windows-native Cageforge setup.
+    /// Inspect, verify or prepare native sandbox helpers.
+    #[command(after_help=format!("Try: {CLI_NAME} helpers status"))]
+    Helpers {
+        /// Use this absolute directory for this invocation only.
+        #[arg(long, global = true, value_name = "PATH")]
+        directory: Option<PathBuf>,
+        /// Independent SHA-256 pins for a host-built set. Keep outside the cache.
+        #[arg(long, global = true, value_name = "PATH")]
+        trusted_manifest: Option<PathBuf>,
+        /// Defaults to status.
+        #[command(subcommand)]
+        command: Option<crate::HelpersCommand>,
+    },
+    /// Manage the protected Windows sandbox installation.
     #[cfg(target_os = "windows")]
     #[command(
         subcommand,
-        after_help = format!("Try: {CLI_NAME} setup status\nRun setup install before your first launch.")
+        after_help = format!("Try: {CLI_NAME} setup status\nRun setup install once before your first launch. Repeating it repairs the same installation.")
     )]
     Setup(SetupCommand),
 }
@@ -244,15 +257,23 @@ pub struct PermissionsRevokeAllArgs {
 #[cfg(target_os = "windows")]
 #[derive(Debug, Eq, PartialEq, Subcommand)]
 pub enum SetupCommand {
-    /// Create or reconcile the persistent elevated Windows setup.
-    #[command(after_help = format!("Usage: {CLI_NAME} setup install"))]
-    Install,
-    /// Report whether the persistent Windows setup is ready.
+    /// Create or repair this user’s sandbox resources. May request UAC.
+    #[command(after_help = format!("Check with {CLI_NAME} setup status. Stop sandboxes before upgrading. No prior uninstall is needed."))]
+    Install {
+        /// Read a verified pair from this absolute path for this operation only.
+        #[arg(long, value_name = "PATH")]
+        helpers_dir: Option<PathBuf>,
+    },
+    /// Inspect setup without elevation. Read the state even on success.
     #[command(after_help = format!("Usage: {CLI_NAME} setup status"))]
     Status,
-    /// Remove Cageforge-owned Windows setup objects after all children stop.
-    #[command(after_help = format!("Usage: {CLI_NAME} setup uninstall"))]
-    Uninstall,
+    /// Remove protected resources after stopping sandboxes. Keeps the CLI and cache.
+    #[command(after_help = format!("Run before removing the CLI. To clear the cache separately, use {CLI_NAME} helpers remove --yes."))]
+    Uninstall {
+        /// Read a verified pair from this absolute path for this operation only.
+        #[arg(long, value_name = "PATH")]
+        helpers_dir: Option<PathBuf>,
+    },
 }
 
 /// Arguments for one sandbox instance.
