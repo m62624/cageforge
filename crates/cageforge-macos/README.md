@@ -3,14 +3,35 @@
 # cageforge-macos
 
 `cageforge-macos` runs commands on macOS with Seatbelt and a per-command launchd helper.
-Use the [Rust facade](https://crates.io/crates/cageforge) for automatic backend
-selection. Use this crate directly for platform-specific preparation and errors.
 
-Pass a validated command, an effective policy and its runtime context to
-`prepare`. Use the same backend for `spawn`. Each child owns its process
-tree and cleanup. The host must support all required native controls.
-The [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
-explains `minimal` and additional runtime paths.
+## Basic use
+
+The [`cageforge` facade](https://crates.io/crates/cageforge) embeds the helpers by default.
+If you use this crate directly, enable `embedded-helpers`.
+
+```sh
+cargo add cageforge-macos --features embedded-helpers
+```
+
+`MacosBackend::new()` prepares the files on first use. No install step is necessary.
+
+```rust,no_run
+use cageforge_macos::{MacosBackend, MacosBackendConfig, helpers};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let _backend = MacosBackend::new(MacosBackendConfig::new())?;
+    let files = helpers().resolve()?;
+    println!("Helper directory: {}", files.directory().display());
+    Ok(())
+}
+```
+
+The backend saves the embedded `cageforge-macos-helper` in
+`$HOME/Library/Application Support/Cageforge/helpers/VERSION/TARGET`.
+Each command uses a temporary launchd service. Later commands reuse the
+verified file.
+
+See [Prepare and launch a command](#prepare-and-launch-a-command) for the full example.
 
 Browse the [macOS TOML examples](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#macos) for runnable commands, filesystem rules, networking and approval.
 
@@ -22,16 +43,14 @@ configured executable exists, is a regular file, and is not a symbolic link.
 An application with a different trusted package layout may select another
 absolute executable with `MacosBackendConfig`.
 
-Enable `embedded-helpers` for the standalone `cageforge-macos-helper` or
-`download-helpers` for explicit downloads. Use `cageforge_macos::helpers()`
-and `MacosBackendConfig::with_helpers` for a custom directory. Existing
-applications can still ship a sibling executable or set an absolute path.
-Each launch creates a temporary unprivileged user-domain launchd service.
-The service ends with the workload. The verified executable can be reused
-across launches. Cache removal leaves system Seatbelt tools untouched.
+Call `cageforge_macos::helpers().embedded()?` to prepare the cache ahead
+of time. Use `download-helpers` for explicit downloads. You can also ship
+a sibling executable or set an absolute path. Cache removal leaves the
+system Seatbelt tools untouched.
 
 For your own package, place `cageforge-macos-helper` in a private directory
-and pass `helpers().directory(path).resolve()?` to the configuration.
+and pass the result of `helpers().directory(path).resolve()?` to
+`MacosBackendConfig::with_helpers`. Resolution only checks existing files.
 Use a physical absolute path. A temporary path beginning with `/var` may
 cross a symbolic link. Resolve the trusted parent when creating your own
 directory. Never follow an unexpected link to repair an existing cache.
@@ -54,7 +73,7 @@ command selects `TimeoutPolicy::BackendDefault`. Gateway bounds can be changed
 with `with_network_gateway`. These settings apply to each spawned instance;
 the backend itself is reusable.
 
-## Basic use
+## Command configuration
 
 ### TOML profile rule for the macOS runtime
 
@@ -83,6 +102,14 @@ executable_roots = ["/opt/example-tool/runtime"]
 
 Replace the example path and profile name with the ones used by your command. See the [platform configuration example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#macos-native-runtime). See also the
 [runnable runtime profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/macos/runtime-executable.toml).
+
+### Prepare and launch a command
+
+Add the shared crates for this example.
+
+```sh
+cargo add cageforge-backend-api cageforge-command cageforge-policy cageforge-policy-compose
+```
 
 Compose the portable values first, provide the runtime paths used by symbolic
 selectors, then prepare and spawn through the same backend instance:

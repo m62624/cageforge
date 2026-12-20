@@ -3,14 +3,44 @@
 # cageforge-windows
 
 `cageforge-windows` runs commands on Windows with dedicated accounts, restricted tokens, ACLs and a Job Object.
-Use the [Rust facade](https://crates.io/crates/cageforge) for automatic backend
-selection. Use this crate directly for platform-specific preparation and errors.
 
-Pass a validated command, an effective policy and its runtime context to
-`prepare`. Use the same backend for `spawn`. Each child owns its process
-tree and cleanup. The host must support all required native controls.
-The [configuration guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
-explains `minimal` and additional runtime paths.
+## Basic use
+
+The [`cageforge` facade](https://crates.io/crates/cageforge) embeds the helpers by default.
+If you use this crate directly, enable `embedded-helpers` to include both
+EXEs in your application. The default `bundled-helpers` looks for files on disk.
+
+```sh
+cargo add cageforge-windows --features embedded-helpers
+```
+
+Check the setup once at startup. Install only if it is missing.
+Windows can ask for administrator approval.
+
+```rust,no_run
+use cageforge_windows::{
+    WindowsBackend, WindowsBackendConfig, WindowsSetup, WindowsSetupConfig, WindowsSetupStatus,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let setup = WindowsSetup::new(WindowsSetupConfig::new());
+    if matches!(setup.status()?, WindowsSetupStatus::Missing { .. }) {
+        setup.install()?;
+    }
+
+    let backend = WindowsBackend::new(WindowsBackendConfig::new())?;
+    println!("Runner: {}", backend.command_runner_path().display());
+    Ok(())
+}
+```
+
+Setup checks `cageforge-windows-setup.exe` and `cageforge-windows-command-runner.exe`
+in `%LOCALAPPDATA%\Cageforge\helpers\VERSION\TARGET` before elevation.
+It installs protected copies in `%ProgramData%\Cageforge\windows-sandbox\<owner-key>\bin`.
+`WindowsBackend::new()` verifies the installation and rejects stale state.
+It never requests elevation.
+
+See [Prepare and launch a command](#prepare-and-launch-a-command) for the full example.
 
 ## Windows builds for network access
 
@@ -31,10 +61,9 @@ Browse the [Windows TOML examples](https://github.com/m62624/cageforge/blob/main
 
 ## Windows requirements and setup
 
-The strong Windows backend has one administrator-approved provisioning step.
-An explicit `WindowsSetup::install` can request UAC again even when
-the same setup is already present. Ordinary `WindowsBackend::new`, `prepare`, and `spawn` calls use
-the verified installed state and do not request UAC for every command.
+Run setup as the user who will run the sandbox. A repeat call to
+`install()` can request UAC again. To prepare only the user cache, call
+`cageforge_windows::helpers().embedded()?`.
 
 `WindowsSetup` represents this persistent owner-scoped provisioning, not a
 single command sandbox. For one signed-in Windows user, the setup has one
@@ -67,8 +96,8 @@ explicit owner-scoped operation; it refuses to remove state while a backend or
 child still holds the lifecycle boundary and never recursively deletes unknown
 files.
 
-Enable `embedded-helpers` to supply the pair or `download-helpers` for explicit
-downloads. Use `cageforge_windows::helpers()` and `WindowsSetupConfig::with_helpers`.
+For explicit downloads, enable `download-helpers`. Pass the result of
+`cageforge_windows::helpers().download()?` to `WindowsSetupConfig::with_helpers`.
 Both hashes must match trusted pins before elevation. For a custom toolchain
 use independent digests with `with_helper_digests`. Changing the source does
 not update installed components. Stop active sandboxes and explicitly run
@@ -124,7 +153,7 @@ targets = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]
 Native enforcement is performed by Windows APIs. Cross-compiling the library
 checks its target surface; native enforcement requires Windows.
 
-## Basic use
+## Command configuration
 
 ### TOML profile rule for the Windows runtime
 
@@ -153,8 +182,17 @@ Replace the example path and profile name with the ones used by your command. Se
 The runnable example is
 [`runnable/windows/smoke.toml`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/smoke.toml).
 
-Provision the setup explicitly, compose the portable values, then prepare and
-spawn through the same backend instance:
+### Prepare and launch a command
+
+Add the shared crates for this example.
+
+```sh
+cargo add cageforge-backend-api cageforge-command cageforge-policy cageforge-policy-compose
+```
+
+Run the [one-time setup](#basic-use) first. The backend verifies the
+installation when you construct it. This example delegates named-pipe
+access to the sandbox token and Windows pipe permissions.
 
 ```rust,no_run
 use std::path::PathBuf;
@@ -166,13 +204,9 @@ use cageforge_policy::{
     PathSelector, SandboxPolicy, WindowsNamedPipeMode,
 };
 use cageforge_policy_compose::{compose, CompositionRequest, PolicyCeiling};
-use cageforge_windows::{WindowsBackend, WindowsBackendConfig, WindowsSetup, WindowsSetupConfig};
+use cageforge_windows::{WindowsBackend, WindowsBackendConfig};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let setup_config = WindowsSetupConfig::new();
-    let setup = WindowsSetup::new(setup_config.clone());
-    setup.install()?; // Administrator approval through UAC, when required.
-
     let workspace = std::env::current_dir()?;
     let environment = EnvironmentSpec::inherit_core();
     let requested = SandboxPolicy::new(
@@ -201,9 +235,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_minimal_path(system32)?
         .with_current_directory(workspace)?;
 
-    let backend = WindowsBackend::new(
-        WindowsBackendConfig::new().with_setup(setup_config),
-    )?;
+    let backend = WindowsBackend::new(WindowsBackendConfig::new())?;
     let prepared = backend.prepare(BackendRequest::new(&command, &effective), &context)?;
     let status = backend.spawn(prepared)?.wait()?;
     assert!(status.success());
