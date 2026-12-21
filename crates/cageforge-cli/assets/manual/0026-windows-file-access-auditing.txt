@@ -4,15 +4,18 @@ Windows can deny the open without recording event 4656.
 
 For successful reads or directory listings (4663), select Success in
 Audit File System. You can leave Success off in Audit Handle Manipulation.
-Both events need a matching audit entry on the file or folder.
 
-Open the object's Properties in File Explorer. Select Security, Advanced,
-Auditing, Add, then Select a principal. Choose the sandbox account for the
-command. Disabled and Proxy use the offline account (CgfOff_ prefix). Direct
-uses the online account (CgfOn_ prefix). If the same profile permits it, run
-whoami.exe /user in the sandbox to identify the account.
+In File Explorer, right-click the file or folder. Open the following path.
 
-Select Fail for denied requests, Success for reads or All for both. Under
-advanced permissions, select List folder / read data. Limit the entry to the
-object under investigation. Leave access permissions unchanged. The file
-audit report shows counts without file names.
+Properties / Security / Advanced / Auditing / Add / Select a principal
+
+Choose the sandbox account for the command. Disabled and Proxy use the
+offline account (CgfOff_ prefix). Direct uses the online account (CgfOn_
+prefix). If the same profile permits it, run whoami.exe /user in the sandbox
+to identify the account.
+
+Under Type, select Fail for denied requests, Success for reads or All for
+both. Under advanced permissions, select List folder / read data. Limit the
+entry to the object under investigation. Leave access permissions unchanged.
+The file audit report shows counts without file names. The Kernel-File
+service can show paths and open results even when file auditing is off.

@@ -52,6 +52,41 @@ TOPICS = (
 )
 
 
+def audit_table(block, source):
+    """Generate the aligned rows and their narrow-screen alternatives together."""
+    lines = block.splitlines()
+    rows = [[cell.strip() for cell in line[1:-1].split("|")] for line in lines]
+    if (
+        len(rows) < 3
+        or rows[0] != ["Event", "What it shows", "Audit policy", "Enable"]
+        or any(not (line.startswith("|") and line.endswith("|")) for line in lines)
+        or any(len(row) != 4 for row in rows)
+        or any(not re.fullmatch(r"-{3,}", cell) for cell in rows[1])
+    ):
+        raise SystemExit(f"{source}: invalid Windows audit table")
+
+    # Plain ASCII keeps byte offsets and terminal columns equivalent.
+    bullets = []
+    for event, meaning, policy, setting in rows[2:]:
+        if (
+            not re.fullmatch(r"[0-9]+", event)
+            or not re.fullmatch(r"[A-Za-z ]+", meaning)
+            or not re.fullmatch(r"[A-Za-z ]+(?: \+ [A-Za-z ]+)*", policy)
+            or setting not in ("Success", "Failure")
+        ):
+            raise SystemExit(f"{source}: invalid audit event {event!r}")
+        policies = policy.replace(" + ", " and ")
+        bullets.append(f"* {event} - {meaning}. Enable {setting} for {policies}.")
+
+    widths = [max(map(len, column)) for column in zip(*rows)]
+    rows[1] = ["-" * width for width in widths]
+    table = [
+        "".join("  " + cell.ljust(width) for cell, width in zip(row, widths)).rstrip()
+        for row in rows
+    ]
+    return "\n".join(table + bullets)
+
+
 def section(number, heading):
     paths = list((ROOT / "specs").glob(f"{number:04}-*.md"))
     if len(paths) != 1:
@@ -68,17 +103,20 @@ def section(number, heading):
     ]
     if len(matches) != 1 or not matches[0]:
         raise SystemExit(f"{source}: expected one nonempty section {heading!r}")
-    # Only paragraphs and inline code are eligible. Never pass Markdown
-    # blocks, raw strings or markup through to the terminal or to roff.
     body = matches[0]
     if (
-        re.search(r"(?m)^(?:[-*#>|]|[0-9]+[.]) |[<>\[\]|]|`{2}", body)
+        re.search(r"(?m)^(?:[-*#>]|[0-9]+[.]) |[<>\[\]]|`{2}", body)
         or body.count("`") % 2
         or any(not c.isprintable() and c != "\n" for c in body)
     ):
         raise SystemExit(f"{source}: unsupported markup in {heading!r}")
     paragraphs = []
     for paragraph in body.split("\n\n"):
+        if "|" in paragraph:
+            if number != 26 or heading != "Windows diagnostic auditing":
+                raise SystemExit(f"{source}: unsupported table in {heading!r}")
+            paragraphs.append(audit_table(paragraph, source))
+            continue
         # Keep paths and commands on one line, including spaces inside code spans.
         text = " ".join(paragraph.split())
         protected = re.sub(r"`([^`]+)`", lambda m: m[1].replace(" ", "\u00a0"), text)

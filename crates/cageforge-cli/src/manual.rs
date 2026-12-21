@@ -31,6 +31,29 @@ impl<W: Write> Manual<W> {
         }
     }
 
+    fn table(&mut self, table: &str, items: &str, columns: usize) -> io::Result<()> {
+        let width = table.lines().map(str::len).max().unwrap_or_default();
+        match self.format {
+            ManualFormat::Text if width <= columns => writeln!(self.out, "{table}"),
+            ManualFormat::Text => {
+                for item in items.split("\n* ") {
+                    write_bullet(&mut self.out, item, columns)?;
+                }
+                Ok(())
+            }
+            ManualFormat::Man => {
+                // The reader's line length and indentation can differ from the exporter's.
+                writeln!(self.out, ".ie (\\n(.l-\\n(.i>={width}n) \\{{\\")?;
+                writeln!(self.out, ".nf\n\\&{}\n.fi", escape(table))?;
+                writeln!(self.out, ".\\}}\n.el \\{{\\")?;
+                for item in items.split("\n* ") {
+                    writeln!(self.out, ".IP * 2\n\\&{}", escape(item))?;
+                }
+                writeln!(self.out, ".\\}}")
+            }
+        }
+    }
+
     fn entry(&mut self, term: &str, description: &str) -> io::Result<()> {
         match self.format {
             ManualFormat::Text => writeln!(self.out, "  {term}\n      {description}"),
@@ -168,7 +191,14 @@ pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
                     ManualFormat::Man => writeln!(page.out, ".PP")?,
                 }
             }
-            page.paragraph(&paragraph.replace("{cli}", CLI_NAME))?;
+            // The generator appends each alternative as a single "* " line.
+            if let Some((table, items)) = paragraph.split_once("\n* ") {
+                let columns = terminal_size::terminal_size_of(io::stdout())
+                    .map_or(76, |(terminal_size::Width(width), _)| usize::from(width));
+                page.table(table, items, columns)?;
+            } else {
+                page.paragraph(&paragraph.replace("{cli}", CLI_NAME))?;
+            }
         }
     }
     if let Some(backend) = cageforge::TraceBackend::current() {
@@ -182,6 +212,25 @@ pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
     page.out.flush()
 }
 
+fn write_bullet(out: &mut impl Write, item: &str, columns: usize) -> io::Result<()> {
+    let mut used = 0;
+    for word in item.split_ascii_whitespace() {
+        if used == 0 {
+            write!(out, "* ")?;
+            used = 2;
+        } else if used + 1 + word.len() > columns {
+            write!(out, "\n  ")?;
+            used = 2;
+        } else {
+            write!(out, " ")?;
+            used += 1;
+        }
+        write!(out, "{word}")?;
+        used += word.len();
+    }
+    writeln!(out)
+}
+
 // Roff treats a dot or apostrophe at the start of a line as a request.
 // Prefix every line, escape backslashes and keep option hyphens literal.
 fn escape(text: &str) -> String {
@@ -192,7 +241,27 @@ fn escape(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::escape;
+    use super::{Manual, ManualFormat, escape};
+
+    #[test]
+    fn manual_switches_to_wrapped_bullets_below_the_widest_row() {
+        let table = "  Event  Result\n  100    File blocked\n  101    File read";
+        let items = "100 - File blocked. Check the policy.\n* 101 - File read.";
+        let mut page = Manual {
+            out: Vec::new(),
+            format: ManualFormat::Text,
+        };
+        let width = "  100    File blocked".len();
+        page.table(table, items, width).unwrap();
+        assert_eq!(page.out, format!("{table}\n").as_bytes());
+
+        page.out.clear();
+        page.table(table, items, width - 1).unwrap();
+        assert_eq!(
+            page.out,
+            b"* 100 - File\n  blocked. Check the\n  policy.\n* 101 - File read.\n"
+        );
+    }
 
     #[test]
     fn manual_text_cannot_start_a_roff_request_or_interpolate_an_escape() {

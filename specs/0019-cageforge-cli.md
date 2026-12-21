@@ -209,12 +209,17 @@ and stderr. Helpers and system prompts keep their own routing. See
 ## Offline manual
 
 `manual` prints text. `manual --format man` writes a section 1 manual page.
-The manual packages the selected specification sections as text assets
-and embeds them at compile time. Both formats use the compiled Clap command tree and the target's host requirements.
-They work without a profile, installation privileges or network access.
-The CLI package embeds the selected paragraphs. Run
-`python3 ci/cli/cli-manual.py --write` after editing these sections. The default
-check rejects missing, duplicated or stale sections.
+Both formats use the compiled Clap command tree and the target's host
+requirements. They work without a profile, installation privileges or
+network access.
+
+The CLI embeds selected paragraphs and the Windows audit table from the
+specifications. When the table exceeds the available width, both formats
+show one bullet per event. For redirected text, the CLI uses 76 columns.
+The man formatter selects the layout when it displays the page.
+
+After editing a source section, run `python3 ci/cli/cli-manual.py --write`. The default check rejects
+missing, duplicated or stale sections.
 
 [The generator](../ci/cli/cli-manual.py) selects the following sources.
 Each platform receives only its own first-run instructions, IPC rules

@@ -53,19 +53,28 @@ for file and connection evidence.
 
 ## Windows diagnostic auditing
 
-Start with `--diagnostic-trace=full` before `run`. The Kernel-File service
-can show file paths and open results without changing Windows audit policy.
-For live events, use `--diagnostic-log PATH`. Keep logs outside directories
-the program can change.
+Use `--diagnostic-trace=full` before `run`. To include events from the
+Windows Security log, enable the policies for the events you need.
 
-For additional evidence, the host needs read access to the Windows Security
-log. Cageforge reads existing settings. Setup leaves audit policy unchanged.
-For a temporary check, record the original settings first. On a managed
-computer, ask the administrator who controls Group Policy.
+| Event | What it shows | Audit policy | Enable |
+| --- | --- | --- | --- |
+| 4656 | Denied file open | File System + Handle Manipulation | Failure |
+| 4663 | File read | File System | Success |
+| 5157 | Blocked connection | Filtering Platform Connection | Failure |
 
-As an administrator, open `secpol.msc`. Under Advanced Audit Policy
-Configuration, open System Audit Policies, then Object Access.
-Select the settings for the events you need.
+For 4656 and 4663, also add an audit entry (SACL) to the file or folder.
+The host needs permission to read the Security log. Cageforge setup
+leaves these settings unchanged.
+
+As an administrator, press `Win+R`, enter `secpol.msc` and press Enter.
+Open the following path.
+
+`Advanced Audit Policy Configuration\System Audit Policies\Object Access`
+
+Open each policy you need. Record its current settings. Select
+`Configure the following audit events`, then the setting for each event.
+Keep any existing selections. Select OK. On a managed computer,
+check with the administrator who controls Group Policy.
 
 ### Windows file access auditing
 
@@ -75,18 +84,22 @@ alone, Windows can deny the open without recording event 4656.
 
 For successful reads or directory listings (4663), select Success in
 `Audit File System`. You can leave Success off in `Audit Handle Manipulation`.
-Both events need a matching audit entry on the file or folder.
 
-Open the object's Properties in File Explorer. Select Security, Advanced,
-Auditing, Add, then Select a principal. Choose the sandbox account for
-the command. Disabled and Proxy use the offline account (`CgfOff_` prefix).
+In File Explorer, right-click the file or folder. Open the following path.
+
+`Properties / Security / Advanced / Auditing / Add / Select a principal`
+
+Choose the sandbox account for the command. Disabled and Proxy use the
+offline account (`CgfOff_` prefix).
 Direct uses the online account (`CgfOn_` prefix). If the same profile permits
 it, run `whoami.exe /user` in the sandbox to identify the account.
 
-Select Fail for denied requests, Success for reads or All for both.
+Under `Type`, select Fail for denied requests, Success for reads or All for both.
 Under advanced permissions, select `List folder / read data`.
 Limit the entry to the object under investigation. Leave access permissions
 unchanged. The file audit report shows counts without file names.
+The Kernel-File service can show paths and open results even when
+file auditing is off.
 
 ### Outbound connection denials
 
@@ -102,10 +115,14 @@ the outbound trace empty.
 
 ### Checking Windows audit results
 
-Repeat the command with `--diagnostic-trace=full`. Add
+Repeat the command with `--diagnostic-trace=full`. Check the trace for
+file access counts and blocked destinations. In Event Viewer, open
+`Windows Logs / Security` and filter by event ID and time.
+
+For live events, use `--diagnostic-log PATH`. To save a JSON report, add
 `--diagnostic-format json --diagnostic-file trace.json` before `run`
-to save the report. Choose a new file for each run in a directory the
-program cannot change.
+and choose a new file for each run. Keep logs and reports outside
+directories the program can change.
 
 If no events appear, check Security log access and the effective audit
 policy for the account. For files, check the audit entry too.

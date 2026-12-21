@@ -69,6 +69,7 @@ Cageforge runs the program after `--`. For the sample file, expect `2:error: mis
 | Control access to local services | [Sockets and named pipes](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md) |
 | Ask for approval before launch | [Permission requests](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#preflight-approval-and-the-permission-request) |
 | Find the cause of a failed command | [Diagnostic reports](https://docs.rs/cageforge-cli/latest/cageforge_cli/#diagnostic-reports) |
+| Check file access and blocked connections on Windows | [Set up Windows auditing](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing) |
 
 ## Use a library
 
