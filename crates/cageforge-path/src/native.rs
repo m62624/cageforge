@@ -50,16 +50,15 @@ fn native_os_key(value: &OsStr) -> NativeOsKey {
 
 #[cfg(windows)]
 pub(crate) fn normalize_windows_device_path(path: &Path) -> Cow<'_, Path> {
-    let units = path.as_os_str().encode_wide().collect::<Vec<_>>();
-    if units.len() < 7
-        || !is_separator(units[0])
-        || !is_separator(units[1])
-        || (units[2] != b'?' as u16 && units[2] != b'.' as u16)
-        || !is_separator(units[3])
-    {
+    // Ordinary paths cannot have a device introducer. An ASCII prefix
+    // check avoids transcoding the entire path on this common branch.
+    if !matches!(
+        path.as_os_str().as_encoded_bytes(),
+        [b'\\' | b'/', b'\\' | b'/', b'?' | b'.', b'\\' | b'/', ..]
+    ) {
         return Cow::Borrowed(path);
     }
-
+    let units = path.as_os_str().encode_wide().collect::<Vec<_>>();
     let remainder = &units[4..];
     if remainder.len() >= 4
         && eq_ascii_case(remainder[0], b'U')
@@ -100,9 +99,14 @@ fn eq_ascii_case(unit: u16, expected: u8) -> bool {
 
 #[cfg(windows)]
 fn native_os_key(value: &OsStr) -> NativeOsKey {
-    let units = value.encode_wide().collect::<Vec<_>>();
-    match String::from_utf16(&units) {
-        Ok(value) => NativeOsKey::Folded(value.to_lowercase().encode_utf16().collect()),
-        Err(_) => NativeOsKey::IllFormed(units),
+    match value.to_str() {
+        Some(value) if value.is_ascii() => NativeOsKey::Folded(
+            value
+                .bytes()
+                .map(|byte| u16::from(byte.to_ascii_lowercase()))
+                .collect(),
+        ),
+        Some(value) => NativeOsKey::Folded(value.to_lowercase().encode_utf16().collect()),
+        None => NativeOsKey::IllFormed(value.encode_wide().collect()),
     }
 }

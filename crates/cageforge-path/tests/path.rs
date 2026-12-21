@@ -255,6 +255,20 @@ fn windows_device_and_verbatim_aliases_share_one_identity() {
 
 #[cfg(windows)]
 #[test]
+fn windows_fast_keys_match_unicode_and_device_aliases() {
+    for (left, right) in [
+        (r"\\?\D:\Foo\ΟΣ\İ", "d:\\foo\\ος\\i\u{307}"),
+        (r"\\?\D:\Foo\file", r"D:\Foo\file"),
+        (r"\\.\UNC\srv\dir\Ж", r"\\srv\dir\ж"),
+    ] {
+        let (left, right) = (Path::new(left), Path::new(right));
+        assert!(paths_equal(left, right));
+        assert_eq!(NativePathKey::new(left), NativePathKey::new(right));
+    }
+}
+
+#[cfg(windows)]
+#[test]
 fn malformed_utf16_paths_remain_distinct() {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
