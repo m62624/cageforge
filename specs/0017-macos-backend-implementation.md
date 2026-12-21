@@ -214,3 +214,14 @@ Cageforge registers a separate helper with launchd. For a managed set,
 copy authenticated Mach-O bytes to a private executable for the initial
 handshake. Preserve code signatures, coalition checks and Seatbelt policy.
 See the [resource lifecycle](0027-native-helper-distribution.md).
+
+### Profile-local expressions
+
+The comparison with OpenAI Codex at
+`8aedba0c4f5e0f52abb8e49388d9cc8b1f84ec1e`,
+`sandboxing/src/seatbelt.rs`, distinguishes subtree matches from exact
+ancestor rename guards. Cageforge retains its additional create, unlink
+and executable exclusions. Each profile may reuse escaped subtree patterns
+and emit identical exact ancestor guards once. Indexed exclusions keep the
+original parameter numbers and every nested restriction. Rendering requires
+no directory enumeration or cross-launch cache.
