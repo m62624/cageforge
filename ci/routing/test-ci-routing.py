@@ -81,6 +81,8 @@ def main():
             check_route(repo, [path], FULL)
         check_route(repo, ["crates/cageforge-policy/README.md"], {"common_components"})
         check_route(repo, ["README.md", "specs/0001-example.md"], set())
+        check_route(repo, ["INSTALL.md"], set())
+        check_route(repo, ["INSTALL.md", CLI + "src/lib.rs"], {"cli_only"})
         check_route(repo, [CLI + "Cargo.toml", "crates/cageforge-windows/src/lib.rs"], FULL | {"cli_packages"})
         check_route(repo, [CLI + "wix/main.wxs"], {"cli_only", "cli_packages"})
         check_route(repo, ["ci/dist/check-dist.py"], FULL | {"cli_packages"})

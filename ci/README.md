@@ -7,13 +7,19 @@ Follow these steps to test a source checkout of [Cageforge](https://github.com/m
 
 Start in the repository root. Install Rust and Python 3.11 or later.
 On Linux, use a C compiler, `pkg-config` and the development files for `libcap`.
-If the packaged Bubblewrap requires a newer glibc, rebuild it before you prepare the helpers.
+
+<details>
+<summary>Linux — rebuild Bubblewrap if the packaged copy requires a newer glibc</summary>
+
+Rebuild it before you prepare the helpers.
 This Linux command replaces the executable and checksum for your processor in the checkout.
 
 ```sh
 cargo run --locked --release -p cageforge-bwrap -- \
   --output "crates/cageforge-bwrap/assets/linux-$(uname -m)/bwrap"
 ```
+
+</details>
 
 On all systems, build the native helpers and the CLI.
 
@@ -64,7 +70,7 @@ Its summary lists the selected systems and required jobs.
 | CLI only | CLI tests on all systems. Its manifest also selects builds and packages. |
 | Python or JVM only | The selected binding on all systems. JVM changes also select native tests. |
 | Shared crate README | Common tests and doctests. A native or CLI README follows its crate. |
-| Root README, CI README or specification | Local links and the offline manual |
+| Root README, installation guide, CI README or specification | Repository links and the offline manual |
 | [Download catalog](https://github.com/m62624/cageforge/blob/main/ci/artifacts.toml) only | Changed pins with the reader from `main` |
 | Distribution inputs | Additional checks for installers, helper archives and Rust consumers |
 
