@@ -2,51 +2,61 @@
 
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-Choose the example for the command you want to run. Copy the linked smoke profile outside a disposable workspace. From inside the workspace, run the installed CLI with the path to that copy. The command asks for preflight approval unless you pass `--approve`.
+[Search a log](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log) with one
+[profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml) on Linux, macOS or Windows.
+Use the [CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to check the result.
+For your own program, start with the closest example below.
+Replace sample paths and server names before you run it.
 
-| Profile | Command | Output |
-|---|---|---|
-| [Linux](runnable/linux/smoke.toml) | `cageforge-cli run --approve --config ../smoke.toml` | `cageforge-linux-smoke` |
-| [macOS](runnable/macos/smoke.toml) | `cageforge-cli run --approve --config ../smoke.toml` | `cageforge-macos-smoke` |
-| [Windows](runnable/windows/smoke.toml) | `cageforge-cli run --approve --config ../smoke.toml` | `cageforge-windows-smoke` |
+## Files and programs
 
-Windows requires a one-time `cageforge-cli setup install`. Each smoke profile grants read access to the platform runtime and write access to the workspace, with IP networking disabled. For source builds, see the [setup commands for each OS](CONFIGURATION_GUIDE.md#first-launch-and-local-ipc).
+| Example | What to change or check |
+| --- | --- |
+| [Read-only workspace](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/minimal-policy.toml) | Supply your program after `--`. Check that it can read the input and cannot change it. |
+| [Development workspace](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/workspace-development.toml) | Set the workspace paths. Create `project` for the working directory. |
+| [Runtime files](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/additional-runtime-paths.toml) | Give the program access to one extra file or installation directory. |
+| [Git metadata](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/trusted-metadata-write.toml) | Use a disposable directory. This profile permits writes to `.git`. |
+| [Environment](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/environment-order.toml) | Check that `OVERRIDE` has the value `explicit`. |
+| [Profile inheritance](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/profile-inheritance.toml) | Compare the workspace rules for `base` and `ci`. |
 
-## Choose a policy
+## Approval and connections
 
-Use `cageforge-cli run --config FILE -- PROGRAM ARG...` to supply a command. Workspace declarations are relative to the directory where you start the CLI. Replace example installation paths, workspace directories, servers and socket names with the ones your command actually uses.
+| Example | When to use it |
+| --- | --- |
+| [Session](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-session.toml) or [persistent approval](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-preflight.toml) | Review access before launch. Choose how long the host can reuse the grant. |
+| [Approval inheritance](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-inheritance.toml) | Check how the Windows section changes a child profile. |
+| [On demand](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml) | Request access for a [new sandbox](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#requesting-additional-access-for-a-new-sandbox) from a host application. |
+| [Gateway](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml) | Limit destinations and ports. The local example excludes port 9005. |
+| [Direct network](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/direct-network.toml) | Permit unrestricted IP access, including localhost. |
+| [Local services](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/local-ipc-platforms.toml) | Select socket paths or Windows pipe permissions with IP disabled. |
 
-| Example | What to try |
-|---|---|
-| [Read-only workspace](minimal-policy.toml) | Read a workspace file and try writing it. The original contents should survive. |
-| [Writable development workspace](workspace-development.toml) | Declare your workspace directories, create the `project` working directory, and run a build with a timeout. Grant the toolchain installation separately if needed. |
-| [Additional runtime paths](additional-runtime-paths.toml) | Grant read access to one host configuration file or installation. The macOS overlay also permits executable mapping in the runtime directory. |
-| [Trusted Git metadata writer](trusted-metadata-write.toml) | Write metadata under `.git` in a disposable workspace while keeping `.cargo` and `.env` protected. |
-| [Environment order](environment-order.toml) | Inspect `OVERRIDE` in the child. It has value `explicit`. Inherited token variables are filtered out. Supply your own environment-printing command. |
-| [Profile inheritance](profile-inheritance.toml) | Select `base` or `ci` with `--profile`. The child changes workspace access, environment filters and destinations. |
-| [Persistent approval](permission-preflight.toml) | Replace the site configuration path. Approve once with `--approve --permission-store PATH`, then repeat the same command and profile using the same store. |
-| [Session approval](permission-session.toml) | Approve the request in memory. A new CLI process asks again. |
-| [Approval inheritance](permission-inheritance.toml) | Compare the persistent parent with its session-scoped child. The Windows child explicitly disables preflight approval. |
-| [On-demand approval](permission-on-demand.toml) | Use a Rust, Python or JVM host to request an additional permission and launch with the returned grant. The standalone CLI supports static preflight approval. [Host flow](CONFIGURATION_GUIDE.md#requesting-additional-access-for-a-new-sandbox) |
-| [Direct network](direct-network.toml) | Give a process unrestricted outbound network access, including localhost, while the workspace remains read-only. Local sockets are enabled. |
-| [Restricted gateway](network-gateway.toml) | Select `restricted-network` for domain restrictions and gateway limits, or `local-tools` for localhost port 8080 and ports 9000–9010 except 9005. The latter profile illustrates network rules; supply the filesystem policy and command for your client. |
-| [Git clone and Cargo build](build.toml) | Put the policy outside a disposable build directory. Grant the Git and Rust installations and select your HTTPS destinations. [Build walkthrough](https://github.com/m62624/cageforge#clone-and-build-in-a-sandbox) |
-| [Local IPC with IP disabled](local-ipc-platforms.toml) | Select one pathname socket on Linux or macOS. On Windows the server's pipe ACL and the sandbox token determine access. |
+## Build in a separate workspace
 
-### Linux
+Keep [build.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/build.toml) outside an empty build directory.
+The profile allows Git metadata changes. It puts the Cargo cache in `.cargo-home`.
+Review the three HTTPS destinations. Each rule permits the entire host on port 443.
+Add [read access](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories)
+to the Git HTTP helper, Rust toolchain and CA bundle.
+For rustup, use the actual compiler and Cargo paths.
+Keep build output and temporary files in the workspace.
 
-Start with the [Linux smoke profile](runnable/linux/smoke.toml). An offline command that connects to a named Unix socket requires Landlock ABI 9, and its socket must be visible in the sandbox. The [Unix target reference](platform-targets-unix.toml) includes absolute paths, workspace paths, globs and a socket for a site that supplies those resources.
+On Windows, use a dedicated directory such as `C:\build-work`.
+Git can require access to parent directories. Check the Windows network requirements below.
 
-### macOS
+## Linux
 
-Start with the [macOS smoke profile](runnable/macos/smoke.toml). For a Mach-O program outside the system runtime, the [runtime executable example](runnable/macos/runtime-executable.toml) grants read access and executable mapping for the same directory. Replace the placeholder with the installed executable and its runtime. The [Unix target reference](platform-targets-unix.toml) also applies to macOS.
+The [Linux startup profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/linux/smoke.toml) requests approval for workspace writes.
+Use the [Unix reference](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/platform-targets-unix.toml) to select paths and deny patterns.
 
-### Windows
+## macOS
 
-Start with the [Windows smoke profile](runnable/windows/smoke.toml). The runnable Windows profiles explicitly select `windows_named_pipe_mode = "os_policy"`: a child can use pipes allowed by its token and each server's ACL. The [Windows target reference](platform-targets-windows.toml) deliberately retains strict IPC and drive-qualified paths. Its TOML resolves, but a native launch must refuse the unsupported isolation requirement.
+Start with the [macOS startup profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/macos/smoke.toml).
+For a third-party executable, see [runtime roots](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#macos-executable-runtime-roots).
 
-For IP networking, the [Direct](direct-network.toml) and [restricted build](build.toml) examples explicitly enable OS-managed pathname sockets. Check the [Windows build and PSEC requirements](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/README.md#windows-builds-for-network-access) before choosing either profile. Offline file access can run without PSEC.
+## Windows
 
-## Field reference
-
-The [configuration guide](CONFIGURATION_GUIDE.md) explains selectors, approval and platform overlays. Run `cageforge-cli schema` for the full structural schema. Native support also depends on the combination of requested permissions and the host's capabilities.
+The [Windows startup profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/smoke.toml) uses Windows pipe permissions.
+The [Windows path reference](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/platform-targets-windows.toml) keeps strict isolation.
+It can resolve, but the backend must refuse to launch it.
+Check [network requirements](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access)
+before you use a network profile.

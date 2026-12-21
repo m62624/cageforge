@@ -2,35 +2,40 @@
 
 # cageforge-bwrap
 
-`cageforge-bwrap` builds the official upstream Bubblewrap executable used as
-the bundled Linux resource for Cageforge and provides the reviewed
-architecture-specific bytes to `cageforge-linux`. It keeps the Bubblewrap
-implementation separate from Cageforge's Apache-2.0 Rust crates.
+Build or load the Linux Bubblewrap executable for [Cageforge](https://github.com/m62624/cageforge).
+[Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to check which copy the Linux backend selects.
 
-The source snapshot is Bubblewrap `0.13.1` at commit
-`362936aea0d5c6e70f7af75d2d44b5a914cb4ba2`. Its original LGPL-2.1-or-later
-notices are retained under `vendor/bubblewrap/`. The standalone license text
-is also available at `licenses/bubblewrap-COPYING` in this crate.
+## Build a local copy
 
-The upstream release includes `--not-a-security-boundary` for callers that
-only need filesystem layout changes. Cageforge does not pass that option:
-Bubblewrap setup failures remain fatal because Cageforge uses it as a security
-boundary.
+From the [source checkout](https://github.com/m62624/cageforge/blob/main/ci/README.md#build-from-a-git-checkout),
+use a C compiler, `pkg-config` and the development files for `libcap`.
+The default `build-from-source` feature uses the source in this crate.
 
-The default `build-from-source` feature builds the executable and its digest.
-On Linux install a C compiler, `pkg-config` and the `libcap` development files.
-Set `CAGEFORGE_BWRAP_SOURCE_DIR` only for a different reviewed source checkout.
-To use the staged resource alone, disable default features and enable `embedded`.
+```sh
+cargo run --locked -p cageforge-bwrap -- --output target/tools/bwrap
+target/tools/bwrap --version
+```
 
-The `embedded` feature supplies the prebuilt target resource selected by
-`target_arch`; it does not invoke a C compiler. The supported Linux resources
-are built independently for `x86_64` and `aarch64`, then included in the
-published package together with their SHA-256 manifests. `cageforge-linux`
-materializes and validates the selected bytes privately before using them as a
-fallback for a compatible system Bubblewrap executable.
+Look for version `0.13.1`. The tool writes `bwrap.sha256` next to the executable.
 
-The `cageforge-linux/bundled-bubblewrap` feature enables `embedded`, so an
-application does not need a local C toolchain or a separate staging step for
-the bundled mode. The embedded executable still has the host's normal Linux
-runtime and kernel prerequisites; embedding only removes the build-time
-Bubblewrap toolchain requirement.
+## Inspect the packaged copy
+
+For a Linux application, disable default features and enable `embedded`.
+Cargo selects the x86-64 or ARM64 resource for the target.
+This example reads the executable and its expected digest without starting it.
+
+```rust
+use cageforge_bwrap::{bundled_bubblewrap, bundled_bubblewrap_sha256};
+
+fn main() {
+    let data = bundled_bubblewrap();
+    println!("{} bytes", data.len());
+    println!("SHA-256 {}", bundled_bubblewrap_sha256().trim());
+}
+```
+
+[cageforge-linux](https://crates.io/crates/cageforge-linux) verifies the copy before use.
+The [Bubblewrap source](https://github.com/containers/bubblewrap/tree/v0.13.1)
+retains its [LGPL-2.1-or-later license](https://github.com/m62624/cageforge/blob/main/licenses/bubblewrap-COPYING).
+See the [source record](https://github.com/m62624/cageforge/blob/main/UPSTREAM.md#bundled-third-party-source)
+and [resource checks](https://github.com/m62624/cageforge/blob/main/specs/0015-bundled-bubblewrap.md).

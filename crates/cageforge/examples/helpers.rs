@@ -1,25 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Prepare an application-owned directory without launching a sandbox.
+//! Prepare an application directory once and verify it on later runs.
 
-use cageforge::Cageforge;
+use cageforge::{Cageforge, HelperStatus};
 use std::error::Error;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let directory = std::env::args_os()
+    let path = std::env::args_os()
         .nth(1)
-        .ok_or("pass an absolute helper directory")?;
-    let manager = Cageforge::helpers().directory(directory);
-    let installed = manager.embedded()?;
-    let resolved = manager.resolve()?;
-    assert_eq!(installed, resolved);
-    println!(
-        "{} {} {}",
-        resolved.version(),
-        resolved.target(),
-        resolved.directory().display()
-    );
-    for file in resolved.files() {
+        .ok_or("supply an absolute path outside the workspace")?;
+    let manager = Cageforge::helpers().directory(path);
+    let files = match manager.status()? {
+        HelperStatus::Missing(_) => {
+            println!("Extracting the embedded helpers");
+            manager.embedded()?
+        }
+        HelperStatus::Verified(files) => {
+            println!("Reusing the verified helpers");
+            files
+        }
+    };
+
+    println!("{} for {}", files.version(), files.target());
+    println!("Directory {}", files.directory().display());
+    for file in files.files() {
         println!("{}  {}", file.sha256(), file.name());
     }
     Ok(())

@@ -1,76 +1,28 @@
-# Cageforge CI
+# Work with Cageforge CI
 
-Open **classify changes** in the [CI workflow](../.github/workflows/ci.yml) to
-see why the run selected each platform. The run summary lists the common,
-Python, JVM and CLI matrices and the required jobs. **CI passed** fails if
-any required job is missing, skipped, cancelled or unsuccessful. A packaging
-run also needs the Windows installer and embedded consumer results.
+Use the [CLI guide](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to try a published build.
+Follow these steps to test a source checkout of [Cageforge](https://github.com/m62624/cageforge).
 
-## Pull requests
+## Build from a Git checkout
 
-[Change selection](routing/changes.py) considers both paths of a rename and
-the old path of a deletion. Changes to multiple backends combine their
-platforms. The [host matrices](routing/matrices.py) use the same
-[target and helper definitions](dist/targets.py) as the archive checks.
+Start in the repository root. Install Rust and Python 3.11 or later.
+On Linux, use a C compiler, `pkg-config` and the development files for `libcap`.
+The checkout contains the packaged Bubblewrap files. The other native executables need a local build.
 
-| Input | Checks |
-| --- | --- |
-| Linux backend or Bubblewrap | Linux, including the native VM, offline sockets and ARM64 trace |
-| macOS backend | macOS, including native Seatbelt tests |
-| Windows backend | Windows Server and Windows 11 ARM64, including feature combinations |
-| Shared Rust code, lockfile, shared CI or unknown inputs | All platforms |
-| CLI alone | CLI tests on all platforms. Its manifest also selects all CLI builds and packaging |
-| Python or JVM adapter alone | The affected binding on all platforms. JVM changes also run native backend checks |
-| Root or CI README and specifications | Local Markdown links and generated manual consistency |
-| Shared crate README | Common tests and doctests on all platforms. Native and CLI READMEs follow their crates |
-| Diagnostic tables, configuration examples | Normal implementation tests, including native consumers |
-| Release notes and label rules | Release metadata validation |
-| [Download catalog](artifacts.toml) alone | Validate changed pins with the trusted reader from main |
-| Packaging, helper entry points, dist configuration or WiX | Additional six-target distribution checks |
+```sh
+python3 ci/dist/prepare-native-helpers.py
+cargo build --locked -p cageforge-cli
+```
 
-Each backend selects its common tests, Python and JVM consumers, and CLI
-builds for x64 and ARM64. A separate Ubuntu job runs workspace metadata,
-formatting, release contracts, a publication dry run and rustdoc even for
-a Windows-only change. Binding checks wait for Rust checks. Only Linux
-consumers need the Linux QEMU jobs. CLI builds and installer checks wait for
-the selected tests and bindings.
+The first command builds and verifies the native files for your host.
+Repeat it after changes to a helper or the workspace version.
+For a path dependency, point Cargo at `crates/cageforge` after this step.
+For published packages, follow the [installation guide](https://github.com/m62624/cageforge/blob/main/INSTALL.md).
 
-Common checks publish a short-lived host bundle for the selected bindings
-in the same run. [Staging](dist/stage_binding.py) verifies the checkout
-commit, package version, architecture, archive and individual file hashes
-before copying any helpers. Distribution builds use independent per-target
-bundles so the release compiler and system library baseline stay intact.
+## Check a change locally
 
-Use the `sandbox-linux`, `sandbox-macos` or `sandbox-windows` label to add
-a native check. In **Run workflow**, select a sandbox to add it to workspace
-checks or select `scope=full` for all native, binding and CLI checks.
-
-## Main and releases
-
-For an ordinary squash merge, [the verifier](routing/reuse.py) checks the
-associated same-repository PR, its final head and the latest CI run. The
-successful **CI passed** step records the PR number and GitHub test merge SHA.
-The test merge must have the previous main and PR head as its parents.
-The tested tree, PR head tree and resulting main tree must agree because
-the trusted Linux VM downloads the PR head directly.
-
-A changed base, different contents, direct push, CI edits, incomplete evidence,
-rerun or API error falls back to full checks. Catalog-only updates retain
-their pin validation. [Version synchronization](release/release-sync.py)
-requires its own proof from the published release and the exact version diff.
-
-A release always validates the versioned candidate in full. After tagging,
-the [packaging workflow](../.github/workflows/cli-packages.yml) builds six
-native bundles and checks the global manifest, checksums, installers,
-private Cargo registry and standalone Rust consumers. Python and JVM use
-those same release bundles. The crates.io job compares the Cargo packages
-with the tested registry before requesting a publishing token.
-
-## Local checks
-
-From the repository root, use Python 3.11 or newer. Routing tests use temporary
-Git repositories and simulate GitHub responses. The two release metadata
-checks also need PyYAML (CI uses 6.0.3) and Node.js for the label rules.
+Run these commands from the repository root.
+The first two check links and the offline manual. The other commands test CI decisions in temporary repositories.
 
 ```sh
 python3 ci/checks/check-links.py
@@ -78,42 +30,47 @@ python3 ci/cli/cli-manual.py
 python3 ci/routing/test-ci-routing.py
 python3 ci/routing/test-reuse.py
 python3 ci/routing/test-artifacts.py
-python3 ci/release/check-release-metadata.py
-python3 ci/release/test-release-sync.py
-actionlint .github/workflows/*.yml
 ```
 
-With the workspace version of cargo-dist, jq and Ruby installed, run
-`bash ci/release/check-release-workflows.sh` to check the release plan and
-simulated archives without publishing.
+For release changes, see [release checks](https://github.com/m62624/cageforge/tree/main/ci/release).
+The metadata checks use PyYAML and Node.js. The distribution checks use cargo-dist, jq and Ruby.
 
-## Build from a Git checkout
+## Read a workflow result
 
-Published Cargo packages contain native resources. A checkout omits the
-generated executables. Prepare the host resources before trying a local CLI
-or a path dependency.
+Open **classify changes** in the [CI workflow](https://github.com/m62624/cageforge/blob/main/.github/workflows/ci.yml).
+Its summary lists the selected systems and required jobs.
+**CI passed** verifies that each required job ran and passed.
 
-```sh
-python3 ci/dist/prepare-native-helpers.py
-cargo build --locked -p cageforge-cli
-```
-
-For a local application, point Cargo at `crates/cageforge`. To install the
-CLI use `cargo install --locked --path crates/cageforge-cli`. Repeat preparation
-after helper or workspace version changes. The script invokes Cargo with
-embedding disabled, verifies the architecture and writes ignored files under
-the native crate's `native-assets/TARGET`. Build scripts never call Cargo or
-download executables.
-
-## Directory map
-
-| Directory | Responsibility |
+| Change | Checks |
 | --- | --- |
-| [bindings](bindings/) | Shared Python and JVM process fixture |
-| [checks](checks/) | Workspace metadata, links and common Cargo commands |
-| [cli](cli/) | CLI checks, examples, tracing and offline manual generation |
-| [dist](dist/) | Native resources, archives, installers and external consumers |
-| [native](native/) | Windows and macOS backend checks |
-| [release](release/) | Publication contracts, metadata and version synchronization |
-| [routing](routing/) | Platform selection, CI reuse, required checks and artifact pins |
-| [vm](vm/) | Linux virtual machines and guest suites |
+| Native backend or Bubblewrap | Affected systems, their binding tests and CLI builds |
+| Shared code, Cargo.lock or unclassified files | All systems |
+| CLI only | CLI tests on all systems. Its manifest also selects builds and packages. |
+| Python or JVM only | The selected binding on all systems. JVM changes also select native tests. |
+| Shared crate README | Common tests and doctests. A native or CLI README follows its crate. |
+| Root README, CI README or specification | Local links and the offline manual |
+| [Download catalog](https://github.com/m62624/cageforge/blob/main/ci/artifacts.toml) only | Changed pins with the reader from `main` |
+| Distribution inputs | Additional checks for installers, helper archives and Rust consumers |
+
+The [selection rules](https://github.com/m62624/cageforge/blob/main/ci/routing/changes.py) check both paths of a rename.
+Use `sandbox-linux`, `sandbox-macos` or `sandbox-windows` to add a native job.
+For all checks, use **Run workflow** with `scope=full`.
+
+## Main and releases
+
+For a squash merge, the [verifier](https://github.com/m62624/cageforge/blob/main/ci/routing/reuse.py)
+checks the PR, its last successful run, both parents of the test merge and the resulting trees.
+A changed base, CI edits or missing evidence require another run.
+[Version synchronization](https://github.com/m62624/cageforge/blob/main/ci/release/release-sync.py) has separate checks.
+
+The release workflow tests each version candidate in full.
+The [packaging workflow](https://github.com/m62624/cageforge/blob/main/.github/workflows/cli-packages.yml) builds six native bundles.
+It checks the manifest, installers, checksums and standalone Rust applications.
+Python and JVM use those release bundles.
+Before publication, CI compares the Cargo packages with the tested registry.
+
+## Find a check
+
+- [Common checks](https://github.com/m62624/cageforge/tree/main/ci/checks), [CLI](https://github.com/m62624/cageforge/tree/main/ci/cli) and [binding fixtures](https://github.com/m62624/cageforge/tree/main/ci/bindings)
+- [macOS and Windows](https://github.com/m62624/cageforge/tree/main/ci/native) and [Linux virtual machines](https://github.com/m62624/cageforge/tree/main/ci/vm)
+- [Platform selection](https://github.com/m62624/cageforge/tree/main/ci/routing), [native files](https://github.com/m62624/cageforge/tree/main/ci/dist) and [releases](https://github.com/m62624/cageforge/tree/main/ci/release)
