@@ -2,6 +2,7 @@
 
 //! Bubblewrap builder and embedded Linux resources.
 
+#![cfg_attr(all(target_os = "linux", feature = "embedded"), doc = include_str!("../README.md"))]
 #![deny(missing_docs)]
 
 #[cfg(target_os = "linux")]

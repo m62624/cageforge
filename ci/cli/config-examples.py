@@ -75,6 +75,16 @@ def check_child_stdin(cli, root):
 
 def offline(cli, root, work):
     check_child_stdin(cli, root)
+    log = work / "job.log"
+    log.write_text("start\nerror: missing input\nstop\n", encoding="ascii")
+    profile = EXAMPLES / "log.toml"
+    for action in ("check", "run"):
+        result = subprocess.run([cli, action, "--config", profile], cwd=work, capture_output=True,
+                                text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=90)
+        assert result.returncode == 0, result
+        if action == "run":
+            assert result.stdout.splitlines() == ["2:error: missing input"], result
+
     (work / "input.txt").write_text("verified\n", encoding="ascii")
     run_example(cli, root, work, "minimal-policy",
                 "cat input.txt && ! (echo changed >input.txt)", "(echo changed)>input.txt || type input.txt")
