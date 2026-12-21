@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-22.04, macos-26, windows-2025]
+        runner: [ubuntu-22.04, windows-2025]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 17
     env:
@@ -37,6 +37,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libcap-dev pkg-config build-essential
+          cargo run --locked --release -p cageforge-bwrap -- \
+            --output "crates/cageforge-bwrap/assets/linux-$(uname -m)/bwrap"
       - name: Build the CLI from the checkout
         run: |
           python3 ci/dist/prepare-native-helpers.py

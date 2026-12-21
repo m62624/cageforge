@@ -21,7 +21,7 @@ env = os.environ
 if "GITHUB_ACTIONS" not in env:
     env["XDG_CONFIG_HOME"] = str(Path(tempfile.mkdtemp()).resolve())
     env["XDG_DATA_HOME"] = str(root.parent / "verified-data")
-temp = tempfile.TemporaryDirectory()
+temp = tempfile.TemporaryDirectory(dir=env.get("RUNNER_TEMP") if windows else None)
 base = Path(temp.name).resolve()
 work = base / "workspace"
 work.mkdir()
@@ -36,11 +36,11 @@ def run(cmd, folder=work, *, report=False):
         print(result.stdout[:500], flush=True)
     return result.stdout
 
-def shell(code):
+def shell(code, folder=work):
     if windows:
         return run(["pwsh", "-NoLogo", "-NoProfile", "-Command",
-                    "$ErrorActionPreference='Stop'\n$PSNativeCommandUseErrorActionPreference=$true\n"+code])
-    return run(["bash", "-eu", "-o", "pipefail", "-c", code])
+                    "$ErrorActionPreference='Stop'\n$PSNativeCommandUseErrorActionPreference=$true\n"+code],folder)
+    return run(["bash", "-eu", "-o", "pipefail", "-c", code],folder)
 
 def blocks(path):
     text = Path(path).read_text(encoding="utf8")
@@ -76,24 +76,28 @@ def test_cli():
             (work/"log.toml").write_text(original.replace('"error"', '"stop"'))
             assert shell(code.splitlines()[-1]).strip() == "3:stop"
             (work/"log.toml").write_text(original)
+    cli_work = base / "cli-workspace"
+    cli_work.mkdir()
+    for name in ("job.log", "log.toml"):
+        shutil.copyfile(work / name, cli_work / name)
     for language, code in blocks(cli_readme):
         if language=="toml":
-            with (work / "base.toml").open("a") as f:
+            with (cli_work / "base.toml").open("a") as f:
                 f.write("\n" + code + "\n")
             continue
-        out = shell(code)
+        out = shell(code, cli_work)
         if '--write' in code:
             if system == 'macos':
-                assert json.loads((work/'out/app.json').read_text()) == {'Name':'Sample'}
+                assert json.loads((cli_work/'out/app.json').read_text()) == {'Name':'Sample'}
             else:
-                assert (work/'out/list.txt').read_text().splitlines() == (["apple","banana","pear"] if windows else ["apple","pear"]), out
+                assert (cli_work/'out/list.txt').read_text().splitlines() == (["apple","banana","pear"] if windows else ["apple","pear"]), out
         if 'curl' in code:
             assert "current_user_url" in json.loads(out)
         if 'run --config log.toml' in code:
             assert '2:error: missing input' in out
         if '--saved review' in code:
             assert 'errors' in out
-    shell("cageforge-cli profile save log.toml --name review --replace")
+    shell("cageforge-cli profile save log.toml --name review --replace", cli_work)
     json.loads(run(["cageforge-cli","schema"]))
     print("CLI examples passed",system,flush=True)
 
@@ -149,7 +153,19 @@ def test_python():
 test_cli()
 test_rust()
 if windows:
-    shell("cageforge-cli setup uninstall")
+    try:
+        shell("cageforge-cli setup uninstall")
+    except subprocess.CalledProcessError:
+        probe=root/"crates/cageforge/examples/guide_uninstall.rs"
+        probe.write_text("""
+use cageforge::{WindowsSetup, WindowsSetupConfig};
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    WindowsSetup::new(WindowsSetupConfig::new()).uninstall()?;
+    Ok(())
+}
+""")
+        subprocess.run(["cargo","run","--locked","-p","cageforge","--example","guide_uninstall"])
+        raise
 if "GITHUB_ACTIONS" in env:
     shell("cageforge-cli helpers remove --yes")
 test_python()
