@@ -9,6 +9,7 @@
 //! This crate is deliberately independent of native backends and language
 //! bindings.
 
+#![doc = include_str!("../README.md")]
 #![deny(missing_docs)]
 
 mod diagnostic;

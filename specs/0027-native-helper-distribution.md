@@ -79,6 +79,34 @@ An invalid selection fails without fallback. Never discover helpers via the
 working directory, a workload's PATH, or a TOML profile. The host gives the
 sandbox no extra access to the resource directory.
 
+### Supplying helpers from Rust
+
+Start with `Cageforge::helpers()` in the facade or `helpers()` in a native crate.
+To omit embedded executables from a facade application, set
+`default-features = false`. Check `cargo tree -e features` if another
+dependency enables embedding.
+
+| Source | Call on the manager | Requirement |
+| --- | --- | --- |
+| Embedded files | `embedded()?` | `embedded-helpers` |
+| Official archive | `download()?` | `download-helpers` |
+| Unpacked official files | `directory(path).resolve()?` | Absolute private directory for this version and target |
+| Published sources | `build_from_source()?` | Cargo and the target toolchain |
+| Trusted checkout | `source(root).build_from_source()?` | Workspace root containing `Cargo.lock` |
+
+Give the returned set to `Cageforge::builder().helpers(&set)` or to the
+native backend configuration with `with_helpers(&set)?`. A custom directory
+only affects calls that use the set. See the [directory example](../crates/cageforge/examples/helpers.rs).
+
+For a local build, save `set.manifest()?` independently at build time.
+On a later run use `directory(path).trusted_manifest(bytes).resolve()?`
+with those trusted bytes. See [trust and recovery](#trust-and-recovery).
+
+On Windows, select the pair with `WindowsSetupConfig::new().with_helpers(&set)?`
+before installation. Keep the same trusted configuration for verification
+and removal. Selecting a new source does not update the protected copies.
+Stop active commands and run setup again to install a different pair.
+
 ## Locations
 
 `directory(path)` selects the exact absolute directory. It affects only the

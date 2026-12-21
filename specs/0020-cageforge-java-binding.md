@@ -149,6 +149,12 @@ native enforcement behavior, not configurable memory quotas.
 
 ## Concurrency and lifecycle
 
+Use `Cageforge.launchProcess` when a library requires `java.lang.Process`.
+For an existing `SandboxProcess`, call `asJavaProcess()`. The adapter
+controls the same child. Close it with try-with-resources or Kotlin `use`.
+A timed wait can expire while the program still runs. Check the return
+value before reading `exitValue()`.
+
 Keep the loader lock limited to extraction and `System.load`. Acquire an
 operation reference before calling JNI. Release the per-handle monitor for
 the entire call. Closing a process excludes new calls, terminates its boundary

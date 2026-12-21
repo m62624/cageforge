@@ -1,0 +1,16 @@
+Repeat the command with --diagnostic-trace=full. Check the trace for file
+access counts and blocked destinations. In Event Viewer, open
+Windows Logs / Security and filter by event ID and time.
+
+For live events, use --diagnostic-log PATH. To save a JSON report, add
+--diagnostic-format json --diagnostic-file trace.json before run and choose
+a new file for each run. Keep logs and reports outside directories the
+program can change.
+
+If no events appear, check Security log access and the effective audit
+policy for the account. For files, check the audit entry too.
+delivery_timed_out means the wait ended before a matching event arrived. An
+empty result does not prove that Windows allowed access.
+
+After a temporary check, remove only the audit entries you added and restore
+the previous policy settings.

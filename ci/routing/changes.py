@@ -100,7 +100,7 @@ def pull_request(paths):
             plan.metadata = True
             plan.reasons.add("Release notes or label rules")
             continue
-        if path in ("README.md", "ci/README.md") or fnmatchcase(path, "specs/*.md"):
+        if path in ("README.md", "INSTALL.md", "ci/README.md") or fnmatchcase(path, "specs/*.md"):
             plan.reasons.add("Documentation and manual consistency")
             continue
         if path.startswith("crates/cageforge-cli/"):

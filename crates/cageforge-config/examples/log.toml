@@ -1,0 +1,27 @@
+default_profile = "errors"
+
+[profiles.errors]
+workspace_roots = { "." = true }
+
+[profiles.errors.filesystem]
+mode = "restricted"
+rules = [
+  { target = "minimal", access = "read" },
+  { target = "workspace-root", access = "read" },
+]
+
+[profiles.errors.network]
+mode = "disabled"
+
+[profiles.errors.command]
+program = "/usr/bin/grep"
+args = ["-n", "error", "job.log"]
+stdio.stdin = "null"
+
+# On Windows, use the system search tool and Windows pipe permissions.
+[profiles.errors.platforms.windows.command]
+program = 'C:\Windows\System32\findstr.exe'
+args = ["/n", "error", "job.log"]
+
+[profiles.errors.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

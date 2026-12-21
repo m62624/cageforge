@@ -2,138 +2,66 @@
 
 # cageforge-policy-compose
 
-`cageforge-policy-compose` narrows a requested Cageforge sandbox policy with a
-portable `PolicyCeiling`. It is the reusable policy-limiting layer for projects
-that need to apply an outer safety boundary before execution.
+Apply a host limit to a [Cageforge](https://github.com/m62624/cageforge) request.
+A command can use only the access that both policies permit.
+[Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to inspect a profile first.
 
-The result keeps the requested and ceiling policies as separate internal
-constraints. Public effective APIs expose combined decisions, aggregate
-backend requirements, and immutable lowering views containing every required
-constraint layer, so a consumer cannot select the requested side and
-accidentally bypass the ceiling. Filesystem and network decisions are allowed only when both sides allow them;
-external enforcement is accepted only when both sides delegate that boundary
-to an external owner. Environment rules are applied in sequence and cannot
-add a variable that was absent from the requested result. Workspace roots must
-remain inside the configured ceiling roots.
+## Keep a workspace read-only
 
-The composition crate works with the public types from `cageforge-policy` and
-`cageforge-command`, so an integrating project declares those crates directly
-alongside `cageforge-policy-compose`.
-
-## Example
+The tool requests write access. The host allows reads.
+Use [cageforge-command](https://crates.io/crates/cageforge-command) and
+[cageforge-policy](https://crates.io/crates/cageforge-policy) for the inputs.
 
 ```rust
 use cageforge_command::EnvironmentSpec;
-use cageforge_policy::{PathSelector, SandboxPolicy};
-use cageforge_policy_compose::{compose, CompositionRequest, PolicyCeiling};
+use cageforge_policy::{FilesystemDecision, PathResolutionContext, PathSelector, SandboxPolicy};
+use cageforge_policy_compose::{CompositionRequest, PolicyCeiling, compose};
 
-let requested = SandboxPolicy::workspace();
-let ceiling = PolicyCeiling::new(
-    SandboxPolicy::read_only(),
-    EnvironmentSpec::inherit_core(),
-);
-let effective = compose(CompositionRequest::new(
-    &requested,
-    &EnvironmentSpec::inherit_all(),
-    &ceiling,
-))?;
-let workspace = std::env::temp_dir().join("cageforge-example-workspace");
-let context = effective.path_context(
-    &cageforge_policy::PathResolutionContext::new()
-        .with_workspace_root(workspace)
-        .expect("valid workspace root"),
-)?;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::current_dir()?;
+    let paths = PathResolutionContext::new().with_workspace_root(&root)?;
+    let host = PolicyCeiling::new(SandboxPolicy::read_only(), EnvironmentSpec::inherit_core())
+        .with_workspace_roots([root.clone()])?;
+    let request = SandboxPolicy::workspace();
+    let env = EnvironmentSpec::inherit_core();
+    let effective = compose(
+        CompositionRequest::new(&request, &env, &host).with_workspace_roots([root])?,
+    )?;
 
-assert_eq!(
-    effective
-        .filesystem()
-        .access_for(&PathSelector::workspace_root(), &context)?,
-    cageforge_policy::FilesystemDecision::Read
-);
-# Ok::<(), cageforge_policy_compose::CompositionError>(())
+    let context = effective.path_context(&paths)?;
+    let access = effective.filesystem().access_for(&PathSelector::workspace_root(), &context)?;
+    assert_eq!(access, FilesystemDecision::Read);
+    Ok(())
+}
 ```
 
-After composition, a backend API can inspect the effective constraints, check
-native capabilities, and lower them for Linux, macOS, or Windows execution.
+## Reject a workspace outside the limit
 
-The backend handoff must use `EffectiveSandbox`, not the original requested
-policy. Its filesystem context, network authorization methods, environment
-base, and workspace-root limit are the narrowed contract. A backend may reject
-an unsupported capability, but it must not silently replace the effective
-constraints with a broader request.
-
-`External` is accepted only when both policy sides use the same opaque
-`ExternalOwner` identity. This token comes from the caller; it does not prove
-that an external sandbox exists or enforces anything. It only prevents two
-unrelated declarations from being treated as one boundary:
+Use the same root checks when a tool selects its own working directory.
 
 ```rust
-use cageforge_policy_compose::ExternalOwner;
+use cageforge_command::EnvironmentSpec;
+use cageforge_policy::SandboxPolicy;
+use cageforge_policy_compose::{CompositionRequest, PolicyCeiling, compose};
 
-let owner = ExternalOwner::new();
-assert_eq!(owner.clone(), owner);
-assert_ne!(ExternalOwner::new(), owner);
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let base = std::env::current_dir()?;
+    let env = EnvironmentSpec::inherit_core();
+    let policy = SandboxPolicy::workspace();
+    let host = PolicyCeiling::new(policy.clone(), env.clone())
+        .with_workspace_roots([base.join("project")])?;
+    let other = CompositionRequest::new(&policy, &env, &host)
+        .with_workspace_roots([base.join("private")])?;
+    assert!(compose(other).is_err());
+    Ok(())
+}
 ```
 
-Create owners explicitly with `ExternalOwner::new()`. The type has no
-`Default` implementation because every new owner represents a different
-identity. Cloning an owner preserves that identity.
+## How it works
 
-## API guide
+[`compose`](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md#composition-contract) checks the requested policy and the host limit separately.
+If the command requests write access and the host allows only reads, the result is read-only.
+For [external enforcement](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md#ownership-boundary), both policies must name the same owner.
 
-- `PolicyCeiling` stores the outer portable maximum policy, environment rules,
-  and optional workspace-root limit.
-- `CompositionRequest` supplies a requested policy without taking ownership of
-  the caller's values. Runtime-resolved workspace roots can be added with
-  `with_workspace_roots`.
-- `compose` returns `EffectiveSandbox`.
-- `EffectiveSandbox::path_context` creates the only context accepted by
-  effective filesystem path evaluation, so a workspace-root ceiling cannot be
-  silently replaced by a broader runtime context.
-- `EffectiveFilesystemPolicy` and `EffectiveNetworkPolicy` expose decisions
-  constrained by both policies plus aggregate requirements for capability
-  negotiation. Their `lowering()` views expose every immutable filesystem or
-  network constraint layer needed by a native backend, including rules,
-  protected paths, glob depth, domain defaults, local-address settings, and
-  Unix socket rules. A backend must process every returned layer as a
-  conjunction; the layers are not alternative policies and neither input is
-  exposed as an independent backend choice. Filesystem selector queries require the
-  `EffectivePathContext` created by `EffectiveSandbox::path_context`; its raw
-  `PathResolutionContext` is not exposed. The context is bound to that
-  composed result and cannot be reused with another one. Use its safe accessors
-  or `resolve` method when a backend needs the narrowed runtime paths. These
-  accessors retain the runtime roots, minimal paths, temporary paths, and
-  current directory while workspace roots remain constrained by composition.
-  A selector with no effective runtime paths is denied.
-  `glob_scan_max_depth`
-  returns the widest depth required by all effective deny-glob rules.
-  `EffectiveNetworkPolicy::authorize_connection` applies both policies to one
-  `ResolvedNetworkTarget` and the exact socket address supplied by a backend,
-  then returns that address as a typed value. It performs no DNS lookup itself.
-- `CoreEnvironment` wraps the validated map selected by a platform backend's
-  core environment allowlist. `EnvironmentInput::core` accepts this type
-  instead of an arbitrary map, making the selection boundary explicit.
-- `EffectiveEnvironment` exposes the least-permissive base and applies both
-  environment transformations only to an `EnvironmentInput` whose selected
-  base is no broader than the effective base. `EnvironmentSpec::apply_to`
-  returns a validated snapshot, so the base tag remains attached until the
-  process adapter deliberately extracts its variables.
-
-The complete API is documented on
-[docs.rs](https://docs.rs/cageforge-policy-compose/latest/cageforge_policy_compose/).
-
-## Error diagnostics
-
-`CompositionError::diagnostic_metadata()` provides a stable code, operation,
-safe English explanation and whether the typed result establishes a policy
-denial. The original error retains its typed sources. The facade's
-`BackendDiagnostic::diagnostic_report()` preserves classified causes in the
-portable report; use that report for human or JSON output, not for making an
-authorization decision.
-
-## Using it in another project
-
-The crate can be used with any configuration source. Construct a
-`SandboxPolicy` and `EnvironmentSpec` directly in Rust, or obtain them from
-`cageforge-config`, then create a `PolicyCeiling` and call `compose` before
-passing the result to the project's execution layer.
+Pass the resulting `EffectiveSandbox` to [cageforge-backend-api](https://crates.io/crates/cageforge-backend-api).
+Keep the path context with the result that created it.

@@ -218,6 +218,30 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
     assert_eq!(text.contains("setup install"), cfg!(target_os = "windows"));
     assert_eq!(text.contains("LOCALAPPDATA"), cfg!(target_os = "windows"));
     assert_eq!(text.contains("named pipes"), cfg!(target_os = "windows"));
+    for term in [
+        "WINDOWS AUDITING",
+        "FILE AUDITING",
+        "BLOCKED CONNECTIONS",
+        "AUDIT RESULTS",
+        "secpol.msc",
+        r"Advanced Audit Policy Configuration\System Audit Policies\Object Access",
+        "Configure the following audit events",
+        "4656 Denied file open File System + Handle Manipulation Failure",
+        "4663 File read File System Success",
+        "5157 Blocked connection Filtering Platform Connection Failure",
+        "Properties / Security / Advanced / Auditing / Add / Select a principal",
+        "Windows Logs / Security",
+        "Failure in both Audit File System and Audit Handle Manipulation",
+        "Success in Audit File System",
+        "Audit Filtering Platform Connection, select Failure",
+        "4656",
+        "4663",
+        "5157",
+        "delivery_timed_out",
+    ] {
+        assert_eq!(text.contains(term), cfg!(target_os = "windows"), "{term}");
+    }
+
     assert_eq!(text.contains("Bubblewrap"), cfg!(target_os = "linux"));
     assert_eq!(text.contains("XDG_DATA_HOME"), cfg!(target_os = "linux"));
     assert_eq!(text.contains("XDG_STATE_HOME"), cfg!(target_os = "linux"));
@@ -275,6 +299,38 @@ fn manual_exports_a_section_one_page_with_literal_option_names() {
         page.contains(".SS setup install\n"),
         cfg!(target_os = "windows")
     );
+    let table = page.split_once(".nf\n");
+    assert_eq!(table.is_some(), cfg!(target_os = "windows"));
+    if let Some((_, body)) = table {
+        let (rows, rest) = body.split_once("\n.fi\n").expect("end of audit table");
+        let mut lines = rows.lines();
+        let header = lines.next().expect("audit table header");
+        let column = header.find("Enable").expect("setting column");
+        lines.next().expect("header separator");
+        for (id, setting) in [
+            ("4656", "Failure"),
+            ("4663", "Success"),
+            ("5157", "Failure"),
+        ] {
+            let row = lines.next().expect("audit event");
+            assert!(row.starts_with(&format!("\\&  {id}  ")), "{row}");
+            assert_eq!(row.get(column..), Some(setting), "{row}");
+            assert!(rest.contains(&format!(".IP * 2\n\\&{id} ")), "{id}");
+        }
+    }
+    for section in [
+        "WINDOWS AUDITING",
+        "FILE AUDITING",
+        "BLOCKED CONNECTIONS",
+        "AUDIT RESULTS",
+    ] {
+        let heading = format!(".SH {section}\n");
+        assert_eq!(
+            page.matches(&heading).count(),
+            usize::from(cfg!(target_os = "windows")),
+            "{section}"
+        );
+    }
 }
 
 #[test]

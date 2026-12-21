@@ -57,6 +57,12 @@ Rust, Python, and Java expose the same lifecycle:
 4. stop/close the old process;
 5. launch the new immutable sandbox with the escalation grant.
 
+| Host | Request access | Approve | Start the replacement |
+| --- | --- | --- | --- |
+| Rust | `PreflightPlan::request_escalation` | `GrantAuthority::approve_escalation` | `PermissionEscalationPlan::authorize`, then launch with the authorized policy |
+| Python | `request_escalation` | `approve_escalation` | `launch_escalated` |
+| Java or Kotlin | `requestEscalation` | `approveEscalation` | `launchEscalated` |
+
 Bindings map expected failures to stable typed error categories and keep the
 native process lifecycle owned by Rust. The foreign-language objects are
 handles to the same request, grant, and relaunch model; they do not implement

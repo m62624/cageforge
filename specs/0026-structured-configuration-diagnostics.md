@@ -26,6 +26,150 @@ Use `--diagnostic-file PATH` if you need to separate reports from the
 program's own stderr. A program can print text that looks like a report.
 Read the code and stage from the separate JSON report in automation.
 
+## Recording a live trace
+
+Use a live log to inspect a long-running command. Store it in a private
+directory outside the writable workspace. It can contain file paths and
+network addresses. Cageforge appends records without a file size limit.
+Use a new path for each run or arrange log rotation in the host.
+
+| Host | Append events as JSON Lines |
+| --- | --- |
+| CLI | Add `--diagnostic-log PATH` before `run`. |
+| Rust | Open a `TraceJournal` and pass it to `launch_with_journal`. A successful wait drains the journal. |
+| Python | Call `runtime.launch(argv, diagnostic_log=path)`. |
+| Java or Kotlin | Call `runtime.launch(argv, path)`. |
+
+Group lines by `run_id` and use `sequence` for delivery order.
+A `dropped` record counts events the writer missed. The program keeps
+running. For a separate final report, use `--diagnostic-trace=full` with
+`--diagnostic-file PATH`. Choose a different, unused file.
+
+On Linux, supervised commands can report file opens and socket calls.
+On macOS, the system log can report Seatbelt denials. A successful open
+does not produce a denial. See [trace coverage](#trace-contract) for
+collection limits and [Windows auditing](#windows-diagnostic-auditing)
+for file and connection evidence.
+
+## Windows diagnostic auditing
+
+Use `--diagnostic-trace=full` before `run`. To include events from the
+Windows Security log, enable the policies for the events you need.
+
+| Event | What it shows | Audit policy | Enable |
+| --- | --- | --- | --- |
+| 4656 | Denied file open | File System + Handle Manipulation | Failure |
+| 4663 | File read | File System | Success |
+| 5157 | Blocked connection | Filtering Platform Connection | Failure |
+
+For 4656 and 4663, also add an audit entry (SACL) to the file or folder.
+The host needs permission to read the Security log. Cageforge setup
+leaves these settings unchanged.
+
+As an administrator, press `Win+R`, enter `secpol.msc` and press Enter.
+Open the following path.
+
+`Advanced Audit Policy Configuration\System Audit Policies\Object Access`
+
+Open each policy you need. Record its current settings. Select
+`Configure the following audit events`, then the setting for each event.
+Keep any existing selections. Select OK. On a managed computer,
+check with the administrator who controls Group Policy.
+
+### Windows file access auditing
+
+For denied file handle requests (4656), select Failure in both
+`Audit File System` and `Audit Handle Manipulation`. With file auditing
+alone, Windows can deny the open without recording event 4656.
+
+For successful reads or directory listings (4663), select Success in
+`Audit File System`. You can leave Success off in `Audit Handle Manipulation`.
+
+In File Explorer, right-click the file or folder. Open the following path.
+
+`Properties / Security / Advanced / Auditing / Add / Select a principal`
+
+Choose the sandbox account for the command. Disabled and Proxy use the
+offline account (`CgfOff_` prefix).
+Direct uses the online account (`CgfOn_` prefix). If the same profile permits
+it, run `whoami.exe /user` in the sandbox to identify the account.
+
+Under `Type`, select Fail for denied requests, Success for reads or All for both.
+Under advanced permissions, select `List folder / read data`.
+Limit the entry to the object under investigation. Leave access permissions
+unchanged. The file audit report shows counts without file names.
+The Kernel-File service can show paths and open results even when
+file auditing is off.
+
+### Outbound connection denials
+
+In `Audit Filtering Platform Connection`, select Failure. Cageforge uses
+event 5157 to show outbound connections that Windows Filtering Platform
+blocked. This check needs no file audit entry.
+
+Check the destination IP address, port, protocol and filter ID. If the
+program uses a proxy, the address can belong to that proxy. A refused
+connection or an unreachable server can fail without a 5157 event.
+A block on the receiving side of a loopback connection can also leave
+the outbound trace empty.
+
+### Checking Windows audit results
+
+Repeat the command with `--diagnostic-trace=full`. Check the trace for
+file access counts and blocked destinations. In Event Viewer, open
+`Windows Logs / Security` and filter by event ID and time.
+
+For live events, use `--diagnostic-log PATH`. To save a JSON report, add
+`--diagnostic-format json --diagnostic-file trace.json` before `run`
+and choose a new file for each run. Keep logs and reports outside
+directories the program can change.
+
+If no events appear, check Security log access and the effective audit
+policy for the account. For files, check the audit entry too.
+`delivery_timed_out` means the wait ended before a matching event arrived.
+An empty result does not prove that Windows allowed access.
+
+After a temporary check, remove only the audit entries you added and
+restore the previous policy settings.
+
+### Windows audit fields
+
+For a profile that specifies a command, run the following in PowerShell.
+Replace `trace.json` with an unused path in a private directory.
+
+```powershell
+cageforge-cli --diagnostic-trace=full --diagnostic-format json --diagnostic-file trace.json run --config sandbox.toml
+```
+
+| Trace field | What to check |
+| --- | --- |
+| `windows_file_audit_policy` | Success and failure settings for file access |
+| `windows_handle_manipulation_audit_policy` | Check Failure if 4656 is missing |
+| `windows_file_audit` | `denied_requests` for [4656](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4656) and `read_accesses` for [4663](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4663) |
+| `windows_filtering_platform_connection_audit_policy` | Failure setting for blocked connections |
+| `windows_network_audit` | Delivery and lookup status for [5157](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-5157) |
+| `windows_security_5157` on each `windows_outbound_connection` event | `destination_address`, `destination_port`, `protocol` and `filter_id` |
+
+A policy with `status = "unavailable"` reports the query error in `win32_code`.
+In either event lookup, `win32_error` indicates a query failure. Check
+`additional_records` for results beyond the 32-record limit. Protocol 6 is
+TCP and protocol 17 is UDP. The filter ID alone cannot identify a Cageforge
+rule. See the
+[trace contract](#trace-contract) for timing and attribution.
+
+The system access control list (SACL) on the file must match the sandbox
+account, access type and outcome. If a denied open is missing, verify
+Failure in both file and handle policies. Successful handle auditing can
+add unrelated records.
+
+In Rust, use `details.accounts().offline_name()` or
+`details.accounts().online_name()` from the verified setup.
+See the File System and Handle Manipulation sections of Microsoft's
+[advanced audit policy guide](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/advanced-audit-policy-configuration).
+Microsoft also explains how to configure
+[object audit entries](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/apply-a-basic-audit-policy-on-a-file-or-folder)
+and [connection auditing](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/audit-filtering-platform-connection).
+
 ## Configuration boundary
 
 `cageforge-config` parses TOML, selects the requested platform overlay, merges
@@ -207,6 +351,8 @@ specifies the diagnostic code and owner guidance for that platform's
 unsupported strict launch.
 
 ## Trace contract
+
+See [live logging](#recording-a-live-trace) and [Windows audit settings](#windows-diagnostic-auditing).
 
 Ordinary reports may include a short causal chain. Detailed tracing is
 explicit opt-in through the library API or CLI `--diagnostic-trace`.

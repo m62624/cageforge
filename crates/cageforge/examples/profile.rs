@@ -1,35 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Resolve a policy and construct an argv override without launching a process.
+//! Inspect the command that the log profile selects for this system.
 
-use cageforge::{BackendRequest, CommandRequest, Config, ProfileInputs};
+use cageforge::Cageforge;
+use std::error::Error;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let profile = Config::from_toml(
-        r#"
-        [profiles.inspect]
-        workspace_roots = { "." = true }
-        [profiles.inspect.filesystem]
-        mode = "restricted"
-        rules = [{ target = "workspace-root", access = "read" }]
-        [profiles.inspect.network]
-        mode = "disabled"
-        "#,
-    )?
-    .resolve("inspect")?;
+fn main() -> Result<(), Box<dyn Error>> {
+    let path = std::env::args_os()
+        .nth(1)
+        .ok_or("supply the path to log.toml")?;
+    let runtime = Cageforge::from_file(path)?.profile("errors")?;
+    let plan = runtime.plan(Vec::new())?;
+    let program = plan.command().command();
+    println!("Search program {:?}", program.program());
+    println!("Network {:?}", plan.policy().network().mode());
+    for root in plan.context().workspace_roots() {
+        println!("Workspace {}", root.display());
+    }
 
-    let cwd = std::env::current_dir()?;
-    let inputs = ProfileInputs::resolve(&profile, &cwd, None)?;
-    assert_eq!(inputs.context().workspace_roots(), &[cwd.as_path()]);
-    let effective = inputs.into_base()?;
-
-    let template = CommandRequest::from_argv(["cargo", "check"])?.with_working_directory(&cwd)?;
-    let command = template.with_argv(["cargo", "metadata", "--no-deps"])?;
-    assert_eq!(command.working_directory(), template.working_directory());
-    let _request = BackendRequest::new(&command, &effective);
-    println!(
-        "Prepared a read-only workspace request for {:?}",
-        command.command().program()
-    );
+    let launch = plan.into_authorized(None)?;
+    for capability in launch.request().required_capabilities().iter() {
+        println!("Requires {capability:?}");
+    }
     Ok(())
 }

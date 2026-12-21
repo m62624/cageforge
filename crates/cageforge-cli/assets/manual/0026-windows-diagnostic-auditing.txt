@@ -1,0 +1,25 @@
+Use --diagnostic-trace=full before run. To include events from the Windows
+Security log, enable the policies for the events you need.
+
+  Event  What it shows       Audit policy                       Enable
+  -----  ------------------  ---------------------------------  -------
+  4656   Denied file open    File System + Handle Manipulation  Failure
+  4663   File read           File System                        Success
+  5157   Blocked connection  Filtering Platform Connection      Failure
+* 4656 - Denied file open. Enable Failure for File System and Handle Manipulation.
+* 4663 - File read. Enable Success for File System.
+* 5157 - Blocked connection. Enable Failure for Filtering Platform Connection.
+
+For 4656 and 4663, also add an audit entry (SACL) to the file or folder. The
+host needs permission to read the Security log. Cageforge setup leaves these
+settings unchanged.
+
+As an administrator, press Win+R, enter secpol.msc and press Enter. Open the
+following path.
+
+Advanced Audit Policy Configuration\System Audit Policies\Object Access
+
+Open each policy you need. Record its current settings. Select
+Configure the following audit events, then the setting for each event. Keep
+any existing selections. Select OK. On a managed computer, check with the
+administrator who controls Group Policy.
