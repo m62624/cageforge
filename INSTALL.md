@@ -5,8 +5,7 @@ If you use a library, go to [Native helpers](https://github.com/m62624/cageforge
 
 ## Install the CLI
 
-Get the [latest release](https://github.com/m62624/cageforge/releases/latest).
-Choose a file that starts with `cageforge-cli-`.
+For a manual download, select a `cageforge-cli-` file from the [latest release](https://github.com/m62624/cageforge/releases/latest).
 
 | Method | Instructions |
 | --- | --- |
@@ -14,13 +13,18 @@ Choose a file that starts with `cageforge-cli-`.
 | Windows with MSI | Open the MSI. The default program directory is `C:\Program Files\cageforge-cli\bin`. |
 | Portable archive | Extract the entire Windows ZIP or Unix `.tar.xz` into a directory you control. Add the program directory to `PATH`. |
 | Install script | Download the [shell script](https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.sh) or [PowerShell script](https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.ps1). Review the script before you run it. The script uses `CARGO_HOME/bin` or, by default, `.cargo/bin` in your home directory. |
-| Cargo | Run `cargo install --locked cageforge-cli`. For a Git checkout, follow the [build instructions](https://github.com/m62624/cageforge/blob/main/ci/README.md#build-from-a-git-checkout). |
+| [cargo-binstall](https://crates.io/crates/cargo-binstall) | Run `cargo binstall cageforge-cli` to get the release binary on Linux, macOS or Windows. |
+| Cargo from source | Run `cargo install --locked cageforge-cli`. For a Git checkout, follow the [build instructions](https://github.com/m62624/cageforge/blob/main/ci/README.md#build-from-a-git-checkout). |
 
 On Windows, keep these three files together after an MSI, ZIP or PowerShell installation.
 
 - `cageforge-cli.exe`
 - `cageforge-windows-setup.exe`
 - `cageforge-windows-command-runner.exe`
+
+With `cargo binstall` or `cargo install`, expect only `cageforge-cli.exe` on Windows.
+It contains both helpers. During setup, the CLI extracts them to your user cache and checks their hashes.
+You do not need a separate download.
 
 Open a new terminal. Check the version with `cageforge-cli --version`.
 
@@ -99,6 +103,6 @@ Stop all sandboxed commands. Close applications that use the backend.
 | MSI | Remove **cageforge-cli** from **Installed apps**. Windows removes all three program files. |
 | Script or archive | Delete the installed files. On Windows, remove all three files listed above. |
 | Homebrew | Run `brew uninstall cageforge-cli`. Homebrew also removes its manual page. |
-| Cargo | Run `cargo uninstall cageforge-cli`. |
+| Cargo or cargo-binstall | Run `cargo uninstall cageforge-cli`. |
 
 Keep any system installation of Bubblewrap that other programs use.

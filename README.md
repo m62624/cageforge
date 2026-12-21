@@ -21,6 +21,10 @@ cageforge-cli explain --preset read-only
 The default policy lets the program read the current directory and system files it needs.
 It blocks network access and changes to the directory.
 
+Find the line number of an error in a log.
+The first command creates a sample file. Skip it if you already have a `job.log` file.
+The second command runs the search tool in the sandbox.
+
 <details>
 <summary>Linux — find a line in a log</summary>
 
@@ -54,8 +58,7 @@ cageforge-cli run --windows-os-pipes -- "$env:SystemRoot\System32\findstr.exe" /
 
 </details>
 
-Your shell creates the log. Cageforge runs only the program after `--`.
-Look for `2:error: missing input`.
+Cageforge runs the program after `--`. For the sample file, expect `2:error: missing input`.
 
 ## Choose the next step
 

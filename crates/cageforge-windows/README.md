@@ -4,12 +4,14 @@
 
 Run commands under a dedicated Windows account with [Cageforge](https://github.com/m62624/cageforge).
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to run a Windows system program.
-For a portable application, use [cageforge](https://crates.io/crates/cageforge).
+The [cageforge](https://crates.io/crates/cageforge) facade embeds the helpers by default.
 
 ## Windows requirements and setup
 
-For direct use, add [cageforge-windows](https://crates.io/crates/cageforge-windows) with the `embedded-helpers` feature.
-If you use the default Rust facade, import these types from `cageforge` instead.
+If you use [cageforge-windows](https://crates.io/crates/cageforge-windows) directly, embedding is off by default.
+For these examples, run `cargo add cageforge-windows --features embedded-helpers`.
+The default `bundled-helpers` feature tells the backend where to find separate files.
+If you already use the facade, import the setup types from `cageforge` instead.
 Check the setup for the signed-in user. Ask for administrator approval only if setup is missing.
 
 ```rust,no_run

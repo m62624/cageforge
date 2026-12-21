@@ -4,11 +4,12 @@
 
 Run commands under macOS Seatbelt with [Cageforge](https://github.com/m62624/cageforge).
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to check a property list with `plutil`.
-For a portable application, use [cageforge](https://crates.io/crates/cageforge).
+The [cageforge](https://crates.io/crates/cageforge) facade embeds the helpers by default.
 
 ## Prepare a backend
 
-For direct use, add [cageforge-macos](https://crates.io/crates/cageforge-macos) with the `embedded-helpers` feature.
+If you use [cageforge-macos](https://crates.io/crates/cageforge-macos) directly, embedding is off by default.
+For these examples, run `cargo add cageforge-macos --features embedded-helpers`.
 Create one backend for your application. Check where it put the helper.
 
 ```rust,no_run

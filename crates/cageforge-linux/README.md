@@ -4,11 +4,12 @@
 
 Run commands on Linux with the native backend for [Cageforge](https://github.com/m62624/cageforge).
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to test a program with its actual files.
-For a portable application, use [cageforge](https://crates.io/crates/cageforge).
+The [cageforge](https://crates.io/crates/cageforge) facade embeds the helpers by default.
 
 ## Check the selected Bubblewrap
 
-For direct use, add [cageforge-linux](https://crates.io/crates/cageforge-linux) with the `embedded-helpers` feature.
+If you use [cageforge-linux](https://crates.io/crates/cageforge-linux) directly, embedding is off by default.
+For these examples, run `cargo add cageforge-linux --features embedded-helpers`.
 The backend checks the system copy first. It can use the packaged copy if the system copy is missing or incompatible.
 
 ```rust,no_run
