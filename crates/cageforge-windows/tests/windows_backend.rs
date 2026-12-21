@@ -3094,6 +3094,18 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                     fs::metadata(&checkpoint).unwrap().modified().unwrap(),
                 )
             };
+            // The authority digest includes absence of protected targets. Creating
+            // them changes the next plan, even when the declarations are identical.
+            let protected = [root.join(".git"), root.join(".cageforge-test-protected")];
+            if files == 0 {
+                assert!(protected.iter().all(|path| !path.exists()));
+                launch("materialize");
+                assert!(protected.iter().all(|path| path.is_dir()));
+            } else {
+                for path in protected {
+                    fs::create_dir(path).unwrap();
+                }
+            }
             let first = launch("first");
             let repeated = launch("repeat");
             assert!(
