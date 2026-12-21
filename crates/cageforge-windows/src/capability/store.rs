@@ -2,6 +2,7 @@
 
 //! Serialized multi-process access to protected capability-SID state.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::windows::fs::MetadataExt;
@@ -27,8 +28,9 @@ use crate::capability::lock::{CapabilityLock, CapabilityLockError};
 use crate::capability::state::journal::{self, Record};
 use crate::capability::state::{
     CAPABILITY_LOCK_NAME, CAPABILITY_STATE_NAME, CapabilityRole, CapabilityState,
-    CapabilityStateError, ManagedAclObject, ManagedAclParent, MaterializedObject,
-    NamedPipeAclObject, PersistedDacl, PersistedFileIdentity,
+    CapabilityStateError, FilesystemCapability, ManagedAclObject, ManagedAclParent,
+    MaterializedObject, NamedPipeAclObject, PersistedDacl, PersistedFileIdentity, authority_key,
+    entry_key,
 };
 use crate::capability::state_runtime::{
     AclMutationRecovery, CapabilityStateTransitionError, InheritedAclReleaseRecovery,
@@ -50,6 +52,9 @@ pub(crate) struct CapabilityStateSession<'store> {
 struct JournalWriter {
     file: File,
     digest: [u8; 32],
+    last: Option<journal::DescriptorChange>,
+    offset: u64,
+    readback: Vec<u8>,
 }
 
 #[derive(Clone)]
@@ -170,27 +175,39 @@ impl CapabilityStateSession<'_> {
         profile_sha256: &str,
         roots: impl IntoIterator<Item = (PathBuf, CapabilityRole)>,
     ) -> Result<Vec<String>, CapabilityStateStoreError> {
-        let mut authorities: Vec<(PathBuf, CapabilityRole)> = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut created = Vec::new();
+        let mut capabilities = Vec::new();
         for (path, role) in roots {
-            if !authorities.iter().any(|(existing_path, existing_role)| {
-                existing_role == &role
-                    && cageforge_path::paths_equal(existing_path.as_path(), path.as_path())
-            }) {
-                authorities.push((path, role));
+            let key = authority_key(profile_sha256, &role, &path);
+            if seen.contains(&key) {
+                continue;
             }
+            let found = self
+                .state
+                .entries
+                .binary_search_by(|entry| entry_key(entry).cmp(&key));
+            seen.insert(key);
+            if let Ok(index) = found {
+                capabilities.push(self.state.entries[index].sid.clone());
+                continue;
+            }
+            self.ensure_journal()?;
+            let sid = self
+                .state
+                .ensure_authority(profile_sha256, role.clone(), path.clone())?
+                .to_owned();
+            created.push(FilesystemCapability {
+                profile_sha256: profile_sha256.to_owned(),
+                role,
+                path,
+                sid: sid.clone(),
+            });
+            capabilities.push(sid);
         }
-        let previous_count = self.state.entries.len();
-        let mut capabilities = Vec::with_capacity(authorities.len());
-        for (root, role) in authorities {
-            capabilities.push(
-                self.state
-                    .ensure_authority(profile_sha256, role, root)?
-                    .to_owned(),
-            );
-        }
-        // Existing authorities were verified when the locked session opened.
-        if self.state.entries.len() != previous_count {
-            self.persist()?;
+        if !created.is_empty() {
+            self.state.validate()?;
+            self.append(Record::Authorities(created))?;
         }
         Ok(capabilities)
     }
@@ -217,12 +234,7 @@ impl CapabilityStateSession<'_> {
         self.ensure_journal()?;
         self.state
             .begin_acl_mutation(path, identity, before, after)?;
-        self.append(Record::Intent(Box::new(
-            self.state
-                .pending_acl_mutation
-                .clone()
-                .ok_or(CapabilityStateError::InvalidAclMutation)?,
-        )))
+        self.append_acl_intent()
     }
 
     pub(crate) fn begin_inherited_acl_mutation(
@@ -236,12 +248,7 @@ impl CapabilityStateSession<'_> {
         self.ensure_journal()?;
         self.state
             .begin_inherited_acl_mutation(path, identity, before, after, parent)?;
-        self.append(Record::Intent(Box::new(
-            self.state
-                .pending_acl_mutation
-                .clone()
-                .ok_or(CapabilityStateError::InvalidAclMutation)?,
-        )))
+        self.append_acl_intent()
     }
 
     pub(crate) fn resolve_acl_mutation(
@@ -319,8 +326,12 @@ impl CapabilityStateSession<'_> {
         name: &str,
         actual: &PersistedDacl,
     ) -> Result<(), CapabilityStateStoreError> {
+        self.ensure_journal()?;
         self.state.resolve_named_pipe_acl(name, actual)?;
-        self.persist()
+        self.append(Record::PipeRestored {
+            name: name.to_owned(),
+            original: actual.clone(),
+        })
     }
 
     pub(crate) fn materialized_object(&self, path: &Path) -> Option<&MaterializedObject> {
@@ -347,6 +358,7 @@ impl CapabilityStateSession<'_> {
         marker_descriptor: PersistedDacl,
         marker_nonce: [u8; 32],
     ) -> Result<(), CapabilityStateStoreError> {
+        self.ensure_journal()?;
         self.state.begin_materialization(
             path,
             descriptor,
@@ -354,15 +366,22 @@ impl CapabilityStateSession<'_> {
             marker_descriptor,
             marker_nonce,
         )?;
-        self.persist()
+        self.append(Record::Create(Box::new(
+            self.state
+                .pending_materialization
+                .clone()
+                .ok_or(CapabilityStateError::InvalidMaterialization)?,
+        )))
     }
 
     pub(crate) fn resolve_materialization(
         &mut self,
         evidence: Option<MaterializationEvidence>,
     ) -> Result<MaterializationRecovery, CapabilityStateStoreError> {
+        self.ensure_journal()?;
+        let ids = evidence.as_ref().map(MaterializationEvidence::identities);
         let recovery = self.state.resolve_materialization(evidence)?;
-        self.persist()?;
+        self.append(Record::Created(ids))?;
         Ok(recovery)
     }
 
@@ -376,24 +395,27 @@ impl CapabilityStateSession<'_> {
         &mut self,
         path: &Path,
     ) -> Result<(), CapabilityStateStoreError> {
+        self.ensure_journal()?;
         self.state.begin_materialization_removal(path)?;
-        self.persist()
+        self.append(Record::Remove(path.to_owned()))
     }
 
     pub(crate) fn arm_materialized_directory_removal(
         &mut self,
         identity: &PersistedFileIdentity,
     ) -> Result<(), CapabilityStateStoreError> {
+        self.ensure_journal()?;
         self.state.arm_materialized_directory_removal(identity)?;
-        self.persist()
+        self.append(Record::MarkerRemoved(identity.clone()))
     }
 
     pub(crate) fn resolve_materialization_removal(
         &mut self,
         identity: &PersistedFileIdentity,
     ) -> Result<(), CapabilityStateStoreError> {
+        self.ensure_journal()?;
         self.state.resolve_materialization_removal(identity)?;
-        self.persist()
+        self.append(Record::DirectoryRemoved(identity.clone()))
     }
 
     pub(crate) fn finish(mut self) -> Result<(), CapabilityStateStoreError> {
@@ -454,8 +476,25 @@ impl CapabilityStateSession<'_> {
         self.journal = Some(JournalWriter {
             file,
             digest: journal::digest(&snapshot),
+            offset: snapshot.len() as u64,
+            readback: Vec::new(),
+            last: None,
         });
         Ok(())
+    }
+
+    fn append_acl_intent(&mut self) -> Result<(), CapabilityStateStoreError> {
+        let pending = self
+            .state
+            .pending_acl_mutation
+            .as_ref()
+            .ok_or(CapabilityStateError::InvalidAclMutation)?;
+        let journal = self
+            .journal
+            .as_mut()
+            .ok_or(CapabilityStateStoreError::ReadBackMismatch)?;
+        let record = Record::intent(pending, &mut journal.last);
+        self.append(record)
     }
 
     fn append(&mut self, record: Record) -> Result<(), CapabilityStateStoreError> {
@@ -465,22 +504,22 @@ impl CapabilityStateSession<'_> {
             .as_mut()
             .ok_or(CapabilityStateStoreError::ReadBackMismatch)?;
         let (bytes, next) = journal::frame(&journal.digest, &record)?;
-        let mut actual = vec![0; bytes.len()];
+        journal.readback.resize(bytes.len(), 0);
         let file = &mut journal.file;
         let result = (|| -> io::Result<()> {
-            let start = file.stream_position()?;
             file.write_all(&bytes)?;
             file.sync_all()?;
-            file.seek(SeekFrom::Start(start))?;
-            file.read_exact(&mut actual)
+            file.seek(SeekFrom::Start(journal.offset))?;
+            file.read_exact(&mut journal.readback)
         })();
         result.map_err(|source| CapabilityStateStoreError::Write {
             path: self.store.state_path.clone(),
             source,
         })?;
-        if actual != bytes {
+        if journal.readback != bytes {
             return Err(CapabilityStateStoreError::ReadBackMismatch);
         }
+        journal.offset += bytes.len() as u64;
         journal.digest = next;
         self.failed = false;
         Ok(())

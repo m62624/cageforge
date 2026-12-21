@@ -13,8 +13,8 @@ use crate::capability::state::{
     ManagedAclParent, MaterializationRemovalPhase, MaterializedObject, NamedPipeAclObject,
     PendingAclMutation, PendingInheritedAclRelease, PendingMaterialization,
     PendingMaterializationRemoval, PersistedDacl, PersistedFileIdentity, authority_key,
-    canonical_sid, entry_key, materialized_object_key, validate_materialization_paths,
-    validate_materialized_objects, validate_profile_identity, validate_root,
+    canonical_sid, entry_key, validate_materialization_paths, validate_profile_identity,
+    validate_root,
 };
 
 const READ_BASE_SUBAUTHORITY: &str = "1";
@@ -109,6 +109,10 @@ pub(crate) enum CapabilityStateTransitionError {
 }
 
 impl MaterializationEvidence {
+    pub(crate) fn identities(&self) -> (PersistedFileIdentity, PersistedFileIdentity) {
+        (self.identity.clone(), self.marker_identity.clone())
+    }
+
     pub(crate) fn new(
         identity: PersistedFileIdentity,
         descriptor: PersistedDacl,
@@ -300,35 +304,8 @@ impl CapabilityState {
         before.validate()?;
         after.validate()?;
         let prior = self.checked_acl_object(&path, &identity, &before)?.cloned();
-        let restore_parent = match (prior.as_ref(), restore_parent) {
-            (Some(prior), Some(parent)) if prior.restore_parent.as_ref() != Some(&parent) => {
-                return Err(CapabilityStateError::InvalidInheritedAclDependency.into());
-            }
-            (Some(prior), _) => prior.restore_parent.clone(),
-            (None, parent) => parent,
-        };
-        let original = prior
-            .as_ref()
-            .map_or_else(|| before.clone(), |object| object.original.clone());
-        let next = if after == original {
-            None
-        } else {
-            Some(ManagedAclObject {
-                path: path.clone(),
-                identity: identity.clone(),
-                original,
-                current: after.clone(),
-                restore_parent,
-            })
-        };
-        let mutation = PendingAclMutation {
-            path,
-            identity,
-            before,
-            after,
-            prior,
-            next,
-        };
+        let mutation =
+            PendingAclMutation::build(path, identity, before, after, prior, restore_parent)?;
         mutation.validate(&self.acl_objects)?;
         self.pending_acl_mutation = Some(mutation);
         Ok(())
@@ -364,33 +341,6 @@ impl CapabilityState {
 
     pub(crate) fn named_pipe_acl_objects(&self) -> &[NamedPipeAclObject] {
         &self.named_pipe_acls
-    }
-
-    pub(crate) fn resolve_named_pipe_acl(
-        &mut self,
-        name: &str,
-        actual: &PersistedDacl,
-    ) -> Result<(), CapabilityStateError> {
-        let Some(object) = self
-            .named_pipe_acls
-            .iter()
-            .find(|object| object.name.eq_ignore_ascii_case(name))
-        else {
-            return Err(CapabilityStateError::InvalidNamedPipeAcl);
-        };
-        if &object.original != actual {
-            return Err(CapabilityStateError::InvalidNamedPipeAcl);
-        }
-        self.named_pipe_acls
-            .retain(|object| !object.name.eq_ignore_ascii_case(name));
-        self.validate()
-    }
-
-    pub(crate) fn materialized_object(&self, path: &Path) -> Option<&MaterializedObject> {
-        let key = NativePathKey::new(path);
-        self.materialized_objects
-            .iter()
-            .find(|object| NativePathKey::new(&object.path) == key)
     }
 
     pub(crate) fn materialized_objects(&self) -> &[MaterializedObject] {
@@ -464,8 +414,7 @@ impl CapabilityState {
             marker_descriptor,
             marker_nonce,
         });
-        self.validate()
-            .map_err(CapabilityStateTransitionError::from)
+        Ok(())
     }
 
     pub(crate) fn begin_inherited_acl_release(
@@ -548,26 +497,11 @@ impl CapabilityState {
                     && evidence.marker_descriptor == pending.marker_descriptor
                     && evidence.marker_nonce == pending.marker_nonce =>
             {
-                let candidate = MaterializedObject {
-                    path: pending.path.clone(),
-                    identity: evidence.identity,
-                    descriptor: evidence.descriptor,
-                    marker_path: pending.marker_path.clone(),
-                    marker_identity: evidence.marker_identity,
-                    marker_descriptor: evidence.marker_descriptor,
-                    marker_nonce: evidence.marker_nonce,
-                };
-                let mut next = self.materialized_objects.clone();
-                next.push(candidate);
-                next.sort_by_key(materialized_object_key);
-                validate_materialized_objects(&next).map_err(|source| {
-                    CapabilityStateTransitionError::MaterializationValidation {
-                        path: pending.path.clone(),
-                        source,
-                    }
-                })?;
-                self.materialized_objects = next;
-                self.pending_materialization = None;
+                let path = pending.path.clone();
+                self.commit_created_directory(evidence.identity, evidence.marker_identity)
+                    .map_err(|source| {
+                        CapabilityStateTransitionError::MaterializationValidation { path, source }
+                    })?;
                 Ok(MaterializationRecovery::Present)
             }
             Some(_) => Err(CapabilityStateTransitionError::MaterializationDrift {
@@ -613,61 +547,38 @@ impl CapabilityState {
                 },
             );
         }
-        let key = NativePathKey::new(path);
-        let object = self
-            .materialized_objects
-            .iter()
-            .find(|object| NativePathKey::new(&object.path) == key)
-            .cloned()
-            .ok_or_else(|| CapabilityStateTransitionError::MaterializationDrift {
+        let object = self.materialized_object(path).cloned().ok_or_else(|| {
+            CapabilityStateTransitionError::MaterializationDrift {
                 path: path.to_path_buf(),
-            })?;
+            }
+        })?;
         self.pending_materialization_removal = Some(PendingMaterializationRemoval {
             object,
             phase: MaterializationRemovalPhase::MarkerDeleteArmed,
         });
-        self.validate()
-            .map_err(CapabilityStateTransitionError::from)
+        Ok(())
     }
 
     pub(crate) fn arm_materialized_directory_removal(
         &mut self,
         identity: &PersistedFileIdentity,
     ) -> Result<(), CapabilityStateTransitionError> {
-        let pending = self
-            .pending_materialization_removal
-            .as_mut()
-            .ok_or(CapabilityStateTransitionError::MissingMaterializationRemoval)?;
-        if pending.phase != MaterializationRemovalPhase::MarkerDeleteArmed
-            || &pending.object.identity != identity
-        {
-            return Err(CapabilityStateTransitionError::InvalidMaterializationRemoval);
+        if self.pending_materialization_removal.is_none() {
+            return Err(CapabilityStateTransitionError::MissingMaterializationRemoval);
         }
-        pending.phase = MaterializationRemovalPhase::DirectoryDeleteArmed;
-        self.validate()
-            .map_err(CapabilityStateTransitionError::from)
+        self.advance_removal(identity, MaterializationRemovalPhase::MarkerDeleteArmed)
+            .map_err(|_| CapabilityStateTransitionError::InvalidMaterializationRemoval)
     }
 
     pub(crate) fn resolve_materialization_removal(
         &mut self,
         identity: &PersistedFileIdentity,
     ) -> Result<(), CapabilityStateTransitionError> {
-        let pending = self
-            .pending_materialization_removal
-            .as_ref()
-            .ok_or(CapabilityStateTransitionError::MissingMaterializationRemoval)?;
-        if pending.phase != MaterializationRemovalPhase::DirectoryDeleteArmed
-            || &pending.object.identity != identity
-        {
-            return Err(CapabilityStateTransitionError::InvalidMaterializationRemoval);
+        if self.pending_materialization_removal.is_none() {
+            return Err(CapabilityStateTransitionError::MissingMaterializationRemoval);
         }
-        let path = pending.object.path.clone();
-        let key = NativePathKey::new(&path);
-        self.materialized_objects
-            .retain(|object| NativePathKey::new(&object.path) != key);
-        self.pending_materialization_removal = None;
-        self.validate()
-            .map_err(CapabilityStateTransitionError::from)
+        self.advance_removal(identity, MaterializationRemovalPhase::DirectoryDeleteArmed)
+            .map_err(|_| CapabilityStateTransitionError::InvalidMaterializationRemoval)
     }
 }
 
@@ -1004,7 +915,7 @@ mod tests {
             state
                 .begin_acl_mutation(path, id.clone(), before.clone(), after.clone())
                 .unwrap();
-            let intent = Record::Intent(Box::new(state.pending_acl_mutation.clone().unwrap()));
+            let intent = Record::intent(state.pending_acl_mutation.as_ref().unwrap(), &mut None);
             let (entry, next) = frame(&previous, &intent).unwrap();
             bytes.extend_from_slice(&entry);
             assert_eq!(CapabilityState::decode(&bytes).unwrap(), state);
@@ -1030,6 +941,132 @@ mod tests {
         assert!(CapabilityState::decode(&bytes[..bytes.len() - 1]).is_err());
         bytes.extend_from_within(snapshot.len()..);
         assert!(CapabilityState::decode(&bytes).is_err());
+    }
+
+    #[test]
+    fn compact_acl_frames_verify_references_and_replay_restoration() {
+        use crate::capability::state::journal::{Record, digest, frame};
+        let mut state = fresh_state();
+        let mut bytes = state.encode().unwrap();
+        let mut chain = digest(&bytes);
+        let mut last = None;
+        let mut full_size = 0;
+        for i in 0..3u8 {
+            let root = PathBuf::from(format!(r"C:\Workspace\{i}"));
+            let id = PersistedFileIdentity::new(1, [10 + i; 16]);
+            let before = empty_dacl(ACL_REVISION, false);
+            let after = empty_dacl(
+                if i == 2 {
+                    ACL_REVISION_DS
+                } else {
+                    ACL_REVISION
+                },
+                true,
+            );
+            for (current, target) in [(&before, &after), (&after, &before)] {
+                state
+                    .begin_acl_mutation(root.clone(), id.clone(), current.clone(), target.clone())
+                    .unwrap();
+                let pending = state.pending_acl_mutation.as_ref().unwrap();
+                let record = Record::intent(pending, &mut last);
+                let (intent, next) = frame(&chain, &record).unwrap();
+                if target == &before {
+                    assert!(matches!(record, Record::Restore { .. }));
+                } else if i == 1 {
+                    assert!(matches!(record, Record::Intent { change: None, .. }));
+                    assert!(intent.len() < full_size);
+                    let mut orphan = fresh_state().encode().unwrap();
+                    orphan.extend(frame(&digest(&orphan), &record).unwrap().0);
+                    assert!(CapabilityState::decode(&orphan).is_err());
+                } else {
+                    assert!(matches!(
+                        record,
+                        Record::Intent {
+                            change: Some(_),
+                            ..
+                        }
+                    ));
+                    full_size = intent.len();
+                }
+                bytes.extend(intent);
+                assert_eq!(CapabilityState::decode(&bytes).unwrap(), state);
+                state.resolve_acl_mutation(&id, target).unwrap();
+                let (commit, next) = frame(&next, &Record::Resolved { applied: true }).unwrap();
+                bytes.extend(commit);
+                chain = next;
+                assert_eq!(CapabilityState::decode(&bytes).unwrap(), state);
+            }
+        }
+    }
+
+    #[test]
+    fn journal_recovers_authorities_pipes_and_each_directory_phase() {
+        use crate::capability::state::{
+            NamedPipeAclObject,
+            journal::{Record, digest, frame},
+        };
+        let mut state = fresh_state();
+        let descriptor = empty_dacl(ACL_REVISION, true);
+        let marker = empty_dacl(ACL_REVISION_DS, true);
+        let name = r"\\.\pipe\fixture".to_owned();
+        state.named_pipe_acls.push(NamedPipeAclObject {
+            name: name.clone(),
+            capability_sid: "S-1-5-21-1-2-3-4".to_owned(),
+            original: descriptor.clone(),
+            current: marker.clone(),
+        });
+        let mut bytes = state.encode().unwrap();
+        let mut chain = digest(&bytes);
+        let mut check = |record: Record, expected: &CapabilityState| {
+            let (frame, next) = frame(&chain, &record).unwrap();
+            bytes.extend(frame);
+            chain = next;
+            assert_eq!(&CapabilityState::decode(&bytes).unwrap(), expected);
+        };
+        state.resolve_named_pipe_acl(&name, &descriptor).unwrap();
+        check(
+            Record::PipeRestored {
+                name,
+                original: descriptor.clone(),
+            },
+            &state,
+        );
+        let path = PathBuf::from(r"C:\Workspace\missing");
+        state
+            .ensure_authority(PROFILE_A, CapabilityRole::WriteRoot, path.clone())
+            .unwrap();
+        let entries = serde_json::from_slice(&serde_json::to_vec(&state.entries).unwrap()).unwrap();
+        check(Record::Authorities(entries), &state);
+        let id = PersistedFileIdentity::new(1, [2; 16]);
+        let marker_id = PersistedFileIdentity::new(1, [3; 16]);
+        for exists in [false, true] {
+            begin_materialization(&mut state, descriptor.clone(), marker.clone(), [4; 32]);
+            check(
+                Record::Create(Box::new(state.pending_materialization.clone().unwrap())),
+                &state,
+            );
+            let evidence = exists.then(|| {
+                MaterializationEvidence::new(
+                    id.clone(),
+                    descriptor.clone(),
+                    marker_id.clone(),
+                    marker.clone(),
+                    [4; 32],
+                )
+            });
+            state.resolve_materialization(evidence).unwrap();
+            check(
+                Record::Created(exists.then(|| (id.clone(), marker_id.clone()))),
+                &state,
+            );
+        }
+        state.begin_materialization_removal(&path).unwrap();
+        check(Record::Remove(path), &state);
+        state.arm_materialized_directory_removal(&id).unwrap();
+        check(Record::MarkerRemoved(id.clone()), &state);
+        state.resolve_materialization_removal(&id).unwrap();
+        check(Record::DirectoryRemoved(id), &state);
+        assert!(state.materialized_objects.is_empty());
     }
 
     #[test]

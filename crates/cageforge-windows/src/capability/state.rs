@@ -221,6 +221,113 @@ pub(crate) enum CapabilityStateError {
 }
 
 impl CapabilityState {
+    pub(crate) fn materialized_object(&self, path: &Path) -> Option<&MaterializedObject> {
+        let key = NativePathKey::new(path);
+        let index = self
+            .materialized_objects
+            .binary_search_by(|entry| materialized_object_key(entry).cmp(&key))
+            .ok()?;
+        self.materialized_objects.get(index)
+    }
+
+    pub(crate) fn commit_created_directory(
+        &mut self,
+        identity: PersistedFileIdentity,
+        marker_identity: PersistedFileIdentity,
+    ) -> Result<(), CapabilityStateError> {
+        let pending = self
+            .pending_materialization
+            .as_ref()
+            .ok_or(CapabilityStateError::InvalidMaterialization)?;
+        let candidate = MaterializedObject {
+            path: pending.path.clone(),
+            identity,
+            descriptor: pending.descriptor.clone(),
+            marker_path: pending.marker_path.clone(),
+            marker_identity,
+            marker_descriptor: pending.marker_descriptor.clone(),
+            marker_nonce: pending.marker_nonce,
+        };
+        candidate.validate()?;
+        let key = materialized_object_key(&candidate);
+        let marker = NativePathKey::new(&candidate.marker_path);
+        let index = self
+            .materialized_objects
+            .partition_point(|entry| materialized_object_key(entry) < key);
+        // The existing set was validated at load. Only the two new identities
+        // and names can introduce a collision.
+        if key == marker
+            || self.materialized_objects.iter().any(|object| {
+                [&object.identity, &object.marker_identity]
+                    .into_iter()
+                    .any(|id| id == &candidate.identity || id == &candidate.marker_identity)
+                    || [
+                        materialized_object_key(object),
+                        NativePathKey::new(&object.marker_path),
+                    ]
+                    .into_iter()
+                    .any(|path| path == key || path == marker)
+            })
+        {
+            return Err(CapabilityStateError::DuplicateMaterializedObject);
+        }
+        self.materialized_objects.insert(index, candidate);
+        self.pending_materialization = None;
+        Ok(())
+    }
+
+    pub(crate) fn advance_removal(
+        &mut self,
+        identity: &PersistedFileIdentity,
+        phase: MaterializationRemovalPhase,
+    ) -> Result<(), CapabilityStateError> {
+        let pending = self
+            .pending_materialization_removal
+            .as_mut()
+            .ok_or(CapabilityStateError::InvalidMaterializationRemoval)?;
+        if pending.phase != phase || &pending.object.identity != identity {
+            return Err(CapabilityStateError::InvalidMaterializationRemoval);
+        }
+        match phase {
+            MaterializationRemovalPhase::MarkerDeleteArmed => {
+                pending.phase = MaterializationRemovalPhase::DirectoryDeleteArmed
+            }
+            MaterializationRemovalPhase::DirectoryDeleteArmed => {
+                let key = materialized_object_key(&pending.object);
+                let index = self
+                    .materialized_objects
+                    .binary_search_by(|entry| materialized_object_key(entry).cmp(&key))
+                    .map_err(|_| CapabilityStateError::InvalidMaterializationRemoval)?;
+                if self.materialized_objects[index] != pending.object {
+                    return Err(CapabilityStateError::InvalidMaterializationRemoval);
+                }
+                self.materialized_objects.remove(index);
+                self.pending_materialization_removal = None;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn resolve_named_pipe_acl(
+        &mut self,
+        name: &str,
+        actual: &PersistedDacl,
+    ) -> Result<(), CapabilityStateError> {
+        let Some(object) = self
+            .named_pipe_acls
+            .iter()
+            .find(|object| object.name.eq_ignore_ascii_case(name))
+        else {
+            return Err(CapabilityStateError::InvalidNamedPipeAcl);
+        };
+        if &object.original != actual {
+            return Err(CapabilityStateError::InvalidNamedPipeAcl);
+        }
+        self.named_pipe_acls
+            .retain(|object| !object.name.eq_ignore_ascii_case(name));
+        Ok(())
+    }
+
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self, CapabilityStateError> {
         Self::replay(bytes)
     }
@@ -368,16 +475,61 @@ impl<'de> Deserialize<'de> for ManagedAcls {
                     CapabilityStateError::NonCanonicalAclOrder,
                 ));
             }
-            let path = object.path.clone();
-            result
-                .replace(&path, Some(object))
-                .map_err(serde::de::Error::custom)?;
+            if result
+                .identities
+                .insert(object.identity.clone(), key.clone())
+                .is_some()
+            {
+                return Err(serde::de::Error::custom(
+                    CapabilityStateError::DuplicateAclObject,
+                ));
+            }
+            result.paths.insert(key, object);
         }
         Ok(result)
     }
 }
 
 impl PendingAclMutation {
+    pub(crate) fn build(
+        path: PathBuf,
+        identity: PersistedFileIdentity,
+        before: PersistedDacl,
+        after: PersistedDacl,
+        prior: Option<ManagedAclObject>,
+        restore_parent: Option<ManagedAclParent>,
+    ) -> Result<Self, CapabilityStateError> {
+        let restore_parent = match (prior.as_ref(), restore_parent) {
+            (Some(prior), Some(parent)) if prior.restore_parent.as_ref() != Some(&parent) => {
+                return Err(CapabilityStateError::InvalidInheritedAclDependency);
+            }
+            (Some(prior), _) => prior.restore_parent.clone(),
+            (None, parent) => parent,
+        };
+        let original = prior
+            .as_ref()
+            .map_or_else(|| before.clone(), |object| object.original.clone());
+        let next = if after == original {
+            None
+        } else {
+            Some(ManagedAclObject {
+                path: path.clone(),
+                identity: identity.clone(),
+                original,
+                current: after.clone(),
+                restore_parent,
+            })
+        };
+        Ok(Self {
+            path,
+            identity,
+            before,
+            after,
+            prior,
+            next,
+        })
+    }
+
     pub(crate) fn validate(&self, objects: &ManagedAcls) -> Result<(), CapabilityStateError> {
         validate_root(&self.path)?;
         self.before.validate()?;
@@ -535,10 +687,11 @@ impl PendingMaterialization {
         validate_materialization_paths(&self.path, &self.marker_path)?;
         self.descriptor.validate()?;
         self.marker_descriptor.validate()?;
+        let key = NativePathKey::new(&self.path);
         if self.marker_nonce.iter().all(|byte| *byte == 0)
             || objects
-                .iter()
-                .any(|object| NativePathKey::new(&object.path) == NativePathKey::new(&self.path))
+                .binary_search_by(|entry| materialized_object_key(entry).cmp(&key))
+                .is_ok()
         {
             return Err(CapabilityStateError::InvalidMaterialization);
         }

@@ -2,19 +2,94 @@
 
 //! Temporary suffix of the protected snapshot. Runtime and setup share replay.
 
+use std::path::PathBuf;
+
+use cageforge_path::NativePathKey;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    CapabilityState, CapabilityStateError, PendingAclMutation, PendingInheritedAclRelease,
+    CapabilityState, CapabilityStateError, FilesystemCapability, ManagedAclParent,
+    MaterializationRemovalPhase, PendingAclMutation, PendingInheritedAclRelease,
+    PendingMaterialization, PendingMaterializationRemoval, PersistedDacl, PersistedFileIdentity,
+    entry_key,
 };
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) enum Record {
-    Intent(Box<PendingAclMutation>),
+    Authorities(Vec<FilesystemCapability>),
+    Intent {
+        path: PathBuf,
+        identity: PersistedFileIdentity,
+        change: Option<Box<DescriptorChange>>,
+    },
+    Restore {
+        path: PathBuf,
+        identity: PersistedFileIdentity,
+    },
+    PipeRestored {
+        name: String,
+        original: PersistedDacl,
+    },
+    Create(Box<PendingMaterialization>),
+    Created(Option<(PersistedFileIdentity, PersistedFileIdentity)>),
+    Remove(PathBuf),
+    MarkerRemoved(PersistedFileIdentity),
+    DirectoryRemoved(PersistedFileIdentity),
     Release(Box<PendingInheritedAclRelease>),
-    Resolved { applied: bool },
+    Resolved {
+        applied: bool,
+    },
+}
+
+/// The last explicit pair is scoped to a single hash chain. A reference
+/// never crosses a checkpoint. It affects encoding only, never ACL decisions.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DescriptorChange {
+    before: PersistedDacl,
+    after: PersistedDacl,
+    parent: Option<ManagedAclParent>,
+}
+
+impl Record {
+    // The setup executable only consumes records.
+    #[allow(dead_code)]
+    pub(crate) fn intent(
+        pending: &PendingAclMutation,
+        last: &mut Option<DescriptorChange>,
+    ) -> Self {
+        let path = pending.path.clone();
+        let identity = pending.identity.clone();
+        if pending.next.is_none() {
+            return Self::Restore { path, identity };
+        }
+        let parent = pending
+            .next
+            .as_ref()
+            .and_then(|next| next.restore_parent.as_ref());
+        let change = if last.as_ref().is_some_and(|pair| {
+            pair.before == pending.before
+                && pair.after == pending.after
+                && pair.parent.as_ref() == parent
+        }) {
+            None
+        } else {
+            let pair = DescriptorChange {
+                before: pending.before.clone(),
+                after: pending.after.clone(),
+                parent: parent.cloned(),
+            };
+            *last = Some(pair.clone());
+            Some(Box::new(pair))
+        };
+        Self::Intent {
+            path,
+            identity,
+            change,
+        }
+    }
 }
 
 pub(crate) fn digest(bytes: &[u8]) -> [u8; 32] {
@@ -42,6 +117,7 @@ impl CapabilityState {
             return Ok(state);
         }
         let mut previous = digest(snapshot);
+        let mut last = None;
         for chunk in chunks {
             let (tag, payload) = chunk
                 .split_at_checked(64)
@@ -52,29 +128,118 @@ impl CapabilityState {
             }
             let record = serde_json::from_slice(payload)
                 .map_err(|source| CapabilityStateError::Decode { source })?;
-            state.replay_record(record)?;
+            state.replay_record(record, &mut last)?;
         }
         state.validate()?;
         Ok(state)
     }
 
-    fn replay_record(&mut self, record: Record) -> Result<(), CapabilityStateError> {
-        if self.pending_materialization.is_some() || self.pending_materialization_removal.is_some()
-        {
-            return Err(CapabilityStateError::InvalidAclMutation);
-        }
-        let idle =
-            self.pending_acl_mutation.is_none() && self.pending_inherited_acl_release.is_none();
+    fn replay_record(
+        &mut self,
+        record: Record,
+        last: &mut Option<DescriptorChange>,
+    ) -> Result<(), CapabilityStateError> {
+        let acl_pending =
+            self.pending_acl_mutation.is_some() || self.pending_inherited_acl_release.is_some();
+        let idle = !acl_pending
+            && self.pending_materialization.is_none()
+            && self.pending_materialization_removal.is_none();
         match record {
-            Record::Intent(pending) if idle => {
+            Record::Authorities(entries) if idle && !entries.is_empty() => {
+                for entry in entries {
+                    let key = entry_key(&entry);
+                    match self
+                        .entries
+                        .binary_search_by(|current| entry_key(current).cmp(&key))
+                    {
+                        Ok(_) => return Err(CapabilityStateError::DuplicateAuthority),
+                        Err(index) => self.entries.insert(index, entry),
+                    }
+                }
+                // The full namespace and SID checks run before replay returns.
+            }
+            Record::PipeRestored { name, original } => {
+                self.resolve_named_pipe_acl(&name, &original)?
+            }
+            Record::Intent {
+                path,
+                identity,
+                change,
+            } if idle => {
+                if let Some(change) = change {
+                    *last = Some(*change);
+                }
+                let pair = last
+                    .as_ref()
+                    .ok_or(CapabilityStateError::InvalidAclMutation)?;
+                let prior = self
+                    .acl_objects
+                    .paths
+                    .get(&NativePathKey::new(&path))
+                    .cloned();
+                let pending = PendingAclMutation::build(
+                    path,
+                    identity,
+                    pair.before.clone(),
+                    pair.after.clone(),
+                    prior,
+                    pair.parent.clone(),
+                )?;
+                if pending.next.is_none() {
+                    return Err(CapabilityStateError::InvalidAclMutation);
+                }
                 pending.validate(&self.acl_objects)?;
-                self.pending_acl_mutation = Some(*pending);
+                self.pending_acl_mutation = Some(pending);
+            }
+            Record::Restore { path, identity } if idle => {
+                let prior = self
+                    .acl_objects
+                    .paths
+                    .get(&NativePathKey::new(&path))
+                    .ok_or(CapabilityStateError::InvalidAclMutation)?;
+                let pending = PendingAclMutation::build(
+                    path,
+                    identity,
+                    prior.current.clone(),
+                    prior.original.clone(),
+                    Some(prior.clone()),
+                    None,
+                )?;
+                pending.validate(&self.acl_objects)?;
+                self.pending_acl_mutation = Some(pending);
+            }
+            Record::Create(pending) if idle => {
+                pending.validate(&self.materialized_objects)?;
+                self.pending_materialization = Some(*pending);
+            }
+            Record::Created(result) if self.pending_materialization.is_some() => {
+                if let Some((directory, marker)) = result {
+                    self.commit_created_directory(directory, marker)?;
+                } else {
+                    self.pending_materialization = None;
+                }
+            }
+            Record::Remove(path) if idle => {
+                let object = self
+                    .materialized_object(&path)
+                    .ok_or(CapabilityStateError::InvalidMaterializationRemoval)?
+                    .clone();
+                self.pending_materialization_removal = Some(PendingMaterializationRemoval {
+                    object,
+                    phase: MaterializationRemovalPhase::MarkerDeleteArmed,
+                });
+            }
+            Record::MarkerRemoved(identity) => {
+                self.advance_removal(&identity, MaterializationRemovalPhase::MarkerDeleteArmed)?
+            }
+            Record::DirectoryRemoved(identity) => {
+                self.advance_removal(&identity, MaterializationRemovalPhase::DirectoryDeleteArmed)?
             }
             Record::Release(pending) if idle => {
                 pending.validate(&self.acl_objects)?;
                 self.pending_inherited_acl_release = Some(*pending);
             }
-            Record::Resolved { applied } if !idle => {
+            Record::Resolved { applied } if acl_pending => {
                 if let Some(pending) = self.pending_acl_mutation.take() {
                     if applied {
                         self.acl_objects.replace(&pending.path, pending.next)?;

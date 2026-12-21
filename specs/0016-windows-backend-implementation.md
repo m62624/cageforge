@@ -474,7 +474,7 @@ live identity and descriptor recovery as a pending operation in a snapshot.
 Malformed frames fail closed. A failed write invalidates the session.
 
 Runtime and elevated setup decode the same records. At a successful session
-boundary, or before other state changes, atomic replacement checkpoints the
+boundary following changes, atomic replacement checkpoints the
 validated state in the original JSON format. A crash can leave either a
 checkpoint or a replayable journal. An older reader must reject a suffix
 rather than silently use the old snapshot. No extra installation files or
@@ -489,3 +489,13 @@ no rollback record. Unprotected descendants retain rollback evidence because
 a parent change can propagate. Verification must detect duplicate ACEs,
 opposing modes, changed masks and changed inheritance flags even when it
 checks several trustees in one pass.
+
+Journal records cover new authorities, named-pipe recovery, creation,
+marker deletion and directory deletion. Each durable phase remains distinct.
+An unchanged transaction leaves the checkpoint untouched. Exact matches of
+both descriptors, protection flags and restore dependency can refer to the
+last explicit descriptor pair in the same verified chain. A restore can
+reference the original and current descriptors of the exact indexed object.
+Every intent still identifies its path and volume/file identity. A missing
+reference, stale identity or phase mismatch fails closed. The references
+never substitute for checking the live object.
