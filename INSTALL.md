@@ -47,7 +47,8 @@ Look for `setup is ready`. A successful status check can also report missing or 
 </details>
 
 Setup creates two local accounts for each Windows user who completes this step.
-Their names start with `CgfOff_` for offline commands and `CgfOn_` for network access.
+Cageforge uses the `CgfOff_` account for offline commands and connections through the proxy.
+It uses the `CgfOn_` account only for direct network access.
 Setup also creates firewall rules and protected copies of the helpers under `%ProgramData%\Cageforge`.
 An ordinary launch checks these resources without an administrator prompt.
 
