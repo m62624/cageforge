@@ -442,3 +442,21 @@ against the expected pair before accepting a ready installation. A different
 pair requires an explicit `setup install` after stopping active sandboxes.
 Cache removal and MSI uninstall do not remove protected setup state.
 See the [resource lifecycle](0027-native-helper-distribution.md).
+
+## Launch and recovery costs
+
+The comparison with OpenAI Codex at
+`8aedba0c4f5e0f52abb8e49388d9cc8b1f84ec1e` covers
+`windows-sandbox-rs/src/{acl,setup,setup_provisioning,deny_read_resolver}.rs`.
+Cageforge groups scans by static root and checks for unchanged descriptors
+before writing. It retains the complete requested home tree and checks each
+object through a validated handle. A matching parent, an enumeration result
+or a concurrent launch cannot vouch for a child's current descriptor. The
+installation lock serializes mutations while each launch retains its own
+policy, pinned roots and rollback evidence. No directory name implies a skip.
+
+Managed paths and volume/file identities are unique within the locked state.
+Both indexes must change together on mutation, rollback, recovery and release.
+An indexed ancestor selects a candidate for identity, descriptor and ACE
+verification. The serialized version 1 array stays strictly ordered by native
+path key. Duplicate identities and noncanonical input fail before use.

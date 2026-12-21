@@ -54,19 +54,15 @@ pub(super) fn recover_pending_inherited_acl_release(
 pub(super) fn restore_managed_acls(
     state: &mut CapabilityStateSession<'_>,
 ) -> Result<(), FilesystemAclError> {
-    let mut objects = state.managed_acl_objects().to_vec();
+    let mut objects = state.managed_acl_objects().cloned().collect::<Vec<_>>();
+    objects.sort_by_key(|object| std::cmp::Reverse(object.path().components().count()));
     while !objects.is_empty() {
-        objects.sort_by_key(|object| std::cmp::Reverse(object.path().components().count()));
         let mut deferred = Vec::new();
         let mut blockers = Vec::new();
         let mut restored = false;
         for object in objects {
             let outcome = if let Some(parent) = object.restore_parent() {
-                if state
-                    .managed_acl_objects()
-                    .iter()
-                    .any(|candidate| candidate.identity() == parent.identity())
-                {
+                if state.managed_identity(parent.identity()).is_some() {
                     AclRestoreOutcome::Deferred {
                         blocker: AclRestoreBlocker {
                             path: object.path().to_path_buf(),

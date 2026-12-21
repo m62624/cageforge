@@ -13,9 +13,8 @@ use crate::capability::state::{
     ManagedAclParent, MaterializationRemovalPhase, MaterializedObject, NamedPipeAclObject,
     PendingAclMutation, PendingInheritedAclRelease, PendingMaterialization,
     PendingMaterializationRemoval, PersistedDacl, PersistedFileIdentity, authority_key,
-    canonical_sid, entry_key, managed_acl_key, materialized_object_key,
-    validate_materialization_paths, validate_materialized_objects, validate_profile_identity,
-    validate_root,
+    canonical_sid, entry_key, materialized_object_key, validate_materialization_paths,
+    validate_materialized_objects, validate_profile_identity, validate_root,
 };
 
 const READ_BASE_SUBAUTHORITY: &str = "1";
@@ -270,11 +269,7 @@ impl CapabilityState {
         before.validate()?;
         after.validate()?;
         let key = NativePathKey::new(&path);
-        let prior = self
-            .acl_objects
-            .iter()
-            .find(|object| NativePathKey::new(&object.path) == key)
-            .cloned();
+        let prior = self.acl_objects.paths.get(&key).cloned();
         if let Some(object) = &prior {
             if object.identity != identity {
                 return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch { path });
@@ -308,16 +303,17 @@ impl CapabilityState {
                 restore_parent,
             })
         };
-        self.pending_acl_mutation = Some(PendingAclMutation {
+        let mutation = PendingAclMutation {
             path,
             identity,
             before,
             after,
             prior,
             next,
-        });
-        self.validate()
-            .map_err(CapabilityStateTransitionError::from)
+        };
+        mutation.validate(&self.acl_objects)?;
+        self.pending_acl_mutation = Some(mutation);
+        Ok(())
     }
 
     pub(crate) fn resolve_acl_mutation(
@@ -336,24 +332,16 @@ impl CapabilityState {
             return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch { path });
         }
         let recovery = if actual == &pending.before {
-            replace_managed_acl_object(&mut self.acl_objects, &pending.path, pending.prior);
             AclMutationRecovery::Prior
         } else if actual == &pending.after {
-            replace_managed_acl_object(&mut self.acl_objects, &pending.path, pending.next);
+            self.acl_objects.replace(&pending.path, pending.next)?;
             AclMutationRecovery::Next
         } else {
             let path = pending.path.clone();
             self.pending_acl_mutation = Some(pending);
             return Err(CapabilityStateTransitionError::AclMutationDrift { path });
         };
-        self.acl_objects.sort_by_key(managed_acl_key);
-        self.validate()
-            .map_err(CapabilityStateTransitionError::from)?;
         Ok(recovery)
-    }
-
-    pub(crate) fn managed_acl_objects(&self) -> &[ManagedAclObject] {
-        &self.acl_objects
     }
 
     pub(crate) fn named_pipe_acl_objects(&self) -> &[NamedPipeAclObject] {
@@ -490,22 +478,18 @@ impl CapabilityState {
             );
         }
         let key = NativePathKey::new(path);
-        let object = self
-            .acl_objects
-            .iter()
-            .find(|object| NativePathKey::new(&object.path) == key)
-            .cloned()
-            .ok_or_else(
-                || CapabilityStateTransitionError::AclObjectIdentityMismatch {
-                    path: path.to_path_buf(),
-                },
-            )?;
+        let object = self.acl_objects.paths.get(&key).cloned().ok_or_else(|| {
+            CapabilityStateTransitionError::AclObjectIdentityMismatch {
+                path: path.to_path_buf(),
+            }
+        })?;
         if &object.identity != identity || object.restore_parent.is_none() {
             return Err(CapabilityStateError::InvalidInheritedAclDependency.into());
         }
-        self.pending_inherited_acl_release = Some(PendingInheritedAclRelease { object });
-        self.validate()
-            .map_err(CapabilityStateTransitionError::from)
+        let release = PendingInheritedAclRelease { object };
+        release.validate(&self.acl_objects)?;
+        self.pending_inherited_acl_release = Some(release);
+        Ok(())
     }
 
     pub(crate) fn resolve_inherited_acl_release(
@@ -523,12 +507,9 @@ impl CapabilityState {
             return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch { path });
         }
         if recovery == InheritedAclReleaseRecovery::Released {
-            let key = NativePathKey::new(&pending.object.path);
-            self.acl_objects
-                .retain(|object| NativePathKey::new(&object.path) != key);
+            self.acl_objects.replace(&pending.object.path, None)?;
         }
-        self.validate()
-            .map_err(CapabilityStateTransitionError::from)
+        Ok(())
     }
 
     pub(crate) fn resolve_materialization(
@@ -775,18 +756,6 @@ impl PersistedDacl {
     }
 }
 
-fn replace_managed_acl_object(
-    objects: &mut Vec<ManagedAclObject>,
-    path: &Path,
-    replacement: Option<ManagedAclObject>,
-) {
-    let key = NativePathKey::new(path);
-    objects.retain(|object| NativePathKey::new(&object.path) != key);
-    if let Some(replacement) = replacement {
-        objects.push(replacement);
-    }
-}
-
 pub(crate) fn dacl_fingerprint(dacl: &PersistedDacl) -> String {
     let digest = Sha256::digest(dacl.bytes());
     let sha256 = digest
@@ -840,7 +809,7 @@ mod tests {
             version: CAPABILITY_STATE_VERSION,
             namespace_sid: "S-1-5-21-1-2-3-4".to_string(),
             entries: Vec::new(),
-            acl_objects: Vec::new(),
+            acl_objects: Default::default(),
             named_pipe_acls: Vec::new(),
             pending_acl_mutation: None,
             pending_inherited_acl_release: None,
@@ -955,10 +924,39 @@ mod tests {
             AclMutationRecovery::Next
         );
         assert!(state.pending_acl_path().is_none());
-        assert_eq!(state.acl_objects.len(), 1);
-        assert_eq!(state.acl_objects[0].current, after);
+        assert_eq!(state.acl_objects.paths.len(), 1);
+        assert_eq!(
+            state.acl_objects.paths.values().next().unwrap().current,
+            after
+        );
         CapabilityState::decode(&state.encode().expect("encode committed state"))
             .expect("decode committed state");
+    }
+
+    #[test]
+    fn indexed_acl_rejects_an_alias_before_mutation_and_releases_both_keys() {
+        let mut state = fresh_state();
+        let path = PathBuf::from(r"C:\Workspace\one");
+        let alias = PathBuf::from(r"C:\Workspace\two");
+        let id = PersistedFileIdentity::new(1, [2; 16]);
+        let before = empty_dacl(ACL_REVISION, false);
+        let after = empty_dacl(ACL_REVISION, true);
+        state
+            .begin_acl_mutation(path.clone(), id.clone(), before.clone(), after.clone())
+            .unwrap();
+        state.resolve_acl_mutation(&id, &after).unwrap();
+        assert!(
+            state
+                .begin_acl_mutation(alias.clone(), id.clone(), before.clone(), after.clone())
+                .is_err()
+        );
+        assert!(state.pending_acl_path().is_none());
+        state
+            .begin_acl_mutation(path, id.clone(), after.clone(), before.clone())
+            .unwrap();
+        state.resolve_acl_mutation(&id, &before).unwrap();
+        assert!(state.acl_objects.identities.is_empty());
+        state.begin_acl_mutation(alias, id, before, after).unwrap();
     }
 
     #[test]
@@ -1004,8 +1002,11 @@ mod tests {
             .resolve_inherited_acl_release(&child_identity, InheritedAclReleaseRecovery::Released)
             .expect("commit inherited child release");
 
-        assert_eq!(state.acl_objects.len(), 1);
-        assert_eq!(state.acl_objects[0].path, PathBuf::from(r"C:\Workspace"));
+        assert_eq!(state.acl_objects.paths.len(), 1);
+        assert_eq!(
+            state.acl_objects.paths.values().next().unwrap().path,
+            PathBuf::from(r"C:\Workspace")
+        );
         CapabilityState::decode(&state.encode().expect("encode released state"))
             .expect("decode released state");
     }

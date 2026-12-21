@@ -10,7 +10,7 @@ impl CapabilityState {
             version: CAPABILITY_STATE_VERSION,
             namespace_sid: random_namespace_sid()?,
             entries: Vec::new(),
-            acl_objects: Vec::new(),
+            acl_objects: Default::default(),
             named_pipe_acls: Vec::new(),
             pending_acl_mutation: None,
             pending_inherited_acl_release: None,

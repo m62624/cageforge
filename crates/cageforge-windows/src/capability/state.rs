@@ -2,7 +2,7 @@
 
 //! Serialized capability-state model shared by runtime and elevated setup.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
@@ -24,7 +24,7 @@ pub(crate) struct CapabilityState {
     pub(crate) version: u32,
     pub(crate) namespace_sid: String,
     pub(crate) entries: Vec<FilesystemCapability>,
-    pub(crate) acl_objects: Vec<ManagedAclObject>,
+    pub(crate) acl_objects: ManagedAcls,
     #[serde(default)]
     pub(crate) named_pipe_acls: Vec<NamedPipeAclObject>,
     pub(crate) pending_acl_mutation: Option<PendingAclMutation>,
@@ -33,6 +33,12 @@ pub(crate) struct CapabilityState {
     pub(crate) materialized_objects: Vec<MaterializedObject>,
     pub(crate) pending_materialization: Option<PendingMaterialization>,
     pub(crate) pending_materialization_removal: Option<PendingMaterializationRemoval>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct ManagedAcls {
+    pub(crate) paths: BTreeMap<NativePathKey, ManagedAclObject>,
+    pub(crate) identities: HashMap<PersistedFileIdentity, NativePathKey>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -114,7 +120,7 @@ pub(crate) struct PendingMaterialization {
     pub(crate) marker_nonce: [u8; 32],
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub(crate) struct PersistedFileIdentity {
     pub(crate) volume_serial_number: u64,
     pub(crate) file_id: [u8; 16],
@@ -260,24 +266,13 @@ impl CapabilityState {
                 return Err(CapabilityStateError::DuplicateSid);
             }
         }
-        let mut object_paths = BTreeSet::new();
-        let mut object_identities = BTreeSet::new();
-        let mut previous_object = None;
-        for object in &self.acl_objects {
+        if self.acl_objects.paths.len() != self.acl_objects.identities.len() {
+            return Err(CapabilityStateError::DuplicateAclObject);
+        }
+        for (key, object) in &self.acl_objects.paths {
             object.validate()?;
-            let key = managed_acl_key(object);
-            if previous_object
-                .as_ref()
-                .is_some_and(|previous| previous >= &key)
-            {
-                return Err(CapabilityStateError::NonCanonicalAclOrder);
-            }
-            previous_object = Some(key.clone());
-            if !object_paths.insert(key)
-                || !object_identities.insert((
-                    object.identity.volume_serial_number,
-                    object.identity.file_id,
-                ))
+            if &managed_acl_key(object) != key
+                || self.acl_objects.identities.get(&object.identity) != Some(key)
             {
                 return Err(CapabilityStateError::DuplicateAclObject);
             }
@@ -322,15 +317,80 @@ impl CapabilityState {
     }
 }
 
+impl ManagedAcls {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.paths.is_empty()
+    }
+
+    pub(crate) fn replace(
+        &mut self,
+        path: &Path,
+        next: Option<ManagedAclObject>,
+    ) -> Result<(), CapabilityStateError> {
+        let key = NativePathKey::new(path);
+        if let Some(object) = &next
+            && (managed_acl_key(object) != key
+                || self
+                    .identities
+                    .get(&object.identity)
+                    .is_some_and(|other| other != &key))
+        {
+            return Err(CapabilityStateError::DuplicateAclObject);
+        }
+        if let Some(old) = self.paths.remove(&key) {
+            self.identities.remove(&old.identity);
+        }
+        if let Some(object) = next {
+            self.identities.insert(object.identity.clone(), key.clone());
+            self.paths.insert(key, object);
+        }
+        Ok(())
+    }
+}
+
+impl Serialize for ManagedAcls {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.paths.values())
+    }
+}
+
+impl<'de> Deserialize<'de> for ManagedAcls {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut result = Self::default();
+        for object in Vec::<ManagedAclObject>::deserialize(deserializer)? {
+            let key = managed_acl_key(&object);
+            if result
+                .paths
+                .last_key_value()
+                .is_some_and(|(last, _)| last >= &key)
+            {
+                return Err(serde::de::Error::custom(
+                    CapabilityStateError::NonCanonicalAclOrder,
+                ));
+            }
+            let path = object.path.clone();
+            result
+                .replace(&path, Some(object))
+                .map_err(serde::de::Error::custom)?;
+        }
+        Ok(result)
+    }
+}
+
 impl PendingAclMutation {
-    fn validate(&self, objects: &[ManagedAclObject]) -> Result<(), CapabilityStateError> {
+    pub(crate) fn validate(&self, objects: &ManagedAcls) -> Result<(), CapabilityStateError> {
         validate_root(&self.path)?;
         self.before.validate()?;
         self.after.validate()?;
         let key = NativePathKey::new(&self.path);
-        let current = objects
-            .iter()
-            .find(|object| NativePathKey::new(&object.path) == key);
+        let current = objects.paths.get(&key);
+        if objects
+            .identities
+            .get(&self.identity)
+            .is_some_and(|other| other != &key)
+        {
+            return Err(CapabilityStateError::DuplicateAclObject);
+        }
         if current != self.prior.as_ref() {
             return Err(CapabilityStateError::InvalidAclMutation);
         }
@@ -369,12 +429,10 @@ impl PendingAclMutation {
 }
 
 impl PendingInheritedAclRelease {
-    fn validate(&self, objects: &[ManagedAclObject]) -> Result<(), CapabilityStateError> {
+    pub(crate) fn validate(&self, objects: &ManagedAcls) -> Result<(), CapabilityStateError> {
         self.object.validate()?;
         if self.object.restore_parent.is_none()
-            || objects.iter().find(|object| {
-                NativePathKey::new(&object.path) == NativePathKey::new(&self.object.path)
-            }) != Some(&self.object)
+            || objects.paths.get(&managed_acl_key(&self.object)) != Some(&self.object)
         {
             return Err(CapabilityStateError::InvalidInheritedAclDependency);
         }

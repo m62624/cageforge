@@ -231,8 +231,20 @@ impl CapabilityStateSession<'_> {
         self.persist()
     }
 
-    pub(crate) fn managed_acl_objects(&self) -> &[ManagedAclObject] {
-        self.state.managed_acl_objects()
+    pub(crate) fn managed_acl_objects(&self) -> impl Iterator<Item = &ManagedAclObject> {
+        self.state.acl_objects.paths.values()
+    }
+
+    pub(crate) fn managed_identity(
+        &self,
+        identity: &PersistedFileIdentity,
+    ) -> Option<&ManagedAclObject> {
+        let records = &self.state.acl_objects;
+        records.paths.get(records.identities.get(identity)?)
+    }
+
+    pub(crate) fn managed_ancestor(&self, path: &Path) -> Option<&ManagedAclObject> {
+        cageforge_path::NativePathKey::new(path).ancestor_in(&self.state.acl_objects.paths)
     }
 
     pub(crate) fn named_pipe_acl_objects(&self) -> &[NamedPipeAclObject] {

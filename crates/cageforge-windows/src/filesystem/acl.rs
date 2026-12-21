@@ -802,10 +802,9 @@ impl PreparedAclOperation {
         descriptor: &PersistedDacl,
     ) -> bool {
         (!self.protect_dacl || descriptor.is_protected())
-            && state
-                .managed_acl_objects()
-                .iter()
-                .any(|object| object.identity() == identity && object.current() == descriptor)
+            && state.managed_identity(identity).is_some_and(|object| {
+                object.current() == descriptor && paths_equal(object.path(), self.path.final_path())
+            })
     }
 
     fn is_current_managed_acl(
@@ -841,15 +840,7 @@ impl PreparedAclOperation {
         if descriptor.is_protected() {
             return Ok(false);
         }
-        let Some(ancestor) = state
-            .managed_acl_objects()
-            .iter()
-            .filter(|object| {
-                !paths_equal(object.path(), self.path.final_path())
-                    && is_within(self.path.final_path(), object.path())
-            })
-            .max_by_key(|object| object.path().components().count())
-        else {
+        let Some(ancestor) = state.managed_ancestor(self.path.final_path()) else {
             return Ok(false);
         };
         let ancestor_path = ValidatedPath::open_for_acl(ancestor.path())?;
@@ -896,15 +887,7 @@ impl PreparedAclOperation {
         {
             return Ok(None);
         }
-        let Some(ancestor) = state
-            .managed_acl_objects()
-            .iter()
-            .filter(|object| {
-                !paths_equal(object.path(), self.path.final_path())
-                    && is_within(self.path.final_path(), object.path())
-            })
-            .max_by_key(|object| object.path().components().count())
-        else {
+        let Some(ancestor) = state.managed_ancestor(self.path.final_path()) else {
             return Ok(None);
         };
         let ancestor_path = ValidatedPath::open_for_acl(ancestor.path())?;
