@@ -215,3 +215,15 @@ uses the separate `cageforge-linux-helper` executable for the CLI and facade.
 Keep the authenticated handoff, sealed snapshots, seccomp and namespace checks.
 Verify managed snapshots against the selected digests before use.
 See the [resource lifecycle](0027-native-helper-distribution.md).
+
+### Shared deny scans
+
+As in the OpenAI Codex comparison at
+`8aedba0c4f5e0f52abb8e49388d9cc8b1f84ec1e`,
+`linux-sandbox/src/bwrap.rs`, one traversal serves compatible patterns
+and retains both logical and canonical targets. Cageforge charges the entry
+and match budgets separately to each original pattern across its roots.
+Depth is relative to the static root. Device and inode cycle detection is
+scoped to the active ancestry so distinct symlink aliases remain visible.
+Mount ordering remains stable by depth and path, with descriptor pinning
+and full policy checks before launch.

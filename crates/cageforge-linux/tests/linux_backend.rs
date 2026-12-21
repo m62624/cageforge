@@ -3978,3 +3978,37 @@ fn symlinked_workspace_root_is_rejected_before_bubblewrap() {
         })
     ));
 }
+
+#[test]
+fn grouped_globs_cover_new_denies_on_repeated_launches() {
+    let temp = TempDir::new().unwrap();
+    let tree = temp.path().join("project/deep");
+    std::fs::create_dir_all(&tree).unwrap();
+    std::fs::write(tree.join("file.key"), "key").unwrap();
+    let backend = backend();
+    for name in ["first.pem", "new.pem"] {
+        std::fs::write(tree.join(name), "secret").unwrap();
+        let policy = SandboxPolicy::new(
+            FilesystemPolicy::restricted([
+                FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+                FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+                FilesystemRule::workspace_glob("project/**/*.key", AccessMode::Deny).unwrap(),
+                FilesystemRule::workspace_glob("project/**/*.pem", AccessMode::Deny).unwrap(),
+            ]),
+            NetworkPolicy::disabled(),
+        );
+        let command=CommandSpec::new("/bin/sh").unwrap().with_args(["-c",&format!(
+            "cd '{}' || exit 10; echo ok > public && cat public || exit 11; for f in file.key {name}; do if cat \"$f\" || echo changed > \"$f\"; then exit 12; fi; done; exit 0",tree.display()
+        )]).unwrap();
+        let (command, effective, runtime) = request(temp.path(), policy, command);
+        let prepared = backend
+            .prepare(BackendRequest::new(&command, &effective), &runtime)
+            .unwrap();
+        assert_eq!(
+            backend.spawn(prepared).unwrap().wait().unwrap().code(),
+            Some(0)
+        );
+        assert_eq!(std::fs::read(tree.join(name)).unwrap(), b"secret");
+        assert_eq!(std::fs::read(tree.join("file.key")).unwrap(), b"key");
+    }
+}

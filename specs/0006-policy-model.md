@@ -174,3 +174,10 @@ connected `SocketAddr` immediately before connecting.
 Restricted policies protect `.git` below writable scopes by default. Additional
 protected paths are generic. `dangerously_allow_git_write` is a trusted opt-in
 that a stricter ceiling or backend may reject.
+
+A batch matcher may reject a candidate whose final normal component cannot
+match the final component matcher. A terminal recursive wildcard can consume
+zero components and always passes this filter. Missing basenames use the
+complete matcher. Candidates use the same native normalization, lossy string
+conversion and case folding as an individual match. Every survivor still
+requires the complete pattern and runtime context.

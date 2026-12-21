@@ -13,7 +13,7 @@ use cageforge_path::{
     NativePathKey, case_fold, contains_parent_traversal, is_within, normalize_lexical_path,
     paths_equal, strings_equal,
 };
-use globset::{GlobBuilder, GlobMatcher};
+use globset::{Candidate, GlobBuilder, GlobMatcher};
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 use std::path::Component;
@@ -300,6 +300,38 @@ impl PathPattern {
     /// filesystem policy after expansion.
     pub fn matches_path(&self, path: &Path, context: &PathResolutionContext) -> bool {
         self.matches(path, context)
+    }
+
+    /// Return the matching rule IDs from a native scan group.
+    #[doc(hidden)]
+    pub fn matching_indices(
+        patterns: &[(usize, &Self)],
+        path: &Path,
+        context: &PathResolutionContext,
+        output: &mut Vec<usize>,
+    ) {
+        output.clear();
+        let normalized = normalize_lexical_path(path);
+        let name = normalized.file_name().map(|value| value.to_string_lossy());
+        #[cfg(windows)]
+        let name = name.as_ref().map(|value| case_fold(value));
+        let candidate = name.as_deref().map(Candidate::new);
+        for &(id, pattern) in patterns {
+            // A non-recursive last component must consume the basename.
+            // Use the very same compiled matcher as the component automaton.
+            if let (Some(candidate), Some(last), Some(matcher)) = (
+                &candidate,
+                pattern.components.last(),
+                pattern.matchers.last(),
+            ) && last != "**"
+                && !matcher.is_match_candidate(candidate)
+            {
+                continue;
+            }
+            if pattern.matches(path, context) {
+                output.push(id);
+            }
+        }
     }
 
     pub(crate) fn matches(&self, path: &Path, context: &PathResolutionContext) -> bool {
