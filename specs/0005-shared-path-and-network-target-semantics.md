@@ -154,3 +154,11 @@ one exact resolution snapshot. A native backend must call
 `authorize_connection` immediately before connecting and connect only to the
 returned `AuthorizedSocketAddr`. A second DNS lookup or an address outside the
 snapshot is denied.
+
+## Prepared path lookups
+
+Native backends may index validated absolute paths by component key. Exact
+matches, strict ancestors and subtree ranges use the same volume, separator
+and case rules as direct comparison. Equal candidate roots retain input order
+and nearest-root queries select the last tie. A lookup identifies candidates
+only. It cannot replace overlapping policy checks or native object verification.

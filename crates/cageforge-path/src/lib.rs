@@ -19,9 +19,12 @@
 #![deny(missing_docs)]
 
 mod error;
+mod index;
 mod native;
 
 pub use error::PathResolutionError;
+#[doc(hidden)]
+pub use index::NativeRootIndex;
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
 
