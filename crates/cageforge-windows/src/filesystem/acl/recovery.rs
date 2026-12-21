@@ -54,30 +54,44 @@ pub(super) fn recover_pending_inherited_acl_release(
 pub(super) fn restore_managed_acls(
     state: &mut CapabilityStateSession<'_>,
 ) -> Result<(), FilesystemAclError> {
-    let mut objects = state.managed_acl_objects().cloned().collect::<Vec<_>>();
-    objects.sort_by_key(|object| std::cmp::Reverse(object.path().components().count()));
-    while !objects.is_empty() {
+    let mut ready = Vec::new();
+    let mut waiting = std::collections::HashMap::<_, Vec<_>>::new();
+    for object in state.managed_acl_objects() {
+        if let Some(parent) = object.restore_parent()
+            && state.managed_identity(parent.identity()).is_some()
+        {
+            waiting
+                .entry(parent.identity().clone())
+                .or_default()
+                .push(object.clone());
+        } else {
+            ready.push(object.clone());
+        }
+    }
+    let mut blockers = Vec::new();
+    while !ready.is_empty() {
+        ready.sort_by_cached_key(|object| {
+            (
+                std::cmp::Reverse(object.path().components().count()),
+                NativePathKey::new(object.path()),
+            )
+        });
         let mut deferred = Vec::new();
-        let mut blockers = Vec::new();
         let mut restored = false;
-        for object in objects {
-            let outcome = if let Some(parent) = object.restore_parent() {
-                if state.managed_identity(parent.identity()).is_some() {
-                    AclRestoreOutcome::Deferred {
-                        blocker: AclRestoreBlocker {
-                            path: object.path().to_path_buf(),
-                            expected: format!("restored parent {:?}", parent.path()),
-                            actual: "parent ACL record remains managed".to_string(),
-                        },
-                    }
-                } else {
-                    restore_inherited_managed_acl(state, &object)?
-                }
+        blockers.clear();
+        for object in ready {
+            let outcome = if object.restore_parent().is_some() {
+                restore_inherited_managed_acl(state, &object)?
             } else {
                 restore_managed_acl(state, &object)?
             };
             match outcome {
-                AclRestoreOutcome::Restored => restored = true,
+                AclRestoreOutcome::Restored => {
+                    restored = true;
+                    if let Some(children) = waiting.remove(object.identity()) {
+                        deferred.extend(children);
+                    }
+                }
                 AclRestoreOutcome::Deferred { blocker } => {
                     deferred.push(object);
                     blockers.push(blocker);
@@ -85,9 +99,22 @@ pub(super) fn restore_managed_acls(
             }
         }
         if !restored {
-            return Err(FilesystemAclError::AclRestoreDependency { blockers });
+            break;
         }
-        objects = deferred;
+        ready = deferred;
+    }
+    if !waiting.is_empty() || !blockers.is_empty() {
+        for object in waiting.into_values().flatten() {
+            if let Some(parent) = object.restore_parent() {
+                blockers.push(AclRestoreBlocker {
+                    path: object.path().to_path_buf(),
+                    expected: format!("restored parent {:?}", parent.path()),
+                    actual: "parent ACL record remains managed".to_string(),
+                });
+            }
+        }
+        blockers.sort_by_cached_key(|blocker| NativePathKey::new(&blocker.path));
+        return Err(FilesystemAclError::AclRestoreDependency { blockers });
     }
     Ok(())
 }

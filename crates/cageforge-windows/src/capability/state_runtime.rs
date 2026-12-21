@@ -214,6 +214,37 @@ impl CapabilityState {
             .map(|pending| &pending.object)
     }
 
+    pub(crate) fn checked_acl_object(
+        &self,
+        path: &Path,
+        identity: &PersistedFileIdentity,
+        current: &PersistedDacl,
+    ) -> Result<Option<&ManagedAclObject>, CapabilityStateTransitionError> {
+        let key = NativePathKey::new(path);
+        let object = self.acl_objects.paths.get(&key);
+        if self
+            .acl_objects
+            .identities
+            .get(identity)
+            .is_some_and(|other| other != &key)
+            || object.is_some_and(|record| &record.identity != identity)
+        {
+            return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch {
+                path: path.to_path_buf(),
+            });
+        }
+        if let Some(record) = object
+            && &record.current != current
+        {
+            return Err(CapabilityStateTransitionError::AclBeforeMismatch {
+                path: path.to_path_buf(),
+                expected: dacl_fingerprint(&record.current),
+                actual: dacl_fingerprint(current),
+            });
+        }
+        Ok(object)
+    }
+
     pub(crate) fn begin_acl_mutation(
         &mut self,
         path: PathBuf,
@@ -268,20 +299,7 @@ impl CapabilityState {
         validate_root(&path)?;
         before.validate()?;
         after.validate()?;
-        let key = NativePathKey::new(&path);
-        let prior = self.acl_objects.paths.get(&key).cloned();
-        if let Some(object) = &prior {
-            if object.identity != identity {
-                return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch { path });
-            }
-            if object.current != before {
-                return Err(CapabilityStateTransitionError::AclBeforeMismatch {
-                    path,
-                    expected: dacl_fingerprint(&object.current),
-                    actual: dacl_fingerprint(&before),
-                });
-            }
-        }
+        let prior = self.checked_acl_object(&path, &identity, &before)?.cloned();
         let restore_parent = match (prior.as_ref(), restore_parent) {
             (Some(prior), Some(parent)) if prior.restore_parent.as_ref() != Some(&parent) => {
                 return Err(CapabilityStateError::InvalidInheritedAclDependency.into());
@@ -950,6 +968,15 @@ mod tests {
                 .begin_acl_mutation(alias.clone(), id.clone(), before.clone(), after.clone())
                 .is_err()
         );
+        let replaced = PersistedFileIdentity::new(1, [3; 16]);
+        assert!(matches!(
+            state.checked_acl_object(&path, &replaced, &after),
+            Err(CapabilityStateTransitionError::AclObjectIdentityMismatch { .. })
+        ));
+        assert!(matches!(
+            state.checked_acl_object(&path, &id, &before),
+            Err(CapabilityStateTransitionError::AclBeforeMismatch { .. })
+        ));
         assert!(state.pending_acl_path().is_none());
         state
             .begin_acl_mutation(path, id.clone(), after.clone(), before.clone())
@@ -970,7 +997,8 @@ mod tests {
         let mut sizes = Vec::new();
         for i in 0..32u8 {
             let path = PathBuf::from(format!(r"C:\Workspace\{i:02}"));
-            let id = PersistedFileIdentity::new(7, [i; 16]);
+            // Keep every byte at the same decimal width in both JSON batches.
+            let id = PersistedFileIdentity::new(7, [100 + i; 16]);
             let before = empty_dacl(ACL_REVISION, false);
             let after = empty_dacl(ACL_REVISION, true);
             state

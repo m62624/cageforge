@@ -289,6 +289,15 @@ impl CapabilityStateSession<'_> {
         self.state.acl_objects.paths.values()
     }
 
+    pub(crate) fn checked_acl_object(
+        &self,
+        path: &Path,
+        identity: &PersistedFileIdentity,
+        current: &PersistedDacl,
+    ) -> Result<Option<&ManagedAclObject>, CapabilityStateTransitionError> {
+        self.state.checked_acl_object(path, identity, current)
+    }
+
     pub(crate) fn managed_identity(
         &self,
         identity: &PersistedFileIdentity,
