@@ -218,6 +218,23 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
     assert_eq!(text.contains("setup install"), cfg!(target_os = "windows"));
     assert_eq!(text.contains("LOCALAPPDATA"), cfg!(target_os = "windows"));
     assert_eq!(text.contains("named pipes"), cfg!(target_os = "windows"));
+    for term in [
+        "WINDOWS AUDITING",
+        "FILE AUDITING",
+        "BLOCKED CONNECTIONS",
+        "AUDIT RESULTS",
+        "secpol.msc",
+        "Failure in both Audit File System and Audit Handle Manipulation",
+        "Success in Audit File System",
+        "Audit Filtering Platform Connection, select Failure",
+        "4656",
+        "4663",
+        "5157",
+        "delivery_timed_out",
+    ] {
+        assert_eq!(text.contains(term), cfg!(target_os = "windows"), "{term}");
+    }
+
     assert_eq!(text.contains("Bubblewrap"), cfg!(target_os = "linux"));
     assert_eq!(text.contains("XDG_DATA_HOME"), cfg!(target_os = "linux"));
     assert_eq!(text.contains("XDG_STATE_HOME"), cfg!(target_os = "linux"));
@@ -275,6 +292,19 @@ fn manual_exports_a_section_one_page_with_literal_option_names() {
         page.contains(".SS setup install\n"),
         cfg!(target_os = "windows")
     );
+    for section in [
+        "WINDOWS AUDITING",
+        "FILE AUDITING",
+        "BLOCKED CONNECTIONS",
+        "AUDIT RESULTS",
+    ] {
+        let heading = format!(".SH {section}\n");
+        assert_eq!(
+            page.matches(&heading).count(),
+            usize::from(cfg!(target_os = "windows")),
+            "{section}"
+        );
+    }
 }
 
 #[test]

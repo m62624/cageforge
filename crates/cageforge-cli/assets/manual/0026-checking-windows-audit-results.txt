@@ -1,0 +1,12 @@
+Repeat the command with --diagnostic-trace=full. Add
+--diagnostic-format json --diagnostic-file trace.json before run to save the
+report. Choose a new file for each run in a directory the program cannot
+change.
+
+If no events appear, check Security log access and the effective audit
+policy for the account. For files, check the audit entry too.
+delivery_timed_out means the wait ended before a matching event arrived. An
+empty result does not prove that Windows allowed access.
+
+After a temporary check, remove only the audit entries you added and restore
+the previous policy settings.

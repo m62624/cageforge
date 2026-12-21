@@ -49,6 +49,7 @@ public class Search {
 
 Expect `2:error: missing input`. The program uses the Java `Process` API.
 For large jobs, read both output streams concurrently.
+If you use `SandboxProcess.waitForAsync`, [cancelling the future](https://github.com/m62624/cageforge/blob/main/specs/0020-cageforge-java-binding.md#concurrency-and-lifecycle) terminates the process tree.
 
 ## Select the workspace in Kotlin
 
@@ -76,10 +77,10 @@ fun main() {
 
 The two examples use the same search. Each launch gets its own sandbox.
 Use `CageforgeConfigurationException` for profile errors.
-Keep [approval decisions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#preflight-approval-and-the-permission-request) in the host.
+Keep [approval decisions](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application) in the host.
 
 ## How it works
 
 The [JAR](https://github.com/m62624/cageforge/blob/main/specs/0020-cageforge-java-binding.md#native-bridge-and-distribution) selects the JNI library and helpers for your system and processor.
-The native library runs the command through the Rust backend.
+Use `launch(argv, path)` to [record live events](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#recording-a-live-trace) in a file.
 [Closing the child](https://github.com/m62624/cageforge/blob/main/specs/0020-cageforge-java-binding.md#concurrency-and-lifecycle) stops any remaining processes in its sandbox.

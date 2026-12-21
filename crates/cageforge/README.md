@@ -44,6 +44,10 @@ An invalid request or a launch failure returns `RunError`.
 | `status()` | Use the terminal and wait for the exit status. |
 | `spawn()` | Manage the pipes and the child. For large results, read both output streams concurrently. |
 
+For a single command, use `.read(path)` for an extra input or `.write(path)` for an output directory.
+Create the directory first. Use `.net("example.org:443")` to allow one destination.
+On Windows, [check the network and socket requirements](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access) first.
+
 ## Reuse a policy
 
 A runtime can start several commands. Each launch has a separate sandbox.
@@ -70,7 +74,7 @@ The [profile example](https://github.com/m62624/cageforge/blob/main/crates/cagef
 
 Use a launch plan to inspect a request before you start the program.
 The following example uses the same log and the terminal.
-If a profile requires approval, supply the [host grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#stable-identities).
+If a profile requires approval, supply the [host grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application).
 `None` cannot approve a request.
 
 ```rust,no_run
@@ -107,6 +111,7 @@ Disable the default features to omit those bytes from your executable.
 The downloaded crate still contains the resources.
 
 Use `Cageforge::helpers().resolve()` to check existing files without creating any.
+For another source, [select a helper set in Rust](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#supplying-helpers-from-rust) and pass it to the builder.
 See the [custom directory example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/helpers.rs)
 and the [helper guide](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#managing-helpers)
 for downloads, local builds and verification.

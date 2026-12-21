@@ -158,6 +158,7 @@ A [session grant](https://github.com/m62624/cageforge/blob/main/crates/cageforge
 For persistent approval, keep the [grant store](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md)
 outside the sandbox. A changed identity or permission set requires a new decision.
 Keep grants separate from TOML.
+See [how to look up and save a grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application) in a host application.
 
 ### Requesting additional access for a new sandbox
 
@@ -165,6 +166,7 @@ Use an [on-demand profile](https://github.com/m62624/cageforge/blob/main/crates/
 The host asks for more access, obtains a grant and starts a new sandbox.
 The original process keeps its original permissions.
 The CLI supports preflight approval. It can preview an on-demand profile but cannot run it.
+See the [relaunch methods](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#binding-contract) for Rust, Python and the JVM.
 
 ## Use the profile in an application
 

@@ -1,0 +1,13 @@
+Start with --diagnostic-trace=full before run. The Kernel-File service can
+show file paths and open results without changing Windows audit policy. For
+live events, use --diagnostic-log PATH. Keep logs outside directories the
+program can change.
+
+For additional evidence, the host needs read access to the Windows Security
+log. Cageforge reads existing settings. Setup leaves audit policy unchanged.
+For a temporary check, record the original settings first. On a managed
+computer, ask the administrator who controls Group Policy.
+
+As an administrator, open secpol.msc. Under Advanced Audit Policy
+Configuration, open System Audit Policies, then Object Access. Select the
+settings for the events you need.

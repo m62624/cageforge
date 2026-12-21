@@ -55,5 +55,6 @@ For a tool outside the system runtime, specify its
 [executable directories](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#macos-executable-runtime-roots).
 An extra read rule alone can leave the program unable to load a library.
 
-Use a physical path without symbolic links for a custom helper directory.
+Run as the signed-in user in a [session with launchd](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md#first-run).
+Use `pwd -P` to find a [physical helper directory](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#macos-helper-directory) without symbolic links.
 See the [execution API](https://docs.rs/cageforge/latest/cageforge/#unified-execution-api) to start a process.

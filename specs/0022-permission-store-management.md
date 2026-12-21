@@ -26,6 +26,28 @@ ID, tool identity, platform, architecture, scope, issuance, and expiration. It
 does not expose approved capabilities, credentials, tokens, or authentication
 material.
 
+## Using grants in an application
+
+Keep the profile bytes and runtime context that you reviewed. Check the
+final program and its arguments before you approve a request. A grant for
+a program does not restrict its arguments.
+
+| Host | Get the request | Issue a persistent grant after approval |
+| --- | --- | --- |
+| Rust | `PreflightPlan::request` after `plan.preflight(identity.clone())` | `GrantAuthority::approve_with` with `PermissionScope::Persistent` |
+| Python | `Cageforge.permission_request` | `PermissionApprover().approve(request, scope="persistent")` |
+| Java or Kotlin | `Cageforge.permissionRequest` | Call `approve(request, "persistent")` on a `PermissionApprover` instance |
+
+Open `PermissionStore` at an absolute path outside the writable workspace.
+Call `get(request)`. If no valid grant exists, ask the owner or stop.
+Save only an explicitly persistent decision with `put(grant, request)`.
+Keep session grants in memory.
+
+In Rust, pass the same identity and the grant to
+`plan.into_authorized(Some((identity, grant)))`. In Python or on the JVM,
+pass the request and grant to `from_toml` or `fromToml` with the same input.
+For extra access after launch, follow the [relaunch procedure](0025-dynamic-permission-escalation.md#binding-contract).
+
 ## Storage
 
 The canonical format remains one versioned, owner-protected JSON document.

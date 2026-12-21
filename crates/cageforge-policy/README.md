@@ -24,6 +24,7 @@ fn main() -> Result<(), PolicyError> {
 }
 ```
 
+The [domain rule](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#security-invariants) permits all ports on that host. Use `index.crates.io:443` to allow only port 443.
 The name check cannot authorize a connection.
 The [gateway](https://crates.io/crates/cageforge-network-proxy) also checks the resolved address and port.
 

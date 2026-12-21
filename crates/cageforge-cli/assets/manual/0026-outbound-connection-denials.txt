@@ -1,0 +1,9 @@
+In Audit Filtering Platform Connection, select Failure. Cageforge uses event
+5157 to show outbound connections that Windows Filtering Platform blocked.
+This check needs no file audit entry.
+
+Check the destination IP address, port, protocol and filter ID. If the
+program uses a proxy, the address can belong to that proxy. A refused
+connection or an unreachable server can fail without a 5157 event. A block
+on the receiving side of a loopback connection can also leave the outbound
+trace empty.

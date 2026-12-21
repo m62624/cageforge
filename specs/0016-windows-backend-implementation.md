@@ -398,7 +398,7 @@ An optional lookup uses the pinned process ID, token authentication ID and
 creation and exit times. Count Security [4656](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4656) file handle denials and
 [4663](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4663) uses of ReadData/ListDirectory within one shared time and event
 budget. Never change the workload result, audit configuration or token rights.
-See [structured diagnostics](0026-structured-configuration-diagnostics.md).
+See [Windows diagnostic auditing](0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing) for the file and connection settings.
 
 The Windows Server job exercises setup, offline behavior and refusal without
 PSEC. Windows 11 ARM64 exercises Direct and proxy access. Require a working

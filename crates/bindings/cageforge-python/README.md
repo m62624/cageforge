@@ -55,13 +55,15 @@ with Cageforge.from_toml_file(workspace / "log.toml", context=context) as sandbo
 
 Expect `2:error: missing input`. This sample has a short ASCII log.
 For large jobs, read standard output and error concurrently.
-For an async application, use `wait_for_async` to wait without blocking the event loop.
+In an async application, `wait_for_async` keeps the event loop free.
+[Cancelling the wait](https://github.com/m62624/cageforge/blob/main/specs/0021-cageforge-python-binding.md#public-error-and-lifecycle-contract) terminates the process tree.
 
-Keep any [approval decision](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#preflight-approval-and-the-permission-request)
+Keep any [approval decision](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application)
 in the host. Catch `CageforgeConfigurationError` for invalid input.
 
 ## How it works
 
 The [wheel](https://github.com/m62624/cageforge/blob/main/specs/0021-cageforge-python-binding.md#native-resource-layout) contains the native extension and helpers for one platform.
 On standard CPython, the extension releases the [GIL](https://github.com/m62624/cageforge/blob/main/specs/0021-cageforge-python-binding.md#interpreter-and-abi-contract) while it waits for a command.
+Pass `diagnostic_log=path` to `launch` to [record live events](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#recording-a-live-trace).
 The nested `with` blocks [close the child](https://github.com/m62624/cageforge/blob/main/specs/0021-cageforge-python-binding.md#close-ordering) before they close the runtime.

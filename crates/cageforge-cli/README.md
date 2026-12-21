@@ -174,14 +174,24 @@ On normal completion, `run` returns the [exit code](https://github.com/m62624/ca
 ## Diagnostic reports
 
 Use `--diagnostic-trace` before `run` to show the stages of a failure.
-Add `=full` for successful runs too. Use `--diagnostic-format json` for machine reports.
+Use `--diagnostic-trace=full` for any program exit, including a nonzero exit code.
+Use `--diagnostic-format json` for machine reports.
 The program keeps its standard output and error streams.
+Use `--diagnostic-file PATH` for a new report or `--diagnostic-log PATH` to append [live events](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#recording-a-live-trace).
+Keep logs outside directories the program can change.
 See [how to read a failure report](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#reading-a-failure).
+On Windows, [set up auditing](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing) to check file access and blocked connections.
+
+## Manage approvals
 
 For [approval before launch](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#preflight-approval-and-the-permission-request),
 review the request before you grant access.
 A profile that requests more permissions during execution needs a host application.
 The CLI can explain that profile, but `check` and `run` reject it.
+
+Use `cageforge-cli permissions list` to find a saved grant.
+Use `cageforge-cli permissions revoke --id GRANT_ID` to remove it for future launches.
+See [grant storage and revocation](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#cli-grants) for store paths and pagination.
 
 ## Offline help
 

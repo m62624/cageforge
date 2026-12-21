@@ -51,7 +51,8 @@ When you restrict destinations, a [gateway](https://github.com/m62624/cageforge/
 
 ## Linux requirements
 
-The host must support user namespaces.
+Run `cageforge-cli doctor` as the user who will run the command.
+Check [host permissions](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#host-requirements) if the kernel blocks user namespaces or procfs mounts.
 The packaged executable still needs compatible system libraries, including glibc and libcap.
 
 - For HTTPS, allow the server and the CA file. See the [curl example](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file).

@@ -169,6 +169,30 @@ pub(super) const TOPICS: &[(&str, &str)] = &[
         "TROUBLESHOOTING",
         include_str!("../../assets/manual/0026-reading-a-failure.txt"),
     ),
+    // 0026 - Windows diagnostic auditing
+    #[cfg(target_os = "windows")]
+    (
+        "WINDOWS AUDITING",
+        include_str!("../../assets/manual/0026-windows-diagnostic-auditing.txt"),
+    ),
+    // 0026 - Windows file access auditing
+    #[cfg(target_os = "windows")]
+    (
+        "FILE AUDITING",
+        include_str!("../../assets/manual/0026-windows-file-access-auditing.txt"),
+    ),
+    // 0026 - Outbound connection denials
+    #[cfg(target_os = "windows")]
+    (
+        "BLOCKED CONNECTIONS",
+        include_str!("../../assets/manual/0026-outbound-connection-denials.txt"),
+    ),
+    // 0026 - Checking Windows audit results
+    #[cfg(target_os = "windows")]
+    (
+        "AUDIT RESULTS",
+        include_str!("../../assets/manual/0026-checking-windows-audit-results.txt"),
+    ),
     // 0019 - Resource and compatibility boundary
     (
         "LIMITS",

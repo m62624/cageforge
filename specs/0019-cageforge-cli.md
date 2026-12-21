@@ -230,6 +230,7 @@ and locations for saved configurations and grants.
 | macOS executable roots | [Loading programs](0024-macos-executable-runtime-roots.md#loading-programs) |
 | Permission requests and storage | [Approval](#approval), [grants](0022-permission-store-management.md#cli-grants), [Linux](0022-permission-store-management.md#linux-store), [macOS](0022-permission-store-management.md#macos-store), [Windows](0022-permission-store-management.md#windows-store) |
 | Reports and failures | [Diagnostics](#diagnostic-options), [troubleshooting](0026-structured-configuration-diagnostics.md#reading-a-failure) |
+| Windows auditing | [Setup](0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing), [files](0026-structured-configuration-diagnostics.md#windows-file-access-auditing), [connections](0026-structured-configuration-diagnostics.md#outbound-connection-denials), [results](0026-structured-configuration-diagnostics.md#checking-windows-audit-results) |
 | Limits and status | [Resource limits](#resource-and-compatibility-boundary), [exit status](#exit-status) |
 
 Code that matches on `cageforge_cli::Command` handles the

@@ -12,6 +12,7 @@ If you use [cageforge-windows](https://crates.io/crates/cageforge-windows) direc
 For these examples, run `cargo add cageforge-windows --features embedded-helpers`.
 The default `bundled-helpers` feature tells the backend where to find separate files.
 If you already use the facade, import the setup types from `cageforge` instead.
+For a [custom helper pair](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#supplying-helpers-from-rust), pass the verified files to `WindowsSetupConfig::with_helpers`.
 Check the setup for the signed-in user. Ask for administrator approval only if setup is missing.
 
 ```rust,no_run
@@ -29,7 +30,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 `status` can report `Stale`. In that case, `verify` returns an error.
-Stop all commands before you repair the installation.
+Stop all commands and close the backends before you repeat `install`.
+Each user has one [setup directory](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#owner-setup). Use that directory again for repairs.
+Windows can ask for approval again.
 See [Windows setup and removal](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup) for the accounts, helpers and firewall rules.
 
 ## Check the installed runner
@@ -79,3 +82,9 @@ The backend checks the [required functions](https://github.com/m62624/cageforge/
 If you get `windows_psec_unavailable`, check Microsoft's
 [Windows build table](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/os-version-support.md)
 and [network requirements](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/networking.md).
+
+## Windows diagnostic auditing
+
+Use `--diagnostic-trace=full` before `run` to see file paths and open results when Kernel-File is available.
+For [file auditing](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing), check both File System and Handle Manipulation for denied opens.
+The Security log can also show reads and [blocked connections](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#outbound-connection-denials).

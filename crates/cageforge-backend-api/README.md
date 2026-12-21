@@ -51,4 +51,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 During [preparation](https://github.com/m62624/cageforge/blob/main/specs/0011-backend-api-contract.md#preflight-behavior), the backend checks paths and system controls without starting the program.
 Use the same backend instance for `prepare` and `spawn`.
 Keep the [child handle](https://github.com/m62624/cageforge/blob/main/specs/0011-backend-api-contract.md#process-ownership) until the process tree stops.
+Use `SharedChild` if one thread must interrupt another thread's wait.
+For [tracing](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#trace-contract), pass a `DiagnosticTraceRecorder` to `launch_with_trace`.
 See the [Rust launch example](https://docs.rs/cageforge/latest/cageforge/#unified-execution-api).

@@ -48,6 +48,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Expect `grep` on Linux and macOS and `findstr.exe` on Windows.
 
+For errors with a source location, use `Config::from_file_reported` or `Config::from_toml_reported`.
+Read the [diagnostic report](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#configuration-boundary) with `error.report()`.
+
 ## How it works
 
 The [resolver](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#resolution-rules) reads parent profiles from left to right.

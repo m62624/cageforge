@@ -43,6 +43,10 @@ TOPICS = (
     (22, "Windows store", "FILES", "windows"),
     (19, "Diagnostic options", "DIAGNOSTICS", None),
     (26, "Reading a failure", "TROUBLESHOOTING", None),
+    (26, "Windows diagnostic auditing", "WINDOWS AUDITING", "windows"),
+    (26, "Windows file access auditing", "FILE AUDITING", "windows"),
+    (26, "Outbound connection denials", "BLOCKED CONNECTIONS", "windows"),
+    (26, "Checking Windows audit results", "AUDIT RESULTS", "windows"),
     (19, "Resource and compatibility boundary", "LIMITS", None),
     (19, "Exit status", "EXIT STATUS", None),
 )
