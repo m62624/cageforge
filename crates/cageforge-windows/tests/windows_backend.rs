@@ -3025,3 +3025,84 @@ fn missing_process_security_environment_rejects_network_before_launch() {
         });
     }
 }
+
+#[test]
+fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetProcessIoCounters, IO_COUNTERS,
+    };
+
+    #[allow(unsafe_code)]
+    fn process_io() -> IO_COUNTERS {
+        let mut counters = IO_COUNTERS::default();
+        assert_ne!(
+            unsafe { GetProcessIoCounters(GetCurrentProcess(), &raw mut counters) },
+            0
+        );
+        counters
+    }
+
+    let workspace = tempfile::tempdir().unwrap();
+    let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
+    let mut originals = Vec::new();
+    with_test_backend(END_TO_END_PROBE_TIMEOUT, |backend, _| {
+        let checkpoint = backend.setup().state_directory().join("capabilities.json");
+        for files in [0, 100, 1000] {
+            let root = workspace.path().join(format!("tree-{files}"));
+            fs::create_dir(&root).unwrap();
+            for i in 0..files {
+                fs::write(root.join(format!("data-{i:04}.txt")), b"fixture").unwrap();
+            }
+            let input = root.join("job.log");
+            let output = root.join("result.txt");
+            fs::write(&input, b"ready\r\n").unwrap();
+            fs::write(&output, b"").unwrap();
+            originals.push((input.clone(), volume_dacl::Snapshot::read(&input)));
+            let launch = |phase: &str| {
+                let cmd = CommandSpec::new(&shell)
+                    .unwrap()
+                    .with_args(["/d", "/c", "type job.log > result.txt"])
+                    .unwrap();
+                let (command, effective, context) = restricted_request_with_environment(
+                    &root,
+                    cmd,
+                    EnvironmentSpec::inherit_core(),
+                );
+                fs::write(&output, b"empty").unwrap();
+                let before = process_io();
+                let start = Instant::now();
+                let prepared = backend
+                    .prepare(BackendRequest::new(&command, &effective), &context)
+                    .unwrap();
+                let mut child = backend.spawn(prepared).unwrap();
+                let elapsed = start.elapsed();
+                let after = process_io();
+                assert!(child.wait().unwrap().success());
+                assert_eq!(fs::read(&output).unwrap(), b"ready\r\n");
+                drop(child);
+                let bytes = fs::read(&checkpoint).unwrap();
+                let state: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                assert!(state["pending_acl_mutation"].is_null());
+                // Process totals include setup traffic. Checkpoint size is measured separately.
+                writeln!(io::stderr().lock(),
+                "ACL walk files={files} phase={phase} spawn_us={} process_read_bytes={} process_write_bytes={} other_ops={} snapshot_bytes={} managed={}",
+                elapsed.as_micros(),after.ReadTransferCount-before.ReadTransferCount,
+                after.WriteTransferCount-before.WriteTransferCount,after.OtherOperationCount-before.OtherOperationCount,
+                bytes.len(),state["acl_objects"].as_array().unwrap().len()).unwrap();
+                (
+                    bytes,
+                    fs::metadata(&checkpoint).unwrap().modified().unwrap(),
+                )
+            };
+            let first = launch("first");
+            let repeated = launch("repeat");
+            assert!(
+                first == repeated,
+                "unchanged walk rewrote the managed checkpoint at {files} files"
+            );
+        }
+    });
+    for (path, original) in originals {
+        assert_eq!(volume_dacl::Snapshot::read(&path), original);
+    }
+}
