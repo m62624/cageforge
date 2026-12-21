@@ -468,17 +468,24 @@ temporary suffix of NUL-delimited journal frames. Each frame carries a SHA-256
 chain over the previous digest (initially the snapshot digest) and its JSON
 payload. Integrity checks detect torn or reordered records. Trust comes from
 the protected installation and pinned file, never the digest. The runtime
-flushes and reads back each intent before the native change and records the
-verified outcome before proceeding. An unresolved intent requires the same
-live identity and descriptor recovery as a pending operation in a snapshot.
+flushes and reads back each intent before the native change and verifies the
+result by handle. One verified success may share a flush with the next intent.
+Until that flush the previous object remains pinned and its durable intent is
+the recovery point. The confirmation precedes the next intent in the chain.
+Both must pass durable readback before the next native change. An isolated
+last confirmation must pass the same checks before checkpoint or launch.
+Reconciliation and rollback confirm synchronously. An unresolved intent
+requires the same live identity and descriptor recovery as a pending operation
+in a snapshot.
 Malformed frames fail closed. A failed write invalidates the session.
 
 Runtime and elevated setup decode the same records. At a successful session
-boundary following changes, atomic replacement checkpoints the
-validated state in the original JSON format. A crash can leave either a
-checkpoint or a replayable journal. An older reader must reject a suffix
-rather than silently use the old snapshot. No extra installation files or
-changes to uninstall ownership are required.
+boundary following changes, atomic replacement checkpoints the validated
+state in the original JSON format. A complete record boundary leaves either
+a checkpoint or a replayable journal. A partial record blocks launch and
+cleanup until recovery can establish the complete state. An older reader
+must reject a suffix to prevent use of stale state. No extra installation
+files or changes to uninstall ownership are required.
 
 Directory enumeration supplies candidate names and attributes only. The
 planner combines overlapping ACE declarations by trustee and mode, shares

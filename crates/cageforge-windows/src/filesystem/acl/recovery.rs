@@ -261,7 +261,7 @@ fn restore_managed_acl(
     apply_persisted_dacl(&path, object.original())?;
     let read_back = SecurityDescriptor::read(&path)?.snapshot(&path)?;
     if &read_back == object.original() {
-        let outcome = state.resolve_acl_mutation(&identity, &read_back)?;
+        let outcome = state.confirm_verified_acl(&path, &identity, &read_back)?;
         if outcome != AclMutationRecovery::Next {
             return Err(FilesystemAclError::DescriptorSnapshotMismatch {
                 path: object.path().to_path_buf(),

@@ -265,16 +265,38 @@ fn hex(digest: &[u8; 32]) -> String {
     tag
 }
 
-// Only the runtime appends records. Elevated setup shares the decoder.
+// Both boundaries remain independently replayable. Only the runtime writes.
+#[allow(dead_code)]
+pub(crate) fn encode_batch(
+    bytes: &mut Vec<u8>,
+    previous: &[u8; 32],
+    commit_verified: bool,
+    record: Option<&Record>,
+) -> Result<[u8; 32], CapabilityStateError> {
+    bytes.clear();
+    let mut next = *previous;
+    let commit = Record::Resolved { applied: true };
+    for entry in commit_verified.then_some(&commit).into_iter().chain(record) {
+        let start = bytes.len();
+        bytes.resize(start + 65, 0);
+        serde_json::to_writer(&mut *bytes, entry)
+            .map_err(|source| CapabilityStateError::Encode { source })?;
+        next = chained(&next, &bytes[start + 65..]);
+        bytes[start + 1..start + 65].copy_from_slice(hex(&next).as_bytes());
+    }
+    if bytes.is_empty() {
+        return Err(CapabilityStateError::InvalidAclMutation);
+    }
+    Ok(next)
+}
+
+#[cfg(test)]
 #[allow(dead_code)]
 pub(crate) fn frame(
     previous: &[u8; 32],
     record: &Record,
 ) -> Result<(Vec<u8>, [u8; 32]), CapabilityStateError> {
-    let mut bytes = vec![0; 65];
-    serde_json::to_writer(&mut bytes, record)
-        .map_err(|source| CapabilityStateError::Encode { source })?;
-    let next = chained(previous, &bytes[65..]);
-    bytes[1..65].copy_from_slice(hex(&next).as_bytes());
+    let mut bytes = Vec::new();
+    let next = encode_batch(&mut bytes, previous, false, Some(record))?;
     Ok((bytes, next))
 }

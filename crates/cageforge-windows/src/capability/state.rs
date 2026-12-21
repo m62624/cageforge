@@ -8,6 +8,7 @@ pub(crate) mod journal;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use cageforge_path::{NativePathKey, contains_parent_traversal, is_within, paths_equal};
 use serde::{Deserialize, Serialize};
@@ -40,9 +41,11 @@ pub(crate) struct CapabilityState {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct ManagedAcls {
-    pub(crate) paths: BTreeMap<NativePathKey, ManagedAclObject>,
-    pub(crate) identities: HashMap<PersistedFileIdentity, NativePathKey>,
+    pub(crate) paths: BTreeMap<Arc<NativePathKey>, ManagedAclObject>,
+    pub(crate) identities: HashMap<PersistedFileIdentity, Arc<NativePathKey>>,
 }
+
+struct ManagedAclVisitor;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct PendingAclMutation {
@@ -378,7 +381,7 @@ impl CapabilityState {
         }
         for (key, object) in &self.acl_objects.paths {
             object.validate()?;
-            if &managed_acl_key(object) != key
+            if &managed_acl_key(object) != key.as_ref()
                 || self.acl_objects.identities.get(&object.identity) != Some(key)
             {
                 return Err(CapabilityStateError::DuplicateAclObject);
@@ -440,7 +443,7 @@ impl ManagedAcls {
                 || self
                     .identities
                     .get(&object.identity)
-                    .is_some_and(|other| other != &key))
+                    .is_some_and(|other| other.as_ref() != &key))
         {
             return Err(CapabilityStateError::DuplicateAclObject);
         }
@@ -448,7 +451,9 @@ impl ManagedAcls {
             self.identities.remove(&old.identity);
         }
         if let Some(object) = next {
-            self.identities.insert(object.identity.clone(), key.clone());
+            let key = Arc::new(key);
+            self.identities
+                .insert(object.identity.clone(), Arc::clone(&key));
             self.paths.insert(key, object);
         }
         Ok(())
@@ -463,9 +468,26 @@ impl Serialize for ManagedAcls {
 
 impl<'de> Deserialize<'de> for ManagedAcls {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let mut result = Self::default();
-        for object in Vec::<ManagedAclObject>::deserialize(deserializer)? {
-            let key = managed_acl_key(&object);
+        deserializer.deserialize_seq(ManagedAclVisitor)
+    }
+}
+
+// Large checkpoints are decoded straight into the indexes. Ordering and
+// identity uniqueness must be checked before accepting each array element.
+impl<'de> serde::de::Visitor<'de> for ManagedAclVisitor {
+    type Value = ManagedAcls;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("an ordered array of managed ACL objects")
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(
+        self,
+        mut entries: A,
+    ) -> Result<Self::Value, A::Error> {
+        let mut result = ManagedAcls::default();
+        while let Some(object) = entries.next_element::<ManagedAclObject>()? {
+            let key = Arc::new(managed_acl_key(&object));
             if result
                 .paths
                 .last_key_value()
@@ -477,7 +499,7 @@ impl<'de> Deserialize<'de> for ManagedAcls {
             }
             if result
                 .identities
-                .insert(object.identity.clone(), key.clone())
+                .insert(object.identity.clone(), Arc::clone(&key))
                 .is_some()
             {
                 return Err(serde::de::Error::custom(
@@ -539,7 +561,7 @@ impl PendingAclMutation {
         if objects
             .identities
             .get(&self.identity)
-            .is_some_and(|other| other != &key)
+            .is_some_and(|other| other.as_ref() != &key)
         {
             return Err(CapabilityStateError::DuplicateAclObject);
         }

@@ -54,7 +54,9 @@ struct JournalWriter {
     digest: [u8; 32],
     last: Option<journal::DescriptorChange>,
     offset: u64,
+    buffer: Vec<u8>,
     readback: Vec<u8>,
+    verified: Option<File>,
 }
 
 #[derive(Clone)]
@@ -264,6 +266,37 @@ impl CapabilityStateSession<'_> {
         Ok(recovery)
     }
 
+    /// Only for successful handle readback in a series of ACL changes.
+    /// Until the next flush the durable intent is the recovery point. Keep
+    /// one no-delete handle pinned through that flush. Reconciliation, failure
+    /// and rollback paths use the synchronous resolve method above.
+    pub(crate) fn confirm_verified_acl(
+        &mut self,
+        path: &ValidatedPath,
+        identity: &PersistedFileIdentity,
+        actual: &PersistedDacl,
+    ) -> Result<AclMutationRecovery, CapabilityStateStoreError> {
+        self.ensure_journal()?;
+        let journal = self
+            .journal
+            .as_mut()
+            .ok_or(CapabilityStateStoreError::ReadBackMismatch)?;
+        if journal.verified.is_some() {
+            return Err(CapabilityStateStoreError::ReadBackMismatch);
+        }
+        let recovery = self.state.resolve_acl_mutation(identity, actual)?;
+        if recovery == AclMutationRecovery::Next
+            && let Ok(pin) = path.try_clone_file()
+        {
+            journal.verified = Some(pin);
+        } else {
+            self.append(Record::Resolved {
+                applied: recovery == AclMutationRecovery::Next,
+            })?;
+        }
+        Ok(recovery)
+    }
+
     pub(crate) fn begin_inherited_acl_release(
         &mut self,
         path: &Path,
@@ -419,21 +452,20 @@ impl CapabilityStateSession<'_> {
     }
 
     pub(crate) fn finish(mut self) -> Result<(), CapabilityStateStoreError> {
-        if self.journal.is_some() || self.failed {
-            self.persist()?;
-        }
-        drop(self.lock);
-        Ok(())
-    }
-
-    fn persist(&mut self) -> Result<(), CapabilityStateStoreError> {
         if self.failed {
             return Err(CapabilityStateStoreError::ReadBackMismatch);
         }
-        self.failed = true;
-        self.journal = None;
-        self.store.write_locked(&self.state)?;
-        self.failed = false;
+        if self
+            .journal
+            .as_ref()
+            .is_some_and(|writer| writer.verified.is_some())
+        {
+            self.flush_records(None)?;
+        }
+        if self.journal.take().is_some() {
+            self.store.write_locked(&self.state)?;
+        }
+        drop(self.lock);
         Ok(())
     }
 
@@ -477,7 +509,9 @@ impl CapabilityStateSession<'_> {
             file,
             digest: journal::digest(&snapshot),
             offset: snapshot.len() as u64,
+            buffer: Vec::new(),
             readback: Vec::new(),
+            verified: None,
             last: None,
         });
         Ok(())
@@ -498,30 +532,47 @@ impl CapabilityStateSession<'_> {
     }
 
     fn append(&mut self, record: Record) -> Result<(), CapabilityStateStoreError> {
+        self.flush_records(Some(&record))
+    }
+
+    fn flush_records(&mut self, record: Option<&Record>) -> Result<(), CapabilityStateStoreError> {
         self.failed = true;
         let journal = self
             .journal
             .as_mut()
             .ok_or(CapabilityStateStoreError::ReadBackMismatch)?;
-        let (bytes, next) = journal::frame(&journal.digest, &record)?;
-        journal.readback.resize(bytes.len(), 0);
-        let file = &mut journal.file;
+        journal.flush(&self.store.state_path, record)?;
+        self.failed = false;
+        Ok(())
+    }
+}
+
+impl JournalWriter {
+    fn flush(
+        &mut self,
+        path: &Path,
+        record: Option<&Record>,
+    ) -> Result<(), CapabilityStateStoreError> {
+        let bytes = &mut self.buffer;
+        let next = journal::encode_batch(bytes, &self.digest, self.verified.is_some(), record)?;
+        self.readback.resize(bytes.len(), 0);
+        let file = &mut self.file;
         let result = (|| -> io::Result<()> {
-            file.write_all(&bytes)?;
+            file.write_all(bytes)?;
             file.sync_all()?;
-            file.seek(SeekFrom::Start(journal.offset))?;
-            file.read_exact(&mut journal.readback)
+            file.seek(SeekFrom::Start(self.offset))?;
+            file.read_exact(&mut self.readback)
         })();
         result.map_err(|source| CapabilityStateStoreError::Write {
-            path: self.store.state_path.clone(),
+            path: path.to_owned(),
             source,
         })?;
-        if journal.readback != bytes {
+        if self.readback != *bytes {
             return Err(CapabilityStateStoreError::ReadBackMismatch);
         }
-        journal.offset += bytes.len() as u64;
-        journal.digest = next;
-        self.failed = false;
+        self.offset += bytes.len() as u64;
+        self.digest = next;
+        self.verified = None;
         Ok(())
     }
 }
@@ -891,4 +942,35 @@ fn state_file_security_descriptor(
         });
     }
     Ok(LocalSecurityDescriptor(descriptor))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_journal_io_never_advances_the_chain_or_releases_the_pin() {
+        let fixture = tempfile::NamedTempFile::new().unwrap();
+        let path = fixture.path();
+        for file in [File::open(path).unwrap(), fixture.reopen().unwrap()] {
+            // Read-only handle rejects the write. The writable handle starts
+            // one byte earlier than expected, so exact readback must fail.
+            let mut writer = JournalWriter {
+                file,
+                digest: [9; 32],
+                offset: 1,
+                last: None,
+                buffer: Vec::new(),
+                readback: Vec::new(),
+                verified: Some(fixture.reopen().unwrap()),
+            };
+            assert!(matches!(
+                writer.flush(path, None),
+                Err(CapabilityStateStoreError::Write { .. })
+            ));
+            assert_eq!(writer.digest, [9; 32]);
+            assert_eq!(writer.offset, 1);
+            assert!(writer.verified.is_some());
+        }
+    }
 }

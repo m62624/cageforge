@@ -661,7 +661,8 @@ impl PreparedAclOperation {
             Ok(actual) => actual,
             Err(error) => return Err(self.restore_failed_mutation(state, &identity, error)),
         };
-        if state.resolve_acl_mutation(&identity, &actual)? != AclMutationRecovery::Next {
+        if state.confirm_verified_acl(&self.path, &identity, &actual)? != AclMutationRecovery::Next
+        {
             return Err(FilesystemAclError::DescriptorSnapshotMismatch {
                 path: self.path.final_path().to_path_buf(),
             });

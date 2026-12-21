@@ -230,7 +230,7 @@ impl CapabilityState {
             .acl_objects
             .identities
             .get(identity)
-            .is_some_and(|other| other != &key)
+            .is_some_and(|other| other.as_ref() != &key)
             || object.is_some_and(|record| &record.identity != identity)
         {
             return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch {
@@ -941,6 +941,69 @@ mod tests {
         assert!(CapabilityState::decode(&bytes[..bytes.len() - 1]).is_err());
         bytes.extend_from_within(snapshot.len()..);
         assert!(CapabilityState::decode(&bytes).is_err());
+    }
+
+    #[test]
+    fn shared_flush_keeps_both_recovery_boundaries() {
+        use crate::capability::state::journal::{Record, digest, encode_batch, frame};
+        let mut state = fresh_state();
+        let mut bytes = state.encode().unwrap();
+        let mut last = None;
+        let before = empty_dacl(ACL_REVISION, false);
+        let after = empty_dacl(ACL_REVISION, true);
+        let id = PersistedFileIdentity::new(7, [11; 16]);
+        state
+            .begin_acl_mutation(
+                PathBuf::from(r"C:\one"),
+                id.clone(),
+                before.clone(),
+                after.clone(),
+            )
+            .unwrap();
+        let first = Record::intent(state.pending_acl_mutation.as_ref().unwrap(), &mut last);
+        let (entry, chain) = frame(&digest(&bytes), &first).unwrap();
+        bytes.extend(entry);
+        // If the process stops before the shared flush, recovery can use
+        // either verified native outcome for the only outstanding intent.
+        let mut recovered = CapabilityState::decode(&bytes).unwrap();
+        assert_eq!(
+            recovered.resolve_acl_mutation(&id, &before).unwrap(),
+            AclMutationRecovery::Prior
+        );
+        let mut recovered = CapabilityState::decode(&bytes).unwrap();
+        assert_eq!(
+            recovered.resolve_acl_mutation(&id, &after).unwrap(),
+            AclMutationRecovery::Next
+        );
+        state.resolve_acl_mutation(&id, &after).unwrap();
+        assert_eq!(recovered, state);
+        let id = PersistedFileIdentity::new(7, [12; 16]);
+        state
+            .begin_acl_mutation(PathBuf::from(r"C:\two"), id.clone(), before, after.clone())
+            .unwrap();
+        let second = Record::intent(state.pending_acl_mutation.as_ref().unwrap(), &mut last);
+        let mut batch = Vec::new();
+        let next = encode_batch(&mut batch, &chain, true, Some(&second)).unwrap();
+        let (commit, post_commit) = frame(&chain, &Record::Resolved { applied: true }).unwrap();
+        let (intent, post_intent) = frame(&post_commit, &second).unwrap();
+        assert_eq!(next, post_intent);
+        assert_eq!(&batch[..commit.len()], commit.as_slice());
+        assert_eq!(&batch[commit.len()..], intent.as_slice());
+        let start = bytes.len();
+        bytes.extend(&batch);
+        for end in start + 1..bytes.len() {
+            let decoded = CapabilityState::decode(&bytes[..end]);
+            if end == start + commit.len() {
+                assert_eq!(decoded.unwrap(), recovered);
+            } else {
+                assert!(decoded.is_err());
+            }
+        }
+        assert_eq!(CapabilityState::decode(&bytes).unwrap(), state);
+        state.resolve_acl_mutation(&id, &after).unwrap();
+        encode_batch(&mut batch, &next, true, None).unwrap();
+        bytes.extend(batch);
+        assert_eq!(CapabilityState::decode(&bytes).unwrap(), state);
     }
 
     #[test]
