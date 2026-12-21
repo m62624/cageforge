@@ -3028,18 +3028,38 @@ fn missing_process_security_environment_rejects_network_before_launch() {
 
 #[test]
 fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
+    use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, GetProcessIoCounters, IO_COUNTERS,
+        GetCurrentProcess, GetProcessIoCounters, GetProcessTimes, IO_COUNTERS,
     };
 
     #[allow(unsafe_code)]
-    fn process_io() -> IO_COUNTERS {
+    fn process_usage() -> (IO_COUNTERS, u64) {
         let mut counters = IO_COUNTERS::default();
+        let mut created = FILETIME::default();
+        let mut exited = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        let process = unsafe { GetCurrentProcess() };
         assert_ne!(
-            unsafe { GetProcessIoCounters(GetCurrentProcess(), &raw mut counters) },
+            unsafe { GetProcessIoCounters(process, &raw mut counters) },
             0
         );
-        counters
+        assert_ne!(
+            unsafe {
+                GetProcessTimes(
+                    process,
+                    &raw mut created,
+                    &raw mut exited,
+                    &raw mut kernel,
+                    &raw mut user,
+                )
+            },
+            0
+        );
+        let ticks =
+            |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+        (counters, (ticks(kernel) + ticks(user)) / 10)
     }
 
     let workspace = tempfile::tempdir().unwrap();
@@ -3058,10 +3078,10 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
             fs::write(&input, b"ready\r\n").unwrap();
             fs::write(&output, b"").unwrap();
             originals.push((input.clone(), volume_dacl::Snapshot::read(&input)));
-            let launch = |phase: &str| {
+            let launch = |phase: &str, source: &str, expected: &[u8]| {
                 let cmd = CommandSpec::new(&shell)
                     .unwrap()
-                    .with_args(["/d", "/c", "type job.log > result.txt"])
+                    .with_args(["/d", "/c", &format!("type {source} > result.txt")])
                     .unwrap();
                 let (command, effective, context) = restricted_request_with_environment(
                     &root,
@@ -3069,26 +3089,40 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                     EnvironmentSpec::inherit_core(),
                 );
                 fs::write(&output, b"empty").unwrap();
-                let before = process_io();
+                let (before, cpu_before) = process_usage();
                 let start = Instant::now();
                 let prepared = backend
                     .prepare(BackendRequest::new(&command, &effective), &context)
                     .unwrap();
                 let mut child = backend.spawn(prepared).unwrap();
                 let elapsed = start.elapsed();
-                let after = process_io();
+                let (after, cpu_after) = process_usage();
                 assert!(child.wait().unwrap().success());
-                assert_eq!(fs::read(&output).unwrap(), b"ready\r\n");
+                assert_eq!(fs::read(&output).unwrap(), expected);
                 drop(child);
                 let bytes = fs::read(&checkpoint).unwrap();
                 let state: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
                 assert!(state["pending_acl_mutation"].is_null());
                 // Process totals include setup traffic. Checkpoint size is measured separately.
-                writeln!(io::stderr().lock(),
-                "ACL walk files={files} phase={phase} spawn_us={} process_read_bytes={} process_write_bytes={} other_ops={} snapshot_bytes={} managed={}",
-                elapsed.as_micros(),after.ReadTransferCount-before.ReadTransferCount,
-                after.WriteTransferCount-before.WriteTransferCount,after.OtherOperationCount-before.OtherOperationCount,
-                bytes.len(),state["acl_objects"].as_array().unwrap().len()).unwrap();
+                writeln!(
+                    io::stderr().lock(),
+                    concat!(
+                        "ACL walk files={} phase={} spawn_us={} process_read_bytes={} ",
+                        "process_write_bytes={} other_ops={} snapshot_bytes={} managed={} ",
+                        "process_write_ops={} cpu_us={}"
+                    ),
+                    files,
+                    phase,
+                    elapsed.as_micros(),
+                    after.ReadTransferCount - before.ReadTransferCount,
+                    after.WriteTransferCount - before.WriteTransferCount,
+                    after.OtherOperationCount - before.OtherOperationCount,
+                    bytes.len(),
+                    state["acl_objects"].as_array().unwrap().len(),
+                    after.WriteOperationCount - before.WriteOperationCount,
+                    cpu_after - cpu_before,
+                )
+                .unwrap();
                 (
                     bytes,
                     fs::metadata(&checkpoint).unwrap().modified().unwrap(),
@@ -3099,19 +3133,29 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
             let protected = [root.join(".git"), root.join(".cageforge-test-protected")];
             if files == 0 {
                 assert!(protected.iter().all(|path| !path.exists()));
-                launch("materialize");
+                launch("materialize", "job.log", b"ready\r\n");
                 assert!(protected.iter().all(|path| path.is_dir()));
             } else {
                 for path in protected {
                     fs::create_dir(path).unwrap();
                 }
             }
-            let first = launch("first");
-            let repeated = launch("repeat");
+            let first = launch("first", "job.log", b"ready\r\n");
+            let repeated = launch("repeat", "job.log", b"ready\r\n");
             assert!(
                 first == repeated,
                 "unchanged walk rewrote the managed checkpoint at {files} files"
             );
+            if files == 1000 {
+                for _ in 0..2 {
+                    assert!(launch("repeat", "job.log", b"ready\r\n") == first);
+                }
+                fs::write(&input, b"changed\r\n").unwrap();
+                assert!(launch("content", "job.log", b"changed\r\n") == first);
+                fs::write(root.join("added.log"), b"added\r\n").unwrap();
+                let changed = launch("added", "added.log", b"added\r\n");
+                assert!(launch("after_add", "added.log", b"added\r\n") == changed);
+            }
         }
     });
     for (path, original) in originals {
