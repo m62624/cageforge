@@ -62,6 +62,10 @@ The metadata checks use PyYAML and Node.js. The distribution checks use cargo-di
 Open **classify changes** in the [CI workflow](https://github.com/m62624/cageforge/blob/main/.github/workflows/ci.yml).
 Its summary lists the selected systems and required jobs.
 **CI passed** verifies that each required job ran and passed.
+If a job shows `abandoned`, check its annotations in the original run.
+GitHub can report this when no runner accepts the job. A later attempt can
+show `cancelled` for the same job. Retry the affected job and its dependents.
+Rerunning only **CI passed** checks the previous results again.
 
 | Change | Checks |
 | --- | --- |
