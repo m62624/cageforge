@@ -479,3 +479,13 @@ validated state in the original JSON format. A crash can leave either a
 checkpoint or a replayable journal. An older reader must reject a suffix
 rather than silently use the old snapshot. No extra installation files or
 changes to uninstall ownership are required.
+
+Directory enumeration supplies candidate names and attributes only. The
+planner combines overlapping ACE declarations by trustee and mode, shares
+the resulting file and directory templates, and selects one using the live
+object kind. It merges roots and discovered objects in component order,
+then applies deeper levels first. A protected, unchanged descriptor needs
+no rollback record. Unprotected descendants retain rollback evidence because
+a parent change can propagate. Verification must detect duplicate ACEs,
+opposing modes, changed masks and changed inheritance flags even when it
+checks several trustees in one pass.
