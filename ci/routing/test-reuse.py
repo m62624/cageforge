@@ -114,6 +114,35 @@ class Reuse(unittest.TestCase):
 
 
 class Gate(unittest.TestCase):
+    def test_runner_loss_and_skipped_dependents_are_reported_separately(self):
+        required = ["changes", "java-binding", "python-binding", "java-linux-qemu",
+                    "python-linux-qemu", "cli-build"]
+        for status in ("abandoned", "cancelled"):
+            needs = {
+                "changes": {"result": "success"},
+                "java-binding": {"result": status},
+                "python-binding": {"result": status},
+                "java-linux-qemu": {"result": "skipped"},
+                "python-linux-qemu": {"result": "skipped"},
+                "cli-build": {"result": "skipped"},
+                "cli-packages": {"result": "skipped"},
+            }
+            with self.subTest(status=status):
+                with self.assertRaises(ValueError) as error:
+                    gate.check_jobs(required, needs)
+                lines = str(error.exception).splitlines()
+                self.assertEqual(lines[1].split(maxsplit=1), [status, "java-binding, python-binding"])
+                self.assertEqual(lines[2].split(maxsplit=1),
+                                 ["skipped", "cli-build, java-linux-qemu, python-linux-qemu"])
+
+    def test_missing_and_unexpected_job_results_still_fail(self):
+        with self.assertRaisesRegex(ValueError, r"missing\s+changes"):
+            gate.check_jobs(["changes"], {"changes": {}})
+        with self.assertRaisesRegex(ValueError, r"missing\s+workspace"):
+            gate.verify(["changes", "workspace"], {"changes": "success"})
+        with self.assertRaisesRegex(ValueError, r"abandoned\s+cli-build"):
+            gate.verify(["changes"], {"changes": "success", "cli-build": "abandoned"})
+
     def test_package_workflow_requires_both_installer_and_consumer_checks(self):
         outputs = {"windows": "success", "consumer": "success"}
         needs = {"changes": {"result": "success"}, "cli-packages": {"result": "success", "outputs": outputs}}
@@ -127,7 +156,7 @@ class Gate(unittest.TestCase):
         results = dict.fromkeys(required, "success")
         gate.verify(required, {**results, "coverage-portable": "skipped"})
         for job in required:
-            for result in ["cancelled", "skipped", "failure", None]:
+            for result in ["abandoned", "cancelled", "skipped", "failure", None]:
                 with self.subTest(job=job, result=result), self.assertRaises(ValueError):
                     gate.verify(required, {**results, job: result})
         with self.assertRaises(ValueError):

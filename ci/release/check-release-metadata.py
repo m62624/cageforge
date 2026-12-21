@@ -55,6 +55,10 @@ def check_packages():
             raise ValueError(f"{job} must consume the generated {output}")
     if set(ci["ci-pass"]["needs"]) != ci.keys() - {"ci-pass"}:
         raise ValueError("Every job must report to CI passed")
+    for job in ("java-binding", "python-binding", "cli-build", "cli-packages"):
+        for status in ("failure", "cancelled", "abandoned"):
+            if f"!contains(needs.*.result, '{status}')" not in ci[job]["if"]:
+                raise ValueError(f"{job} must stop after a dependency reports {status}")
     if set(full["required"]) != ci.keys() - {"ci-pass", "cli-packages", "cli-linux", "cli-hosted", "coverage-portable"}:
         raise ValueError("Required release jobs missing from CI")
     shared = "ci-helpers-${{ matrix.target }}"

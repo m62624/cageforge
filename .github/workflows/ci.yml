@@ -306,10 +306,14 @@ jobs:
     name: "Cageforge JVM binding (${{ matrix.target }})"
     # The JVM adapter is a final consumer check. It must not start while any
     # selected Rust component or native backend is still being validated.
-    # Skipped native lanes are valid for a narrow PR; failures and cancellations
-    # are rejected by the condition below.
+    # Narrow plans skip unselected jobs. A job that never gets a runner can
+    # report abandoned on the first attempt and cancelled on a rerun.
     needs: [changes, workspace, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable]
-    if: ${{ !cancelled() && needs.changes.outputs.java_binding == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.java_binding == 'true' &&
+          !contains(needs.*.result, 'failure') &&
+          !contains(needs.*.result, 'cancelled') &&
+          !contains(needs.*.result, 'abandoned') }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.java_matrix) }}
@@ -431,7 +435,11 @@ jobs:
   python-binding:
     name: "Cageforge Python binding (${{ matrix.target }})"
     needs: [changes, workspace, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable]
-    if: ${{ !cancelled() && needs.changes.outputs.python_binding == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.python_binding == 'true' &&
+          !contains(needs.*.result, 'failure') &&
+          !contains(needs.*.result, 'cancelled') &&
+          !contains(needs.*.result, 'abandoned') }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.python_matrix) }}
@@ -639,7 +647,11 @@ jobs:
   cli-build:
     name: "Cageforge CLI cross-build (${{ matrix.target }})"
     needs: [changes, workspace, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable, java-binding, java-linux-qemu, python-binding, python-linux-qemu]
-    if: ${{ !cancelled() && needs.changes.outputs.cli_build == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.cli_build == 'true' &&
+          !contains(needs.*.result, 'failure') &&
+          !contains(needs.*.result, 'cancelled') &&
+          !contains(needs.*.result, 'abandoned') }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.cli_matrix) }}
@@ -682,7 +694,11 @@ jobs:
   cli-packages:
     name: CLI packages
     needs: [changes, workspace, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable, java-binding, java-linux-qemu, python-binding, python-linux-qemu]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.cli_packages == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.cli_packages == 'true' &&
+          !contains(needs.*.result, 'failure') &&
+          !contains(needs.*.result, 'cancelled') &&
+          !contains(needs.*.result, 'abandoned') }}
     uses: ./.github/workflows/cli-packages.yml
 
   native-linux:
