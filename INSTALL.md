@@ -13,7 +13,7 @@ Choose a file that starts with `cageforge-cli-`.
 | Linux or macOS with Homebrew | Run `brew install m62624/cageforge/cageforge-cli`. Homebrew also installs the manual page. |
 | Windows with MSI | Open the MSI. The default program directory is `C:\Program Files\cageforge-cli\bin`. |
 | Portable archive | Extract the entire Windows ZIP or Unix `.tar.xz` into a directory you control. Add the program directory to `PATH`. |
-| Install script | Download the [shell script](https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.sh) or [PowerShell script](https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.ps1). Review the script before you run it. The default destination is your home directory under `.cargo/bin`. |
+| Install script | Download the [shell script](https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.sh) or [PowerShell script](https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.ps1). Review the script before you run it. The script uses `CARGO_HOME/bin` or, by default, `.cargo/bin` in your home directory. |
 | Cargo | Run `cargo install --locked cageforge-cli`. For a Git checkout, follow the [build instructions](https://github.com/m62624/cageforge/blob/main/ci/README.md#build-from-a-git-checkout). |
 
 On Windows, keep these three files together after an MSI, ZIP or PowerShell installation.
@@ -27,6 +27,10 @@ Open a new terminal. Check the version with `cageforge-cli --version`.
 ## Windows setup
 
 Run setup once as the user who will run the commands.
+
+<details>
+<summary>Windows — install and check the sandbox in PowerShell</summary>
+
 Check the administrator prompt before you approve it.
 
 ```powershell
@@ -34,11 +38,15 @@ cageforge-cli setup install
 cageforge-cli setup status
 ```
 
-You can see two new local accounts. Cageforge uses them for offline and online commands.
+Look for `setup is ready`. A successful status check can also report missing or stale resources.
+
+</details>
+
+Setup creates two local accounts for each Windows user who completes this step.
+Their names start with `CgfOff_` for offline commands and `CgfOn_` for network access.
 Setup also creates firewall rules and protected copies of the helpers under `%ProgramData%\Cageforge`.
 An ordinary launch checks these resources without an administrator prompt.
 
-`status` reports missing or stale resources without changing them.
 After an upgrade, stop all sandboxed commands.
 If the report shows stale resources, repeat the installation step.
 Windows can ask for approval again.
@@ -78,7 +86,9 @@ or [run a command from Rust](https://docs.rs/cageforge/latest/cageforge/#run-a-c
 Stop all sandboxed commands. Close applications that use the backend.
 
 1. On Windows, run `cageforge-cli setup uninstall` before you remove the CLI.
-   This removes the sandbox accounts, rules and protected copies for your user.
+   Check for `setup was removed` before you continue.
+   If cleanup fails, keep the CLI and record the error code.
+   This step removes your sandbox accounts, firewall rules and protected copies.
    Removing the MSI alone leaves these resources in place.
 2. To remove the current helper cache, run `cageforge-cli helpers remove --yes`.
    An application can create the cache again on its next run.
@@ -86,7 +96,7 @@ Stop all sandboxed commands. Close applications that use the backend.
 
 | Method | Removal |
 | --- | --- |
-| MSI | Remove **Cageforge CLI** from **Installed apps**. Windows removes all three program files. |
+| MSI | Remove **cageforge-cli** from **Installed apps**. Windows removes all three program files. |
 | Script or archive | Delete the installed files. On Windows, remove all three files listed above. |
 | Homebrew | Run `brew uninstall cageforge-cli`. Homebrew also removes its manual page. |
 | Cargo | Run `cargo uninstall cageforge-cli`. |
