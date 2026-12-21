@@ -289,31 +289,30 @@ pub(super) fn verify_entry(
     }
 }
 
-pub(super) fn verify_exact_explicit_entry(
-    path: &ValidatedPath,
-    dacl: *mut ACL,
-    expected: &PreparedAclEntry,
-) -> Result<(), FilesystemAclError> {
-    verify_exact_entry(path, dacl, expected, false)
-}
-
-pub(super) fn verify_exact_inherited_entry(
-    path: &ValidatedPath,
-    dacl: *mut ACL,
-    expected: &PreparedAclEntry,
-) -> Result<(), FilesystemAclError> {
-    verify_exact_entry(path, dacl, expected, true)
-}
-
+/// Walk a fresh ACL once for all expected trustees. Repeated entries,
+/// opposing modes and inheritance mismatches must still reject reuse.
 #[allow(unsafe_code)]
-fn verify_exact_entry(
+pub(super) fn verify_exact_entries(
     path: &ValidatedPath,
     dacl: *mut ACL,
-    expected: &PreparedAclEntry,
+    entries: &[PreparedAclEntry],
     inherited: bool,
 ) -> Result<(), FilesystemAclError> {
     let information = acl_information(path, dacl)?;
-    let mut matched = false;
+    let mut stack = [false; 8];
+    let mut heap;
+    let matched = if entries.len() <= stack.len() {
+        &mut stack[..entries.len()]
+    } else {
+        heap = vec![false; entries.len()];
+        heap.as_mut_slice()
+    };
+    let mismatch = |expected: &PreparedAclEntry| FilesystemAclError::AceMismatch {
+        path: path.final_path().to_path_buf(),
+        sid: expected.declaration.sid.clone(),
+        mode: expected.declaration.mode.label(),
+        expected: expected.declaration.mask,
+    };
     for index in 0..information.AceCount {
         let raw = ace(path, dacl, index)?;
         let ace_size = checked_ace_size(path, dacl, &information, raw, index)?;
@@ -349,42 +348,26 @@ fn verify_exact_entry(
                 index,
             });
         }
-        if unsafe { EqualSid(sid, expected.sid.0) } == 0 {
-            continue;
+        for (expected, seen) in entries.iter().zip(&mut *matched) {
+            if unsafe { EqualSid(sid, expected.sid.0) } == 0 {
+                continue;
+            }
+            if *seen
+                || (header.AceFlags & INHERITED_ACE as u8 != 0) != inherited
+                || header.AceType != expected.declaration.mode.ace_type()
+                || u32::from(header.AceFlags & !(INHERITED_ACE as u8))
+                    != expected.declaration.inheritance.native()
+                || value.Mask != expected.declaration.mask
+            {
+                return Err(mismatch(expected));
+            }
+            *seen = true;
         }
-        if (header.AceFlags & INHERITED_ACE as u8 != 0) != inherited
-            || header.AceType != expected.declaration.mode.ace_type()
-            || u32::from(header.AceFlags & !(INHERITED_ACE as u8))
-                != expected.declaration.inheritance.native()
-            || value.Mask != expected.declaration.mask
-        {
-            return Err(FilesystemAclError::AceMismatch {
-                path: path.final_path().to_path_buf(),
-                sid: expected.declaration.sid.clone(),
-                mode: expected.declaration.mode.label(),
-                expected: expected.declaration.mask,
-            });
-        }
-        if matched {
-            return Err(FilesystemAclError::AceMismatch {
-                path: path.final_path().to_path_buf(),
-                sid: expected.declaration.sid.clone(),
-                mode: expected.declaration.mode.label(),
-                expected: expected.declaration.mask,
-            });
-        }
-        matched = true;
     }
-    if matched {
-        Ok(())
-    } else {
-        Err(FilesystemAclError::AceMismatch {
-            path: path.final_path().to_path_buf(),
-            sid: expected.declaration.sid.clone(),
-            mode: expected.declaration.mode.label(),
-            expected: expected.declaration.mask,
-        })
+    if let Some(index) = matched.iter().position(|seen| !*seen) {
+        return Err(mismatch(&entries[index]));
     }
+    Ok(())
 }
 
 #[allow(unsafe_code)]

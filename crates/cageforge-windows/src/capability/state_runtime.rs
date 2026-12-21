@@ -13,8 +13,7 @@ use crate::capability::state::{
     ManagedAclParent, MaterializationRemovalPhase, MaterializedObject, NamedPipeAclObject,
     PendingAclMutation, PendingInheritedAclRelease, PendingMaterialization,
     PendingMaterializationRemoval, PersistedDacl, PersistedFileIdentity, authority_key,
-    canonical_sid, entry_key, managed_acl_key, materialized_object_key,
-    validate_materialization_paths, validate_materialized_objects, validate_profile_identity,
+    canonical_sid, entry_key, validate_materialization_paths, validate_profile_identity,
     validate_root,
 };
 
@@ -110,6 +109,10 @@ pub(crate) enum CapabilityStateTransitionError {
 }
 
 impl MaterializationEvidence {
+    pub(crate) fn identities(&self) -> (PersistedFileIdentity, PersistedFileIdentity) {
+        (self.identity.clone(), self.marker_identity.clone())
+    }
+
     pub(crate) fn new(
         identity: PersistedFileIdentity,
         descriptor: PersistedDacl,
@@ -215,6 +218,37 @@ impl CapabilityState {
             .map(|pending| &pending.object)
     }
 
+    pub(crate) fn checked_acl_object(
+        &self,
+        path: &Path,
+        identity: &PersistedFileIdentity,
+        current: &PersistedDacl,
+    ) -> Result<Option<&ManagedAclObject>, CapabilityStateTransitionError> {
+        let key = NativePathKey::new(path);
+        let object = self.acl_objects.paths.get(&key);
+        if self
+            .acl_objects
+            .identities
+            .get(identity)
+            .is_some_and(|other| other.as_ref() != &key)
+            || object.is_some_and(|record| &record.identity != identity)
+        {
+            return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch {
+                path: path.to_path_buf(),
+            });
+        }
+        if let Some(record) = object
+            && &record.current != current
+        {
+            return Err(CapabilityStateTransitionError::AclBeforeMismatch {
+                path: path.to_path_buf(),
+                expected: dacl_fingerprint(&record.current),
+                actual: dacl_fingerprint(current),
+            });
+        }
+        Ok(object)
+    }
+
     pub(crate) fn begin_acl_mutation(
         &mut self,
         path: PathBuf,
@@ -269,55 +303,12 @@ impl CapabilityState {
         validate_root(&path)?;
         before.validate()?;
         after.validate()?;
-        let key = NativePathKey::new(&path);
-        let prior = self
-            .acl_objects
-            .iter()
-            .find(|object| NativePathKey::new(&object.path) == key)
-            .cloned();
-        if let Some(object) = &prior {
-            if object.identity != identity {
-                return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch { path });
-            }
-            if object.current != before {
-                return Err(CapabilityStateTransitionError::AclBeforeMismatch {
-                    path,
-                    expected: dacl_fingerprint(&object.current),
-                    actual: dacl_fingerprint(&before),
-                });
-            }
-        }
-        let restore_parent = match (prior.as_ref(), restore_parent) {
-            (Some(prior), Some(parent)) if prior.restore_parent.as_ref() != Some(&parent) => {
-                return Err(CapabilityStateError::InvalidInheritedAclDependency.into());
-            }
-            (Some(prior), _) => prior.restore_parent.clone(),
-            (None, parent) => parent,
-        };
-        let original = prior
-            .as_ref()
-            .map_or_else(|| before.clone(), |object| object.original.clone());
-        let next = if after == original {
-            None
-        } else {
-            Some(ManagedAclObject {
-                path: path.clone(),
-                identity: identity.clone(),
-                original,
-                current: after.clone(),
-                restore_parent,
-            })
-        };
-        self.pending_acl_mutation = Some(PendingAclMutation {
-            path,
-            identity,
-            before,
-            after,
-            prior,
-            next,
-        });
-        self.validate()
-            .map_err(CapabilityStateTransitionError::from)
+        let prior = self.checked_acl_object(&path, &identity, &before)?.cloned();
+        let mutation =
+            PendingAclMutation::build(path, identity, before, after, prior, restore_parent)?;
+        mutation.validate(&self.acl_objects)?;
+        self.pending_acl_mutation = Some(mutation);
+        Ok(())
     }
 
     pub(crate) fn resolve_acl_mutation(
@@ -336,55 +327,20 @@ impl CapabilityState {
             return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch { path });
         }
         let recovery = if actual == &pending.before {
-            replace_managed_acl_object(&mut self.acl_objects, &pending.path, pending.prior);
             AclMutationRecovery::Prior
         } else if actual == &pending.after {
-            replace_managed_acl_object(&mut self.acl_objects, &pending.path, pending.next);
+            self.acl_objects.replace(&pending.path, pending.next)?;
             AclMutationRecovery::Next
         } else {
             let path = pending.path.clone();
             self.pending_acl_mutation = Some(pending);
             return Err(CapabilityStateTransitionError::AclMutationDrift { path });
         };
-        self.acl_objects.sort_by_key(managed_acl_key);
-        self.validate()
-            .map_err(CapabilityStateTransitionError::from)?;
         Ok(recovery)
-    }
-
-    pub(crate) fn managed_acl_objects(&self) -> &[ManagedAclObject] {
-        &self.acl_objects
     }
 
     pub(crate) fn named_pipe_acl_objects(&self) -> &[NamedPipeAclObject] {
         &self.named_pipe_acls
-    }
-
-    pub(crate) fn resolve_named_pipe_acl(
-        &mut self,
-        name: &str,
-        actual: &PersistedDacl,
-    ) -> Result<(), CapabilityStateError> {
-        let Some(object) = self
-            .named_pipe_acls
-            .iter()
-            .find(|object| object.name.eq_ignore_ascii_case(name))
-        else {
-            return Err(CapabilityStateError::InvalidNamedPipeAcl);
-        };
-        if &object.original != actual {
-            return Err(CapabilityStateError::InvalidNamedPipeAcl);
-        }
-        self.named_pipe_acls
-            .retain(|object| !object.name.eq_ignore_ascii_case(name));
-        self.validate()
-    }
-
-    pub(crate) fn materialized_object(&self, path: &Path) -> Option<&MaterializedObject> {
-        let key = NativePathKey::new(path);
-        self.materialized_objects
-            .iter()
-            .find(|object| NativePathKey::new(&object.path) == key)
     }
 
     pub(crate) fn materialized_objects(&self) -> &[MaterializedObject] {
@@ -458,8 +414,7 @@ impl CapabilityState {
             marker_descriptor,
             marker_nonce,
         });
-        self.validate()
-            .map_err(CapabilityStateTransitionError::from)
+        Ok(())
     }
 
     pub(crate) fn begin_inherited_acl_release(
@@ -490,22 +445,18 @@ impl CapabilityState {
             );
         }
         let key = NativePathKey::new(path);
-        let object = self
-            .acl_objects
-            .iter()
-            .find(|object| NativePathKey::new(&object.path) == key)
-            .cloned()
-            .ok_or_else(
-                || CapabilityStateTransitionError::AclObjectIdentityMismatch {
-                    path: path.to_path_buf(),
-                },
-            )?;
+        let object = self.acl_objects.paths.get(&key).cloned().ok_or_else(|| {
+            CapabilityStateTransitionError::AclObjectIdentityMismatch {
+                path: path.to_path_buf(),
+            }
+        })?;
         if &object.identity != identity || object.restore_parent.is_none() {
             return Err(CapabilityStateError::InvalidInheritedAclDependency.into());
         }
-        self.pending_inherited_acl_release = Some(PendingInheritedAclRelease { object });
-        self.validate()
-            .map_err(CapabilityStateTransitionError::from)
+        let release = PendingInheritedAclRelease { object };
+        release.validate(&self.acl_objects)?;
+        self.pending_inherited_acl_release = Some(release);
+        Ok(())
     }
 
     pub(crate) fn resolve_inherited_acl_release(
@@ -523,12 +474,9 @@ impl CapabilityState {
             return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch { path });
         }
         if recovery == InheritedAclReleaseRecovery::Released {
-            let key = NativePathKey::new(&pending.object.path);
-            self.acl_objects
-                .retain(|object| NativePathKey::new(&object.path) != key);
+            self.acl_objects.replace(&pending.object.path, None)?;
         }
-        self.validate()
-            .map_err(CapabilityStateTransitionError::from)
+        Ok(())
     }
 
     pub(crate) fn resolve_materialization(
@@ -549,26 +497,11 @@ impl CapabilityState {
                     && evidence.marker_descriptor == pending.marker_descriptor
                     && evidence.marker_nonce == pending.marker_nonce =>
             {
-                let candidate = MaterializedObject {
-                    path: pending.path.clone(),
-                    identity: evidence.identity,
-                    descriptor: evidence.descriptor,
-                    marker_path: pending.marker_path.clone(),
-                    marker_identity: evidence.marker_identity,
-                    marker_descriptor: evidence.marker_descriptor,
-                    marker_nonce: evidence.marker_nonce,
-                };
-                let mut next = self.materialized_objects.clone();
-                next.push(candidate);
-                next.sort_by_key(materialized_object_key);
-                validate_materialized_objects(&next).map_err(|source| {
-                    CapabilityStateTransitionError::MaterializationValidation {
-                        path: pending.path.clone(),
-                        source,
-                    }
-                })?;
-                self.materialized_objects = next;
-                self.pending_materialization = None;
+                let path = pending.path.clone();
+                self.commit_created_directory(evidence.identity, evidence.marker_identity)
+                    .map_err(|source| {
+                        CapabilityStateTransitionError::MaterializationValidation { path, source }
+                    })?;
                 Ok(MaterializationRecovery::Present)
             }
             Some(_) => Err(CapabilityStateTransitionError::MaterializationDrift {
@@ -614,61 +547,38 @@ impl CapabilityState {
                 },
             );
         }
-        let key = NativePathKey::new(path);
-        let object = self
-            .materialized_objects
-            .iter()
-            .find(|object| NativePathKey::new(&object.path) == key)
-            .cloned()
-            .ok_or_else(|| CapabilityStateTransitionError::MaterializationDrift {
+        let object = self.materialized_object(path).cloned().ok_or_else(|| {
+            CapabilityStateTransitionError::MaterializationDrift {
                 path: path.to_path_buf(),
-            })?;
+            }
+        })?;
         self.pending_materialization_removal = Some(PendingMaterializationRemoval {
             object,
             phase: MaterializationRemovalPhase::MarkerDeleteArmed,
         });
-        self.validate()
-            .map_err(CapabilityStateTransitionError::from)
+        Ok(())
     }
 
     pub(crate) fn arm_materialized_directory_removal(
         &mut self,
         identity: &PersistedFileIdentity,
     ) -> Result<(), CapabilityStateTransitionError> {
-        let pending = self
-            .pending_materialization_removal
-            .as_mut()
-            .ok_or(CapabilityStateTransitionError::MissingMaterializationRemoval)?;
-        if pending.phase != MaterializationRemovalPhase::MarkerDeleteArmed
-            || &pending.object.identity != identity
-        {
-            return Err(CapabilityStateTransitionError::InvalidMaterializationRemoval);
+        if self.pending_materialization_removal.is_none() {
+            return Err(CapabilityStateTransitionError::MissingMaterializationRemoval);
         }
-        pending.phase = MaterializationRemovalPhase::DirectoryDeleteArmed;
-        self.validate()
-            .map_err(CapabilityStateTransitionError::from)
+        self.advance_removal(identity, MaterializationRemovalPhase::MarkerDeleteArmed)
+            .map_err(|_| CapabilityStateTransitionError::InvalidMaterializationRemoval)
     }
 
     pub(crate) fn resolve_materialization_removal(
         &mut self,
         identity: &PersistedFileIdentity,
     ) -> Result<(), CapabilityStateTransitionError> {
-        let pending = self
-            .pending_materialization_removal
-            .as_ref()
-            .ok_or(CapabilityStateTransitionError::MissingMaterializationRemoval)?;
-        if pending.phase != MaterializationRemovalPhase::DirectoryDeleteArmed
-            || &pending.object.identity != identity
-        {
-            return Err(CapabilityStateTransitionError::InvalidMaterializationRemoval);
+        if self.pending_materialization_removal.is_none() {
+            return Err(CapabilityStateTransitionError::MissingMaterializationRemoval);
         }
-        let path = pending.object.path.clone();
-        let key = NativePathKey::new(&path);
-        self.materialized_objects
-            .retain(|object| NativePathKey::new(&object.path) != key);
-        self.pending_materialization_removal = None;
-        self.validate()
-            .map_err(CapabilityStateTransitionError::from)
+        self.advance_removal(identity, MaterializationRemovalPhase::DirectoryDeleteArmed)
+            .map_err(|_| CapabilityStateTransitionError::InvalidMaterializationRemoval)
     }
 }
 
@@ -775,18 +685,6 @@ impl PersistedDacl {
     }
 }
 
-fn replace_managed_acl_object(
-    objects: &mut Vec<ManagedAclObject>,
-    path: &Path,
-    replacement: Option<ManagedAclObject>,
-) {
-    let key = NativePathKey::new(path);
-    objects.retain(|object| NativePathKey::new(&object.path) != key);
-    if let Some(replacement) = replacement {
-        objects.push(replacement);
-    }
-}
-
 pub(crate) fn dacl_fingerprint(dacl: &PersistedDacl) -> String {
     let digest = Sha256::digest(dacl.bytes());
     let sha256 = digest
@@ -840,7 +738,7 @@ mod tests {
             version: CAPABILITY_STATE_VERSION,
             namespace_sid: "S-1-5-21-1-2-3-4".to_string(),
             entries: Vec::new(),
-            acl_objects: Vec::new(),
+            acl_objects: Default::default(),
             named_pipe_acls: Vec::new(),
             pending_acl_mutation: None,
             pending_inherited_acl_release: None,
@@ -955,10 +853,283 @@ mod tests {
             AclMutationRecovery::Next
         );
         assert!(state.pending_acl_path().is_none());
-        assert_eq!(state.acl_objects.len(), 1);
-        assert_eq!(state.acl_objects[0].current, after);
+        assert_eq!(state.acl_objects.paths.len(), 1);
+        assert_eq!(
+            state.acl_objects.paths.values().next().unwrap().current,
+            after
+        );
         CapabilityState::decode(&state.encode().expect("encode committed state"))
             .expect("decode committed state");
+    }
+
+    #[test]
+    fn indexed_acl_rejects_an_alias_before_mutation_and_releases_both_keys() {
+        let mut state = fresh_state();
+        let path = PathBuf::from(r"C:\Workspace\one");
+        let alias = PathBuf::from(r"C:\Workspace\two");
+        let id = PersistedFileIdentity::new(1, [2; 16]);
+        let before = empty_dacl(ACL_REVISION, false);
+        let after = empty_dacl(ACL_REVISION, true);
+        state
+            .begin_acl_mutation(path.clone(), id.clone(), before.clone(), after.clone())
+            .unwrap();
+        state.resolve_acl_mutation(&id, &after).unwrap();
+        assert!(
+            state
+                .begin_acl_mutation(alias.clone(), id.clone(), before.clone(), after.clone())
+                .is_err()
+        );
+        let replaced = PersistedFileIdentity::new(1, [3; 16]);
+        assert!(matches!(
+            state.checked_acl_object(&path, &replaced, &after),
+            Err(CapabilityStateTransitionError::AclObjectIdentityMismatch { .. })
+        ));
+        assert!(matches!(
+            state.checked_acl_object(&path, &id, &before),
+            Err(CapabilityStateTransitionError::AclBeforeMismatch { .. })
+        ));
+        assert!(state.pending_acl_path().is_none());
+        state
+            .begin_acl_mutation(path, id.clone(), after.clone(), before.clone())
+            .unwrap();
+        state.resolve_acl_mutation(&id, &before).unwrap();
+        assert!(state.acl_objects.identities.is_empty());
+        state.begin_acl_mutation(alias, id, before, after).unwrap();
+    }
+
+    #[test]
+    fn version_one_journal_replays_each_boundary_and_rejects_corruption() {
+        use crate::capability::state::journal::{Record, digest, frame};
+
+        let mut state = fresh_state();
+        let snapshot = state.encode().unwrap();
+        let mut bytes = snapshot.clone();
+        let mut previous = digest(&snapshot);
+        let mut sizes = Vec::new();
+        for i in 0..32u8 {
+            let path = PathBuf::from(format!(r"C:\Workspace\{i:02}"));
+            // Keep every byte at the same decimal width in both JSON batches.
+            let id = PersistedFileIdentity::new(7, [100 + i; 16]);
+            let before = empty_dacl(ACL_REVISION, false);
+            let after = empty_dacl(ACL_REVISION, true);
+            state
+                .begin_acl_mutation(path, id.clone(), before.clone(), after.clone())
+                .unwrap();
+            let intent = Record::intent(state.pending_acl_mutation.as_ref().unwrap(), &mut None);
+            let (entry, next) = frame(&previous, &intent).unwrap();
+            bytes.extend_from_slice(&entry);
+            assert_eq!(CapabilityState::decode(&bytes).unwrap(), state);
+            let applied = i % 2 == 0;
+            state
+                .resolve_acl_mutation(&id, if applied { &after } else { &before })
+                .unwrap();
+            let (commit, next) = frame(&next, &Record::Resolved { applied }).unwrap();
+            bytes.extend_from_slice(&commit);
+            previous = next;
+            assert_eq!(CapabilityState::decode(&bytes).unwrap(), state);
+            sizes.push(bytes.len() - snapshot.len());
+        }
+        assert_eq!(sizes[31], sizes[15] * 2);
+        let checkpoint = state.encode().unwrap();
+        assert!(!checkpoint.contains(&0));
+        assert_eq!(CapabilityState::decode(&checkpoint).unwrap(), state);
+        for index in [snapshot.len() + 1, bytes.len() / 2, bytes.len() - 1] {
+            let mut corrupt = bytes.clone();
+            corrupt[index] ^= 1;
+            assert!(CapabilityState::decode(&corrupt).is_err());
+        }
+        assert!(CapabilityState::decode(&bytes[..bytes.len() - 1]).is_err());
+        bytes.extend_from_within(snapshot.len()..);
+        assert!(CapabilityState::decode(&bytes).is_err());
+    }
+
+    #[test]
+    fn shared_flush_keeps_both_recovery_boundaries() {
+        use crate::capability::state::journal::{Record, digest, encode_batch, frame};
+        let mut state = fresh_state();
+        let mut bytes = state.encode().unwrap();
+        let mut last = None;
+        let before = empty_dacl(ACL_REVISION, false);
+        let after = empty_dacl(ACL_REVISION, true);
+        let id = PersistedFileIdentity::new(7, [11; 16]);
+        state
+            .begin_acl_mutation(
+                PathBuf::from(r"C:\one"),
+                id.clone(),
+                before.clone(),
+                after.clone(),
+            )
+            .unwrap();
+        let first = Record::intent(state.pending_acl_mutation.as_ref().unwrap(), &mut last);
+        let (entry, chain) = frame(&digest(&bytes), &first).unwrap();
+        bytes.extend(entry);
+        // If the process stops before the shared flush, recovery can use
+        // either verified native outcome for the only outstanding intent.
+        let mut recovered = CapabilityState::decode(&bytes).unwrap();
+        assert_eq!(
+            recovered.resolve_acl_mutation(&id, &before).unwrap(),
+            AclMutationRecovery::Prior
+        );
+        let mut recovered = CapabilityState::decode(&bytes).unwrap();
+        assert_eq!(
+            recovered.resolve_acl_mutation(&id, &after).unwrap(),
+            AclMutationRecovery::Next
+        );
+        state.resolve_acl_mutation(&id, &after).unwrap();
+        assert_eq!(recovered, state);
+        let id = PersistedFileIdentity::new(7, [12; 16]);
+        state
+            .begin_acl_mutation(PathBuf::from(r"C:\two"), id.clone(), before, after.clone())
+            .unwrap();
+        let second = Record::intent(state.pending_acl_mutation.as_ref().unwrap(), &mut last);
+        let mut batch = Vec::new();
+        let next = encode_batch(&mut batch, &chain, true, Some(&second)).unwrap();
+        let (commit, post_commit) = frame(&chain, &Record::Resolved { applied: true }).unwrap();
+        let (intent, post_intent) = frame(&post_commit, &second).unwrap();
+        assert_eq!(next, post_intent);
+        assert_eq!(&batch[..commit.len()], commit.as_slice());
+        assert_eq!(&batch[commit.len()..], intent.as_slice());
+        let start = bytes.len();
+        bytes.extend(&batch);
+        for end in start + 1..bytes.len() {
+            let decoded = CapabilityState::decode(&bytes[..end]);
+            if end == start + commit.len() {
+                assert_eq!(decoded.unwrap(), recovered);
+            } else {
+                assert!(decoded.is_err());
+            }
+        }
+        assert_eq!(CapabilityState::decode(&bytes).unwrap(), state);
+        state.resolve_acl_mutation(&id, &after).unwrap();
+        encode_batch(&mut batch, &next, true, None).unwrap();
+        bytes.extend(batch);
+        assert_eq!(CapabilityState::decode(&bytes).unwrap(), state);
+    }
+
+    #[test]
+    fn compact_acl_frames_verify_references_and_replay_restoration() {
+        use crate::capability::state::journal::{Record, digest, frame};
+        let mut state = fresh_state();
+        let mut bytes = state.encode().unwrap();
+        let mut chain = digest(&bytes);
+        let mut last = None;
+        let mut full_size = 0;
+        for i in 0..3u8 {
+            let root = PathBuf::from(format!(r"C:\Workspace\{i}"));
+            let id = PersistedFileIdentity::new(1, [10 + i; 16]);
+            let before = empty_dacl(ACL_REVISION, false);
+            let after = empty_dacl(
+                if i == 2 {
+                    ACL_REVISION_DS
+                } else {
+                    ACL_REVISION
+                },
+                true,
+            );
+            for (current, target) in [(&before, &after), (&after, &before)] {
+                state
+                    .begin_acl_mutation(root.clone(), id.clone(), current.clone(), target.clone())
+                    .unwrap();
+                let pending = state.pending_acl_mutation.as_ref().unwrap();
+                let record = Record::intent(pending, &mut last);
+                let (intent, next) = frame(&chain, &record).unwrap();
+                if target == &before {
+                    assert!(matches!(record, Record::Restore { .. }));
+                } else if i == 1 {
+                    assert!(matches!(record, Record::Intent { change: None, .. }));
+                    assert!(intent.len() < full_size);
+                    let mut orphan = fresh_state().encode().unwrap();
+                    orphan.extend(frame(&digest(&orphan), &record).unwrap().0);
+                    assert!(CapabilityState::decode(&orphan).is_err());
+                } else {
+                    assert!(matches!(
+                        record,
+                        Record::Intent {
+                            change: Some(_),
+                            ..
+                        }
+                    ));
+                    full_size = intent.len();
+                }
+                bytes.extend(intent);
+                assert_eq!(CapabilityState::decode(&bytes).unwrap(), state);
+                state.resolve_acl_mutation(&id, target).unwrap();
+                let (commit, next) = frame(&next, &Record::Resolved { applied: true }).unwrap();
+                bytes.extend(commit);
+                chain = next;
+                assert_eq!(CapabilityState::decode(&bytes).unwrap(), state);
+            }
+        }
+    }
+
+    #[test]
+    fn journal_recovers_authorities_pipes_and_each_directory_phase() {
+        use crate::capability::state::{
+            NamedPipeAclObject,
+            journal::{Record, digest, frame},
+        };
+        let mut state = fresh_state();
+        let descriptor = empty_dacl(ACL_REVISION, true);
+        let marker = empty_dacl(ACL_REVISION_DS, true);
+        let name = r"\\.\pipe\fixture".to_owned();
+        state.named_pipe_acls.push(NamedPipeAclObject {
+            name: name.clone(),
+            capability_sid: "S-1-5-21-1-2-3-4".to_owned(),
+            original: descriptor.clone(),
+            current: marker.clone(),
+        });
+        let mut bytes = state.encode().unwrap();
+        let mut chain = digest(&bytes);
+        let mut check = |record: Record, expected: &CapabilityState| {
+            let (frame, next) = frame(&chain, &record).unwrap();
+            bytes.extend(frame);
+            chain = next;
+            assert_eq!(&CapabilityState::decode(&bytes).unwrap(), expected);
+        };
+        state.resolve_named_pipe_acl(&name, &descriptor).unwrap();
+        check(
+            Record::PipeRestored {
+                name,
+                original: descriptor.clone(),
+            },
+            &state,
+        );
+        let path = PathBuf::from(r"C:\Workspace\missing");
+        state
+            .ensure_authority(PROFILE_A, CapabilityRole::WriteRoot, path.clone())
+            .unwrap();
+        let entries = serde_json::from_slice(&serde_json::to_vec(&state.entries).unwrap()).unwrap();
+        check(Record::Authorities(entries), &state);
+        let id = PersistedFileIdentity::new(1, [2; 16]);
+        let marker_id = PersistedFileIdentity::new(1, [3; 16]);
+        for exists in [false, true] {
+            begin_materialization(&mut state, descriptor.clone(), marker.clone(), [4; 32]);
+            check(
+                Record::Create(Box::new(state.pending_materialization.clone().unwrap())),
+                &state,
+            );
+            let evidence = exists.then(|| {
+                MaterializationEvidence::new(
+                    id.clone(),
+                    descriptor.clone(),
+                    marker_id.clone(),
+                    marker.clone(),
+                    [4; 32],
+                )
+            });
+            state.resolve_materialization(evidence).unwrap();
+            check(
+                Record::Created(exists.then(|| (id.clone(), marker_id.clone()))),
+                &state,
+            );
+        }
+        state.begin_materialization_removal(&path).unwrap();
+        check(Record::Remove(path), &state);
+        state.arm_materialized_directory_removal(&id).unwrap();
+        check(Record::MarkerRemoved(id.clone()), &state);
+        state.resolve_materialization_removal(&id).unwrap();
+        check(Record::DirectoryRemoved(id), &state);
+        assert!(state.materialized_objects.is_empty());
     }
 
     #[test]
@@ -1004,8 +1175,11 @@ mod tests {
             .resolve_inherited_acl_release(&child_identity, InheritedAclReleaseRecovery::Released)
             .expect("commit inherited child release");
 
-        assert_eq!(state.acl_objects.len(), 1);
-        assert_eq!(state.acl_objects[0].path, PathBuf::from(r"C:\Workspace"));
+        assert_eq!(state.acl_objects.paths.len(), 1);
+        assert_eq!(
+            state.acl_objects.paths.values().next().unwrap().path,
+            PathBuf::from(r"C:\Workspace")
+        );
         CapabilityState::decode(&state.encode().expect("encode released state"))
             .expect("decode released state");
     }

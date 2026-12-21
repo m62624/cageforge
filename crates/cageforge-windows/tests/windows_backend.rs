@@ -3025,3 +3025,140 @@ fn missing_process_security_environment_rejects_network_before_launch() {
         });
     }
 }
+
+#[test]
+fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetProcessIoCounters, GetProcessTimes, IO_COUNTERS,
+    };
+
+    #[allow(unsafe_code)]
+    fn process_usage() -> (IO_COUNTERS, u64) {
+        let mut counters = IO_COUNTERS::default();
+        let mut created = FILETIME::default();
+        let mut exited = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        let process = unsafe { GetCurrentProcess() };
+        assert_ne!(
+            unsafe { GetProcessIoCounters(process, &raw mut counters) },
+            0
+        );
+        assert_ne!(
+            unsafe {
+                GetProcessTimes(
+                    process,
+                    &raw mut created,
+                    &raw mut exited,
+                    &raw mut kernel,
+                    &raw mut user,
+                )
+            },
+            0
+        );
+        let ticks =
+            |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+        (counters, (ticks(kernel) + ticks(user)) / 10)
+    }
+
+    let workspace = tempfile::tempdir().unwrap();
+    let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
+    let mut originals = Vec::new();
+    with_test_backend(END_TO_END_PROBE_TIMEOUT, |backend, _| {
+        let checkpoint = backend.setup().state_directory().join("capabilities.json");
+        for files in [0, 100, 1000] {
+            let root = workspace.path().join(format!("tree-{files}"));
+            fs::create_dir(&root).unwrap();
+            for i in 0..files {
+                fs::write(root.join(format!("data-{i:04}.txt")), b"fixture").unwrap();
+            }
+            let input = root.join("job.log");
+            let output = root.join("result.txt");
+            fs::write(&input, b"ready\r\n").unwrap();
+            fs::write(&output, b"").unwrap();
+            originals.push((input.clone(), volume_dacl::Snapshot::read(&input)));
+            let launch = |phase: &str, source: &str, expected: &[u8]| {
+                let cmd = CommandSpec::new(&shell)
+                    .unwrap()
+                    .with_args(["/d", "/c", &format!("type {source} > result.txt")])
+                    .unwrap();
+                let (command, effective, context) = restricted_request_with_environment(
+                    &root,
+                    cmd,
+                    EnvironmentSpec::inherit_core(),
+                );
+                fs::write(&output, b"empty").unwrap();
+                let (before, cpu_before) = process_usage();
+                let start = Instant::now();
+                let prepared = backend
+                    .prepare(BackendRequest::new(&command, &effective), &context)
+                    .unwrap();
+                let mut child = backend.spawn(prepared).unwrap();
+                let elapsed = start.elapsed();
+                let (after, cpu_after) = process_usage();
+                assert!(child.wait().unwrap().success());
+                assert_eq!(fs::read(&output).unwrap(), expected);
+                drop(child);
+                let bytes = fs::read(&checkpoint).unwrap();
+                let state: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                assert!(state["pending_acl_mutation"].is_null());
+                // Process totals include setup traffic. Checkpoint size is measured separately.
+                writeln!(
+                    io::stderr().lock(),
+                    concat!(
+                        "ACL walk files={} phase={} spawn_us={} process_read_bytes={} ",
+                        "process_write_bytes={} other_ops={} snapshot_bytes={} managed={} ",
+                        "process_write_ops={} cpu_us={}"
+                    ),
+                    files,
+                    phase,
+                    elapsed.as_micros(),
+                    after.ReadTransferCount - before.ReadTransferCount,
+                    after.WriteTransferCount - before.WriteTransferCount,
+                    after.OtherOperationCount - before.OtherOperationCount,
+                    bytes.len(),
+                    state["acl_objects"].as_array().unwrap().len(),
+                    after.WriteOperationCount - before.WriteOperationCount,
+                    cpu_after - cpu_before,
+                )
+                .unwrap();
+                (
+                    bytes,
+                    fs::metadata(&checkpoint).unwrap().modified().unwrap(),
+                )
+            };
+            // The authority digest includes absence of protected targets. Creating
+            // them changes the next plan, even when the declarations are identical.
+            let protected = [root.join(".git"), root.join(".cageforge-test-protected")];
+            if files == 0 {
+                assert!(protected.iter().all(|path| !path.exists()));
+                launch("materialize", "job.log", b"ready\r\n");
+                assert!(protected.iter().all(|path| path.is_dir()));
+            } else {
+                for path in protected {
+                    fs::create_dir(path).unwrap();
+                }
+            }
+            let first = launch("first", "job.log", b"ready\r\n");
+            let repeated = launch("repeat", "job.log", b"ready\r\n");
+            assert!(
+                first == repeated,
+                "unchanged walk rewrote the managed checkpoint at {files} files"
+            );
+            if files == 1000 {
+                for _ in 0..2 {
+                    assert!(launch("repeat", "job.log", b"ready\r\n") == first);
+                }
+                fs::write(&input, b"changed\r\n").unwrap();
+                assert!(launch("content", "job.log", b"changed\r\n") == first);
+                fs::write(root.join("added.log"), b"added\r\n").unwrap();
+                let changed = launch("added", "added.log", b"added\r\n");
+                assert!(launch("after_add", "added.log", b"added\r\n") == changed);
+            }
+        }
+    });
+    for (path, original) in originals {
+        assert_eq!(volume_dacl::Snapshot::read(&path), original);
+    }
+}

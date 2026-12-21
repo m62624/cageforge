@@ -730,6 +730,15 @@ fn preserves_glob_denials_and_uses_the_widest_required_scan_depth() {
         .expect("valid workspace root");
     let context = effective.path_context(&context).expect("effective context");
 
+    let scans = effective.filesystem().lowering().glob_scans(&context);
+    assert_eq!(scans.len(), 1);
+    assert_eq!(scans[0].root, root);
+    let mut hits = Vec::new();
+    scans[0].matching_indices(&root.join("credentials.secret"), &mut hits);
+    assert_eq!(hits, vec![0]);
+    scans[0].matching_indices(&root.join("nested/file.token"), &mut hits);
+    assert_eq!(hits, vec![1]);
+
     assert_eq!(
         effective.filesystem().glob_scan_max_depth(),
         NonZeroUsize::new(4)

@@ -15,7 +15,7 @@ use cageforge_policy::{
     FilesystemDecision, FilesystemMode, FilesystemTarget, MissingPathBehavior, PathPattern,
     PathSelector,
 };
-use cageforge_policy_compose::{EffectiveFilesystemLayer, EffectivePathContext};
+use cageforge_policy_compose::{EffectiveFilesystemLayer, EffectivePathContext, GlobScan};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
@@ -154,6 +154,9 @@ impl FilesystemPlan {
         for layer in lowering.layers() {
             collector.collect_layer(layer)?;
         }
+        for scan in lowering.glob_scans(context) {
+            collector.collect_glob(&scan)?;
+        }
         collector.finish()
     }
 
@@ -244,7 +247,7 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
                         }
                     }
                 }
-                FilesystemTarget::Glob(pattern) => self.collect_glob(pattern)?,
+                FilesystemTarget::Glob(_) => {}
             }
         }
         Ok(())
@@ -318,35 +321,31 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
         Ok(())
     }
 
-    fn collect_glob(&mut self, pattern: &PathPattern) -> Result<(), FilesystemPlanError> {
-        for root in self.context.glob_search_roots(pattern) {
-            if self.glob_scan_max_depth.is_none()
-                && is_complete_volume_root(&root)
-                && pattern_is_recursive(pattern)
+    fn collect_glob(&mut self, scan: &GlobScan<'_>) -> Result<(), FilesystemPlanError> {
+        if self.glob_scan_max_depth.is_none()
+            && is_complete_volume_root(&scan.root)
+            && scan
+                .patterns
+                .iter()
+                .any(|(_, pattern)| pattern_is_recursive(pattern))
+        {
+            return Err(FilesystemPlanError::UnboundedRootGlob);
+        }
+        for path in scan_glob(scan, self.glob_scan_max_depth.map(NonZeroUsize::get))? {
+            if self
+                .prepared
+                .filesystem_access_for_path(self.backend, &path)?
+                != FilesystemDecision::Deny
             {
-                return Err(FilesystemPlanError::UnboundedRootGlob);
+                return Err(FilesystemPlanError::GlobPolicyMismatch { path });
             }
-            for path in scan_glob(
-                pattern,
-                self.context,
-                &root,
-                self.glob_scan_max_depth.map(NonZeroUsize::get),
-            )? {
-                if self
-                    .prepared
-                    .filesystem_access_for_path(self.backend, &path)?
-                    != FilesystemDecision::Deny
-                {
-                    return Err(FilesystemPlanError::GlobPolicyMismatch { path });
-                }
-                self.insert_existing(
-                    &path,
-                    TargetOrigins {
-                        glob: true,
-                        ..TargetOrigins::default()
-                    },
-                )?;
-            }
+            self.insert_existing(
+                &path,
+                TargetOrigins {
+                    glob: true,
+                    ..TargetOrigins::default()
+                },
+            )?;
         }
         Ok(())
     }
@@ -667,11 +666,11 @@ fn nearest_existing_ancestor(
 }
 
 fn scan_glob(
-    pattern: &PathPattern,
-    context: &EffectivePathContext,
-    root: &Path,
+    scan: &GlobScan<'_>,
     maximum_depth: Option<usize>,
 ) -> Result<Vec<PathBuf>, FilesystemPlanError> {
+    let root = &scan.root;
+    let mut ids = Vec::new();
     let root_metadata = match fs::symlink_metadata(root) {
         Ok(metadata) => metadata,
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -688,7 +687,8 @@ fn scan_glob(
         if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(FilesystemPlanError::GlobReparsePoint { path });
         }
-        if context.pattern_matches(pattern, &path) {
+        scan.matching_indices(&path, &mut ids);
+        if !ids.is_empty() {
             matches
                 .entry(NativePathKey::new(&path))
                 .or_insert_with(|| path.clone());

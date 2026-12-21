@@ -19,9 +19,12 @@
 #![deny(missing_docs)]
 
 mod error;
+mod index;
 mod native;
 
 pub use error::PathResolutionError;
+#[doc(hidden)]
+pub use index::NativeRootIndex;
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
 
@@ -275,7 +278,11 @@ pub fn normalize_lexical_path(path: &Path) -> Cow<'_, Path> {
 pub fn paths_equal(left: &Path, right: &Path) -> bool {
     #[cfg(windows)]
     {
-        NativePathKey::new(left) == NativePathKey::new(right)
+        // Handle queries often differ only by the verbatim volume prefix.
+        // Byte equality after alias expansion implies identical component keys.
+        native::normalize_windows_device_path(left).as_os_str()
+            == native::normalize_windows_device_path(right).as_os_str()
+            || NativePathKey::new(left) == NativePathKey::new(right)
     }
     #[cfg(not(windows))]
     let mut left = left

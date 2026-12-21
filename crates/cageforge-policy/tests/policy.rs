@@ -2107,3 +2107,53 @@ fn native_path(unix_path: &str) -> String {
         unix_path.to_string()
     }
 }
+
+#[test]
+fn scan_candidates_match_complete_component_semantics() {
+    let root = std::path::PathBuf::from(native_path("/workspace"));
+    let context = PathResolutionContext::new()
+        .with_workspace_root(&root)
+        .unwrap()
+        .with_workspace_root(root.join("project"))
+        .unwrap();
+    let mut rules = [
+        "**",
+        "project/**",
+        "**/*.key",
+        "**/credentials.json",
+        "**/?.[a-c]",
+        "**/{Ä,内部}/*",
+        "**/**/foo",
+        "*.key",
+        "**/a**b",
+        "**/{a,{b,c}}.key",
+    ]
+    .map(|pat| PathPattern::workspace(pat).unwrap())
+    .to_vec();
+    rules
+        .push(PathPattern::absolute(root.join("**/*.key").to_string_lossy().into_owned()).unwrap());
+    let group = rules.iter().enumerate().collect::<Vec<_>>();
+    let mut actual = Vec::new();
+    for suffix in [
+        "",
+        "project",
+        "project/credentials.json",
+        "project/Ä/file",
+        "project/ä/B.key",
+        "project/内部/a.key",
+        "other/a.c",
+        "project/foo",
+        "project/foobar",
+        "project/azb",
+        "project/.key",
+        "project/file\n.key",
+    ] {
+        let path = root.join(suffix);
+        PathPattern::matching_indices(&group, &path, &context, &mut actual);
+        let expected = group
+            .iter()
+            .filter_map(|(id, p)| p.matches_path(&path, &context).then_some(*id))
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected, "{path:?}");
+    }
+}

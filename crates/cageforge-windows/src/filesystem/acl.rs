@@ -4,6 +4,7 @@
 
 mod entries;
 mod materialization;
+mod planning;
 mod recovery;
 
 use materialization::{
@@ -12,7 +13,7 @@ use materialization::{
 
 use entries::{
     ace, acl_information, canonical_acl, dacl_is_strictly_inherited, filter_acl, verify_entry,
-    verify_exact_explicit_entry, verify_exact_inherited_entry, verify_sid_absent,
+    verify_exact_entries, verify_sid_absent,
 };
 use recovery::{
     recover_pending_acl_mutation, recover_pending_inherited_acl_release, restore_managed_acls,
@@ -26,8 +27,9 @@ use std::mem::{align_of, offset_of, size_of};
 use std::os::windows::fs::MetadataExt;
 use std::os::windows::io::{FromRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use cageforge_path::{NativePathKey, is_within, paths_equal};
+use cageforge_path::{NativePathKey, NativeRootIndex, is_within, paths_equal};
 use thiserror::Error;
 use windows_sys::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, HLOCAL, INVALID_HANDLE_VALUE, LocalFree,
@@ -65,7 +67,7 @@ use crate::capability::state_runtime::{
 use crate::capability::store::{
     CapabilityStateSession, CapabilityStateStore, CapabilityStateStoreError,
 };
-use crate::filesystem::path::ValidatedPath;
+use crate::filesystem::path::{PathBuffers, ValidatedPath};
 use crate::filesystem::plan::{FilesystemPlan, FilesystemPlanAccess, MissingFilesystemTargetKind};
 use crate::native_strings::wide_path;
 
@@ -88,18 +90,11 @@ const FILE_POLICY_WRITE_DENY_MASK: u32 = WRITE_DENY_MASK & !FILE_GENERIC_READ;
 const SUBTREE_INHERITANCE: u32 = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
 const MATERIALIZATION_MARKER_NAME: &str = ".cageforge-materialized-path";
 
-struct FilesystemAclPlan {
-    foundation: Vec<AclOperation>,
-    continuation: Vec<AclOperation>,
-    denies: Vec<AclOperation>,
-}
-
 struct AclPlanBuilder<'plan> {
     filesystem: &'plan FilesystemPlan,
     authorities: &'plan FilesystemAuthorities,
     group_sid: &'plan str,
     foundation: BTreeMap<NativePathKey, PendingAclOperation>,
-    continuation: BTreeMap<NativePathKey, PendingAclOperation>,
     denies: BTreeMap<NativePathKey, PendingAclOperation>,
     write_roots: Vec<PathBuf>,
 }
@@ -112,8 +107,8 @@ struct PreparedAclOperation {
     path: ValidatedPath,
     retain_path: bool,
     inherited_continuation: bool,
-    entries: Vec<PreparedAclEntry>,
-    remove_sids: Vec<LocalSid>,
+    entries: Rc<[PreparedAclEntry]>,
+    remove_sids: Rc<[LocalSid]>,
     protect_dacl: bool,
     original: SecurityDescriptor,
 }
@@ -128,14 +123,20 @@ struct PendingAclOperation {
 
 struct AclOperation {
     path: AclOperationPath,
-    entries: Vec<AclEntry>,
-    remove_sids: Vec<String>,
+    rules: Rc<CompiledAcl>,
+    reuse: bool,
+}
+
+struct CompiledAcl {
+    directory: Rc<[PreparedAclEntry]>,
+    file: Rc<[PreparedAclEntry]>,
+    remove_sids: Rc<[LocalSid]>,
     protect_dacl: bool,
 }
 
 struct PreparedAclEntry {
     declaration: AclEntry,
-    sid: LocalSid,
+    sid: Rc<LocalSid>,
 }
 
 pub(crate) struct FilesystemAclEnforcement {
@@ -361,43 +362,6 @@ struct OwnedAclBuffer {
     storage: Vec<u32>,
 }
 
-impl FilesystemAclPlan {
-    fn build(
-        filesystem: &FilesystemPlan,
-        materialized_directories: &[PathBuf],
-        authorities: &FilesystemAuthorities,
-        group_sid: &str,
-    ) -> Result<Self, FilesystemAclError> {
-        let mut builder = AclPlanBuilder::new(filesystem, authorities, group_sid);
-        builder.collect()?;
-        builder.collect_materialized_foundations(materialized_directories)?;
-        builder.expand_existing_descendants()?;
-        builder.finish()
-    }
-
-    fn prepare(self) -> Result<PreparedAclPlan, FilesystemAclError> {
-        let mut operations = self
-            .foundation
-            .into_iter()
-            .chain(self.denies)
-            .collect::<Vec<_>>();
-        operations.extend(self.continuation);
-        operations.sort_by(|left, right| {
-            right
-                .path
-                .sort_path()
-                .components()
-                .count()
-                .cmp(&left.path.sort_path().components().count())
-                .then_with(|| {
-                    NativePathKey::new(left.path.sort_path())
-                        .cmp(&NativePathKey::new(right.path.sort_path()))
-                })
-        });
-        Ok(PreparedAclPlan { operations })
-    }
-}
-
 impl<'plan> AclPlanBuilder<'plan> {
     fn new(
         filesystem: &'plan FilesystemPlan,
@@ -415,7 +379,6 @@ impl<'plan> AclPlanBuilder<'plan> {
             authorities,
             group_sid,
             foundation: BTreeMap::new(),
-            continuation: BTreeMap::new(),
             denies: BTreeMap::new(),
             write_roots,
         }
@@ -565,60 +528,6 @@ impl<'plan> AclPlanBuilder<'plan> {
         );
     }
 
-    fn expand_existing_descendants(&mut self) -> Result<(), FilesystemAclError> {
-        let allow_roots = self
-            .foundation
-            .values()
-            .map(|operation| {
-                (
-                    operation.path.clone(),
-                    operation.entries.values().cloned().collect::<Vec<_>>(),
-                )
-            })
-            .collect::<Vec<_>>();
-        for (root, entries) in allow_roots {
-            let exclusions = nested_acl_boundaries(&root, &self.foundation, &self.denies);
-            for descendant in subtree_paths(&root, &exclusions)? {
-                merge_pending(
-                    &mut self.continuation,
-                    &descendant,
-                    entries.clone(),
-                    true,
-                    Vec::new(),
-                    Vec::new(),
-                );
-            }
-        }
-        let deny_roots = self
-            .denies
-            .values()
-            .map(|operation| {
-                (
-                    operation.path.clone(),
-                    operation.entries.values().cloned().collect::<Vec<_>>(),
-                    operation
-                        .excluded_roots
-                        .values()
-                        .cloned()
-                        .collect::<Vec<_>>(),
-                )
-            })
-            .collect::<Vec<_>>();
-        for (root, entries, exclusions) in deny_roots {
-            for descendant in subtree_paths(&root, &exclusions)? {
-                merge_pending(
-                    &mut self.continuation,
-                    &descendant,
-                    entries.clone(),
-                    true,
-                    Vec::new(),
-                    Vec::new(),
-                );
-            }
-        }
-        Ok(())
-    }
-
     fn inherited_write_sids(&self, path: &Path) -> Vec<String> {
         self.write_roots
             .iter()
@@ -627,14 +536,6 @@ impl<'plan> AclPlanBuilder<'plan> {
             .map(ToOwned::to_owned)
             .collect()
     }
-
-    fn finish(self) -> Result<FilesystemAclPlan, FilesystemAclError> {
-        Ok(FilesystemAclPlan {
-            foundation: finish_operations(self.foundation)?,
-            continuation: finish_discovered_operations(self.continuation)?,
-            denies: finish_operations(self.denies)?,
-        })
-    }
 }
 
 impl PreparedAclPlan {
@@ -642,66 +543,31 @@ impl PreparedAclPlan {
         self,
         state: &mut CapabilityStateSession<'_>,
     ) -> Result<Vec<ValidatedPath>, FilesystemAclError> {
-        let root_reuse = self.root_reuse_state(state)?;
+        let mut buffers = PathBuffers::default();
         let mut applied = Vec::new();
         let mut retained_paths = Vec::new();
         for operation in self.operations {
-            let operation = match operation.prepare() {
+            let reuse = operation.reuse;
+            let operation = match operation.prepare(&mut buffers) {
                 Ok(Some(operation)) => operation,
                 Ok(None) => continue,
                 Err(error) => return Err(rollback(&applied, state, error)),
             };
-            let rollback_record = match operation.rollback_record() {
-                Ok(record) => record,
+            match operation.apply(state, reuse) {
+                Ok(Some(record)) => applied.push(record),
+                Ok(None) => {}
                 Err(error) => return Err(rollback(&applied, state, error)),
-            };
-            let reuse = nearest_root_reuse(&operation, &root_reuse);
-            if operation.inherited_continuation && reuse == Some(true) {
-                continue;
-            }
-            if let Err(error) = operation.apply(state, reuse == Some(true)) {
-                return Err(rollback(&applied, state, error));
             }
             if let Some(path) = operation.into_retained_path() {
                 retained_paths.push(path);
             }
-            applied.push(rollback_record);
         }
         Ok(retained_paths)
-    }
-
-    fn root_reuse_state(
-        &self,
-        state: &CapabilityStateSession<'_>,
-    ) -> Result<Vec<(PathBuf, bool)>, FilesystemAclError> {
-        self.operations
-            .iter()
-            .filter(|operation| matches!(&operation.path, AclOperationPath::Pinned(_)))
-            .map(|operation| {
-                let prepared = operation.prepare()?;
-                let Some(prepared) = prepared else {
-                    return Ok(None);
-                };
-                Ok(Some((
-                    prepared.path.final_path().to_path_buf(),
-                    prepared.is_current_managed_acl(state)?,
-                )))
-            })
-            .collect::<Result<Vec<_>, FilesystemAclError>>()
-            .map(|roots| roots.into_iter().flatten().collect())
     }
 }
 
 #[allow(unsafe_code)]
 impl PreparedAclOperation {
-    fn rollback_record(&self) -> Result<AppliedAclOperation, FilesystemAclError> {
-        Ok(AppliedAclOperation {
-            path: self.path.final_path().to_path_buf(),
-            identity: persisted_identity(&self.path),
-            original: self.original.snapshot(&self.path)?,
-        })
-    }
-
     fn into_retained_path(self) -> Option<ValidatedPath> {
         self.retain_path.then_some(self.path)
     }
@@ -710,11 +576,19 @@ impl PreparedAclOperation {
         &self,
         state: &mut CapabilityStateSession<'_>,
         require_current_managed_acl: bool,
-    ) -> Result<(), FilesystemAclError> {
+    ) -> Result<Option<AppliedAclOperation>, FilesystemAclError> {
         let before = self.original.snapshot(&self.path)?;
         let identity = persisted_identity(&self.path);
+        let rollback_record = || AppliedAclOperation {
+            path: self.path.final_path().to_owned(),
+            identity: identity.clone(),
+            original: before.clone(),
+        };
+        // Unprotected children can change indirectly when restoring an ancestor.
+        // An unchanged protected DACL needs no rollback allocation.
+        let unchanged = || Ok((!before.is_protected()).then(rollback_record));
         if self.is_current_managed_acl_snapshot(state, &identity, &before)? {
-            return Ok(());
+            return unchanged();
         }
         if require_current_managed_acl {
             return Err(FilesystemAclError::DescriptorSnapshotMismatch {
@@ -722,7 +596,7 @@ impl PreparedAclOperation {
             });
         }
         if self.inherited_continuation && self.inherits_verified_managed_boundary(state, &before)? {
-            return Ok(());
+            return unchanged();
         }
         let inherited_parent = if self.inherited_continuation {
             self.inherited_managed_parent(state, &before)?
@@ -741,13 +615,13 @@ impl PreparedAclOperation {
         let after = acl.snapshot(protected)?;
         if before == after {
             self.verify_root(&after)?;
-            return Ok(());
+            return unchanged();
         }
         if let Some(parent) = inherited_parent {
             state.begin_inherited_acl_mutation(
                 self.path.final_path().to_path_buf(),
                 identity.clone(),
-                before,
+                before.clone(),
                 after.clone(),
                 parent,
             )?;
@@ -755,7 +629,7 @@ impl PreparedAclOperation {
             state.begin_acl_mutation(
                 self.path.final_path().to_path_buf(),
                 identity.clone(),
-                before,
+                before.clone(),
                 after.clone(),
             )?;
         }
@@ -787,25 +661,13 @@ impl PreparedAclOperation {
             Ok(actual) => actual,
             Err(error) => return Err(self.restore_failed_mutation(state, &identity, error)),
         };
-        if state.resolve_acl_mutation(&identity, &actual)? != AclMutationRecovery::Next {
+        if state.confirm_verified_acl(&self.path, &identity, &actual)? != AclMutationRecovery::Next
+        {
             return Err(FilesystemAclError::DescriptorSnapshotMismatch {
                 path: self.path.final_path().to_path_buf(),
             });
         }
-        Ok(())
-    }
-
-    fn matches_current_managed_acl(
-        &self,
-        state: &CapabilityStateSession<'_>,
-        identity: &PersistedFileIdentity,
-        descriptor: &PersistedDacl,
-    ) -> bool {
-        (!self.protect_dacl || descriptor.is_protected())
-            && state
-                .managed_acl_objects()
-                .iter()
-                .any(|object| object.identity() == identity && object.current() == descriptor)
+        Ok(Some(rollback_record()))
     }
 
     fn is_current_managed_acl(
@@ -823,7 +685,11 @@ impl PreparedAclOperation {
         identity: &PersistedFileIdentity,
         descriptor: &PersistedDacl,
     ) -> Result<bool, FilesystemAclError> {
-        if !self.matches_current_managed_acl(state, identity, descriptor) {
+        if state
+            .checked_acl_object(self.path.final_path(), identity, descriptor)?
+            .is_none()
+            || (self.protect_dacl && !descriptor.is_protected())
+        {
             return Ok(false);
         }
         match self.verify_exact_current_root(descriptor) {
@@ -841,15 +707,7 @@ impl PreparedAclOperation {
         if descriptor.is_protected() {
             return Ok(false);
         }
-        let Some(ancestor) = state
-            .managed_acl_objects()
-            .iter()
-            .filter(|object| {
-                !paths_equal(object.path(), self.path.final_path())
-                    && is_within(self.path.final_path(), object.path())
-            })
-            .max_by_key(|object| object.path().components().count())
-        else {
+        let Some(ancestor) = state.managed_ancestor(self.path.final_path()) else {
             return Ok(false);
         };
         let ancestor_path = ValidatedPath::open_for_acl(ancestor.path())?;
@@ -870,14 +728,12 @@ impl PreparedAclOperation {
             }
             .into());
         }
-        for entry in &self.entries {
-            match verify_exact_inherited_entry(&self.path, self.original.dacl, entry) {
-                Ok(()) => {}
-                Err(FilesystemAclError::AceMismatch { .. }) => return Ok(false),
-                Err(error) => return Err(error),
-            }
+        match verify_exact_entries(&self.path, self.original.dacl, &self.entries, true) {
+            Ok(()) => {}
+            Err(FilesystemAclError::AceMismatch { .. }) => return Ok(false),
+            Err(error) => return Err(error),
         }
-        for sid in &self.remove_sids {
+        for sid in self.remove_sids.iter() {
             match verify_sid_absent(&self.path, self.original.dacl, sid) {
                 Ok(()) => {}
                 Err(FilesystemAclError::AceMismatch { .. }) => return Ok(false),
@@ -896,15 +752,7 @@ impl PreparedAclOperation {
         {
             return Ok(None);
         }
-        let Some(ancestor) = state
-            .managed_acl_objects()
-            .iter()
-            .filter(|object| {
-                !paths_equal(object.path(), self.path.final_path())
-                    && is_within(self.path.final_path(), object.path())
-            })
-            .max_by_key(|object| object.path().components().count())
-        else {
+        let Some(ancestor) = state.managed_ancestor(self.path.final_path()) else {
             return Ok(None);
         };
         let ancestor_path = ValidatedPath::open_for_acl(ancestor.path())?;
@@ -940,10 +788,10 @@ impl PreparedAclOperation {
                 path: self.path.final_path().to_path_buf(),
             });
         }
-        for entry in &self.entries {
+        for entry in self.entries.iter() {
             verify_entry(&self.path, descriptor.dacl, entry, true)?;
         }
-        for sid in &self.remove_sids {
+        for sid in self.remove_sids.iter() {
             verify_sid_absent(&self.path, descriptor.dacl, sid)?;
         }
         if &actual != expected {
@@ -965,10 +813,8 @@ impl PreparedAclOperation {
                 path: self.path.final_path().to_path_buf(),
             });
         }
-        for entry in &self.entries {
-            verify_exact_explicit_entry(&self.path, descriptor.dacl, entry)?;
-        }
-        for sid in &self.remove_sids {
+        verify_exact_entries(&self.path, descriptor.dacl, &self.entries, false)?;
+        for sid in self.remove_sids.iter() {
             verify_sid_absent(&self.path, descriptor.dacl, sid)?;
         }
         Ok(actual)
@@ -1085,42 +931,6 @@ impl PendingAclOperation {
     }
 }
 
-impl AclOperation {
-    fn prepare(&self) -> Result<Option<PreparedAclOperation>, FilesystemAclError> {
-        let (path, retain_path, inherited_continuation) = match &self.path {
-            AclOperationPath::Pinned(path) => {
-                (ValidatedPath::open_for_acl(path.final_path())?, true, false)
-            }
-            AclOperationPath::Discovered(path) => match open_discovered_acl_path(path)? {
-                Some(path) => (path, false, true),
-                None => return Ok(None),
-            },
-        };
-        let original = SecurityDescriptor::read(&path)?;
-        let entries = entries_for_existing_path(&self.entries, path.is_directory())
-            .into_iter()
-            .map(|declaration| {
-                let sid = LocalSid::parse("ACL entry", &declaration.sid)?;
-                Ok(PreparedAclEntry { declaration, sid })
-            })
-            .collect::<Result<Vec<_>, FilesystemAclError>>()?;
-        let remove_sids = self
-            .remove_sids
-            .iter()
-            .map(|sid| LocalSid::parse("protected-DACL removal", sid))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Some(PreparedAclOperation {
-            path,
-            retain_path,
-            inherited_continuation,
-            entries,
-            remove_sids,
-            protect_dacl: self.protect_dacl,
-            original,
-        }))
-    }
-}
-
 impl FilesystemAclEnforcement {
     pub(crate) fn apply(
         filesystem: &FilesystemPlan,
@@ -1133,13 +943,13 @@ impl FilesystemAclEnforcement {
         let materialized = MaterializedMissingPaths::apply(filesystem, &mut state)?;
         let authorities =
             FilesystemAuthorities::load(filesystem, &mut state, uses_file_capability)?;
-        let plan = FilesystemAclPlan::build(
+        let prepared = PreparedAclPlan::build(
             filesystem,
             &materialized.directories,
             &authorities,
             group_sid,
+            &state,
         )?;
-        let prepared = plan.prepare()?;
         let mut retained_paths = prepared.apply(&mut state)?;
         retained_paths.extend(materialized.retained_paths);
         state.finish()?;
@@ -1297,15 +1107,6 @@ impl FilesystemAuthorities {
 
     pub(crate) fn token_sids(&self) -> &[String] {
         &self.token_sids
-    }
-}
-
-impl AclOperationPath {
-    fn sort_path(&self) -> &Path {
-        match self {
-            Self::Pinned(path) => path.final_path(),
-            Self::Discovered(path) => path,
-        }
     }
 }
 
@@ -1625,9 +1426,9 @@ fn nested_acl_boundaries(
     foundations: &BTreeMap<NativePathKey, PendingAclOperation>,
     denies: &BTreeMap<NativePathKey, PendingAclOperation>,
 ) -> Vec<PathBuf> {
-    foundations
-        .values()
-        .chain(denies.values())
+    let key = NativePathKey::new(root);
+    key.subtree_in(foundations)
+        .chain(key.subtree_in(denies))
         .map(|operation| operation.path.as_path())
         .filter(|candidate| !paths_equal(candidate, root) && is_within(candidate, root))
         .map(Path::to_path_buf)
@@ -1763,67 +1564,11 @@ fn merge_pending(
         .merge(entries, protect_dacl, remove_sids, excluded_roots);
 }
 
-fn finish_operations(
-    operations: BTreeMap<NativePathKey, PendingAclOperation>,
-) -> Result<Vec<AclOperation>, FilesystemAclError> {
-    let operations = operations
-        .into_values()
-        .map(|operation| {
-            Ok(AclOperation {
-                path: AclOperationPath::Pinned(ValidatedPath::open_for_acl(&operation.path)?),
-                entries: operation.entries.into_values().collect(),
-                remove_sids: operation.remove_sids.into_iter().collect(),
-                protect_dacl: operation.protect_dacl,
-            })
-        })
-        .collect::<Result<Vec<_>, FilesystemAclError>>()?;
-    sort_operations(operations)
-}
-
-fn finish_discovered_operations(
-    operations: BTreeMap<NativePathKey, PendingAclOperation>,
-) -> Result<Vec<AclOperation>, FilesystemAclError> {
-    let mut prepared = Vec::new();
-    for operation in operations.into_values() {
-        prepared.push(AclOperation {
-            path: AclOperationPath::Discovered(operation.path),
-            entries: operation.entries.into_values().collect(),
-            remove_sids: operation.remove_sids.into_iter().collect(),
-            protect_dacl: operation.protect_dacl,
-        });
-    }
-    sort_operations(prepared)
-}
-
-fn sort_operations(
-    mut operations: Vec<AclOperation>,
-) -> Result<Vec<AclOperation>, FilesystemAclError> {
-    operations.sort_by(|left, right| {
-        left.path
-            .sort_path()
-            .components()
-            .count()
-            .cmp(&right.path.sort_path().components().count())
-            .then_with(|| {
-                NativePathKey::new(left.path.sort_path())
-                    .cmp(&NativePathKey::new(right.path.sort_path()))
-            })
-    });
-    Ok(operations)
-}
-
-fn nearest_root_reuse(operation: &PreparedAclOperation, roots: &[(PathBuf, bool)]) -> Option<bool> {
-    roots
-        .iter()
-        .filter(|(root, _)| is_within(operation.path.final_path(), root))
-        .max_by_key(|(root, _)| root.components().count())
-        .map(|(_, reusable)| *reusable)
-}
-
-fn subtree_paths(
+fn visit_subtree(
     root: &Path,
     excluded_roots: &[PathBuf],
-) -> Result<Vec<PathBuf>, FilesystemAclError> {
+    mut visit: impl FnMut(NativePathKey, PathBuf),
+) -> Result<(), FilesystemAclError> {
     let metadata = fs::symlink_metadata(root).map_err(|source| FilesystemAclError::Metadata {
         path: root.to_path_buf(),
         source,
@@ -1834,9 +1579,15 @@ fn subtree_paths(
         });
     }
     if !metadata.is_dir() {
-        return Ok(Vec::new());
+        return Ok(());
     }
-    let mut paths = Vec::new();
+    let excluded = NativeRootIndex::new(
+        excluded_roots
+            .iter()
+            .map(|path| (NativePathKey::new(path), ()))
+            .collect(),
+        usize::MAX,
+    );
     let mut stack = vec![root.to_path_buf()];
     while let Some(parent) = stack.pop() {
         let entries = match fs::read_dir(&parent) {
@@ -1856,41 +1607,39 @@ fn subtree_paths(
                 source,
             })?;
             let child = entry.path();
-            if excluded_roots
-                .iter()
-                .any(|excluded| paths_equal(&child, excluded) || is_within(&child, excluded))
-            {
+            let key = NativePathKey::new(&child);
+            if excluded.nearest(&key).is_some() {
                 continue;
             }
-            let metadata = match fs::symlink_metadata(&child) {
-                Ok(metadata) => metadata,
-                Err(source) if source.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(source) => {
-                    return Err(FilesystemAclError::Metadata {
-                        path: child,
-                        source,
-                    });
-                }
-            };
+            let metadata = entry
+                .metadata()
+                .map_err(|source| FilesystemAclError::Metadata {
+                    path: child.clone(),
+                    source,
+                })?;
             if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
                 continue;
             }
-            children.push((NativePathKey::new(&child), child, metadata.is_dir()));
+            if !metadata.is_dir() {
+                visit(key, child);
+                continue;
+            }
+            children.push((key, child));
         }
         children.sort_by(|left, right| left.0.cmp(&right.0));
-        for (_, child, is_directory) in children.into_iter().rev() {
-            if is_directory {
-                stack.push(child.clone());
-            }
-            paths.push(child);
+        for (key, child) in children.into_iter().rev() {
+            stack.push(child.clone());
+            visit(key, child);
         }
     }
-    paths.sort_by_key(|entry| NativePathKey::new(entry));
-    Ok(paths)
+    Ok(())
 }
 
-fn open_discovered_acl_path(path: &Path) -> Result<Option<ValidatedPath>, FilesystemAclError> {
-    match ValidatedPath::open_for_acl(path) {
+fn open_discovered_acl_path(
+    path: &Path,
+    buffers: &mut PathBuffers,
+) -> Result<Option<ValidatedPath>, FilesystemAclError> {
+    match ValidatedPath::open_acl_buffered(path, buffers) {
         Ok(path) => Ok(Some(path)),
         Err(error) if error.is_not_found() => Ok(None),
         Err(error) => Err(error.into()),
@@ -1933,7 +1682,7 @@ mod tests {
     use super::{
         AclAccessMode, AclEntry, AclInheritance, PendingAclOperation, READ_ALLOW_MASK,
         WRITE_ALLOW_MASK, entries_for_existing_path, materialization::materialization_components,
-        nested_acl_boundaries, open_discovered_acl_path, subtree_paths,
+        nested_acl_boundaries, open_discovered_acl_path, visit_subtree,
     };
 
     #[test]
@@ -1999,6 +1748,15 @@ mod tests {
 
         assert_eq!(entries[0].inheritance, AclInheritance::Subtree);
         assert_eq!(entries[0].mask, READ_ALLOW_MASK);
+    }
+
+    fn subtree_paths(
+        root: &std::path::Path,
+        excluded: &[PathBuf],
+    ) -> Result<Vec<PathBuf>, super::FilesystemAclError> {
+        let mut paths = Vec::new();
+        visit_subtree(root, excluded, |_, path| paths.push(path))?;
+        Ok(paths)
     }
 
     #[test]
@@ -2068,11 +1826,17 @@ mod tests {
         let vanished = temporary.path().join("vanished.txt");
 
         assert!(
-            open_discovered_acl_path(&vanished)
+            open_discovered_acl_path(&vanished, &mut super::PathBuffers::default())
                 .expect("missing descendant is not an ACL target")
                 .is_none()
         );
-        assert!(open_discovered_acl_path(PathBuf::from("relative").as_path()).is_err());
+        assert!(
+            open_discovered_acl_path(
+                PathBuf::from("relative").as_path(),
+                &mut super::PathBuffers::default()
+            )
+            .is_err()
+        );
     }
 
     #[test]

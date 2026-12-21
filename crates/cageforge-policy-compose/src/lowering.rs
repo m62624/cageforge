@@ -8,12 +8,23 @@
 //! sandbox. These views expose all layers together without exposing a single
 //! requested or ceiling policy as an interchangeable enforcement value.
 
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
 
 use cageforge_policy::{
-    DomainMode, DomainRule, FilesystemMode, FilesystemPolicy, FilesystemRule, LocalIpcRule,
-    LocalNetworkAccess, NetworkMode, NetworkPolicy, UnixSocketMode, UnixSocketRule,
+    DomainMode, DomainRule, FilesystemMode, FilesystemPolicy, FilesystemRule, FilesystemTarget,
+    LocalIpcRule, LocalNetworkAccess, NetworkMode, NetworkPolicy, PathPattern, UnixSocketMode,
+    UnixSocketRule,
 };
+
+/// One exact static root shared by deny rules from both layers.
+#[doc(hidden)]
+pub struct GlobScan<'a> {
+    pub root: PathBuf,
+    pub patterns: Vec<(usize, &'a PathPattern)>,
+    context: &'a crate::EffectivePathContext,
+}
 
 /// The complete filesystem constraint set required by one effective result.
 ///
@@ -48,6 +59,13 @@ pub struct EffectiveNetworkLayer<'a> {
     policy: &'a NetworkPolicy,
 }
 
+impl GlobScan<'_> {
+    /// Match through the narrowed runtime context.
+    pub fn matching_indices(&self, path: &Path, output: &mut Vec<usize>) {
+        PathPattern::matching_indices(&self.patterns, path, self.context.raw(), output);
+    }
+}
+
 impl<'a> EffectiveFilesystemLowering<'a> {
     pub(crate) fn new(
         requested: &'a FilesystemPolicy,
@@ -69,6 +87,38 @@ impl<'a> EffectiveFilesystemLowering<'a> {
     /// accessor.
     pub fn layers(&self) -> impl ExactSizeIterator<Item = EffectiveFilesystemLayer<'a>> + '_ {
         self.layers.into_iter().map(EffectiveFilesystemLayer::new)
+    }
+
+    /// Build scan groups without touching the filesystem.
+    #[doc(hidden)]
+    pub fn glob_scans(&self, context: &'a crate::EffectivePathContext) -> Vec<GlobScan<'a>> {
+        let mut groups = Vec::<GlobScan<'a>>::new();
+        let mut positions = BTreeMap::new();
+        let patterns = self
+            .layers
+            .into_iter()
+            .flat_map(|layer| layer.entries())
+            .filter_map(|rule| match rule.target() {
+                FilesystemTarget::Glob(pattern) => Some(pattern),
+                FilesystemTarget::Scope(_) => None,
+            });
+        for (id, pattern) in patterns.enumerate() {
+            for root in context.glob_search_roots(pattern) {
+                // Distinct spellings can name different objects even on Windows.
+                let index = *positions
+                    .entry(root.as_os_str().to_owned())
+                    .or_insert_with(|| {
+                        groups.push(GlobScan {
+                            root,
+                            patterns: Vec::new(),
+                            context,
+                        });
+                        groups.len() - 1
+                    });
+                groups[index].patterns.push((id, pattern));
+            }
+        }
+        groups
     }
 
     /// Returns the conservative glob scan depth required by all layers.

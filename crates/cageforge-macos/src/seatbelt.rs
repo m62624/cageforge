@@ -2,12 +2,12 @@
 
 //! Re-authored Seatbelt profile construction.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use cageforge_path::is_within;
+use cageforge_path::{NativePathKey, is_within};
 
 use crate::error::SeatbeltProfileError;
 use crate::filesystem::MacosFilesystemPlan;
@@ -35,6 +35,16 @@ struct ProfileBuilder {
     denial_modifier: String,
     policy: String,
     definitions: Vec<SeatbeltDefinition>,
+}
+
+struct Exclusions<'a> {
+    paths: &'a [PathBuf],
+    index: Option<BTreeMap<NativePathKey, Vec<usize>>>,
+}
+
+struct GlobExpressions<'a> {
+    patterns: Vec<(&'a str, String)>,
+    exclusions: String,
 }
 
 /// One trusted path passed to Seatbelt as a separate `-D` argument.
@@ -127,6 +137,12 @@ impl ProfileBuilder {
     }
 
     fn add_filesystem(&mut self, plan: &MacosFilesystemPlan) -> Result<(), SeatbeltProfileError> {
+        let expressions = GlobExpressions::new(plan.denied_globs())?;
+        let denied = Exclusions::new(
+            plan.denied_paths(),
+            plan.read_roots().len() + plan.write_roots().len() + plan.executable_roots().len(),
+        );
+        let write_denied = Exclusions::new(plan.write_denied_paths(), plan.write_roots().len());
         for (index, path) in plan.denied_paths().iter().enumerate() {
             self.add_definition(format!("DENIED_PATH_{index}"), path.clone())?;
         }
@@ -145,17 +161,17 @@ impl ProfileBuilder {
                 "file-read*",
                 "READ_ROOT",
                 plan.read_roots(),
-                plan.denied_paths(),
-                plan.denied_globs(),
-                &[],
+                &denied,
+                &expressions,
+                &write_denied,
             )?;
             self.add_roots(
                 "file-write*",
                 "WRITE_ROOT",
                 plan.write_roots(),
-                plan.denied_paths(),
-                plan.denied_globs(),
-                plan.write_denied_paths(),
+                &denied,
+                &expressions,
+                &write_denied,
             )?;
             self.add_root_metadata_ancestors(
                 plan.read_roots()
@@ -164,12 +180,8 @@ impl ProfileBuilder {
                     .chain(plan.executable_roots().iter().map(PathBuf::as_path)),
             )?;
         }
-        self.add_executable_roots(
-            plan.executable_roots(),
-            plan.denied_paths(),
-            plan.denied_globs(),
-        )?;
-        self.add_denied_glob_rules(plan.denied_globs())?;
+        self.add_executable_roots(plan.executable_roots(), &denied, &expressions)?;
+        self.add_denied_glob_rules(&expressions);
         self.add_writable_root_anchor_denies(plan.write_roots());
         self.add_protected_ancestor_denies(plan)?;
         for (index, _path) in plan.denied_paths().iter().enumerate() {
@@ -189,8 +201,8 @@ impl ProfileBuilder {
     fn add_executable_roots(
         &mut self,
         roots: &[PathBuf],
-        denied_paths: &[PathBuf],
-        denied_globs: &[String],
+        denied_paths: &Exclusions<'_>,
+        expressions: &GlobExpressions<'_>,
     ) -> Result<(), SeatbeltProfileError> {
         if roots.is_empty() {
             return Ok(());
@@ -200,17 +212,11 @@ impl ProfileBuilder {
             let name = format!("EXECUTABLE_ROOT_{index}");
             self.add_definition(name.clone(), path.clone())?;
             let mut requirements = vec![format!("(subpath (param \"{name}\"))")];
-            for (denied_index, denied) in denied_paths.iter().enumerate() {
-                if is_within(denied, path) {
-                    self.push_path_exclusion(&mut requirements, "DENIED_PATH", denied_index);
-                }
+            for index in denied_paths.under(path) {
+                self.push_path_exclusion(&mut requirements, "DENIED_PATH", index);
             }
-            for pattern in denied_globs {
-                let regex = glob_to_seatbelt_regex(pattern);
-                requirements.push(format!(
-                    r#"(require-not (regex #"{}"))"#,
-                    escape_regex_literal(&regex)
-                ));
+            if !expressions.exclusions.is_empty() {
+                requirements.push(expressions.exclusions.clone());
             }
             self.policy
                 .push_str(&format!("  (require-all {})\n", requirements.join(" ")));
@@ -244,19 +250,17 @@ impl ProfileBuilder {
         Ok(())
     }
 
-    fn add_denied_glob_rules(&mut self, patterns: &[String]) -> Result<(), SeatbeltProfileError> {
-        for pattern in patterns {
-            if pattern.as_bytes().contains(&0) {
-                return Err(SeatbeltProfileError::GlobContainsNul {
-                    pattern: pattern.clone(),
-                });
-            }
-            let regex = escape_regex_literal(&glob_to_seatbelt_regex(pattern));
+    fn add_denied_glob_rules(&mut self, expressions: &GlobExpressions<'_>) {
+        let mut ancestors = BTreeSet::new();
+        for (pattern, regex) in &expressions.patterns {
             self.deny(&format!("file-read* (regex #\"{regex}\")"));
             self.deny(&format!("file-write* (regex #\"{regex}\")"));
             self.deny(&format!("file-write-create (regex #\"{regex}\")"));
             self.deny(&format!("file-write-unlink (regex #\"{regex}\")"));
             for ancestor in Path::new(pattern).ancestors().skip(1) {
+                if !ancestors.insert(ancestor) {
+                    continue;
+                }
                 let regex = escape_regex_literal(&glob_to_seatbelt_regex_exact(
                     ancestor.to_string_lossy().as_ref(),
                 ));
@@ -265,7 +269,6 @@ impl ProfileBuilder {
                 ));
             }
         }
-        Ok(())
     }
 
     fn add_writable_root_anchor_denies(&mut self, roots: &[PathBuf]) {
@@ -309,9 +312,9 @@ impl ProfileBuilder {
         action: &str,
         prefix: &str,
         roots: &[PathBuf],
-        denied_paths: &[PathBuf],
-        denied_globs: &[String],
-        write_denied_paths: &[PathBuf],
+        denied_paths: &Exclusions<'_>,
+        expressions: &GlobExpressions<'_>,
+        write_denied_paths: &Exclusions<'_>,
     ) -> Result<(), SeatbeltProfileError> {
         if roots.is_empty() {
             return Ok(());
@@ -325,27 +328,15 @@ impl ProfileBuilder {
                 SeatbeltPathMatch::Subpath => format!("(subpath (param \"{name}\"))"),
             };
             let mut requirements = vec![root_filter];
-            for (excluded_index, excluded) in denied_paths.iter().enumerate() {
-                if is_within(excluded, path) {
-                    self.push_path_exclusion(&mut requirements, "DENIED_PATH", excluded_index);
-                }
+            for index in denied_paths.under(path) {
+                self.push_path_exclusion(&mut requirements, "DENIED_PATH", index);
             }
-            for pattern in denied_globs {
-                let regex = glob_to_seatbelt_regex(pattern);
-                requirements.push(format!(
-                    r#"(require-not (regex #"{}"))"#,
-                    escape_regex_literal(&regex)
-                ));
+            if !expressions.exclusions.is_empty() {
+                requirements.push(expressions.exclusions.clone());
             }
             if action == "file-write*" {
-                for (excluded_index, excluded) in write_denied_paths.iter().enumerate() {
-                    if is_within(excluded, path) {
-                        self.push_path_exclusion(
-                            &mut requirements,
-                            "WRITE_DENIED_PATH",
-                            excluded_index,
-                        );
-                    }
+                for index in write_denied_paths.under(path) {
+                    self.push_path_exclusion(&mut requirements, "WRITE_DENIED_PATH", index);
                 }
             }
             self.policy
@@ -464,6 +455,62 @@ impl ProfileBuilder {
             policy: self.policy,
             definitions: self.definitions,
         }
+    }
+}
+
+impl<'a> Exclusions<'a> {
+    fn new(paths: &'a [PathBuf], queries: usize) -> Self {
+        let index = (paths.len() > 16 && queries > 8).then(|| {
+            let mut map = BTreeMap::<_, Vec<_>>::new();
+            for (i, path) in paths.iter().enumerate() {
+                map.entry(NativePathKey::new(path)).or_default().push(i);
+            }
+            map
+        });
+        Self { paths, index }
+    }
+
+    fn under(&self, root: &Path) -> Vec<usize> {
+        if let Some(index) = &self.index {
+            let key = NativePathKey::new(root);
+            let mut ids = key.subtree_in(index).flatten().copied().collect::<Vec<_>>();
+            ids.sort_unstable();
+            ids
+        } else {
+            self.paths
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| is_within(p, root).then_some(i))
+                .collect()
+        }
+    }
+}
+
+impl<'a> GlobExpressions<'a> {
+    fn new(globs: &'a [String]) -> Result<Self, SeatbeltProfileError> {
+        let mut seen = BTreeSet::new();
+        let mut patterns = Vec::new();
+        let mut exclusions = String::new();
+        for pattern in globs {
+            if pattern.as_bytes().contains(&0) {
+                return Err(SeatbeltProfileError::GlobContainsNul {
+                    pattern: pattern.clone(),
+                });
+            }
+            if !seen.insert(pattern) {
+                continue;
+            }
+            let regex = escape_regex_literal(&glob_to_seatbelt_regex(pattern));
+            if !exclusions.is_empty() {
+                exclusions.push(' ');
+            }
+            exclusions.push_str(&format!(r#"(require-not (regex #"{regex}"))"#));
+            patterns.push((pattern.as_str(), regex));
+        }
+        Ok(Self {
+            patterns,
+            exclusions,
+        })
     }
 }
 

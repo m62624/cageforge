@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#[cfg(windows)]
-use cageforge_path::NativePathKey;
 use cageforge_path::{
-    PathDialect, PlatformPathKey, contains_component_path, contains_parent_traversal,
-    contains_parent_traversal_text, is_absolute_text, is_within, normalize_lexical_path,
-    paths_equal, resolve_lexical_path,
+    NativePathKey, NativeRootIndex, PathDialect, PlatformPathKey, contains_component_path,
+    contains_parent_traversal, contains_parent_traversal_text, is_absolute_text, is_within,
+    normalize_lexical_path, paths_equal, resolve_lexical_path,
 };
 use proptest::prelude::*;
 use std::path::Path;
@@ -257,6 +255,20 @@ fn windows_device_and_verbatim_aliases_share_one_identity() {
 
 #[cfg(windows)]
 #[test]
+fn windows_fast_keys_match_unicode_and_device_aliases() {
+    for (left, right) in [
+        (r"\\?\D:\Foo\ΟΣ\İ", "d:\\foo\\ος\\i\u{307}"),
+        (r"\\?\D:\Foo\file", r"D:\Foo\file"),
+        (r"\\.\UNC\srv\dir\Ж", r"\\srv\dir\ж"),
+    ] {
+        let (left, right) = (Path::new(left), Path::new(right));
+        assert!(paths_equal(left, right));
+        assert_eq!(NativePathKey::new(left), NativePathKey::new(right));
+    }
+}
+
+#[cfg(windows)]
+#[test]
 fn malformed_utf16_paths_remain_distinct() {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
@@ -279,4 +291,57 @@ fn posix_path_comparison_is_case_sensitive() {
         Path::new("/Workspace"),
         Path::new("/workspace")
     ));
+}
+
+#[test]
+fn indexed_roots_agree_with_direct_component_search() {
+    let base = if cfg!(windows) {
+        Path::new(r"C:\base")
+    } else {
+        Path::new("/base")
+    };
+    for (count, levels, queries) in [
+        (12, 2, 512),
+        (64, 8, 64),
+        (256, 3, 512),
+        (256, 9, 512),
+        (256, 1, 4),
+    ] {
+        let mut paths = vec![
+            base.join("foo"),
+            base.join("foo/bar"),
+            base.join("Ä"),
+            base.join("foo"),
+        ];
+        for i in 0..count {
+            paths.push(base.join("d/".repeat(i % levels)).join(format!("item{i}")));
+        }
+        let index = NativeRootIndex::new(
+            paths
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (NativePathKey::new(p), i))
+                .collect(),
+            queries,
+        );
+        for path in paths.iter().map(|p| p.join("child")).chain([
+            base.join("foobar"),
+            base.join("ä"),
+            base.join("foo/baz"),
+            base.join("foo/bar"),
+            base.join("foo").join("d/".repeat(256)),
+        ]) {
+            let expected = paths
+                .iter()
+                .enumerate()
+                .filter(|(_, root)| is_within(&path, root))
+                .max_by_key(|(_, root)| root.components().count())
+                .map(|(i, _)| i);
+            assert_eq!(
+                index.nearest(&NativePathKey::new(&path)).copied(),
+                expected,
+                "{path:?}"
+            );
+        }
+    }
 }

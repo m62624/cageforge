@@ -15,7 +15,7 @@ use windows_sys::Win32::Foundation::{GetLastError, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
     FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_GENERIC_READ, FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo,
+    FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo,
     GetFileInformationByHandleEx, GetFinalPathNameByHandleW, GetLongPathNameW, OPEN_EXISTING,
     READ_CONTROL, VOLUME_NAME_DOS, WRITE_DAC,
 };
@@ -25,6 +25,14 @@ pub(crate) struct ValidatedPath {
     final_path: PathBuf,
     identity: FilesystemObjectIdentity,
     is_directory: bool,
+}
+
+/// Reused only for encoding names. The handle, identity and resolved name
+/// are obtained anew on every open.
+#[derive(Default)]
+pub(super) struct PathBuffers {
+    input: Vec<u16>,
+    output: Vec<u16>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -47,6 +55,14 @@ impl ValidatedPath {
             path,
             READ_CONTROL | FILE_GENERIC_READ,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
+        )
+    }
+
+    pub(crate) fn open_for_journal(path: &Path) -> Result<Self, ValidatedPathError> {
+        Self::open(
+            path,
+            READ_CONTROL | FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+            FILE_SHARE_READ,
         )
     }
 
@@ -90,17 +106,37 @@ impl ValidatedPath {
         self.handle.try_clone().map(File::from)
     }
 
-    #[allow(unsafe_code)]
     fn open(path: &Path, access: u32, share_mode: u32) -> Result<Self, ValidatedPathError> {
+        Self::open_buffered(path, access, share_mode, &mut PathBuffers::default())
+    }
+
+    pub(super) fn open_acl_buffered(
+        path: &Path,
+        buffers: &mut PathBuffers,
+    ) -> Result<Self, ValidatedPathError> {
+        Self::open_buffered(
+            path,
+            READ_CONTROL | WRITE_DAC,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            buffers,
+        )
+    }
+
+    #[allow(unsafe_code)]
+    fn open_buffered(
+        path: &Path,
+        access: u32,
+        share_mode: u32,
+        buffers: &mut PathBuffers,
+    ) -> Result<Self, ValidatedPathError> {
         validate_lexical_path(path)?;
-        let path_wide = path
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect::<Vec<_>>();
+        buffers.input.clear();
+        buffers
+            .input
+            .extend(path.as_os_str().encode_wide().chain(std::iter::once(0)));
         let handle = unsafe {
             CreateFileW(
-                path_wide.as_ptr(),
+                buffers.input.as_ptr(),
                 access,
                 share_mode,
                 std::ptr::null(),
@@ -118,8 +154,12 @@ impl ValidatedPath {
         let handle = unsafe { OwnedHandle::from_raw_handle(handle as RawHandle) };
         let is_directory = validate_object_kind(path, handle.as_raw_handle() as _)?;
         let identity = object_identity(path, handle.as_raw_handle() as _)?;
-        let final_path = final_path(path, handle.as_raw_handle() as _)?;
-        let expanded_path = long_path(path)?;
+        let final_path = buffers.query(path, true, |_, out, len| unsafe {
+            GetFinalPathNameByHandleW(handle.as_raw_handle() as _, out, len, VOLUME_NAME_DOS)
+        })?;
+        let expanded_path = buffers.query(path, false, |input, out, len| unsafe {
+            GetLongPathNameW(input, out, len)
+        })?;
         if !paths_equal(&expanded_path, &final_path) {
             return Err(ValidatedPathError::FinalPathMismatch {
                 requested: path.to_path_buf(),
@@ -135,6 +175,57 @@ impl ValidatedPath {
     }
 }
 
+impl PathBuffers {
+    #[allow(unsafe_code)]
+    fn query(
+        &mut self,
+        path: &Path,
+        final_name: bool,
+        mut read: impl FnMut(*const u16, *mut u16, u32) -> u32,
+    ) -> Result<PathBuf, ValidatedPathError> {
+        let invalid_length = || {
+            if final_name {
+                ValidatedPathError::FinalPathLength {
+                    path: path.to_owned(),
+                }
+            } else {
+                ValidatedPathError::LongPathLength {
+                    path: path.to_owned(),
+                }
+            }
+        };
+        // Both W APIs report required size including NUL on overflow and
+        // actual length excluding NUL on success. Bound retries on rename.
+        let mut capacity = self.output.len().max(self.input.len().saturating_add(8));
+        for _ in 0..2 {
+            let size = u32::try_from(capacity).map_err(|_| invalid_length())?;
+            self.output.resize(capacity, 0);
+            let length = read(self.input.as_ptr(), self.output.as_mut_ptr(), size);
+            if length == 0 {
+                let code = unsafe { GetLastError() };
+                return Err(if final_name {
+                    ValidatedPathError::FinalPathRead {
+                        path: path.to_owned(),
+                        code,
+                    }
+                } else {
+                    ValidatedPathError::LongPathRead {
+                        path: path.to_owned(),
+                        code,
+                    }
+                });
+            }
+            if length < size {
+                return Ok(PathBuf::from(OsString::from_wide(
+                    &self.output[..length as usize],
+                )));
+            }
+            capacity = length.checked_add(1).ok_or_else(invalid_length)? as usize;
+        }
+        Err(invalid_length())
+    }
+}
+
 impl FilesystemObjectIdentity {
     pub(crate) const fn volume_serial_number(&self) -> u64 {
         self.volume_serial_number
@@ -143,37 +234,6 @@ impl FilesystemObjectIdentity {
     pub(crate) const fn file_id(&self) -> &[u8; 16] {
         &self.file_id
     }
-}
-
-#[allow(unsafe_code)]
-fn long_path(path: &Path) -> Result<PathBuf, ValidatedPathError> {
-    let input = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    let required = unsafe { GetLongPathNameW(input.as_ptr(), std::ptr::null_mut(), 0) };
-    if required == 0 {
-        return Err(ValidatedPathError::LongPathRead {
-            path: path.to_path_buf(),
-            code: unsafe { GetLastError() },
-        });
-    }
-    let mut buffer = vec![0; required as usize];
-    let length = unsafe { GetLongPathNameW(input.as_ptr(), buffer.as_mut_ptr(), required) };
-    if length == 0 {
-        return Err(ValidatedPathError::LongPathRead {
-            path: path.to_path_buf(),
-            code: unsafe { GetLastError() },
-        });
-    }
-    if length >= required {
-        return Err(ValidatedPathError::LongPathLength {
-            path: path.to_path_buf(),
-        });
-    }
-    buffer.truncate(length as usize);
-    Ok(PathBuf::from(OsString::from_wide(&buffer)))
 }
 
 fn validate_lexical_path(path: &Path) -> Result<(), ValidatedPathError> {
@@ -250,39 +310,32 @@ fn object_identity(
     })
 }
 
-#[allow(unsafe_code)]
-fn final_path(
-    requested: &Path,
-    handle: windows_sys::Win32::Foundation::HANDLE,
-) -> Result<PathBuf, ValidatedPathError> {
-    let required =
-        unsafe { GetFinalPathNameByHandleW(handle, std::ptr::null_mut(), 0, VOLUME_NAME_DOS) };
-    if required == 0 {
-        return Err(ValidatedPathError::FinalPathRead {
-            path: requested.to_path_buf(),
-            code: unsafe { GetLastError() },
-        });
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buffered_queries_retry_required_length_and_ignore_stale_tail() {
+        let mut buffers = PathBuffers::default();
+        let path = Path::new(r"C:\leaf");
+        for name in ["a".repeat(520), "z".to_owned()] {
+            let units = name.encode_utf16().collect::<Vec<_>>();
+            let mut calls = 0;
+            let output = buffers
+                .query(path, true, |_, out, size| {
+                    calls += 1;
+                    if size as usize <= units.len() {
+                        return (units.len() + 1) as u32;
+                    }
+                    #[allow(unsafe_code)]
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(units.as_ptr(), out, units.len());
+                    }
+                    units.len() as u32
+                })
+                .unwrap();
+            assert_eq!(output, Path::new(&name));
+            assert_eq!(calls, if units.len() > 1 { 2 } else { 1 });
+        }
     }
-    let capacity = required
-        .checked_add(1)
-        .ok_or_else(|| ValidatedPathError::FinalPathLength {
-            path: requested.to_path_buf(),
-        })?;
-    let mut buffer = vec![0u16; capacity as usize];
-    let length = unsafe {
-        GetFinalPathNameByHandleW(handle, buffer.as_mut_ptr(), capacity, VOLUME_NAME_DOS)
-    };
-    if length == 0 {
-        return Err(ValidatedPathError::FinalPathRead {
-            path: requested.to_path_buf(),
-            code: unsafe { GetLastError() },
-        });
-    }
-    if length >= capacity {
-        return Err(ValidatedPathError::FinalPathLength {
-            path: requested.to_path_buf(),
-        });
-    }
-    buffer.truncate(length as usize);
-    Ok(PathBuf::from(OsString::from_wide(&buffer)))
 }

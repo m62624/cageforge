@@ -10,7 +10,6 @@ pub(super) mod synthetic;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CString, OsString};
 use std::fs::{self, File};
-use std::num::NonZeroUsize;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -42,7 +41,6 @@ struct LayerMountCollector<'scope, 'request> {
     backend: &'scope LinuxBackend,
     prepared: &'scope PreparedBackendRequest<'request, LinuxBackend>,
     context: &'scope cageforge_policy_compose::EffectivePathContext,
-    glob_scan_max_depth: Option<NonZeroUsize>,
     mounts: &'scope mut BTreeMap<PathBuf, Mount>,
     protected_paths: &'scope mut BTreeSet<PathBuf>,
 }
@@ -69,7 +67,6 @@ impl<'scope, 'request> LayerMountCollector<'scope, 'request> {
         backend: &'scope LinuxBackend,
         prepared: &'scope PreparedBackendRequest<'request, LinuxBackend>,
         context: &'scope cageforge_policy_compose::EffectivePathContext,
-        glob_scan_max_depth: Option<NonZeroUsize>,
         mounts: &'scope mut BTreeMap<PathBuf, Mount>,
         protected_paths: &'scope mut BTreeSet<PathBuf>,
     ) -> Self {
@@ -77,7 +74,6 @@ impl<'scope, 'request> LayerMountCollector<'scope, 'request> {
             backend,
             prepared,
             context,
-            glob_scan_max_depth,
             mounts,
             protected_paths,
         }
@@ -111,24 +107,7 @@ impl<'scope, 'request> LayerMountCollector<'scope, 'request> {
                         }
                     }
                 }
-                FilesystemTarget::Glob(pattern) => {
-                    for (path, directly_matched) in
-                        glob::expand(pattern, self.context, self.glob_scan_max_depth)?
-                    {
-                        if directly_matched
-                            && self
-                                .prepared
-                                .filesystem_access_for_path(self.backend, &path)?
-                                != FilesystemDecision::Deny
-                        {
-                            return Err(LinuxBackendError::PolicyLoweringMismatch {
-                                path,
-                                expected: PolicyLoweringExpectation::DenyGlobMatch,
-                            });
-                        }
-                        insert_mount(self.mounts, path, Mount::Deny);
-                    }
-                }
+                FilesystemTarget::Glob(_) => {}
             }
         }
         Ok(())
@@ -276,11 +255,24 @@ pub(crate) fn lower<'a>(
             backend,
             prepared,
             context,
-            lowering.glob_scan_max_depth(),
             &mut mounts,
             &mut protected_paths,
         )
         .collect(layer)?;
+    }
+    let scans = lowering.glob_scans(context);
+    if !scans.is_empty() {
+        for (path, direct) in glob::expand(&scans, lowering.glob_scan_max_depth())? {
+            if direct
+                && prepared.filesystem_access_for_path(backend, &path)? != FilesystemDecision::Deny
+            {
+                return Err(LinuxBackendError::PolicyLoweringMismatch {
+                    path,
+                    expected: PolicyLoweringExpectation::DenyGlobMatch,
+                });
+            }
+            insert_mount(&mut mounts, path, Mount::Deny);
+        }
     }
     reject_unsafe_bind_symlinks(&mounts)?;
     let mut protected_create_paths = BTreeSet::new();
@@ -337,12 +329,8 @@ pub(crate) fn lower<'a>(
         .filter(|(path, _)| path.as_path() != Path::new("/"))
         .map(|(path, mount)| (path.clone(), *mount))
         .collect::<Vec<_>>();
-    ordered_mounts.sort_by(|(left, _), (right, _)| {
-        left.components()
-            .count()
-            .cmp(&right.components().count())
-            .then_with(|| left.cmp(right))
-    });
+    // BTreeMap already supplies the path tie breaker.
+    ordered_mounts.sort_by_cached_key(|(path, _)| path.components().count());
     for (path, mount) in &ordered_mounts {
         // Bubblewrap 0.12 rejects mount destinations that are symlinks.  A
         // parent bind with the same effective access already carries nested

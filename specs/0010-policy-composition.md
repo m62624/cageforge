@@ -130,3 +130,8 @@ itself.
 
 Filesystem native enforcement is specified separately in
 `specs/0012-native-backend-safety-contract.md`.
+
+The filesystem lowering view may group deny patterns across both layers by
+identically spelled static search root. The plan retains each rule's identity
+across all its workspace roots for per-rule limits. Planning performs no
+filesystem I/O. All concrete matches require the effective filesystem decision.

@@ -42,6 +42,8 @@ pub use context::EffectivePathContext;
 pub use environment::{EffectiveEnvironment, EffectiveEnvironmentRequirements};
 pub use error::{CompositionBoundary, CompositionDiagnosticMetadata, CompositionError};
 pub use filesystem::{EffectiveFilesystemPolicy, EffectiveFilesystemRequirements};
+#[doc(hidden)]
+pub use lowering::GlobScan;
 pub use lowering::{
     EffectiveFilesystemLayer, EffectiveFilesystemLowering, EffectiveNetworkLayer,
     EffectiveNetworkLowering,

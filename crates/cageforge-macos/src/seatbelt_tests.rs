@@ -456,3 +456,104 @@ fn diagnostic_tags_only_annotate_existing_denials() {
     );
     assert_eq!(traced.policy().replace(modifier, ""), plain.policy());
 }
+
+#[test]
+fn shared_glob_ancestors_keep_one_exact_guard_and_both_denials() {
+    let mut plan = filesystem_plan("/workspace/private");
+    plan.denied_globs = vec![
+        "/workspace/**/*.key".into(),
+        "/workspace/**/*.pem".into(),
+        "/workspace/**/*.key".into(),
+    ];
+    let profile = SeatbeltProfile::build(
+        &plan,
+        &MacosNetworkPlan::Disabled {
+            unix: Default::default(),
+        },
+    )
+    .unwrap();
+    let policy = profile.policy();
+    for pattern in &plan.denied_globs {
+        let regex = glob_to_seatbelt_regex(pattern);
+        assert_eq!(
+            policy
+                .matches(&format!("file-write-create (regex #\"{regex}\")"))
+                .count(),
+            1
+        );
+    }
+    let exact = glob_to_seatbelt_regex_exact("/workspace/**");
+    assert_eq!(
+        policy
+            .matches(&format!("(vnode-type DIRECTORY) (regex #\"{exact}\")"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn indexed_exclusions_keep_nested_parameter_order() {
+    let paths = (0..48)
+        .rev()
+        .map(|i| PathBuf::from(format!("/base/{}/child{i}", i % 4)))
+        .collect::<Vec<_>>();
+    let small = super::Exclusions::new(&paths, 1);
+    let indexed = super::Exclusions::new(&paths, 32);
+    for root in ["/base", "/base/1", "/base/11", "/base/2/child2"] {
+        assert_eq!(small.under(Path::new(root)), indexed.under(Path::new(root)));
+    }
+}
+
+#[test]
+fn generated_profiles_keep_every_root_and_glob_as_the_plan_grows() {
+    use std::io::Write;
+    use std::time::Instant;
+
+    let network = MacosNetworkPlan::Disabled {
+        unix: Default::default(),
+    };
+    for (roots, rules) in [(1, 1), (1, 64), (16, 4), (16, 64)] {
+        let paths: Vec<_> = (0..roots)
+            .map(|i| PathBuf::from(format!("/workspace/root-{i}")))
+            .collect();
+        let plan = MacosFilesystemPlan {
+            denied_paths: paths.iter().map(|p| p.join("private")).collect(),
+            denied_globs: (0..rules)
+                .map(|i| format!("/workspace/**/*.secret{i}"))
+                .collect(),
+            write_roots: paths.clone(),
+            read_roots: paths,
+            ..Default::default()
+        };
+        let mut samples = Vec::new();
+        let expected = SeatbeltProfile::build(&plan, &network).unwrap();
+        for _ in 0..20 {
+            let start = Instant::now();
+            let profile = SeatbeltProfile::build(&plan, &network).unwrap();
+            samples.push(start.elapsed().as_micros());
+            assert_eq!(profile.policy(), expected.policy());
+        }
+        for path in &plan.denied_paths {
+            assert!(
+                expected
+                    .definitions()
+                    .iter()
+                    .any(|definition| definition.value() == path)
+            );
+        }
+        for glob in &plan.denied_globs {
+            let regex = glob_to_seatbelt_regex(glob);
+            assert_eq!(
+                expected
+                    .policy()
+                    .matches(&format!("file-write-create (regex #\"{regex}\")"))
+                    .count(),
+                1
+            );
+        }
+        samples.sort_unstable();
+        writeln!(std::io::stderr().lock(),
+            "Seatbelt build roots={roots} globs={rules} median_us={} p95_us={} profile_bytes={} definitions={}",
+            (samples[9]+samples[10])/2,samples[18],expected.policy().len(),expected.definitions().len()).unwrap();
+    }
+}

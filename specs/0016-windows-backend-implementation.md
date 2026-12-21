@@ -442,3 +442,67 @@ against the expected pair before accepting a ready installation. A different
 pair requires an explicit `setup install` after stopping active sandboxes.
 Cache removal and MSI uninstall do not remove protected setup state.
 See the [resource lifecycle](0027-native-helper-distribution.md).
+
+## Launch and recovery costs
+
+The comparison with OpenAI Codex at
+`8aedba0c4f5e0f52abb8e49388d9cc8b1f84ec1e` covers
+`windows-sandbox-rs/src/{acl,setup,setup_provisioning,deny_read_resolver}.rs`.
+Cageforge groups scans by static root and checks for unchanged descriptors
+before writing. It retains the complete requested home tree and checks each
+object through a validated handle. A matching parent, an enumeration result
+or a concurrent launch cannot vouch for a child's current descriptor. The
+installation lock serializes mutations while each launch retains its own
+policy, pinned roots and rollback evidence. No directory name implies a skip.
+
+Managed paths and volume/file identities are unique within the locked state.
+Both indexes must change together on mutation, rollback, recovery and release.
+An indexed ancestor selects a candidate for identity, descriptor and ACE
+verification. The serialized version 1 array stays strictly ordered by native
+path key. Duplicate identities and noncanonical input fail before use.
+
+### ACL journal
+
+Under the capability mutation lock, a version 1 JSON snapshot may have a
+temporary suffix of NUL-delimited journal frames. Each frame carries a SHA-256
+chain over the previous digest (initially the snapshot digest) and its JSON
+payload. Integrity checks detect torn or reordered records. Trust comes from
+the protected installation and pinned file, never the digest. The runtime
+flushes and reads back each intent before the native change and verifies the
+result by handle. One verified success may share a flush with the next intent.
+Until that flush the previous object remains pinned and its durable intent is
+the recovery point. The confirmation precedes the next intent in the chain.
+Both must pass durable readback before the next native change. An isolated
+last confirmation must pass the same checks before checkpoint or launch.
+Reconciliation and rollback confirm synchronously. An unresolved intent
+requires the same live identity and descriptor recovery as a pending operation
+in a snapshot.
+Malformed frames fail closed. A failed write invalidates the session.
+
+Runtime and elevated setup decode the same records. At a successful session
+boundary following changes, atomic replacement checkpoints the validated
+state in the original JSON format. A complete record boundary leaves either
+a checkpoint or a replayable journal. A partial record blocks launch and
+cleanup until recovery can establish the complete state. An older reader
+must reject a suffix to prevent use of stale state. No extra installation
+files or changes to uninstall ownership are required.
+
+Directory enumeration supplies candidate names and attributes only. The
+planner combines overlapping ACE declarations by trustee and mode, shares
+the resulting file and directory templates, and selects one using the live
+object kind. It merges roots and discovered objects in component order,
+then applies deeper levels first. A protected, unchanged descriptor needs
+no rollback record. Unprotected descendants retain rollback evidence because
+a parent change can propagate. Verification must detect duplicate ACEs,
+opposing modes, changed masks and changed inheritance flags even when it
+checks several trustees in one pass.
+
+Journal records cover new authorities, named-pipe recovery, creation,
+marker deletion and directory deletion. Each durable phase remains distinct.
+An unchanged transaction leaves the checkpoint untouched. Exact matches of
+both descriptors, protection flags and restore dependency can refer to the
+last explicit descriptor pair in the same verified chain. A restore can
+reference the original and current descriptors of the exact indexed object.
+Every intent still identifies its path and volume/file identity. A missing
+reference, stale identity or phase mismatch fails closed. The references
+never substitute for checking the live object.
