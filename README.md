@@ -98,15 +98,24 @@ and [Java or Kotlin](https://github.com/m62624/cageforge/blob/main/crates/bindin
 
 For local development, see [Build from a Git checkout](https://github.com/m62624/cageforge/blob/main/ci/README.md#build-from-a-git-checkout).
 
+## How it works
+
+Cageforge checks the [requested permissions](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md#composition-contract) against the limits set by the host.
+Before [launch](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#execution), the backend checks that it can enforce the result.
+
+- **Linux** uses [namespaces and mounts](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#filesystem) to control which files the program sees.
+  [Seccomp](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#helper-and-hardening) limits system calls.
+- **macOS** applies a [Seatbelt profile](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md#host-and-policy) to each command.
+  A [`launchd` service](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md#process-ownership) tracks its processes.
+- **Windows** uses a dedicated account, a [restricted token and a Job Object](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#launch-and-process-ownership).
+  [Network access](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#network-lowering) and [named pipes](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#windows-command-policy) have separate rules.
+
 ## Isolation and licenses
 
-Cageforge uses [Linux namespaces and seccomp](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md),
-[macOS Seatbelt](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md)
-or [Windows accounts, tokens and Job Objects](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md).
 If the system cannot enforce a required restriction, Cageforge refuses to start the program.
 
 Cageforge uses the [Apache-2.0 license](https://github.com/m62624/cageforge/blob/main/LICENSE).
 Bubblewrap retains its [LGPL-2.1-or-later license](https://github.com/m62624/cageforge/blob/main/licenses/bubblewrap-COPYING).
 The [upstream record](https://github.com/m62624/cageforge/blob/main/UPSTREAM.md) describes the review of the OpenAI Codex sandbox.
-See the [charter](https://github.com/m62624/cageforge/blob/main/specs/0001-project-charter-and-licensing.md),
+See the [charter](https://github.com/m62624/cageforge/blob/main/specs/0001-project-charter-and-licensing.md#licensing-policy),
 [NOTICE](https://github.com/m62624/cageforge/blob/main/NOTICE) and [third-party notices](https://github.com/m62624/cageforge/blob/main/THIRD_PARTY_NOTICES.md).

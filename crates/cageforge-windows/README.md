@@ -46,23 +46,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The runner starts each command with a restricted token.
-A [Job Object](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)
-controls the process tree. See the [Windows backend](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md).
+## How it works
 
-## Windows named pipes
+The runner starts each command with a [restricted token](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#launch-and-process-ownership).
+A [Job Object](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) controls the process tree.
+Cageforge records changes to [file permissions](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#filesystem-transaction) so it can restore them after use.
 
-The backend refuses strict pipe isolation. If the sandbox token and the server's pipe permissions are sufficient,
-select `os_policy` in the [Windows section](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml).
-See the [Rust command](https://docs.rs/cageforge/latest/cageforge/#run-a-command) for the equivalent API.
+### Windows named pipes
 
-## Windows builds for network access
+The default [`strict` mode](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#windows-command-policy) blocks launch even when IP networking is off.
+Cageforge cannot isolate all user-created pipes on Windows.
+If you accept Windows pipe permissions, set `windows_named_pipe_mode = "os_policy"`
+in the [Windows profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml) or call `windows_os_pipes()` on the [Rust command](https://docs.rs/cageforge/latest/cageforge/#run-a-command).
+The command can then open any pipe that allows its token.
 
-Offline commands do not need a process security environment (PSEC).
-Direct and proxy connections require PSEC. Direct mode also requires host loopback support.
-For network access, review the [local socket setting](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#first-launch-and-local-ipc).
+### Windows builds for network access
 
+The backend selects the [network mode](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#network-lowering) from your IP rules.
+Windows Firewall and Windows Filtering Platform (WFP) block direct connections from the Offline account.
+In Proxy mode, the program must use the HTTP or SOCKS5 proxy to reach allowed destinations.
+
+| IP access | Account | Windows requirement |
+| --- | --- | --- |
+| Disabled | Offline | No process security environment (PSEC) required |
+| [Proxy](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml) for restricted destinations | Offline | PSEC and a verified route to the gateway |
+| [Direct](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/direct-network.toml) for unrestricted destinations | Online | PSEC 1.x (at least 1.1) with host loopback support |
+
+Proxy and Direct also require Windows to control [Unix domain sockets](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#first-launch-and-local-ipc) separately from named pipes.
+Set `unix_socket_mode = "enabled"` in the Windows network settings or call `windows_os_sockets()` on the Rust command.
+
+The backend checks the [required functions](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#requirements) before launch.
 If you get `windows_psec_unavailable`, check Microsoft's
 [Windows build table](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/os-version-support.md)
 and [network requirements](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/networking.md).
-The backend checks the functions available on your computer before launch.

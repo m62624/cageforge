@@ -52,6 +52,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-See [selectors and protected paths](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md).
+## How it works
+
+A matching [deny rule](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#security-invariants) takes priority.
+Otherwise, the most specific matching path determines read or write access.
+The [native backend](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#native-enforcement-boundary) checks the filesystem when it applies the rules.
+
 Use [cageforge-policy-compose](https://crates.io/crates/cageforge-policy-compose) to apply a host limit
 before you send the policy to a backend.

@@ -42,7 +42,9 @@ fn main() -> Result<(), CommandError> {
 }
 ```
 
-`with_argv` also keeps the working directory and environment.
-Construction checks the values. The backend checks access at launch.
-See the [command model](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md)
-and [run a command from Rust](https://docs.rs/cageforge/latest/cageforge/#run-a-command).
+## How it works
+
+[`with_argv`](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#commandrequest) replaces the program and arguments.
+It keeps the working directory, environment, streams and timeout.
+[`without_stdin`](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#stdiospec) disconnects input and keeps both output streams.
+The constructor checks the values. The backend checks access when you [run the command](https://docs.rs/cageforge/latest/cageforge/#run-a-command).

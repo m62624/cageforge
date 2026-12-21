@@ -57,6 +57,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+## How it works
+
+[`compose`](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md#composition-contract) checks the requested policy and the host limit separately.
+If the command requests write access and the host allows only reads, the result is read-only.
+For [external enforcement](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md#ownership-boundary), both policies must name the same owner.
+
 Pass the resulting `EffectiveSandbox` to [cageforge-backend-api](https://crates.io/crates/cageforge-backend-api).
 Keep the path context with the result that created it.
-The [composition rules](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md) also cover the environment and external ownership.

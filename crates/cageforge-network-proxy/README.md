@@ -53,7 +53,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 Construction does not contact the registry. Keep the key in the trusted bridge.
-The native backend supplies an authenticated stream and blocks direct connections.
-The gateway checks the exact address and port before it connects.
-See the [gateway contract](https://github.com/m62624/cageforge/blob/main/specs/0013-network-proxy.md)
-and [TOML limits](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml).
+
+## How it works
+
+The backend blocks direct connections and sends each request through an [authenticated stream](https://github.com/m62624/cageforge/blob/main/specs/0013-network-proxy.md#public-api-shape).
+The gateway resolves the host once per connection.
+It checks the [exact IP address and port](https://github.com/m62624/cageforge/blob/main/specs/0013-network-proxy.md#exact-address-invariant) before it connects.
+Use the [TOML limits](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml) to bound connections and wait times.

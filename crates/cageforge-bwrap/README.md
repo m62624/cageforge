@@ -34,8 +34,12 @@ fn main() {
 }
 ```
 
-[cageforge-linux](https://crates.io/crates/cageforge-linux) verifies the copy before use.
+## How it works
+
+By default, [cageforge-linux](https://crates.io/crates/cageforge-linux) checks the [system copy](https://github.com/m62624/cageforge/blob/main/specs/0015-bundled-bubblewrap.md#runtime-selection) first.
+If the system copy is missing or incompatible, the backend checks the [packaged copy](https://github.com/m62624/cageforge/blob/main/specs/0015-bundled-bubblewrap.md#security-invariants) against its SHA-256 digest.
+If the namespace check fails, the backend stops.
+
 The [Bubblewrap source](https://github.com/containers/bubblewrap/tree/v0.13.1)
 retains its [LGPL-2.1-or-later license](https://github.com/m62624/cageforge/blob/main/licenses/bubblewrap-COPYING).
-See the [source record](https://github.com/m62624/cageforge/blob/main/UPSTREAM.md#bundled-third-party-source)
-and [resource checks](https://github.com/m62624/cageforge/blob/main/specs/0015-bundled-bubblewrap.md).
+See the [source record](https://github.com/m62624/cageforge/blob/main/UPSTREAM.md#bundled-third-party-source).

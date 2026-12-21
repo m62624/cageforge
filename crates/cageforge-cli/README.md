@@ -165,12 +165,18 @@ This preview needs no toolchain. For a real build, add the
 [toolchain and cache paths](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#build-in-a-separate-workspace).
 On Windows, also select the [pipe policy](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#first-launch-and-local-ipc).
 
+## How it works
+
+The CLI applies the [settings for your system](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#execution-sequence) before it selects the final command.
+If the profile requires [approval](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#approval), the CLI checks it for that command before launch.
+On normal completion, `run` returns the [exit code](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#exit-status) of the program.
+
 ## Diagnostic reports
 
 Use `--diagnostic-trace` before `run` to show the stages of a failure.
 Add `=full` for successful runs too. Use `--diagnostic-format json` for machine reports.
 The program keeps its standard output and error streams.
-See [diagnostics by system](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md).
+See [how to read a failure report](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#reading-a-failure).
 
 For [approval before launch](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#preflight-approval-and-the-permission-request),
 review the request before you grant access.

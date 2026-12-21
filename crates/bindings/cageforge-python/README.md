@@ -37,7 +37,6 @@ Cageforge.check_toml(policy, context=RuntimeContext(workspace))
 ## Read the result
 
 Give `from_toml_file` an absolute path. The profile selects the system search program.
-The context managers close the child and the runtime when the block ends.
 
 ```python
 from pathlib import Path
@@ -60,5 +59,9 @@ For an async application, use `wait_for_async` to wait without blocking the even
 
 Keep any [approval decision](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#preflight-approval-and-the-permission-request)
 in the host. Catch `CageforgeConfigurationError` for invalid input.
-See the [Python API contract](https://github.com/m62624/cageforge/blob/main/specs/0021-cageforge-python-binding.md)
-for process errors, approval and cleanup.
+
+## How it works
+
+The [wheel](https://github.com/m62624/cageforge/blob/main/specs/0021-cageforge-python-binding.md#native-resource-layout) contains the native extension and helpers for one platform.
+On standard CPython, the extension releases the [GIL](https://github.com/m62624/cageforge/blob/main/specs/0021-cageforge-python-binding.md#interpreter-and-abi-contract) while it waits for a command.
+The nested `with` blocks [close the child](https://github.com/m62624/cageforge/blob/main/specs/0021-cageforge-python-binding.md#close-ordering) before they close the runtime.

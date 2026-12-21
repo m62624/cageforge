@@ -70,7 +70,7 @@ The [profile example](https://github.com/m62624/cageforge/blob/main/crates/cagef
 
 Use a launch plan to inspect a request before you start the program.
 The following example uses the same log and the terminal.
-If a profile requires approval, supply the [host grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md).
+If a profile requires approval, supply the [host grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#stable-identities).
 `None` cannot approve a request.
 
 ```rust,no_run
@@ -93,7 +93,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 For a custom backend, use [cageforge-backend-api](https://crates.io/crates/cageforge-backend-api).
-The [execution contract](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md) describes preparation and cleanup.
+
+## How it works
+
+A [runtime](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#one-command-or-a-reusable-policy) holds the permissions you can reuse.
+A launch plan pairs those permissions with one command and its streams.
+At [launch](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#execution), the native backend checks the request and takes control of the process tree.
 
 ## Native helpers
 
@@ -103,5 +108,5 @@ The downloaded crate still contains the resources.
 
 Use `Cageforge::helpers().resolve()` to check existing files without creating any.
 See the [custom directory example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/helpers.rs)
-and the [helper guide](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md)
+and the [helper guide](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#managing-helpers)
 for downloads, local builds and verification.

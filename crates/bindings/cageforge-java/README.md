@@ -76,6 +76,10 @@ fun main() {
 
 The two examples use the same search. Each launch gets its own sandbox.
 Use `CageforgeConfigurationException` for profile errors.
-See the [JVM contract](https://github.com/m62624/cageforge/blob/main/specs/0020-cageforge-java-binding.md)
-for native file checks, process cleanup and
-[approval](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#preflight-approval-and-the-permission-request).
+Keep [approval decisions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#preflight-approval-and-the-permission-request) in the host.
+
+## How it works
+
+The [JAR](https://github.com/m62624/cageforge/blob/main/specs/0020-cageforge-java-binding.md#native-bridge-and-distribution) selects the JNI library and helpers for your system and processor.
+The native library runs the command through the Rust backend.
+[Closing the child](https://github.com/m62624/cageforge/blob/main/specs/0020-cageforge-java-binding.md#concurrency-and-lifecycle) stops any remaining processes in its sandbox.

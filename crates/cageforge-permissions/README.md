@@ -56,7 +56,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+## How it works
+
+A [grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#stable-identities) applies to a specific tool, configuration and permission request.
 The host must apply the approved limits before launch.
-For persistent decisions, keep the [grant store](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md)
-outside the workspace. A different tool, configuration or permission set needs a new decision.
-To add access later, use a [new sandbox](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md).
+Keep the [grant store](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#storage) outside the workspace.
+To add access later, request a new grant and start a [new sandbox](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#security-contract).

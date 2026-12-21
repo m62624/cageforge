@@ -46,8 +46,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-This check starts no process. The native backend also checks the paths and system controls.
+## How it works
+
+During [preparation](https://github.com/m62624/cageforge/blob/main/specs/0011-backend-api-contract.md#preflight-behavior), the backend checks paths and system controls without starting the program.
 Use the same backend instance for `prepare` and `spawn`.
-Keep the child handle until the process tree stops.
-See the [backend contract](https://github.com/m62624/cageforge/blob/main/specs/0011-backend-api-contract.md)
-and the [Rust launch example](https://docs.rs/cageforge/latest/cageforge/#unified-execution-api).
+Keep the [child handle](https://github.com/m62624/cageforge/blob/main/specs/0011-backend-api-contract.md#process-ownership) until the process tree stops.
+See the [Rust launch example](https://docs.rs/cageforge/latest/cageforge/#unified-execution-api).

@@ -33,7 +33,9 @@ assert_eq!(win(r"C:\Reports\June.csv"), win("c:/reports/june.csv"));
 assert_ne!(posix("/Reports/June.csv"), posix("/reports/june.csv"));
 ```
 
-These comparisons do not open files or follow links.
-Use [cageforge-policy](https://crates.io/crates/cageforge-policy) for access rules.
-The native backend checks the actual filesystem.
-See the [path rules](https://github.com/m62624/cageforge/blob/main/specs/0005-shared-path-and-network-target-semantics.md).
+## How it works
+
+[`is_within`](https://github.com/m62624/cageforge/blob/main/specs/0005-shared-path-and-network-target-semantics.md#shared-path-contract) rejects either path if it contains a `..` component.
+It does not open files or follow links.
+Use [cageforge-policy](https://crates.io/crates/cageforge-policy) to set access rules.
+The [native backend](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#native-enforcement-boundary) checks the actual files at launch.

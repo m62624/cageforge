@@ -43,10 +43,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+## How it works
+
+[Bubblewrap](https://github.com/containers/bubblewrap) uses namespaces and mounts to control [which files the command sees](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#filesystem).
+The [launcher](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#helper-and-hardening) limits system calls with seccomp.
+When you restrict destinations, a [gateway](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#network-and-local-ipc) checks each connection.
+
 ## Linux requirements
 
-[Bubblewrap](https://github.com/containers/bubblewrap) sets up namespaces and mounts.
-The launcher applies seccomp rules. The host must support user namespaces.
+The host must support user namespaces.
 The packaged executable still needs compatible system libraries, including glibc and libcap.
 
 - For HTTPS, allow the server and the CA file. See the [curl example](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file).
@@ -54,6 +59,5 @@ The packaged executable still needs compatible system libraries, including glibc
   The kernel must support pathname checks in [Landlock ABI 9](https://docs.kernel.org/userspace-api/landlock.html).
   Offline commands without socket grants do not need this feature.
 
-See [cageforge-bwrap](https://crates.io/crates/cageforge-bwrap) for the packaged executable,
-[Linux enforcement](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md) for the system controls,
+See [cageforge-bwrap](https://crates.io/crates/cageforge-bwrap) for the packaged executable
 and [the execution API](https://docs.rs/cageforge/latest/cageforge/#unified-execution-api) to start a process.

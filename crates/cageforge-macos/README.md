@@ -42,14 +42,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+## How it works
+
+For each command, `/usr/bin/sandbox-exec` applies a separate [Seatbelt profile](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md#host-and-policy).
+A temporary [`launchd` service](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md#process-ownership) tracks the command and its descendants.
+When you restrict destinations, the command uses its own [network gateway](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md#network-and-local-ipc).
+
 ## macOS requirements
 
-Each command uses a temporary `launchd` service and `/usr/bin/sandbox-exec`.
 Seatbelt checks file access and the right to map executable code separately.
 For a tool outside the system runtime, specify its
 [executable directories](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#macos-executable-runtime-roots).
 An extra read rule alone can leave the program unable to load a library.
 
 Use a physical path without symbolic links for a custom helper directory.
-See the [macOS backend](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md)
-and [the execution API](https://docs.rs/cageforge/latest/cageforge/#unified-execution-api).
+See the [execution API](https://docs.rs/cageforge/latest/cageforge/#unified-execution-api) to start a process.

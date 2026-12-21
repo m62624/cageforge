@@ -47,7 +47,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 Expect `grep` on Linux and macOS and `findstr.exe` on Windows.
-Resolution applies inheritance and the selected platform settings.
-The host supplies the workspace at launch.
-See the [configuration rules](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md)
-or [use the profile from Rust](https://docs.rs/cageforge/latest/cageforge/#reuse-a-policy).
+
+## How it works
+
+The [resolver](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#resolution-rules) reads parent profiles from left to right.
+For each profile, it applies the common rules first and the [platform settings](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#configuration-boundary) next.
+A child profile can replace a rule for the same target.
+The host supplies the workspace when you [run the profile](https://docs.rs/cageforge/latest/cageforge/#reuse-a-policy).
