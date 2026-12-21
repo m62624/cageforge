@@ -460,3 +460,22 @@ Both indexes must change together on mutation, rollback, recovery and release.
 An indexed ancestor selects a candidate for identity, descriptor and ACE
 verification. The serialized version 1 array stays strictly ordered by native
 path key. Duplicate identities and noncanonical input fail before use.
+
+### ACL journal
+
+Under the capability mutation lock, a version 1 JSON snapshot may have a
+temporary suffix of NUL-delimited journal frames. Each frame carries a SHA-256
+chain over the previous digest (initially the snapshot digest) and its JSON
+payload. Integrity checks detect torn or reordered records. Trust comes from
+the protected installation and pinned file, never the digest. The runtime
+flushes and reads back each intent before the native change and records the
+verified outcome before proceeding. An unresolved intent requires the same
+live identity and descriptor recovery as a pending operation in a snapshot.
+Malformed frames fail closed. A failed write invalidates the session.
+
+Runtime and elevated setup decode the same records. At a successful session
+boundary, or before other state changes, atomic replacement checkpoints the
+validated state in the original JSON format. A crash can leave either a
+checkpoint or a replayable journal. An older reader must reject a suffix
+rather than silently use the old snapshot. No extra installation files or
+changes to uninstall ownership are required.

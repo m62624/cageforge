@@ -2,6 +2,9 @@
 
 //! Serialized capability-state model shared by runtime and elevated setup.
 
+#[path = "journal.rs"]
+pub(crate) mod journal;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -219,10 +222,7 @@ pub(crate) enum CapabilityStateError {
 
 impl CapabilityState {
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self, CapabilityStateError> {
-        let state: Self = serde_json::from_slice(bytes)
-            .map_err(|source| CapabilityStateError::Decode { source })?;
-        state.validate()?;
-        Ok(state)
+        Self::replay(bytes)
     }
 
     pub(crate) fn encode(&self) -> Result<Vec<u8>, CapabilityStateError> {

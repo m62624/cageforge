@@ -3,7 +3,7 @@
 //! Serialized multi-process access to protected capability-SID state.
 
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::windows::fs::MetadataExt;
 use std::os::windows::io::{FromRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
@@ -24,6 +24,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 use crate::ValidatedPathError;
 use crate::capability::lock::{CapabilityLock, CapabilityLockError};
+use crate::capability::state::journal::{self, Record};
 use crate::capability::state::{
     CAPABILITY_LOCK_NAME, CAPABILITY_STATE_NAME, CapabilityRole, CapabilityState,
     CapabilityStateError, ManagedAclObject, ManagedAclParent, MaterializedObject,
@@ -40,8 +41,15 @@ use crate::native_strings::wide_path;
 
 pub(crate) struct CapabilityStateSession<'store> {
     store: &'store CapabilityStateStore,
+    journal: Option<JournalWriter>,
+    failed: bool,
     lock: CapabilityLock,
     state: CapabilityState,
+}
+
+struct JournalWriter {
+    file: File,
+    digest: [u8; 32],
 }
 
 #[derive(Clone)]
@@ -130,6 +138,28 @@ pub(crate) enum CapabilityStateStoreError {
     ReadBackMismatch,
 }
 
+#[allow(unsafe_code)]
+fn verify_single_link(file: &File, path: &Path) -> Result<(), CapabilityStateStoreError> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &raw mut info) } == 0 {
+        return Err(CapabilityStateStoreError::Read {
+            path: path.to_owned(),
+            source: io::Error::last_os_error(),
+        });
+    }
+    if info.nNumberOfLinks != 1 {
+        return Err(CapabilityStateStoreError::Read {
+            path: path.to_owned(),
+            source: io::Error::other("journal must have a single link"),
+        });
+    }
+    Ok(())
+}
+
 impl CapabilityStateSession<'_> {
     pub(crate) fn owner_sid(&self) -> &str {
         &self.store.owner_sid
@@ -184,9 +214,15 @@ impl CapabilityStateSession<'_> {
         before: PersistedDacl,
         after: PersistedDacl,
     ) -> Result<(), CapabilityStateStoreError> {
+        self.ensure_journal()?;
         self.state
             .begin_acl_mutation(path, identity, before, after)?;
-        self.persist()
+        self.append(Record::Intent(Box::new(
+            self.state
+                .pending_acl_mutation
+                .clone()
+                .ok_or(CapabilityStateError::InvalidAclMutation)?,
+        )))
     }
 
     pub(crate) fn begin_inherited_acl_mutation(
@@ -197,9 +233,15 @@ impl CapabilityStateSession<'_> {
         after: PersistedDacl,
         parent: ManagedAclParent,
     ) -> Result<(), CapabilityStateStoreError> {
+        self.ensure_journal()?;
         self.state
             .begin_inherited_acl_mutation(path, identity, before, after, parent)?;
-        self.persist()
+        self.append(Record::Intent(Box::new(
+            self.state
+                .pending_acl_mutation
+                .clone()
+                .ok_or(CapabilityStateError::InvalidAclMutation)?,
+        )))
     }
 
     pub(crate) fn resolve_acl_mutation(
@@ -207,8 +249,11 @@ impl CapabilityStateSession<'_> {
         identity: &PersistedFileIdentity,
         actual: &PersistedDacl,
     ) -> Result<AclMutationRecovery, CapabilityStateStoreError> {
+        self.ensure_journal()?;
         let recovery = self.state.resolve_acl_mutation(identity, actual)?;
-        self.persist()?;
+        self.append(Record::Resolved {
+            applied: recovery == AclMutationRecovery::Next,
+        })?;
         Ok(recovery)
     }
 
@@ -217,8 +262,14 @@ impl CapabilityStateSession<'_> {
         path: &Path,
         identity: &PersistedFileIdentity,
     ) -> Result<(), CapabilityStateStoreError> {
+        self.ensure_journal()?;
         self.state.begin_inherited_acl_release(path, identity)?;
-        self.persist()
+        self.append(Record::Release(Box::new(
+            self.state
+                .pending_inherited_acl_release
+                .clone()
+                .ok_or(CapabilityStateError::InvalidAclMutation)?,
+        )))
     }
 
     pub(crate) fn resolve_inherited_acl_release(
@@ -226,9 +277,12 @@ impl CapabilityStateSession<'_> {
         identity: &PersistedFileIdentity,
         recovery: InheritedAclReleaseRecovery,
     ) -> Result<(), CapabilityStateStoreError> {
+        self.ensure_journal()?;
         self.state
             .resolve_inherited_acl_release(identity, recovery)?;
-        self.persist()
+        self.append(Record::Resolved {
+            applied: recovery == InheritedAclReleaseRecovery::Released,
+        })
     }
 
     pub(crate) fn managed_acl_objects(&self) -> impl Iterator<Item = &ManagedAclObject> {
@@ -333,13 +387,94 @@ impl CapabilityStateSession<'_> {
         self.persist()
     }
 
-    pub(crate) fn finish(self) -> Result<(), CapabilityStateStoreError> {
+    pub(crate) fn finish(mut self) -> Result<(), CapabilityStateStoreError> {
+        if self.journal.is_some() || self.failed {
+            self.persist()?;
+        }
         drop(self.lock);
         Ok(())
     }
 
-    fn persist(&self) -> Result<(), CapabilityStateStoreError> {
-        self.store.write_locked(&self.state)
+    fn persist(&mut self) -> Result<(), CapabilityStateStoreError> {
+        if self.failed {
+            return Err(CapabilityStateStoreError::ReadBackMismatch);
+        }
+        self.failed = true;
+        self.journal = None;
+        self.store.write_locked(&self.state)?;
+        self.failed = false;
+        Ok(())
+    }
+
+    fn ensure_journal(&mut self) -> Result<(), CapabilityStateStoreError> {
+        if self.failed {
+            return Err(CapabilityStateStoreError::ReadBackMismatch);
+        }
+        if self.journal.is_some() {
+            return Ok(());
+        }
+        let path = &self.store.state_path;
+        let pinned = ValidatedPath::open_for_journal(path).map_err(|source| {
+            CapabilityStateStoreError::UnsafeProtectedPath {
+                path: path.clone(),
+                source,
+            }
+        })?;
+        let file = pinned.try_clone_file().map_err(|source| {
+            CapabilityStateStoreError::ProtectedHandleClone {
+                path: path.clone(),
+                source,
+            }
+        })?;
+        let mut file = crate::setup::verification::paths::verify_open_protected_dacl(
+            file,
+            path,
+            &self.store.owner_sid,
+            false,
+        )?;
+        verify_single_link(&file, path)?;
+        let mut snapshot = Vec::new();
+        file.read_to_end(&mut snapshot)
+            .map_err(|source| CapabilityStateStoreError::Read {
+                path: path.clone(),
+                source,
+            })?;
+        if snapshot.contains(&0) || CapabilityState::decode(&snapshot)? != self.state {
+            return Err(CapabilityStateStoreError::ReadBackMismatch);
+        }
+        self.journal = Some(JournalWriter {
+            file,
+            digest: journal::digest(&snapshot),
+        });
+        Ok(())
+    }
+
+    fn append(&mut self, record: Record) -> Result<(), CapabilityStateStoreError> {
+        self.failed = true;
+        let journal = self
+            .journal
+            .as_mut()
+            .ok_or(CapabilityStateStoreError::ReadBackMismatch)?;
+        let (bytes, next) = journal::frame(&journal.digest, &record)?;
+        let mut actual = vec![0; bytes.len()];
+        let file = &mut journal.file;
+        let result = (|| -> io::Result<()> {
+            let start = file.stream_position()?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            file.seek(SeekFrom::Start(start))?;
+            file.read_exact(&mut actual)
+        })();
+        result.map_err(|source| CapabilityStateStoreError::Write {
+            path: self.store.state_path.clone(),
+            source,
+        })?;
+        if actual != bytes {
+            return Err(CapabilityStateStoreError::ReadBackMismatch);
+        }
+        journal.digest = next;
+        self.failed = false;
+        Ok(())
     }
 }
 
@@ -404,6 +539,8 @@ impl CapabilityStateStore {
         let state = self.read_locked()?;
         Ok(CapabilityStateSession {
             store: self,
+            journal: None,
+            failed: false,
             lock,
             state,
         })
@@ -509,7 +646,11 @@ impl CapabilityStateStore {
 
     fn read_locked(&self) -> Result<CapabilityState, CapabilityStateStoreError> {
         self.recover_missing_state_from_backup()?;
-        let state = self.read_protected_state(&self.state_path)?;
+        let bytes = self.read_protected_bytes(&self.state_path)?;
+        let state = CapabilityState::decode(&bytes)?;
+        if bytes.contains(&0) {
+            self.write_locked(&state)?;
+        }
         remove_stale_replacement(&self.state_path.with_extension("json.next"))?;
         remove_stale_replacement(&self.state_path.with_extension("json.backup"))?;
         Ok(state)

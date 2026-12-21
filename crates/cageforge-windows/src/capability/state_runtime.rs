@@ -960,6 +960,51 @@ mod tests {
     }
 
     #[test]
+    fn version_one_journal_replays_each_boundary_and_rejects_corruption() {
+        use crate::capability::state::journal::{Record, digest, frame};
+
+        let mut state = fresh_state();
+        let snapshot = state.encode().unwrap();
+        let mut bytes = snapshot.clone();
+        let mut previous = digest(&snapshot);
+        let mut sizes = Vec::new();
+        for i in 0..32u8 {
+            let path = PathBuf::from(format!(r"C:\Workspace\{i:02}"));
+            let id = PersistedFileIdentity::new(7, [i; 16]);
+            let before = empty_dacl(ACL_REVISION, false);
+            let after = empty_dacl(ACL_REVISION, true);
+            state
+                .begin_acl_mutation(path, id.clone(), before.clone(), after.clone())
+                .unwrap();
+            let intent = Record::Intent(Box::new(state.pending_acl_mutation.clone().unwrap()));
+            let (entry, next) = frame(&previous, &intent).unwrap();
+            bytes.extend_from_slice(&entry);
+            assert_eq!(CapabilityState::decode(&bytes).unwrap(), state);
+            let applied = i % 2 == 0;
+            state
+                .resolve_acl_mutation(&id, if applied { &after } else { &before })
+                .unwrap();
+            let (commit, next) = frame(&next, &Record::Resolved { applied }).unwrap();
+            bytes.extend_from_slice(&commit);
+            previous = next;
+            assert_eq!(CapabilityState::decode(&bytes).unwrap(), state);
+            sizes.push(bytes.len() - snapshot.len());
+        }
+        assert_eq!(sizes[31], sizes[15] * 2);
+        let checkpoint = state.encode().unwrap();
+        assert!(!checkpoint.contains(&0));
+        assert_eq!(CapabilityState::decode(&checkpoint).unwrap(), state);
+        for index in [snapshot.len() + 1, bytes.len() / 2, bytes.len() - 1] {
+            let mut corrupt = bytes.clone();
+            corrupt[index] ^= 1;
+            assert!(CapabilityState::decode(&corrupt).is_err());
+        }
+        assert!(CapabilityState::decode(&bytes[..bytes.len() - 1]).is_err());
+        bytes.extend_from_within(snapshot.len()..);
+        assert!(CapabilityState::decode(&bytes).is_err());
+    }
+
+    #[test]
     fn inherited_acl_release_removes_only_the_recorded_dependent_child() {
         let mut state = fresh_state();
         let parent_path = PathBuf::from(r"C:\Workspace");
