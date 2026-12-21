@@ -91,10 +91,19 @@ $acl = Get-Acl -LiteralPath $FixturePath -Audit
 $acl.AddAuditRule([Security.AccessControl.FileSystemAuditRule]::new($account.SID, 'ReadData', 'Failure'))
 $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($account.SID, 'ReadData', 'Deny'))
 Set-Acl -LiteralPath $FixturePath -AclObject $acl
-$allowed = Join-Path (Split-Path -LiteralPath $FixturePath) 'settings.ini'
-$readAcl = Get-Acl -LiteralPath $allowed -Audit
+# Earlier launches already enrolled settings.ini. Change only its audit
+# rules and check that the managed access descriptor survives byte for byte.
+$allowed = [IO.FileInfo]::new((Join-Path (Split-Path -LiteralPath $FixturePath) 'settings.ini'))
+$access = [Security.AccessControl.AccessControlSections]::Access
+$before = [IO.FileSystemAclExtensions]::GetAccessControl($allowed, $access)
+$readAcl = [IO.FileSystemAclExtensions]::GetAccessControl($allowed, [Security.AccessControl.AccessControlSections]::Audit)
 $readAcl.AddAuditRule([Security.AccessControl.FileSystemAuditRule]::new($account.SID, 'ReadData', 'Success'))
-Set-Acl -LiteralPath $allowed -AclObject $readAcl
+[IO.FileSystemAclExtensions]::SetAccessControl($allowed, $readAcl)
+$after = [IO.FileSystemAclExtensions]::GetAccessControl($allowed, $access)
+if ([Convert]::ToHexString($before.GetSecurityDescriptorBinaryForm()) -cne
+    [Convert]::ToHexString($after.GetSecurityDescriptorBinaryForm())) {
+    throw 'Installing the success audit rule changed the managed access descriptor.'
+}
 & auditpol.exe /set $user /include $subcategory /success:enable /failure:enable
 if ($LASTEXITCODE -ne 0) { throw "Enabling the test account's file-failure audit failed: $LASTEXITCODE" }
 # Include handle requests for the same disposable account. Restore removes
