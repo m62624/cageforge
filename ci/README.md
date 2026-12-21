@@ -7,15 +7,23 @@ Follow these steps to test a source checkout of [Cageforge](https://github.com/m
 
 Start in the repository root. Install Rust and Python 3.11 or later.
 On Linux, use a C compiler, `pkg-config` and the development files for `libcap`.
-The checkout contains the packaged Bubblewrap files. The other native executables need a local build.
+If the packaged Bubblewrap requires a newer glibc, rebuild it before you prepare the helpers.
+This Linux command replaces the executable and checksum for your processor in the checkout.
+
+```sh
+cargo run --locked --release -p cageforge-bwrap -- \
+  --output "crates/cageforge-bwrap/assets/linux-$(uname -m)/bwrap"
+```
+
+On all systems, build the native helpers and the CLI.
 
 ```sh
 python3 ci/dist/prepare-native-helpers.py
 cargo build --locked -p cageforge-cli
 ```
 
-The first command builds and verifies the native files for your host.
-Repeat it after changes to a helper or the workspace version.
+The Python script verifies the native files for your host.
+Repeat this step after changes to a helper or the workspace version.
 For a path dependency, point Cargo at `crates/cageforge` after this step.
 For published packages, follow the [installation guide](https://github.com/m62624/cageforge/blob/main/INSTALL.md).
 
@@ -32,6 +40,14 @@ python3 ci/routing/test-reuse.py
 python3 ci/routing/test-artifacts.py
 ```
 
+To inspect the log profile without running its command, use the Rust example.
+
+```sh
+cargo run --locked -p cageforge --features config --example profile -- crates/cageforge-config/examples/log.toml
+```
+
+Use `cargo run --locked -p cageforge-upstream-review -- check` to validate the
+[upstream review configuration](https://github.com/m62624/cageforge/blob/main/specs/0004-upstream-review-tool.md).
 For release changes, see [release checks](https://github.com/m62624/cageforge/tree/main/ci/release).
 The metadata checks use PyYAML and Node.js. The distribution checks use cargo-dist, jq and Ruby.
 
@@ -59,7 +75,8 @@ For all checks, use **Run workflow** with `scope=full`.
 ## Main and releases
 
 For a squash merge, the [verifier](https://github.com/m62624/cageforge/blob/main/ci/routing/reuse.py)
-checks the PR, its last successful run, both parents of the test merge and the resulting trees.
+checks the last run for the PR.
+It also checks both parents of the test merge and the resulting trees.
 A changed base, CI edits or missing evidence require another run.
 [Version synchronization](https://github.com/m62624/cageforge/blob/main/ci/release/release-sync.py) has separate checks.
 

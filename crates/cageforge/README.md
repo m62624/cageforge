@@ -13,7 +13,7 @@ On Windows, [check setup](https://docs.rs/cageforge-windows/latest/cageforge_win
 
 Start in the directory with [job.log](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log).
 The command can read the directory. It cannot change the files or use the network.
-On Windows, use `windows_os_pipes` only if you accept Windows pipe permissions.
+On Windows, check the path to System32. Use `windows_os_pipes` only if you accept Windows pipe permissions.
 
 ```rust,no_run
 use cageforge::{Cageforge, RunError};
@@ -42,7 +42,7 @@ An invalid request or a launch failure returns `RunError`.
 | --- | --- |
 | `output()` | Close input and capture up to 1 MiB per output stream. Check `stdout_truncated` and `stderr_truncated`. |
 | `status()` | Use the terminal and wait for the exit status. |
-| `spawn()` | Manage the pipes and the child. Read both output streams before you wait for a large result. |
+| `spawn()` | Manage the pipes and the child. For large results, read both output streams concurrently. |
 
 ## Reuse a policy
 

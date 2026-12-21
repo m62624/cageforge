@@ -44,7 +44,7 @@ cageforge-cli run -- /usr/bin/grep -n error job.log
 <details>
 <summary>Windows — find a line in a log with PowerShell</summary>
 
-Use this example only if Windows can control access to named pipes.
+Use this example only if you accept the Windows access rules for named pipes.
 The sandbox account can use pipes that allow access to its token.
 
 ```powershell
@@ -62,7 +62,7 @@ Look for `2:error: missing input`.
 | Task | Guide |
 | --- | --- |
 | Write an output file or make an HTTPS request | [CLI examples by system](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) |
-| Save permissions in a file | [TOML guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md) and [sample profiles](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md) |
+| Run the same search from a file | [TOML guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log) and [sample profiles](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md) |
 | Control access to local services | [Sockets and named pipes](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md) |
 | Ask for approval before launch | [Permission requests](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#preflight-approval-and-the-permission-request) |
 | Find the cause of a failed command | [Diagnostic reports](https://docs.rs/cageforge-cli/latest/cageforge_cli/#diagnostic-reports) |

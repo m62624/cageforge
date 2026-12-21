@@ -74,8 +74,8 @@ If you require strict pipe isolation, keep the default. Cageforge will refuse th
 ```powershell
 'pear', 'apple', 'banana' | Set-Content fruit.txt -Encoding ascii
 $system = "$env:SystemRoot\System32"
-cageforge-cli run --windows-os-pipes -- "$system\cmd.exe" /d /c type fruit.txt
 New-Item -ItemType Directory out
+cageforge-cli run --windows-os-pipes -- "$system\cmd.exe" /d /c type fruit.txt
 cageforge-cli run --windows-os-pipes --write ./out -- "$system\sort.exe" fruit.txt /o out\list.txt
 Get-Content out\list.txt
 ```
@@ -89,16 +89,10 @@ and an explicit choice to let Windows control local sockets (`--windows-os-socke
 
 ## Use a TOML file
 
-Read the [TOML guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md)
-or choose a [sample profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md).
-Use only files you trust. Follow the [log example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log)
-to prepare `job.log` and `log.toml`. On Windows, review the pipe setting first.
-
-```sh
-cageforge-cli explain --config log.toml
-cageforge-cli check --config log.toml
-cageforge-cli run --config log.toml
-```
+Follow the [TOML guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log)
+to run a search with `job.log` and `log.toml`.
+For other tasks, choose a [sample profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md).
+Use only files you trust.
 
 - `explain` shows the source and the permissions. It hides argument and environment values.
 - `check` tests native preparation without starting the program. It uses a system program if the profile has no command.
@@ -109,7 +103,23 @@ Use `--profile` to select a profile inside the file.
 Keep permission changes in the file when you use `--config`.
 An explicit path takes priority over `CAGEFORGE_CONFIG`.
 
+## Save a configuration
+
+```sh
+cageforge-cli profile
+cageforge-cli profile save log.toml --name review
+cageforge-cli profile list --saved
+cageforge-cli explain --saved review
+```
+
+`profile` shows your directory. `save` copies the whole file there.
+The original stays in place. Choose a new name to keep both versions.
+To update the saved copy, repeat the save command with `--replace`.
+Preset names and Windows device names are reserved. Unset `CAGEFORGE_CONFIG` before you use `--saved`.
+
 ## Inspect and export profiles
+
+On Windows, use PowerShell 7 to write `base.toml` in UTF-8.
 
 ```sh
 cageforge-cli profile list
@@ -152,22 +162,8 @@ cageforge-cli explain --config base.toml --profile rust -- cargo check
 ```
 
 This preview needs no toolchain. For a real build, add the
-[toolchain and cache paths](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#additional-files-and-runtime-directories).
+[toolchain and cache paths](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#build-in-a-separate-workspace).
 On Windows, also select the [pipe policy](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#first-launch-and-local-ipc).
-
-## Save a configuration
-
-```sh
-cageforge-cli profile
-cageforge-cli profile save log.toml --name review
-cageforge-cli profile list --saved
-cageforge-cli explain --saved review
-```
-
-`profile` shows your directory. `save` copies the whole file there.
-The original stays in place. Choose a new name to keep both versions.
-To update the saved copy, repeat the save command with `--replace`.
-Preset names and Windows device names are reserved. Unset `CAGEFORGE_CONFIG` before you use `--saved`.
 
 ## Diagnostic reports
 
