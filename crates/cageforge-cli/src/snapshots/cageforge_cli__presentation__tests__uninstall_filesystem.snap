@@ -1,0 +1,13 @@
+---
+source: crates/cageforge-cli/src/presentation.rs
+expression: rendered
+---
+cageforge-cli: [windows_setup_uninstall_filesystem_cleanup] The Windows setup filesystem cleanup could not be completed.
+  stage: cleanup
+  platform: windows
+  operation: uninstall_setup
+  decision source: unknown
+
+Keep the CLI and its permissions journal. If a managed file was renamed, restore its original name.
+For deleted NTFS files, retry in an elevated terminal under the same Windows account.
+  cageforge-cli setup uninstall
