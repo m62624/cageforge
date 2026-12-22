@@ -467,6 +467,15 @@ Recheck both parent names before accepting even a partial prefix. Discard
 that reader's results if either name changes. Ambiguous spellings,
 short-name candidates and streams retain the usual DOS and long-name checks.
 
+As in the frozen Windows ACL implementation, the open handle supplies
+the final name. Cageforge compares the entire normalized NT name for a
+batch child. It may compare the fresh UTF-16 result directly with the
+verified parent prefix, one separator and the exact child name. An
+ambiguous component or a different spelling takes the full validation
+path. Reused input storage must reject embedded NULs before CreateFileW.
+Neither the previous output length nor data beyond the current result
+can contribute to the comparison.
+
 Cageforge schedules contiguous groups of direct children independently
 in plan order. A short group or a pinned operation receives serial
 verification without disabling later groups.

@@ -35,7 +35,7 @@ pub(crate) struct ValidatedPath {
 pub(super) struct PathBuffers {
     input: Vec<u16>,
     output: Vec<u16>,
-    pub(super) nt_base: Option<PathBuf>,
+    pub(super) nt_base: Option<Vec<u16>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -131,7 +131,7 @@ impl ValidatedPath {
     // Bind the volume-relative spelling to the retained directory. If either
     // spelling is unavailable or ambiguous, use full DOS verification instead.
     #[allow(unsafe_code)]
-    pub(super) fn batch_name(&self) -> Option<PathBuf> {
+    pub(super) fn batch_name(&self) -> Option<Vec<u16>> {
         if !self.is_fixed_directory() {
             return None;
         }
@@ -162,8 +162,15 @@ impl ValidatedPath {
         {
             return None;
         }
-        Some(nt)
+        // Include the separator so a longer sibling prefix cannot match.
+        Some(
+            nt.as_os_str()
+                .encode_wide()
+                .chain([u16::from(b'\\')])
+                .collect(),
+        )
     }
+
     pub(super) fn open_acl_child(
         &self,
         path: &Path,
@@ -203,11 +210,7 @@ impl ValidatedPath {
         buffers: &mut PathBuffers,
         parent: Option<&Self>,
     ) -> Result<Self, ValidatedPathError> {
-        validate_lexical_path(path)?;
-        buffers.input.clear();
-        buffers
-            .input
-            .extend(path.as_os_str().encode_wide().chain(std::iter::once(0)));
+        buffers.encode(path)?;
         let handle = unsafe {
             CreateFileW(
                 buffers.input.as_ptr(),
@@ -232,18 +235,12 @@ impl ValidatedPath {
             && !is_directory
             && buffers.nt_base.is_some()
             && identity.volume_serial_number == directory.identity.volume_serial_number
-            && path.parent().map(Path::as_os_str) == Some(directory.final_path.as_os_str())
-            && let Some(name) = path.file_name()
-            && directory.final_path.join(name).as_os_str() == path.as_os_str()
-            && name
-                .to_str()
-                .is_some_and(|s| !s.contains(['~', ':', '/', '\\']) && !s.ends_with([' ', '.']))
-            && let Ok(actual) = buffers.query(path, true, |_, p, n| unsafe {
+            && let Some(name) = direct_leaf(path, &directory.final_path)
+            && let Ok(len) = buffers.read_units(path, true, |_, p, n| unsafe {
                 GetFinalPathNameByHandleW(handle.as_raw_handle() as _, p, n, VOLUME_NAME_NT)
             })
-            && let Some(base) = buffers.nt_base.as_ref()
-            && actual.file_name() == Some(name)
-            && actual.as_os_str() == base.join(name).as_os_str()
+            && let Some(base) = buffers.nt_base.as_deref()
+            && exact_nt_child(&buffers.output[..len], base, name)
         {
             return Ok(Self {
                 handle,
@@ -290,13 +287,45 @@ impl ValidatedPath {
 }
 
 impl PathBuffers {
-    #[allow(unsafe_code)]
+    fn encode(&mut self, path: &Path) -> Result<(), ValidatedPathError> {
+        if !path.is_absolute() {
+            return Err(ValidatedPathError::Relative {
+                path: path.to_owned(),
+            });
+        }
+        if contains_parent_traversal(path) {
+            return Err(ValidatedPathError::ParentTraversal {
+                path: path.to_owned(),
+            });
+        }
+        self.input.clear();
+        self.input.extend(path.as_os_str().encode_wide());
+        if self.input.contains(&0) {
+            return Err(ValidatedPathError::Nul {
+                path: path.to_owned(),
+            });
+        }
+        self.input.push(0);
+        Ok(())
+    }
+
     fn query(
         &mut self,
         path: &Path,
         final_name: bool,
-        mut read: impl FnMut(*const u16, *mut u16, u32) -> u32,
+        read: impl FnMut(*const u16, *mut u16, u32) -> u32,
     ) -> Result<PathBuf, ValidatedPathError> {
+        let len = self.read_units(path, final_name, read)?;
+        Ok(PathBuf::from(OsString::from_wide(&self.output[..len])))
+    }
+
+    #[allow(unsafe_code)]
+    fn read_units(
+        &mut self,
+        path: &Path,
+        final_name: bool,
+        mut read: impl FnMut(*const u16, *mut u16, u32) -> u32,
+    ) -> Result<usize, ValidatedPathError> {
         let invalid_length = || {
             if final_name {
                 ValidatedPathError::FinalPathLength {
@@ -330,9 +359,7 @@ impl PathBuffers {
                 });
             }
             if length < size {
-                return Ok(PathBuf::from(OsString::from_wide(
-                    &self.output[..length as usize],
-                )));
+                return Ok(length as usize);
             }
             capacity = length.checked_add(1).ok_or_else(invalid_length)? as usize;
         }
@@ -350,23 +377,23 @@ impl FilesystemObjectIdentity {
     }
 }
 
-fn validate_lexical_path(path: &Path) -> Result<(), ValidatedPathError> {
-    if !path.is_absolute() {
-        return Err(ValidatedPathError::Relative {
-            path: path.to_path_buf(),
-        });
-    }
-    if contains_parent_traversal(path) {
-        return Err(ValidatedPathError::ParentTraversal {
-            path: path.to_path_buf(),
-        });
-    }
-    if path.as_os_str().encode_wide().any(|value| value == 0) {
-        return Err(ValidatedPathError::Nul {
-            path: path.to_path_buf(),
-        });
-    }
-    Ok(())
+// Only exact verbatim spellings qualify. Component iteration would
+// normalize repeated separators and dot components before comparison.
+fn direct_leaf<'a>(path: &'a Path, directory: &Path) -> Option<&'a str> {
+    let suffix = path
+        .as_os_str()
+        .as_encoded_bytes()
+        .strip_prefix(directory.as_os_str().as_encoded_bytes())?
+        .strip_prefix(b"\\")?;
+    let name = std::str::from_utf8(suffix).ok()?;
+    (!name.is_empty() && !name.contains(['~', ':', '/', '\\']) && !name.ends_with([' ', '.']))
+        .then_some(name)
+}
+
+fn exact_nt_child(actual: &[u16], base: &[u16], name: &str) -> bool {
+    actual
+        .strip_prefix(base)
+        .is_some_and(|suffix| suffix.iter().copied().eq(name.encode_utf16()))
 }
 
 #[allow(unsafe_code)]
@@ -427,6 +454,56 @@ fn object_identity(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encoding_reuses_only_storage_and_rejects_invalid_names() {
+        let mut buffers = PathBuffers::default();
+        for path in ["a", r"C:\a\..\b", "C:\\a\0b"] {
+            assert!(buffers.encode(Path::new(path)).is_err());
+        }
+        for path in [r"C:\test\café", r"C:\j"] {
+            buffers.encode(Path::new(path)).unwrap();
+            assert_eq!(
+                buffers.input,
+                path.encode_utf16().chain([0]).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn only_exact_unambiguous_children_use_the_nt_name() {
+        let parent = Path::new(r"\\?\C:\dir");
+        for raw in [
+            r"\\?\C:\dir2\a",
+            r"\\?\C:\DIR\a",
+            r"\\?\C:\dir",
+            r"\\?\C:\dir\",
+            r"\\?\C:\dir\\a",
+            r"\\?\C:\dir\a\b",
+            r"\\?\C:\dir\file.",
+            r"\\?\C:\dir\a ",
+            r"\\?\C:\dir\a~1",
+            r"\\?\C:\dir\a:b",
+            r"\\?\C:\dir\a/b",
+            r"\\?\C:\dir\.\a",
+        ] {
+            assert_eq!(direct_leaf(Path::new(raw), parent), None, "{raw}");
+        }
+        let raw = PathBuf::from(OsString::from_wide(&[0xd801]));
+        assert!(direct_leaf(&parent.join(raw), parent).is_none());
+        let path = parent.join("Файл-🦀");
+        let leaf = direct_leaf(&path, parent).unwrap();
+        let base = r"\Device\HarddiskVolume3\dir\"
+            .encode_utf16()
+            .collect::<Vec<_>>();
+        let actual = r"\Device\HarddiskVolume3\dir\Файл-🦀"
+            .encode_utf16()
+            .collect::<Vec<_>>();
+        assert!(exact_nt_child(&actual, &base, leaf));
+        assert!(!exact_nt_child(&actual, &base, "файл-🦀"));
+        assert!(!exact_nt_child(&actual[..actual.len() - 1], &base, leaf));
+        assert!(!exact_nt_child(&actual[1..], &base, leaf));
+    }
 
     #[test]
     fn buffered_queries_retry_required_length_and_ignore_stale_tail() {
