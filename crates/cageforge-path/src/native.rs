@@ -48,6 +48,32 @@ fn native_os_key(value: &OsStr) -> NativeOsKey {
     value.to_os_string()
 }
 
+// An unambiguous verbatim drive path has the same components after
+// device expansion and lexical reconstruction. Borrow its ordinary
+// spelling for key construction without round-tripping the whole path.
+#[cfg(windows)]
+pub(crate) fn simple_drive_key(path: &Path) -> Option<Vec<NativeComponentKey>> {
+    let drive = path.to_str()?.strip_prefix(r"\\?\")?;
+    let [b'a'..=b'z' | b'A'..=b'Z', b':', b'\\', rest @ ..] = drive.as_bytes() else {
+        return None;
+    };
+    if rest.contains(&b':') || rest.contains(&b'/') {
+        return None;
+    }
+    // Count components during validation. The prefix and root each
+    // contribute one more entry than the components of the suffix.
+    let mut count = 2;
+    for component in rest.split(|b| *b == b'\\') {
+        if matches!(component, b"" | b"." | b"..") {
+            return None;
+        }
+        count += 1;
+    }
+    let mut key = Vec::with_capacity(count);
+    key.extend(Path::new(drive).components().map(component_key));
+    Some(key)
+}
+
 #[cfg(windows)]
 pub(crate) fn normalize_windows_device_path(path: &Path) -> Cow<'_, Path> {
     // Ordinary paths cannot have a device introducer. An ASCII prefix

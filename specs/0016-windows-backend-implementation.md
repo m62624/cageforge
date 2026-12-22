@@ -455,6 +455,76 @@ or a concurrent launch cannot vouch for a child's current descriptor. The
 installation lock serializes mutations while each launch retains its own
 policy, pinned roots and rollback evidence. No directory name implies a skip.
 
+Between writes, bounded readers may verify a contiguous prefix of
+regular files under the same pinned, managed parent with the same ACL
+template. Each reader opens each file, checks its identity, kind and live
+DACL, and revalidates the parent for inherited access. Each reader opens
+its own directory handle and verifies its identity and exact path against
+the pinned parent. A normalized NT name may confirm a direct child on the
+same fixed volume only when the parent's normalized DOS and NT names agree
+on the exact volume-relative path and the complete child name matches.
+Recheck both parent names before accepting even a partial prefix. Discard
+that reader's results if either name changes. Ambiguous spellings,
+short-name candidates and streams retain the usual DOS and long-name checks.
+
+Groups of siblings deeper under a pinned managed root stay serial.
+They may share name verification buffers. The exact parent spelling and
+ACL template must agree throughout the group. Pin the immediate directory
+independently and apply all direct-child name checks against that directory.
+For inherited access resolve the current managed ancestor, reopen it and
+verify its identity and live DACL for each file. An intermediate directory
+used for path validation never supplies the managed ACL for that group.
+
+As in the frozen Windows ACL implementation, the open handle supplies
+the final name. Cageforge compares the entire normalized NT name for a
+batch child. It may compare the fresh UTF-16 result directly with the
+verified parent prefix, one separator and the exact child name. An
+ambiguous component or a different spelling takes the full validation
+path. Reused input storage must reject embedded NULs before CreateFileW.
+Neither the previous output length nor data beyond the current result
+can contribute to the comparison.
+
+When ordered discovery runs overlap, preserve the first spelling of
+each native path key and merge every applicable trustee in discovery
+order. A stable sort can coalesce runs incrementally. The resulting
+operations still follow descending depth and native key order, with
+pinned roots before their continuations on equal keys.
+
+Cageforge schedules contiguous groups of direct children independently
+in plan order. A short group or a pinned operation receives serial
+verification without disabling later groups.
+The plan may index the positions of pinned parents. An index entry
+cannot establish identity, grant access or replace live verification.
+Bound speculative work after a partial group and resume verification
+with fresh handles at the next eligible group.
+
+The frozen setup code distributes work across write roots. Cageforge
+parallelizes only verification inside the locked plan. Reader counts
+may respond to the current sibling group, available processors, sampled
+idle time and repeated timings of fully verified equal-sized windows.
+Timing data is local to one plan. Missing or inconsistent load samples
+use the bounded processor and work limits. Reader counts never authorize
+reuse or affect the order of accepted files. A partial window supplies
+no throughput sample. All readers finish before the next mutation and
+before the child can start.
+
+Stop at the first unverified operation in plan order. Discard all later
+speculative results before processing that operation serially. A bounded
+retry on the remaining operations must use fresh handles and the current
+locked state. Rollback records from every accepted prefix and serial change
+stay in plan order. Each file retains its own path and identity. Adjacent
+rollback records may share immutable DACL storage only after independent
+verification and exact equality of the snapshot bytes and protection flag.
+All mutations stay serial and obey the same durable journal protocol.
+
+Backend construction may reuse the setup check for an empty named-pipe
+journal only while holding the local IPC lease acquired before reading the
+locked snapshot. A busy lease or a nonempty journal takes the regular
+verification and recovery path. The mutation lock is released before other
+setup checks. Each spawn reads current state again under that lock. The
+verified runner and manifest handles stay pinned and their security is
+checked again before use.
+
 Managed paths and volume/file identities are unique within the locked state.
 Both indexes must change together on mutation, rollback, recovery and release.
 An indexed ancestor selects a candidate for identity, descriptor and ACE
@@ -494,8 +564,12 @@ object kind. It merges roots and discovered objects in component order,
 then applies deeper levels first. A protected, unchanged descriptor needs
 no rollback record. Unprotected descendants retain rollback evidence because
 a parent change can propagate. Verification must detect duplicate ACEs,
-opposing modes, changed masks and changed inheritance flags even when it
-checks several trustees in one pass.
+unexpected opposing modes, changed masks and changed inheritance flags even
+when it checks several trustees in one pass. At an existing read-only
+boundary inside a writable root, the protected DACL must retain read access.
+Only the exact disjoint pair of policy read and execute allowance and write
+denial can share a trustee. Verify both before writing and on readback.
+An outer read grant stops at each nested restriction.
 
 Journal records cover new authorities, named-pipe recovery, creation,
 marker deletion and directory deletion. Each durable phase remains distinct.

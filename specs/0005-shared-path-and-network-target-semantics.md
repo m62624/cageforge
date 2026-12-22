@@ -41,6 +41,12 @@ UTF-16 remains distinct. The helpers never use filesystem I/O,
 canonicalization, or symlink resolution. A backend
 must perform those operations when it prepares a native enforcement boundary.
 
+Cageforge may build a Windows lexical key directly from a verbatim drive
+path, keeping the conversion inside the shared helper. This
+requires the same component boundaries, order and case folding as full
+lexical normalization. Ambiguous components and ill-formed UTF-16 retain
+the general conversion. A lexical match never establishes file identity.
+
 The shared helpers are used by policy filesystem matching, Unix-socket rules,
 command working-directory validation, config rule merging, policy-composition
 workspace ceilings, and upstream-review path validation. This keeps a path
