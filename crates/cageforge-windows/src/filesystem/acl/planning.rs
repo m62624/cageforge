@@ -10,7 +10,8 @@ use super::*;
 
 #[derive(Default)]
 struct Descendants {
-    paths: BTreeMap<NativePathKey, (PathBuf, usize)>,
+    paths: Vec<(NativePathKey, (PathBuf, usize))>,
+    settled: usize,
     rules: Vec<Vec<AclEntry>>,
     merged: BTreeMap<(usize, usize), usize>,
 }
@@ -24,30 +25,42 @@ impl Descendants {
         let id = self.rules.len();
         self.rules.push(root.entries.values().cloned().collect());
         visit_subtree(&root.path, excluded, |key, path| {
-            self.record(key, path, id);
-        })
+            self.paths.push((key, (path, id)));
+        })?;
+        // Discard overlapping names before another large scan. Waiting for
+        // geometric growth keeps disjoint small roots from sorting the full
+        // list once per root.
+        if self.paths.len() - self.settled >= self.settled {
+            self.coalesce();
+        }
+        Ok(())
     }
 
-    fn record(&mut self, key: NativePathKey, path: PathBuf, id: usize) {
-        use std::collections::btree_map::Entry;
-        match self.paths.entry(key) {
-            Entry::Vacant(slot) => {
-                slot.insert((path, id));
-            }
-            Entry::Occupied(mut slot) => {
-                let previous = slot.get_mut();
-                if previous.1 != id {
-                    previous.1 = *self.merged.entry((previous.1, id)).or_insert_with(|| {
+    fn coalesce(&mut self) {
+        if self.paths.len() == self.settled {
+            return;
+        }
+        // Equal keys must keep the first spelling and combine trustees in
+        // discovery order. dedup_by passes the later entry first.
+        self.paths.sort_by(|a, b| a.0.cmp(&b.0));
+        self.paths
+            .dedup_by(|(key, (_, id)), (prior, (_, previous))| {
+                if key != prior {
+                    return false;
+                }
+                if previous != id {
+                    *previous = *self.merged.entry((*previous, *id)).or_insert_with(|| {
                         let mut combined = PendingAclOperation::new(PathBuf::new());
-                        for index in [previous.1, id] {
+                        for index in [*previous, *id] {
                             combined.merge(self.rules[index].clone(), true, Vec::new(), Vec::new());
                         }
                         self.rules.push(combined.entries.into_values().collect());
                         self.rules.len() - 1
                     });
                 }
-            }
-        }
+                true
+            });
+        self.settled = self.paths.len();
     }
 }
 
@@ -110,6 +123,7 @@ impl PreparedAclPlan {
             }
             discovered.scan(root, &excluded)?;
         }
+        discovered.coalesce();
         let rules = discovered
             .rules
             .into_iter()
@@ -248,16 +262,46 @@ mod tests {
         for i in 0..100 {
             let path = PathBuf::from(format!(r"C:\root\{i}"));
             for id in 0..2 {
-                records.record(NativePathKey::new(&path), path.clone(), id);
+                records
+                    .paths
+                    .push((NativePathKey::new(&path), (path.clone(), id)));
             }
         }
+        records.coalesce();
         assert_eq!(records.rules.len(), 3);
         assert_eq!(records.paths.len(), 100);
-        for (_, id) in records.paths.values() {
+        for (_, (_, id)) in &records.paths {
             assert_eq!(*id, 2);
             assert_eq!(records.rules[*id].len(), 2);
             assert_eq!(records.rules[*id][0].mask, 3);
             assert_eq!(records.rules[*id][1].mask, 4);
         }
+    }
+
+    #[test]
+    fn coalescing_preserves_first_spelling_and_all_rules_across_scans() {
+        let mut records = Descendants::default();
+        for mask in [1, 2, 4] {
+            records.rules.push(vec![AclEntry::deny("S-1-5-21-1", mask)]);
+        }
+        let first = PathBuf::from(r"\\?\C:\root\Zulu");
+        for (path, id) in [
+            (first.clone(), 0),
+            (PathBuf::from(r"C:\root\Alpha"), 0),
+            (PathBuf::from(r"c:\ROOT\ZULU"), 1),
+            (PathBuf::from(r"C:\root\zulu"), 2),
+        ] {
+            records.paths.push((NativePathKey::new(&path), (path, id)));
+            if id == 1 {
+                records.coalesce();
+            }
+        }
+        records.coalesce();
+        records.coalesce();
+        assert_eq!(records.paths.len(), 2);
+        assert!(records.paths[0].0 < records.paths[1].0);
+        let (_, (path, id)) = &records.paths[1];
+        assert_eq!(path.as_os_str(), first.as_os_str());
+        assert_eq!(records.rules[*id][0].mask, 7);
     }
 }

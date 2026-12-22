@@ -484,6 +484,12 @@ path. Reused input storage must reject embedded NULs before CreateFileW.
 Neither the previous output length nor data beyond the current result
 can contribute to the comparison.
 
+When ordered discovery runs overlap, preserve the first spelling of
+each native path key and merge every applicable trustee in discovery
+order. A stable sort can coalesce runs incrementally. The resulting
+operations still follow descending depth and native key order, with
+pinned roots before their continuations on equal keys.
+
 Cageforge schedules contiguous groups of direct children independently
 in plan order. A short group or a pinned operation receives serial
 verification without disabling later groups.
