@@ -455,6 +455,15 @@ or a concurrent launch cannot vouch for a child's current descriptor. The
 installation lock serializes mutations while each launch retains its own
 policy, pinned roots and rollback evidence. No directory name implies a skip.
 
+Before any write, bounded readers may verify a continuous prefix of
+regular files under the same pinned, managed parent with the same ACL
+template. Each reader opens each file, checks its identity, kind and live
+DACL, and revalidates the parent for inherited access. Only a normalized
+handle name identical to the requested direct child on the same fixed
+volume may avoid a second long-name lookup. Short-name candidates and
+streams retain full validation. Only a completely verified prefix is
+accepted. Rollback records stay in plan order and all mutations stay serial.
+
 Backend construction may reuse the setup check for an empty named-pipe
 journal only while holding the local IPC lease acquired before reading the
 locked snapshot. A busy lease or a nonempty journal takes the regular

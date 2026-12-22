@@ -6,6 +6,7 @@ mod entries;
 mod materialization;
 mod planning;
 mod recovery;
+mod verification;
 
 use materialization::{
     MaterializedMissingPaths, recover_pending_materialization_removal, remove_materialized_object,
@@ -565,9 +566,9 @@ impl PreparedAclPlan {
         state: &mut CapabilityStateSession<'_>,
     ) -> Result<Vec<ValidatedPath>, FilesystemAclError> {
         let mut buffers = PathBuffers::default();
-        let mut applied = Vec::new();
+        let (verified, mut applied) = self.verify_unchanged_prefix(state)?.unwrap_or_default();
         let mut retained_paths = Vec::new();
-        for operation in self.operations {
+        for operation in self.operations.into_iter().skip(verified) {
             let reuse = operation.reuse;
             let operation = match operation.prepare(&mut buffers) {
                 Ok(Some(operation)) => operation,
@@ -616,7 +617,9 @@ impl PreparedAclOperation {
                 path: self.path.final_path().to_path_buf(),
             });
         }
-        if self.inherited_continuation && self.inherits_verified_managed_boundary(state, &before)? {
+        if self.inherited_continuation
+            && self.inherits_verified_managed_boundary(state, &before, None)?
+        {
             return unchanged();
         }
         let inherited_parent = if self.inherited_continuation {
@@ -724,6 +727,7 @@ impl PreparedAclOperation {
         &self,
         state: &CapabilityStateSession<'_>,
         descriptor: &PersistedDacl,
+        parent: Option<&ValidatedPath>,
     ) -> Result<bool, FilesystemAclError> {
         if descriptor.is_protected() {
             return Ok(false);
@@ -731,16 +735,29 @@ impl PreparedAclOperation {
         let Some(ancestor) = state.managed_ancestor(self.path.final_path()) else {
             return Ok(false);
         };
-        let ancestor_path = ValidatedPath::open_for_acl(ancestor.path())?;
-        let ancestor_identity = persisted_identity(&ancestor_path);
+        let fresh;
+        let ancestor_path = match parent {
+            Some(directory)
+                if directory.final_path().as_os_str() == ancestor.path().as_os_str()
+                    && self.path.final_path().parent().map(Path::as_os_str)
+                        == Some(ancestor.path().as_os_str())
+                    && directory.is_current_directory()? =>
+            {
+                directory
+            }
+            _ => {
+                fresh = ValidatedPath::open_for_acl(ancestor.path())?;
+                &fresh
+            }
+        };
+        let ancestor_identity = persisted_identity(ancestor_path);
         if &ancestor_identity != ancestor.identity() {
             return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch {
                 path: ancestor.path().to_path_buf(),
             }
             .into());
         }
-        let ancestor_current =
-            SecurityDescriptor::read(&ancestor_path)?.snapshot(&ancestor_path)?;
+        let ancestor_current = SecurityDescriptor::read(ancestor_path)?.snapshot(ancestor_path)?;
         if &ancestor_current != ancestor.current() {
             return Err(CapabilityStateTransitionError::AclBeforeMismatch {
                 path: ancestor.path().to_path_buf(),

@@ -176,7 +176,7 @@ impl AclOperation {
 }
 
 impl CompiledAcl {
-    fn new(
+    pub(super) fn new(
         entries: &[AclEntry],
         remove: &BTreeSet<String>,
         protect_dacl: bool,
@@ -208,7 +208,7 @@ impl CompiledAcl {
         })
     }
 
-    fn bind(
+    pub(super) fn bind(
         &self,
         path: ValidatedPath,
         pinned: bool,

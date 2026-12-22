@@ -3217,6 +3217,16 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                 first == repeated,
                 "unchanged walk rewrote the managed checkpoint at {files} files"
             );
+            if files == 0 {
+                // Files created after the boundary inherit its ACL. Exercise the
+                // batch and the long-name fallback without timing assertions.
+                for i in 0..1024 {
+                    fs::write(root.join(format!("later-{i}.txt")), b"inherited\r\n").unwrap();
+                }
+                fs::write(root.join("long~name.txt"), b"fallback\r\n").unwrap();
+                let inherited = launch("inherited", "later-512.txt", b"inherited\r\n");
+                assert!(launch("fallback", "long~name.txt", b"fallback\r\n") == inherited);
+            }
             if files == 1000 {
                 for _ in 0..2 {
                     assert!(launch("repeat", "job.log", b"ready\r\n") == first);
