@@ -116,14 +116,28 @@ fn verify_children(
     state: &CapabilityStateSession<'_>,
     parent: &ValidatedPath,
 ) -> Result<VerifiedPrefix, FilesystemAclError> {
+    // Independent opens avoid sharing the synchronous parent file object
+    // across workers. Keep the original directory pinned throughout.
+    let Ok(reader) = ValidatedPath::open_for_acl(parent.final_path()) else {
+        return Ok((0, Vec::new()));
+    };
+    if reader.identity() != parent.identity()
+        || !reader.is_current_directory()?
+        || reader.final_path().as_os_str() != parent.final_path().as_os_str()
+    {
+        return Ok((0, Vec::new()));
+    }
+    let parent = &reader;
     let mut buffers = PathBuffers::default();
+    buffers.nt_base = parent.batch_name();
+    let mut verified = 0;
     let mut records = Vec::new();
     let rules = CompiledAcl::new(entries, &BTreeSet::new(), true, &mut BTreeMap::new())?;
-    for (index, path) in paths.iter().enumerate() {
+    for path in paths {
         let child = match parent.open_acl_child(path, &mut buffers) {
             Ok(child) if !child.is_directory() => child,
-            Ok(_) => return Ok((index, records)),
-            Err(error) if error.is_not_found() => return Ok((index, records)),
+            Ok(_) => break,
+            Err(error) if error.is_not_found() => break,
             Err(error) => return Err(error.into()),
         };
         let op = rules.bind(child, false)?;
@@ -132,7 +146,7 @@ fn verify_children(
         if !op.is_current_managed_acl_snapshot(state, &identity, &original)?
             && !op.inherits_verified_managed_boundary(state, &original, Some(parent))?
         {
-            return Ok((index, records));
+            break;
         }
         // An ancestor change during rollback can affect inherited permissions.
         if !original.is_protected() {
@@ -142,8 +156,13 @@ fn verify_children(
                 original,
             });
         }
+        verified += 1;
     }
-    Ok((paths.len(), records))
+    // Revalidate even a partial prefix before accepting any of its records.
+    if buffers.nt_base.is_some() && parent.batch_name() != buffers.nt_base {
+        return Ok((0, Vec::new()));
+    }
+    Ok((verified, records))
 }
 
 #[cfg(test)]

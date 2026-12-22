@@ -17,7 +17,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo,
     GetDriveTypeW, GetFileInformationByHandleEx, GetFinalPathNameByHandleW, GetLongPathNameW,
-    OPEN_EXISTING, READ_CONTROL, VOLUME_NAME_DOS, WRITE_DAC,
+    OPEN_EXISTING, READ_CONTROL, VOLUME_NAME_DOS, VOLUME_NAME_NT, WRITE_DAC,
 };
 
 use windows_sys::Win32::System::WindowsProgramming::DRIVE_FIXED;
@@ -35,6 +35,7 @@ pub(crate) struct ValidatedPath {
 pub(super) struct PathBuffers {
     input: Vec<u16>,
     output: Vec<u16>,
+    pub(super) nt_base: Option<PathBuf>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -127,6 +128,42 @@ impl ValidatedPath {
             && object_identity(&self.final_path, self.raw_handle())? == self.identity)
     }
 
+    // Bind the volume-relative spelling to the retained directory. If either
+    // spelling is unavailable or ambiguous, use full DOS verification instead.
+    #[allow(unsafe_code)]
+    pub(super) fn batch_name(&self) -> Option<PathBuf> {
+        if !self.is_fixed_directory() {
+            return None;
+        }
+        let path = self.final_path();
+        let mut b = PathBuffers::default();
+        let dos = b
+            .query(path, true, |_, p, n| unsafe {
+                GetFinalPathNameByHandleW(self.raw_handle(), p, n, VOLUME_NAME_DOS)
+            })
+            .ok()?;
+        if dos.as_os_str() != path.as_os_str() {
+            return None;
+        }
+        let nt = b
+            .query(path, true, |_, p, n| unsafe {
+                GetFinalPathNameByHandleW(self.raw_handle(), p, n, VOLUME_NAME_NT)
+            })
+            .ok()?;
+        let device = nt.to_str()?.strip_prefix(r"\Device\HarddiskVolume")?;
+        let (id, suffix) = device.split_once('\\')?;
+        let (letter, relative) = path.to_str()?.strip_prefix(r"\\?\")?.split_once(r":\")?;
+        if id.is_empty()
+            || !id.bytes().all(|c| c.is_ascii_digit())
+            || letter.len() != 1
+            || relative.is_empty()
+            || relative != suffix
+            || relative.contains(['~', ':'])
+        {
+            return None;
+        }
+        Some(nt)
+    }
     pub(super) fn open_acl_child(
         &self,
         path: &Path,
@@ -191,6 +228,30 @@ impl ValidatedPath {
         let handle = unsafe { OwnedHandle::from_raw_handle(handle as RawHandle) };
         let is_directory = validate_object_kind(path, handle.as_raw_handle() as _)?;
         let identity = object_identity(path, handle.as_raw_handle() as _)?;
+        if let Some(directory) = parent
+            && !is_directory
+            && buffers.nt_base.is_some()
+            && identity.volume_serial_number == directory.identity.volume_serial_number
+            && path.parent().map(Path::as_os_str) == Some(directory.final_path.as_os_str())
+            && let Some(name) = path.file_name()
+            && directory.final_path.join(name).as_os_str() == path.as_os_str()
+            && name
+                .to_str()
+                .is_some_and(|s| !s.contains(['~', ':', '/', '\\']) && !s.ends_with([' ', '.']))
+            && let Ok(actual) = buffers.query(path, true, |_, p, n| unsafe {
+                GetFinalPathNameByHandleW(handle.as_raw_handle() as _, p, n, VOLUME_NAME_NT)
+            })
+            && let Some(base) = buffers.nt_base.as_ref()
+            && actual.file_name() == Some(name)
+            && actual.as_os_str() == base.join(name).as_os_str()
+        {
+            return Ok(Self {
+                handle,
+                final_path: path.to_path_buf(),
+                identity,
+                is_directory,
+            });
+        }
         let final_path = buffers.query(path, true, |_, out, len| unsafe {
             GetFinalPathNameByHandleW(handle.as_raw_handle() as _, out, len, VOLUME_NAME_DOS)
         })?;

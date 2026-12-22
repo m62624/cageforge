@@ -3224,6 +3224,8 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                     fs::write(root.join(format!("later-{i}.txt")), b"inherited\r\n").unwrap();
                 }
                 fs::write(root.join("long~name.txt"), b"fallback\r\n").unwrap();
+                let between = "later-401-Café-Пример.txt";
+                fs::write(root.join(between), b"between\r\n").unwrap();
                 let inherited = launch("inherited", "later-512.txt", b"inherited\r\n");
                 assert!(launch("fallback", "long~name.txt", b"fallback\r\n") == inherited);
 
@@ -3247,6 +3249,10 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                 let repaired = launch("repair", private[0], b"later-205-private.txt\r\n");
                 assert!(repaired != inherited);
                 assert!(launch("resume", private[1], b"later-870-private.txt\r\n") == repaired);
+                // The interrupted batch also contained an inherited Unicode
+                // sibling between repairs. Its read must not rewrite state.
+                assert!(launch("between", between, b"between\r\n") == repaired);
+                assert!(launch("after_repair", "long~name.txt", b"fallback\r\n") == repaired);
             }
             if files == 1000 {
                 for _ in 0..2 {

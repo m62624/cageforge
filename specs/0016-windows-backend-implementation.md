@@ -458,15 +458,21 @@ policy, pinned roots and rollback evidence. No directory name implies a skip.
 Between writes, bounded readers may verify a contiguous prefix of
 regular files under the same pinned, managed parent with the same ACL
 template. Each reader opens each file, checks its identity, kind and live
-DACL, and revalidates the parent for inherited access. Only a normalized
-handle name identical to the requested direct child on the same fixed
-volume may avoid a second long-name lookup. Short-name candidates and
-streams retain full validation. Stop at the first unverified operation in
-plan order. Discard all later speculative results before processing that
-operation serially. A bounded retry on the remaining operations must use
-fresh handles and the current locked state. Rollback records from every
-accepted prefix and serial change stay in plan order. All mutations stay
-serial and obey the same durable journal protocol.
+DACL, and revalidates the parent for inherited access. Each reader opens
+its own directory handle and verifies its identity and exact path against
+the pinned parent. A normalized NT name may confirm a direct child on the
+same fixed volume only when the parent's normalized DOS and NT names agree
+on the exact volume-relative path and the complete child name matches.
+Recheck both parent names before accepting even a partial prefix. Discard
+that reader's results if either name changes. Ambiguous spellings,
+short-name candidates and streams retain the usual DOS and long-name checks.
+
+Stop at the first unverified operation in plan order. Discard all later
+speculative results before processing that operation serially. A bounded
+retry on the remaining operations must use fresh handles and the current
+locked state. Rollback records from every accepted prefix and serial change
+stay in plan order. All mutations stay serial and obey the same durable
+journal protocol.
 
 Backend construction may reuse the setup check for an empty named-pipe
 journal only while holding the local IPC lease acquired before reading the
