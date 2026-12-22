@@ -325,6 +325,23 @@ impl CapabilityStateSession<'_> {
         })
     }
 
+    /// No descriptor was written. Until the final checkpoint a retry must
+    /// independently prove deletion again, even if other records were flushed.
+    pub(crate) fn retire_deleted_acl(
+        &mut self,
+        object: &ManagedAclObject,
+    ) -> Result<(), CapabilityStateStoreError> {
+        if self.managed_identity(object.identity()) != Some(object)
+            || self.pending_acl_path().is_some()
+            || self.pending_inherited_acl_release().is_some()
+        {
+            return Err(CapabilityStateError::InvalidAclMutation.into());
+        }
+        self.ensure_journal()?;
+        self.state.acl_objects.replace(object.path(), None)?;
+        Ok(())
+    }
+
     pub(crate) fn managed_acl_objects(&self) -> impl Iterator<Item = &ManagedAclObject> {
         self.state.acl_objects.paths.values()
     }

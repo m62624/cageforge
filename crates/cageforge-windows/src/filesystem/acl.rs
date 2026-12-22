@@ -4,6 +4,7 @@
 
 mod entries;
 mod materialization;
+mod ntfs;
 mod planning;
 mod recovery;
 

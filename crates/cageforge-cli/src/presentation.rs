@@ -91,10 +91,15 @@ impl Presentation {
         self.options.trace.is_some()
     }
 
-    pub(crate) fn report(&mut self, mut report: DiagnosticReport, untraced_text: Option<String>) {
+    pub(crate) fn report(
+        &mut self,
+        mut report: DiagnosticReport,
+        untraced_text: Option<String>,
+        hint: Option<String>,
+    ) {
         match self.options.format {
             DiagnosticFormat::Human => {
-                let text = match report.trace.take() {
+                let mut text = match report.trace.take() {
                     Some(trace) if self.options.trace == Some(TraceDetail::Full) => {
                         format!("{}\n\n{}", report.render_human(), styled_trace(&trace))
                     }
@@ -112,6 +117,10 @@ impl Presentation {
                     }
                     None => untraced_text.unwrap_or_else(|| report.render_human()),
                 };
+                if let Some(hint) = hint {
+                    text.push_str("\n\n");
+                    text.push_str(&hint);
+                }
                 self.diagnostic(&format!(
                     "{} {text}",
                     MessageStyle::Error.paint(&format!("{CLI_NAME}:"))

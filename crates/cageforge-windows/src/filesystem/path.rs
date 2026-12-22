@@ -146,9 +146,10 @@ impl ValidatedPath {
             )
         };
         if handle == INVALID_HANDLE_VALUE {
+            let code = unsafe { GetLastError() };
             return Err(ValidatedPathError::Open {
                 path: path.to_path_buf(),
-                code: unsafe { GetLastError() },
+                code,
             });
         }
         let handle = unsafe { OwnedHandle::from_raw_handle(handle as RawHandle) };

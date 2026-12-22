@@ -275,6 +275,10 @@ fn fixture_command(path: &Path) -> CommandSpec {
 }
 
 fn with_test_backend(timeout: Duration, check: impl FnOnce(&WindowsBackend, &Path)) {
+    with_test_setup(timeout, |backend, path, _| check(&backend, path));
+}
+
+fn with_test_setup(timeout: Duration, check: impl FnOnce(WindowsBackend, &Path, &WindowsSetup)) {
     let _guard = setup_test_lock();
     let temp = tempfile::tempdir().unwrap();
     let config = test_setup_config()
@@ -299,8 +303,7 @@ fn with_test_backend(timeout: Duration, check: impl FnOnce(&WindowsBackend, &Pat
             .unwrap(),
     )
     .unwrap();
-    check(&backend, temp.path());
-    drop(backend);
+    check(backend, temp.path(), &setup);
     setup
         .uninstall()
         .expect("clean up verified Windows fixture");
@@ -3024,6 +3027,64 @@ fn missing_process_security_environment_rejects_network_before_launch() {
             assert_eq!(fs::read(state).unwrap(), before);
         });
     }
+}
+
+#[test]
+fn uninstall_distinguishes_deleted_files_from_live_ids_and_replacements() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let subtree = root.join("temporary");
+    fs::create_dir(&subtree).unwrap();
+    let file = subtree.join("managed.txt");
+    let survivor = root.join("kept.txt");
+    fs::write(&file, b"temporary").unwrap();
+    fs::write(&survivor, b"kept").unwrap();
+    let before = volume_dacl::Snapshot::read(&survivor);
+    with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, temp, setup| {
+        let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
+        let cmd = CommandSpec::new(shell)
+            .unwrap()
+            .with_args(["/d", "/c", "exit 0"])
+            .unwrap();
+        let (command, effective, context) =
+            restricted_request_with_environment(root, cmd, EnvironmentSpec::inherit_core());
+        let prepared = backend
+            .prepare(BackendRequest::new(&command, &effective), &context)
+            .unwrap();
+        let mut child = backend.spawn(prepared).unwrap();
+        assert!(child.wait().unwrap().success());
+        drop(child);
+        drop(backend);
+
+        let moved = temp.join("moved.txt");
+        let link = temp.join("other-link.txt");
+        let managed = volume_dacl::Snapshot::read(&file);
+        let blocked = || {
+            assert!(matches!(
+                setup.uninstall(),
+                Err(WindowsSetupError::UninstallFilesystemCleanup { .. })
+            ));
+        };
+        fs::rename(&file, &moved).unwrap();
+        blocked();
+        assert_eq!(volume_dacl::Snapshot::read(&moved), managed);
+        fs::write(&file, b"replacement").unwrap();
+        let replacement = volume_dacl::Snapshot::read(&file);
+        blocked();
+        assert_eq!(volume_dacl::Snapshot::read(&file), replacement);
+        assert_eq!(fs::read(&file).unwrap(), b"replacement");
+        fs::remove_file(&file).unwrap();
+        fs::hard_link(&moved, &link).unwrap();
+        fs::remove_file(&moved).unwrap();
+        blocked();
+        assert_eq!(volume_dacl::Snapshot::read(&link), managed);
+        fs::remove_file(link).unwrap();
+        setup.uninstall().expect("deleted NTFS identity");
+        // The fixture repeats uninstall after this callback.
+    });
+    assert_eq!(volume_dacl::Snapshot::read(&survivor), before);
+    assert_eq!(fs::read(&survivor).unwrap(), b"kept");
+    assert!(!file.exists());
 }
 
 #[test]

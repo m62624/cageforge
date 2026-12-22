@@ -110,7 +110,7 @@ fn run_outcome() -> i32 {
                 }
                 let human = (report.trace.is_none() && presentation.is_human())
                     .then(|| cli::usage_text(&report, &arguments));
-                presentation.report(report, human);
+                presentation.report(report, human, None);
                 return error.exit_code();
             }
             let _ = error.print();
@@ -123,6 +123,11 @@ fn run_outcome() -> i32 {
         recorder.record(TraceOperation::ParseArguments, TraceOutcome::Completed);
         recorder
     });
+    #[cfg(target_os = "windows")]
+    let default_uninstall = matches!(
+        &cli.command,
+        Command::Setup(SetupCommand::Uninstall { helpers_dir: None })
+    );
     match execution::execute_inner(cli, recorder.as_mut(), &mut presentation) {
         Ok(code) => {
             if let Some(recorder) = recorder
@@ -140,15 +145,26 @@ fn run_outcome() -> i32 {
                     report = report.with_trace(recorder.finish());
                 }
             }
-            let human = (report.trace.is_none() && presentation.is_human()).then(|| match error {
-                CliError::MissingCommand
-                | CliError::InvalidOptions
-                | CliError::PermissionStoreConfirmationRequired => {
-                    cli::usage_text(&report, &arguments)
-                }
-                _ => error.render(),
-            });
-            presentation.report(report, human);
+            #[cfg(target_os = "windows")]
+            let hint = if default_uninstall && presentation.is_human() {
+                error.uninstall_hint(&mut report)
+            } else {
+                None
+            };
+            #[cfg(not(target_os = "windows"))]
+            let hint = None;
+            let human =
+                (hint.is_none() && report.trace.is_none() && presentation.is_human()).then(|| {
+                    match error {
+                        CliError::MissingCommand
+                        | CliError::InvalidOptions
+                        | CliError::PermissionStoreConfirmationRequired => {
+                            cli::usage_text(&report, &arguments)
+                        }
+                        _ => error.render(),
+                    }
+                });
+            presentation.report(report, human, hint);
             i32::from(error.exit_code())
         }
     }

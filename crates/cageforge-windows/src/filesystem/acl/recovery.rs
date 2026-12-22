@@ -3,6 +3,7 @@
 //! Resolve interrupted descriptor writes and restore managed ACLs in dependency order.
 
 use super::*;
+use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
 
 pub(super) fn recover_pending_acl_mutation(
     state: &mut CapabilityStateSession<'_>,
@@ -80,10 +81,19 @@ pub(super) fn restore_managed_acls(
         let mut restored = false;
         blockers.clear();
         for object in ready {
-            let outcome = if object.restore_parent().is_some() {
-                restore_inherited_managed_acl(state, &object)?
-            } else {
-                restore_managed_acl(state, &object)?
+            let outcome = match ValidatedPath::open_for_acl(object.path()) {
+                Ok(path) if object.restore_parent().is_some() => {
+                    restore_inherited_managed_acl(state, &object, path)?
+                }
+                Ok(path) => restore_managed_acl(state, &object, path)?,
+                Err(ValidatedPathError::Open {
+                    code: ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND,
+                    ..
+                }) if ntfs::confirmed_deleted(&object) => {
+                    state.retire_deleted_acl(&object)?;
+                    AclRestoreOutcome::Restored
+                }
+                Err(error) => return Err(error.into()),
             };
             match outcome {
                 AclRestoreOutcome::Restored => {
@@ -122,11 +132,11 @@ pub(super) fn restore_managed_acls(
 fn restore_inherited_managed_acl(
     state: &mut CapabilityStateSession<'_>,
     object: &ManagedAclObject,
+    path: ValidatedPath,
 ) -> Result<AclRestoreOutcome, FilesystemAclError> {
     let parent = object
         .restore_parent()
         .ok_or(CapabilityStateError::InvalidInheritedAclDependency)?;
-    let path = ValidatedPath::open_for_acl(object.path())?;
     let identity = persisted_identity(&path);
     if &identity != object.identity() {
         return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch {
@@ -234,8 +244,8 @@ fn rollback_inherited_acl_release(
 fn restore_managed_acl(
     state: &mut CapabilityStateSession<'_>,
     object: &ManagedAclObject,
+    path: ValidatedPath,
 ) -> Result<AclRestoreOutcome, FilesystemAclError> {
-    let path = ValidatedPath::open_for_acl(object.path())?;
     let identity = persisted_identity(&path);
     if &identity != object.identity() {
         return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch {
