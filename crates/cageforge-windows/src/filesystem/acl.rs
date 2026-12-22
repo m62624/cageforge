@@ -566,9 +566,28 @@ impl PreparedAclPlan {
         state: &mut CapabilityStateSession<'_>,
     ) -> Result<Vec<ValidatedPath>, FilesystemAclError> {
         let mut buffers = PathBuffers::default();
-        let (verified, mut applied) = self.verify_unchanged_prefix(state)?.unwrap_or_default();
+        let mut remaining = self.operations.into_iter();
+        let mut applied = Vec::new();
         let mut retained_paths = Vec::new();
-        for operation in self.operations.into_iter().skip(verified) {
+        // Permit one fresh batch after a single serial operation. A bounded
+        // retry avoids quadratic scans on a tree that needs many repairs.
+        let mut attempts = 2;
+        loop {
+            let mut verified = 0;
+            if attempts != 0 {
+                attempts -= 1;
+                match Self::verify_unchanged_prefix(remaining.as_slice(), state) {
+                    Ok(Some((count, mut batch))) => {
+                        applied.append(&mut batch);
+                        verified = count;
+                    }
+                    Ok(None) => attempts = 0,
+                    Err(error) => return Err(rollback(&applied, state, error)),
+                }
+            }
+            let Some(operation) = remaining.nth(verified) else {
+                break;
+            };
             let reuse = operation.reuse;
             let operation = match operation.prepare(&mut buffers) {
                 Ok(Some(operation)) => operation,

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Read-only validation before the first mutation. A batch is accepted only
-//! in full and in plan order. On a miss, the ordinary transaction starts at
-//! operation zero with no speculative state to undo.
+//! Validate a contiguous prefix between mutations. Stop at the first
+//! unverified file in plan order, discarding speculative later results.
+//! A retry must use new handles and the current transaction state.
 
 use super::*;
 
@@ -13,13 +13,13 @@ type VerifiedPrefix = (usize, Vec<AppliedAclOperation>);
 
 impl PreparedAclPlan {
     pub(super) fn verify_unchanged_prefix(
-        &self,
+        operations: &[AclOperation],
         state: &CapabilityStateSession<'_>,
     ) -> Result<Option<VerifiedPrefix>, FilesystemAclError> {
-        if self.operations.len() < MIN_BATCH {
+        if operations.len() < MIN_BATCH {
             return Ok(None);
         }
-        let first = &self.operations[0];
+        let first = &operations[0];
         let AclOperationPath::Discovered(path) = &first.path else {
             return Ok(None);
         };
@@ -33,7 +33,7 @@ impl PreparedAclPlan {
         if path.parent().map(Path::as_os_str) != Some(ancestor.path().as_os_str()) {
             return Ok(None);
         }
-        let Some(parent) = self.operations.iter().find_map(|op| match &op.path {
+        let Some(parent) = operations.iter().find_map(|op| match &op.path {
             AclOperationPath::Pinned(root)
                 if op.reuse && root.final_path().as_os_str() == ancestor.path().as_os_str() =>
             {
@@ -46,8 +46,7 @@ impl PreparedAclPlan {
         if !parent.is_fixed_directory() {
             return Ok(None);
         }
-        let paths = self
-            .operations
+        let paths = operations
             .iter()
             .map_while(|op| match &op.path {
                 AclOperationPath::Discovered(path)
@@ -75,7 +74,7 @@ impl PreparedAclPlan {
         let readers = reader_count(paths.len(), parallelism);
         let verify = |slice: &[&Path]| verify_children(slice, &declarations, state, parent);
         if readers == 1 {
-            return Ok(verify(&paths)?.map(|records| (paths.len(), records)));
+            return verify(&paths).map(Some);
         }
         std::thread::scope(|scope| {
             let mut tasks = Vec::with_capacity(readers);
@@ -86,19 +85,21 @@ impl PreparedAclPlan {
                     // The scope joins already started readers before serial retry.
                     return Ok(None);
                 };
-                tasks.push(task);
+                tasks.push((slice.len(), task));
             }
             let mut records = Vec::new();
-            for task in tasks {
-                let Some(mut batch) = task
+            let mut verified = 0;
+            for (len, task) in tasks {
+                let (count, mut batch) = task
                     .join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?
-                else {
-                    return Ok(None);
-                };
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
                 records.append(&mut batch);
+                verified += count;
+                if count < len {
+                    break;
+                }
             }
-            Ok(Some((paths.len(), records)))
+            Ok(Some((verified, records)))
         })
     }
 }
@@ -114,15 +115,15 @@ fn verify_children(
     entries: &[AclEntry],
     state: &CapabilityStateSession<'_>,
     parent: &ValidatedPath,
-) -> Result<Option<Vec<AppliedAclOperation>>, FilesystemAclError> {
+) -> Result<VerifiedPrefix, FilesystemAclError> {
     let mut buffers = PathBuffers::default();
     let mut records = Vec::new();
     let rules = CompiledAcl::new(entries, &BTreeSet::new(), true, &mut BTreeMap::new())?;
-    for path in paths {
+    for (index, path) in paths.iter().enumerate() {
         let child = match parent.open_acl_child(path, &mut buffers) {
             Ok(child) if !child.is_directory() => child,
-            Ok(_) => return Ok(None),
-            Err(error) if error.is_not_found() => return Ok(None),
+            Ok(_) => return Ok((index, records)),
+            Err(error) if error.is_not_found() => return Ok((index, records)),
             Err(error) => return Err(error.into()),
         };
         let op = rules.bind(child, false)?;
@@ -131,7 +132,7 @@ fn verify_children(
         if !op.is_current_managed_acl_snapshot(state, &identity, &original)?
             && !op.inherits_verified_managed_boundary(state, &original, Some(parent))?
         {
-            return Ok(None);
+            return Ok((index, records));
         }
         // An ancestor change during rollback can affect inherited permissions.
         if !original.is_protected() {
@@ -142,7 +143,7 @@ fn verify_children(
             });
         }
     }
-    Ok(Some(records))
+    Ok((paths.len(), records))
 }
 
 #[cfg(test)]

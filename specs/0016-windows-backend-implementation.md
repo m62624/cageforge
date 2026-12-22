@@ -455,14 +455,18 @@ or a concurrent launch cannot vouch for a child's current descriptor. The
 installation lock serializes mutations while each launch retains its own
 policy, pinned roots and rollback evidence. No directory name implies a skip.
 
-Before any write, bounded readers may verify a continuous prefix of
+Between writes, bounded readers may verify a contiguous prefix of
 regular files under the same pinned, managed parent with the same ACL
 template. Each reader opens each file, checks its identity, kind and live
 DACL, and revalidates the parent for inherited access. Only a normalized
 handle name identical to the requested direct child on the same fixed
 volume may avoid a second long-name lookup. Short-name candidates and
-streams retain full validation. Only a completely verified prefix is
-accepted. Rollback records stay in plan order and all mutations stay serial.
+streams retain full validation. Stop at the first unverified operation in
+plan order. Discard all later speculative results before processing that
+operation serially. A bounded retry on the remaining operations must use
+fresh handles and the current locked state. Rollback records from every
+accepted prefix and serial change stay in plan order. All mutations stay
+serial and obey the same durable journal protocol.
 
 Backend construction may reuse the setup check for an empty named-pipe
 journal only while holding the local IPC lease acquired before reading the

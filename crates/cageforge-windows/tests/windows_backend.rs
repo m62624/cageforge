@@ -3226,6 +3226,27 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                 fs::write(root.join("long~name.txt"), b"fallback\r\n").unwrap();
                 let inherited = launch("inherited", "later-512.txt", b"inherited\r\n");
                 assert!(launch("fallback", "long~name.txt", b"fallback\r\n") == inherited);
+
+                // Both new files require ACL changes, separated by inherited
+                // siblings. A retry must not skip the second change or lose
+                // either original descriptor during uninstall.
+                let private = ["later-205-private.txt", "later-870-private.txt"];
+                for name in private {
+                    let file = root.join(name);
+                    fs::write(&file, format!("{name}\r\n")).unwrap();
+                    let status = Command::new(shell.with_file_name("icacls.exe"))
+                        .arg(&file)
+                        .args(["/inheritance:r", "/grant:r"])
+                        .arg(format!("*{}:F", backend.setup().owner_sid()))
+                        .arg("*S-1-5-18:F")
+                        .status()
+                        .unwrap();
+                    assert!(status.success());
+                    originals.push((file.clone(), volume_dacl::Snapshot::read(&file)));
+                }
+                let repaired = launch("repair", private[0], b"later-205-private.txt\r\n");
+                assert!(repaired != inherited);
+                assert!(launch("resume", private[1], b"later-870-private.txt\r\n") == repaired);
             }
             if files == 1000 {
                 for _ in 0..2 {
