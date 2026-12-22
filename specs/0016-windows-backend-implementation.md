@@ -467,6 +467,14 @@ Recheck both parent names before accepting even a partial prefix. Discard
 that reader's results if either name changes. Ambiguous spellings,
 short-name candidates and streams retain the usual DOS and long-name checks.
 
+Groups of siblings deeper under a pinned managed root stay serial.
+They may share name verification buffers. The exact parent spelling and
+ACL template must agree throughout the group. Pin the immediate directory
+independently and apply all direct-child name checks against that directory.
+For inherited access resolve the current managed ancestor, reopen it and
+verify its identity and live DACL for each file. An intermediate directory
+used for path validation never supplies the managed ACL for that group.
+
 As in the frozen Windows ACL implementation, the open handle supplies
 the final name. Cageforge compares the entire normalized NT name for a
 batch child. It may compare the fresh UTF-16 result directly with the

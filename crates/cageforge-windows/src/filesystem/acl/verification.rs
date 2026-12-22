@@ -5,6 +5,7 @@
 //! A retry must use new handles and the current transaction state.
 
 use std::ffi::OsString;
+use std::path::Component;
 use std::time::Instant;
 
 use super::readers::{FILES_PER_READER, ReaderBudget};
@@ -19,6 +20,11 @@ pub(super) struct Schedule {
     // Entries after the current group, counted from the end of the plan.
     after: usize,
     window: usize,
+}
+
+enum ParentRole {
+    Managed,
+    NameOnly,
 }
 
 type VerifiedPrefix = (usize, Vec<AppliedAclOperation>);
@@ -84,9 +90,9 @@ impl Schedule {
         let Some(ancestor) = state.managed_ancestor(path) else {
             return Ok(None);
         };
-        if path.parent().map(Path::as_os_str) != Some(ancestor.path().as_os_str()) {
+        let Some(directory) = path.parent() else {
             return Ok(None);
-        }
+        };
         let Some(op) = self
             .parents
             .get(ancestor.path().as_os_str())
@@ -104,14 +110,19 @@ impl Schedule {
         {
             return Ok(None);
         }
+        // A nested directory can pin a spelling, never an ACL grant. Only a
+        // direct managed parent can participate in inherited verification.
+        let direct = directory.as_os_str() == parent.final_path().as_os_str();
+        if !direct && !nested_group(directory, parent.final_path()) {
+            return Ok(None);
+        }
         let paths = operations[..limit]
             .iter()
             .map_while(|op| match &op.path {
                 AclOperationPath::Discovered(path)
                     if Rc::ptr_eq(rules, &op.rules)
                         && !op.reuse
-                        && path.parent().map(Path::as_os_str)
-                            == Some(parent.final_path().as_os_str()) =>
+                        && path.parent().map(Path::as_os_str) == Some(directory.as_os_str()) =>
                 {
                     Some(path.as_path())
                 }
@@ -128,8 +139,26 @@ impl Schedule {
             .iter()
             .map(|e| e.declaration.clone())
             .collect::<Vec<_>>();
+        if !direct {
+            // Nested verification opens the same managed ancestor for each
+            // inherited file. Keep these opens serial while amortizing name
+            // validation on the independently pinned immediate directory.
+            let Ok(pinned) = ValidatedPath::open_for_acl(directory) else {
+                return Ok(None);
+            };
+            if !pinned.is_fixed_directory()
+                || pinned.final_path().as_os_str() != directory.as_os_str()
+                || !pinned.is_current_directory()?
+            {
+                return Ok(None);
+            }
+            return verify_children(&paths, &declarations, state, &pinned, ParentRole::NameOnly)
+                .map(Some);
+        }
         let readers = budget.select(paths.len());
-        let verify = |slice: &[&Path]| verify_children(slice, &declarations, state, parent);
+        let verify = |slice: &[&Path]| {
+            verify_children(slice, &declarations, state, parent, ParentRole::Managed)
+        };
         if readers == 1 {
             return verify(&paths).map(Some);
         }
@@ -187,11 +216,23 @@ fn sibling_count(operations: &[AclOperation], window: usize) -> usize {
         .count()
 }
 
+// A one-reader retry must remain eligible so a successful prefix can
+// grow the next window after a repair.
+fn nested_group(directory: &Path, root: &Path) -> bool {
+    directory.strip_prefix(root).is_ok_and(|suffix| {
+        !suffix.as_os_str().is_empty()
+            && suffix
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)))
+    })
+}
+
 fn verify_children(
     paths: &[&Path],
     entries: &[AclEntry],
     state: &CapabilityStateSession<'_>,
     parent: &ValidatedPath,
+    role: ParentRole,
 ) -> Result<VerifiedPrefix, FilesystemAclError> {
     // Independent opens avoid sharing the synchronous parent file object
     // across workers. Keep the original directory pinned throughout.
@@ -205,6 +246,10 @@ fn verify_children(
         return Ok((0, Vec::new()));
     }
     let parent = &reader;
+    let managed_parent = match role {
+        ParentRole::Managed => Some(parent),
+        ParentRole::NameOnly => None,
+    };
     let mut buffers = PathBuffers::default();
     buffers.nt_base = parent.batch_name();
     let mut verified = 0;
@@ -221,7 +266,7 @@ fn verify_children(
         let original = op.original.snapshot(&op.path)?;
         let identity = persisted_identity(&op.path);
         if !op.is_current_managed_acl_snapshot(state, &identity, &original)?
-            && !op.inherits_verified_managed_boundary(state, &original, Some(parent))?
+            && !op.inherits_verified_managed_boundary(state, &original, managed_parent)?
         {
             break;
         }
@@ -299,6 +344,22 @@ mod tests {
         let mut schedule = Schedule::new(ops);
         schedule.parents.insert(OsString::from("root"), 1);
         schedule
+    }
+
+    #[test]
+    fn nested_groups_require_a_strict_descendant_of_the_pinned_root() {
+        let root = Path::new(r"\\?\C:\project");
+        let nested = root.join(r"src\lib");
+        assert!(nested_group(&nested, root));
+        assert!(!nested_group(root, root));
+        for other in [
+            r"\\?\C:\project2\src",
+            r"\\?\D:\project\src",
+            r"\\?\C:\project\..\other",
+            r"\\?\C:\project\.\src",
+        ] {
+            assert!(!nested_group(Path::new(other), root));
+        }
     }
 
     #[test]
