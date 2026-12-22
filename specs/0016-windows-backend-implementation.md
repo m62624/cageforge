@@ -498,8 +498,10 @@ Stop at the first unverified operation in plan order. Discard all later
 speculative results before processing that operation serially. A bounded
 retry on the remaining operations must use fresh handles and the current
 locked state. Rollback records from every accepted prefix and serial change
-stay in plan order. All mutations stay serial and obey the same durable
-journal protocol.
+stay in plan order. Each file retains its own path and identity. Adjacent
+rollback records may share immutable DACL storage only after independent
+verification and exact equality of the snapshot bytes and protection flag.
+All mutations stay serial and obey the same durable journal protocol.
 
 Backend construction may reuse the setup check for an empty named-pipe
 journal only while holding the local IPC lease acquired before reading the

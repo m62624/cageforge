@@ -30,6 +30,7 @@ use std::os::windows::fs::MetadataExt;
 use std::os::windows::io::{FromRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use cageforge_path::{NativePathKey, NativeRootIndex, is_within, paths_equal};
 use thiserror::Error;
@@ -356,7 +357,7 @@ pub(crate) struct AclRestoreBlocker {
 struct AppliedAclOperation {
     path: PathBuf,
     identity: PersistedFileIdentity,
-    original: PersistedDacl,
+    original: Arc<PersistedDacl>,
 }
 
 struct LocalAcl(*mut ACL);
@@ -629,7 +630,7 @@ impl PreparedAclOperation {
         let rollback_record = || AppliedAclOperation {
             path: self.path.final_path().to_owned(),
             identity: identity.clone(),
-            original: before.clone(),
+            original: Arc::new(before.clone()),
         };
         // Unprotected children can change indirectly when restoring an ancestor.
         // An unchanged protected DACL needs no rollback allocation.
@@ -1377,7 +1378,7 @@ impl AppliedAclOperation {
             .into());
         }
         let current = SecurityDescriptor::read(&path)?.snapshot(&path)?;
-        let target = &self.original;
+        let target = self.original.as_ref();
         if &current == target {
             return Ok(());
         }

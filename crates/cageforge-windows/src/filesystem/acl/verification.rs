@@ -208,7 +208,7 @@ fn verify_children(
     let mut buffers = PathBuffers::default();
     buffers.nt_base = parent.batch_name();
     let mut verified = 0;
-    let mut records = Vec::new();
+    let mut records = Vec::<AppliedAclOperation>::new();
     let rules = CompiledAcl::new(entries, &BTreeSet::new(), true, &mut BTreeMap::new())?;
     for path in paths {
         let child = match parent.open_acl_child(path, &mut buffers) {
@@ -227,8 +227,9 @@ fn verify_children(
         }
         // An ancestor change during rollback can affect inherited permissions.
         if !original.is_protected() {
+            let original = rollback_snapshot(records.last().map(|r| &r.original), original);
             records.push(AppliedAclOperation {
-                path: op.path.final_path().to_owned(),
+                path: op.path.into_final_path(),
                 identity,
                 original,
             });
@@ -242,9 +243,36 @@ fn verify_children(
     Ok((verified, records))
 }
 
+// Only the storage for an already verified snapshot can be shared.
+// The per-file identity, path and position in the rollback sequence are unique.
+fn rollback_snapshot(
+    previous: Option<&Arc<PersistedDacl>>,
+    current: PersistedDacl,
+) -> Arc<PersistedDacl> {
+    match previous {
+        Some(snapshot) if snapshot.as_ref() == &current => Arc::clone(snapshot),
+        _ => Arc::new(current),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rollback_shares_only_identical_snapshots() {
+        let empty = |revision, protected| {
+            PersistedDacl::new(vec![revision, 0, 8, 0, 0, 0, 0, 0], protected).unwrap()
+        };
+        let first = rollback_snapshot(None, empty(2, false));
+        let same = rollback_snapshot(Some(&first), empty(2, false));
+        assert!(Arc::ptr_eq(&first, &same));
+        for other in [empty(4, false), empty(2, true)] {
+            let different = rollback_snapshot(Some(&first), other.clone());
+            assert!(!Arc::ptr_eq(&first, &different));
+            assert_eq!(*different, other);
+        }
+    }
 
     fn siblings(paths: &[(&str, usize)]) -> Vec<AclOperation> {
         let rules = Rc::new(CompiledAcl {

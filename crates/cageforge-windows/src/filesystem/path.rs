@@ -93,6 +93,10 @@ impl ValidatedPath {
         &self.final_path
     }
 
+    pub(super) fn into_final_path(self) -> PathBuf {
+        self.final_path
+    }
+
     pub(crate) fn raw_handle(&self) -> windows_sys::Win32::Foundation::HANDLE {
         self.handle.as_raw_handle() as _
     }
