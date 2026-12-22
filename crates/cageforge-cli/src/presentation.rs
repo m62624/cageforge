@@ -91,10 +91,15 @@ impl Presentation {
         self.options.trace.is_some()
     }
 
-    pub(crate) fn report(&mut self, mut report: DiagnosticReport, untraced_text: Option<String>) {
+    pub(crate) fn report(
+        &mut self,
+        mut report: DiagnosticReport,
+        untraced_text: Option<String>,
+        hint: Option<String>,
+    ) {
         match self.options.format {
             DiagnosticFormat::Human => {
-                let text = match report.trace.take() {
+                let mut text = match report.trace.take() {
                     Some(trace) if self.options.trace == Some(TraceDetail::Full) => {
                         format!("{}\n\n{}", report.render_human(), styled_trace(&trace))
                     }
@@ -112,6 +117,10 @@ impl Presentation {
                     }
                     None => untraced_text.unwrap_or_else(|| report.render_human()),
                 };
+                if let Some(hint) = hint {
+                    text.push_str("\n\n");
+                    text.push_str(&hint);
+                }
                 self.diagnostic(&format!(
                     "{} {text}",
                     MessageStyle::Error.paint(&format!("{CLI_NAME}:"))
@@ -422,6 +431,60 @@ fn styled_trace(trace: &DiagnosticTrace) -> String {
 ))]
 mod tests {
     use super::*;
+
+    // Exercise the renderer without uninstalling the machine's Windows setup.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn uninstall_guidance_follows_the_diagnostic_and_trace() {
+        use crate::CliError;
+        use cageforge::{HelperError, WindowsSetupError};
+
+        let directory = tempfile::tempdir().unwrap();
+        let untrusted =
+            CliError::WindowsSetup(WindowsSetupError::NativeHelpers(HelperError::Untrusted));
+        let cleanup = CliError::WindowsSetup(WindowsSetupError::UninstallFilesystemCleanup {
+            source: Box::new(io::Error::other("fixture")),
+        });
+        for (name, error, trace) in [
+            ("uninstall_filesystem", &cleanup, None),
+            ("uninstall_helpers", &untrusted, None),
+            (
+                "uninstall_helpers_compact",
+                &untrusted,
+                Some(TraceDetail::Compact),
+            ),
+            (
+                "uninstall_helpers_full",
+                &untrusted,
+                Some(TraceDetail::Full),
+            ),
+        ] {
+            let path = directory.path().join(name);
+            let mut presentation = Presentation::new(PresentationOptions {
+                format: DiagnosticFormat::Human,
+                color: ColorMode::Never,
+                file: Some(path.clone()),
+                log: None,
+                trace,
+            });
+            let mut report = error.diagnostic_report();
+            if let Some(mut recorder) = presentation.recorder() {
+                recorder.record(TraceOperation::ParseArguments, TraceOutcome::Started);
+                recorder.record(TraceOperation::ParseArguments, TraceOutcome::Completed);
+                recorder.record(TraceOperation::Setup, TraceOutcome::Started);
+                recorder.record(TraceOperation::Setup, TraceOutcome::Failed);
+                recorder.record_failure(&report);
+                let mut trace = recorder.finish();
+                // Execution IDs depend on which tests ran first.
+                trace.execution_id = 1;
+                report = report.with_trace(trace);
+            }
+            let hint = error.uninstall_hint(&mut report);
+            presentation.report(report, None, hint);
+            let rendered = std::fs::read_to_string(path).unwrap();
+            insta::assert_snapshot!(name, rendered);
+        }
+    }
 
     #[test]
     fn unsuccessful_workload_keeps_the_original_trace_color() {

@@ -240,6 +240,19 @@ Reconcile interrupted writes and restore inherited boundaries in dependency
 order. A changed identity or unrelated descriptor blocks restoration.
 Never remove another policy's permissions as a side effect.
 
+On uninstall only, a missing path can retire a settled ACL record when
+the original file identity is proven absent. On local NTFS 3.1, require
+a read-only query on the recorded volume and check the original file
+reference against the [in-use NTFS records](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_get_ntfs_file_record).
+A lower occupied slot or a different live sequence at the same slot
+establishes absence. No file is modified in this case. An unavailable
+volume, insufficient rights, ambiguous metadata, a renamed file, or
+another live link must leave cleanup incomplete. A replacement at the
+original path still fails the ordinary identity check. Retain the record
+until the final atomic checkpoint. Interrupted cleanup repeats the proof.
+This rule does not resolve pending mutations or missing materialization
+markers. A volume query may require an elevated shell under the same owner.
+
 For missing paths, persist the creation intent and exact protected descriptor
 before creating each component. Verify marker contents and pin marker and
 directory identities through the child lifetime. Record removal separately.
@@ -419,6 +432,7 @@ review includes:
 | `windows-sandbox-rs/src/desktop.rs` | Private desktop for each launch | Private desktop is mandatory |
 | `windows-sandbox-rs/src/identity.rs`, `setup.rs`, and setup helper | Versioned users, protected credentials, ACL/firewall reconciliation | Upstream fixed account names become user-SID-scoped Cageforge identities; library does not silently launch weaker fallback |
 | `windows-sandbox-rs/src/acl.rs`, `acl_tests.rs`, `deny_read_*`, `allow.rs`, and `setup_provisioning.rs` | Capability ACEs, deny-read/write and persistent reconciliation | Handle-based reparse/TOCTOU validation; profile-scoped identities; protected-DACL writable boundaries preserve inheritable denies without deny/allow ordering or finite branch snapshots; no time-bounded best-effort security scan |
+| `windows-sandbox-rs/src/uninstall_windows.rs` and `deny_read_state.rs` | Coordinate teardown and preserve recoverability | Require evidence that a missing managed ACL object no longer exists before retiring its record. A path lookup failure alone is insufficient. |
 | `windows-sandbox-rs/src/wfp.rs` and setup firewall module | Offline-account firewall and WFP filters | WFP failure is fatal, all configured policy is read back, and every active firewall profile must itself be enabled. Only the verified IPv4 ingress receives a WFP loopback permit. |
 | `network-proxy/src/windows_tcp_attribution.rs` and `windows_proxy_ingress.rs` | IPv4 four-tuple PID attribution | Cageforge binds the verified AppContainer package and Job to its gateway before resume. Descendants must satisfy both checks |
 | `windows-sandbox-rs/src/elevated/*` and command runner | Dedicated-user helper transport and lifecycle | Versioned minimal protocol with no Codex command/profile types |

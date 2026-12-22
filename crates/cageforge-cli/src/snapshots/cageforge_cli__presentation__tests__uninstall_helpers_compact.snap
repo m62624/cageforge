@@ -1,0 +1,13 @@
+---
+source: crates/cageforge-cli/src/presentation.rs
+expression: rendered
+---
+cageforge-cli: [helper_untrusted] The cached helpers do not match this CLI build.
+  platform: windows
+  operation: verify_native_helpers
+  decision source: unknown
+  stages: parse arguments → backend setup failed
+
+Verify the CLI source before replacing the cached helpers. If the refresh succeeds, retry removal.
+  cageforge-cli helpers embedded --replace
+  cageforge-cli setup uninstall
