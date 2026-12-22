@@ -484,6 +484,16 @@ cannot establish identity, grant access or replace live verification.
 Bound speculative work after a partial group and resume verification
 with fresh handles at the next eligible group.
 
+The frozen setup code distributes work across write roots. Cageforge
+parallelizes only verification inside the locked plan. Reader counts
+may respond to the current sibling group, available processors, sampled
+idle time and repeated timings of fully verified equal-sized windows.
+Timing data is local to one plan. Missing or inconsistent load samples
+use the bounded processor and work limits. Reader counts never authorize
+reuse or affect the order of accepted files. A partial window supplies
+no throughput sample. All readers finish before the next mutation and
+before the child can start.
+
 Stop at the first unverified operation in plan order. Discard all later
 speculative results before processing that operation serially. A bounded
 retry on the remaining operations must use fresh handles and the current

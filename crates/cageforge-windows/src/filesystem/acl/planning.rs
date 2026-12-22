@@ -87,6 +87,7 @@ impl PreparedAclPlan {
             ));
         }
 
+        let readers = readers::ReaderBudget::new();
         let mut discovered = Descendants::default();
         for root in builder.foundation.values() {
             let excluded = nested_acl_boundaries(&root.path, &builder.foundation, &builder.denies);
@@ -146,6 +147,7 @@ impl PreparedAclPlan {
         }
         Ok(Self {
             operations: levels.into_values().flatten().collect(),
+            readers,
         })
     }
 }

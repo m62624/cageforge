@@ -5,13 +5,13 @@
 //! A retry must use new handles and the current transaction state.
 
 use std::ffi::OsString;
+use std::time::Instant;
 
+use super::readers::{FILES_PER_READER, ReaderBudget};
 use super::*;
 
 const MIN_BATCH: usize = 64;
-const FILES_PER_READER: usize = 512;
 const MAX_BATCH: usize = 16_384;
-const MAX_READERS: usize = 4;
 
 pub(super) struct Schedule {
     // Distance from the end remains stable as the iterator consumes entries.
@@ -71,6 +71,7 @@ impl Schedule {
         operations: &[AclOperation],
         limit: usize,
         state: &CapabilityStateSession<'_>,
+        budget: &mut ReaderBudget,
     ) -> Result<Option<VerifiedPrefix>, FilesystemAclError> {
         let first = &operations[0];
         let AclOperationPath::Discovered(path) = &first.path else {
@@ -127,13 +128,13 @@ impl Schedule {
             .iter()
             .map(|e| e.declaration.clone())
             .collect::<Vec<_>>();
-        let parallelism = std::thread::available_parallelism().map_or(1, usize::from);
-        let readers = reader_count(paths.len(), parallelism);
+        let readers = budget.select(paths.len());
         let verify = |slice: &[&Path]| verify_children(slice, &declarations, state, parent);
         if readers == 1 {
             return verify(&paths).map(Some);
         }
-        std::thread::scope(|scope| {
+        let started = Instant::now();
+        let result = std::thread::scope(|scope| -> Result<_, FilesystemAclError> {
             let mut tasks = Vec::with_capacity(readers);
             for slice in paths.chunks(paths.len().div_ceil(readers)) {
                 let Ok(task) =
@@ -157,7 +158,11 @@ impl Schedule {
                 }
             }
             Ok(Some((verified, records)))
-        })
+        })?;
+        if let Some((MAX_BATCH, _)) = &result {
+            budget.completed_window(started.elapsed());
+        }
+        Ok(result)
     }
 }
 
@@ -180,12 +185,6 @@ fn sibling_count(operations: &[AclOperation], window: usize) -> usize {
         .skip(1)
         .take_while(same_group)
         .count()
-}
-
-fn reader_count(paths: usize, parallelism: usize) -> usize {
-    (paths / FILES_PER_READER)
-        .min(parallelism / 2)
-        .clamp(1, MAX_READERS)
 }
 
 fn verify_children(
@@ -314,14 +313,5 @@ mod tests {
             plan.next_limit(&tail[FILES_PER_READER..]),
             Some(2 * FILES_PER_READER - 4)
         );
-    }
-
-    #[test]
-    fn readers_are_bounded_by_work_and_available_cpus() {
-        assert_eq!(reader_count(MIN_BATCH, 16), 1);
-        assert_eq!(reader_count(2 * FILES_PER_READER, 16), 2);
-        assert_eq!(reader_count(100_000, 1), 1);
-        assert_eq!(reader_count(100_000, 4), 2);
-        assert_eq!(reader_count(100_000, 128), MAX_READERS);
     }
 }

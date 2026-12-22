@@ -5,6 +5,7 @@
 mod entries;
 mod materialization;
 mod planning;
+mod readers;
 mod recovery;
 mod verification;
 
@@ -102,6 +103,7 @@ struct AclPlanBuilder<'plan> {
 
 struct PreparedAclPlan {
     operations: Vec<AclOperation>,
+    readers: readers::ReaderBudget,
 }
 
 struct PreparedAclOperation {
@@ -567,13 +569,14 @@ impl PreparedAclPlan {
     ) -> Result<Vec<ValidatedPath>, FilesystemAclError> {
         let mut buffers = PathBuffers::default();
         let mut remaining = self.operations.into_iter();
+        let mut readers = self.readers;
         let mut applied = Vec::new();
         let mut retained_paths = Vec::new();
         let mut schedule = verification::Schedule::new(remaining.as_slice());
         while !remaining.as_slice().is_empty() {
             let pending = remaining.as_slice();
             if let Some(limit) = schedule.next_limit(pending) {
-                match schedule.verify_unchanged_prefix(pending, limit, state) {
+                match schedule.verify_unchanged_prefix(pending, limit, state, &mut readers) {
                     Ok(Some((count, mut batch))) => {
                         schedule.accept(limit, count);
                         applied.append(&mut batch);
