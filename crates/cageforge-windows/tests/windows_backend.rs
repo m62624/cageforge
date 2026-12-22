@@ -2355,6 +2355,12 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
             WindowsSetupVerificationError::CapabilityStateInvalid { path, .. }
         ) if path == capability_state
     ));
+    assert!(matches!(
+        WindowsBackend::new(WindowsBackendConfig::new().with_setup(setup.config().clone())),
+        Err(WindowsBackendError::Setup(WindowsSetupError::Verification(
+            WindowsSetupVerificationError::CapabilityStateInvalid { path, .. }
+        ))) if path == capability_state
+    ));
     assert!(!capability_state.exists());
     assert!(capability_backup.is_file());
     fs::write(&capability_backup, original_state).expect("restore valid backup fixture");

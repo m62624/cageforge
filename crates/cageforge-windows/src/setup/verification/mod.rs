@@ -13,16 +13,44 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
+use crate::capability::store::{
+    CapabilityLocalIpcLease, CapabilityStateStore, CapabilityStateStoreError,
+};
 use crate::error::WindowsSetupVerificationError;
 use crate::runner::installation::COMMAND_RUNNER_NAME;
 use crate::setup::WindowsSetupDetails;
 use crate::setup::protocol::SETUP_HELPER_NAME;
+
+/// Handles retained only when setup verification constructs a backend.
+#[derive(Default)]
+pub(crate) struct CheckedResources {
+    pub(crate) clean_ipc: Option<CapabilityLocalIpcLease>,
+    pub(crate) runner: Option<PinnedRunnerResources>,
+}
 
 pub(crate) struct PinnedRunnerResources {
     command_runner_path: PathBuf,
     runner_manifest_path: PathBuf,
     command_runner: fs::File,
     runner_manifest: fs::File,
+}
+
+impl CheckedResources {
+    fn verify_store(
+        &mut self,
+        store: &CapabilityStateStore,
+    ) -> Result<(), CapabilityStateStoreError> {
+        // Match recovery's lock order. Never wait for an active pipe owner
+        // and never hold the mutation lock across the remaining setup checks.
+        let lease = store.try_acquire_local_ipc_lease()?;
+        let session = store.begin()?;
+        let empty = session.named_pipe_acl_objects().is_empty();
+        session.finish()?;
+        if empty {
+            self.clean_ipc = lease;
+        }
+        Ok(())
+    }
 }
 
 impl PinnedRunnerResources {
@@ -89,6 +117,7 @@ impl PinnedRunnerResources {
 pub(super) fn verify(
     details: &WindowsSetupDetails,
     setup_marker: fs::File,
+    mut checked: Option<&mut CheckedResources>,
 ) -> Result<(), WindowsSetupVerificationError> {
     if !crate::volume_acl::SystemVolume::open(false)
         .and_then(|root| root.inspect(details.owner_sid()))
@@ -120,7 +149,7 @@ pub(super) fn verify(
         paths::verify_protected_dacl(&capability_lock_path, details.owner_sid(), false)?;
     // The store pins and verifies the mutable record under its mutation lock.
     // Subsequent setup checks must leave it available for atomic replacement.
-    verify_capability_state(state, details.owner_sid())?;
+    verify_capability_state(state, details.owner_sid(), checked.as_deref_mut())?;
     let mut credentials =
         paths::verify_protected_dacl(&credentials_path, details.owner_sid(), false)?;
     let mut setup_helper =
@@ -131,7 +160,7 @@ pub(super) fn verify(
         details.owner_sid(),
         false,
     )?;
-    let _runner_resources = PinnedRunnerResources::open(details)?;
+    let runner_resources = PinnedRunnerResources::open(details)?;
     rights::verify(details.accounts().offline_sid())?;
     rights::verify(details.accounts().online_sid())?;
     credentials::verify(details, &credentials_path, &mut credentials)?;
@@ -143,21 +172,28 @@ pub(super) fn verify(
     )?;
     firewall::verify(details)?;
     wfp::verify(details)?;
+    if let Some(checked) = checked {
+        checked.runner = Some(runner_resources);
+    }
     Ok(())
 }
 
 fn verify_capability_state(
     state_directory: &Path,
     owner_sid: &str,
+    checked: Option<&mut CheckedResources>,
 ) -> Result<(), WindowsSetupVerificationError> {
-    crate::capability::store::CapabilityStateStore::new(state_directory, owner_sid)
-        .verify()
-        .map_err(
-            |source| WindowsSetupVerificationError::CapabilityStateInvalid {
-                path: state_directory.join(crate::capability::state::CAPABILITY_STATE_NAME),
-                source: Box::new(source),
-            },
-        )
+    let store = CapabilityStateStore::new(state_directory, owner_sid);
+    match checked {
+        None => store.verify(),
+        Some(checked) => checked.verify_store(&store),
+    }
+    .map_err(
+        |source| WindowsSetupVerificationError::CapabilityStateInvalid {
+            path: state_directory.join(crate::capability::state::CAPABILITY_STATE_NAME),
+            source: Box::new(source),
+        },
+    )
 }
 
 pub(crate) fn open_verified_credentials(

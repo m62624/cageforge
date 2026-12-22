@@ -31,7 +31,7 @@ use crate::process::{WindowsChild, recover_failed_session_start};
 use crate::runner::launch::RunnerLaunch;
 use crate::runner::protocol::RunnerAccount;
 use crate::runner::session::{PendingRunnerSpawnRequest, RunnerSession};
-use crate::setup::verification::PinnedRunnerResources;
+use crate::setup::verification::{CheckedResources, PinnedRunnerResources};
 use crate::setup::{WindowsSetup, WindowsSetupDetails};
 
 /// A Windows-native Cageforge backend bound to one verified elevated setup.
@@ -59,16 +59,32 @@ enum WindowsExecutionMode {
 impl WindowsBackend {
     /// Constructs a backend after verifying the complete elevated setup.
     pub fn new(config: WindowsBackendConfig) -> Result<Self, WindowsBackendError> {
-        let setup = WindowsSetup::new(config.setup().clone()).verify()?;
+        let mut checked = CheckedResources::default();
+        let setup =
+            WindowsSetup::new(config.setup().clone()).verify_with_resources(Some(&mut checked))?;
         let capability_state =
             CapabilityStateStore::new(setup.state_directory(), setup.owner_sid());
-        capability_state
-            .verify()
-            .map_err(WindowsBackendError::filesystem_enforcement)?;
-        recover_named_pipe_acls(&capability_state)
-            .map_err(WindowsBackendError::local_ipc_enforcement)?;
-        let runner_resources =
-            PinnedRunnerResources::open(&setup).map_err(crate::error::WindowsSetupError::from)?;
+        // An empty pipe journal is reusable only while we still own the
+        // lease acquired before setup checked the snapshot. Otherwise keep
+        // the original validation and recovery path, including live owners.
+        if checked.clean_ipc.is_none() {
+            capability_state
+                .verify()
+                .map_err(WindowsBackendError::filesystem_enforcement)?;
+            recover_named_pipe_acls(&capability_state)
+                .map_err(WindowsBackendError::local_ipc_enforcement)?;
+        }
+        drop(checked.clean_ipc);
+        let runner_resources = match checked.runner {
+            Some(pinned) => {
+                pinned
+                    .verify_launch_security(setup.owner_sid(), setup.accounts().group_sid())
+                    .map_err(crate::error::WindowsSetupError::from)?;
+                pinned
+            }
+            None => PinnedRunnerResources::open(&setup)
+                .map_err(crate::error::WindowsSetupError::from)?,
+        };
         Ok(Self {
             config,
             setup,

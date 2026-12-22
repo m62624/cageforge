@@ -455,6 +455,14 @@ or a concurrent launch cannot vouch for a child's current descriptor. The
 installation lock serializes mutations while each launch retains its own
 policy, pinned roots and rollback evidence. No directory name implies a skip.
 
+Backend construction may reuse the setup check for an empty named-pipe
+journal only while holding the local IPC lease acquired before reading the
+locked snapshot. A busy lease or a nonempty journal takes the regular
+verification and recovery path. The mutation lock is released before other
+setup checks. Each spawn reads current state again under that lock. The
+verified runner and manifest handles stay pinned and their security is
+checked again before use.
+
 Managed paths and volume/file identities are unique within the locked state.
 Both indexes must change together on mutation, rollback, recovery and release.
 An indexed ancestor selects a candidate for identity, descriptor and ACE
