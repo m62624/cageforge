@@ -6,7 +6,9 @@ mod entries;
 mod materialization;
 mod ntfs;
 mod planning;
+mod readers;
 mod recovery;
+mod verification;
 
 use materialization::{
     MaterializedMissingPaths, recover_pending_materialization_removal, remove_materialized_object,
@@ -29,6 +31,7 @@ use std::os::windows::fs::MetadataExt;
 use std::os::windows::io::{FromRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use cageforge_path::{NativePathKey, NativeRootIndex, is_within, paths_equal};
 use thiserror::Error;
@@ -102,6 +105,7 @@ struct AclPlanBuilder<'plan> {
 
 struct PreparedAclPlan {
     operations: Vec<AclOperation>,
+    readers: readers::ReaderBudget,
 }
 
 struct PreparedAclOperation {
@@ -354,7 +358,7 @@ pub(crate) struct AclRestoreBlocker {
 struct AppliedAclOperation {
     path: PathBuf,
     identity: PersistedFileIdentity,
-    original: PersistedDacl,
+    original: Arc<PersistedDacl>,
 }
 
 struct LocalAcl(*mut ACL);
@@ -391,11 +395,7 @@ impl<'plan> AclPlanBuilder<'plan> {
             match target.access() {
                 FilesystemPlanAccess::PlatformReadRoot => {}
                 FilesystemPlanAccess::ReadRoot => {
-                    let entries = vec![
-                        AclEntry::allow(self.group_sid, READ_ALLOW_MASK),
-                        AclEntry::allow(&self.authorities.file_access_sid, READ_ALLOW_MASK),
-                        AclEntry::allow(&self.authorities.read_base_sid, READ_ALLOW_MASK),
-                    ];
+                    let entries = self.read_entries();
                     self.insert_foundation(path, entries, true, self.inherited_write_sids(path));
                 }
                 FilesystemPlanAccess::WriteRoot => {
@@ -418,7 +418,13 @@ impl<'plan> AclPlanBuilder<'plan> {
                     );
                 }
                 FilesystemPlanAccess::ReadOnly => {
-                    self.insert_deny(path, WRITE_DENY_MASK, FILE_POLICY_WRITE_DENY_MASK);
+                    // The protected DACL cannot inherit the foundation's read grant.
+                    self.insert_restriction(
+                        path,
+                        WRITE_DENY_MASK,
+                        FILE_POLICY_WRITE_DENY_MASK,
+                        self.read_entries(),
+                    );
                 }
                 FilesystemPlanAccess::Deny => {
                     self.insert_deny(path, FILE_ALL_ACCESS, FILE_ALL_ACCESS);
@@ -509,9 +515,28 @@ impl<'plan> AclPlanBuilder<'plan> {
         );
     }
 
+    fn read_entries(&self) -> Vec<AclEntry> {
+        vec![
+            AclEntry::allow(self.group_sid, READ_ALLOW_MASK),
+            AclEntry::allow(&self.authorities.file_access_sid, READ_ALLOW_MASK),
+            AclEntry::allow(&self.authorities.read_base_sid, READ_ALLOW_MASK),
+        ]
+    }
+
     fn insert_deny(&mut self, path: &Path, guard_mask: u32, policy_mask: u32) {
+        self.insert_restriction(path, guard_mask, policy_mask, Vec::new());
+    }
+
+    fn insert_restriction(
+        &mut self,
+        path: &Path,
+        guard_mask: u32,
+        policy_mask: u32,
+        mut entries: Vec<AclEntry>,
+    ) {
         let guard_deny = AclEntry::deny(&self.authorities.profile_guard_sid, guard_mask);
         let policy_deny = AclEntry::deny(&self.authorities.file_access_sid, policy_mask);
+        entries.extend([guard_deny, policy_deny]);
         let inherited_write_sids = self.inherited_write_sids(path);
         let exclusions = self
             .write_roots
@@ -522,7 +547,7 @@ impl<'plan> AclPlanBuilder<'plan> {
         merge_pending(
             &mut self.denies,
             path,
-            vec![guard_deny, policy_deny],
+            entries,
             true,
             inherited_write_sids,
             exclusions,
@@ -545,9 +570,32 @@ impl PreparedAclPlan {
         state: &mut CapabilityStateSession<'_>,
     ) -> Result<Vec<ValidatedPath>, FilesystemAclError> {
         let mut buffers = PathBuffers::default();
+        let mut remaining = self.operations.into_iter();
+        let mut readers = self.readers;
         let mut applied = Vec::new();
         let mut retained_paths = Vec::new();
-        for operation in self.operations {
+        let mut schedule = verification::Schedule::new(remaining.as_slice());
+        while !remaining.as_slice().is_empty() {
+            let pending = remaining.as_slice();
+            if let Some(limit) = schedule.next_limit(pending) {
+                match schedule.verify_unchanged_prefix(pending, limit, state, &mut readers) {
+                    Ok(Some((count, mut batch))) => {
+                        schedule.accept(limit, count);
+                        applied.append(&mut batch);
+                        if count > 0 {
+                            remaining.nth(count - 1);
+                        }
+                        if count == limit {
+                            continue;
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => return Err(rollback(&applied, state, error)),
+                }
+            }
+            let Some(operation) = remaining.next() else {
+                break;
+            };
             let reuse = operation.reuse;
             let operation = match operation.prepare(&mut buffers) {
                 Ok(Some(operation)) => operation,
@@ -583,7 +631,7 @@ impl PreparedAclOperation {
         let rollback_record = || AppliedAclOperation {
             path: self.path.final_path().to_owned(),
             identity: identity.clone(),
-            original: before.clone(),
+            original: Arc::new(before.clone()),
         };
         // Unprotected children can change indirectly when restoring an ancestor.
         // An unchanged protected DACL needs no rollback allocation.
@@ -596,7 +644,9 @@ impl PreparedAclOperation {
                 path: self.path.final_path().to_path_buf(),
             });
         }
-        if self.inherited_continuation && self.inherits_verified_managed_boundary(state, &before)? {
+        if self.inherited_continuation
+            && self.inherits_verified_managed_boundary(state, &before, None)?
+        {
             return unchanged();
         }
         let inherited_parent = if self.inherited_continuation {
@@ -704,6 +754,7 @@ impl PreparedAclOperation {
         &self,
         state: &CapabilityStateSession<'_>,
         descriptor: &PersistedDacl,
+        parent: Option<&ValidatedPath>,
     ) -> Result<bool, FilesystemAclError> {
         if descriptor.is_protected() {
             return Ok(false);
@@ -711,16 +762,29 @@ impl PreparedAclOperation {
         let Some(ancestor) = state.managed_ancestor(self.path.final_path()) else {
             return Ok(false);
         };
-        let ancestor_path = ValidatedPath::open_for_acl(ancestor.path())?;
-        let ancestor_identity = persisted_identity(&ancestor_path);
+        let fresh;
+        let ancestor_path = match parent {
+            Some(directory)
+                if directory.final_path().as_os_str() == ancestor.path().as_os_str()
+                    && self.path.final_path().parent().map(Path::as_os_str)
+                        == Some(ancestor.path().as_os_str())
+                    && directory.is_current_directory()? =>
+            {
+                directory
+            }
+            _ => {
+                fresh = ValidatedPath::open_for_acl(ancestor.path())?;
+                &fresh
+            }
+        };
+        let ancestor_identity = persisted_identity(ancestor_path);
         if &ancestor_identity != ancestor.identity() {
             return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch {
                 path: ancestor.path().to_path_buf(),
             }
             .into());
         }
-        let ancestor_current =
-            SecurityDescriptor::read(&ancestor_path)?.snapshot(&ancestor_path)?;
+        let ancestor_current = SecurityDescriptor::read(ancestor_path)?.snapshot(ancestor_path)?;
         if &ancestor_current != ancestor.current() {
             return Err(CapabilityStateTransitionError::AclBeforeMismatch {
                 path: ancestor.path().to_path_buf(),
@@ -789,8 +853,12 @@ impl PreparedAclOperation {
                 path: self.path.final_path().to_path_buf(),
             });
         }
-        for entry in self.entries.iter() {
-            verify_entry(&self.path, descriptor.dacl, entry, true)?;
+        if entries::has_paired_trustee(&self.entries) {
+            verify_exact_entries(&self.path, descriptor.dacl, &self.entries, false)?;
+        } else {
+            for entry in self.entries.iter() {
+                verify_entry(&self.path, descriptor.dacl, entry, true)?;
+            }
         }
         for sid in self.remove_sids.iter() {
             verify_sid_absent(&self.path, descriptor.dacl, sid)?;
@@ -1311,7 +1379,7 @@ impl AppliedAclOperation {
             .into());
         }
         let current = SecurityDescriptor::read(&path)?.snapshot(&path)?;
-        let target = &self.original;
+        let target = self.original.as_ref();
         if &current == target {
             return Ok(());
         }

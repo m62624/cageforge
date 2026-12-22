@@ -157,7 +157,19 @@ pub(super) fn canonical_acl(
             code: status,
         });
     }
-    Ok(LocalAcl(canonical))
+    let result = LocalAcl(canonical);
+    if has_paired_trustee(entries) {
+        verify_exact_entries(path, result.0, entries, false)?;
+    }
+    Ok(result)
+}
+
+// PendingAclOperation groups declarations by (SID, mode). All compiled
+// templates retain that order when specializing inheritance for files.
+pub(super) fn has_paired_trustee(entries: &[PreparedAclEntry]) -> bool {
+    entries
+        .windows(2)
+        .any(|pair| pair[0].declaration.sid == pair[1].declaration.sid)
 }
 
 fn explicit_entry(
@@ -289,8 +301,20 @@ pub(super) fn verify_entry(
     }
 }
 
-/// Walk a fresh ACL once for all expected trustees. Repeated entries,
-/// opposing modes and inheritance mismatches must still reject reuse.
+fn is_read_only_pair(first: &AclEntry, second: &AclEntry) -> bool {
+    let (allow, deny) = match (first.mode, second.mode) {
+        (AclAccessMode::Allow, AclAccessMode::Deny) => (first, second),
+        (AclAccessMode::Deny, AclAccessMode::Allow) => (second, first),
+        _ => return false,
+    };
+    allow.mask == READ_ALLOW_MASK
+        && deny.mask == FILE_POLICY_WRITE_DENY_MASK
+        && allow.mask & deny.mask == 0
+        && allow.inheritance == deny.inheritance
+}
+
+/// Walk a fresh ACL once for all expected trustees. Only the policy's
+/// exact read allowance and disjoint write denial may share a trustee.
 #[allow(unsafe_code)]
 pub(super) fn verify_exact_entries(
     path: &ValidatedPath,
@@ -307,11 +331,11 @@ pub(super) fn verify_exact_entries(
         heap = vec![false; entries.len()];
         heap.as_mut_slice()
     };
-    let mismatch = |expected: &PreparedAclEntry| FilesystemAclError::AceMismatch {
+    let mismatch = |expected: &AclEntry| FilesystemAclError::AceMismatch {
         path: path.final_path().to_path_buf(),
-        sid: expected.declaration.sid.clone(),
-        mode: expected.declaration.mode.label(),
-        expected: expected.declaration.mask,
+        sid: expected.sid.clone(),
+        mode: expected.mode.label(),
+        expected: expected.mask,
     };
     for index in 0..information.AceCount {
         let raw = ace(path, dacl, index)?;
@@ -348,24 +372,39 @@ pub(super) fn verify_exact_entries(
                 index,
             });
         }
+        let mut same_sid = None;
+        let mut found = false;
         for (expected, seen) in entries.iter().zip(&mut *matched) {
             if unsafe { EqualSid(sid, expected.sid.0) } == 0 {
                 continue;
             }
+            if let Some(previous) = same_sid
+                && !is_read_only_pair(previous, &expected.declaration)
+            {
+                return Err(mismatch(&expected.declaration));
+            }
+            same_sid = Some(&expected.declaration);
+            if header.AceType != expected.declaration.mode.ace_type() {
+                continue;
+            }
             if *seen
+                || found
                 || (header.AceFlags & INHERITED_ACE as u8 != 0) != inherited
-                || header.AceType != expected.declaration.mode.ace_type()
                 || u32::from(header.AceFlags & !(INHERITED_ACE as u8))
                     != expected.declaration.inheritance.native()
                 || value.Mask != expected.declaration.mask
             {
-                return Err(mismatch(expected));
+                return Err(mismatch(&expected.declaration));
             }
             *seen = true;
+            found = true;
+        }
+        if let Some(expected) = same_sid.filter(|_| !found) {
+            return Err(mismatch(expected));
         }
     }
     if let Some(index) = matched.iter().position(|seen| !*seen) {
-        return Err(mismatch(&entries[index]));
+        return Err(mismatch(&entries[index].declaration));
     }
     Ok(())
 }
@@ -479,4 +518,30 @@ pub(super) fn ace(
         });
     }
     Ok(raw)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_trustee_requires_the_exact_read_only_pair() {
+        let read = AclEntry::allow("policy", READ_ALLOW_MASK);
+        let deny = AclEntry::deny("policy", FILE_POLICY_WRITE_DENY_MASK);
+        assert!(is_read_only_pair(&read, &deny));
+        assert!(is_read_only_pair(&deny, &read));
+        assert!(!is_read_only_pair(&read, &read));
+        assert!(!is_read_only_pair(&deny, &deny));
+        assert!(!is_read_only_pair(
+            &read,
+            &AclEntry::deny("policy", FILE_ALL_ACCESS)
+        ));
+        assert!(!is_read_only_pair(
+            &AclEntry::allow("policy", WRITE_ALLOW_MASK),
+            &deny
+        ));
+        let mut exact = deny;
+        exact.inheritance = AclInheritance::Exact;
+        assert!(!is_read_only_pair(&read, &exact));
+    }
 }

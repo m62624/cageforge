@@ -2358,6 +2358,12 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
             WindowsSetupVerificationError::CapabilityStateInvalid { path, .. }
         ) if path == capability_state
     ));
+    assert!(matches!(
+        WindowsBackend::new(WindowsBackendConfig::new().with_setup(setup.config().clone())),
+        Err(WindowsBackendError::Setup(WindowsSetupError::Verification(
+            WindowsSetupVerificationError::CapabilityStateInvalid { path, .. }
+        ))) if path == capability_state
+    ));
     assert!(!capability_state.exists());
     assert!(capability_backup.is_file());
     fs::write(&capability_backup, original_state).expect("restore valid backup fixture");
@@ -3088,6 +3094,71 @@ fn uninstall_distinguishes_deleted_files_from_live_ids_and_replacements() {
 }
 
 #[test]
+fn existing_read_only_subtrees_preserve_reads_and_nested_denials() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
+    let inputs = [r"ro\job.log", r".git\job.log", r"ro\hidden\job.log"];
+    for path in inputs {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, b"ready\r\n").unwrap();
+    }
+    let before = inputs.map(|path| volume_dacl::Snapshot::read(&root.join(path)));
+    with_test_backend(END_TO_END_PROBE_TIMEOUT, |backend, _| {
+        let run = |script: &str| {
+            let filesystem = FilesystemPolicy::restricted([
+                FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+                FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write)
+                    .with_read_only_subpath(PathSelector::workspace("ro").unwrap())
+                    .unwrap(),
+                FilesystemRule::new(
+                    PathSelector::workspace("ro/hidden").unwrap(),
+                    AccessMode::Deny,
+                ),
+            ]);
+            let cmd = CommandSpec::new(&shell)
+                .unwrap()
+                .with_args(["/d", "/c", script])
+                .unwrap();
+            let (command, effective, context) = request_with_filesystem_environment(
+                root,
+                filesystem,
+                NetworkPolicy::disabled()
+                    .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
+                    .unwrap(),
+                cmd,
+                EnvironmentSpec::inherit_core(),
+            );
+            let prepared = backend
+                .prepare(BackendRequest::new(&command, &effective), &context)
+                .unwrap();
+            backend.spawn(prepared).unwrap().wait().unwrap().success()
+        };
+        for path in inputs {
+            fs::write(root.join("result.txt"), b"").unwrap();
+            let readable = run(&format!("type {path} > result.txt"));
+            assert_eq!(readable, path != inputs[2], "{path}");
+            let bytes = fs::read(root.join("result.txt")).unwrap();
+            assert_eq!(
+                bytes,
+                if readable {
+                    b"ready\r\n".as_slice()
+                } else {
+                    b""
+                }
+            );
+            assert!(!run(&format!("echo changed >> {path}")), "{path}");
+            assert_eq!(fs::read(root.join(path)).unwrap(), b"ready\r\n");
+        }
+    });
+    assert_eq!(
+        inputs.map(|path| volume_dacl::Snapshot::read(&root.join(path))),
+        before
+    );
+}
+
+#[test]
 fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
     use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::Threading::{
@@ -3207,6 +3278,52 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                 first == repeated,
                 "unchanged walk rewrote the managed checkpoint at {files} files"
             );
+            if files == 0 {
+                // Files created after the boundary inherit its ACL. Exercise the
+                // batch and the long-name fallback without timing assertions.
+                for i in 0..1024 {
+                    fs::write(root.join(format!("later-{i}.txt")), b"inherited\r\n").unwrap();
+                }
+                fs::write(root.join("long~name.txt"), b"fallback\r\n").unwrap();
+                let between = "later-401-Café-Пример.txt";
+                fs::write(root.join(between), b"between\r\n").unwrap();
+                let inherited = launch("inherited", "later-512.txt", b"inherited\r\n");
+                assert!(launch("fallback", "long~name.txt", b"fallback\r\n") == inherited);
+
+                // A single deeper file precedes the long run of direct
+                // children in plan order, including both repairs below.
+                let nested = root.join("z");
+                fs::create_dir(&nested).unwrap();
+                fs::write(nested.join("one.txt"), b"one\r\n").unwrap();
+                let with_nested = launch("nested", r"z\one.txt", b"one\r\n");
+                assert!(launch("after_nested", "later-512.txt", b"inherited\r\n") == with_nested);
+
+                // Both new files require ACL changes, separated by inherited
+                // siblings. A retry must not skip the second change or lose
+                // either original descriptor during uninstall.
+                let private = ["later-205-private.txt", "later-870-private.txt"];
+                for name in private {
+                    let file = root.join(name);
+                    fs::write(&file, format!("{name}\r\n")).unwrap();
+                    let status = Command::new(shell.with_file_name("icacls.exe"))
+                        .arg(&file)
+                        .args(["/inheritance:r", "/grant:r"])
+                        .arg(format!("*{}:F", backend.setup().owner_sid()))
+                        .arg("*S-1-5-18:F")
+                        .status()
+                        .unwrap();
+                    assert!(status.success());
+                    originals.push((file.clone(), volume_dacl::Snapshot::read(&file)));
+                }
+                let repaired = launch("repair", private[0], b"later-205-private.txt\r\n");
+                assert!(repaired != inherited);
+                assert!(repaired != with_nested);
+                assert!(launch("resume", private[1], b"later-870-private.txt\r\n") == repaired);
+                // The interrupted batch also contained an inherited Unicode
+                // sibling between repairs. Its read must not rewrite state.
+                assert!(launch("between", between, b"between\r\n") == repaired);
+                assert!(launch("after_repair", "long~name.txt", b"fallback\r\n") == repaired);
+            }
             if files == 1000 {
                 for _ in 0..2 {
                     assert!(launch("repeat", "job.log", b"ready\r\n") == first);

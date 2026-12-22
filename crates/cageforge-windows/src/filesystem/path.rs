@@ -7,7 +7,7 @@ use std::fs::File;
 use std::mem::size_of;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use crate::error::ValidatedPathError;
 use cageforge_path::{contains_parent_traversal, paths_equal};
@@ -16,9 +16,11 @@ use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
     FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo,
-    GetFileInformationByHandleEx, GetFinalPathNameByHandleW, GetLongPathNameW, OPEN_EXISTING,
-    READ_CONTROL, VOLUME_NAME_DOS, WRITE_DAC,
+    GetDriveTypeW, GetFileInformationByHandleEx, GetFinalPathNameByHandleW, GetLongPathNameW,
+    OPEN_EXISTING, READ_CONTROL, VOLUME_NAME_DOS, VOLUME_NAME_NT, WRITE_DAC,
 };
+
+use windows_sys::Win32::System::WindowsProgramming::DRIVE_FIXED;
 
 pub(crate) struct ValidatedPath {
     handle: OwnedHandle,
@@ -33,6 +35,7 @@ pub(crate) struct ValidatedPath {
 pub(super) struct PathBuffers {
     input: Vec<u16>,
     output: Vec<u16>,
+    pub(super) nt_base: Option<Vec<u16>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -90,6 +93,10 @@ impl ValidatedPath {
         &self.final_path
     }
 
+    pub(super) fn into_final_path(self) -> PathBuf {
+        self.final_path
+    }
+
     pub(crate) fn raw_handle(&self) -> windows_sys::Win32::Foundation::HANDLE {
         self.handle.as_raw_handle() as _
     }
@@ -106,8 +113,84 @@ impl ValidatedPath {
         self.handle.try_clone().map(File::from)
     }
 
+    /// Query once per candidate batch. The drive type is a scheduling
+    /// hint only. Each child still needs an independently verified handle.
+    #[allow(unsafe_code)]
+    pub(super) fn is_fixed_directory(&self) -> bool {
+        let Some(Component::Prefix(prefix)) = self.final_path.components().next() else {
+            return false;
+        };
+        let Prefix::VerbatimDisk(letter) = prefix.kind() else {
+            return false;
+        };
+        let drive = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+        self.is_directory && unsafe { GetDriveTypeW(drive.as_ptr()) } == DRIVE_FIXED
+    }
+
+    pub(super) fn is_current_directory(&self) -> Result<bool, ValidatedPathError> {
+        Ok(validate_object_kind(&self.final_path, self.raw_handle())?
+            && object_identity(&self.final_path, self.raw_handle())? == self.identity)
+    }
+
+    // Bind the volume-relative spelling to the retained directory. If either
+    // spelling is unavailable or ambiguous, use full DOS verification instead.
+    #[allow(unsafe_code)]
+    pub(super) fn batch_name(&self) -> Option<Vec<u16>> {
+        if !self.is_fixed_directory() {
+            return None;
+        }
+        let path = self.final_path();
+        let mut b = PathBuffers::default();
+        let dos = b
+            .query(path, true, |_, p, n| unsafe {
+                GetFinalPathNameByHandleW(self.raw_handle(), p, n, VOLUME_NAME_DOS)
+            })
+            .ok()?;
+        if dos.as_os_str() != path.as_os_str() {
+            return None;
+        }
+        let nt = b
+            .query(path, true, |_, p, n| unsafe {
+                GetFinalPathNameByHandleW(self.raw_handle(), p, n, VOLUME_NAME_NT)
+            })
+            .ok()?;
+        let device = nt.to_str()?.strip_prefix(r"\Device\HarddiskVolume")?;
+        let (id, suffix) = device.split_once('\\')?;
+        let (letter, relative) = path.to_str()?.strip_prefix(r"\\?\")?.split_once(r":\")?;
+        if id.is_empty()
+            || !id.bytes().all(|c| c.is_ascii_digit())
+            || letter.len() != 1
+            || relative.is_empty()
+            || relative != suffix
+            || relative.contains(['~', ':'])
+        {
+            return None;
+        }
+        // Include the separator so a longer sibling prefix cannot match.
+        Some(
+            nt.as_os_str()
+                .encode_wide()
+                .chain([u16::from(b'\\')])
+                .collect(),
+        )
+    }
+
+    pub(super) fn open_acl_child(
+        &self,
+        path: &Path,
+        buffers: &mut PathBuffers,
+    ) -> Result<Self, ValidatedPathError> {
+        Self::open_buffered(
+            path,
+            READ_CONTROL | WRITE_DAC,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            buffers,
+            Some(self),
+        )
+    }
+
     fn open(path: &Path, access: u32, share_mode: u32) -> Result<Self, ValidatedPathError> {
-        Self::open_buffered(path, access, share_mode, &mut PathBuffers::default())
+        Self::open_buffered(path, access, share_mode, &mut PathBuffers::default(), None)
     }
 
     pub(super) fn open_acl_buffered(
@@ -119,6 +202,7 @@ impl ValidatedPath {
             READ_CONTROL | WRITE_DAC,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             buffers,
+            None,
         )
     }
 
@@ -128,12 +212,9 @@ impl ValidatedPath {
         access: u32,
         share_mode: u32,
         buffers: &mut PathBuffers,
+        parent: Option<&Self>,
     ) -> Result<Self, ValidatedPathError> {
-        validate_lexical_path(path)?;
-        buffers.input.clear();
-        buffers
-            .input
-            .extend(path.as_os_str().encode_wide().chain(std::iter::once(0)));
+        buffers.encode(path)?;
         let handle = unsafe {
             CreateFileW(
                 buffers.input.as_ptr(),
@@ -155,17 +236,51 @@ impl ValidatedPath {
         let handle = unsafe { OwnedHandle::from_raw_handle(handle as RawHandle) };
         let is_directory = validate_object_kind(path, handle.as_raw_handle() as _)?;
         let identity = object_identity(path, handle.as_raw_handle() as _)?;
+        if let Some(directory) = parent
+            && !is_directory
+            && buffers.nt_base.is_some()
+            && identity.volume_serial_number == directory.identity.volume_serial_number
+            && let Some(name) = direct_leaf(path, &directory.final_path)
+            && let Ok(len) = buffers.read_units(path, true, |_, p, n| unsafe {
+                GetFinalPathNameByHandleW(handle.as_raw_handle() as _, p, n, VOLUME_NAME_NT)
+            })
+            && let Some(base) = buffers.nt_base.as_deref()
+            && exact_nt_child(&buffers.output[..len], base, name)
+        {
+            return Ok(Self {
+                handle,
+                final_path: path.to_path_buf(),
+                identity,
+                is_directory,
+            });
+        }
         let final_path = buffers.query(path, true, |_, out, len| unsafe {
             GetFinalPathNameByHandleW(handle.as_raw_handle() as _, out, len, VOLUME_NAME_DOS)
         })?;
-        let expanded_path = buffers.query(path, false, |input, out, len| unsafe {
-            GetLongPathNameW(input, out, len)
-        })?;
-        if !paths_equal(&expanded_path, &final_path) {
-            return Err(ValidatedPathError::FinalPathMismatch {
-                requested: path.to_path_buf(),
-                final_path,
-            });
+        // GetFinalPathNameByHandleW returned the normalized DOS name.
+        // Skip the second pathname lookup only for an exact, same-volume
+        // direct child of the retained directory. Short-name candidates,
+        // streams, directories and spelling differences use full validation.
+        let exact_child = parent.is_some_and(|directory| {
+            !is_directory
+                && identity.volume_serial_number == directory.identity.volume_serial_number
+                && path.as_os_str() == final_path.as_os_str()
+                && path.parent().map(Path::as_os_str) == Some(directory.final_path.as_os_str())
+                && !buffers.input.contains(&u16::from(b'~'))
+                && path
+                    .file_name()
+                    .is_some_and(|name| !name.encode_wide().any(|u| u == u16::from(b':')))
+        });
+        if !exact_child {
+            let expanded_path = buffers.query(path, false, |input, out, len| unsafe {
+                GetLongPathNameW(input, out, len)
+            })?;
+            if !paths_equal(&expanded_path, &final_path) {
+                return Err(ValidatedPathError::FinalPathMismatch {
+                    requested: path.to_path_buf(),
+                    final_path,
+                });
+            }
         }
         Ok(Self {
             handle,
@@ -177,13 +292,45 @@ impl ValidatedPath {
 }
 
 impl PathBuffers {
-    #[allow(unsafe_code)]
+    fn encode(&mut self, path: &Path) -> Result<(), ValidatedPathError> {
+        if !path.is_absolute() {
+            return Err(ValidatedPathError::Relative {
+                path: path.to_owned(),
+            });
+        }
+        if contains_parent_traversal(path) {
+            return Err(ValidatedPathError::ParentTraversal {
+                path: path.to_owned(),
+            });
+        }
+        self.input.clear();
+        self.input.extend(path.as_os_str().encode_wide());
+        if self.input.contains(&0) {
+            return Err(ValidatedPathError::Nul {
+                path: path.to_owned(),
+            });
+        }
+        self.input.push(0);
+        Ok(())
+    }
+
     fn query(
         &mut self,
         path: &Path,
         final_name: bool,
-        mut read: impl FnMut(*const u16, *mut u16, u32) -> u32,
+        read: impl FnMut(*const u16, *mut u16, u32) -> u32,
     ) -> Result<PathBuf, ValidatedPathError> {
+        let len = self.read_units(path, final_name, read)?;
+        Ok(PathBuf::from(OsString::from_wide(&self.output[..len])))
+    }
+
+    #[allow(unsafe_code)]
+    fn read_units(
+        &mut self,
+        path: &Path,
+        final_name: bool,
+        mut read: impl FnMut(*const u16, *mut u16, u32) -> u32,
+    ) -> Result<usize, ValidatedPathError> {
         let invalid_length = || {
             if final_name {
                 ValidatedPathError::FinalPathLength {
@@ -217,9 +364,7 @@ impl PathBuffers {
                 });
             }
             if length < size {
-                return Ok(PathBuf::from(OsString::from_wide(
-                    &self.output[..length as usize],
-                )));
+                return Ok(length as usize);
             }
             capacity = length.checked_add(1).ok_or_else(invalid_length)? as usize;
         }
@@ -237,23 +382,23 @@ impl FilesystemObjectIdentity {
     }
 }
 
-fn validate_lexical_path(path: &Path) -> Result<(), ValidatedPathError> {
-    if !path.is_absolute() {
-        return Err(ValidatedPathError::Relative {
-            path: path.to_path_buf(),
-        });
-    }
-    if contains_parent_traversal(path) {
-        return Err(ValidatedPathError::ParentTraversal {
-            path: path.to_path_buf(),
-        });
-    }
-    if path.as_os_str().encode_wide().any(|value| value == 0) {
-        return Err(ValidatedPathError::Nul {
-            path: path.to_path_buf(),
-        });
-    }
-    Ok(())
+// Only exact verbatim spellings qualify. Component iteration would
+// normalize repeated separators and dot components before comparison.
+fn direct_leaf<'a>(path: &'a Path, directory: &Path) -> Option<&'a str> {
+    let suffix = path
+        .as_os_str()
+        .as_encoded_bytes()
+        .strip_prefix(directory.as_os_str().as_encoded_bytes())?
+        .strip_prefix(b"\\")?;
+    let name = std::str::from_utf8(suffix).ok()?;
+    (!name.is_empty() && !name.contains(['~', ':', '/', '\\']) && !name.ends_with([' ', '.']))
+        .then_some(name)
+}
+
+fn exact_nt_child(actual: &[u16], base: &[u16], name: &str) -> bool {
+    actual
+        .strip_prefix(base)
+        .is_some_and(|suffix| suffix.iter().copied().eq(name.encode_utf16()))
 }
 
 #[allow(unsafe_code)]
@@ -314,6 +459,56 @@ fn object_identity(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encoding_reuses_only_storage_and_rejects_invalid_names() {
+        let mut buffers = PathBuffers::default();
+        for path in ["a", r"C:\a\..\b", "C:\\a\0b"] {
+            assert!(buffers.encode(Path::new(path)).is_err());
+        }
+        for path in [r"C:\test\café", r"C:\j"] {
+            buffers.encode(Path::new(path)).unwrap();
+            assert_eq!(
+                buffers.input,
+                path.encode_utf16().chain([0]).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn only_exact_unambiguous_children_use_the_nt_name() {
+        let parent = Path::new(r"\\?\C:\dir");
+        for raw in [
+            r"\\?\C:\dir2\a",
+            r"\\?\C:\DIR\a",
+            r"\\?\C:\dir",
+            r"\\?\C:\dir\",
+            r"\\?\C:\dir\\a",
+            r"\\?\C:\dir\a\b",
+            r"\\?\C:\dir\file.",
+            r"\\?\C:\dir\a ",
+            r"\\?\C:\dir\a~1",
+            r"\\?\C:\dir\a:b",
+            r"\\?\C:\dir\a/b",
+            r"\\?\C:\dir\.\a",
+        ] {
+            assert_eq!(direct_leaf(Path::new(raw), parent), None, "{raw}");
+        }
+        let raw = PathBuf::from(OsString::from_wide(&[0xd801]));
+        assert!(direct_leaf(&parent.join(raw), parent).is_none());
+        let path = parent.join("Файл-🦀");
+        let leaf = direct_leaf(&path, parent).unwrap();
+        let base = r"\Device\HarddiskVolume3\dir\"
+            .encode_utf16()
+            .collect::<Vec<_>>();
+        let actual = r"\Device\HarddiskVolume3\dir\Файл-🦀"
+            .encode_utf16()
+            .collect::<Vec<_>>();
+        assert!(exact_nt_child(&actual, &base, leaf));
+        assert!(!exact_nt_child(&actual, &base, "файл-🦀"));
+        assert!(!exact_nt_child(&actual[..actual.len() - 1], &base, leaf));
+        assert!(!exact_nt_child(&actual[1..], &base, leaf));
+    }
 
     #[test]
     fn buffered_queries_retry_required_length_and_ignore_stale_tail() {

@@ -267,6 +267,51 @@ fn windows_fast_keys_match_unicode_and_device_aliases() {
     }
 }
 
+#[cfg(target_os = "windows")]
+#[test]
+fn verbatim_drive_keys_match_reconstructed_native_paths() {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+
+    for root in [r"\\?\C:\", r"\\?\d:\code\", r"\\?\Z:\用户\İ\"] {
+        for leaf in [
+            "",
+            "a",
+            "ΟΣ",
+            "кириллица",
+            "🦀",
+            "a~1.txt",
+            "a.",
+            "a ",
+            ".",
+            "..",
+            r"a\.\b",
+            r"a\..\b",
+            r"a\\b",
+            r"a\b\",
+            r"e:\x",
+            "a:b",
+            "a/b",
+            "a\0b",
+        ] {
+            let input = PathBuf::from(format!("{root}{leaf}"));
+            let normalized = normalize_lexical_path(&input);
+            assert_eq!(
+                NativePathKey::new(&input),
+                NativePathKey::new(&normalized),
+                "{input:?}"
+            );
+        }
+        let mut units = root.encode_utf16().collect::<Vec<_>>();
+        units.push(0xd800);
+        let input = PathBuf::from(OsString::from_wide(&units));
+        assert_eq!(
+            NativePathKey::new(&input),
+            NativePathKey::new(&normalize_lexical_path(&input))
+        );
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn malformed_utf16_paths_remain_distinct() {

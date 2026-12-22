@@ -220,6 +220,13 @@ impl WindowsSetup {
     /// if the caller requires a ready installation. A trust failure can return
     /// an error even when the marker exists.
     pub fn status(&self) -> Result<WindowsSetupStatus, WindowsSetupError> {
+        self.status_inner(None)
+    }
+
+    fn status_inner(
+        &self,
+        checked: Option<&mut verification::CheckedResources>,
+    ) -> Result<WindowsSetupStatus, WindowsSetupError> {
         let owner_sid = crate::win::current_user_sid()
             .map_err(|source| WindowsSetupError::CurrentUserSid { source })?;
         let state_directory = self.state_directory_for(&owner_sid)?;
@@ -284,7 +291,7 @@ impl WindowsSetup {
         }
         let details = marker.into_details(state_directory);
         verify_accounts(&details)?;
-        crate::setup::verification::verify(&details, marker_file)?;
+        crate::setup::verification::verify(&details, marker_file, checked)?;
         self.check_pair(
             details.setup_helper_sha256(),
             details.command_runner_sha256(),
@@ -294,7 +301,14 @@ impl WindowsSetup {
 
     /// Requires a current setup and returns its verified details.
     pub fn verify(&self) -> Result<WindowsSetupDetails, WindowsSetupError> {
-        match self.status()? {
+        self.verify_with_resources(None)
+    }
+
+    pub(crate) fn verify_with_resources(
+        &self,
+        checked: Option<&mut verification::CheckedResources>,
+    ) -> Result<WindowsSetupDetails, WindowsSetupError> {
+        match self.status_inner(checked)? {
             WindowsSetupStatus::Missing { marker_path } => {
                 Err(WindowsSetupError::Missing { path: marker_path })
             }

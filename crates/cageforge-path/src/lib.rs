@@ -95,6 +95,10 @@ impl PathDialect {
 impl NativePathKey {
     /// Creates a native lexical key for `path`.
     pub fn new(path: &Path) -> Self {
+        #[cfg(windows)]
+        if let Some(key) = native::simple_drive_key(path) {
+            return Self(key);
+        }
         let path = normalize_lexical_path(path);
         Self(
             path.components()
