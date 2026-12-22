@@ -3027,6 +3027,71 @@ fn missing_process_security_environment_rejects_network_before_launch() {
 }
 
 #[test]
+fn existing_read_only_subtrees_preserve_reads_and_nested_denials() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
+    let inputs = [r"ro\job.log", r".git\job.log", r"ro\hidden\job.log"];
+    for path in inputs {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, b"ready\r\n").unwrap();
+    }
+    let before = inputs.map(|path| volume_dacl::Snapshot::read(&root.join(path)));
+    with_test_backend(END_TO_END_PROBE_TIMEOUT, |backend, _| {
+        let run = |script: &str| {
+            let filesystem = FilesystemPolicy::restricted([
+                FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+                FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write)
+                    .with_read_only_subpath(PathSelector::workspace("ro").unwrap())
+                    .unwrap(),
+                FilesystemRule::new(
+                    PathSelector::workspace("ro/hidden").unwrap(),
+                    AccessMode::Deny,
+                ),
+            ]);
+            let cmd = CommandSpec::new(&shell)
+                .unwrap()
+                .with_args(["/d", "/c", script])
+                .unwrap();
+            let (command, effective, context) = request_with_filesystem_environment(
+                root,
+                filesystem,
+                NetworkPolicy::disabled()
+                    .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
+                    .unwrap(),
+                cmd,
+                EnvironmentSpec::inherit_core(),
+            );
+            let prepared = backend
+                .prepare(BackendRequest::new(&command, &effective), &context)
+                .unwrap();
+            backend.spawn(prepared).unwrap().wait().unwrap().success()
+        };
+        for path in inputs {
+            fs::write(root.join("result.txt"), b"").unwrap();
+            let readable = run(&format!("type {path} > result.txt"));
+            assert_eq!(readable, path != inputs[2], "{path}");
+            let bytes = fs::read(root.join("result.txt")).unwrap();
+            assert_eq!(
+                bytes,
+                if readable {
+                    b"ready\r\n".as_slice()
+                } else {
+                    b""
+                }
+            );
+            assert!(!run(&format!("echo changed >> {path}")), "{path}");
+            assert_eq!(fs::read(root.join(path)).unwrap(), b"ready\r\n");
+        }
+    });
+    assert_eq!(
+        inputs.map(|path| volume_dacl::Snapshot::read(&root.join(path))),
+        before
+    );
+}
+
+#[test]
 fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
     use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::Threading::{

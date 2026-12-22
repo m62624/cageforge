@@ -494,8 +494,12 @@ object kind. It merges roots and discovered objects in component order,
 then applies deeper levels first. A protected, unchanged descriptor needs
 no rollback record. Unprotected descendants retain rollback evidence because
 a parent change can propagate. Verification must detect duplicate ACEs,
-opposing modes, changed masks and changed inheritance flags even when it
-checks several trustees in one pass.
+unexpected opposing modes, changed masks and changed inheritance flags even
+when it checks several trustees in one pass. At an existing read-only
+boundary inside a writable root, the protected DACL must retain read access.
+Only the exact disjoint pair of policy read and execute allowance and write
+denial can share a trustee. Verify both before writing and on readback.
+An outer read grant stops at each nested restriction.
 
 Journal records cover new authorities, named-pipe recovery, creation,
 marker deletion and directory deletion. Each durable phase remains distinct.

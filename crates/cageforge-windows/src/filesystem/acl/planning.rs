@@ -92,8 +92,21 @@ impl PreparedAclPlan {
             let excluded = nested_acl_boundaries(&root.path, &builder.foundation, &builder.denies);
             discovered.scan(root, &excluded)?;
         }
-        for root in builder.denies.values() {
-            let excluded = root.excluded_roots.values().cloned().collect::<Vec<_>>();
+        for (key, root) in &builder.denies {
+            let mut excluded = root.excluded_roots.values().cloned().collect::<Vec<_>>();
+            // An inner restriction owns its own protected DACL. Never copy
+            // an outer read grant into it or its descendants.
+            if root
+                .entries
+                .values()
+                .any(|entry| entry.mode == AclAccessMode::Allow)
+            {
+                excluded.extend(
+                    key.subtree_in(&builder.denies)
+                        .filter(|inner| !paths_equal(&inner.path, &root.path))
+                        .map(|inner| inner.path.clone()),
+                );
+            }
             discovered.scan(root, &excluded)?;
         }
         let rules = discovered

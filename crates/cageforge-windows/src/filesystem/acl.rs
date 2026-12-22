@@ -390,11 +390,7 @@ impl<'plan> AclPlanBuilder<'plan> {
             match target.access() {
                 FilesystemPlanAccess::PlatformReadRoot => {}
                 FilesystemPlanAccess::ReadRoot => {
-                    let entries = vec![
-                        AclEntry::allow(self.group_sid, READ_ALLOW_MASK),
-                        AclEntry::allow(&self.authorities.file_access_sid, READ_ALLOW_MASK),
-                        AclEntry::allow(&self.authorities.read_base_sid, READ_ALLOW_MASK),
-                    ];
+                    let entries = self.read_entries();
                     self.insert_foundation(path, entries, true, self.inherited_write_sids(path));
                 }
                 FilesystemPlanAccess::WriteRoot => {
@@ -417,7 +413,13 @@ impl<'plan> AclPlanBuilder<'plan> {
                     );
                 }
                 FilesystemPlanAccess::ReadOnly => {
-                    self.insert_deny(path, WRITE_DENY_MASK, FILE_POLICY_WRITE_DENY_MASK);
+                    // The protected DACL cannot inherit the foundation's read grant.
+                    self.insert_restriction(
+                        path,
+                        WRITE_DENY_MASK,
+                        FILE_POLICY_WRITE_DENY_MASK,
+                        self.read_entries(),
+                    );
                 }
                 FilesystemPlanAccess::Deny => {
                     self.insert_deny(path, FILE_ALL_ACCESS, FILE_ALL_ACCESS);
@@ -508,9 +510,28 @@ impl<'plan> AclPlanBuilder<'plan> {
         );
     }
 
+    fn read_entries(&self) -> Vec<AclEntry> {
+        vec![
+            AclEntry::allow(self.group_sid, READ_ALLOW_MASK),
+            AclEntry::allow(&self.authorities.file_access_sid, READ_ALLOW_MASK),
+            AclEntry::allow(&self.authorities.read_base_sid, READ_ALLOW_MASK),
+        ]
+    }
+
     fn insert_deny(&mut self, path: &Path, guard_mask: u32, policy_mask: u32) {
+        self.insert_restriction(path, guard_mask, policy_mask, Vec::new());
+    }
+
+    fn insert_restriction(
+        &mut self,
+        path: &Path,
+        guard_mask: u32,
+        policy_mask: u32,
+        mut entries: Vec<AclEntry>,
+    ) {
         let guard_deny = AclEntry::deny(&self.authorities.profile_guard_sid, guard_mask);
         let policy_deny = AclEntry::deny(&self.authorities.file_access_sid, policy_mask);
+        entries.extend([guard_deny, policy_deny]);
         let inherited_write_sids = self.inherited_write_sids(path);
         let exclusions = self
             .write_roots
@@ -521,7 +542,7 @@ impl<'plan> AclPlanBuilder<'plan> {
         merge_pending(
             &mut self.denies,
             path,
-            vec![guard_deny, policy_deny],
+            entries,
             true,
             inherited_write_sids,
             exclusions,
@@ -788,8 +809,12 @@ impl PreparedAclOperation {
                 path: self.path.final_path().to_path_buf(),
             });
         }
-        for entry in self.entries.iter() {
-            verify_entry(&self.path, descriptor.dacl, entry, true)?;
+        if entries::has_paired_trustee(&self.entries) {
+            verify_exact_entries(&self.path, descriptor.dacl, &self.entries, false)?;
+        } else {
+            for entry in self.entries.iter() {
+                verify_entry(&self.path, descriptor.dacl, entry, true)?;
+            }
         }
         for sid in self.remove_sids.iter() {
             verify_sid_absent(&self.path, descriptor.dacl, sid)?;
