@@ -3229,6 +3229,14 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                 let inherited = launch("inherited", "later-512.txt", b"inherited\r\n");
                 assert!(launch("fallback", "long~name.txt", b"fallback\r\n") == inherited);
 
+                // A single deeper file precedes the long run of direct
+                // children in plan order, including both repairs below.
+                let nested = root.join("z");
+                fs::create_dir(&nested).unwrap();
+                fs::write(nested.join("one.txt"), b"one\r\n").unwrap();
+                let with_nested = launch("nested", r"z\one.txt", b"one\r\n");
+                assert!(launch("after_nested", "later-512.txt", b"inherited\r\n") == with_nested);
+
                 // Both new files require ACL changes, separated by inherited
                 // siblings. A retry must not skip the second change or lose
                 // either original descriptor during uninstall.
@@ -3248,6 +3256,7 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                 }
                 let repaired = launch("repair", private[0], b"later-205-private.txt\r\n");
                 assert!(repaired != inherited);
+                assert!(repaired != with_nested);
                 assert!(launch("resume", private[1], b"later-870-private.txt\r\n") == repaired);
                 // The interrupted batch also contained an inherited Unicode
                 // sibling between repairs. Its read must not rewrite state.

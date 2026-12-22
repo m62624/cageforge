@@ -569,23 +569,26 @@ impl PreparedAclPlan {
         let mut remaining = self.operations.into_iter();
         let mut applied = Vec::new();
         let mut retained_paths = Vec::new();
-        // Permit one fresh batch after a single serial operation. A bounded
-        // retry avoids quadratic scans on a tree that needs many repairs.
-        let mut attempts = 2;
-        loop {
-            let mut verified = 0;
-            if attempts != 0 {
-                attempts -= 1;
-                match Self::verify_unchanged_prefix(remaining.as_slice(), state) {
+        let mut schedule = verification::Schedule::new(remaining.as_slice());
+        while !remaining.as_slice().is_empty() {
+            let pending = remaining.as_slice();
+            if let Some(limit) = schedule.next_limit(pending) {
+                match schedule.verify_unchanged_prefix(pending, limit, state) {
                     Ok(Some((count, mut batch))) => {
+                        schedule.accept(limit, count);
                         applied.append(&mut batch);
-                        verified = count;
+                        if count > 0 {
+                            remaining.nth(count - 1);
+                        }
+                        if count == limit {
+                            continue;
+                        }
                     }
-                    Ok(None) => attempts = 0,
+                    Ok(None) => {}
                     Err(error) => return Err(rollback(&applied, state, error)),
                 }
             }
-            let Some(operation) = remaining.nth(verified) else {
+            let Some(operation) = remaining.next() else {
                 break;
             };
             let reuse = operation.reuse;

@@ -467,6 +467,14 @@ Recheck both parent names before accepting even a partial prefix. Discard
 that reader's results if either name changes. Ambiguous spellings,
 short-name candidates and streams retain the usual DOS and long-name checks.
 
+Cageforge schedules contiguous groups of direct children independently
+in plan order. A short group or a pinned operation receives serial
+verification without disabling later groups.
+The plan may index the positions of pinned parents. An index entry
+cannot establish identity, grant access or replace live verification.
+Bound speculative work after a partial group and resume verification
+with fresh handles at the next eligible group.
+
 Stop at the first unverified operation in plan order. Discard all later
 speculative results before processing that operation serially. A bounded
 retry on the remaining operations must use fresh handles and the current

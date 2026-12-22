@@ -4,21 +4,74 @@
 //! unverified file in plan order, discarding speculative later results.
 //! A retry must use new handles and the current transaction state.
 
+use std::ffi::OsString;
+
 use super::*;
 
-const MIN_BATCH: usize = 512;
+const MIN_BATCH: usize = 64;
+const FILES_PER_READER: usize = 512;
+const MAX_BATCH: usize = 16_384;
 const MAX_READERS: usize = 4;
+
+pub(super) struct Schedule {
+    // Distance from the end remains stable as the iterator consumes entries.
+    parents: BTreeMap<OsString, usize>,
+    // Entries after the current group, counted from the end of the plan.
+    after: usize,
+    window: usize,
+}
 
 type VerifiedPrefix = (usize, Vec<AppliedAclOperation>);
 
-impl PreparedAclPlan {
+impl Schedule {
+    pub(super) fn new(operations: &[AclOperation]) -> Self {
+        let mut parents = BTreeMap::new();
+        if operations.len() >= MIN_BATCH {
+            for (index, op) in operations.iter().enumerate() {
+                if op.reuse
+                    && let AclOperationPath::Pinned(root) = &op.path
+                {
+                    parents
+                        .entry(root.final_path().as_os_str().to_owned())
+                        .or_insert(operations.len() - index);
+                }
+            }
+        }
+        Self {
+            parents,
+            after: operations.len(),
+            window: MAX_BATCH,
+        }
+    }
+
+    pub(super) fn next_limit(&mut self, operations: &[AclOperation]) -> Option<usize> {
+        if operations.len() < MIN_BATCH || self.parents.is_empty() || operations.len() > self.after
+        {
+            return None;
+        }
+        let len = sibling_count(operations, self.window);
+        self.after = operations.len() - len;
+        (len >= MIN_BATCH).then_some(len)
+    }
+
+    // After a repair, retry with one reader. If that small window also
+    // stops early, finish it serially. Only successful runs grow the window.
+    // A tree needing a repair on every file therefore costs linear work.
+    pub(super) fn accept(&mut self, limit: usize, count: usize) {
+        if count == limit {
+            self.window = (self.window * 2).min(MAX_BATCH);
+        } else if self.window > FILES_PER_READER {
+            self.after += limit - count;
+            self.window = FILES_PER_READER;
+        }
+    }
+
     pub(super) fn verify_unchanged_prefix(
+        &self,
         operations: &[AclOperation],
+        limit: usize,
         state: &CapabilityStateSession<'_>,
     ) -> Result<Option<VerifiedPrefix>, FilesystemAclError> {
-        if operations.len() < MIN_BATCH {
-            return Ok(None);
-        }
         let first = &operations[0];
         let AclOperationPath::Discovered(path) = &first.path else {
             return Ok(None);
@@ -33,20 +86,24 @@ impl PreparedAclPlan {
         if path.parent().map(Path::as_os_str) != Some(ancestor.path().as_os_str()) {
             return Ok(None);
         }
-        let Some(parent) = operations.iter().find_map(|op| match &op.path {
-            AclOperationPath::Pinned(root)
-                if op.reuse && root.final_path().as_os_str() == ancestor.path().as_os_str() =>
-            {
-                Some(root)
-            }
-            _ => None,
-        }) else {
+        let Some(op) = self
+            .parents
+            .get(ancestor.path().as_os_str())
+            .and_then(|distance| operations.len().checked_sub(*distance))
+            .and_then(|index| operations.get(index))
+        else {
             return Ok(None);
         };
-        if !parent.is_fixed_directory() {
+        let AclOperationPath::Pinned(parent) = &op.path else {
+            return Ok(None);
+        };
+        if !op.reuse
+            || parent.final_path().as_os_str() != ancestor.path().as_os_str()
+            || !parent.is_fixed_directory()
+        {
             return Ok(None);
         }
-        let paths = operations
+        let paths = operations[..limit]
             .iter()
             .map_while(|op| match &op.path {
                 AclOperationPath::Discovered(path)
@@ -104,8 +161,29 @@ impl PreparedAclPlan {
     }
 }
 
+// Every non-empty input consumes at least one position. The scan is bounded
+// even when many individual repairs interrupt speculative verification.
+fn sibling_count(operations: &[AclOperation], window: usize) -> usize {
+    let first = &operations[0];
+    let AclOperationPath::Discovered(path) = &first.path else {
+        return 1;
+    };
+    let parent = path.parent().map(Path::as_os_str);
+    let same_group = |op: &&AclOperation| {
+        matches!(&op.path, AclOperationPath::Discovered(p)
+            if !op.reuse && Rc::ptr_eq(&first.rules, &op.rules)
+                && p.parent().map(Path::as_os_str) == parent)
+    };
+    1 + operations
+        .iter()
+        .take(window)
+        .skip(1)
+        .take_while(same_group)
+        .count()
+}
+
 fn reader_count(paths: usize, parallelism: usize) -> usize {
-    (paths / MIN_BATCH)
+    (paths / FILES_PER_READER)
         .min(parallelism / 2)
         .clamp(1, MAX_READERS)
 }
@@ -169,10 +247,79 @@ fn verify_children(
 mod tests {
     use super::*;
 
+    fn siblings(paths: &[(&str, usize)]) -> Vec<AclOperation> {
+        let rules = Rc::new(CompiledAcl {
+            directory: Rc::from([]),
+            file: Rc::from([]),
+            remove_sids: Rc::from([]),
+            protect_dacl: true,
+        });
+        paths
+            .iter()
+            .flat_map(|&(parent, n)| {
+                let rules = &rules;
+                (0..n).map(move |i| AclOperation {
+                    path: AclOperationPath::Discovered(Path::new(parent).join(i.to_string())),
+                    rules: Rc::clone(rules),
+                    reuse: false,
+                })
+            })
+            .collect()
+    }
+
+    // Only exercise group scheduling. A fake position cannot verify a parent.
+    fn schedule(ops: &[AclOperation]) -> Schedule {
+        let mut schedule = Schedule::new(ops);
+        schedule.parents.insert(OsString::from("root"), 1);
+        schedule
+    }
+
+    #[test]
+    fn short_prefix_does_not_disable_later_siblings() {
+        let ops = siblings(&[("root/nested", 1), ("root", MAX_BATCH + MIN_BATCH)]);
+        let mut plan = schedule(&ops);
+        assert_eq!(plan.next_limit(&ops), None);
+        assert_eq!(plan.next_limit(&ops[1..]), Some(MAX_BATCH));
+        plan.accept(MAX_BATCH, MAX_BATCH);
+        assert_eq!(plan.next_limit(&ops[1 + MAX_BATCH..]), Some(MIN_BATCH));
+    }
+
+    #[test]
+    fn changed_rules_separate_groups_and_missing_parent_stays_serial() {
+        let mut ops = siblings(&[("root", MIN_BATCH - 1)]);
+        ops.extend(siblings(&[("root", MIN_BATCH)]));
+        assert_eq!(Schedule::new(&ops).next_limit(&ops), None);
+        let mut plan = schedule(&ops);
+        for i in 0..MIN_BATCH - 1 {
+            assert_eq!(plan.next_limit(&ops[i..]), None);
+        }
+        assert_eq!(plan.next_limit(&ops[MIN_BATCH - 1..]), Some(MIN_BATCH));
+    }
+
+    #[test]
+    fn repeated_repairs_bound_speculation_and_resume() {
+        let ops = siblings(&[("root", 4 * FILES_PER_READER)]);
+        let mut plan = schedule(&ops);
+        assert_eq!(plan.next_limit(&ops), Some(ops.len()));
+        plan.accept(ops.len(), 3);
+        assert_eq!(plan.next_limit(&ops[4..]), Some(FILES_PER_READER));
+        plan.accept(FILES_PER_READER, 0);
+        for i in 5..4 + FILES_PER_READER {
+            assert_eq!(plan.next_limit(&ops[i..]), None);
+        }
+        let tail = &ops[4 + FILES_PER_READER..];
+        assert_eq!(plan.next_limit(tail), Some(FILES_PER_READER));
+        plan.accept(FILES_PER_READER, FILES_PER_READER);
+        assert_eq!(
+            plan.next_limit(&tail[FILES_PER_READER..]),
+            Some(2 * FILES_PER_READER - 4)
+        );
+    }
+
     #[test]
     fn readers_are_bounded_by_work_and_available_cpus() {
         assert_eq!(reader_count(MIN_BATCH, 16), 1);
-        assert_eq!(reader_count(2 * MIN_BATCH, 16), 2);
+        assert_eq!(reader_count(2 * FILES_PER_READER, 16), 2);
         assert_eq!(reader_count(100_000, 1), 1);
         assert_eq!(reader_count(100_000, 4), 2);
         assert_eq!(reader_count(100_000, 128), MAX_READERS);
