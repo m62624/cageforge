@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Temporary suffix of the protected snapshot. Runtime and setup share replay.
+//! Compact binary write-ahead records and compatibility with legacy JSON snapshots.
 
 use std::path::PathBuf;
 
@@ -142,19 +142,68 @@ impl CapabilityState {
             }
             let record = serde_json::from_slice(payload)
                 .map_err(|source| CapabilityStateError::Decode { source })?;
-            // An incomplete revocation retains the original record. Only
-            // uninstall can retry, including a fresh deletion proof.
-            if let Some(path) = revoking.take() {
-                if !matches!(record, Record::Resolved { applied: true }) {
-                    return Err(CapabilityStateError::InvalidAclMutation);
-                }
-                state.acl_objects.replace(&path, None)?;
-            } else {
-                state.replay_record(record, &mut last, &mut revoking)?;
-            }
+            state.apply_record(record, &mut last, &mut revoking)?;
         }
         state.validate()?;
         Ok(state)
+    }
+
+    pub(crate) fn replay_log(
+        &mut self,
+        seed: [u8; 32],
+        bytes: &[u8],
+    ) -> Result<(), CapabilityStateError> {
+        let mut remaining = bytes
+            .strip_prefix(&seed)
+            .ok_or(CapabilityStateError::InvalidAclMutation)?;
+        let mut previous = seed;
+        let mut last = None;
+        let mut revoking = None;
+        while !remaining.is_empty() {
+            let (size, rest) = remaining
+                .split_first_chunk::<8>()
+                .ok_or(CapabilityStateError::InvalidAclMutation)?;
+            let len = usize::try_from(u64::from_le_bytes(*size))
+                .map_err(|_| CapabilityStateError::InvalidAclMutation)?;
+            let (tag, rest) = rest
+                .split_first_chunk::<32>()
+                .ok_or(CapabilityStateError::InvalidAclMutation)?;
+            let (payload, rest) = rest
+                .split_at_checked(len)
+                .ok_or(CapabilityStateError::InvalidAclMutation)?;
+            previous = chained(&previous, payload);
+            if &previous != tag {
+                return Err(CapabilityStateError::InvalidAclMutation);
+            }
+            let (record, extra) = postcard::take_from_bytes(payload)
+                .map_err(|_| CapabilityStateError::InvalidAclMutation)?;
+            if !extra.is_empty() {
+                return Err(CapabilityStateError::InvalidAclMutation);
+            }
+            self.apply_record(record, &mut last, &mut revoking)?;
+            remaining = rest;
+        }
+        self.validate()
+    }
+
+    fn apply_record(
+        &mut self,
+        record: Record,
+        last: &mut Option<DescriptorChange>,
+        revoking: &mut Option<PathBuf>,
+    ) -> Result<(), CapabilityStateError> {
+        // An incomplete revocation retains the original record. Only
+        // uninstall can retry, including a fresh deletion proof.
+        if let Some(path) = revoking.take() {
+            if !matches!(record, Record::Resolved { applied: true }) {
+                return Err(CapabilityStateError::InvalidAclMutation);
+            }
+            self.acl_objects.replace(&path, None)?;
+        } else {
+            self.replay_record(record, last, revoking)?;
+        }
+
+        Ok(())
     }
 
     fn replay_record(
@@ -314,7 +363,36 @@ fn hex(digest: &[u8; 32]) -> String {
     tag
 }
 
-// Both boundaries remain independently replayable. Only the runtime writes.
+// Keep a verified completion and the next intent independently replayable.
+#[allow(dead_code)] // Elevated setup only reads the log.
+pub(crate) fn encode_log(
+    bytes: &mut Vec<u8>,
+    previous: &[u8; 32],
+    commit_verified: bool,
+    record: Option<&Record>,
+) -> Result<[u8; 32], CapabilityStateError> {
+    bytes.clear();
+    let mut next = *previous;
+    let commit = Record::Resolved { applied: true };
+    for entry in commit_verified.then_some(&commit).into_iter().chain(record) {
+        let start = bytes.len();
+        bytes.resize(start + 40, 0);
+        postcard::to_io(entry, &mut *bytes)
+            .map_err(|_| CapabilityStateError::InvalidAclMutation)?;
+        let payload = &bytes[start + 40..];
+        let len = payload.len() as u64;
+        next = chained(&next, payload);
+        bytes[start..start + 8].copy_from_slice(&len.to_le_bytes());
+        bytes[start + 8..start + 40].copy_from_slice(&next);
+    }
+    if bytes.is_empty() {
+        return Err(CapabilityStateError::InvalidAclMutation);
+    }
+    Ok(next)
+}
+
+// Only migration fixtures still produce version one JSON frames.
+#[cfg(test)]
 #[allow(dead_code)]
 pub(crate) fn encode_batch(
     bytes: &mut Vec<u8>,

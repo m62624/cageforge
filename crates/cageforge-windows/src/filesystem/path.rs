@@ -15,9 +15,9 @@ use windows_sys::Win32::Foundation::{GetLastError, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
     FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo,
-    GetDriveTypeW, GetFileInformationByHandleEx, GetFinalPathNameByHandleW, GetLongPathNameW,
-    OPEN_EXISTING, READ_CONTROL, VOLUME_NAME_DOS, VOLUME_NAME_NT, WRITE_DAC,
+    FILE_GENERIC_READ, FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo, GetDriveTypeW,
+    GetFileInformationByHandleEx, GetFinalPathNameByHandleW, GetLongPathNameW, OPEN_EXISTING,
+    READ_CONTROL, VOLUME_NAME_DOS, VOLUME_NAME_NT, WRITE_DAC,
 };
 
 use windows_sys::Win32::System::WindowsProgramming::DRIVE_FIXED;
@@ -63,14 +63,6 @@ impl ValidatedPath {
             path,
             READ_CONTROL | FILE_GENERIC_READ,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
-        )
-    }
-
-    pub(crate) fn open_for_journal(path: &Path) -> Result<Self, ValidatedPathError> {
-        Self::open(
-            path,
-            READ_CONTROL | FILE_GENERIC_READ | FILE_GENERIC_WRITE,
-            FILE_SHARE_READ,
         )
     }
 

@@ -2,6 +2,8 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "support/checkpoint.rs"]
+mod checkpoint;
 #[path = "support/package_reads.rs"]
 mod package_reads;
 #[path = "support/psec.rs"]
@@ -1315,102 +1317,6 @@ fn raw_dacl_fingerprint(path: &Path) -> String {
     }
 }
 
-fn filesystem_authority_diagnostic(capability_state: &Path, group_sid: &str) -> String {
-    let state = match fs::read(capability_state)
-        .map_err(|error| error.to_string())
-        .and_then(|bytes| {
-            serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|error| error.to_string())
-        }) {
-        Ok(state) => state,
-        Err(error) => return format!("could not read filesystem authorities: {error}"),
-    };
-    let namespace_sid = state
-        .get("namespace_sid")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("<missing>");
-    let entries = state
-        .get("entries")
-        .and_then(serde_json::Value::as_array)
-        .map(|entries| {
-            entries
-                .iter()
-                .map(|entry| {
-                    let role = entry
-                        .get("role")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("<missing>");
-                    let path = entry
-                        .get("path")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("<missing>");
-                    let sid = entry
-                        .get("sid")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("<missing>");
-                    format!("{role}:{path}:{sid}")
-                })
-                .collect::<Vec<_>>()
-                .join(",")
-        })
-        .unwrap_or_else(|| "<missing>".to_string());
-    let acl_objects = state
-        .get("acl_objects")
-        .and_then(serde_json::Value::as_array)
-        .map(|objects| {
-            objects
-                .iter()
-                .map(|object| {
-                    let path = object
-                        .get("path")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("<missing>");
-                    let original = object
-                        .get("original")
-                        .map(dacl_state_fingerprint)
-                        .unwrap_or_else(|| "<missing>".to_string());
-                    let current = object
-                        .get("current")
-                        .map(dacl_state_fingerprint)
-                        .unwrap_or_else(|| "<missing>".to_string());
-                    format!("{path}:original={original},current={current}")
-                })
-                .collect::<Vec<_>>()
-                .join(",")
-        })
-        .unwrap_or_else(|| "<missing>".to_string());
-    format!(
-        "group={group_sid}; read_base={namespace_sid}-1; capabilities=[{entries}]; acl_objects=[{acl_objects}]"
-    )
-}
-
-fn dacl_state_fingerprint(descriptor: &serde_json::Value) -> String {
-    let Some(bytes) = descriptor
-        .get("bytes")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|bytes| {
-            bytes
-                .iter()
-                .map(|value| value.as_u64().and_then(|value| u8::try_from(value).ok()))
-                .collect::<Option<Vec<_>>>()
-        })
-    else {
-        return "<invalid>".to_string();
-    };
-    let digest = Sha256::digest(&bytes);
-    let sha256 = digest
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    let protected = descriptor
-        .get("protected")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
-    format!(
-        "protected={protected} bytes={} sha256={sha256}",
-        bytes.len()
-    )
-}
-
 #[allow(unsafe_code)]
 fn process_exit_code(process_id: u32) -> Result<Option<u32>, u32> {
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id) };
@@ -2345,9 +2251,15 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
     assert_eq!(first.accounts(), second.accounts());
     assert_eq!(first.proxy_ports(), second.proxy_ports());
 
-    let capability_state = second.state_directory().join("capabilities.json");
+    let capability_state = second.state_directory().join("capabilities.db");
     let capability_backup = second.state_directory().join("capabilities.json.backup");
-    let original_state = fs::read(&capability_state).expect("read capability state fixture");
+    let original_state = br#"{"version":1,"namespace_sid":"S-1-5-21-1-2-3-4","entries":[],"acl_objects":[],"materialized_objects":[]}"#;
+    // Save the empty, protected rollback file for the staged-write fixture.
+    // Copying bytes into a new file would give it the directory's inherited ACL.
+    let rollback = capability_state.with_extension("db-journal");
+    assert_eq!(fs::metadata(&rollback).unwrap().len(), 0);
+    let fixture = capability_state.with_extension("fixture");
+    fs::rename(&rollback, &fixture).unwrap();
     fs::rename(&capability_state, &capability_backup)
         .expect("simulate an interrupted atomic state replacement");
     fs::write(&capability_backup, b"{}").expect("corrupt protected backup contents");
@@ -2367,7 +2279,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
     ));
     assert!(!capability_state.exists());
     assert!(capability_backup.is_file());
-    fs::write(&capability_backup, &original_state).expect("restore valid backup fixture");
+    fs::write(&capability_backup, original_state).expect("restore valid backup fixture");
     assert!(matches!(
         setup.status(),
         Err(WindowsSetupError::Verification(
@@ -2380,7 +2292,8 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
     assert!(capability_state.is_file());
     assert!(!capability_backup.exists());
 
-    let pending = capability_state.with_extension("json.next");
+    let pending = capability_state.with_extension("db.next");
+    fs::rename(&fixture, &pending).unwrap();
     fs::write(&pending, b"incomplete replacement").unwrap();
     let primary = fs::read(&capability_state).unwrap();
     let status = setup.status().expect("read primary without recovery");
@@ -2722,7 +2635,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
     let access_progress_acl_before_descendant = acl_diagnostic(&access_progress);
     let access_progress_raw_acl_before_descendant = raw_acl_diagnostic(&access_progress);
     let filesystem_authorities_before_descendant =
-        filesystem_authority_diagnostic(&capability_state, first.accounts().group_sid());
+        checkpoint::diagnostic(&capability_state, first.accounts().group_sid());
 
     let descendant_ready = workspace.path().join("descendant-ready.txt");
     let descendant_marker = workspace.path().join("descendant-escaped.txt");
@@ -3049,7 +2962,7 @@ fn backend_requires_verified_setup_without_creating_host_state() {
 fn missing_process_security_environment_rejects_network_before_launch() {
     for _ in 0..2 {
         with_test_backend(END_TO_END_PROBE_TIMEOUT, |backend, workspace| {
-            let state = backend.setup().state_directory().join("capabilities.json");
+            let state = backend.setup().state_directory().join("capabilities.db");
             let before = fs::read(&state).unwrap();
             for network in [NetworkPolicy::unrestricted(), allowed_loopback_policy()] {
                 let (command, effective, context) = request_with_environment(
@@ -3386,7 +3299,7 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
     let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
     let mut originals = Vec::new();
     with_test_backend(END_TO_END_PROBE_TIMEOUT, |backend, _| {
-        let checkpoint = backend.setup().state_directory().join("capabilities.json");
+        let checkpoint = backend.setup().state_directory().join("capabilities.db");
         for files in [0, 100, 1000] {
             let root = workspace.path().join(format!("tree-{files}"));
             fs::create_dir(&root).unwrap();
@@ -3421,8 +3334,7 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                 assert_eq!(fs::read(&output).unwrap(), expected);
                 drop(child);
                 let bytes = fs::read(&checkpoint).unwrap();
-                let state: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-                assert!(state["pending_acl_mutation"].is_null());
+                let managed = checkpoint::clean_object_count(&checkpoint);
                 // Process totals include setup traffic. Checkpoint size is measured separately.
                 writeln!(
                     io::stderr().lock(),
@@ -3438,7 +3350,7 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                     after.WriteTransferCount - before.WriteTransferCount,
                     after.OtherOperationCount - before.OtherOperationCount,
                     bytes.len(),
-                    state["acl_objects"].as_array().unwrap().len(),
+                    managed,
                     after.WriteOperationCount - before.WriteOperationCount,
                     cpu_after - cpu_before,
                 )

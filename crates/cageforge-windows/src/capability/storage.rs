@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! File lifecycle under byte zero of the protected capability lock.
+//! Setup and the runtime use their own descriptor verifiers on these exact handles.
+
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
+use std::path::{Path, PathBuf};
+
+use windows_sys::Win32::Foundation::{HLOCAL, INVALID_HANDLE_VALUE, LocalFree};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows_sys::Win32::Storage::FileSystem::{
+    BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateFileW, DELETE, FILE_ATTRIBUTE_NORMAL,
+    FILE_DISPOSITION_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo,
+    GetFileInformationByHandle, MOVEFILE_WRITE_THROUGH, MoveFileExW, READ_CONTROL,
+    SetFileInformationByHandle,
+};
+
+use super::{
+    CapabilityState, CapabilityStateError,
+    database::{DatabaseError, Migration},
+    journal,
+};
+use crate::{native_strings::wide_path, setup_pinned_file};
+
+pub(crate) struct Files<'a> {
+    pub(crate) path: &'a Path,
+    pub(crate) owner: &'a str,
+    pub(crate) verify: fn(&Path, &File, &str) -> io::Result<()>,
+}
+
+/// Hold verified, non-delete-shared handles for the whole SQLite connection
+/// lifetime. The database engine must never create files by an unchecked path.
+pub(crate) struct ProtectedDatabase {
+    pub(super) path: PathBuf,
+    pub(super) file: File,
+    pub(super) read_only: bool,
+    pub(super) staged: bool,
+    _rollback: Option<File>,
+    _directory: File,
+}
+
+struct LocalSecurityDescriptor(PSECURITY_DESCRIPTOR);
+type Result<T> = std::result::Result<T, DatabaseError>;
+
+impl Files<'_> {
+    #[allow(dead_code)] // Elevated setup always uses a mutating open.
+    pub(crate) fn inspect(&self) -> Result<CapabilityState> {
+        if !exists(self.path)? {
+            let file = self.open_file(&self.path.with_extension("json"), 0)?;
+            return Ok(CapabilityState::decode(&read_all(file)?)?);
+        }
+        let mut snapshot = self.database(self.path, true, false)?.read()?;
+        if let Some(seed) = snapshot.active {
+            let wal = self.open_file(&self.path.with_extension("intent"), 0)?;
+            snapshot.state.replay_log(seed, &read_all(wal)?)?;
+        }
+        Ok(snapshot.state)
+    }
+
+    /// Only elevated installation without a setup marker supplies a constructor.
+    pub(crate) fn open(
+        &self,
+        fresh: Option<fn() -> std::result::Result<CapabilityState, CapabilityStateError>>,
+    ) -> Result<(CapabilityState, ProtectedDatabase)> {
+        let stage = self.path.with_extension("db.next");
+        if !exists(self.path)? {
+            if exists(&self.path.with_extension("intent"))?
+                || exists(&self.path.with_extension("db-journal"))?
+            {
+                return Err(DatabaseError::Invalid);
+            }
+            return self.initialize(&stage, fresh);
+        }
+        let file = self.database(self.path, false, false)?;
+        let mut snapshot = file.read()?;
+        self.remove_if_present(&stage)?;
+        if let Some(source) = snapshot.migration {
+            self.finish_migration(&file, &source)?;
+        }
+        let log = self.path.with_extension("intent");
+        if let Some(seed) = snapshot.active {
+            let mut wal = self.open_file(&log, DELETE)?;
+            let mut bytes = Vec::new();
+            wal.read_to_end(&mut bytes)?;
+            snapshot.state.acl_objects.changed = Some(Default::default());
+            snapshot.state.replay_log(seed, &bytes)?;
+            file.checkpoint(&mut snapshot.state, None)?;
+            delete(&wal)?;
+        } else {
+            // Creation precedes arming, and disarming precedes deletion.
+            self.remove_if_present(&log)?;
+        }
+        Ok((snapshot.state, file))
+    }
+
+    fn initialize(
+        &self,
+        stage: &Path,
+        fresh: Option<fn() -> std::result::Result<CapabilityState, CapabilityStateError>>,
+    ) -> Result<(CapabilityState, ProtectedDatabase)> {
+        let legacy = self.path.with_extension("json");
+        let backup = self.path.with_extension("json.backup");
+        let use_backup = !exists(&legacy)?;
+        let (mut state, source) = if !use_backup || exists(&backup)? {
+            let path = if use_backup { &backup } else { &legacy };
+            let bytes = read_all(self.open_file(path, 0)?)?;
+            let state = CapabilityState::decode(&bytes)?;
+            (
+                state,
+                Some(Migration {
+                    backup: use_backup,
+                    digest: journal::digest(&bytes),
+                }),
+            )
+        } else {
+            if exists(&self.path.with_extension("json.next"))? {
+                return Err(DatabaseError::Invalid);
+            }
+            (fresh.ok_or(DatabaseError::Invalid)?()?, None)
+        };
+        self.remove_if_present(stage)?;
+        drop(self.create(stage)?);
+        self.database(stage, false, true)?
+            .checkpoint(&mut state, source.as_ref())?;
+        self.verify_image(&self.database(stage, true, true)?, &state, source.as_ref())?;
+        publish(stage, self.path)?;
+        let file = self.database(self.path, false, false)?;
+        self.verify_image(&file, &state, source.as_ref())?;
+        if let Some(source) = source {
+            self.finish_migration(&file, &source)?;
+        }
+        Ok((state, file))
+    }
+
+    fn verify_image(
+        &self,
+        file: &ProtectedDatabase,
+        state: &CapabilityState,
+        source: Option<&Migration>,
+    ) -> Result<()> {
+        let check = file.read()?;
+        if check.state != *state || check.active.is_some() || check.migration.as_ref() != source {
+            return Err(DatabaseError::Invalid);
+        }
+        Ok(())
+    }
+
+    fn finish_migration(&self, db: &ProtectedDatabase, source: &Migration) -> Result<()> {
+        let path = self
+            .path
+            .with_extension(if source.backup { "json.backup" } else { "json" });
+        if exists(&path)? {
+            let mut file = self.open_file(&path, DELETE)?;
+            let mut original = Vec::new();
+            file.read_to_end(&mut original)?;
+            if journal::digest(&original) != source.digest {
+                return Err(DatabaseError::Invalid);
+            }
+            self.remove_if_present(&self.path.with_extension("json.next"))?;
+            if !source.backup {
+                self.remove_if_present(&self.path.with_extension("json.backup"))?;
+            }
+            delete(&file)?;
+        }
+        db.retire_source()
+    }
+
+    pub(crate) fn database(
+        &self,
+        path: &Path,
+        read_only: bool,
+        staged: bool,
+    ) -> Result<ProtectedDatabase> {
+        let directory = setup_pinned_file::open_with_options(
+            path.parent().ok_or(DatabaseError::Invalid)?,
+            READ_CONTROL | FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            true,
+            true,
+        )?;
+        let pin = |path: &Path| -> Result<File> {
+            let file = setup_pinned_file::open_with_options(
+                path,
+                FILE_GENERIC_READ | READ_CONTROL | if read_only { 0 } else { FILE_GENERIC_WRITE },
+                FILE_SHARE_READ | if read_only { 0 } else { FILE_SHARE_WRITE },
+                false,
+                true,
+            )?;
+            self.check(path, &file)?;
+            Ok(file)
+        };
+        let file = pin(path)?;
+        // Reject a foreign SQLite journal mode before SQLite can open any
+        // auxiliary paths. Only the rollback journal is part of this store.
+        let suffix = |name: &str| {
+            let mut value = path.as_os_str().to_owned();
+            value.push(name);
+            PathBuf::from(value)
+        };
+        let journal = suffix("-journal");
+        if exists(&suffix("-wal"))? || exists(&suffix("-shm"))? || (staged && exists(&journal)?) {
+            return Err(DatabaseError::Invalid);
+        }
+        let len = file.metadata()?.len();
+        if !staged || read_only {
+            let mut header = [0; 20];
+            (&file).read_exact(&mut header)?;
+            if !header.starts_with(b"SQLite format 3\0") || header[18..] != [1, 1] {
+                return Err(DatabaseError::Invalid);
+            }
+        } else if len != 0 {
+            return Err(DatabaseError::Invalid);
+        }
+        let rollback = if staged {
+            None
+        } else {
+            if !exists(&journal)? {
+                if read_only {
+                    return Err(DatabaseError::Invalid);
+                }
+                drop(self.create(&journal)?);
+            }
+            Some(pin(&journal)?)
+        };
+        Ok(ProtectedDatabase {
+            path: path.to_owned(),
+            file,
+            read_only,
+            staged,
+            _rollback: rollback,
+            _directory: directory,
+        })
+    }
+
+    fn open_file(&self, path: &Path, extra: u32) -> Result<File> {
+        let file = setup_pinned_file::open_with_options(
+            path,
+            FILE_GENERIC_READ | READ_CONTROL | extra,
+            FILE_SHARE_READ,
+            false,
+            true,
+        )?;
+        self.check(path, &file)?;
+        Ok(file)
+    }
+
+    #[allow(unsafe_code)]
+    fn check(&self, path: &Path, file: &File) -> Result<()> {
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &raw mut info) } == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        if info.nNumberOfLinks != 1 {
+            return Err(DatabaseError::Invalid);
+        }
+        (self.verify)(path, file, self.owner)?;
+        Ok(())
+    }
+
+    fn remove_if_present(&self, path: &Path) -> Result<()> {
+        if exists(path)? {
+            delete(&self.open_file(path, DELETE)?)?;
+        }
+        Ok(())
+    }
+
+    #[allow(unsafe_code)]
+    pub(crate) fn create(&self, path: &Path) -> Result<File> {
+        let parent = path.parent().ok_or(DatabaseError::Invalid)?;
+        let _parent = setup_pinned_file::open_with_options(
+            parent,
+            READ_CONTROL | FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            true,
+            true,
+        )?;
+        let descriptor = LocalSecurityDescriptor::new(self.owner)?;
+        let attrs = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0,
+            bInheritHandle: 0,
+        };
+        let handle = unsafe {
+            CreateFileW(
+                wide_path(path).as_ptr(),
+                FILE_GENERIC_READ | FILE_GENERIC_WRITE | READ_CONTROL | DELETE,
+                FILE_SHARE_READ,
+                &raw const attrs,
+                CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error().into());
+        }
+        let file = unsafe { File::from_raw_handle(handle as _) };
+        setup_pinned_file::verify_open_path(path, handle, false)?;
+        self.check(path, &file)?;
+        Ok(file)
+    }
+}
+
+impl LocalSecurityDescriptor {
+    #[allow(unsafe_code)]
+    fn new(owner: &str) -> Result<Self> {
+        if owner.contains('\0') {
+            return Err(DatabaseError::Invalid);
+        }
+        let sddl = format!("O:{owner}D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;{owner})");
+        let wide = sddl
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect::<Vec<_>>();
+        let mut ptr = std::ptr::null_mut();
+        if unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                wide.as_ptr(),
+                SDDL_REVISION_1,
+                &mut ptr,
+                std::ptr::null_mut(),
+            )
+        } == 0
+            || ptr.is_null()
+        {
+            return Err(io::Error::last_os_error().into());
+        }
+        Ok(Self(ptr))
+    }
+}
+
+#[allow(unsafe_code)]
+impl Drop for LocalSecurityDescriptor {
+    fn drop(&mut self) {
+        unsafe {
+            LocalFree(self.0 as HLOCAL);
+        }
+    }
+}
+
+fn exists(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+fn read_all(mut file: File) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+#[allow(unsafe_code)]
+fn publish(staged: &Path, path: &Path) -> io::Result<()> {
+    if unsafe {
+        MoveFileExW(
+            wide_path(staged).as_ptr(),
+            wide_path(path).as_ptr(),
+            MOVEFILE_WRITE_THROUGH,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[allow(unsafe_code)]
+pub(crate) fn delete(file: &File) -> io::Result<()> {
+    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+    if unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle() as _,
+            FileDispositionInfo,
+            (&raw const info).cast(),
+            size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}

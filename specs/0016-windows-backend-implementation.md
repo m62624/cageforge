@@ -137,10 +137,10 @@ It releases that lease for UAC. The helper must reacquire it without waiting
 before changing the installation. A launch during this handoff blocks
 teardown. Delete the lock by handle while still holding it.
 
-Stage, flush and replace the capability record under lock. Check the owner,
-protected DACL, version, canonical order, SID namespace and exact contents.
-Only a missing primary permits recovery from a verified protected backup.
-A corrupt primary cannot authorize recovery by substitution.
+Under the mutation lock, pin the protected capability database and verify
+its owner, DACL, single link and final path. Verify the version, SID namespace,
+unique identities, canonical keys and recovery evidence before use. Never
+replace an unreadable or invalid database with an empty installation.
 
 ## Launch and process ownership
 
@@ -417,11 +417,10 @@ attributes.
 
 The frozen `windows-sandbox-rs/src/identity.rs` separates readiness checks
 from setup refresh. Cageforge's `WindowsSetup::status` checks the installed
-pair and validates the protected primary snapshot and journal under lock.
-It never restores a backup, checkpoints the journal or removes pending
-files. A missing primary fails this check even if a backup exists.
-`WindowsSetup::verify` and backend initialization can restore a validated
-protected backup when the primary is missing. They reject invalid backups.
+pair and validates the protected database or legacy primary under lock.
+Inspection leaves both formats and any recovery files untouched.
+Only a mutating open can migrate a legacy primary or recover its protected
+backup if the primary is absent. It rejects invalid backups.
 The optional proxy check probes the system PSEC module and exports without
 constructing a launch-capable backend.
 
@@ -576,34 +575,61 @@ checked again before use.
 Managed paths and volume/file identities are unique within the locked state.
 Both indexes must change together on mutation, rollback, recovery and release.
 An indexed ancestor selects a candidate for identity, descriptor and ACE
-verification. The serialized version 1 array stays strictly ordered by native
-path key. Duplicate identities and noncanonical input fail before use.
+verification. The legacy version 1 array must be strictly ordered by native path key.
 
 ### ACL journal
 
-Under the capability mutation lock, a version 1 JSON snapshot may have a
-temporary suffix of NUL-delimited journal frames. Each frame carries a SHA-256
-chain over the previous digest (initially the snapshot digest) and its JSON
-payload. Integrity checks detect torn or reordered records. Trust comes from
-the protected installation and pinned file, never the digest. The runtime
-flushes and reads back each intent before the native change and verifies the
-result by handle. One verified success may share a flush with the next intent.
-Until that flush the previous object remains pinned and its durable intent is
-the recovery point. The confirmation precedes the next intent in the chain.
-Both must pass durable readback before the next native change. An isolated
-last confirmation must pass the same checks before checkpoint or launch.
-Reconciliation and rollback confirm synchronously. An unresolved intent
-requires the same live identity and descriptor recovery as a pending operation
-in a snapshot.
-Malformed frames fail closed. A failed write invalidates the session.
+The frozen reference stores persistent identities in `cap.rs` and tracks
+deny-read paths per principal in `deny_read_state.rs`. Cageforge also
+retains exact descriptors, file identities and restoration dependencies.
+Never regenerate an installation namespace from corrupt bookkeeping.
 
-Runtime and elevated setup decode the same records. At a successful session
-boundary following changes, atomic replacement checkpoints the validated
-state in the original JSON format. A complete record boundary leaves either
-a checkpoint or a replayable journal. A partial record blocks launch and
-cleanup until recovery can establish the complete state. An older reader
-must reject a suffix to prevent use of stale state. No extra installation
-files or changes to uninstall ownership are required.
+Use one embedded SQLite database, `capabilities.db`, per installation.
+A new setup with no previous state creates it directly. If the database
+is absent, migrate the protected `capabilities.json` snapshot including its chained,
+NUL-separated journal. Use the protected backup only when the primary is missing. An
+existing installation marker without recovery evidence blocks new setup.
+Stage and flush the database, reopen it and compare the complete decoded
+state before publishing. Verify the published database before retiring
+the source. Resume interrupted retirement without importing it again.
+Keep inspection read-only. Migration requires no new public command or API.
+After migration use a database-aware CLI and matching setup helper for
+repair or uninstall. Older versions cannot read the database.
+
+Pin the directory, database and rollback journal before giving paths to
+SQLite. Require the expected protected descriptor, final path and a single
+link for each file. Never follow an unexpected WAL or shared-memory file.
+Live updates use full synchronization and a rollback journal truncated at
+commit. Only a private, unpublished staging database can use an in-memory
+rollback journal. Inspect without initiating recovery. Only a mutating
+open can roll back an interrupted database transaction.
+
+Index managed objects by volume and file ID. Share identical original and
+current descriptor pairs including their protection bits and parent
+dependencies. Keep only live references at checkpoint. No command history
+or file contents belong in the database. Repeated commands with unchanged
+state leave the database untouched. Keep identity and descriptor evidence
+until the corresponding rights have actually been restored or their removal
+has been proven. Time and cache pressure cannot retire recovery records.
+Track changed identities in memory under the mutation lock. Checkpoint
+their final states, collect unreferenced descriptors in that transaction
+and reuse freed pages. Keep authority assignments stable across policy
+switches. New managed objects and distinct profiles can require more space.
+
+Before a native change, durably arm the write-ahead log in the database
+and flush and read back the exact intent in protected `capabilities.intent`.
+Bind the first frame to the random seed in the database. Chain subsequent
+frames with SHA-256 over the previous digest and binary payload. Digests
+detect corruption. Trust comes from the protected installation and pins.
+A verified success may share the next intent's flush while the previous
+handle remains pinned. Flush the last confirmation before completing the transaction.
+Reconciliation and rollback confirm synchronously. Validate the log binding,
+frame chain and transitions on recovery. Missing required evidence, torn
+frames and unexpected transitions block use. A failed write invalidates
+the session. Commit changed records and disarm the log in one durable
+transaction. Compare the reopened checkpoint with the complete in-memory
+state before removing the temporary log. An unresolved intent requires
+the same identity and live descriptor verification after recovery.
 
 Directory enumeration supplies candidate names and attributes only. The
 planner combines overlapping ACE declarations by trustee and mode, shares

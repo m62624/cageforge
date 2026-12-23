@@ -14,21 +14,20 @@ mod volume_sync;
 mod wfp;
 
 use std::fs::{self, File};
-use std::io::{Read, Write};
 use std::mem::size_of;
 use std::os::windows::io::AsRawHandle;
+use std::path::Path;
 
 use windows_sys::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_LOCK_VIOLATION, GetLastError,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_DISPOSITION_INFO, FileDispositionInfo, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-    SetFileInformationByHandle,
+    FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle,
 };
 use zeroize::Zeroizing;
 
 use crate::capability_lock::{CapabilityLock, CapabilityLockError};
-use crate::native_strings::wide_path;
+use crate::capability_state::{self, CapabilityState, database::DatabaseError, storage::Files};
 use crate::runner_installation::COMMAND_RUNNER_NAME;
 use crate::setup_protocol::SETUP_HELPER_NAME;
 use crate::setup_protocol::{SetupFailureCode, SetupOperation, SetupRequest, SetupStage};
@@ -94,12 +93,13 @@ fn install(
     );
     security::prepare_state_directory(&request.state_directory, &request.owner_sid)?;
     let owner_setup_lease = registry::claim(request)?;
-    let lifecycle_guard = acquire_install_lifecycle_guard(request)?;
+    let (lifecycle_guard, mutation_guard) = acquire_install_lifecycle_guard(request)?;
     progress(
         SetupStage::CapabilityState,
         "creating and verifying protected capability-SID state",
     );
     prepare_capability_state(request)?;
+    drop(mutation_guard);
     progress(SetupStage::Request, "verifying helper resources");
     let resources = resources::verify(request)?;
     let marker_path = request
@@ -249,68 +249,58 @@ fn write_marker(
     )
 }
 
+fn state_files<'a>(request: &'a SetupRequest, path: &'a Path) -> Files<'a> {
+    Files {
+        path,
+        owner: &request.owner_sid,
+        verify: |path, file, owner| {
+            security::verify_open_owner_file(path, file, owner)
+                .map_err(|e| std::io::Error::other(e.detail))
+        },
+    }
+}
+
+fn mutation_guard(pinned: &File) -> NativeSetupResult<CapabilityLock> {
+    let lock = pinned.try_clone().map_err(|e| database_failure(e.into()))?;
+    CapabilityLock::acquire_file(lock, 0, true, None, "setup capability state").map_err(|e| {
+        NativeSetupFailure::new(
+            SetupStage::CapabilityState,
+            SetupFailureCode::CapabilityStateRead,
+            capability_lock_native_code(&e),
+            e.to_string(),
+        )
+    })
+}
+
 fn prepare_capability_state(request: &SetupRequest) -> NativeSetupResult<()> {
     let path = request
         .state_directory
-        .join(crate::capability_state::CAPABILITY_STATE_NAME);
-    let backup = path.with_extension("json.backup");
-    if setup_path_exists(&path)? || setup_path_exists(&backup)? {
-        let state = read_existing_capability_state(request, &path, &backup)?;
-        if !state.setup_reconciliation_safe() {
-            return Err(NativeSetupFailure::new(
-                SetupStage::CapabilityState,
-                SetupFailureCode::CapabilityStateDecode,
-                None,
-                "refusing setup reconciliation while capability state contains an interrupted filesystem transaction",
-            ));
-        }
-        return Ok(());
-    }
+        .join(capability_state::CAPABILITY_STATE_NAME);
     let marker = request
         .state_directory
         .join(crate::setup_protocol::SETUP_MARKER_FILE);
-    if setup_path_exists(&marker)? {
+    let fresh = if setup_path_exists(&marker)? {
+        None
+    } else {
+        Some(CapabilityState::fresh as fn() -> _)
+    };
+    let (state, _file) = state_files(request, &path)
+        .open(fresh)
+        .map_err(database_failure)?;
+    if !state.setup_reconciliation_safe() {
         return Err(NativeSetupFailure::new(
             SetupStage::CapabilityState,
-            SetupFailureCode::CapabilityStateRead,
+            SetupFailureCode::CapabilityStateDecode,
             None,
-            format!(
-                "refusing to recreate missing capability-SID state for existing setup marker {marker:?}"
-            ),
+            "refusing setup reconciliation while capability state contains an interrupted filesystem transaction",
         ));
     }
-    let state = crate::capability_state::CapabilityState::fresh()
-        .map_err(capability_state_model_failure)?;
-    let encoded = state.encode().map_err(capability_state_model_failure)?;
-    let mut file =
-        security::create_new_protected_file(&path, &request.owner_sid).map_err(|failure| {
-            NativeSetupFailure::new(
-                SetupStage::CapabilityState,
-                SetupFailureCode::CapabilityStateAcl,
-                failure.native_code,
-                failure.detail,
-            )
-        })?;
-    file.write_all(&encoded).map_err(|error| {
-        NativeSetupFailure::new(
-            SetupStage::CapabilityState,
-            SetupFailureCode::CapabilityStateWrite,
-            error.raw_os_error().map(|code| code as u32),
-            format!("failed to write capability-SID state {path:?}: {error}"),
-        )
-    })?;
-    file.sync_all().map_err(|error| {
-        NativeSetupFailure::new(
-            SetupStage::CapabilityState,
-            SetupFailureCode::CapabilityStateWrite,
-            error.raw_os_error().map(|code| code as u32),
-            format!("failed to flush capability-SID state {path:?}: {error}"),
-        )
-    })?;
     Ok(())
 }
 
-fn acquire_install_lifecycle_guard(request: &SetupRequest) -> NativeSetupResult<CapabilityLock> {
+fn acquire_install_lifecycle_guard(
+    request: &SetupRequest,
+) -> NativeSetupResult<(CapabilityLock, CapabilityLock)> {
     let lock_path = request
         .state_directory
         .join(crate::capability_state::CAPABILITY_LOCK_NAME);
@@ -358,8 +348,8 @@ fn acquire_install_lifecycle_guard(request: &SetupRequest) -> NativeSetupResult<
             ));
         }
     };
-    CapabilityLock::acquire_file(
-        lock_file,
+    let lifecycle = CapabilityLock::acquire_file(
+        lock_file.try_clone().map_err(|e|database_failure(e.into()))?,
         1,
         true,
         None,
@@ -381,60 +371,8 @@ fn acquire_install_lifecycle_guard(request: &SetupRequest) -> NativeSetupResult<
             capability_lock_native_code(&error),
             error.to_string(),
         ),
-    })
-}
-
-#[allow(unsafe_code)]
-fn read_existing_capability_state(
-    request: &SetupRequest,
-    path: &std::path::Path,
-    backup: &std::path::Path,
-) -> NativeSetupResult<crate::capability_state::CapabilityState> {
-    let recovered_backup = !setup_path_exists(path)?;
-    let selected = if recovered_backup { backup } else { path };
-    let mut file = open_existing_capability_file(request, selected)?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(|error| {
-        capability_state_read_failure(selected, "read existing capability-SID state", error)
     })?;
-    let state = crate::capability_state::CapabilityState::decode(&bytes)
-        .map_err(capability_state_model_failure)?;
-    if recovered_backup {
-        drop(file);
-        let backup_wide = wide_path(backup);
-        let path_wide = wide_path(path);
-        if unsafe {
-            MoveFileExW(
-                backup_wide.as_ptr(),
-                path_wide.as_ptr(),
-                MOVEFILE_WRITE_THROUGH,
-            )
-        } == 0
-        {
-            return Err(NativeSetupFailure::new(
-                SetupStage::CapabilityState,
-                SetupFailureCode::CapabilityStateWrite,
-                Some(unsafe { GetLastError() }),
-                format!("failed to recover capability-SID state from {backup:?} to {path:?}"),
-            ));
-        }
-        let mut file = open_existing_capability_file(request, path)?;
-        let mut recovered = Vec::new();
-        file.read_to_end(&mut recovered).map_err(|error| {
-            capability_state_read_failure(path, "read recovered capability-SID state", error)
-        })?;
-        let recovered = crate::capability_state::CapabilityState::decode(&recovered)
-            .map_err(capability_state_model_failure)?;
-        if recovered != state {
-            return Err(NativeSetupFailure::new(
-                SetupStage::CapabilityState,
-                SetupFailureCode::CapabilityStateDecode,
-                None,
-                "recovered capability-SID state differs after durable move read-back",
-            ));
-        }
-    }
-    Ok(state)
+    Ok((lifecycle, mutation_guard(&lock_file)?))
 }
 
 fn open_existing_capability_file(
@@ -453,19 +391,6 @@ fn open_existing_capability_file(
     Ok(pinned)
 }
 
-fn capability_state_read_failure(
-    path: &std::path::Path,
-    operation: &str,
-    error: std::io::Error,
-) -> NativeSetupFailure {
-    NativeSetupFailure::new(
-        SetupStage::CapabilityState,
-        SetupFailureCode::CapabilityStateRead,
-        error.raw_os_error().map(|code| code as u32),
-        format!("failed to {operation} {path:?}: {error}"),
-    )
-}
-
 fn setup_path_exists(path: &std::path::Path) -> NativeSetupResult<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
@@ -479,45 +404,20 @@ fn setup_path_exists(path: &std::path::Path) -> NativeSetupResult<bool> {
     }
 }
 
-fn capability_state_model_failure(
-    error: crate::capability_state::CapabilityStateError,
-) -> NativeSetupFailure {
-    let code = match error {
-        crate::capability_state::CapabilityStateError::Random { .. } => {
-            SetupFailureCode::CapabilityStateRandom
+fn database_failure(error: DatabaseError) -> NativeSetupFailure {
+    let (code, native) = match &error {
+        DatabaseError::State(capability_state::CapabilityStateError::Random { .. }) => {
+            (SetupFailureCode::CapabilityStateRandom, None)
         }
-        crate::capability_state::CapabilityStateError::Encode { .. } => {
-            SetupFailureCode::CapabilityStateSerialize
-        }
-        crate::capability_state::CapabilityStateError::Decode { .. }
-        | crate::capability_state::CapabilityStateError::Version { .. }
-        | crate::capability_state::CapabilityStateError::InvalidProfileIdentity
-        | crate::capability_state::CapabilityStateError::InvalidSid { .. }
-        | crate::capability_state::CapabilityStateError::NonCanonicalSid
-        | crate::capability_state::CapabilityStateError::ForeignAuthoritySid
-        | crate::capability_state::CapabilityStateError::DuplicateSid
-        | crate::capability_state::CapabilityStateError::RelativeRoot { .. }
-        | crate::capability_state::CapabilityStateError::ParentTraversal { .. }
-        | crate::capability_state::CapabilityStateError::DuplicateAuthority
-        | crate::capability_state::CapabilityStateError::NonCanonicalOrder
-        | crate::capability_state::CapabilityStateError::InvalidDacl
-        | crate::capability_state::CapabilityStateError::InvalidNamedPipe { .. }
-        | crate::capability_state::CapabilityStateError::DuplicateNamedPipe
-        | crate::capability_state::CapabilityStateError::NonCanonicalNamedPipeOrder
-        | crate::capability_state::CapabilityStateError::InvalidNamedPipeAcl
-        | crate::capability_state::CapabilityStateError::DuplicateAclObject
-        | crate::capability_state::CapabilityStateError::NonCanonicalAclOrder
-        | crate::capability_state::CapabilityStateError::RedundantAclObject
-        | crate::capability_state::CapabilityStateError::InvalidAclMutation
-        | crate::capability_state::CapabilityStateError::InvalidInheritedAclDependency
-        | crate::capability_state::CapabilityStateError::DuplicateMaterializedObject
-        | crate::capability_state::CapabilityStateError::NonCanonicalMaterializedOrder
-        | crate::capability_state::CapabilityStateError::InvalidMaterialization
-        | crate::capability_state::CapabilityStateError::InvalidMaterializationRemoval => {
-            SetupFailureCode::CapabilityStateDecode
-        }
+        DatabaseError::Pin(_) => (SetupFailureCode::CapabilityStateAcl, None),
+        DatabaseError::Io(e) => (
+            SetupFailureCode::CapabilityStateRead,
+            e.raw_os_error().map(|n| n as u32),
+        ),
+        DatabaseError::Engine(_) => (SetupFailureCode::CapabilityStateWrite, None),
+        _ => (SetupFailureCode::CapabilityStateDecode, None),
     };
-    NativeSetupFailure::new(SetupStage::CapabilityState, code, None, error.to_string())
+    NativeSetupFailure::new(SetupStage::CapabilityState, code, native, error.to_string())
 }
 
 fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
@@ -570,6 +470,7 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
         }
         Ok(guard) => guard,
     };
+    let mutation = mutation_guard(&pinned_lock)?;
     require_completed_filesystem_cleanup(request)?;
     trace_service::remove(&request.owner_sid, &owner_setup_lease)?;
     firewall::remove(&request.owner_sid)?;
@@ -598,9 +499,11 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
             .join(crate::setup_protocol::SETUP_MARKER_FILE),
         request
             .state_directory
+            .join(crate::capability_state::CAPABILITY_STATE_NAME)
+            .with_extension("db-journal"),
+        request
+            .state_directory
             .join(crate::capability_state::CAPABILITY_STATE_NAME),
-        request.state_directory.join("capabilities.json.next"),
-        request.state_directory.join("capabilities.json.backup"),
         request
             .state_directory
             .join(crate::setup_protocol::CREDENTIALS_FILE),
@@ -630,6 +533,7 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
             }
         }
     }
+    drop(mutation);
     delete_pinned_setup_file(&pinned_lock, &lock_path)?;
     drop(uninstall_guard);
     drop(pinned_lock);
@@ -689,55 +593,9 @@ fn require_completed_filesystem_cleanup(request: &SetupRequest) -> NativeSetupRe
     let path = request
         .state_directory
         .join(crate::capability_state::CAPABILITY_STATE_NAME);
-    let backup = path.with_extension("json.backup");
-    let selected = match fs::symlink_metadata(&path) {
-        Ok(_) => path.clone(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            match fs::symlink_metadata(&backup) {
-                Ok(_) => backup,
-                Err(backup_error) if backup_error.kind() == std::io::ErrorKind::NotFound => {
-                    return Err(NativeSetupFailure::new(
-                        SetupStage::Uninstall,
-                        SetupFailureCode::Cleanup,
-                        None,
-                        format!(
-                            "refusing to remove Windows setup because capability state and its recovery backup are absent: {path:?}"
-                        ),
-                    ));
-                }
-                Err(backup_error) => {
-                    return Err(NativeSetupFailure::new(
-                        SetupStage::Uninstall,
-                        SetupFailureCode::Cleanup,
-                        backup_error.raw_os_error().map(|code| code as u32),
-                        format!(
-                            "failed to inspect capability-state recovery backup before uninstall {backup:?}: {backup_error}"
-                        ),
-                    ));
-                }
-            }
-        }
-        Err(error) => {
-            return Err(NativeSetupFailure::new(
-                SetupStage::Uninstall,
-                SetupFailureCode::Cleanup,
-                error.raw_os_error().map(|code| code as u32),
-                format!("failed to inspect capability state before uninstall {path:?}: {error}"),
-            ));
-        }
-    };
-    let mut file = open_existing_capability_file(request, &selected)?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(|error| {
-        NativeSetupFailure::new(
-            SetupStage::Uninstall,
-            SetupFailureCode::Cleanup,
-            error.raw_os_error().map(|code| code as u32),
-            format!("failed to read capability state before uninstall {selected:?}: {error}"),
-        )
-    })?;
-    let state = crate::capability_state::CapabilityState::decode(&bytes)
-        .map_err(capability_state_model_failure)?;
+    let (state, _file) = state_files(request, &path)
+        .open(None)
+        .map_err(database_failure)?;
     if state.filesystem_cleanup_complete() {
         Ok(())
     } else {

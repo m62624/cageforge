@@ -30,3 +30,11 @@ available in that crate and in the same release's source archive under
 `crates/cageforge-bwrap/vendor/bubblewrap/`. Preserve this notice, the
 [LGPL text](licenses/bubblewrap-COPYING) and the corresponding source when
 redistributing the component.
+
+## Windows ACL storage
+
+The Windows backend and setup helper include [SQLite](https://sqlite.org/copyright.html),
+which its authors have dedicated to the public domain. The Rust interface
+and bindings, `rusqlite` and `libsqlite3-sys`, share the
+[rusqlite MIT license](licenses/rusqlite-MIT). The binary record codec
+`postcard` is available under Apache-2.0 or MIT.

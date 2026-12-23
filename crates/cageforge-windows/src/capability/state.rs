@@ -2,10 +2,14 @@
 
 //! Serialized capability-state model shared by runtime and elevated setup.
 
+#[path = "database.rs"]
+pub(crate) mod database;
 #[path = "journal.rs"]
 pub(crate) mod journal;
+#[path = "storage.rs"]
+pub(crate) mod storage;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,7 +23,7 @@ use windows_sys::Win32::Security::{ACL, IsValidAcl, IsValidSid};
 
 use crate::native_strings::local_sid_string;
 
-pub(crate) const CAPABILITY_STATE_NAME: &str = "capabilities.json";
+pub(crate) const CAPABILITY_STATE_NAME: &str = "capabilities.db";
 pub(crate) const CAPABILITY_LOCK_NAME: &str = "capabilities.lock";
 pub(crate) const CAPABILITY_STATE_VERSION: u32 = 1;
 
@@ -43,6 +47,8 @@ pub(crate) struct CapabilityState {
 pub(crate) struct ManagedAcls {
     pub(crate) paths: BTreeMap<Arc<NativePathKey>, ManagedAclObject>,
     pub(crate) identities: HashMap<PersistedFileIdentity, Arc<NativePathKey>>,
+    // Enabled only after loading a checkpoint. Consume before read-back comparison.
+    pub(crate) changed: Option<HashSet<PersistedFileIdentity>>,
 }
 
 struct ManagedAclVisitor;
@@ -166,6 +172,7 @@ pub(crate) enum CapabilityStateError {
         #[source]
         source: serde_json::Error,
     },
+    #[cfg(test)]
     #[error("failed to encode the capability-SID state: {source}")]
     Encode {
         #[source]
@@ -335,6 +342,8 @@ impl CapabilityState {
         Self::replay(bytes)
     }
 
+    #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) fn encode(&self) -> Result<Vec<u8>, CapabilityStateError> {
         self.validate()?;
         serde_json::to_vec(self).map_err(|source| CapabilityStateError::Encode { source })
@@ -449,8 +458,14 @@ impl ManagedAcls {
         }
         if let Some(old) = self.paths.remove(&key) {
             self.identities.remove(&old.identity);
+            if let Some(changed) = &mut self.changed {
+                changed.insert(old.identity);
+            }
         }
         if let Some(object) = next {
+            if let Some(changed) = &mut self.changed {
+                changed.insert(object.identity.clone());
+            }
             let key = Arc::new(key);
             self.identities
                 .insert(object.identity.clone(), Arc::clone(&key));

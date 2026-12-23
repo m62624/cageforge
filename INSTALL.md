@@ -59,6 +59,13 @@ update, stop all sandboxed commands and run `cageforge-cli setup install`.
 Windows can ask for approval again. Updating the cache alone leaves the
 installed copies unchanged.
 
+Cageforge automatically imports the existing Windows permissions journal
+into `capabilities.db` during setup or the first operation that needs to
+update or recover state. It verifies the transfer before removing the
+legacy JSON. SQLite is included. Keep the database and its recovery files
+together until uninstall succeeds. Use the updated CLI and matching helpers
+for removal because older builds cannot read the database.
+
 ## Native helpers
 
 A helper is a small program that starts or supervises a sandbox.
