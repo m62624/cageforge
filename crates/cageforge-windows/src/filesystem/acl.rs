@@ -159,6 +159,7 @@ struct AclEntry {
 
 enum AclRestoreOutcome {
     Restored,
+    WaitForParent(PersistedFileIdentity),
     Deferred { blocker: AclRestoreBlocker },
 }
 

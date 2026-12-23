@@ -5,11 +5,12 @@
 
 use std::collections::{HashMap, hash_map::Entry};
 use std::io;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 
 use rusqlite::{Connection, OpenFlags, config::DbConfig, params};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use super::{
@@ -38,13 +39,26 @@ pub(crate) struct Migration {
     pub(crate) digest: [u8; 32],
 }
 
+pub(crate) enum StoredRow<'a> {
+    Descriptor {
+        id: i64,
+        hash: [u8; 32],
+        data: &'a [u8],
+    },
+    Object {
+        key: [u8; 24],
+        id: i64,
+        data: &'a [u8],
+    },
+}
+
 struct Template {
-    descriptors: Descriptors,
+    slot: usize,
     hash: [u8; 32],
     used: bool,
 }
 
-type Descriptors = (PersistedDacl, PersistedDacl, Option<ManagedAclParent>);
+pub(crate) type Descriptors = (PersistedDacl, PersistedDacl, Option<ManagedAclParent>);
 
 #[derive(Debug, Error)]
 pub(crate) enum DatabaseError {
@@ -65,7 +79,7 @@ pub(crate) enum DatabaseError {
 type Result<T> = std::result::Result<T, DatabaseError>;
 
 impl PersistedFileIdentity {
-    fn key(&self) -> [u8; 24] {
+    pub(crate) fn key(&self) -> [u8; 24] {
         let mut key = [0; 24];
         key[..8].copy_from_slice(&self.volume_serial_number.to_le_bytes());
         key[8..].copy_from_slice(&self.file_id);
@@ -86,7 +100,7 @@ impl PersistedFileIdentity {
 }
 
 impl ProtectedDatabase {
-    fn connect(&self) -> Result<Connection> {
+    pub(crate) fn connect(&self) -> Result<Connection> {
         let access = if self.read_only {
             OpenFlags::SQLITE_OPEN_READ_ONLY
         } else {
@@ -120,20 +134,24 @@ impl ProtectedDatabase {
     pub(crate) fn read(&self) -> Result<Image> {
         let mut db = self.connect()?;
         let tx = db.transaction()?;
-        let (mut image, count) = read_header(&tx)?;
+        let (mut image, count) = read_header(&tx, None)?;
         let objects = &mut image.state.acl_objects;
-        visit_objects(&tx, count, |identity, path, (original, current, parent)| {
-            let object = ManagedAclObject {
-                identity,
-                path,
-                original: original.clone(),
-                current: current.clone(),
-                restore_parent: parent.clone(),
-            };
-            object.validate()?;
-            objects.insert_decoded(Arc::new(managed_acl_key(&object)), object)?;
-            Ok(())
-        })?;
+        visit_objects(
+            &tx,
+            count,
+            None,
+            |identity, path, _, (original, current, parent)| {
+                let object = ManagedAclObject {
+                    identity,
+                    path: path.into(),
+                    original: original.clone(),
+                    current: current.clone(),
+                    restore_parent: parent.clone(),
+                };
+                objects.insert_decoded(Arc::new(managed_acl_key(&object)), object)?;
+                Ok(())
+            },
+        )?;
         image.state.validate_metadata()?;
         Ok(image)
     }
@@ -148,7 +166,7 @@ impl ProtectedDatabase {
     ) -> Result<()> {
         let mut db = self.connect()?;
         let tx = db.transaction()?;
-        let (image, count) = read_header(&tx)?;
+        let (image, count) = read_header(&tx, None)?;
         if image.active.is_some()
             || image.migration.as_ref() != migration
             || !with_header(expected, |header, len| {
@@ -166,17 +184,22 @@ impl ProtectedDatabase {
         if remaining.len() as u64 != count {
             return Err(DatabaseError::Invalid);
         }
-        visit_objects(&tx, count, |identity, path, (original, current, parent)| {
-            let object = remaining.remove(&identity).ok_or(DatabaseError::Invalid)?;
-            if path.as_os_str() != object.path.as_os_str()
-                || original != &object.original
-                || current != &object.current
-                || parent != &object.restore_parent
-            {
-                return Err(DatabaseError::Invalid);
-            }
-            Ok(())
-        })?;
+        visit_objects(
+            &tx,
+            count,
+            None,
+            |identity, path, _, (original, current, parent)| {
+                let object = remaining.remove(&identity).ok_or(DatabaseError::Invalid)?;
+                if Path::new(path).as_os_str() != object.path.as_os_str()
+                    || original != &object.original
+                    || current != &object.current
+                    || parent != &object.restore_parent
+                {
+                    return Err(DatabaseError::Invalid);
+                }
+                Ok(())
+            },
+        )?;
         if !remaining.is_empty() {
             return Err(DatabaseError::Invalid);
         }
@@ -259,7 +282,7 @@ fn with_header<T>(state: &mut CapabilityState, f: impl FnOnce(&CapabilityState, 
     result
 }
 
-fn read_header(tx: &Connection) -> Result<(Image, u64)> {
+pub(crate) fn read_header(tx: &Connection, proof: Option<&mut Sha256>) -> Result<(Image, u64)> {
     let mut schema = tx.prepare("SELECT sql FROM sqlite_schema ORDER BY name")?;
     let tables = schema
         .query_map([], |row| row.get::<_, String>(0))?
@@ -273,8 +296,13 @@ fn read_header(tx: &Connection) -> Result<(Image, u64)> {
     if header.get::<_, u8>(0)? != STATE {
         return Err(DatabaseError::Invalid);
     }
-    let (format, count, state): (u8, u64, CapabilityState) =
-        decode(checked_row(&[STATE], blob(header, 1)?)?)?;
+    let bytes = blob(header, 1)?;
+    if let Some(digest) = proof {
+        digest.update([STATE]);
+        digest.update((bytes.len() as u64).to_le_bytes());
+        digest.update(bytes);
+    }
+    let (format, count, state): (u8, u64, CapabilityState) = decode(checked_row(&[STATE], bytes)?)?;
     let mut active = None;
     let mut migration = None;
     if let Some(row) = records.next()? {
@@ -299,51 +327,103 @@ fn read_header(tx: &Connection) -> Result<(Image, u64)> {
     ))
 }
 
-fn visit_objects(
+// Both passes use the same typed columns, order and framing. Lengths delimit
+// variable data so a change to row boundaries cannot preserve the digest.
+pub(crate) fn scan_rows(
     tx: &Connection,
-    count: u64,
-    mut visit: impl FnMut(PersistedFileIdentity, PathBuf, &Descriptors) -> Result<()>,
+    mut proof: Option<&mut Sha256>,
+    mut visit: impl FnMut(StoredRow<'_>) -> Result<()>,
 ) -> Result<()> {
-    let mut pairs = HashMap::new();
-    let mut descriptors = tx.prepare("SELECT id, digest, value FROM descriptors")?;
+    let mut descriptors = tx.prepare("SELECT id, digest, value FROM descriptors ORDER BY id")?;
     let mut rows = descriptors.query([])?;
     while let Some(row) = rows.next()? {
         let id: i64 = row.get(0)?;
         let hash: [u8; 32] = row.get(1)?;
         let data = blob(row, 2)?;
-        if id <= 0 || digest(data) != hash {
-            return Err(DatabaseError::Invalid);
+        if let Some(digest) = &mut proof {
+            digest.update([1]);
+            digest.update(id.to_le_bytes());
+            digest.update(hash);
+            digest.update((data.len() as u64).to_le_bytes());
+            digest.update(data);
         }
-        let template = Template {
-            descriptors: decode(data)?,
-            hash,
-            used: false,
-        };
-        if pairs.insert(id, template).is_some() {
-            return Err(DatabaseError::Invalid);
-        }
+        visit(StoredRow::Descriptor { id, hash, data })?;
     }
-    let mut objects = tx.prepare("SELECT id, descriptor, value FROM acl")?;
+    let mut objects = tx.prepare("SELECT id, descriptor, value FROM acl ORDER BY id")?;
     let mut rows = objects.query([])?;
-    let mut seen = 0u64;
+    let mut previous = None;
     while let Some(row) = rows.next()? {
         let key: [u8; 24] = row.get(0)?;
         let id: i64 = row.get(1)?;
-        let template = pairs.get_mut(&id).ok_or(DatabaseError::Invalid)?;
-        let bound = binding(&key, id, &template.hash);
-        let path = decode(checked_row(&bound, blob(row, 2)?)?)?;
-        template.used = true;
-        visit(
-            PersistedFileIdentity::from_key(&key),
-            path,
-            &template.descriptors,
-        )?;
-        seen += 1;
+        let data = blob(row, 2)?;
+        if previous.is_some_and(|last| last >= key) {
+            return Err(DatabaseError::Invalid);
+        }
+        previous = Some(key);
+        if let Some(digest) = &mut proof {
+            digest.update([2]);
+            digest.update(key);
+            digest.update(id.to_le_bytes());
+            digest.update((data.len() as u64).to_le_bytes());
+            digest.update(data);
+        }
+        visit(StoredRow::Object { key, id, data })?;
     }
+    Ok(())
+}
+
+pub(crate) fn visit_objects(
+    tx: &Connection,
+    count: u64,
+    proof: Option<&mut Sha256>,
+    mut visit: impl FnMut(PersistedFileIdentity, &str, usize, &Descriptors) -> Result<()>,
+) -> Result<Vec<Descriptors>> {
+    let mut pairs = HashMap::new();
+    let mut descriptors = Vec::new();
+    let mut seen = 0u64;
+    scan_rows(tx, proof, |row| {
+        match row {
+            StoredRow::Descriptor { id, hash, data } => {
+                if id <= 0 || digest(data) != hash {
+                    return Err(DatabaseError::Invalid);
+                }
+                let template = Template {
+                    slot: descriptors.len(),
+                    hash,
+                    used: false,
+                };
+                if pairs.insert(id, template).is_some() {
+                    return Err(DatabaseError::Invalid);
+                }
+                let pair: Descriptors = decode(data)?;
+                pair.0.validate()?;
+                pair.1.validate()?;
+                if pair.0 == pair.1 {
+                    return Err(CapabilityStateError::RedundantAclObject.into());
+                }
+                descriptors.push(pair);
+            }
+            StoredRow::Object { key, id, data } => {
+                let template = pairs.get_mut(&id).ok_or(DatabaseError::Invalid)?;
+                let bound = binding(&key, id, &template.hash);
+                let path: &str = decode(checked_row(&bound, data)?)?;
+                let identity = PersistedFileIdentity::from_key(&key);
+                let pair = &descriptors[template.slot];
+                super::validate_root(Path::new(path))?;
+                if let Some(parent) = &pair.2 {
+                    parent.validate(Path::new(path), &identity)?;
+                }
+                template.used = true;
+                visit(identity, path, template.slot, pair)?;
+                seen += 1;
+            }
+        }
+        Ok(())
+    })?;
     if seen != count || pairs.values().any(|template| !template.used) {
         return Err(DatabaseError::Invalid);
     }
-    Ok(())
+    Ok(descriptors)
 }
 
 fn blob<'a>(row: &'a rusqlite::Row<'_>, index: usize) -> Result<&'a [u8]> {
@@ -352,7 +432,7 @@ fn blob<'a>(row: &'a rusqlite::Row<'_>, index: usize) -> Result<&'a [u8]> {
         .map_err(|_| DatabaseError::Invalid)
 }
 
-fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+fn decode<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T> {
     let (value, trailing) = postcard::take_from_bytes(bytes)?;
     if !trailing.is_empty() {
         return Err(DatabaseError::Invalid);
@@ -369,7 +449,6 @@ fn checked_row<'a>(key: &[u8], bytes: &'a [u8]) -> Result<&'a [u8]> {
 }
 
 fn checksum(key: &[u8], data: &[u8]) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
     Sha256::new()
         .chain_update(key)
         .chain_update(data)

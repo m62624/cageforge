@@ -102,6 +102,9 @@ pub(super) fn restore_managed_acls(
                         deferred.extend(children);
                     }
                 }
+                AclRestoreOutcome::WaitForParent(parent) => {
+                    waiting.entry(parent).or_default().push(object);
+                }
                 AclRestoreOutcome::Deferred { blocker } => {
                     deferred.push(object);
                     blockers.push(blocker);
@@ -259,6 +262,15 @@ fn restore_managed_acl(
         }
         .into());
     }
+    // Removing protection while the parent still grants inherited access
+    // can immediately reintroduce those grants. Keep this file protected
+    // until its direct parent is restored. Reopen and verify it again then.
+    // Replacements need the live managed parent and are handled above.
+    if let Some(parent) = pending_parent(object, path.is_directory(), |child| {
+        state.managed_ancestor(child)
+    }) {
+        return Ok(AclRestoreOutcome::WaitForParent(parent.clone()));
+    }
     state.begin_acl_mutation(
         object.path().to_path_buf(),
         identity.clone(),
@@ -300,4 +312,55 @@ fn restore_managed_acl(
             ),
         },
     })
+}
+
+fn pending_parent<'a>(
+    object: &ManagedAclObject,
+    is_directory: bool,
+    lookup: impl FnOnce(&Path) -> Option<&'a ManagedAclObject>,
+) -> Option<&'a PersistedFileIdentity> {
+    if is_directory || !object.current().is_protected() || object.original().is_protected() {
+        return None;
+    }
+    let parent = lookup(object.path())?;
+    (object.path().parent()?.as_os_str() == parent.path().as_os_str()).then(|| parent.identity())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Final ACLs alone cannot tell whether a release was written, rolled back
+    // and then written again. Exercise the scheduling decision directly.
+    #[test]
+    fn only_a_protected_file_resuming_inheritance_waits_for_its_direct_parent() {
+        let empty =
+            |protected| PersistedDacl::new(vec![2, 0, 8, 0, 0, 0, 0, 0], protected).unwrap();
+        let parent = ManagedAclObject {
+            path: r"C:\work".into(),
+            identity: PersistedFileIdentity::new(1, [1; 16]),
+            original: empty(false),
+            current: empty(true),
+            restore_parent: None,
+        };
+        let mut child = ManagedAclObject {
+            path: parent.path().join("file"),
+            identity: PersistedFileIdentity::new(1, [2; 16]),
+            ..parent.clone()
+        };
+        assert_eq!(
+            pending_parent(&child, false, |_| Some(&parent)),
+            Some(parent.identity())
+        );
+        assert_eq!(pending_parent(&child, false, |_| None), None);
+        assert_eq!(pending_parent(&child, true, |_| Some(&parent)), None);
+        child.path = parent.path().join("subdir").join("file");
+        assert_eq!(pending_parent(&child, false, |_| Some(&parent)), None);
+        child.path = parent.path().join("file");
+        child.original = empty(true);
+        assert_eq!(pending_parent(&child, false, |_| Some(&parent)), None);
+        child.original = empty(false);
+        child.current = empty(false);
+        assert_eq!(pending_parent(&child, false, |_| Some(&parent)), None);
+    }
 }

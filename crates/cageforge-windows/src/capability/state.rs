@@ -363,7 +363,7 @@ impl CapabilityState {
 
     // Check the rest of a snapshot after all ACL rows have been validated.
     // Pending operations may reference the indexes, so they must run last.
-    fn validate_metadata(&self) -> Result<(), CapabilityStateError> {
+    pub(crate) fn validate_metadata(&self) -> Result<(), CapabilityStateError> {
         if self.version != CAPABILITY_STATE_VERSION {
             return Err(CapabilityStateError::Version {
                 expected: CAPABILITY_STATE_VERSION,
@@ -449,7 +449,7 @@ impl ManagedAcls {
 
     // Only used to build a fresh index. Loading a duplicate must fail even
     // when a normal mutation would be allowed to replace an existing row.
-    fn insert_decoded(
+    pub(crate) fn insert_decoded(
         &mut self,
         key: Arc<NativePathKey>,
         object: ManagedAclObject,
@@ -677,7 +677,7 @@ impl PendingMaterializationRemoval {
 }
 
 impl ManagedAclParent {
-    fn validate(
+    pub(crate) fn validate(
         &self,
         child_path: &Path,
         child_identity: &PersistedFileIdentity,

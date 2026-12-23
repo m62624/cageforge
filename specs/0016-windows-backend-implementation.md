@@ -243,6 +243,19 @@ Reconcile interrupted writes and restore inherited boundaries in dependency
 order. A changed identity or unrelated descriptor blocks restoration.
 Never remove another policy's permissions as a side effect.
 
+As in the reference provisioning launcher in `setup_launch.rs`, the direct
+uninstall helper can start without inheriting an interactive console.
+Cageforge retains the pinned helper pair and request through the typed
+response and checks the resulting installation state. An absent response
+or failed helper still fails removal. Only a closed reader of the CLI's
+final success message may be ignored after this verification.
+
+During uninstall, a protected regular file returning to an unprotected
+DACL may wait for its managed immediate parent. Check the live identity and
+descriptor before deferring the file. Keep the original record intact and
+repeat both checks after restoring the parent. Replaced files must still
+follow the separate revocation rules while their parent remains managed.
+
 On uninstall only, a missing path can retire a settled ACL record when
 the original file identity is proven absent. On local NTFS 3.1, require
 a read-only query on the recorded volume and check the original file
@@ -629,6 +642,21 @@ Preserve the order of native ACL changes, their durable intents and recovery.
 During loading, validate each object before accepting it and reject duplicate
 file identities and native path keys. Immutable ACL bytes may be shared across
 objects without sharing the authority to modify them.
+
+As in the reference backend's `cap.rs` and `deny_read_state.rs`, retain
+authority assignments and ACL obligations across launches. Cageforge keeps
+the complete restoration evidence in its protected database. A backend may
+retain a compact, validated index for one launch. Reopen and pin the store
+under the mutation lock and recheck the entire snapshot before reuse.
+Require the same database identity, header, object count and ordered
+contents of both tables. A dirty journal, pending operation, migration or
+changed snapshot takes the normal load and recovery path.
+
+Use hashes only to select candidate paths. Resolve matches with native
+component equality and verify live file identity and permissions. Ambiguous
+keys require full duplicate detection. Restore the complete mutable indexes
+before starting any write. No database lock may span backend construction
+and a later launch.
 
 A checkpoint read-back may compare rows directly with the validated state.
 Read the entire committed snapshot in one transaction. Check its header,

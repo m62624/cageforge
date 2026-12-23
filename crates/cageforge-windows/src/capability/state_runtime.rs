@@ -225,14 +225,28 @@ impl CapabilityState {
         current: &PersistedDacl,
     ) -> Result<Option<&ManagedAclObject>, CapabilityStateTransitionError> {
         let key = NativePathKey::new(path);
-        let object = self.acl_objects.paths.get(&key);
-        if self
+        let alias = self
             .acl_objects
             .identities
             .get(identity)
-            .is_some_and(|other| other.as_ref() != &key)
-            || object.is_some_and(|record| &record.identity != identity)
-        {
+            .is_some_and(|other| other.as_ref() != &key);
+        Self::check_record(
+            path,
+            identity,
+            current,
+            self.acl_objects.paths.get(&key),
+            alias,
+        )
+    }
+
+    pub(crate) fn check_record<'a>(
+        path: &Path,
+        identity: &PersistedFileIdentity,
+        current: &PersistedDacl,
+        object: Option<&'a ManagedAclObject>,
+        alias: bool,
+    ) -> Result<Option<&'a ManagedAclObject>, CapabilityStateTransitionError> {
+        if alias || object.is_some_and(|record| &record.identity != identity) {
             return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch {
                 path: path.to_path_buf(),
             });

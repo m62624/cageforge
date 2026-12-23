@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
+use crate::capability::snapshot::LaunchSnapshot;
 use crate::capability::store::{
     CapabilityLocalIpcLease, CapabilityStateStore, CapabilityStateStoreError,
 };
@@ -30,6 +31,7 @@ pub(crate) enum Verification<'a> {
 /// Handles retained only when setup verification constructs a backend.
 #[derive(Default)]
 pub(crate) struct CheckedResources {
+    pub(crate) snapshot: Option<LaunchSnapshot>,
     pub(crate) clean_ipc: Option<CapabilityLocalIpcLease>,
     pub(crate) runner: Option<PinnedRunnerResources>,
 }
@@ -49,6 +51,13 @@ impl CheckedResources {
         // Match recovery's lock order. Never wait for an active pipe owner
         // and never hold the mutation lock across the remaining setup checks.
         let lease = store.try_acquire_local_ipc_lease()?;
+        if lease.is_some()
+            && let Some(snapshot) = store.launch_snapshot()?
+        {
+            self.snapshot = Some(snapshot);
+            self.clean_ipc = lease;
+            return Ok(());
+        }
         let session = store.begin()?;
         let empty = session.named_pipe_acl_objects().is_empty();
         session.finish()?;

@@ -607,14 +607,24 @@ fn execute_setup(operation: SetupCommand, presentation: &Presentation) -> Result
         },
         SetupCommand::Uninstall { .. } => {
             setup.uninstall()?;
-            writeln!(
-                stdout,
-                "{}",
-                MessageStyle::Success.paint("Windows Cageforge setup was removed")
-            )?;
+            report_uninstall_success(&mut stdout)?;
         }
     }
     Ok(0)
+}
+
+// A reader can disappear during a long cleanup. Only the final success
+// line is optional. Installation, verification and other I/O errors propagate.
+#[cfg(target_os = "windows")]
+fn report_uninstall_success(out: &mut impl std::io::Write) -> std::io::Result<()> {
+    match writeln!(
+        out,
+        "{}",
+        MessageStyle::Success.paint("Windows Cageforge setup was removed")
+    ) {
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        result => result,
+    }
 }
 
 #[cfg(feature = "config")]
@@ -734,6 +744,26 @@ fn execute_schema() -> Result<i32, CliError> {
 #[cfg(all(test, feature = "config"))]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn uninstall_success_ignores_only_a_closed_reader() {
+        struct FailedOutput(io::ErrorKind);
+
+        impl Write for FailedOutput {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(self.0.into())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        report_uninstall_success(&mut FailedOutput(io::ErrorKind::BrokenPipe)).unwrap();
+        let error = report_uninstall_success(&mut FailedOutput(io::ErrorKind::PermissionDenied))
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
 
     #[test]
     fn explicit_null_stdin_survives_profile_and_argv_selection() {

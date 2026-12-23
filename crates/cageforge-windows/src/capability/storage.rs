@@ -48,7 +48,33 @@ pub(crate) struct ProtectedDatabase {
 struct LocalSecurityDescriptor(PSECURITY_DESCRIPTOR);
 type Result<T> = std::result::Result<T, DatabaseError>;
 
+impl ProtectedDatabase {
+    #[allow(dead_code)] // Only the runtime reopens launch snapshots.
+    pub(crate) fn identity(&self) -> Result<(u32, u32, u32)> {
+        single_link_identity(&self.file)
+    }
+}
+
 impl Files<'_> {
+    // The caller holds the mutation lock. Leave all recovery to open().
+    #[allow(dead_code)] // Elevated setup never reuses launch snapshots.
+    pub(crate) fn clean_database(&self) -> Result<Option<ProtectedDatabase>> {
+        if !exists(self.path)?
+            || !exists(&self.path.with_extension("db-journal"))?
+            || exists(&self.path.with_extension("intent"))?
+            || exists(&self.path.with_extension("db.next"))?
+        {
+            return Ok(None);
+        }
+        let db = self.database(self.path, false, false)?;
+        if let Some(journal) = &db._rollback
+            && journal.metadata()?.len() == 0
+        {
+            return Ok(Some(db));
+        }
+        Ok(None)
+    }
+
     #[allow(dead_code)] // Elevated setup always uses a mutating open.
     pub(crate) fn inspect(&self) -> Result<CapabilityState> {
         if !exists(self.path)? {
@@ -238,15 +264,8 @@ impl Files<'_> {
         Ok(file)
     }
 
-    #[allow(unsafe_code)]
     fn check(&self, path: &Path, file: &File) -> Result<()> {
-        let mut info = BY_HANDLE_FILE_INFORMATION::default();
-        if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &raw mut info) } == 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-        if info.nNumberOfLinks != 1 {
-            return Err(DatabaseError::Invalid);
-        }
+        single_link_identity(file)?;
         (self.verify)(path, file, self.owner)?;
         Ok(())
     }
@@ -376,4 +395,20 @@ pub(crate) fn delete(file: &File) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+#[allow(unsafe_code)]
+fn single_link_identity(file: &File) -> Result<(u32, u32, u32)> {
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &raw mut info) } == 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    if info.nNumberOfLinks != 1 {
+        return Err(DatabaseError::Invalid);
+    }
+    Ok((
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+    ))
 }

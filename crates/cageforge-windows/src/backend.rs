@@ -7,6 +7,7 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use cageforge_backend_api::{
@@ -18,7 +19,7 @@ use cageforge_command::{
 };
 use cageforge_policy::{FilesystemMode, NetworkMode};
 
-use crate::capability::store::CapabilityStateStore;
+use crate::capability::{snapshot::LaunchSnapshot, store::CapabilityStateStore};
 use crate::config::WindowsBackendConfig;
 use crate::error::{
     WindowsBackendError, WindowsFilesystemShapeError, WindowsNetworkCombinationError,
@@ -45,6 +46,7 @@ pub struct WindowsBackend {
     config: WindowsBackendConfig,
     setup: WindowsSetupDetails,
     capability_state: CapabilityStateStore,
+    snapshot: Mutex<Option<LaunchSnapshot>>,
     runner_resources: PinnedRunnerResources,
     identity: BackendIdentity,
 }
@@ -89,6 +91,7 @@ impl WindowsBackend {
             config,
             setup,
             capability_state,
+            snapshot: Mutex::new(checked.snapshot),
             runner_resources,
             identity: BackendIdentity::new(),
         })
@@ -177,9 +180,12 @@ impl WindowsBackend {
         let network_route = self.network_route(mode, sandbox.network().clone())?;
         // A sibling launch may materialize missing paths and apply their final
         // DACLs. Observe path existence and enforce that plan in one transaction.
+        // Transfer ownership once. Release the mutex before blocking on the
+        // cross-process lock or doing I/O. Other callers load independently.
+        let snapshot = self.snapshot.lock().ok().and_then(|mut slot| slot.take());
         let state = self
             .capability_state
-            .begin()
+            .begin_launch(snapshot)
             .map_err(WindowsBackendError::filesystem_enforcement)?;
         let filesystem = FilesystemPlan::lower(self, &prepared).map_err(map_filesystem_plan)?;
         let enforcement = FilesystemAclEnforcement::apply(
