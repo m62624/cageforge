@@ -264,7 +264,7 @@ pub enum SetupCommand {
         #[arg(long, value_name = "PATH")]
         helpers_dir: Option<PathBuf>,
     },
-    /// Inspect setup without elevation. Read the state even on success.
+    /// Check setup without elevation or recovery. Read the state even on success.
     #[command(after_help = format!("Usage: {CLI_NAME} setup status"))]
     Status,
     /// Remove protected resources after stopping sandboxes. Keeps the CLI and cache.

@@ -43,6 +43,7 @@ cageforge-cli setup status
 ```
 
 Look for `setup is ready`. A successful status check can also report missing or stale resources.
+Both `setup status` and `doctor` leave the permissions journal and its recovery files unchanged.
 
 </details>
 

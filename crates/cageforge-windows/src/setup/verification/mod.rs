@@ -22,7 +22,7 @@ use crate::setup::WindowsSetupDetails;
 use crate::setup::protocol::SETUP_HELPER_NAME;
 
 pub(crate) enum Verification<'a> {
-    Inspect,
+    ReadOnly,
     Recover,
     Backend(&'a mut CheckedResources),
 }
@@ -191,7 +191,7 @@ fn verify_capability_state(
 ) -> Result<(), WindowsSetupVerificationError> {
     let store = CapabilityStateStore::new(state_directory, owner_sid);
     match mode {
-        Verification::Inspect => store.inspect(),
+        Verification::ReadOnly => store.validate_primary(),
         Verification::Recover => store.verify(),
         Verification::Backend(checked) => checked.verify_store(&store),
     }

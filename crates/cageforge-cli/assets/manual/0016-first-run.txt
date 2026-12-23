@@ -4,10 +4,10 @@ sandboxes. Check the administrator prompt before approving it. Setup creates
 or repairs local accounts, file permissions, firewall rules, protected
 resources and the installation marker for that user.
 
-Run {cli} setup status to inspect the installation without
-elevation. Read the reported state. A successful status query can report
-missing or stale resources. Use check with your intended policy to test
-native preparation. Ordinary runs verify setup without prompting for
+Both {cli} setup status and {cli} doctor inspect the
+installation without elevation or recovery. A successful status query can
+report missing or stale resources. Use check with your intended policy to
+test native preparation. Ordinary runs verify setup without prompting for
 administrator rights.
 
 After an upgrade or a stale setup report, stop all sandboxes and retry

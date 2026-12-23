@@ -24,6 +24,8 @@ The JAR includes the native files for Linux, macOS and Windows.
 On Windows, complete [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup) first.
 A JVM installer can check `WindowsSetup.status()` and call `WindowsSetup.install()`
 with the user's approval if the installation is missing.
+`WindowsSetup.status()` leaves setup state unchanged. Use `WindowsSetup.verify()`
+to require a ready installation and allow recovery from a protected backup.
 
 ## Run a profile from Java
 

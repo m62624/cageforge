@@ -106,6 +106,7 @@ mod host {
     use super::{CliError, MessageStyle, native_config};
     use cageforge::{
         Cageforge, GatewayConfig, HelperStatus, WindowsBackend, WindowsSetup, WindowsSetupConfig,
+        WindowsSetupDetails,
     };
     use std::io::Write;
 
@@ -117,7 +118,9 @@ mod host {
         // An installed pair can work without a local cache. Inspect both,
         // without opening a launch backend or running journal recovery.
         let cache = Cageforge::helpers().status();
-        let setup = WindowsSetup::new(WindowsSetupConfig::new()).inspect();
+        let setup = WindowsSetup::new(WindowsSetupConfig::new())
+            .status()
+            .and_then(WindowsSetupDetails::try_from);
         match &cache {
             Ok(HelperStatus::Verified(set)) => crate::helpers::show_verified(out, set)?,
             Ok(HelperStatus::Missing(_)) => {

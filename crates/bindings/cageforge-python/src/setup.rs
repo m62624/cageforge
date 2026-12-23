@@ -25,13 +25,13 @@ impl WindowsSetup {
         windows_setup_call(py, WindowsSetupOperation::Install)
     }
 
-    /// Returns `"missing"`, `"stale"`, or `"ready"` without provisioning.
+    /// Returns `"missing"`, `"stale"`, or `"ready"` without changing setup state.
     #[staticmethod]
     fn status(py: Python<'_>) -> PyResult<String> {
         windows_setup_status(py)
     }
 
-    /// Verifies the complete owner-scoped Windows setup.
+    /// Requires a ready setup and allows recovery of interrupted state updates.
     #[staticmethod]
     fn verify(py: Python<'_>) -> PyResult<()> {
         windows_setup_call(py, WindowsSetupOperation::Verify)

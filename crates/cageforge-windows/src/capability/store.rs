@@ -640,7 +640,7 @@ impl CapabilityStateStore {
     }
 
     /// Decode under the same lock as a writer, leaving all recovery artifacts in place.
-    pub(crate) fn inspect(&self) -> Result<(), CapabilityStateStoreError> {
+    pub(crate) fn validate_primary(&self) -> Result<(), CapabilityStateStoreError> {
         let _lock = self.lock()?;
         self.read_protected_state(&self.state_path)?;
         Ok(())

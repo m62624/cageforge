@@ -18,6 +18,8 @@ The wheel includes the native files. On Windows, complete
 [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup) before launch.
 In a Python installer, check `WindowsSetup.status()` first.
 Call `WindowsSetup.install()` for a missing installation with the user's approval.
+`WindowsSetup.status()` leaves setup state unchanged. Use `WindowsSetup.verify()`
+to require a ready installation and allow recovery from a protected backup.
 
 ## Check a file
 
