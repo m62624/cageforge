@@ -262,10 +262,8 @@ jobs:
           bash ci/checks/cargo-common.sh test
           export CAGEFORGE_TEST_ARCHIVE
           CAGEFORGE_TEST_ARCHIVE=$(python3 -c 'import pathlib; print(next(pathlib.Path("target/native-helpers").glob("helpers-*/cageforge-helpers-*")).resolve())')
-          cargo test --locked -p cageforge-backend-api --features download-helpers --lib helpers:: -- --ignored --format pretty |
-            awk '{ print } /^test result: ok[.] 2 passed; 0 failed;/ { passed++ } END { exit (passed != 1) }'
-          cargo test --locked -p cageforge-cli --test cli helpers:: -- --ignored --format pretty |
-            awk '{ print } /^test result: ok[.] 5 passed; 0 failed;/ { passed++ } END { exit (passed != 1) }'
+          bash ci/checks/test-ignored-group.sh -p cageforge-backend-api --features download-helpers --lib helpers::
+          bash ci/checks/test-ignored-group.sh -p cageforge-cli --test cli helpers::
       # Keep every public feature mode explicit. Workspace feature unification
       # can otherwise make a nominal --no-default-features check inherit the
       # proxy runtime from another selected package.

@@ -46,6 +46,12 @@ python3 ci/routing/test-reuse.py
 python3 ci/routing/test-artifacts.py
 ```
 
+The common component job runs the helper tests after preparing the native
+archive. For each test binary, [the group check](checks/test-ignored-group.sh)
+lists the ignored tests with the same Cargo features and filter used for the
+run. The selection must be nonempty and every selected test must pass.
+New tests matching `helpers::` join their group automatically on supported targets.
+
 To inspect the log profile without running its command, use the Rust example.
 
 ```sh
