@@ -243,6 +243,19 @@ Reconcile interrupted writes and restore inherited boundaries in dependency
 order. A changed identity or unrelated descriptor blocks restoration.
 Never remove another policy's permissions as a side effect.
 
+As in the reference provisioning launcher in `setup_launch.rs`, the direct
+uninstall helper can start without inheriting an interactive console.
+Cageforge retains the pinned helper pair and request through the typed
+response and checks the resulting installation state. An absent response
+or failed helper still fails removal. Only a closed reader of the CLI's
+final success message may be ignored after this verification.
+
+During uninstall, a protected regular file returning to an unprotected
+DACL may wait for its managed immediate parent. Check the live identity and
+descriptor before deferring the file. Keep the original record intact and
+repeat both checks after restoring the parent. Replaced files must still
+follow the separate revocation rules while their parent remains managed.
+
 On uninstall only, a missing path can retire a settled ACL record when
 the original file identity is proven absent. On local NTFS 3.1, require
 a read-only query on the recorded volume and check the original file

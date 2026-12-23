@@ -11,10 +11,12 @@ pub(crate) mod verification;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use crate::capability::store::{CapabilityStateStore, CapabilityStateStoreError};
 use crate::config::{
@@ -499,7 +501,12 @@ impl WindowsSetup {
             }
         })?;
         let launched = if elevated {
-            std::process::Command::new(&helper_path)
+            let mut command = std::process::Command::new(&helper_path);
+            if operation == SetupOperation::Uninstall {
+                // The original console may have closed during ACL recovery.
+                command.creation_flags(CREATE_NO_WINDOW);
+            }
+            command
                 .args(&arguments)
                 .status()
                 .map(|status| status.code().map_or(125, |code| code as u32))
