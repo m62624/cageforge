@@ -76,7 +76,7 @@ fn describe(path: &Path, group: &str) -> Result<String, Box<dyn Error>> {
     let mut query = tx.prepare("SELECT descriptor, value FROM acl")?;
     let mut rows = query.query([])?;
     while let Some(record) = rows.next()? {
-        let key: [u8; 32] = record.get(0)?;
+        let key: i64 = record.get(0)?;
         let row: Vec<u8> = record.get(1)?;
         let path: PathBuf = postcard::from_bytes(row.get(32..).ok_or("truncated row")?)?;
         let pair: Vec<u8> = pairs.query_row([key], |r| r.get(0))?;

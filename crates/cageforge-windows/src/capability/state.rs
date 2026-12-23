@@ -140,7 +140,7 @@ pub(crate) struct PersistedFileIdentity {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct PersistedDacl {
-    pub(crate) bytes: Vec<u8>,
+    pub(crate) bytes: Arc<[u8]>,
     pub(crate) protected: bool,
 }
 
@@ -350,6 +350,20 @@ impl CapabilityState {
     }
 
     pub(crate) fn validate(&self) -> Result<(), CapabilityStateError> {
+        for (key, object) in &self.acl_objects.paths {
+            object.validate()?;
+            if &managed_acl_key(object) != key.as_ref()
+                || self.acl_objects.identities.get(&object.identity) != Some(key)
+            {
+                return Err(CapabilityStateError::DuplicateAclObject);
+            }
+        }
+        self.validate_metadata()
+    }
+
+    // Check the rest of a snapshot after all ACL rows have been validated.
+    // Pending operations may reference the indexes, so they must run last.
+    fn validate_metadata(&self) -> Result<(), CapabilityStateError> {
         if self.version != CAPABILITY_STATE_VERSION {
             return Err(CapabilityStateError::Version {
                 expected: CAPABILITY_STATE_VERSION,
@@ -387,14 +401,6 @@ impl CapabilityState {
         }
         if self.acl_objects.paths.len() != self.acl_objects.identities.len() {
             return Err(CapabilityStateError::DuplicateAclObject);
-        }
-        for (key, object) in &self.acl_objects.paths {
-            object.validate()?;
-            if &managed_acl_key(object) != key.as_ref()
-                || self.acl_objects.identities.get(&object.identity) != Some(key)
-            {
-                return Err(CapabilityStateError::DuplicateAclObject);
-            }
         }
         let mut named_pipes = BTreeSet::new();
         let mut previous_named_pipe = None;
@@ -439,6 +445,24 @@ impl CapabilityState {
 impl ManagedAcls {
     pub(crate) fn is_empty(&self) -> bool {
         self.paths.is_empty()
+    }
+
+    // Only used to build a fresh index. Loading a duplicate must fail even
+    // when a normal mutation would be allowed to replace an existing row.
+    fn insert_decoded(
+        &mut self,
+        key: Arc<NativePathKey>,
+        object: ManagedAclObject,
+    ) -> Result<(), CapabilityStateError> {
+        if self
+            .identities
+            .insert(object.identity.clone(), Arc::clone(&key))
+            .is_some()
+            || self.paths.insert(key, object).is_some()
+        {
+            return Err(CapabilityStateError::DuplicateAclObject);
+        }
+        Ok(())
     }
 
     pub(crate) fn replace(
@@ -512,16 +536,9 @@ impl<'de> serde::de::Visitor<'de> for ManagedAclVisitor {
                     CapabilityStateError::NonCanonicalAclOrder,
                 ));
             }
-            if result
-                .identities
-                .insert(object.identity.clone(), Arc::clone(&key))
-                .is_some()
-            {
-                return Err(serde::de::Error::custom(
-                    CapabilityStateError::DuplicateAclObject,
-                ));
-            }
-            result.paths.insert(key, object);
+            result
+                .insert_decoded(key, object)
+                .map_err(serde::de::Error::custom)?;
         }
         Ok(result)
     }

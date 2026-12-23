@@ -229,6 +229,107 @@ fn recurring_commands_share_one_template_and_recycle_restored_rows() {
 }
 
 #[test]
+fn checkpoint_rejects_a_missing_update_even_when_the_row_count_matches() {
+    let (_dir, store) = fixture();
+    legacy(&store, LEGACY);
+    let id = PersistedFileIdentity::new(5, [9; 16]);
+    let path = PathBuf::from(r"C:\work\document");
+    let mut session = store.begin().unwrap();
+    session
+        .begin_acl_mutation(path, id.clone(), empty(false), empty(true))
+        .unwrap();
+    session.resolve_acl_mutation(&id, &empty(true)).unwrap();
+    session.finish().unwrap();
+
+    // Model an omitted database write after the changed-identity set was built.
+    // Both versions are internally valid, including their checksums and counts.
+    for change in 0..3 {
+        let (mut state, db) = store.files().open(None).unwrap();
+        let record = state.acl_objects.paths.values_mut().next().unwrap();
+        match change {
+            0 => record.path = PathBuf::from(r"C:\WORK\document"),
+            1 => std::mem::swap(&mut record.original, &mut record.current),
+            _ => {
+                record.restore_parent = Some(ManagedAclParent::new(
+                    PathBuf::from(r"C:\work"),
+                    PersistedFileIdentity::new(5, [10; 16]),
+                    empty(true),
+                ))
+            }
+        }
+        state.validate().unwrap();
+        state.acl_objects.changed = Some(Default::default());
+        db.arm(&[1; 32]).unwrap();
+        assert!(matches!(
+            db.checkpoint(&mut state, None),
+            Err(database::DatabaseError::Invalid)
+        ));
+        assert_eq!(state.acl_objects.paths.len(), 1);
+    }
+}
+
+#[test]
+fn migration_and_delta_writes_keep_paths_and_descriptor_dependencies_distinct() {
+    let (_dir, store) = fixture();
+    let mut state = CapabilityState::decode(LEGACY).unwrap();
+    let paths = [
+        r"C:\work\long-directory-name\long-unicode-данные.txt",
+        r"C:\work\a",
+        r"C:\work\another",
+    ];
+    // Lexical path order differs from the little-endian identity blob order.
+    for (i, path) in paths.iter().enumerate() {
+        let path = PathBuf::from(path);
+        let mut file_id = [0; 16];
+        file_id[..2].copy_from_slice(&[2, 1, 256u16][i].to_le_bytes());
+        let identity = PersistedFileIdentity::new(9, file_id);
+        let parent = (i == 1).then(|| {
+            ManagedAclParent::new(
+                PathBuf::from(r"C:\work"),
+                PersistedFileIdentity::new(9, [7; 16]),
+                empty(false),
+            )
+        });
+        let object = ManagedAclObject {
+            path: path.clone(),
+            identity,
+            original: empty(false),
+            current: empty(true),
+            restore_parent: parent,
+        };
+        state.acl_objects.replace(&path, Some(object)).unwrap();
+    }
+    let old = legacy(&store, &state.encode().unwrap());
+    let imported = store.begin().unwrap();
+    assert_eq!(imported.state, state);
+    assert!(!old.exists());
+    imported.finish().unwrap();
+    assert_eq!(count(&store), (3, 2));
+
+    // The import returns the JSON snapshot. Sharing starts on SQLite load.
+    let mut session = store.begin().unwrap();
+    assert_eq!(session.state, state);
+    let first = session
+        .managed_identity(&PersistedFileIdentity::new(9, 2u128.to_le_bytes()))
+        .unwrap();
+    let third = session
+        .managed_identity(&PersistedFileIdentity::new(9, 256u128.to_le_bytes()))
+        .unwrap();
+    assert!(std::sync::Arc::ptr_eq(
+        &first.current.bytes,
+        &third.current.bytes
+    ));
+    let id = PersistedFileIdentity::new(9, 1u128.to_le_bytes());
+    session
+        .begin_acl_mutation(paths[1].into(), id.clone(), empty(true), empty(false))
+        .unwrap();
+    session.resolve_acl_mutation(&id, &empty(false)).unwrap();
+    session.finish().unwrap();
+    assert_eq!(count(&store), (2, 1));
+    store.validate_primary().unwrap();
+}
+
+#[test]
 fn recovery_preserves_the_last_checkpoint_across_a_torn_sqlite_transaction() {
     let (_dir, store) = fixture();
     legacy(&store, LEGACY);
@@ -289,6 +390,8 @@ fn malformed_rows_never_replace_the_original_descriptor() {
         "UPDATE acl SET value=zeroblob(length(value))",
         "UPDATE acl SET id=zeroblob(24)",
         "UPDATE descriptors SET value=zeroblob(length(value))",
+        "UPDATE descriptors SET digest=zeroblob(32)",
+        "UPDATE acl SET descriptor=descriptor+1",
         "DELETE FROM acl",
         "DELETE FROM descriptors",
     ] {
@@ -314,4 +417,55 @@ fn malformed_rows_never_replace_the_original_descriptor() {
         assert!(store.verify().is_err());
         assert_eq!(fs::read(&store.state_path).unwrap(), damaged);
     }
+}
+
+#[test]
+fn valid_template_bytes_and_matching_row_ids_do_not_replace_the_original_binding() {
+    let (_dir, store) = fixture();
+    legacy(&store, LEGACY);
+    let mut session = store.begin().unwrap();
+    let id = PersistedFileIdentity::new(11, [3; 16]);
+    session
+        .begin_acl_mutation(
+            r"C:\work\object".into(),
+            id.clone(),
+            empty(false),
+            empty(true),
+        )
+        .unwrap();
+    session.resolve_acl_mutation(&id, &empty(true)).unwrap();
+    session.finish().unwrap();
+    let db = Connection::open(&store.state_path).unwrap();
+    db.execute_batch(
+        "PRAGMA journal_mode=TRUNCATE;
+        UPDATE descriptors SET id=id+1;
+        UPDATE acl SET descriptor=descriptor+1;",
+    )
+    .unwrap();
+    drop(db);
+    assert!(store.validate_primary().is_err());
+
+    let db = Connection::open(&store.state_path).unwrap();
+    db.execute_batch(
+        "PRAGMA journal_mode=TRUNCATE;
+        UPDATE descriptors SET id=id-1;
+        UPDATE acl SET descriptor=descriptor-1;",
+    )
+    .unwrap();
+    drop(db);
+    store.validate_primary().unwrap();
+
+    // Keep the same local ID but substitute another independently valid pair.
+    let bytes =
+        postcard::to_stdvec(&(empty(true), empty(false), None::<ManagedAclParent>)).unwrap();
+    let db = Connection::open(&store.state_path).unwrap();
+    db.execute_batch("PRAGMA journal_mode=TRUNCATE").unwrap();
+    db.execute(
+        "UPDATE descriptors SET digest=?1, value=?2",
+        rusqlite::params![journal::digest(&bytes), bytes],
+    )
+    .unwrap();
+    drop(db);
+    assert!(store.validate_primary().is_err());
+    assert!(store.verify().is_err());
 }

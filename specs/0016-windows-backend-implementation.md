@@ -606,15 +606,33 @@ open can roll back an interrupted database transaction.
 
 Index managed objects by volume and file ID. Share identical original and
 current descriptor pairs including their protection bits and parent
-dependencies. Keep only live references at checkpoint. No command history
-or file contents belong in the database. Repeated commands with unchanged
-state leave the database untouched. Keep identity and descriptor evidence
-until the corresponding rights have actually been restored or their removal
-has been proven. Time and cache pressure cannot retire recovery records.
+dependencies. Each object row references a positive, database-local descriptor
+ID. Require the full SHA-256 digest of the descriptor bytes and bind each
+path to its volume and file identity, descriptor ID and complete digest.
+An ID alone cannot establish a match. Keep only live references at checkpoint.
+Keep command history and file contents out of the database. Repeated commands
+with unchanged state leave the database untouched. Keep identity and
+descriptor evidence until the corresponding rights have actually been
+restored or their removal has been proven. Time and cache pressure cannot
+retire recovery records.
 Track changed identities in memory under the mutation lock. Checkpoint
 their final states, collect unreferenced descriptors in that transaction
 and reuse freed pages. Keep authority assignments stable across policy
 switches. New managed objects and distinct profiles can require more space.
+
+Only the final database writes may be reordered by encoded object identity.
+Preserve the order of native ACL changes, their durable intents and recovery.
+During loading, validate each object before accepting it and reject duplicate
+file identities and native path keys. Immutable ACL bytes may be shared across
+objects without sharing the authority to modify them.
+
+A checkpoint read-back may compare rows directly with the validated state.
+Read the entire committed snapshot in one transaction. Check its header,
+migration and log markers, every descriptor digest and every row binding.
+Match each identity exactly once, including its stored path spelling, original
+and current descriptors, protection bits and parent dependencies. Require all
+expected rows and reject unreferenced templates. Apply these checks to both
+the staged and published images before retiring the legacy source.
 
 Before a native change, durably arm the write-ahead log in the database
 and flush and read back the exact intent in protected `capabilities.intent`.

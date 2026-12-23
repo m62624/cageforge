@@ -671,7 +671,10 @@ impl PersistedFileIdentity {
 
 impl PersistedDacl {
     pub(crate) fn new(bytes: Vec<u8>, protected: bool) -> Result<Self, CapabilityStateError> {
-        let snapshot = Self { bytes, protected };
+        let snapshot = Self {
+            bytes: bytes.into(),
+            protected,
+        };
         snapshot.validate()?;
         Ok(snapshot)
     }
