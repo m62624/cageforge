@@ -288,9 +288,13 @@ Offline setup must prove all of the following:
 - the Cageforge WFP provider adds a user-scoped default-deny filter at each
   IPv4 and IPv6 `ALE_AUTH_CONNECT` layer. A higher-weight soft permit exists
   only for TCP connections to `127.0.0.1` on the single verified
-  Cageforge ingress port. IPv6 has no permit because ingress attribution is
-  IPv4-only. Thus an offline process cannot use another loopback service or an
-  external service that happens to use an ingress port;
+  Cageforge ingress port. Setup replaces the retired SOCKS permit at its
+  original owner-scoped key with a persistent block for that exact IPv4
+  loopback endpoint. Verification requires the block, including its action,
+  account and endpoint. Uninstall removes both keys. IPv6 has no permit
+  because ingress attribution is IPv4-only. Thus an offline process cannot
+  use another loopback service or an external service that happens to use an
+  ingress port;
 - ICMP resource assignment, DNS ports 53 and 853, and SMB ports 139 and 445
   remain independently blocked by the Cageforge WFP provider for IPv4 and
   IPv6; and
@@ -456,7 +460,7 @@ review includes:
 | `windows-sandbox-rs/src/identity.rs`, `setup.rs`, and setup helper | Versioned users, protected credentials, ACL/firewall reconciliation | Upstream fixed account names become user-SID-scoped Cageforge identities; library does not silently launch weaker fallback |
 | `windows-sandbox-rs/src/acl.rs`, `acl_tests.rs`, `deny_read_*`, `allow.rs`, and `setup_provisioning.rs` | Capability ACEs, deny-read/write and persistent reconciliation | Handle-based reparse/TOCTOU validation; profile-scoped identities; protected-DACL writable boundaries preserve inheritable denies without deny/allow ordering or finite branch snapshots; no time-bounded best-effort security scan |
 | `windows-sandbox-rs/src/uninstall_windows.rs`, `deny_read_state.rs` and `acl.rs::revoke_ace` | Coordinate teardown, revoke managed grants and preserve recoverability | Require proof of deletion. For recreated files, limit revocation to verified copied read grants on a pinned handle. Never restore a deleted object's descriptor by name. |
-| `windows-sandbox-rs/src/wfp.rs` and setup firewall module | Offline-account firewall and WFP filters | WFP failure is fatal, all configured policy is read back, and every active firewall profile must itself be enabled. Only the verified IPv4 ingress receives a WFP loopback permit. |
+| `windows-sandbox-rs/src/wfp.rs`, `wfp/loopback.rs` and setup firewall module | Offline-account firewall and WFP filters | WFP failure is fatal, all configured policy is read back, and every active firewall profile must itself be enabled. Cageforge permits only the verified IPv4 ingress and requires a block at the retired owner-scoped key. |
 | `network-proxy/src/windows_tcp_attribution.rs` and `windows_proxy_ingress.rs` | IPv4 four-tuple PID attribution | Cageforge binds the verified AppContainer package and Job to its gateway before resume. Descendants must satisfy both checks |
 | `windows-sandbox-rs/src/elevated/*` and command runner | Dedicated-user helper transport and lifecycle | Versioned minimal protocol with no Codex command/profile types |
 

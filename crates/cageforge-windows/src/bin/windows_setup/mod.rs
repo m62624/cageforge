@@ -167,8 +167,7 @@ fn install(
         &request.owner_sid,
         &accounts.offline_name,
         &accounts.offline_sid,
-        &request.proxy_ports,
-        crate::firewall_contract::proxy_port_pair_for_state_directory(&request.state_directory)[1],
+        crate::firewall_contract::proxy_port_pair_for_state_directory(&request.state_directory),
         progress,
     )?;
     progress(SetupStage::Marker, "committing verified setup marker");
@@ -477,7 +476,7 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
     wfp::remove(
         &owner_setup_lease,
         &request.owner_sid,
-        &crate::firewall_contract::proxy_port_pair_for_state_directory(&request.state_directory),
+        crate::firewall_contract::proxy_port_pair_for_state_directory(&request.state_directory),
     )?;
     volume_sync::Change::begin(&request.owner_sid, false)?;
     rights::owner_view(

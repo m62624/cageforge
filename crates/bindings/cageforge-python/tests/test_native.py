@@ -264,6 +264,33 @@ def test_permission_store_pages_and_revokes_by_stable_id(tmp_path: Path) -> None
         grant.close()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows setup uses WFP")
+def test_windows_setup_is_clean_with_faulthandler_enabled() -> None:
+    # The native exception handler writes to the OS handle even if Python
+    # returns successfully. Observe that handle in a separate interpreter.
+    probe = """
+import faulthandler
+from cageforge import WindowsSetup
+
+assert faulthandler.is_enabled()
+if WindowsSetup.status() != "ready":
+    WindowsSetup.install()
+assert WindowsSetup.status() == "ready"
+WindowsSetup.verify()
+assert faulthandler.is_enabled()
+print("setup verified")
+"""
+    result = subprocess.run(
+        [sys.executable, "-X", "faulthandler", "-c", probe],
+        capture_output=True,
+        timeout=180,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert b"setup verified" in result.stdout
+    assert b"Windows fatal exception" not in result.stderr
+
+
 def test_custom_permission_identity_is_reused_by_runtime(tmp_path: Path) -> None:
     require_linux_guest()
     ensure_windows_setup()
