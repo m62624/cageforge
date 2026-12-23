@@ -56,11 +56,12 @@ fn windows_setup_call(py: Python<'_>, operation: WindowsSetupOperation) -> PyRes
         {
             let setup = windows_setup(&native_directory)?;
             match operation {
-                WindowsSetupOperation::Install => setup.install().map(|_| ()),
-                WindowsSetupOperation::Verify => setup.verify().map(|_| ()),
-                WindowsSetupOperation::Uninstall => setup.uninstall(),
+                WindowsSetupOperation::Install => setup.install().map(|_| ()).map_err(setup_error),
+                WindowsSetupOperation::Verify => {
+                    setup.verify().map(|_| ()).map_err(setup_check_error)
+                }
+                WindowsSetupOperation::Uninstall => setup.uninstall().map_err(setup_error),
             }
-            .map_err(setup_error)
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -85,7 +86,7 @@ fn windows_setup_status(py: Python<'_>) -> PyResult<String> {
         {
             match windows_setup(&native_directory)?
                 .status()
-                .map_err(setup_error)?
+                .map_err(setup_check_error)?
             {
                 cageforge::WindowsSetupStatus::Missing { .. } => Ok("missing".to_string()),
                 cageforge::WindowsSetupStatus::Stale { .. } => Ok("stale".to_string()),

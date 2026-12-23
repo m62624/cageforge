@@ -140,10 +140,9 @@ pub(super) fn verify(details: &WindowsSetupDetails) -> Result<(), WindowsSetupVe
     let engine = Engine::open()?;
     verify_provider(&engine)?;
     verify_sublayer(&engine)?;
-    let [_, retired_port] =
+    let port_pair =
         crate::firewall_contract::proxy_port_pair_for_state_directory(details.state_directory());
-    verify_retired_port(&engine, details.owner_sid(), retired_port)?;
-    for filter in filter_expectations(details.owner_sid(), details.proxy_ports()) {
+    for filter in filter_expectations(details.owner_sid(), port_pair) {
         verify_filter(&engine, &filter, details.accounts().offline_sid())?;
     }
     Ok(())
@@ -187,29 +186,6 @@ fn verify_sublayer(engine: &Engine) -> Result<(), WindowsSetupVerificationError>
     } else {
         Err(WindowsSetupVerificationError::WfpSublayer { code: 0 })
     }
-}
-
-#[allow(unsafe_code)]
-fn verify_retired_port(
-    engine: &Engine,
-    owner_sid: &str,
-    port: u16,
-) -> Result<(), WindowsSetupVerificationError> {
-    use windows_sys::Win32::Foundation::{FWP_E_FILTER_NOT_FOUND, FWP_E_NOT_FOUND};
-    let name = format!("proxy-v4-{port}");
-    let key = derived_guid(owner_sid, &name);
-    let mut filter = std::ptr::null_mut();
-    let status = unsafe { FwpmFilterGetByKey0(engine.0, &key, &mut filter) };
-    if status == FWP_E_FILTER_NOT_FOUND as u32 || status == FWP_E_NOT_FOUND as u32 {
-        return Ok(());
-    }
-    if status == 0 {
-        drop(WfpAllocation(filter));
-    }
-    Err(WindowsSetupVerificationError::WfpFilter {
-        name: format!("retired {name} must be absent"),
-        code: status,
-    })
 }
 
 #[allow(unsafe_code)]
@@ -407,7 +383,7 @@ fn ace_size(raw: *mut c_void, bounds: AclBounds) -> Option<usize> {
     Some(size)
 }
 
-fn filter_expectations(owner_sid: &str, proxy_ports: &[u16]) -> Vec<FilterExpectation> {
+fn filter_expectations(owner_sid: &str, [ingress, retired]: [u16; 2]) -> Vec<FilterExpectation> {
     let mut filters = WFP_BASE_FILTERS
         .iter()
         .map(|spec| FilterExpectation {
@@ -427,19 +403,22 @@ fn filter_expectations(owner_sid: &str, proxy_ports: &[u16]) -> Vec<FilterExpect
             ],
         })
         .collect::<Vec<_>>();
-    for port in proxy_ports {
+    for (port, action, weight) in [
+        (ingress, FWP_ACTION_PERMIT, 2),
+        (retired, FWP_ACTION_BLOCK, 1),
+    ] {
         let label = format!("proxy-v4-{port}");
         filters.push(FilterExpectation {
             key: derived_guid(owner_sid, &label),
             name: format!("cageforge_{label}_{}", owner_key(owner_sid)),
             layer_key: FWPM_LAYER_ALE_AUTH_CONNECT_V4,
-            action: FWP_ACTION_PERMIT,
-            weight: 2,
+            action,
+            weight,
             conditions: vec![
                 ConditionExpectation::User,
                 ConditionExpectation::Protocol(IPPROTO_TCP as u8),
                 ConditionExpectation::RemoteAddressV4(IPV4_LOOPBACK_HOST_ORDER),
-                ConditionExpectation::RemotePort(*port),
+                ConditionExpectation::RemotePort(port),
             ],
         });
     }
@@ -482,7 +461,18 @@ mod tests {
 
     #[test]
     fn expectations_cover_the_complete_offline_wfp_boundary() {
-        let specs = filter_expectations("S-1-5-21-1-2-3-1001", &[40_000, 40_002]);
+        let owner = "S-1-5-21-1-2-3-1001";
+        let specs = filter_expectations(owner, [40_000, 40_001]);
+        let retired_key = super::derived_guid(owner, "proxy-v4-40001");
+        let retired = specs
+            .iter()
+            .find(|spec| super::guid_eq(spec.key, retired_key))
+            .expect("retired port filter");
+        assert_eq!(retired.action, FWP_ACTION_BLOCK);
+        assert!(matches!(
+            retired.conditions.last(),
+            Some(ConditionExpectation::RemotePort(40_001))
+        ));
 
         assert_eq!(specs.len(), 16);
         assert_eq!(
@@ -490,14 +480,14 @@ mod tests {
                 .iter()
                 .filter(|spec| spec.action == FWP_ACTION_BLOCK)
                 .count(),
-            14
+            15
         );
         assert_eq!(
             specs
                 .iter()
                 .filter(|spec| spec.action == FWP_ACTION_PERMIT)
                 .count(),
-            2
+            1
         );
         assert!(
             specs
@@ -517,7 +507,7 @@ mod tests {
                                 ConditionExpectation::User,
                                 ConditionExpectation::Protocol(protocol),
                                 ConditionExpectation::RemoteAddressV4(address),
-                                ConditionExpectation::RemotePort(_),
+                                ConditionExpectation::RemotePort(40_000),
                             ] if *protocol == IPPROTO_TCP as u8
                                 && *address == IPV4_LOOPBACK_HOST_ORDER
                         )

@@ -26,6 +26,10 @@ A JVM installer can check `WindowsSetup.status()` and call `WindowsSetup.install
 with the user's approval if the installation is missing.
 `WindowsSetup.status()` leaves setup state unchanged. Use `WindowsSetup.verify()`
 to require a ready installation and allow recovery from a protected backup.
+After a package upgrade, the protected helpers may still belong to the previous
+release. If the setup check reports `helper_checksum_mismatch` with a
+`WindowsSetup.install()` hint, stop active sandboxes and call that method
+once with the user's approval. No prior uninstall is required.
 
 ## Run a profile from Java
 

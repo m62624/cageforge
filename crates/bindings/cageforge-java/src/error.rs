@@ -65,6 +65,22 @@ impl BindingError {
         }
     }
 
+    pub(crate) fn initialization(error: cageforge::NativeSandboxError) -> Self {
+        Self::with_report(
+            BindingErrorKind::Initialization,
+            checked_setup_report(cageforge::native_diagnostic_report(&error)),
+        )
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(crate) fn setup_check(error: cageforge::WindowsSetupError) -> Self {
+        use cageforge::BackendDiagnostic;
+        Self::with_report(
+            BindingErrorKind::WindowsSetup,
+            checked_setup_report(error.diagnostic_report()),
+        )
+    }
+
     pub(crate) fn with_report(kind: BindingErrorKind, report: cageforge::DiagnosticReport) -> Self {
         Self {
             kind,
@@ -311,6 +327,23 @@ impl From<BindingError> for String {
     }
 }
 
+// During status, verify and runtime initialization the digests come from
+// the protected installation. Install and uninstall check the package itself.
+fn checked_setup_report(mut report: cageforge::DiagnosticReport) -> cageforge::DiagnosticReport {
+    if report.platform.as_deref() != Some("windows") {
+        return report;
+    }
+    match (report.operation.as_deref(), report.code.as_str()) {
+        (Some("verify_setup"), "windows_setup_missing" | "windows_setup_version_mismatch") => {}
+        (Some("verify_native_helpers"), "helper_checksum_mismatch") => {
+            report.message = "Windows sandbox setup requires an update.".into();
+        }
+        _ => return report,
+    }
+    report.hint = Some("Stop active sandboxes and call WindowsSetup.install().".into());
+    report
+}
+
 fn display_command(command: &cageforge::CommandRequest) -> String {
     std::iter::once(command.command().program())
         .chain(
@@ -444,4 +477,35 @@ pub(crate) fn ffi_call_kind<'local, T: Default>(
 ) -> T {
     env.with_env(|env| operation(env).map_err(|error| error.with_default_kind(kind)))
         .resolve::<ThrowCageforgeException>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checked_setup_report;
+    use cageforge::{DiagnosticCategory, DiagnosticReport, DiagnosticStage};
+
+    #[test]
+    fn helper_mismatch_suggests_install_only_for_the_windows_setup_check() {
+        let mut report = DiagnosticReport::new(
+            DiagnosticCategory::Setup,
+            "helper_checksum_mismatch",
+            DiagnosticStage::Prepare,
+            "Verification failed.",
+        );
+        report.platform = Some("windows".into());
+        report.operation = Some("verify_native_helpers".into());
+        let update = checked_setup_report(report.clone());
+        assert_eq!(update.code, report.code);
+        assert_eq!(update.message, "Windows sandbox setup requires an update.");
+        assert_eq!(
+            update.hint.as_deref(),
+            Some("Stop active sandboxes and call WindowsSetup.install().")
+        );
+
+        report.platform = Some("linux".into());
+        assert_eq!(checked_setup_report(report.clone()), report);
+        report.platform = Some("windows".into());
+        report.code = "helper_unsafe_path".into();
+        assert_eq!(checked_setup_report(report.clone()), report);
+    }
 }

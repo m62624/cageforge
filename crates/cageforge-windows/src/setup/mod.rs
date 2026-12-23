@@ -307,11 +307,12 @@ impl WindowsSetup {
         }
         let details = marker.into_details(state_directory);
         verify_accounts(&details)?;
-        crate::setup::verification::verify(&details, marker_file, mode)?;
+        // Report an outdated helper pair before probing the current WFP layout.
         self.check_pair(
             details.setup_helper_sha256(),
             details.command_runner_sha256(),
         )?;
+        crate::setup::verification::verify(&details, marker_file, mode)?;
         Ok(WindowsSetupStatus::Ready(Box::new(details)))
     }
 

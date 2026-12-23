@@ -259,8 +259,7 @@ pub(super) fn install_and_verify(
     owner_sid: &str,
     offline_account: &str,
     offline_sid: &str,
-    proxy_ports: &[u16],
-    retired_port: u16,
+    port_pair: [u16; 2],
     progress: &mut dyn FnMut(SetupStage, &str),
 ) -> NativeSetupResult<String> {
     progress(SetupStage::Wfp, "opening WFP engine");
@@ -273,8 +272,7 @@ pub(super) fn install_and_verify(
     ensure_sublayer(&engine)?;
     progress(SetupStage::Wfp, "building WFP user condition");
     let user = UserCondition::new(offline_account)?;
-    delete_proxy_filter(&engine, owner_sid, retired_port)?;
-    let specs = filter_specs(owner_sid, proxy_ports);
+    let specs = filter_specs(owner_sid, port_pair);
     for spec in &specs {
         progress(SetupStage::Wfp, &format!("installing filter {}", spec.name));
         replace_filter(&engine, spec, &user)?;
@@ -298,11 +296,11 @@ pub(super) fn install_and_verify(
 pub(super) fn remove(
     lease: &super::registry::OwnerSetupLease,
     owner_sid: &str,
-    proxy_ports: &[u16],
+    port_pair: [u16; 2],
 ) -> NativeSetupResult<()> {
     let engine = Engine::open()?;
     let mut transaction = engine.begin_transaction()?;
-    for spec in filter_specs(owner_sid, proxy_ports) {
+    for spec in filter_specs(owner_sid, port_pair) {
         let status = unsafe { FwpmFilterDeleteByKey0(engine.handle, &spec.key) };
         wfp_status_or(
             status,
@@ -702,7 +700,7 @@ fn ace_size(raw: *mut c_void, bounds: AclBounds) -> Option<usize> {
     Some(size)
 }
 
-fn filter_specs(owner_sid: &str, proxy_ports: &[u16]) -> Vec<FilterSpec> {
+fn filter_specs(owner_sid: &str, [ingress, retired]: [u16; 2]) -> Vec<FilterSpec> {
     let mut filters: Vec<_> = WFP_BASE_FILTERS
         .iter()
         .map(|spec| FilterSpec {
@@ -724,22 +722,25 @@ fn filter_specs(owner_sid: &str, proxy_ports: &[u16]) -> Vec<FilterSpec> {
             ],
         })
         .collect();
-    for port in proxy_ports {
+    for (port, action, weight, verb) in [
+        (ingress, FWP_ACTION_PERMIT, 2, "permit"),
+        (retired, FWP_ACTION_BLOCK, 1, "block retired"),
+    ] {
         let label = format!("proxy-v4-{port}");
         filters.push(FilterSpec {
             key: derived_guid(owner_sid, &label),
             name: format!("cageforge_{label}_{}", owner_key(owner_sid)),
             description: format!(
-                "Cageforge offline identity - permit exact IPv4 loopback proxy port {port}"
+                "Cageforge offline identity - {verb} IPv4 loopback proxy port {port}"
             ),
             layer_key: FWPM_LAYER_ALE_AUTH_CONNECT_V4,
-            action: FWP_ACTION_PERMIT,
-            weight: 2,
+            action,
+            weight,
             conditions: vec![
                 ConditionSpec::User,
                 ConditionSpec::Protocol(IPPROTO_TCP as u8),
                 ConditionSpec::RemoteAddressV4(IPV4_LOOPBACK_HOST_ORDER),
-                ConditionSpec::RemotePort(*port),
+                ConditionSpec::RemotePort(port),
             ],
         });
     }
@@ -875,7 +876,7 @@ mod tests {
 
     #[test]
     fn owner_scoped_filter_keys_and_names_are_unique() {
-        let specs = filter_specs("S-1-5-21-1-2-3-1001", &[40_000, 40_002]);
+        let specs = filter_specs("S-1-5-21-1-2-3-1001", [40_000, 40_001]);
         let keys = specs
             .iter()
             .map(|spec| guid_string(spec.key))
@@ -890,7 +891,33 @@ mod tests {
 
     #[test]
     fn offline_wfp_default_deny_permits_only_the_exact_loopback_ingress() {
-        let specs = filter_specs("S-1-5-21-1-2-3-1001", &[40_000, 40_002]);
+        let specs = filter_specs("S-1-5-21-1-2-3-1001", [40_000, 40_001]);
+        let retired = specs
+            .iter()
+            .find(|spec| {
+                super::guid_eq(
+                    spec.key,
+                    super::derived_guid("S-1-5-21-1-2-3-1001", "proxy-v4-40001"),
+                )
+            })
+            .expect("block replaces the retired permit at its original key");
+        assert_eq!(retired.action, FWP_ACTION_BLOCK);
+        assert!(matches!(
+            retired.conditions.as_slice(),
+            [
+                ConditionSpec::User,
+                ConditionSpec::Protocol(protocol),
+                ConditionSpec::RemoteAddressV4(address),
+                ConditionSpec::RemotePort(40_001),
+            ] if *protocol == IPPROTO_TCP as u8 && *address == IPV4_LOOPBACK_HOST_ORDER
+        ));
+        assert_eq!(
+            specs
+                .iter()
+                .filter(|s| s.action == FWP_ACTION_PERMIT)
+                .count(),
+            1
+        );
         let default_v4 = specs
             .iter()
             .find(|spec| spec.name.contains("default-deny-v4"))

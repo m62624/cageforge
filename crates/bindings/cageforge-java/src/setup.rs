@@ -6,7 +6,12 @@ use super::*;
 
 #[cfg(target_os = "windows")]
 fn windows_setup_error(error: impl cageforge::BackendDiagnostic) -> BindingError {
-    BindingError::with_report(BindingErrorKind::WindowsSetup, error.diagnostic_report())
+    let mut report = error.diagnostic_report();
+    if report.operation.as_deref() == Some("verify_native_helpers") {
+        report.message =
+            "The native helpers in the Cageforge package could not be verified.".into();
+    }
+    BindingError::with_report(BindingErrorKind::WindowsSetup, report)
 }
 
 #[cfg(target_os = "windows")]
@@ -72,7 +77,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsStatus<'calle
             )?;
             let status = windows_setup(&directory)?
                 .status()
-                .map_err(windows_setup_error)?;
+                .map_err(BindingError::setup_check)?;
             Ok(match status {
                 cageforge::WindowsSetupStatus::Missing { .. } => 0,
                 cageforge::WindowsSetupStatus::Stale { .. } => 1,
@@ -107,7 +112,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsVerify<'calle
             )?;
             windows_setup(&directory)?
                 .verify()
-                .map_err(windows_setup_error)?;
+                .map_err(BindingError::setup_check)?;
             Ok(())
         }
         #[cfg(not(target_os = "windows"))]

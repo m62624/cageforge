@@ -150,8 +150,10 @@ impl WfpLayer {
     }
 }
 
-/// The first port serves both protocols; setup also removes the older SOCKS-only
-/// filter identified by the second port when repairing or uninstalling.
+/// Only the first port serves HTTP and SOCKS. The second identifies the old
+/// SOCKS permit, which setup replaces with a verified block at the same key.
+/// A successful WFP read-back then needs no missing-filter RPC, which native
+/// exception observers such as Python's faulthandler report as a crash.
 pub(crate) fn proxy_port_pair_for_state_directory(state_directory: &Path) -> [u16; 2] {
     const WINDOWS_DYNAMIC_PORT_START: u16 = 49_152;
     const STATIC_PORT_START: u16 = 40_000;

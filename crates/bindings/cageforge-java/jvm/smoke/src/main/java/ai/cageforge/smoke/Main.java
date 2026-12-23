@@ -5,6 +5,7 @@ package ai.cageforge.smoke;
 import ai.cageforge.Cageforge;
 import ai.cageforge.CageforgeConfigurationException;
 import ai.cageforge.CageforgeException;
+import ai.cageforge.CageforgeInitializationException;
 import ai.cageforge.CageforgeInvalidPageSizeException;
 import ai.cageforge.CageforgeLaunchException;
 import ai.cageforge.CageforgePermissionException;
@@ -46,19 +47,31 @@ public final class Main {
             WindowsSetup.verify();
             throw new AssertionError("verification accepted missing Windows setup");
         } catch (CageforgeWindowsSetupException expected) {
-            String report = "{\"schema_version\":1,\"category\":\"setup\","
-                    + "\"code\":\"windows_setup_missing\",\"severity\":\"error\","
-                    + "\"message\":\"The required Windows setup is missing.\","
-                    + "\"stage\":\"prepare\",\"platform\":\"windows\","
-                    + "\"operation\":\"verify_setup\",\"decision_source\":\"unknown\"}";
-            if (!report.equals(expected.getDiagnosticJson())
-                    || !expected.getMessage().contains("[windows_setup_missing]")) {
-                throw new AssertionError("Windows setup report differs from the Rust report");
-            }
-            if (WindowsSetup.status() != WindowsSetupState.MISSING) {
-                throw new AssertionError("verification changed the missing Windows setup state");
-            }
-            System.out.println("windows-missing-setup-report=ok");
+            assertMissingSetupHint(expected);
+        }
+        try (Cageforge ignored = Cageforge.fromToml("default_profile = \"smoke\"\n[profiles.smoke]\n")) {
+            throw new AssertionError("initialization accepted missing Windows setup");
+        } catch (CageforgeInitializationException expected) {
+            assertMissingSetupHint(expected);
+        }
+        if (WindowsSetup.status() != WindowsSetupState.MISSING) {
+            throw new AssertionError("a setup check changed the missing installation");
+        }
+        System.out.println("windows-missing-setup-report=ok");
+    }
+
+    private static void assertMissingSetupHint(CageforgeException error) {
+        String hint = "Stop active sandboxes and call WindowsSetup.install().";
+        String report = "{\"schema_version\":1,\"category\":\"setup\","
+                + "\"code\":\"windows_setup_missing\",\"severity\":\"error\","
+                + "\"message\":\"The required Windows setup is missing.\","
+                + "\"stage\":\"prepare\",\"platform\":\"windows\","
+                + "\"operation\":\"verify_setup\",\"decision_source\":\"unknown\","
+                + "\"hint\":\"" + hint + "\"}";
+        if (!report.equals(error.getDiagnosticJson())
+                || !error.getMessage().contains("[windows_setup_missing]")
+                || !error.getMessage().contains(hint)) {
+            throw new AssertionError("missing Windows setup guidance", error);
         }
     }
 
