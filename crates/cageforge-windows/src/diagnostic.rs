@@ -317,9 +317,9 @@ mod tests {
     use crate::filesystem::acl::FilesystemAclError;
 
     #[test]
-    fn filesystem_enforcement_reports_the_state_replacement_error() {
-        let error = CapabilityStateStoreError::Replace {
-            path: PathBuf::from(r"C:\private-fixture\capabilities.json"),
+    fn filesystem_enforcement_reports_the_state_write_error() {
+        let error = CapabilityStateStoreError::Write {
+            path: PathBuf::from(r"C:\private-fixture\capabilities.intent"),
             source: io::Error::from_raw_os_error(ERROR_SHARING_VIOLATION as i32),
         };
         let report = WindowsBackendError::filesystem_enforcement(FilesystemAclError::from(error))
