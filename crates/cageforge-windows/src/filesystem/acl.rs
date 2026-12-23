@@ -646,7 +646,11 @@ impl PreparedAclOperation {
             });
         }
         if self.inherited_continuation
-            && self.inherits_verified_managed_boundary(state, &before, None)?
+            && self.inherits_verified_managed_boundary(
+                state,
+                &before,
+                &mut verification::AncestorLookup::Standard,
+            )?
         {
             return unchanged();
         }
@@ -755,7 +759,7 @@ impl PreparedAclOperation {
         &self,
         state: &CapabilityStateSession<'_>,
         descriptor: &PersistedDacl,
-        parent: Option<&ValidatedPath>,
+        lookup: &mut verification::AncestorLookup<'_>,
     ) -> Result<bool, FilesystemAclError> {
         if descriptor.is_protected() {
             return Ok(false);
@@ -764,14 +768,20 @@ impl PreparedAclOperation {
             return Ok(false);
         };
         let fresh;
-        let ancestor_path = match parent {
-            Some(directory)
+        let ancestor_path = match lookup {
+            verification::AncestorLookup::Direct(directory)
                 if directory.final_path().as_os_str() == ancestor.path().as_os_str()
                     && self.path.final_path().parent().map(Path::as_os_str)
                         == Some(ancestor.path().as_os_str())
                     && directory.is_current_directory()? =>
             {
-                directory
+                *directory
+            }
+            verification::AncestorLookup::Nested { root, buffers }
+                if root.final_path().as_os_str() == ancestor.path().as_os_str() =>
+            {
+                fresh = root.reopen_acl_ancestor(buffers)?;
+                &fresh
             }
             _ => {
                 fresh = ValidatedPath::open_for_acl(ancestor.path())?;

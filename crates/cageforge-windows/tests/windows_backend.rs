@@ -3309,6 +3309,20 @@ fn existing_read_only_subtrees_preserve_reads_and_nested_denials() {
                 .unwrap();
             backend.spawn(prepared).unwrap().wait().unwrap().success()
         };
+        // Establish both boundaries before creating the inherited files.
+        assert!(run("type ro\\job.log > result.txt"));
+        for subdir in [r"ro\deep", r"ro\hidden\deep"] {
+            let directory = root.join(subdir);
+            fs::create_dir(&directory).unwrap();
+            for i in 0..96 {
+                fs::write(directory.join(format!("{i:02}.txt")), b"inherited\r\n").unwrap();
+            }
+        }
+        assert!(run(r"type ro\deep\95.txt > result.txt"));
+        assert_eq!(fs::read(root.join("result.txt")).unwrap(), b"inherited\r\n");
+        assert!(!run(r"echo changed >> ro\deep\95.txt"));
+        assert!(!run(r"type ro\hidden\deep\95.txt > result.txt"));
+        assert!(fs::read(root.join("result.txt")).unwrap().is_empty());
         for path in inputs {
             fs::write(root.join("result.txt"), b"").unwrap();
             let readable = run(&format!("type {path} > result.txt"));
@@ -3472,10 +3486,35 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                 let with_nested = launch("nested", r"z\one.txt", b"one\r\n");
                 assert!(launch("after_nested", "later-512.txt", b"inherited\r\n") == with_nested);
 
-                // Both new files require ACL changes, separated by inherited
-                // siblings. A retry must not skip the second change or lose
-                // either original descriptor during uninstall.
-                let private = ["later-205-private.txt", "later-870-private.txt"];
+                // A separate managed ancestor must supply the inherited
+                // permissions for each file in this deeper sibling batch.
+                let deep = nested.join("Café-Пример");
+                fs::create_dir(&deep).unwrap();
+                for i in 0..128 {
+                    fs::write(deep.join(format!("leaf-{i:03}.txt")), b"deep\r\n").unwrap();
+                }
+                let leaf = r"z\Café-Пример\leaf-127.txt";
+                let deep_state = launch("nested_batch", leaf, b"deep\r\n");
+                assert!(launch("repeat_nested_batch", leaf, b"deep\r\n") == deep_state);
+                // Mix serial and batched subdirectories in the same plan.
+                for n in [7, 8, 9] {
+                    let group = nested.join(format!("group-{n}"));
+                    fs::create_dir(&group).unwrap();
+                    for i in 0..n {
+                        fs::write(group.join(format!("{i}.txt")), b"short\r\n").unwrap();
+                    }
+                }
+                let short = r"z\group-8\7.txt";
+                let short_state = launch("short_groups", short, b"short\r\n");
+                assert!(launch("repeat_short_groups", short, b"short\r\n") == short_state);
+
+                // Interrupt a short nested batch and a long direct group.
+                // A retry must preserve all three repairs and their originals.
+                let private = [
+                    "later-205-private.txt",
+                    "later-870-private.txt",
+                    r"z\group-9\4-private.txt",
+                ];
                 for name in private {
                     let file = root.join(name);
                     fs::write(&file, format!("{name}\r\n")).unwrap();
@@ -3492,7 +3531,10 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                 let repaired = launch("repair", private[0], b"later-205-private.txt\r\n");
                 assert!(repaired != inherited);
                 assert!(repaired != with_nested);
+                assert!(repaired != short_state);
                 assert!(launch("resume", private[1], b"later-870-private.txt\r\n") == repaired);
+                let expected = format!("{}\r\n", private[2]);
+                assert!(launch("nested_repair", private[2], expected.as_bytes()) == repaired);
                 // The interrupted batch also contained an inherited Unicode
                 // sibling between repairs. Its read must not rewrite state.
                 assert!(launch("between", between, b"between\r\n") == repaired);

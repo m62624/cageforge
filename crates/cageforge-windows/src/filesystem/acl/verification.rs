@@ -11,7 +11,9 @@ use std::time::Instant;
 use super::readers::{FILES_PER_READER, ReaderBudget};
 use super::*;
 
-const MIN_BATCH: usize = 64;
+// Amortize directory binding across siblings, including short groups in
+// wide trees. The separate reader budget keeps small batches single-threaded.
+const MIN_BATCH: usize = 8;
 const MAX_BATCH: usize = 16_384;
 
 pub(super) struct Schedule {
@@ -22,9 +24,18 @@ pub(super) struct Schedule {
     window: usize,
 }
 
-enum ParentRole {
+enum ParentRole<'a> {
     Managed,
-    NameOnly,
+    NameOnly { root: &'a ValidatedPath },
+}
+
+pub(super) enum AncestorLookup<'a> {
+    Standard,
+    Direct(&'a ValidatedPath),
+    Nested {
+        root: &'a ValidatedPath,
+        buffers: PathBuffers,
+    },
 }
 
 type VerifiedPrefix = (usize, Vec<AppliedAclOperation>);
@@ -110,8 +121,8 @@ impl Schedule {
         {
             return Ok(None);
         }
-        // A nested directory can pin a spelling, never an ACL grant. Only a
-        // direct managed parent can participate in inherited verification.
+        // An intermediate directory can pin a spelling, never an ACL grant.
+        // Only a direct managed parent can supply its handle for inheritance.
         let direct = directory.as_os_str() == parent.final_path().as_os_str();
         if !direct && !nested_group(directory, parent.final_path()) {
             return Ok(None);
@@ -152,8 +163,14 @@ impl Schedule {
             {
                 return Ok(None);
             }
-            return verify_children(&paths, &declarations, state, &pinned, ParentRole::NameOnly)
-                .map(Some);
+            return verify_children(
+                &paths,
+                &declarations,
+                state,
+                &pinned,
+                ParentRole::NameOnly { root: parent },
+            )
+            .map(Some);
         }
         let readers = budget.select(paths.len());
         let verify = |slice: &[&Path]| {
@@ -232,7 +249,7 @@ fn verify_children(
     entries: &[AclEntry],
     state: &CapabilityStateSession<'_>,
     parent: &ValidatedPath,
-    role: ParentRole,
+    role: ParentRole<'_>,
 ) -> Result<VerifiedPrefix, FilesystemAclError> {
     // Independent opens avoid sharing the synchronous parent file object
     // across workers. Keep the original directory pinned throughout.
@@ -246,9 +263,19 @@ fn verify_children(
         return Ok((0, Vec::new()));
     }
     let parent = &reader;
-    let managed_parent = match role {
-        ParentRole::Managed => Some(parent),
-        ParentRole::NameOnly => None,
+    // Keep the immediate directory and managed root bindings independent.
+    // A nested lookup reopens the root before every inherited ACL check.
+    let mut lookup = match role {
+        ParentRole::Managed => AncestorLookup::Direct(parent),
+        ParentRole::NameOnly { root } => {
+            let mut buffers = PathBuffers::default();
+            buffers.nt_base = root.batch_name();
+            if buffers.nt_base.is_some() {
+                AncestorLookup::Nested { root, buffers }
+            } else {
+                AncestorLookup::Standard
+            }
+        }
     };
     let mut buffers = PathBuffers::default();
     buffers.nt_base = parent.batch_name();
@@ -266,7 +293,7 @@ fn verify_children(
         let original = op.original.snapshot(&op.path)?;
         let identity = persisted_identity(&op.path);
         if !op.is_current_managed_acl_snapshot(state, &identity, &original)?
-            && !op.inherits_verified_managed_boundary(state, &original, managed_parent)?
+            && !op.inherits_verified_managed_boundary(state, &original, &mut lookup)?
         {
             break;
         }
@@ -283,6 +310,11 @@ fn verify_children(
     }
     // Revalidate even a partial prefix before accepting any of its records.
     if buffers.nt_base.is_some() && parent.batch_name() != buffers.nt_base {
+        return Ok((0, Vec::new()));
+    }
+    if let AncestorLookup::Nested { root, buffers } = lookup
+        && (!root.is_current_directory()? || root.batch_name() != buffers.nt_base)
+    {
         return Ok((0, Vec::new()));
     }
     Ok((verified, records))
