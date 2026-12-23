@@ -70,6 +70,118 @@ fn default_path_uses_the_native_data_directory_and_ignores_other_profiles() {
     assert!(!observed.exists());
 }
 
+#[cfg(all(
+    feature = "config",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
+fn isolated_cli(root: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cageforge-cli"));
+    cmd.current_dir(root)
+        .env_remove("CAGEFORGE_CONFIG")
+        .env("HOME", root)
+        .env("XDG_DATA_HOME", root)
+        .env("LOCALAPPDATA", root);
+    cmd
+}
+
+#[cfg(all(
+    feature = "config",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
+#[test]
+fn doctor_leaves_missing_cache_unprepared() {
+    let root = private_directory().tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let result = isolated_cli(&path).arg("doctor").output().unwrap();
+    // An installed Windows backend does not require a user cache.
+    #[cfg(not(windows))]
+    assert!(!result.status.success(), "{result:?}");
+    let message = format!(
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    if Cageforge::helpers().has_embedded() {
+        assert!(
+            message.contains("cageforge-cli helpers embedded"),
+            "{message}"
+        );
+    } else {
+        assert!(
+            message.contains("published CLI build")
+                || message.contains("cageforge-cli helpers download"),
+            "{message}"
+        );
+    }
+    assert!(!message.contains("--replace"), "{message}");
+    assert_eq!(fs::read_dir(path).unwrap().count(), 0);
+}
+
+#[cfg(all(
+    feature = "config",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
+#[test]
+#[ignore = "requires prepared native release inputs"]
+fn damaged_cache_requires_explicit_replacement() {
+    let root = private_directory().tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let run = |args: &[&str]| isolated_cli(&path).args(args).output().unwrap();
+    let ready = run(&["--diagnostic-format=json", "helpers", "embedded"]);
+    assert!(ready.status.success(), "{ready:?}");
+    let json: Value = serde_json::from_slice(&ready.stdout).unwrap();
+    let dir = Path::new(json["directory"].as_str().unwrap());
+    assert!(dir.starts_with(&path));
+    let set = Cageforge::helpers().directory(dir).resolve().unwrap();
+    let file = dir.join(set.files()[0].name());
+    fs::write(&file, "changed").unwrap();
+    for args in [
+        &["doctor"][..],
+        &["helpers", "status"],
+        &["--diagnostic-trace", "helpers", "verify"],
+        &["--diagnostic-trace=full", "helpers", "verify"],
+        #[cfg(unix)]
+        &["check", "--", "/bin/true"],
+        #[cfg(unix)]
+        &["run", "--", "/bin/true"],
+    ] {
+        let result = run(args);
+        let text = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success(), "{args:?}");
+        assert!(
+            text.contains("helper_checksum_mismatch"),
+            "{args:?}: {text}"
+        );
+        let repair = "cageforge-cli helpers embedded --replace";
+        assert_eq!(text.matches(repair).count(), 1, "{text}");
+        assert!(text.trim_end().ends_with(repair), "{text}");
+        assert_eq!(fs::read(&file).unwrap(), b"changed");
+    }
+    let json = run(&["--diagnostic-format=json", "--diagnostic-trace", "doctor"]);
+    let report: Value = serde_json::from_slice(&json.stderr).unwrap();
+    assert_eq!(report["code"], "helper_checksum_mismatch");
+    assert!(!report.to_string().contains("--replace"));
+    let explicit = isolated_cli(&path)
+        .args(["helpers", "--directory"])
+        .arg(dir)
+        .arg("verify")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&explicit.stderr);
+    assert!(text.contains("helper_checksum_mismatch"), "{text}");
+    assert!(!text.contains("--replace"), "{text}");
+    assert_eq!(fs::read(&file).unwrap(), b"changed");
+    fs::remove_file(&file).unwrap();
+    let incomplete = run(&["helpers", "verify"]);
+    let text = String::from_utf8_lossy(&incomplete.stderr);
+    assert!(!incomplete.status.success());
+    assert!(text.contains("helpers embedded --replace"), "{text}");
+    assert!(!file.exists());
+    let repaired = run(&["helpers", "embedded", "--replace"]);
+    assert!(repaired.status.success(), "{repaired:?}");
+    assert_eq!(Cageforge::helpers().directory(dir).resolve().unwrap(), set);
+}
+
 #[test]
 fn inspection_and_missing_verification_are_read_only() {
     let root = private_directory().tempdir().unwrap();

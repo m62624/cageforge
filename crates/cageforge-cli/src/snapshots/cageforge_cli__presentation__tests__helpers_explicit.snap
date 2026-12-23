@@ -1,0 +1,8 @@
+---
+source: crates/cageforge-cli/src/presentation.rs
+expression: rendered
+---
+cageforge-cli: [helper_checksum_mismatch] The selected helper set could not be verified.
+  stage: prepare backend
+
+Check the selected directory and its trusted manifest. Use a verified matching set.

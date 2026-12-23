@@ -29,6 +29,7 @@ use crate::setup::protocol::{
     SetupOperation, SetupOutcome, SetupRequest, SetupResponse, read_bounded_message,
 };
 use crate::setup::state::{SETUP_STATE_VERSION, SetupMarker};
+use crate::setup::verification::Verification;
 
 /// Current on-disk Windows setup contract version.
 pub const WINDOWS_SETUP_VERSION: u32 = SETUP_STATE_VERSION;
@@ -220,12 +221,12 @@ impl WindowsSetup {
     /// if the caller requires a ready installation. A trust failure can return
     /// an error even when the marker exists.
     pub fn status(&self) -> Result<WindowsSetupStatus, WindowsSetupError> {
-        self.status_inner(None)
+        self.status_inner(Verification::Recover)
     }
 
     fn status_inner(
         &self,
-        checked: Option<&mut verification::CheckedResources>,
+        mode: Verification<'_>,
     ) -> Result<WindowsSetupStatus, WindowsSetupError> {
         let owner_sid = crate::win::current_user_sid()
             .map_err(|source| WindowsSetupError::CurrentUserSid { source })?;
@@ -291,7 +292,7 @@ impl WindowsSetup {
         }
         let details = marker.into_details(state_directory);
         verify_accounts(&details)?;
-        crate::setup::verification::verify(&details, marker_file, checked)?;
+        crate::setup::verification::verify(&details, marker_file, mode)?;
         self.check_pair(
             details.setup_helper_sha256(),
             details.command_runner_sha256(),
@@ -301,14 +302,20 @@ impl WindowsSetup {
 
     /// Requires a current setup and returns its verified details.
     pub fn verify(&self) -> Result<WindowsSetupDetails, WindowsSetupError> {
-        self.verify_with_resources(None)
+        self.verify_inner(Verification::Recover)
     }
 
-    pub(crate) fn verify_with_resources(
+    /// Verify the installed resources and primary state without recovering
+    /// backups, changing the journal or acquiring a launch authority.
+    pub fn inspect(&self) -> Result<WindowsSetupDetails, WindowsSetupError> {
+        self.verify_inner(Verification::Inspect)
+    }
+
+    pub(crate) fn verify_inner(
         &self,
-        checked: Option<&mut verification::CheckedResources>,
+        mode: Verification<'_>,
     ) -> Result<WindowsSetupDetails, WindowsSetupError> {
-        match self.status_inner(checked)? {
+        match self.status_inner(mode)? {
             WindowsSetupStatus::Missing { marker_path } => {
                 Err(WindowsSetupError::Missing { path: marker_path })
             }

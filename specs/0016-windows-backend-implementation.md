@@ -412,6 +412,14 @@ attributes.
 
 ## Diagnostics and native verification
 
+The frozen `windows-sandbox-rs/src/identity.rs` separates readiness checks
+from setup refresh. Cageforge's `WindowsSetup::inspect` checks the installed
+pair and validates the protected primary snapshot and journal under lock,
+without backup recovery, checkpointing or IPC cleanup. Missing primary
+state fails inspection even if a backup exists. Normal setup and backend
+recovery remain available. The optional proxy check probes the system PSEC
+module and exports without constructing a launch-capable backend.
+
 Setup installs an on-demand Kernel-File service for the owner. Ordinary
 launches leave it idle. Uninstall removes the service and executable. Traced
 runs can record verified file opens and completion NTSTATUS. Short-lived

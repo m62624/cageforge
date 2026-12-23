@@ -2366,13 +2366,28 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
     ));
     assert!(!capability_state.exists());
     assert!(capability_backup.is_file());
-    fs::write(&capability_backup, original_state).expect("restore valid backup fixture");
+    fs::write(&capability_backup, &original_state).expect("restore valid backup fixture");
+    assert!(matches!(
+        setup.inspect(),
+        Err(WindowsSetupError::Verification(
+            WindowsSetupVerificationError::CapabilityStateInvalid { .. }
+        ))
+    ));
+    assert!(!capability_state.exists());
+    assert_eq!(fs::read(&capability_backup).unwrap(), original_state);
     assert!(matches!(
         setup.status().expect("status recovers protected backup"),
         WindowsSetupStatus::Ready(_)
     ));
     assert!(capability_state.is_file());
     assert!(!capability_backup.exists());
+    let pending = capability_state.with_extension("json.next");
+    fs::write(&pending, b"incomplete replacement").unwrap();
+    setup
+        .inspect()
+        .expect("inspect valid primary without recovery");
+    assert_eq!(fs::read(&pending).unwrap(), b"incomplete replacement");
+    fs::remove_file(pending).unwrap();
 
     let backend = WindowsBackend::new(
         WindowsBackendConfig::new()

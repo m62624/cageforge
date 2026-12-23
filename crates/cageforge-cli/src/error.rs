@@ -385,43 +385,8 @@ impl CliError {
         report
     }
 
-    #[cfg(target_os = "windows")]
-    pub(crate) fn uninstall_hint(&self, report: &mut DiagnosticReport) -> Option<String> {
-        use crate::CLI_NAME;
-        use cageforge::{HelperError, WindowsSetupError};
-
-        match self {
-            Self::WindowsSetup(WindowsSetupError::NativeHelpers(
-                HelperError::Checksum(_) | HelperError::Untrusted,
-            )) => {
-                report.message = "The cached helpers do not match this CLI build.".to_owned();
-                Some(format!(
-                    "Verify the CLI source before replacing the cached helpers. If the refresh succeeds, retry removal.\n  {CLI_NAME} helpers embedded --replace\n  {CLI_NAME} setup uninstall"
-                ))
-            }
-            Self::WindowsSetup(WindowsSetupError::UninstallFilesystemCleanup { .. }) => {
-                Some(format!(
-                    "Keep the CLI and its permissions journal. Close apps using managed files.\nRestore moved originals without overwriting other files.\nFor NTFS cleanup, retry as the same Windows user in an elevated terminal.\n  {CLI_NAME} setup uninstall"
-                ))
-            }
-            _ => None,
-        }
-    }
-
     pub(crate) fn render(&self) -> String {
         match self {
-            Self::Helpers(cageforge::HelperError::Missing(..)) => format!(
-                "{}\n  Try: {cli} helpers embedded or {cli} helpers download",
-                self.diagnostic_report().render_human(),
-                cli = crate::CLI_NAME
-            ),
-            Self::Helpers(
-                cageforge::HelperError::Checksum(_) | cageforge::HelperError::Untrusted,
-            ) => format!(
-                "{}\n  Verify the source before repair. For the default cache use {cli} helpers embedded --replace.",
-                self.diagnostic_report().render_human(),
-                cli = crate::CLI_NAME
-            ),
             #[cfg(feature = "config")]
             Self::SavedConfig(SavedConfigError::Exists) => format!(
                 "{}\n\n  Keep both    {cli} profile save FILE.toml --name NEW_NAME\n  Replace      {cli} profile save FILE.toml --name NAME --replace",
@@ -520,42 +485,4 @@ pub(crate) fn usage_report(kind: clap::error::ErrorKind) -> DiagnosticReport {
     );
     report.operation = Some("parse_arguments".to_owned());
     report
-}
-
-#[cfg(all(test, target_os = "windows"))]
-mod tests {
-    use super::CliError;
-    use cageforge::{HelperError, WindowsSetupError};
-
-    #[test]
-    fn uninstall_suggests_cache_repair_only_for_helper_trust_failures() {
-        for cause in [
-            HelperError::Untrusted,
-            HelperError::Checksum("runner".into()),
-        ] {
-            let error = CliError::WindowsSetup(WindowsSetupError::NativeHelpers(cause));
-            let mut report = error.diagnostic_report();
-            let hint = error.uninstall_hint(&mut report).unwrap();
-            assert!(!report.message.contains("setup install"));
-            assert!(hint.ends_with(
-                "cageforge-cli helpers embedded --replace\n  cageforge-cli setup uninstall"
-            ));
-        }
-        let cleanup = CliError::WindowsSetup(WindowsSetupError::UninstallFilesystemCleanup {
-            source: Box::new(std::io::Error::other("fixture")),
-        });
-        let hint = cleanup
-            .uninstall_hint(&mut cleanup.diagnostic_report())
-            .unwrap();
-        assert!(hint.contains("without overwriting"));
-        assert!(hint.contains("NTFS"));
-        assert!(hint.ends_with("cageforge-cli setup uninstall"));
-        assert!(!hint.contains("--replace"));
-        let active = CliError::WindowsSetup(WindowsSetupError::ActiveSandboxes);
-        assert!(
-            active
-                .uninstall_hint(&mut active.diagnostic_report())
-                .is_none()
-        );
-    }
 }

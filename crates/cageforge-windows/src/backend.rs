@@ -31,7 +31,7 @@ use crate::process::{WindowsChild, recover_failed_session_start};
 use crate::runner::launch::RunnerLaunch;
 use crate::runner::protocol::RunnerAccount;
 use crate::runner::session::{PendingRunnerSpawnRequest, RunnerSession};
-use crate::setup::verification::{CheckedResources, PinnedRunnerResources};
+use crate::setup::verification::{CheckedResources, PinnedRunnerResources, Verification};
 use crate::setup::{WindowsSetup, WindowsSetupDetails};
 
 /// A Windows-native Cageforge backend bound to one verified elevated setup.
@@ -60,8 +60,8 @@ impl WindowsBackend {
     /// Constructs a backend after verifying the complete elevated setup.
     pub fn new(config: WindowsBackendConfig) -> Result<Self, WindowsBackendError> {
         let mut checked = CheckedResources::default();
-        let setup =
-            WindowsSetup::new(config.setup().clone()).verify_with_resources(Some(&mut checked))?;
+        let setup = WindowsSetup::new(config.setup().clone())
+            .verify_inner(Verification::Backend(&mut checked))?;
         let capability_state =
             CapabilityStateStore::new(setup.state_directory(), setup.owner_sid());
         // An empty pipe journal is reusable only while we still own the
@@ -127,16 +127,26 @@ impl WindowsBackend {
             })?;
         let mode = execution_mode(&prepared, self)?;
         if mode != WindowsExecutionMode::Disabled {
-            crate::psec::SystemModule::load(mode == WindowsExecutionMode::Direct)
-                .and_then(|module| module.entry_points().map(|_| ()))
-                .map_err(
-                    |(operation, native_code)| WindowsBackendError::PsecUnavailable {
-                        operation,
-                        native_code,
-                    },
-                )?;
+            Self::probe_psec(mode == WindowsExecutionMode::Direct)?;
         }
         Ok(prepared)
+    }
+
+    /// Check the optional proxy PSEC exports without initializing a backend.
+    /// A specific request still requires full preparation before launch.
+    pub fn probe_proxy_support() -> Result<(), WindowsBackendError> {
+        Self::probe_psec(false)
+    }
+
+    fn probe_psec(requires_ingress: bool) -> Result<(), WindowsBackendError> {
+        crate::psec::SystemModule::load(requires_ingress)
+            .and_then(|module| module.entry_points().map(|_| ()))
+            .map_err(
+                |(operation, native_code)| WindowsBackendError::PsecUnavailable {
+                    operation,
+                    native_code,
+                },
+            )
     }
 
     /// Launches a command from a backend-bound prepared request.

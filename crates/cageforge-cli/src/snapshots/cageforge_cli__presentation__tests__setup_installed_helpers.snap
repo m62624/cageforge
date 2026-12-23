@@ -1,0 +1,12 @@
+---
+source: crates/cageforge-cli/src/presentation.rs
+expression: rendered
+---
+cageforge-cli: [helper_untrusted] Windows sandbox setup requires an update.
+  stage: prepare backend
+  platform: windows
+  operation: verify_native_helpers
+  decision source: unknown
+
+Stop active sandboxes and run
+  cageforge-cli setup install
