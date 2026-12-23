@@ -20,6 +20,27 @@
 | [`cageforge-macos/denial_log.rs`](../crates/cageforge-macos/src/denial_log.rs) | Optional observations |
 | [`cageforge-macos/error.rs`](../crates/cageforge-macos/src/error.rs) | Seatbelt, helper and launch failures |
 
+## Session lifetime and runtime roots
+
+Like `sandboxing/src/seatbelt.rs` in the baseline, build a new policy for
+each command. Share backend configuration only within one Sandbox. Recheck
+the configured Seatbelt path at launch. Verify and stage the managed helper
+for every new service. Keep its authenticated connection, coalition, gateway
+and descriptors independent. A Session closes admission and stops its own
+trees. A separate approved launch keeps its own lifetime.
+
+The read defaults in `seatbelt_read_only_platform_defaults.sbpl` inform
+Standard. Include existing system tool and library directories, system
+frameworks and the two conventional library locations. Skip optional
+symlinked roots. Custom starts with no portable system grants. The fixed
+Seatbelt rules for system commands and the loader still apply. Keep the
+default `/usr` root for Minimal. It already covers `/usr/local/lib`.
+
+Limit the fixed policy to named configuration files under `/etc`.
+Keep Homebrew, user directories, temporary directories and additional
+executable mapping rights out of the baseline. Apply the normal path
+checks and denials to each Standard read root.
+
 ## First run
 
 Run the CLI as your regular user in a session with a user launchd domain.

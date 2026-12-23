@@ -65,8 +65,8 @@ pub struct LaunchPlan {
 pub struct Sandbox(Arc<RuntimeState>);
 
 struct RuntimeState {
-    #[cfg(target_os = "linux")]
-    launchers: std::sync::Mutex<LinuxLaunchers>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    launchers: std::sync::Mutex<LauncherCache>,
     policy: SandboxPolicy,
     effective: EffectiveSandbox,
     ceiling: PolicyCeiling,
@@ -79,18 +79,18 @@ struct RuntimeState {
     config: crate::NativeSandboxConfig,
 }
 
-// Shared executables are sealed snapshots. No prepared mount, process,
-// grant, or transport is stored here.
-#[cfg(target_os = "linux")]
+// Linux pins sealed executables. macOS stages fresh helper bytes per launch.
+// No prepared mount, process, grant, or transport is stored here.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[derive(Default)]
-enum LinuxLaunchers {
+enum LauncherCache {
     #[default]
     Empty,
     Sessions(Weak<dyn Backend>),
     Configured(Arc<dyn Backend>),
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[derive(Clone, Copy)]
 enum LauncherLifetime {
     Session,
@@ -309,14 +309,14 @@ impl AuthorizedLaunch {
             scope.ensure_open()?;
             return Ok(scope.launch(self.request(), self.context(), None)?);
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if self.expanded_context.is_none() {
             // An expansion always gets a fresh backend. Ordinary single
-            // launches can retain the configuration's verified tools.
+            // launches can reuse the configuration's native backend.
             let backend = self
                 .plan
                 .runtime
-                .linux_launchers(LauncherLifetime::Configuration)?;
+                .shared_backend(LauncherLifetime::Configuration)?;
             return Ok(backend.launch(self.request(), self.context())?);
         }
         let backend = self.plan.runtime.backend()?;
@@ -508,7 +508,7 @@ impl Sandbox {
         let inputs = ProfileInputs::resolve(profile, cwd, minimal)?;
         let (context, effective, ceiling) = inputs.into_components();
         Ok(Self(Arc::new(RuntimeState {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             launchers: std::sync::Mutex::default(),
             policy: profile.policy().clone(),
             effective,
@@ -524,18 +524,18 @@ impl Sandbox {
     }
 
     pub(crate) fn session_backend(&self) -> Result<Arc<dyn Backend>, RunError> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
-            self.linux_launchers(LauncherLifetime::Session)
+            self.shared_backend(LauncherLifetime::Session)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
             Ok(self.backend()?.into())
         }
     }
 
-    #[cfg(target_os = "linux")]
-    fn linux_launchers(&self, lifetime: LauncherLifetime) -> Result<Arc<dyn Backend>, RunError> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn shared_backend(&self, lifetime: LauncherLifetime) -> Result<Arc<dyn Backend>, RunError> {
         let lock = || {
             self.0
                 .launchers
@@ -546,15 +546,15 @@ impl Sandbox {
             return Ok(backend);
         }
         // Two cold starts may probe concurrently. Publish only one verified
-        // pair and release a redundant candidate after unlocking.
+        // backend and release a redundant candidate after unlocking.
         let candidate = Arc::<dyn Backend>::from(self.backend()?);
         let mut slot = lock();
         if let Some(backend) = slot.acquire(lifetime) {
             return Ok(backend);
         }
         *slot = match lifetime {
-            LauncherLifetime::Session => LinuxLaunchers::Sessions(Arc::downgrade(&candidate)),
-            LauncherLifetime::Configuration => LinuxLaunchers::Configured(Arc::clone(&candidate)),
+            LauncherLifetime::Session => LauncherCache::Sessions(Arc::downgrade(&candidate)),
+            LauncherLifetime::Configuration => LauncherCache::Configured(Arc::clone(&candidate)),
         };
         Ok(candidate)
     }
@@ -573,8 +573,8 @@ impl Sandbox {
     }
 }
 
-#[cfg(target_os = "linux")]
-impl LinuxLaunchers {
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl LauncherCache {
     fn acquire(&mut self, lifetime: LauncherLifetime) -> Option<Arc<dyn Backend>> {
         match self {
             Self::Empty => None,
@@ -752,7 +752,7 @@ impl SandboxBuilder {
         let policy = SandboxPolicy::new(fs, net);
         let (effective, ceiling) = bind_policy(&policy, &env, &roots, PermissionMode::Disabled)?;
         Ok(Sandbox(Arc::new(RuntimeState {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             launchers: std::sync::Mutex::default(),
             policy,
             effective,

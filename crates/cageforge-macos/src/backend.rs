@@ -42,6 +42,15 @@ impl MacosBackend {
         {
             config = config.with_helpers(&set)?;
         }
+        Self::check_seatbelt(&config)?;
+        crate::process::identity::verify_available()?;
+        Ok(Self {
+            config,
+            identity: BackendIdentity::new(),
+        })
+    }
+
+    fn check_seatbelt(config: &MacosBackendConfig) -> Result<(), MacosBackendError> {
         let path = config.seatbelt_executable().to_path_buf();
         let metadata = fs::symlink_metadata(&path).map_err(|source| {
             MacosBackendError::SeatbeltExecutable {
@@ -55,11 +64,7 @@ impl MacosBackend {
         if !metadata.is_file() {
             return Err(MacosBackendError::SeatbeltExecutableNotRegular { path });
         }
-        crate::process::identity::verify_available()?;
-        Ok(Self {
-            config,
-            identity: BackendIdentity::new(),
-        })
+        Ok(())
     }
 
     /// Returns the immutable backend configuration.
@@ -158,6 +163,8 @@ impl MacosBackend {
             apply_proxy_environment(&mut environment, port);
         }
 
+        // A long-lived configuration can outlast the configured program.
+        Self::check_seatbelt(&self.config)?;
         let mut command = std::process::Command::new(self.config.seatbelt_executable());
         command.arg("-p").arg(profile.policy());
         for definition in profile.definitions() {

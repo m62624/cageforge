@@ -91,6 +91,8 @@ Use `"standard"` to include more system tools. Use `"custom"` to start with an e
 Add absolute paths with `system_paths = ["/opt/tools"]`.
 A new list or mode replaces inherited additions. Workspace permissions stay separate.
 On Linux, `standard` adds `/sbin`, `/etc/ssl/certs`, `/nix/store` and `/run/current-system/sw` when available.
+On macOS, `standard` includes system tools, frameworks, and library directories under `/opt/homebrew` and `/usr/local`.
+The fixed Seatbelt rules for system commands and the loader also apply to `custom`. Set `executable_roots` separately.
 On Windows, include System32 in a custom runtime. Avoid broad grants to temporary directories.
 
 Use the [three-system example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/additional-runtime-paths.toml) to add a path.

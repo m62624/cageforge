@@ -6,6 +6,9 @@ Run commands under macOS Seatbelt with [Cageforge](https://github.com/m62624/cag
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to check a property list with `plutil`.
 The [cageforge](https://crates.io/crates/cageforge) facade embeds the helpers by default.
 
+Use a `Session` to share the backend configuration. Each command has its own Seatbelt profile and process tree.
+Use `SystemAccess::Standard` for additional read paths. To load a custom executable, set `runtime.executable_roots` separately.
+
 ## Prepare a backend
 
 If you use [cageforge-macos](https://crates.io/crates/cageforge-macos) directly, embedding is off by default.
