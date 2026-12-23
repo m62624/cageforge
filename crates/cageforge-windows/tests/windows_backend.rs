@@ -2254,7 +2254,12 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
     let capability_state = second.state_directory().join("capabilities.db");
     let capability_backup = second.state_directory().join("capabilities.json.backup");
     let original_state = br#"{"version":1,"namespace_sid":"S-1-5-21-1-2-3-4","entries":[],"acl_objects":[],"materialized_objects":[]}"#;
-    fs::remove_file(capability_state.with_extension("db-journal")).unwrap();
+    // Save the empty, protected rollback file for the staged-write fixture.
+    // Copying bytes into a new file would give it the directory's inherited ACL.
+    let rollback = capability_state.with_extension("db-journal");
+    assert_eq!(fs::metadata(&rollback).unwrap().len(), 0);
+    let fixture = capability_state.with_extension("fixture");
+    fs::rename(&rollback, &fixture).unwrap();
     fs::rename(&capability_state, &capability_backup)
         .expect("simulate an interrupted atomic state replacement");
     fs::write(&capability_backup, b"{}").expect("corrupt protected backup contents");
@@ -2288,8 +2293,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
     assert!(!capability_backup.exists());
 
     let pending = capability_state.with_extension("db.next");
-    // Copy the protected descriptor along with the pending file on NTFS.
-    fs::copy(&capability_state, &pending).unwrap();
+    fs::rename(&fixture, &pending).unwrap();
     fs::write(&pending, b"incomplete replacement").unwrap();
     let primary = fs::read(&capability_state).unwrap();
     let status = setup.status().expect("read primary without recovery");
