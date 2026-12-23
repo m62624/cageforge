@@ -265,7 +265,7 @@ jobs:
           cargo test --locked -p cageforge-backend-api --features download-helpers --lib helpers:: -- --ignored --format pretty |
             awk '{ print } /^test result: ok[.] 2 passed; 0 failed;/ { passed++ } END { exit (passed != 1) }'
           cargo test --locked -p cageforge-cli --test cli helpers:: -- --ignored --format pretty |
-            awk '{ print } /^test result: ok[.] 4 passed; 0 failed;/ { passed++ } END { exit (passed != 1) }'
+            awk '{ print } /^test result: ok[.] 5 passed; 0 failed;/ { passed++ } END { exit (passed != 1) }'
       # Keep every public feature mode explicit. Workspace feature unification
       # can otherwise make a nominal --no-default-features check inherit the
       # proxy runtime from another selected package.
