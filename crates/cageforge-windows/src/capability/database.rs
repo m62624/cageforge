@@ -3,9 +3,10 @@
 //! Versioned SQLite tables shared by the runtime and the elevated installer.
 //! The Windows file is opened and verified before the storage engine sees it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use rusqlite::{Connection, OpenFlags, config::DbConfig, params};
 use serde::{Serialize, de::DeserializeOwned};
@@ -13,13 +14,13 @@ use thiserror::Error;
 
 use super::{
     CapabilityState, CapabilityStateError, ManagedAclObject, ManagedAclParent, PersistedDacl,
-    PersistedFileIdentity, journal::digest, storage::ProtectedDatabase,
+    PersistedFileIdentity, journal::digest, managed_acl_key, storage::ProtectedDatabase,
 };
 
 const META: &str = "CREATE TABLE installation(id INTEGER PRIMARY KEY, value BLOB NOT NULL) STRICT";
-const OBJECTS: &str = "CREATE TABLE acl(id BLOB PRIMARY KEY, descriptor BLOB NOT NULL, value BLOB NOT NULL) STRICT, WITHOUT ROWID";
-const DESCRIPTORS: &str =
-    "CREATE TABLE descriptors(id BLOB PRIMARY KEY, value BLOB NOT NULL) STRICT, WITHOUT ROWID";
+const OBJECTS: &str = "CREATE TABLE acl(id BLOB PRIMARY KEY, descriptor INTEGER NOT NULL, value BLOB NOT NULL) STRICT, WITHOUT ROWID";
+const DESCRIPTORS: &str = "CREATE TABLE descriptors(id INTEGER PRIMARY KEY CHECK(id>0), digest BLOB NOT NULL, value BLOB NOT NULL) STRICT";
+const DESCRIPTOR_INDEX: &str = "CREATE UNIQUE INDEX descriptor_hash ON descriptors(digest)";
 const STATE: u8 = 0;
 const ACTIVE_LOG: u8 = 1;
 const MIGRATION: u8 = 2;
@@ -35,6 +36,12 @@ pub(crate) struct Image {
 pub(crate) struct Migration {
     pub(crate) backup: bool,
     pub(crate) digest: [u8; 32],
+}
+
+struct Template {
+    descriptors: Descriptors,
+    hash: [u8; 32],
+    used: bool,
 }
 
 type Descriptors = (PersistedDacl, PersistedDacl, Option<ManagedAclParent>);
@@ -78,14 +85,6 @@ impl PersistedFileIdentity {
     }
 }
 
-fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
-    let (value, trailing) = postcard::take_from_bytes(bytes)?;
-    if !trailing.is_empty() {
-        return Err(DatabaseError::Invalid);
-    }
-    Ok(value)
-}
-
 impl ProtectedDatabase {
     fn connect(&self) -> Result<Connection> {
         let access = if self.read_only {
@@ -121,87 +120,67 @@ impl ProtectedDatabase {
     pub(crate) fn read(&self) -> Result<Image> {
         let mut db = self.connect()?;
         let tx = db.transaction()?;
-        let mut schema = tx.prepare("SELECT sql FROM sqlite_schema ORDER BY name")?;
-        let tables = schema
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        if tables != [OBJECTS, DESCRIPTORS, META] {
-            return Err(DatabaseError::Invalid);
-        }
-        let mut meta = tx.prepare("SELECT id, value FROM installation ORDER BY id")?;
-        let mut records = meta.query([])?;
-        let header = records.next()?.ok_or(DatabaseError::Invalid)?;
-        if header.get::<_, u8>(0)? != STATE {
-            return Err(DatabaseError::Invalid);
-        }
-        let (format, count, mut state): (u8, u64, CapabilityState) = decode(checked_row(
-            &[STATE],
-            header
-                .get_ref(1)?
-                .as_blob()
-                .map_err(|_| DatabaseError::Invalid)?,
-        )?)?;
-        let mut active = None;
-        let mut migration = None;
-        if let Some(row) = records.next()? {
-            let id = row.get::<_, u8>(0)?;
-            let value: Vec<u8> = row.get(1)?;
-            match id {
-                ACTIVE_LOG => active = Some(decode(checked_row(&[id], &value)?)?),
-                MIGRATION => migration = Some(decode(checked_row(&[id], &value)?)?),
-                _ => return Err(DatabaseError::Invalid),
-            }
-        }
-        if format != FORMAT || !state.acl_objects.is_empty() || records.next()?.is_some() {
-            return Err(DatabaseError::Invalid);
-        }
-        let mut pairs = HashMap::new();
-        let mut descriptors = tx.prepare("SELECT id, value FROM descriptors")?;
-        let mut rows = descriptors.query([])?;
-        while let Some(row) = rows.next()? {
-            let key: [u8; 32] = row.get(0)?;
-            let data: Vec<u8> = row.get(1)?;
-            if digest(&data) != key
-                || pairs
-                    .insert(key, (decode::<Descriptors>(&data)?, false))
-                    .is_some()
-            {
-                return Err(DatabaseError::Invalid);
-            }
-        }
-        let mut objects = tx.prepare("SELECT id, descriptor, value FROM acl")?;
-        let mut rows = objects.query([])?;
-        let mut seen = 0u64;
-        while let Some(row) = rows.next()? {
-            let key: [u8; 24] = row.get(0)?;
-            let template: [u8; 32] = row.get(1)?;
-            let data: Vec<u8> = row.get(2)?;
-            let path: PathBuf = decode(checked_row(&binding(&key, &template), &data)?)?;
-            let ((original, current, parent), used) =
-                pairs.get_mut(&template).ok_or(DatabaseError::Invalid)?;
-            *used = true;
+        let (mut image, count) = read_header(&tx)?;
+        let objects = &mut image.state.acl_objects;
+        visit_objects(&tx, count, |identity, path, (original, current, parent)| {
             let object = ManagedAclObject {
-                identity: PersistedFileIdentity::from_key(&key),
-                path: path.clone(),
+                identity,
+                path,
                 original: original.clone(),
                 current: current.clone(),
                 restore_parent: parent.clone(),
             };
-            state.acl_objects.replace(&path, Some(object))?;
-            seen += 1;
-        }
-        if seen != count
-            || state.acl_objects.paths.len() as u64 != count
-            || pairs.values().any(|(_, used)| !used)
+            object.validate()?;
+            objects.insert_decoded(Arc::new(managed_acl_key(&object)), object)?;
+            Ok(())
+        })?;
+        image.state.validate_metadata()?;
+        Ok(image)
+    }
+
+    /// Check a complete, reopened snapshot against the state validated before
+    /// writing it. Keep only references while verifying the rows, so a large
+    /// migration does not need a second tree of normalized Windows paths.
+    pub(super) fn verify_checkpoint(
+        &self,
+        expected: &mut CapabilityState,
+        migration: Option<&Migration>,
+    ) -> Result<()> {
+        let mut db = self.connect()?;
+        let tx = db.transaction()?;
+        let (image, count) = read_header(&tx)?;
+        if image.active.is_some()
+            || image.migration.as_ref() != migration
+            || !with_header(expected, |header, len| {
+                count == len && image.state == *header
+            })
         {
             return Err(DatabaseError::Invalid);
         }
-        state.validate()?;
-        Ok(Image {
-            state,
-            active,
-            migration,
-        })
+        let mut remaining = expected
+            .acl_objects
+            .paths
+            .values()
+            .map(|object| (&object.identity, object))
+            .collect::<HashMap<_, _>>();
+        if remaining.len() as u64 != count {
+            return Err(DatabaseError::Invalid);
+        }
+        visit_objects(&tx, count, |identity, path, (original, current, parent)| {
+            let object = remaining.remove(&identity).ok_or(DatabaseError::Invalid)?;
+            if path.as_os_str() != object.path.as_os_str()
+                || original != &object.original
+                || current != &object.current
+                || parent != &object.restore_parent
+            {
+                return Err(DatabaseError::Invalid);
+            }
+            Ok(())
+        })?;
+        if !remaining.is_empty() {
+            return Err(DatabaseError::Invalid);
+        }
+        Ok(())
     }
 
     #[allow(dead_code)] // Only the runtime starts filesystem mutations.
@@ -247,16 +226,16 @@ impl ProtectedDatabase {
         let mut db = self.connect()?;
         let tx = db.transaction()?;
         if self.staged {
-            for sql in [META, OBJECTS, DESCRIPTORS] {
+            for sql in [META, OBJECTS, DESCRIPTORS, DESCRIPTOR_INDEX] {
                 tx.execute(sql, [])?;
             }
         } else if tx.execute("DELETE FROM installation WHERE id=?1", [ACTIVE_LOG])? != 1 {
             return Err(DatabaseError::Invalid);
         }
-        let objects = std::mem::take(&mut state.acl_objects);
-        let header = encode(&[STATE], (FORMAT, objects.paths.len() as u64, &*state));
-        state.acl_objects = objects;
-        tx.execute("INSERT INTO installation VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET value=excluded.value WHERE value<>excluded.value", params![STATE, header?])?;
+        let header = with_header(state, |header, count| {
+            encode(&[STATE], (FORMAT, count, header))
+        })?;
+        tx.execute("INSERT INTO installation VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET value=excluded.value WHERE value<>excluded.value", params![STATE, header])?;
         if let Some(source) = migration {
             tx.execute(
                 "INSERT INTO installation VALUES(?1,?2)",
@@ -267,15 +246,118 @@ impl ProtectedDatabase {
         tx.commit()?;
         drop(db);
         self.file.sync_all()?;
-        let stored = self.read()?;
-        if stored.active.is_some()
-            || stored.migration.as_ref() != migration
-            || stored.state != *state
-        {
+        self.verify_checkpoint(state, migration)
+    }
+}
+
+// The installation row stores the metadata with an empty ACL collection.
+// Restore the indexes even when serialization returns an error.
+fn with_header<T>(state: &mut CapabilityState, f: impl FnOnce(&CapabilityState, u64) -> T) -> T {
+    let objects = std::mem::take(&mut state.acl_objects);
+    let result = f(state, objects.paths.len() as u64);
+    state.acl_objects = objects;
+    result
+}
+
+fn read_header(tx: &Connection) -> Result<(Image, u64)> {
+    let mut schema = tx.prepare("SELECT sql FROM sqlite_schema ORDER BY name")?;
+    let tables = schema
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if tables != [OBJECTS, DESCRIPTOR_INDEX, DESCRIPTORS, META] {
+        return Err(DatabaseError::Invalid);
+    }
+    let mut meta = tx.prepare("SELECT id, value FROM installation ORDER BY id")?;
+    let mut records = meta.query([])?;
+    let header = records.next()?.ok_or(DatabaseError::Invalid)?;
+    if header.get::<_, u8>(0)? != STATE {
+        return Err(DatabaseError::Invalid);
+    }
+    let (format, count, state): (u8, u64, CapabilityState) =
+        decode(checked_row(&[STATE], blob(header, 1)?)?)?;
+    let mut active = None;
+    let mut migration = None;
+    if let Some(row) = records.next()? {
+        let id = row.get::<_, u8>(0)?;
+        let value = blob(row, 1)?;
+        match id {
+            ACTIVE_LOG => active = Some(decode(checked_row(&[id], value)?)?),
+            MIGRATION => migration = Some(decode(checked_row(&[id], value)?)?),
+            _ => return Err(DatabaseError::Invalid),
+        }
+    }
+    if format != FORMAT || !state.acl_objects.is_empty() || records.next()?.is_some() {
+        return Err(DatabaseError::Invalid);
+    }
+    Ok((
+        Image {
+            state,
+            active,
+            migration,
+        },
+        count,
+    ))
+}
+
+fn visit_objects(
+    tx: &Connection,
+    count: u64,
+    mut visit: impl FnMut(PersistedFileIdentity, PathBuf, &Descriptors) -> Result<()>,
+) -> Result<()> {
+    let mut pairs = HashMap::new();
+    let mut descriptors = tx.prepare("SELECT id, digest, value FROM descriptors")?;
+    let mut rows = descriptors.query([])?;
+    while let Some(row) = rows.next()? {
+        let id: i64 = row.get(0)?;
+        let hash: [u8; 32] = row.get(1)?;
+        let data = blob(row, 2)?;
+        if id <= 0 || digest(data) != hash {
             return Err(DatabaseError::Invalid);
         }
-        Ok(())
+        let template = Template {
+            descriptors: decode(data)?,
+            hash,
+            used: false,
+        };
+        if pairs.insert(id, template).is_some() {
+            return Err(DatabaseError::Invalid);
+        }
     }
+    let mut objects = tx.prepare("SELECT id, descriptor, value FROM acl")?;
+    let mut rows = objects.query([])?;
+    let mut seen = 0u64;
+    while let Some(row) = rows.next()? {
+        let key: [u8; 24] = row.get(0)?;
+        let id: i64 = row.get(1)?;
+        let template = pairs.get_mut(&id).ok_or(DatabaseError::Invalid)?;
+        let bound = binding(&key, id, &template.hash);
+        let path = decode(checked_row(&bound, blob(row, 2)?)?)?;
+        template.used = true;
+        visit(
+            PersistedFileIdentity::from_key(&key),
+            path,
+            &template.descriptors,
+        )?;
+        seen += 1;
+    }
+    if seen != count || pairs.values().any(|template| !template.used) {
+        return Err(DatabaseError::Invalid);
+    }
+    Ok(())
+}
+
+fn blob<'a>(row: &'a rusqlite::Row<'_>, index: usize) -> Result<&'a [u8]> {
+    row.get_ref(index)?
+        .as_blob()
+        .map_err(|_| DatabaseError::Invalid)
+}
+
+fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    let (value, trailing) = postcard::take_from_bytes(bytes)?;
+    if !trailing.is_empty() {
+        return Err(DatabaseError::Invalid);
+    }
+    Ok(value)
 }
 
 fn checked_row<'a>(key: &[u8], bytes: &'a [u8]) -> Result<&'a [u8]> {
@@ -296,17 +378,27 @@ fn checksum(key: &[u8], data: &[u8]) -> [u8; 32] {
 }
 
 fn encode(key: &[u8], value: impl Serialize) -> Result<Vec<u8>> {
-    let data = postcard::to_stdvec(&value)?;
-    let mut bytes = Vec::with_capacity(32 + data.len());
-    bytes.extend_from_slice(&checksum(key, &data));
-    bytes.extend_from_slice(&data);
+    let mut bytes = Vec::new();
+    encode_into(&mut bytes, key, value)?;
     Ok(bytes)
 }
 
-fn binding(key: &[u8; 24], descriptor: &[u8; 32]) -> [u8; 56] {
-    let mut binding = [0; 56];
+fn encode_into(bytes: &mut Vec<u8>, key: &[u8], value: impl Serialize) -> Result<()> {
+    bytes.clear();
+    bytes.resize(32, 0);
+    postcard::to_io(&value, &mut *bytes)?;
+    let tag = checksum(key, &bytes[32..]);
+    bytes[..32].copy_from_slice(&tag);
+    Ok(())
+}
+
+// A short local row ID is only a lookup key. Bind the path to the complete
+// digest as well, including when SQLite reuses a retired descriptor ID.
+fn binding(key: &[u8; 24], id: i64, hash: &[u8; 32]) -> [u8; 64] {
+    let mut binding = [0; 64];
     binding[..24].copy_from_slice(key);
-    binding[24..].copy_from_slice(descriptor);
+    binding[24..56].copy_from_slice(hash);
+    binding[56..].copy_from_slice(&id.to_le_bytes());
     binding
 }
 
@@ -316,33 +408,58 @@ fn update_objects(tx: &Connection, state: &mut CapabilityState) -> Result<()> {
     if changed.as_ref().is_some_and(|ids| ids.is_empty()) {
         return Ok(());
     }
-    let mut pairs = HashMap::new();
-    let mut insert =
-        tx.prepare("INSERT INTO descriptors VALUES(?1,?2) ON CONFLICT(id) DO NOTHING")?;
+    let mut pairs = HashMap::<[u8; 32], (i64, Vec<u8>)>::new();
+    let mut insert = tx.prepare(
+        "INSERT INTO descriptors(digest,value) VALUES(?1,?2) ON CONFLICT(digest) DO NOTHING",
+    )?;
+    let mut lookup = tx.prepare("SELECT id,value FROM descriptors WHERE digest=?1")?;
     let mut write = tx.prepare(
         "INSERT INTO acl VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET
          descriptor=excluded.descriptor, value=excluded.value WHERE value<>excluded.value",
     )?;
     let mut delete = tx.prepare("DELETE FROM acl WHERE id=?1")?;
+    let mut pair = Vec::new();
+    let mut row = Vec::new();
     let mut save = |object: &ManagedAclObject| -> Result<()> {
-        let pair =
-            postcard::to_stdvec(&(&object.original, &object.current, &object.restore_parent))?;
+        pair.clear();
+        postcard::to_io(
+            &(&object.original, &object.current, &object.restore_parent),
+            &mut pair,
+        )?;
         let tag = digest(&pair);
-        match pairs.entry(tag) {
-            std::collections::hash_map::Entry::Occupied(e) if e.get() != &pair => {
-                return Err(DatabaseError::Invalid);
+        let descriptor = match pairs.entry(tag) {
+            Entry::Occupied(entry) => {
+                let (id, bytes) = entry.get();
+                if *bytes != pair {
+                    return Err(DatabaseError::Invalid);
+                }
+                *id
             }
-            std::collections::hash_map::Entry::Vacant(e) => {
-                insert.execute(params![tag, &pair])?;
-                e.insert(pair);
+            Entry::Vacant(entry) => {
+                let id = if insert.execute(params![tag, &pair])? == 1 {
+                    tx.last_insert_rowid()
+                } else {
+                    let (id, bytes): (i64, Vec<u8>) =
+                        lookup.query_row([tag], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                    if bytes != pair {
+                        return Err(DatabaseError::Invalid);
+                    }
+                    id
+                };
+                entry.insert((id, std::mem::take(&mut pair)));
+                id
             }
-            _ => {}
-        }
-        let id = object.identity.key();
-        write.execute(params![id, tag, encode(&binding(&id, &tag), &object.path)?])?;
+        };
+        let key = object.identity.key();
+        encode_into(&mut row, &binding(&key, descriptor, &tag), &object.path)?;
+        write.execute(params![key, descriptor, &row])?;
         Ok(())
     };
     if let Some(ids) = changed {
+        // The primary key is the little-endian identity blob. This affects
+        // only the final SQL writes, never the order of native operations.
+        let mut ids = ids.into_iter().collect::<Vec<_>>();
+        ids.sort_unstable_by_key(PersistedFileIdentity::key);
         for id in ids {
             if let Some(key) = objects.identities.get(&id) {
                 save(objects.paths.get(key).ok_or(DatabaseError::Invalid)?)?;
@@ -356,7 +473,9 @@ fn update_objects(tx: &Connection, state: &mut CapabilityState) -> Result<()> {
         )?;
     } else {
         // Only initial creation and migration have no prior checkpoint.
-        for object in objects.paths.values() {
+        let mut ordered = objects.paths.values().collect::<Vec<_>>();
+        ordered.sort_unstable_by_key(|object| object.identity.key());
+        for object in ordered {
             save(object)?;
         }
     }

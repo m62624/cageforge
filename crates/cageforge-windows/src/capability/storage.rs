@@ -128,27 +128,15 @@ impl Files<'_> {
         drop(self.create(stage)?);
         self.database(stage, false, true)?
             .checkpoint(&mut state, source.as_ref())?;
-        self.verify_image(&self.database(stage, true, true)?, &state, source.as_ref())?;
+        self.database(stage, true, true)?
+            .verify_checkpoint(&mut state, source.as_ref())?;
         publish(stage, self.path)?;
         let file = self.database(self.path, false, false)?;
-        self.verify_image(&file, &state, source.as_ref())?;
+        file.verify_checkpoint(&mut state, source.as_ref())?;
         if let Some(source) = source {
             self.finish_migration(&file, &source)?;
         }
         Ok((state, file))
-    }
-
-    fn verify_image(
-        &self,
-        file: &ProtectedDatabase,
-        state: &CapabilityState,
-        source: Option<&Migration>,
-    ) -> Result<()> {
-        let check = file.read()?;
-        if check.state != *state || check.active.is_some() || check.migration.as_ref() != source {
-            return Err(DatabaseError::Invalid);
-        }
-        Ok(())
     }
 
     fn finish_migration(&self, db: &ProtectedDatabase, source: &Migration) -> Result<()> {
