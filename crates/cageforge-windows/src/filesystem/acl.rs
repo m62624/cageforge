@@ -8,6 +8,7 @@ mod ntfs;
 mod planning;
 mod readers;
 mod recovery;
+mod recreated;
 mod verification;
 
 use materialization::{

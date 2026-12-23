@@ -111,9 +111,10 @@ Keep any system installation of Bubblewrap that other programs use.
 ### Retry Windows removal
 
 If an earlier version stopped with `windows_setup_uninstall_filesystem_cleanup`,
-keep the permission journal and update the CLI. Restore any renamed files
-to their original paths. For deleted files on NTFS, open an elevated
-terminal as the same Windows user and retry `cageforge-cli setup uninstall`.
+keep the permission journal and update the CLI. Close apps using managed
+files. Restore moved originals without overwriting other files. Open an
+elevated terminal as the same Windows user and retry
+`cageforge-cli setup uninstall`. Leave recreated files in place.
 
 If the cached helpers belong to a different build, verify that the updated
 CLI came from a trusted source. Refresh its default cache and retry.

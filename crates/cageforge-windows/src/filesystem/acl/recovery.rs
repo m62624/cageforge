@@ -248,10 +248,7 @@ fn restore_managed_acl(
 ) -> Result<AclRestoreOutcome, FilesystemAclError> {
     let identity = persisted_identity(&path);
     if &identity != object.identity() {
-        return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch {
-            path: object.path().to_path_buf(),
-        }
-        .into());
+        return recreated::revoke_copied_reads(state, object, &path, &identity);
     }
     let current = SecurityDescriptor::read(&path)?.snapshot(&path)?;
     if &current != object.current() {

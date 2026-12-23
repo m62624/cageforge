@@ -3094,6 +3094,139 @@ fn uninstall_distinguishes_deleted_files_from_live_ids_and_replacements() {
 }
 
 #[test]
+fn uninstall_revokes_only_copied_reads_on_a_recreated_ntfs_file() {
+    let workspace = tempfile::tempdir().unwrap();
+    let resources = tempfile::tempdir().unwrap();
+    let root = resources.path();
+    let file = root.join("the-real-index");
+    fs::write(&file, b"old").unwrap();
+    let sibling = root.join("z-last");
+    fs::write(&sibling, b"keep").unwrap();
+    let staging = tempfile::tempdir().unwrap();
+    let replacement = staging.path().join("new");
+    fs::write(&replacement, b"new").unwrap();
+    // Elevated runners may default to Administrators ownership. Only the
+    // cache fixtures should be owned by the setup user.
+    let output = Command::new(POWERSHELL_COMMAND)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            r#"
+            $ErrorActionPreference = 'Stop'
+            $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
+            foreach ($path in $env:CACHE_DIR, $env:OLD_FILE, $env:NEW_FILE) {
+                $item = Get-Item -LiteralPath $path
+                $acl = $item.GetAccessControl([Security.AccessControl.AccessControlSections]::Owner)
+                $acl.SetOwner($owner)
+                $item.SetAccessControl($acl)
+            }
+        "#,
+        ])
+        .env("CACHE_DIR", root)
+        .env("OLD_FILE", &file)
+        .env("NEW_FILE", &replacement)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let original = volume_dacl::Snapshot::read(&file);
+    let parent = volume_dacl::Snapshot::read(root);
+    with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, temp, setup| {
+        let filesystem = FilesystemPolicy::restricted([
+            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::absolute(root).unwrap(), AccessMode::Read),
+        ]);
+        let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
+        let (command, effective, context) = request_with_filesystem_environment(
+            workspace.path(),
+            filesystem,
+            NetworkPolicy::disabled()
+                .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
+                .unwrap(),
+            CommandSpec::new(shell)
+                .unwrap()
+                .with_args(["/d", "/c", "exit 0"])
+                .unwrap(),
+            EnvironmentSpec::inherit_core(),
+        );
+        let prepared = backend
+            .prepare(BackendRequest::new(&command, &effective), &context)
+            .unwrap();
+        let mut child = backend.spawn(prepared).unwrap();
+        assert!(child.wait().unwrap().success());
+        drop(child);
+        drop(backend);
+
+        let managed = volume_dacl::Snapshot::read(&file);
+        assert_ne!(managed, original);
+        let backup = temp.join("backup");
+        let output = Command::new(POWERSHELL_COMMAND)
+            .args(["-NoProfile", "-NonInteractive", "-Command",
+                "$ErrorActionPreference='Stop'; [IO.File]::Replace($env:SOURCE_FILE,$env:DEST_FILE,$env:BACKUP_FILE)"])
+            .env("SOURCE_FILE", &replacement)
+            .env("DEST_FILE", &file)
+            .env("BACKUP_FILE", &backup)
+            .output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(fs::read(&backup).unwrap(), b"old");
+        let blocked = || {
+            assert!(matches!(
+                setup.uninstall(),
+                Err(WindowsSetupError::UninstallFilesystemCleanup { .. })
+            ));
+            assert_eq!(volume_dacl::Snapshot::read(&file), managed);
+            assert_eq!(fs::read(&file).unwrap(), b"new");
+        };
+        blocked();
+        assert_eq!(volume_dacl::Snapshot::read(&backup), managed);
+        let alias = temp.join("alias");
+        fs::hard_link(&file, &alias).unwrap();
+        fs::remove_file(backup).unwrap();
+        blocked();
+        fs::remove_file(alias).unwrap();
+
+        // Even after deletion, an unrelated file at this path must survive.
+        fs::rename(&file, &replacement).unwrap();
+        fs::write(&file, b"unrelated").unwrap();
+        let unrelated = volume_dacl::Snapshot::read(&file);
+        assert!(matches!(
+            setup.uninstall(),
+            Err(WindowsSetupError::UninstallFilesystemCleanup { .. })
+        ));
+        assert_eq!(volume_dacl::Snapshot::read(&file), unrelated);
+        assert_eq!(fs::read(&file).unwrap(), b"unrelated");
+        fs::remove_file(&file).unwrap();
+        fs::rename(&replacement, &file).unwrap();
+
+        // Force a later failure before checkpointing. The completed
+        // revocation must replay without adopting or rewriting the new ID.
+        let moved = temp.join("moved");
+        fs::rename(&sibling, &moved).unwrap();
+        assert!(matches!(
+            setup.uninstall(),
+            Err(WindowsSetupError::UninstallFilesystemCleanup { .. })
+        ));
+        let expected = original.into_protected();
+        assert_eq!(volume_dacl::Snapshot::read(&file), expected);
+        fs::rename(&moved, &sibling).unwrap();
+        setup.uninstall().expect("resume after verified revocation");
+        assert_eq!(volume_dacl::Snapshot::read(&file), expected);
+        assert_eq!(fs::read(sibling).unwrap(), b"keep");
+        assert_eq!(volume_dacl::Snapshot::read(root), parent);
+        assert_eq!(fs::read(&file).unwrap(), b"new");
+    });
+}
+
+#[test]
 fn existing_read_only_subtrees_preserve_reads_and_nested_denials() {
     let workspace = tempfile::tempdir().unwrap();
     let root = workspace.path();

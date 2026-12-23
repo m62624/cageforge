@@ -1063,6 +1063,59 @@ mod tests {
     }
 
     #[test]
+    fn copied_read_journal_requires_verified_completion_and_never_rebinds() {
+        use crate::capability::state::journal::{ReadRevocation, Record, digest, frame};
+
+        let mut state = fresh_state();
+        let path = PathBuf::from(r"C:\cache\index");
+        let id = PersistedFileIdentity::new(1, [1; 16]);
+        let replacement = PersistedFileIdentity::new(1, [2; 16]);
+        // Four simple read ACEs, one retained after revocation.
+        let dacl = |count: u8| {
+            let mut bytes = vec![2, 0, 8 + 20 * count, 0, count, 0, 0, 0];
+            for n in 0..count {
+                bytes.extend([
+                    0, 0, 20, 0, 0xa9, 0, 0x12, 0, 1, 1, 0, 0, 0, 0, 0, 5, n, 0, 0, 0,
+                ]);
+            }
+            PersistedDacl::new(bytes, true).unwrap()
+        };
+        state
+            .begin_acl_mutation(path.clone(), id.clone(), dacl(1), dacl(4))
+            .unwrap();
+        state.resolve_acl_mutation(&id, &dacl(4)).unwrap();
+
+        let intent = |replacement| {
+            Record::RevokeCopiedReads(Box::new(ReadRevocation {
+                path: path.clone(),
+                deleted: id.clone(),
+                replacement,
+                before: dacl(4),
+                after: dacl(1),
+            }))
+        };
+        let mut bytes = state.encode().unwrap();
+        let chain = digest(&bytes);
+        for invalid in [id.clone(), PersistedFileIdentity::new(2, [2; 16])] {
+            let mut bad = bytes.clone();
+            bad.extend(frame(&chain, &intent(invalid)).unwrap().0);
+            assert!(CapabilityState::decode(&bad).is_err());
+        }
+        let (record, next) = frame(&chain, &intent(replacement)).unwrap();
+        bytes.extend(record);
+        assert_eq!(CapabilityState::decode(&bytes).unwrap(), state);
+        let mut bad = bytes.clone();
+        bad.extend(
+            frame(&next, &Record::Resolved { applied: false })
+                .unwrap()
+                .0,
+        );
+        assert!(CapabilityState::decode(&bad).is_err());
+        bytes.extend(frame(&next, &Record::Resolved { applied: true }).unwrap().0);
+        assert_eq!(CapabilityState::decode(&bytes).unwrap(), fresh_state());
+    }
+
+    #[test]
     fn journal_recovers_authorities_pipes_and_each_directory_phase() {
         use crate::capability::state::{
             NamedPipeAclObject,

@@ -325,6 +325,42 @@ impl CapabilityStateSession<'_> {
         })
     }
 
+    pub(crate) fn begin_read_revocation(
+        &mut self,
+        object: &ManagedAclObject,
+        replacement: &PersistedFileIdentity,
+        after: &PersistedDacl,
+    ) -> Result<(), CapabilityStateStoreError> {
+        if self.managed_identity(object.identity()) != Some(object)
+            || self.managed_identity(replacement).is_some()
+            || self.pending_acl_path().is_some()
+            || self.pending_inherited_acl_release().is_some()
+            || self.pending_materialization().is_some()
+            || self.pending_materialization_removal().is_some()
+        {
+            return Err(CapabilityStateError::InvalidAclMutation.into());
+        }
+        self.ensure_journal()?;
+        self.append(Record::RevokeCopiedReads(Box::new(
+            journal::ReadRevocation {
+                path: object.path().to_owned(),
+                deleted: object.identity().clone(),
+                replacement: replacement.clone(),
+                before: object.current().clone(),
+                after: after.clone(),
+            },
+        )))
+    }
+
+    pub(crate) fn finish_read_revocation(
+        &mut self,
+        object: &ManagedAclObject,
+    ) -> Result<(), CapabilityStateStoreError> {
+        self.append(Record::Resolved { applied: true })?;
+        self.state.acl_objects.replace(object.path(), None)?;
+        Ok(())
+    }
+
     /// No descriptor was written. Until the final checkpoint a retry must
     /// independently prove deletion again, even if other records were flushed.
     pub(crate) fn retire_deleted_acl(

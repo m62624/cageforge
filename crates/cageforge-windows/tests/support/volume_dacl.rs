@@ -24,6 +24,7 @@ use windows_sys::Win32::System::SystemServices::{
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Snapshot {
     revision: u8,
+    protected: bool,
     entries: Vec<Entry>,
 }
 
@@ -34,6 +35,14 @@ struct Entry {
 }
 
 impl Snapshot {
+    pub(super) fn into_protected(mut self) -> Self {
+        self.protected = true;
+        for entry in &mut self.entries {
+            entry.bytes[1] &= !(windows_sys::Win32::Security::INHERITED_ACE as u8);
+        }
+        self
+    }
+
     #[allow(unsafe_code)]
     pub(super) fn read(path: &Path) -> Self {
         let directory = OpenOptions::new()
@@ -100,8 +109,21 @@ impl Snapshot {
                 synchronize_capability,
             });
         }
+        let mut control = 0;
+        let mut revision = 0;
+        assert_ne!(
+            unsafe {
+                windows_sys::Win32::Security::GetSecurityDescriptorControl(
+                    descriptor,
+                    &raw mut control,
+                    &raw mut revision,
+                )
+            },
+            0
+        );
         Self {
             revision: unsafe { (*acl).AclRevision },
+            protected: control & windows_sys::Win32::Security::SE_DACL_PROTECTED != 0,
             entries,
         }
     }
