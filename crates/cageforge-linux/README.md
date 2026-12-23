@@ -6,6 +6,10 @@ Run commands on Linux with the native backend for [Cageforge](https://github.com
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to test a program with its actual files.
 The [cageforge](https://crates.io/crates/cageforge) facade embeds the helpers by default.
 
+Start a `Session` in the facade to reuse the verified helpers. Each command gets its own mounts, process tree and streams.
+Repeated `OneShot` commands on one `Sandbox` also reuse these helpers. Drop the configuration to release them.
+Select `SystemAccess::Standard` to read system tools, TLS certificates and the Nix store when present.
+
 ## Check the selected Bubblewrap
 
 If you use [cageforge-linux](https://crates.io/crates/cageforge-linux) directly, embedding is off by default.

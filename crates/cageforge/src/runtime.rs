@@ -80,7 +80,28 @@ fn standard_paths() -> Vec<PathBuf> {
     {
         crate::windows_runtime_roots()
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        [
+            "/sbin",
+            "/etc/ssl/certs",
+            "/nix/store",
+            "/run/current-system/sw",
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .filter(|path| {
+            // Only known system aliases can extend the runtime. Never follow
+            // an unrelated redirect as an implicit grant.
+            path.canonicalize().is_ok_and(|target| {
+                target == *path
+                    || (path == Path::new("/sbin") && target == Path::new("/usr/sbin"))
+                    || target.starts_with("/nix/store")
+            })
+        })
+        .collect()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         Vec::new()
     }

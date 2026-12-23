@@ -262,7 +262,7 @@ impl SandboxChild for SessionChild {
 impl Sandbox {
     /// Prepare a new session. Its commands share only this policy and verified resources.
     pub fn start(&self) -> Result<Session, RunError> {
-        let scope = BackendSession::start(self.backend()?.into())?;
+        let scope = BackendSession::start(self.session_backend()?)?;
         Ok(Session {
             sandbox: self.clone(),
             scope: Arc::new(scope),

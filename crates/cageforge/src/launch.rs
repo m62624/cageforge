@@ -48,7 +48,7 @@ enum CommandSource {
 
 /// The reviewed command, effective policy and runtime context for one launch.
 pub struct AuthorizedLaunch {
-    context: Option<PathResolutionContext>,
+    expanded_context: Option<PathResolutionContext>,
     plan: LaunchPlan,
     effective: EffectiveSandbox,
 }
@@ -65,6 +65,8 @@ pub struct LaunchPlan {
 pub struct Sandbox(Arc<RuntimeState>);
 
 struct RuntimeState {
+    #[cfg(target_os = "linux")]
+    launchers: std::sync::Mutex<LinuxLaunchers>,
     policy: SandboxPolicy,
     effective: EffectiveSandbox,
     ceiling: PolicyCeiling,
@@ -75,6 +77,24 @@ struct RuntimeState {
     approval: ApprovalConfig,
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     config: crate::NativeSandboxConfig,
+}
+
+// Shared executables are sealed snapshots. No prepared mount, process,
+// grant, or transport is stored here.
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+enum LinuxLaunchers {
+    #[default]
+    Empty,
+    Sessions(Weak<dyn Backend>),
+    Configured(Arc<dyn Backend>),
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy)]
+enum LauncherLifetime {
+    Session,
+    Configuration,
 }
 
 /// A host-owned policy. Validation and path resolution happen at `build`.
@@ -272,7 +292,9 @@ impl AuthorizedLaunch {
 
     /// Returns the paths used to resolve the authorized policy.
     pub fn context(&self) -> &PathResolutionContext {
-        self.context.as_ref().unwrap_or_else(|| self.plan.context())
+        self.expanded_context
+            .as_ref()
+            .unwrap_or_else(|| self.plan.context())
     }
 
     /// Returns the gateway configuration of this runtime.
@@ -286,6 +308,16 @@ impl AuthorizedLaunch {
             let scope = scope.upgrade().ok_or(RunError::SessionClosed)?;
             scope.ensure_open()?;
             return Ok(scope.launch(self.request(), self.context(), None)?);
+        }
+        #[cfg(target_os = "linux")]
+        if self.expanded_context.is_none() {
+            // An expansion always gets a fresh backend. Ordinary single
+            // launches can retain the configuration's verified tools.
+            let backend = self
+                .plan
+                .runtime
+                .linux_launchers(LauncherLifetime::Configuration)?;
+            return Ok(backend.launch(self.request(), self.context())?);
         }
         let backend = self.plan.runtime.backend()?;
         Ok(backend.launch(self.request(), self.context())?)
@@ -376,7 +408,7 @@ impl LaunchPlan {
             }
         };
         Ok(AuthorizedLaunch {
-            context: None,
+            expanded_context: None,
             plan: self,
             effective,
         })
@@ -408,10 +440,14 @@ impl LaunchPlan {
             .authorize_expansion(expansion, grant)?;
         let effective = authorized.effective().clone();
         self.session = None;
+        let context = authorized
+            .context()
+            .unwrap_or_else(|| self.context())
+            .clone();
         Ok(AuthorizedLaunch {
             plan: self,
             effective,
-            context: authorized.context().cloned(),
+            expanded_context: Some(context),
         })
     }
 
@@ -472,6 +508,8 @@ impl Sandbox {
         let inputs = ProfileInputs::resolve(profile, cwd, minimal)?;
         let (context, effective, ceiling) = inputs.into_components();
         Ok(Self(Arc::new(RuntimeState {
+            #[cfg(target_os = "linux")]
+            launchers: std::sync::Mutex::default(),
             policy: profile.policy().clone(),
             effective,
             ceiling,
@@ -485,7 +523,43 @@ impl Sandbox {
         })))
     }
 
-    pub(crate) fn backend(&self) -> Result<Box<dyn Backend>, RunError> {
+    pub(crate) fn session_backend(&self) -> Result<Arc<dyn Backend>, RunError> {
+        #[cfg(target_os = "linux")]
+        {
+            self.linux_launchers(LauncherLifetime::Session)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Ok(self.backend()?.into())
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn linux_launchers(&self, lifetime: LauncherLifetime) -> Result<Arc<dyn Backend>, RunError> {
+        let lock = || {
+            self.0
+                .launchers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        if let Some(backend) = lock().acquire(lifetime) {
+            return Ok(backend);
+        }
+        // Two cold starts may probe concurrently. Publish only one verified
+        // pair and release a redundant candidate after unlocking.
+        let candidate = Arc::<dyn Backend>::from(self.backend()?);
+        let mut slot = lock();
+        if let Some(backend) = slot.acquire(lifetime) {
+            return Ok(backend);
+        }
+        *slot = match lifetime {
+            LauncherLifetime::Session => LinuxLaunchers::Sessions(Arc::downgrade(&candidate)),
+            LauncherLifetime::Configuration => LinuxLaunchers::Configured(Arc::clone(&candidate)),
+        };
+        Ok(candidate)
+    }
+
+    fn backend(&self) -> Result<Box<dyn Backend>, RunError> {
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let backend = crate::native_sandbox_with(
             self.0
@@ -496,6 +570,23 @@ impl Sandbox {
         #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         let backend = crate::native_sandbox()?;
         Ok(backend)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl LinuxLaunchers {
+    fn acquire(&mut self, lifetime: LauncherLifetime) -> Option<Arc<dyn Backend>> {
+        match self {
+            Self::Empty => None,
+            Self::Configured(backend) => Some(Arc::clone(backend)),
+            Self::Sessions(owner) => {
+                let backend = owner.upgrade()?;
+                if matches!(lifetime, LauncherLifetime::Configuration) {
+                    *self = Self::Configured(Arc::clone(&backend));
+                }
+                Some(backend)
+            }
+        }
     }
 }
 
@@ -661,6 +752,8 @@ impl SandboxBuilder {
         let policy = SandboxPolicy::new(fs, net);
         let (effective, ceiling) = bind_policy(&policy, &env, &roots, PermissionMode::Disabled)?;
         Ok(Sandbox(Arc::new(RuntimeState {
+            #[cfg(target_os = "linux")]
+            launchers: std::sync::Mutex::default(),
             policy,
             effective,
             ceiling,
