@@ -29,6 +29,11 @@ pub(crate) struct ValidatedPath {
     is_directory: bool,
 }
 
+enum BatchTarget<'a> {
+    Child(&'a ValidatedPath),
+    Ancestor(&'a ValidatedPath),
+}
+
 /// Reused only for encoding names. The handle, identity and resolved name
 /// are obtained anew on every open.
 #[derive(Default)]
@@ -185,7 +190,22 @@ impl ValidatedPath {
             READ_CONTROL | WRITE_DAC,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             buffers,
-            Some(self),
+            Some(BatchTarget::Child(self)),
+        )
+    }
+
+    /// Reopen the pinned directory itself, never an intermediate directory
+    /// or another path that happens to share its volume.
+    pub(super) fn reopen_acl_ancestor(
+        &self,
+        buffers: &mut PathBuffers,
+    ) -> Result<Self, ValidatedPathError> {
+        Self::open_buffered(
+            self.final_path(),
+            READ_CONTROL | WRITE_DAC,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            buffers,
+            Some(BatchTarget::Ancestor(self)),
         )
     }
 
@@ -212,7 +232,7 @@ impl ValidatedPath {
         access: u32,
         share_mode: u32,
         buffers: &mut PathBuffers,
-        parent: Option<&Self>,
+        target: Option<BatchTarget<'_>>,
     ) -> Result<Self, ValidatedPathError> {
         buffers.encode(path)?;
         let handle = unsafe {
@@ -236,16 +256,28 @@ impl ValidatedPath {
         let handle = unsafe { OwnedHandle::from_raw_handle(handle as RawHandle) };
         let is_directory = validate_object_kind(path, handle.as_raw_handle() as _)?;
         let identity = object_identity(path, handle.as_raw_handle() as _)?;
-        if let Some(directory) = parent
-            && !is_directory
+        let parent = match target {
+            Some(BatchTarget::Child(directory)) => Some(directory),
+            _ => None,
+        };
+        let leaf = parent
+            .filter(|directory| {
+                !is_directory
+                    && identity.volume_serial_number == directory.identity.volume_serial_number
+            })
+            .and_then(|directory| direct_leaf(path, &directory.final_path));
+        let same_ancestor = matches!(target, Some(BatchTarget::Ancestor(root))
+            if is_directory && identity == root.identity);
+        if (same_ancestor || leaf.is_some())
             && buffers.nt_base.is_some()
-            && identity.volume_serial_number == directory.identity.volume_serial_number
-            && let Some(name) = direct_leaf(path, &directory.final_path)
             && let Ok(len) = buffers.read_units(path, true, |_, p, n| unsafe {
                 GetFinalPathNameByHandleW(handle.as_raw_handle() as _, p, n, VOLUME_NAME_NT)
             })
             && let Some(base) = buffers.nt_base.as_deref()
-            && exact_nt_child(&buffers.output[..len], base, name)
+            && match leaf {
+                Some(name) => exact_nt_child(&buffers.output[..len], base, name),
+                None => exact_nt_directory(&buffers.output[..len], base),
+            }
         {
             return Ok(Self {
                 handle,
@@ -395,6 +427,12 @@ fn direct_leaf<'a>(path: &'a Path, directory: &Path) -> Option<&'a str> {
         .then_some(name)
 }
 
+// The base includes one separator for child comparisons. A directory
+// must match the complete name preceding it, never just a prefix.
+fn exact_nt_directory(actual: &[u16], base: &[u16]) -> bool {
+    base.strip_suffix(&[u16::from(b'\\')]) == Some(actual)
+}
+
 fn exact_nt_child(actual: &[u16], base: &[u16], name: &str) -> bool {
     actual
         .strip_prefix(base)
@@ -508,6 +546,24 @@ mod tests {
         assert!(!exact_nt_child(&actual, &base, "файл-🦀"));
         assert!(!exact_nt_child(&actual[..actual.len() - 1], &base, leaf));
         assert!(!exact_nt_child(&actual[1..], &base, leaf));
+    }
+
+    #[test]
+    fn ancestor_name_requires_the_exact_device_and_entire_directory() {
+        let wide = |s: &str| s.encode_utf16().collect::<Vec<_>>();
+        let base = wide(r"\Device\HarddiskVolume3\Café\Пример\");
+        let name = wide(r"\Device\HarddiskVolume3\Café\Пример");
+        assert!(exact_nt_directory(&name, &base));
+        assert!(!exact_nt_directory(&name, &name));
+        for other in [
+            r"\Device\HarddiskVolume4\Café\Пример",
+            r"\Device\HarddiskVolume3\Café\пример",
+            r"\Device\HarddiskVolume3\Café",
+            r"\Device\HarddiskVolume3\Café\Пример2",
+            r"\Device\HarddiskVolume3\Café\Пример\child",
+        ] {
+            assert!(!exact_nt_directory(&wide(other), &base));
+        }
     }
 
     #[test]

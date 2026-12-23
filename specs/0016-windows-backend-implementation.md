@@ -513,9 +513,19 @@ For inherited access resolve the current managed ancestor, reopen it and
 verify its identity and live DACL for each file. An intermediate directory
 used for path validation never supplies the managed ACL for that group.
 
-As in the frozen Windows ACL implementation, the open handle supplies
-the final name. Cageforge compares the entire normalized NT name for a
-batch child. It may compare the fresh UTF-16 result directly with the
+The frozen Windows ACL implementation queries the final name by handle.
+For a nested group Cageforge may bind the pinned managed ancestor's exact
+DOS and NT names independently of the immediate directory. Limit this
+binding to a fixed volume and one verification group. For each new open
+of that exact ancestor, require a directory with the pinned volume and
+file ID and compare the entire normalized NT name, including the device.
+If the binding is unavailable, ambiguous or does not match, use the full
+DOS and long-name validation. Check the live descriptor through the new
+handle in either case. Recheck both directory bindings before accepting
+even a partial prefix. Discard the prefix if a binding changed.
+
+Cageforge compares the entire normalized NT name for a batch child.
+It may compare the fresh UTF-16 result directly with the
 verified parent prefix, one separator and the exact child name. An
 ambiguous component or a different spelling takes the full validation
 path. Reused input storage must reject embedded NULs before CreateFileW.
