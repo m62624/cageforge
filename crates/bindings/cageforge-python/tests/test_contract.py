@@ -99,11 +99,8 @@ def test_windows_setup_verify_reports_missing_without_installing() -> None:
     elif state != "missing":
         pytest.skip("existing setup is not modified for a diagnostic test")
 
-    with pytest.raises(cageforge.CageforgeWindowsSetupError) as caught:
-        cageforge.WindowsSetup.verify()
-    diagnostic_json = caught.value.diagnostic_json
-    assert diagnostic_json is not None
-    assert json.loads(diagnostic_json) == {
+    hint = "Stop active sandboxes and call WindowsSetup.install()."
+    expected = {
         "schema_version": 1,
         "category": "setup",
         "code": "windows_setup_missing",
@@ -113,8 +110,17 @@ def test_windows_setup_verify_reports_missing_without_installing() -> None:
         "platform": "windows",
         "operation": "verify_setup",
         "decision_source": "unknown",
+        "hint": hint,
     }
-    assert "[windows_setup_missing]" in str(caught.value)
+    with pytest.raises(cageforge.CageforgeWindowsSetupError) as caught:
+        cageforge.WindowsSetup.verify()
+    with pytest.raises(cageforge.CageforgeInitializationError) as init:
+        cageforge.Cageforge.from_toml('default_profile = "smoke"\n[profiles.smoke]\n')
+    for error in (caught.value, init.value):
+        assert error.diagnostic_json is not None
+        assert json.loads(error.diagnostic_json) == expected
+        assert "[windows_setup_missing]" in str(error)
+        assert hint in str(error)
     assert cageforge.WindowsSetup.status() == "missing"
 
 

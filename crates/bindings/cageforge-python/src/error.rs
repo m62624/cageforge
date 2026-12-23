@@ -61,8 +61,25 @@ pub(super) fn initialization_error(error: impl ToString) -> PyErr {
     CageforgeInitializationError::new_err(error.to_string())
 }
 
+// During status, verify and runtime initialization the digests come from
+// the protected installation. Install and uninstall check the package itself.
+fn checked_setup_report(mut report: cageforge::DiagnosticReport) -> cageforge::DiagnosticReport {
+    if report.platform.as_deref() != Some("windows") {
+        return report;
+    }
+    match (report.operation.as_deref(), report.code.as_str()) {
+        (Some("verify_setup"), "windows_setup_missing" | "windows_setup_version_mismatch") => {}
+        (Some("verify_native_helpers"), "helper_checksum_mismatch") => {
+            report.message = "Windows sandbox setup requires an update.".into();
+        }
+        _ => return report,
+    }
+    report.hint = Some("Stop active sandboxes and call WindowsSetup.install().".into());
+    report
+}
+
 pub(super) fn initialization_diagnostic_error(error: cageforge::NativeSandboxError) -> PyErr {
-    let report = cageforge::native_diagnostic_report(&error);
+    let report = checked_setup_report(cageforge::native_diagnostic_report(&error));
     attach_diagnostic_report(
         CageforgeInitializationError::new_err(report.render_human()),
         &report,
@@ -250,10 +267,55 @@ pub(super) fn process_error(error: ProcessAccessError) -> PyErr {
 }
 
 #[cfg(target_os = "windows")]
+pub(super) fn setup_check_error(error: cageforge::WindowsSetupError) -> PyErr {
+    setup_exception(checked_setup_report(error.diagnostic_report()))
+}
+
+#[cfg(target_os = "windows")]
 pub(super) fn setup_error(error: impl cageforge::BackendDiagnostic) -> PyErr {
-    let report = error.diagnostic_report();
+    let mut report = error.diagnostic_report();
+    if report.operation.as_deref() == Some("verify_native_helpers") {
+        report.message =
+            "The native helpers in the Cageforge package could not be verified.".into();
+    }
+    setup_exception(report)
+}
+
+#[cfg(target_os = "windows")]
+fn setup_exception(report: cageforge::DiagnosticReport) -> PyErr {
     attach_diagnostic_report(
         CageforgeWindowsSetupError::new_err(report.render_human()),
         &report,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checked_setup_report;
+    use cageforge::{DiagnosticCategory, DiagnosticReport, DiagnosticStage};
+
+    #[test]
+    fn helper_mismatch_suggests_install_only_for_the_windows_setup_check() {
+        let mut report = DiagnosticReport::new(
+            DiagnosticCategory::Setup,
+            "helper_checksum_mismatch",
+            DiagnosticStage::Prepare,
+            "Verification failed.",
+        );
+        report.platform = Some("windows".into());
+        report.operation = Some("verify_native_helpers".into());
+        let update = checked_setup_report(report.clone());
+        assert_eq!(update.code, report.code);
+        assert_eq!(update.message, "Windows sandbox setup requires an update.");
+        assert_eq!(
+            update.hint.as_deref(),
+            Some("Stop active sandboxes and call WindowsSetup.install().")
+        );
+
+        report.platform = Some("linux".into());
+        assert_eq!(checked_setup_report(report.clone()), report);
+        report.platform = Some("windows".into());
+        report.code = "helper_unsafe_path".into();
+        assert_eq!(checked_setup_report(report.clone()), report);
+    }
 }

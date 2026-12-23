@@ -20,6 +20,10 @@ In a Python installer, check `WindowsSetup.status()` first.
 Call `WindowsSetup.install()` for a missing installation with the user's approval.
 `WindowsSetup.status()` leaves setup state unchanged. Use `WindowsSetup.verify()`
 to require a ready installation and allow recovery from a protected backup.
+After a package upgrade, the protected helpers may still belong to the previous
+release. If the setup check reports `helper_checksum_mismatch` with a
+`WindowsSetup.install()` hint, stop active sandboxes and call that method
+once with the user's approval. No prior uninstall is required.
 
 ## Check a file
 

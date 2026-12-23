@@ -113,12 +113,7 @@ fn runtime_from_toml(
     if profile.approval().mode() == cageforge::PermissionMode::Disabled {
         let backend =
             cageforge::packaged_sandbox(&native_directory, profile.network_gateway().clone())
-                .map_err(|error| {
-                    BindingError::with_report(
-                        BindingErrorKind::Initialization,
-                        cageforge::native_diagnostic_report(&error),
-                    )
-                })?;
+                .map_err(BindingError::initialization)?;
         let state = RuntimeState {
             backend,
             context,
@@ -158,12 +153,7 @@ fn runtime_from_toml(
         .command()
         .map(|command| command.command().program().to_string_lossy().into_owned());
     let backend = cageforge::packaged_sandbox(&native_directory, profile.network_gateway().clone())
-        .map_err(|error| {
-            BindingError::with_report(
-                BindingErrorKind::Initialization,
-                cageforge::native_diagnostic_report(&error),
-            )
-        })?;
+        .map_err(BindingError::initialization)?;
     let state = RuntimeState {
         backend,
         context,
