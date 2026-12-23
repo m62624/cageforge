@@ -146,3 +146,7 @@ Stage the verified native set for the wheel target and keep executable
 permissions on Unix. The Python extension uses its packaged resources.
 No external CLI or runtime download is required.
 See the [resource lifecycle](0027-native-helper-distribution.md).
+
+## Session lifecycle
+
+Use `with sandbox.start() as session` for repeated calls to `session.launch()`. Use `sandbox.one_shot()` for a single launch. Shutdown releases the GIL during native work. On Windows call `WindowsSetup.stats()` and preview with `WindowsSetup.prune(project=id, dry_run=True)`. Select `all=True` for full cleanup.

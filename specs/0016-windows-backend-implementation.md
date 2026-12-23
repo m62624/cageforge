@@ -594,6 +594,38 @@ Both indexes must change together on mutation, rollback, recovery and release.
 An indexed ancestor selects a candidate for identity, descriptor and ACE
 verification. The legacy version 1 array must be strictly ordered by native path key.
 
+### Session ownership and cleanup
+
+The reference keeps capability identities per directory and tracks denial
+state per principal. Its local process registry coordinates shutdown.
+Cageforge holds a shared activity lease for the session, including idle time.
+Hold the mutation lock only during a state transaction. Take the exclusive
+activity lock before pruning. Reject contention without waiting for a child.
+
+Associate the working directory's volume and file ID with each policy
+and its file capability mode. Use the installation header for these associations.
+The trustees in shared descriptors record object membership. Never infer
+ownership from a path prefix. Restore exclusive objects in dependency order.
+For a shared object remove only retired trustees. Reduce the group mask to
+the remaining grants. Check the pinned identity and descriptor before and
+after each change. Commit ownership changes only with the final checkpoint.
+Keep the journal on failure. Require full cleanup for unassigned legacy ACLs.
+
+For new databases and JSON imports, use SQLite FULL auto-vacuum to return
+free pages at commit. This does not select a project or change its permissions.
+
+A session can retain verified metadata in a process-wide LRU. On insertion
+use the smallest of 192 MiB, 1/16 of physical RAM and 1/8 of available RAM.
+If the memory query fails, retain no index. Expire idle entries on use after
+60 seconds. Release the entry at
+the last close. Recheck database identity, all row digests, pending intents
+and current filesystem permissions. Never cache file data or authorize an
+operation from an earlier check. Eviction only releases memory.
+
+Standard runtime paths use existing Windows permissions on System32, SysWOW64,
+Fonts, WinSxS, Microsoft.NET and both Program Files directories when present.
+Do not grant recursive access to Windows, ProgramData or temporary directories.
+
 ### ACL journal
 
 The frozen reference stores persistent identities in `cap.rs` and tracks

@@ -85,6 +85,13 @@ For a custom Rust backend, supply the paths in `PathResolutionContext`.
 
 ## Additional files and runtime directories
 
+Use a read rule with `target = "minimal"` for the runtime. Select the paths in `[profiles.NAME.runtime]`.
+The default `system_access = "minimal"` keeps the existing system paths.
+Use `"standard"` to include more system tools. Use `"custom"` to start with an empty set.
+Add absolute paths with `system_paths = ["/opt/tools"]`.
+A new list or mode replaces inherited additions. Workspace permissions stay separate.
+On Windows, include System32 in a custom runtime. Avoid broad grants to temporary directories.
+
 Use the [three-system example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/additional-runtime-paths.toml) to add a path.
 Replace the example path with an existing path on your system.
 If the profile already has a list of rules, add the new rule to that list.

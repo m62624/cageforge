@@ -2,13 +2,13 @@
 
 //! Unified ergonomic facade for Cageforge sandbox execution.
 //!
-//! [`Sandbox`] is the common execution contract implemented by the native
-//! Linux, Windows, and macOS backends. The portable command, policy,
+//! [`Sandbox`] holds a policy. Use [`Session`] for a series of commands on
+//! Linux, Windows, and macOS. The portable command, policy,
 //! composition, path, and backend-contract types are re-exported here so an
 //! application can depend on one crate. The native backend is selected
 //! automatically from Rust's `target_os`.
 //!
-//! A backend is reusable, but each [`Sandbox::spawn`] call creates one
+//! A backend is reusable, but each [`Command::spawn`] call creates one
 //! independent operating-system boundary around one command and its complete
 //! descendant process tree. The public facade is synchronous; internal
 //! gateways may use asynchronous tasks without imposing an async runtime on
@@ -30,6 +30,7 @@ mod preset;
 #[cfg(feature = "config")]
 mod profile;
 mod runtime;
+mod session;
 
 pub use diagnostic::{
     diagnostic_log_open_report, gateway_config_diagnostic_report,
@@ -42,8 +43,7 @@ pub use error::{
 pub use journal::TraceJournal;
 pub use journal_launch::launch_with_journal;
 pub use launch::{
-    AuthorizedLaunch, Cageforge, CommandChild, LaunchPlan, SandboxBuilder, SandboxCommand,
-    SandboxOutput, SandboxRuntime,
+    AuthorizedLaunch, Cageforge, Child, Command, LaunchPlan, Output, Sandbox, SandboxBuilder,
 };
 pub use native::{
     NativeDiagnosticMetadata, PackagedNativeResource, native_diagnostic_metadata,
@@ -58,6 +58,10 @@ pub use preset::{Preset, ProfileFile};
 
 pub use cageforge_backend_api::*;
 pub use cageforge_command::*;
+#[cfg(target_os = "linux")]
+pub use cageforge_linux::LinuxBackend as NativeBackend;
+#[cfg(target_os = "macos")]
+pub use cageforge_macos::MacosBackend as NativeBackend;
 pub use cageforge_network_proxy::{GatewayConfig, GatewayConfigError};
 #[cfg(feature = "network-runtime")]
 pub use cageforge_network_proxy::{
@@ -68,11 +72,14 @@ pub use cageforge_path::*;
 pub use cageforge_permissions::*;
 pub use cageforge_policy::*;
 pub use cageforge_policy_compose::*;
+#[cfg(target_os = "windows")]
+pub use cageforge_windows::WindowsBackend as NativeBackend;
 pub use preflight::{
     AuthorizedPlan, PermissionEscalationPlan, PreflightIdentity, PreflightPlan, sha256_digest,
 };
 #[cfg(feature = "config")]
 pub use profile::ProfileInputs;
+pub use session::{BackendSession, OneShot, Session};
 
 #[cfg(feature = "config")]
 pub use cageforge_config::*;

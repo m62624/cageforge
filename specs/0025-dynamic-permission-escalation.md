@@ -7,7 +7,7 @@ The [CLI](0019-cageforge-cli.md#approval) supports initial preflight only.
 
 - Require an on-demand mode, a reason and at least one new capability.
 - Bind approval to the expanded request and preserve the original capabilities.
-- Stop the old boundary before relaunch. Do not start a command when authorization fails.
+- Start each approved expansion in an independent OneShot. Reject failed authorization.
 
 | File or module | Responsibility |
 | --- | --- |
@@ -24,8 +24,9 @@ The [CLI](0019-cageforge-cli.md#approval) supports initial preflight only.
   new exact `PermissionRequest` and therefore a new grant identity.
 - A trusted host approves all or a subset of the additional capabilities. The
   existing base capabilities remain in the relaunch grant.
-- The current native sandbox is never widened. It must be stopped or
-  terminated before the approved relaunch is created.
+- Keep the current session and its privileges unchanged. Verify the base
+  request, selected program, additional permissions, ceiling and grant again.
+  Give the approved command its own native boundary and lifetime.
 - The relaunch receives a newly composed immutable policy and a newly
   authorized grant. A failed approval or preflight never starts the child.
 - The effective policy remains bounded by the configured environment and
@@ -49,19 +50,15 @@ authorization decision.
 
 ## Binding contract
 
-Rust, Python, and Java expose the same lifecycle:
-
-1. create a typed escalation request from the active runtime;
-2. send its structured representation to a trusted host;
-3. approve all or a subset through the existing grant authority;
-4. stop/close the old process;
-5. launch the new immutable sandbox with the escalation grant.
+The host reviews the complete request and approves a grant.
+Start a separate command for the approved expansion. When replacing
+an existing process, stop that process first. Other commands continue.
 
 | Host | Request access | Approve | Start the replacement |
 | --- | --- | --- | --- |
-| Rust | `PreflightPlan::request_escalation` | `GrantAuthority::approve_escalation` | `PermissionEscalationPlan::authorize`, then launch with the authorized policy |
-| Python | `request_escalation` | `approve_escalation` | `launch_escalated` |
-| Java or Kotlin | `requestEscalation` | `approveEscalation` | `launchEscalated` |
+| Rust | `PreflightPlan::request_escalation` | `GrantAuthority::approve_escalation` | `LaunchPlan::into_escalated`, then `launch` |
+| Python | `request_escalation` | `approve_escalation` | `one_shot().launch_escalated` |
+| Java or Kotlin | `requestEscalation` | `approveEscalation` | `oneShot().launchEscalated` |
 
 Bindings map expected failures to stable typed error categories and keep the
 native process lifecycle owned by Rust. The foreign-language objects are

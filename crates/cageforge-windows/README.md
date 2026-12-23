@@ -14,6 +14,10 @@ The default `bundled-helpers` feature tells the backend where to find separate f
 If you already use the facade, import the setup types from `cageforge` instead.
 For a [custom helper pair](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#supplying-helpers-from-rust), pass the verified files to `WindowsSetupConfig::with_helpers`.
 
+Use `stats()` to list projects. Stop active sessions before cleanup.
+Preview with `prune(Some(id), true)`. Pass `false` to restore permissions.
+Use `prune(None, false)` to release all projects and keep the installation.
+
 Use `status()` for a read-only report. Use `verify()` when you need a ready
 installation and want to allow recovery after an interrupted state update.
 If you used `status()` to restore a missing primary file from a protected

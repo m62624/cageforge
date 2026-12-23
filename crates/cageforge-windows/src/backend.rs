@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use cageforge_backend_api::{
     BackendCapabilities, BackendCapability, BackendIdentity, BackendRequest,
-    PreparedBackendRequest, Sandbox, SandboxBackend,
+    PreparedBackendRequest, PreparedExecution, SandboxBackend,
 };
 use cageforge_command::{
     CoreEnvironment, EnvironmentBase, EnvironmentInput, EnvironmentNameKey, TimeoutPolicy,
@@ -190,6 +190,7 @@ impl WindowsBackend {
         let filesystem = FilesystemPlan::lower(self, &prepared).map_err(map_filesystem_plan)?;
         let enforcement = FilesystemAclEnforcement::apply(
             &filesystem,
+            prepared.working_directory(self)?,
             state,
             self.setup.accounts().group_sid(),
             mode != WindowsExecutionMode::Disabled,
@@ -304,7 +305,15 @@ impl fmt::Debug for WindowsBackend {
     }
 }
 
-impl Sandbox for WindowsBackend {
+impl PreparedExecution for WindowsBackend {
+    fn acquire_session(&self) -> Result<Box<dyn Send + Sync>, Self::Error> {
+        let lease = self
+            .capability_state
+            .acquire_active_lease()
+            .map_err(WindowsBackendError::filesystem_enforcement)?;
+        Ok(Box::new((lease, self.capability_state.cache.enter())))
+    }
+
     type Child = WindowsChild;
     type Error = WindowsBackendError;
 

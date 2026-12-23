@@ -98,6 +98,10 @@ final class NativeBridge {
 
     static native void nativeClosePermissionStore(long store);
 
+    static native long nativeStartSession(long runtime);
+
+    static native void nativeShutdownSession(long runtime);
+
     static native long nativeLaunch(long runtime, String[] argv, String diagnosticLog);
 
     static native long nativeLaunchEscalated(
@@ -138,6 +142,10 @@ final class NativeBridge {
     static native int nativeWindowsStatus(String nativeDirectory);
 
     static native void nativeWindowsVerify(String nativeDirectory);
+
+    static native String[] nativeWindowsStats(String nativeDirectory);
+
+    static native String[] nativeWindowsPrune(String nativeDirectory, String project, boolean all, boolean dryRun);
 
     static native void nativeWindowsUninstall(String nativeDirectory);
 }

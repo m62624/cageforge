@@ -225,3 +225,70 @@ fn distinct_valid_rows_with_the_same_native_path_require_duplicate_detection() {
     assert!(store.begin_launch(Some(snapshot)).is_err());
     assert!(store.verify().is_err());
 }
+
+#[test]
+fn session_cache_rechecks_the_database_and_releases_its_last_pin() {
+    let (_dir, store) = fixture();
+    legacy(&store, LEGACY);
+    store.verify().unwrap();
+    let first = store.cache.enter();
+    let second = store.cache.enter();
+    assert!(Arc::ptr_eq(&first, &second));
+    let before = fs::read(&store.state_path).unwrap();
+    store
+        .begin_launch(Some(read(&store)))
+        .unwrap()
+        .finish()
+        .unwrap();
+    drop(first);
+    let next = store.begin_launch(None).unwrap();
+    assert!(next.index.is_some());
+    next.finish().unwrap();
+    assert_eq!(fs::read(&store.state_path).unwrap(), before);
+    fs::write(&store.state_path, b"broken").unwrap();
+    assert!(store.begin_launch(None).is_err());
+    drop(second);
+    assert!(store.cache.pin().is_none());
+}
+
+#[test]
+fn imported_authorities_have_no_guessed_project_owner() {
+    let mut old = CapabilityState::decode(LEGACY).unwrap();
+    add(&mut old, 1, Path::new(r"C:\project"));
+    let mut source = serde_json::to_value(&old).unwrap();
+    source.as_object_mut().unwrap().remove("unassigned");
+    source.as_object_mut().unwrap().remove("projects");
+    let state = CapabilityState::decode(&serde_json::to_vec(&source).unwrap()).unwrap();
+    assert!(state.unassigned);
+    assert!(!CapabilityState::decode(LEGACY).unwrap().unassigned);
+}
+
+#[test]
+fn cleanup_returns_unused_pages_and_keeps_the_surviving_descriptor() {
+    let (_dir, store) = fixture();
+    let mut initial = CapabilityState::decode(LEGACY).unwrap();
+    let prefix = PathBuf::from(r"C:\work").join("directory\\".repeat(100));
+    for i in 1..=128 {
+        add(&mut initial, i, &prefix.join(i.to_string()));
+    }
+    legacy(&store, &initial.encode().unwrap());
+    store.verify().unwrap();
+    let size = || fs::metadata(&store.state_path).unwrap().len();
+    let full = size();
+    let mut state = store.begin().unwrap();
+    for i in 2..=128 {
+        let object = state.managed_identity(&id(i)).unwrap().clone();
+        state.retire_deleted_acl(&object).unwrap();
+    }
+    state.finish().unwrap();
+    assert!(size() < full);
+    let state = store.begin().unwrap();
+    assert_eq!(state.managed_acl_objects().count(), 1);
+    assert!(
+        state
+            .checked_acl_object(&prefix.join("1"), &id(1), &empty(true))
+            .unwrap()
+            .is_some()
+    );
+    state.finish().unwrap();
+}

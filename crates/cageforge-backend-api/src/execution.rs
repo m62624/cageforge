@@ -21,15 +21,20 @@ struct ErasedChild<C> {
 
 /// Execution through a reusable backend without naming its native child or error type.
 ///
-/// Use `Box<dyn DynSandbox>` for ownership or `Arc<dyn DynSandbox>` to share a
+/// Use `Box<dyn Backend>` for ownership or `Arc<dyn Backend>` to share a
 /// backend across threads. Each launch retains its own effective policy and
 /// child boundary. Native setup must already be complete before constructing
 /// the backend; this interface never installs system components implicitly.
 ///
-/// The blanket implementation uses the backend's [`Sandbox::prepare`] and
-/// [`Sandbox::spawn`] in sequence on the same instance. Implementing a backend
+/// The blanket implementation uses the backend's [`PreparedExecution::prepare`] and
+/// [`PreparedExecution::spawn`] in sequence on the same instance. Implementing a backend
 /// remains a trusted integration responsibility, including native enforcement.
-pub trait DynSandbox: SandboxBackend + Send + Sync {
+pub trait Backend: SandboxBackend + Send + Sync {
+    /// Pins resources until the session has stopped all its children.
+    fn session_lease(&self) -> Result<Box<dyn Send + Sync>, SandboxExecutionError> {
+        Ok(Box::new(()))
+    }
+
     /// Prepares and starts a command in a new sandbox boundary.
     ///
     /// Preparation failure prevents spawn. The returned child owns its native
@@ -74,7 +79,12 @@ pub trait DynSandbox: SandboxBackend + Send + Sync {
 
 /// Common preparation and process-launch contract for native Cageforge
 /// backends.
-pub trait Sandbox: SandboxBackend {
+pub trait PreparedExecution: SandboxBackend {
+    /// Reserves an idle session without holding a mutation lock.
+    fn acquire_session(&self) -> Result<Box<dyn Send + Sync>, Self::Error> {
+        Ok(Box::new(()))
+    }
+
     /// The native child handle returned by [`Self::spawn`].
     type Child: SandboxChild<Error = Self::Error>;
 
@@ -235,12 +245,19 @@ where
     }
 }
 
-impl<B> DynSandbox for B
+impl<B> Backend for B
 where
-    B: Sandbox + Send + Sync,
+    B: PreparedExecution + Send + Sync,
     B::Child: Send + 'static,
     B::Error: Send + Sync,
 {
+    fn session_lease(&self) -> Result<Box<dyn Send + Sync>, SandboxExecutionError> {
+        self.acquire_session()
+            .map_err(|source| SandboxExecutionError::Prepare {
+                source: Box::new(source),
+            })
+    }
+
     fn launch(
         &self,
         request: BackendRequest<'_>,
@@ -293,7 +310,7 @@ fn launch_backend<B>(
     on_warning: &mut dyn FnMut(&LaunchWarning),
 ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
 where
-    B: Sandbox + Send + Sync,
+    B: PreparedExecution + Send + Sync,
     B::Child: Send + 'static,
     B::Error: Send + Sync,
 {

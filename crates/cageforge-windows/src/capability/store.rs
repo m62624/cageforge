@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use cageforge_path::NativePathKey;
 use thiserror::Error;
@@ -13,7 +14,7 @@ use windows_sys::Win32::Foundation::ERROR_LOCK_VIOLATION;
 
 use crate::ValidatedPathError;
 use crate::capability::lock::{CapabilityLock, CapabilityLockError};
-use crate::capability::snapshot::{AclIndex, LaunchSnapshot};
+use crate::capability::snapshot::{AclIndex, CacheKey, LaunchSnapshot, SessionCache};
 use crate::capability::state::journal::{self, Record};
 use crate::capability::state::{
     CAPABILITY_LOCK_NAME, CAPABILITY_STATE_NAME, CapabilityRole, CapabilityState,
@@ -34,6 +35,7 @@ pub(crate) struct CapabilityStateSession<'store> {
     store: &'store CapabilityStateStore,
     database: storage::ProtectedDatabase,
     index: Option<AclIndex>,
+    cache: Option<Arc<CacheKey>>,
     journal: Option<JournalWriter>,
     failed: bool,
     lock: CapabilityLock,
@@ -52,6 +54,7 @@ struct JournalWriter {
 
 #[derive(Clone)]
 pub(crate) struct CapabilityStateStore {
+    pub(crate) cache: Arc<SessionCache>,
     state_path: PathBuf,
     lock_path: PathBuf,
     owner_sid: String,
@@ -111,6 +114,44 @@ pub(crate) enum CapabilityStateStoreError {
 }
 
 impl CapabilityStateSession<'_> {
+    pub(crate) fn track_project(
+        &mut self,
+        project: super::state::ProjectUse,
+    ) -> Result<(), CapabilityStateStoreError> {
+        if self.state.projects.iter().any(|p| {
+            p.identity == project.identity
+                && p.profile == project.profile
+                && p.package == project.package
+                && p.capability == project.capability
+        }) {
+            return Ok(());
+        }
+        self.ensure_journal()?;
+        self.state.projects.push(project.clone());
+        self.state.validate_metadata()?;
+        self.append(Record::Project(project))
+    }
+
+    pub(crate) fn forget_projects(
+        &mut self,
+        id: Option<PersistedFileIdentity>,
+    ) -> Result<(), CapabilityStateStoreError> {
+        if self.state.projects.is_empty() && self.state.entries.is_empty() && !self.state.unassigned
+        {
+            return Ok(());
+        }
+        self.ensure_journal()?;
+        self.state.forget_projects(id.as_ref())?;
+        self.state.validate_metadata()?;
+        // Commit membership retirement only in the final SQLite transaction.
+        // A crash must keep ownership for all objects awaiting new deletion proof.
+        Ok(())
+    }
+
+    pub(crate) fn metadata(&self) -> &CapabilityState {
+        &self.state
+    }
+
     pub(crate) fn owner_sid(&self) -> &str {
         &self.store.owner_sid
     }
@@ -483,6 +524,11 @@ impl CapabilityStateSession<'_> {
         }
         drop(self.database);
         drop(self.lock);
+        if let (Some(key), Some(index)) = (self.cache, self.index)
+            && let Some(snapshot) = LaunchSnapshot::recycle(self.state, index)
+        {
+            key.put(snapshot);
+        }
         Ok(())
     }
 
@@ -593,6 +639,7 @@ impl JournalWriter {
 impl CapabilityStateStore {
     pub(crate) fn new(state_directory: &Path, owner_sid: &str) -> Self {
         Self {
+            cache: Arc::default(),
             state_path: state_directory.join(CAPABILITY_STATE_NAME),
             lock_path: state_directory.join(CAPABILITY_LOCK_NAME),
             owner_sid: owner_sid.to_string(),
@@ -600,6 +647,17 @@ impl CapabilityStateStore {
     }
 
     /// Decode under the same lock as a writer, leaving all recovery artifacts in place.
+    pub(crate) fn inspect(&self) -> Result<(CapabilityState, u64), CapabilityStateStoreError> {
+        let _lock = self.lock()?;
+        let state = self.files().inspect()?;
+        let bytes = match std::fs::symlink_metadata(&self.state_path) {
+            Ok(entry) if entry.is_file() => entry.len(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+            _ => return Err(CapabilityStateStoreError::ReadBackMismatch),
+        };
+        Ok((state, bytes))
+    }
+
     pub(crate) fn validate_primary(&self) -> Result<(), CapabilityStateStoreError> {
         let _lock = self.lock()?;
         self.files().inspect()?;
@@ -654,7 +712,7 @@ impl CapabilityStateStore {
     }
 
     pub(crate) fn begin(&self) -> Result<CapabilityStateSession<'_>, CapabilityStateStoreError> {
-        self.begin_launch(None)
+        self.open_session(None, None)
     }
 
     pub(crate) fn launch_snapshot(
@@ -678,12 +736,29 @@ impl CapabilityStateStore {
         &self,
         snapshot: Option<LaunchSnapshot>,
     ) -> Result<CapabilityStateSession<'_>, CapabilityStateStoreError> {
+        self.open_session(snapshot, self.cache.pin())
+    }
+
+    fn open_session(
+        &self,
+        snapshot: Option<LaunchSnapshot>,
+        cache: Option<Arc<CacheKey>>,
+    ) -> Result<CapabilityStateSession<'_>, CapabilityStateStoreError> {
         let lock = self.lock()?;
         let files = self.files();
+        let snapshot = snapshot.or_else(|| cache.as_ref().and_then(CacheKey::take));
         let reused = if let Some(snapshot) = snapshot
             && let Some(db) = files.clean_database()?
             && let Some((state, index)) = snapshot.recheck(&db)?
         {
+            Some((state, db, Some(index)))
+        } else if cache.is_some()
+            && std::fs::symlink_metadata(&self.state_path)
+                .is_ok_and(|file| file.is_file() && file.len() >= 512 * 1024)
+            && let Some(db) = files.clean_database()?
+            && let Some(snapshot) = LaunchSnapshot::read(&db)?
+        {
+            let (state, index) = snapshot.into_parts();
             Some((state, db, Some(index)))
         } else {
             None
@@ -699,6 +774,7 @@ impl CapabilityStateStore {
             store: self,
             database,
             index,
+            cache,
             journal: None,
             failed: false,
             lock,

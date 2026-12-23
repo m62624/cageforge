@@ -6,6 +6,8 @@ mod entries;
 mod materialization;
 mod ntfs;
 mod planning;
+mod prune;
+pub(crate) use prune::project_id;
 mod readers;
 mod recovery;
 mod recreated;
@@ -165,6 +167,10 @@ enum AclRestoreOutcome {
 
 #[derive(Debug, Error)]
 pub(crate) enum FilesystemAclError {
+    #[error("unknown Windows project ID")]
+    UnknownProject,
+    #[error("cannot isolate project permissions for selective cleanup")]
+    UnassignedProject,
     #[error("failed to derive the filesystem policy SID: {code:#x}")]
     FilePolicySid { code: u32 },
     #[error(transparent)]
@@ -1015,6 +1021,7 @@ impl PendingAclOperation {
 impl FilesystemAclEnforcement {
     pub(crate) fn apply(
         filesystem: &FilesystemPlan,
+        directory: &Path,
         mut state: CapabilityStateSession<'_>,
         group_sid: &str,
         uses_file_capability: bool,
@@ -1024,6 +1031,14 @@ impl FilesystemAclEnforcement {
         let materialized = MaterializedMissingPaths::apply(filesystem, &mut state)?;
         let authorities =
             FilesystemAuthorities::load(filesystem, &mut state, uses_file_capability)?;
+        let project = ValidatedPath::open_file_for_readback(directory)?;
+        state.track_project(crate::capability::state::ProjectUse {
+            root: project.final_path().to_path_buf(),
+            identity: persisted_identity(&project),
+            profile: filesystem.profile_sha256().to_owned(),
+            package: filesystem.package_policy_sha256().to_owned(),
+            capability: uses_file_capability,
+        })?;
         let prepared = PreparedAclPlan::build(
             filesystem,
             &materialized.directories,
@@ -1081,6 +1096,7 @@ impl FilesystemAclEnforcement {
         if !state.filesystem_cleanup_complete() {
             return Err(CapabilityStateTransitionError::InvalidMaterializationRemoval.into());
         }
+        state.forget_projects(None)?;
         state.finish()?;
         Ok(())
     }
@@ -1149,23 +1165,11 @@ impl FilesystemAuthorities {
             write_root_sids.insert(NativePathKey::new(&path), sid);
         }
         let read_base_sid = state.read_base_sid()?;
-        use sha2::{Digest, Sha256};
-        let mut hash = Sha256::new();
-        hash.update(b"cageforge-windows-package-v1\0");
-        hash.update(read_base_sid.as_bytes());
-        hash.update([0]);
-        hash.update(filesystem.package_policy_sha256().as_bytes());
-        let package_tag: String = hash.finalize()[..16]
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        let file_access_sid = if uses_file_capability {
-            crate::named_capability::NamedCapability::for_files(&package_tag)
-                .and_then(|capability| capability.sid_string())
-                .map_err(|code| FilesystemAclError::FilePolicySid { code })?
-        } else {
-            derive_package_sid(&package_tag)?
-        };
+        let (package_tag, file_access_sid) = Self::file_identity(
+            &read_base_sid,
+            filesystem.package_policy_sha256(),
+            uses_file_capability,
+        )?;
         let mut token_sids = vec![read_base_sid.clone(), profile_guard_sid.clone()];
         token_sids.extend(write_root_sids.values().cloned());
         token_sids.sort_unstable();
@@ -1178,6 +1182,31 @@ impl FilesystemAuthorities {
             write_root_sids,
             token_sids,
         })
+    }
+
+    fn file_identity(
+        read_base_sid: &str,
+        package: &str,
+        uses_file_capability: bool,
+    ) -> Result<(String, String), FilesystemAclError> {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(b"cageforge-windows-package-v1\0");
+        hash.update(read_base_sid.as_bytes());
+        hash.update([0]);
+        hash.update(package.as_bytes());
+        let package_tag: String = hash.finalize()[..16]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let file_access_sid = if uses_file_capability {
+            crate::named_capability::NamedCapability::for_files(&package_tag)
+                .and_then(|capability| capability.sid_string())
+                .map_err(|code| FilesystemAclError::FilePolicySid { code })?
+        } else {
+            derive_package_sid(&package_tag)?
+        };
+        Ok((package_tag, file_access_sid))
     }
 
     fn write_sid(&self, path: &Path) -> Option<&str> {

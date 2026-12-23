@@ -295,12 +295,16 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeRequestPermissionEsc
 ) -> jlong {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Escalation, |env| {
         let runtime = runtime_ref(runtime)?;
-        let plan = runtime.preflight_plan.clone().ok_or_else(|| {
-            BindingError::with_report(
-                BindingErrorKind::Escalation,
-                cageforge::PreflightAccessError::EscalationDisabled.diagnostic_report(),
-            )
-        })?;
+        let plan = runtime
+            .preflight_plan
+            .clone()
+            .filter(|_| runtime.allow_expansion)
+            .ok_or_else(|| {
+                BindingError::with_report(
+                    BindingErrorKind::Escalation,
+                    cageforge::PreflightAccessError::EscalationDisabled.diagnostic_report(),
+                )
+            })?;
         let additional = permission_set_from_arrays(env, filesystem, network)?;
         let reason = java_string(env, reason, "escalation reason")?;
         let escalation = plan

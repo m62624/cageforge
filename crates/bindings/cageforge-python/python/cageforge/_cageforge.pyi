@@ -35,6 +35,7 @@ __all__ = [
     "GrantSummary",
     "LaunchWarning",
     "LocalIpcEndpoint",
+    "OneShot",
     "OwnerDirectoryPolicy",
     "PermissionApprover",
     "PermissionEscalationRequest",
@@ -45,6 +46,7 @@ __all__ = [
     "RevokeResult",
     "RuntimeContext",
     "SandboxProcess",
+    "Session",
     "UnsupportedPlatformError",
     "WindowsSetup",
     "native_target",
@@ -56,6 +58,14 @@ class Cageforge:
     r"""
     A reusable resolved Cageforge runtime.
     """
+    def start(self) -> Session:
+        r"""
+        Start an independent session with the selected policy.
+        """
+    def one_shot(self) -> OneShot:
+        r"""
+        Prepare one command with independent ownership.
+        """
     @staticmethod
     def profile_names(toml: builtins.str) -> builtins.list[builtins.str]:
         r"""
@@ -387,6 +397,17 @@ class LocalIpcEndpoint:
         """
 
 @typing.final
+class OneShot:
+    def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
+        r"""
+        Start one process tree and consume this launch.
+        """
+    def launch_escalated(self, escalation: PermissionEscalationRequest, grant: PermissionGrant, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
+        r"""
+        Use the approved additional permissions for this command only.
+        """
+
+@typing.final
 class PermissionApprover:
     r"""
     Trusted host capability that can issue an opaque grant.
@@ -655,6 +676,19 @@ class SandboxProcess:
     def __enter__(self) -> SandboxProcess: ...
     def __exit__(self, _ty: typing.Optional[typing.Any], _value: typing.Optional[typing.Any], _traceback: typing.Optional[typing.Any]) -> builtins.bool: ...
 
+@typing.final
+class Session:
+    def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
+        r"""
+        Launch one command in this session.
+        """
+    def shutdown(self) -> None:
+        r"""
+        Stop all commands in this session. Other sessions remain available.
+        """
+    def __enter__(self) -> Session: ...
+    def __exit__(self, _ty: typing.Optional[typing.Any], _value: typing.Optional[typing.Any], _traceback: typing.Optional[typing.Any]) -> builtins.bool: ...
+
 class UnsupportedPlatformError(CageforgeError):
     r"""
     The requested Cageforge operation is unavailable on this platform.
@@ -685,6 +719,16 @@ class WindowsSetup:
     def verify() -> None:
         r"""
         Requires a ready setup and allows recovery of interrupted state updates.
+        """
+    @staticmethod
+    def stats() -> tuple[builtins.int, builtins.int, builtins.bool, builtins.list[tuple[builtins.str, pathlib.Path, builtins.int]]]:
+        r"""
+        Return the database size, object count, legacy flag and project IDs with paths.
+        """
+    @staticmethod
+    def prune(*, project: typing.Optional[builtins.str] = None, all: builtins.bool = ..., dry_run: builtins.bool = ...) -> tuple[builtins.int, builtins.int]:
+        r"""
+        Select one project ID or all projects. Return restored and shared object counts.
         """
     @staticmethod
     def uninstall() -> None:

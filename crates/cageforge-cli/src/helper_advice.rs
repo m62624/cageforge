@@ -50,7 +50,9 @@ impl Action {
                 } => Self::Explicit,
                 crate::SetupCommand::Install { .. } => Self::Install,
                 crate::SetupCommand::Uninstall { .. } => Self::Uninstall,
-                crate::SetupCommand::Status => Self::Default,
+                crate::SetupCommand::Status
+                | crate::SetupCommand::Stats
+                | crate::SetupCommand::Prune { .. } => Self::Default,
             },
             _ => Self::Default,
         }

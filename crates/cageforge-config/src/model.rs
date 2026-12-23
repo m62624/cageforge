@@ -330,8 +330,28 @@ pub(crate) enum RawMissingPathBehavior {
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawRuntime {
+    pub(crate) system_access: Option<RawSystemAccess>,
+    pub(crate) system_paths: Option<Vec<String>>,
     #[serde(default)]
     pub(crate) executable_roots: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RawSystemAccess {
+    Minimal,
+    Standard,
+    Custom,
+}
+
+impl From<RawSystemAccess> for cageforge_policy::SystemAccess {
+    fn from(value: RawSystemAccess) -> Self {
+        match value {
+            RawSystemAccess::Minimal => Self::Minimal,
+            RawSystemAccess::Standard => Self::Standard,
+            RawSystemAccess::Custom => Self::Custom,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]

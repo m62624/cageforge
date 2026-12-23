@@ -55,9 +55,19 @@ pub(super) fn recover_pending_inherited_acl_release(
 pub(super) fn restore_managed_acls(
     state: &mut CapabilityStateSession<'_>,
 ) -> Result<(), FilesystemAclError> {
+    restore_selected(state, |_| true)
+}
+
+pub(super) fn restore_selected(
+    state: &mut CapabilityStateSession<'_>,
+    include: impl Fn(&PersistedFileIdentity) -> bool,
+) -> Result<(), FilesystemAclError> {
     let mut ready = Vec::new();
     let mut waiting = std::collections::HashMap::<_, Vec<_>>::new();
-    for object in state.managed_acl_objects() {
+    for object in state
+        .managed_acl_objects()
+        .filter(|object| include(object.identity()))
+    {
         if let Some(parent) = object.restore_parent()
             && state.managed_identity(parent.identity()).is_some()
         {

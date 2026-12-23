@@ -26,6 +26,7 @@ from cageforge import (
     CageforgeProcessError,
     CageforgeStorePathError,
     CageforgeStreamError,
+    CageforgeWindowsSetupError,
     GrantPageCursor,
     PermissionApprover,
     PermissionGrant,
@@ -332,7 +333,7 @@ def test_on_demand_escalation_relaunches_with_a_new_grant(tmp_path: Path) -> Non
         assert escalation.reason() == "read an approved input"
         grant = PermissionApprover().approve_escalation(escalation)
         try:
-            process = runtime.launch_escalated(escalation, grant)
+            process = runtime.one_shot().launch_escalated(escalation, grant)
             try:
                 assert process.warnings == []
                 assert process.wait().exit_code == 0
@@ -436,6 +437,43 @@ stderr = "pipe"
                 assert process.wait().exit_code == 0
                 assert process.read_stdout(4096).strip() == b"eof"
                 assert b"probe-error" in process.read_stderr(4096)
+
+
+def test_session_shutdown_and_one_shot_are_independent(tmp_path: Path) -> None:
+    require_linux_guest()
+    ensure_windows_setup()
+    context = runtime_context(tmp_path)
+    argv = smoke_argv()
+    toml = toml_for_argv(argv)
+    runtime = Cageforge.from_toml(toml, context=context, grant=smoke_grant(toml, context))
+    try:
+        with runtime.start() as first, runtime.start() as second:
+            first.shutdown()
+            first.shutdown()
+            with pytest.raises(CageforgeError):
+                first.launch(argv)
+            if WindowsSetup.is_supported():
+                with pytest.raises(CageforgeWindowsSetupError):
+                    WindowsSetup.prune(all=True, dry_run=True)
+            single = runtime.one_shot()
+            for source in (second, single, second):
+                process = source.launch(argv)
+                try:
+                    assert process.wait().exit_code == 0
+                    assert process.read_stdout(4096)
+                finally:
+                    process.close()
+            with pytest.raises(CageforgeLaunchError):
+                single.launch(argv)
+        with pytest.raises(CageforgeError):
+            second.launch(argv)
+        if WindowsSetup.is_supported():
+            before = WindowsSetup.stats()
+            assert before[3]
+            assert WindowsSetup.prune(all=True, dry_run=True) == (before[1], 0)
+            assert WindowsSetup.stats() == before
+    finally:
+        runtime.close()
 
 
 def test_native_profile_launch_and_streams(tmp_path: Path) -> None:

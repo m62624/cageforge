@@ -628,14 +628,36 @@ fn combine_local_decisions(
     }
 }
 
+/// System directories for the opt-in standard runtime. The normal Windows
+/// token and OS DACLs still apply. Never provision grants on these trees.
+#[allow(unsafe_code)]
+pub fn windows_runtime_roots() -> Vec<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+    let mut buf = [0u16; 512];
+    // SAFETY: the length bounds the writable UTF-16 buffer. On failure or
+    // truncation, do not classify any extra path as a platform root.
+    let len = unsafe { GetSystemWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if len == 0 || len >= buf.len() {
+        return Vec::new();
+    }
+    let system = PathBuf::from(std::ffi::OsString::from_wide(&buf[..len]));
+    let mut paths = ["System32", "SysWOW64", "Microsoft.NET", "Fonts", "WinSxS"]
+        .map(|name| system.join(name))
+        .to_vec();
+    if let Some(root) = system.parent() {
+        paths.extend(["Program Files", "Program Files (x86)"].map(|name| root.join(name)));
+    }
+    paths
+}
+
 fn is_windows_platform_default_read_root(selector: &PathSelector, path: &Path) -> bool {
     if !selector.is_minimal_scope() {
         return false;
     }
-    let Some(system_root) = std::env::var_os("SystemRoot") else {
-        return false;
-    };
-    paths_equal(path, &PathBuf::from(system_root).join("System32"))
+    windows_runtime_roots()
+        .iter()
+        .any(|root| paths_equal(path, root))
 }
 
 fn nearest_existing_ancestor(

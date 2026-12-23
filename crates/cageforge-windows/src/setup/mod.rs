@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
+use crate::capability::state::CapabilityState;
 use crate::capability::store::{CapabilityStateStore, CapabilityStateStoreError};
 use crate::config::{
     CommandRunnerSource, SetupHelperSource, WindowsSetupConfig, WindowsStateDirectorySource,
@@ -32,6 +33,39 @@ use crate::setup::protocol::{
 };
 use crate::setup::state::{SETUP_STATE_VERSION, SetupMarker};
 use crate::setup::verification::Verification;
+
+/// Project metadata from the protected installation journal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowsProject {
+    /// Stable volume and file ID of the working directory.
+    pub id: String,
+    /// Directory path for display only.
+    pub root: PathBuf,
+    /// Number of distinct policy registrations.
+    pub profiles: usize,
+}
+
+/// Persistent filesystem state. Reading statistics never starts recovery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowsSetupStats {
+    /// Length of the primary SQLite file in bytes.
+    pub database_bytes: u64,
+    /// Number of distinct objects with saved permissions.
+    pub objects: usize,
+    /// Project associations, ordered by ID.
+    pub projects: Vec<WindowsProject>,
+    /// An imported journal needs full cleanup before selective pruning.
+    pub unassigned: bool,
+}
+
+/// Number of ACL changes planned or verified by cleanup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowsPruneReport {
+    /// Objects released from management.
+    pub restored: usize,
+    /// Objects with remaining owners and narrower permissions.
+    pub shared: usize,
+}
 
 /// Current on-disk Windows setup contract version.
 pub const WINDOWS_SETUP_VERSION: u32 = SETUP_STATE_VERSION;
@@ -239,6 +273,73 @@ impl WindowsSetup {
     /// Use [`Self::verify`] to allow recovery and require a ready installation.
     pub fn status(&self) -> Result<WindowsSetupStatus, WindowsSetupError> {
         self.status_inner(Verification::ReadOnly)
+    }
+
+    // Retain the journal already checked by setup. Never take a second
+    // uncoordinated snapshot or use a report as proof for a native write.
+    fn inventory(&self) -> Result<(WindowsSetupDetails, CapabilityState, u64), WindowsSetupError> {
+        let mut image = None;
+        let details = self.verify_inner(Verification::Inventory(&mut image))?;
+        let (state, bytes) = image.ok_or_else(|| WindowsSetupError::ProjectCleanup {
+            source: Box::new(CapabilityStateStoreError::ReadBackMismatch),
+        })?;
+        Ok((details, state, bytes))
+    }
+
+    /// Inspect the journal without migrating it or repairing the installation.
+    pub fn stats(&self) -> Result<WindowsSetupStats, WindowsSetupError> {
+        let (_, state, database_bytes) = self.inventory()?;
+        let mut projects = std::collections::BTreeMap::new();
+        for project in state.projects {
+            let id = crate::filesystem::acl::project_id(&project.identity);
+            let entry = projects
+                .entry(id.clone())
+                .or_insert_with(|| WindowsProject {
+                    id,
+                    root: project.root.clone(),
+                    profiles: 0,
+                });
+            entry.profiles += 1;
+            entry.root = project.root;
+        }
+        Ok(WindowsSetupStats {
+            database_bytes,
+            objects: state.acl_objects.paths.len(),
+            projects: projects.into_values().collect(),
+            unassigned: state.unassigned,
+        })
+    }
+
+    /// Restore permissions for one project ID. Use None for all projects.
+    /// Stop all sessions and children first. A dry run leaves the journal unchanged.
+    pub fn prune(
+        &self,
+        project: Option<&str>,
+        dry_run: bool,
+    ) -> Result<WindowsPruneReport, WindowsSetupError> {
+        let owner = crate::win::current_user_sid()
+            .map_err(|source| WindowsSetupError::CurrentUserSid { source })?;
+        let store = CapabilityStateStore::new(&self.state_directory_for(&owner)?, &owner);
+        let _guard = store
+            .acquire_uninstall_guard()
+            .map_err(|source| match source {
+                CapabilityStateStoreError::ActiveChildren => WindowsSetupError::ActiveSandboxes,
+                source => WindowsSetupError::ProjectCleanup {
+                    source: Box::new(source),
+                },
+            })?;
+        let (details, image, _) = self.inventory()?;
+        let (restored, shared) = FilesystemAclEnforcement::prune(
+            &store,
+            image,
+            details.accounts().group_sid(),
+            project,
+            dry_run,
+        )
+        .map_err(|source| WindowsSetupError::ProjectCleanup {
+            source: Box::new(source),
+        })?;
+        Ok(WindowsPruneReport { restored, shared })
     }
 
     fn status_inner(

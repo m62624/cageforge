@@ -47,6 +47,14 @@ def test_windows_setup_matches_native_platform_behavior() -> None:
         return
     with pytest.raises(cageforge.UnsupportedPlatformError):
         cageforge.WindowsSetup.status()
+    with pytest.raises(cageforge.UnsupportedPlatformError):
+        cageforge.WindowsSetup.stats()
+    with pytest.raises(cageforge.UnsupportedPlatformError):
+        cageforge.WindowsSetup.prune(project="test", dry_run=True)
+    with pytest.raises(ValueError):
+        cageforge.WindowsSetup.prune()
+    with pytest.raises(ValueError):
+        cageforge.WindowsSetup.prune(project="test", all=True)
 
 
 def test_owner_directory_policy_uses_native_permissions(tmp_path: Path) -> None:
