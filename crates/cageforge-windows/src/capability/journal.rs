@@ -28,6 +28,7 @@ pub(crate) enum Record {
         path: PathBuf,
         identity: PersistedFileIdentity,
     },
+    RevokeCopiedReads(Box<ReadRevocation>),
     PipeRestored {
         name: String,
         original: PersistedDacl,
@@ -41,6 +42,18 @@ pub(crate) enum Record {
     Resolved {
         applied: bool,
     },
+}
+
+/// A one-way cleanup under the uninstall lock. Never install a replacement
+/// as a managed object or use this record to authorize a descriptor write.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReadRevocation {
+    pub(crate) path: PathBuf,
+    pub(crate) deleted: PersistedFileIdentity,
+    pub(crate) replacement: PersistedFileIdentity,
+    pub(crate) before: PersistedDacl,
+    pub(crate) after: PersistedDacl,
 }
 
 /// The last explicit pair is scoped to a single hash chain. A reference
@@ -118,6 +131,7 @@ impl CapabilityState {
         }
         let mut previous = digest(snapshot);
         let mut last = None;
+        let mut revoking: Option<PathBuf> = None;
         for chunk in chunks {
             let (tag, payload) = chunk
                 .split_at_checked(64)
@@ -128,7 +142,16 @@ impl CapabilityState {
             }
             let record = serde_json::from_slice(payload)
                 .map_err(|source| CapabilityStateError::Decode { source })?;
-            state.replay_record(record, &mut last)?;
+            // An incomplete revocation retains the original record. Only
+            // uninstall can retry, including a fresh deletion proof.
+            if let Some(path) = revoking.take() {
+                if !matches!(record, Record::Resolved { applied: true }) {
+                    return Err(CapabilityStateError::InvalidAclMutation);
+                }
+                state.acl_objects.replace(&path, None)?;
+            } else {
+                state.replay_record(record, &mut last, &mut revoking)?;
+            }
         }
         state.validate()?;
         Ok(state)
@@ -138,6 +161,7 @@ impl CapabilityState {
         &mut self,
         record: Record,
         last: &mut Option<DescriptorChange>,
+        revoking: &mut Option<PathBuf>,
     ) -> Result<(), CapabilityStateError> {
         let acl_pending =
             self.pending_acl_mutation.is_some() || self.pending_inherited_acl_release.is_some();
@@ -190,6 +214,31 @@ impl CapabilityState {
                 }
                 pending.validate(&self.acl_objects)?;
                 self.pending_acl_mutation = Some(pending);
+            }
+            Record::RevokeCopiedReads(change) if idle => {
+                let prior = self
+                    .acl_objects
+                    .paths
+                    .get(&NativePathKey::new(&change.path))
+                    .ok_or(CapabilityStateError::InvalidAclMutation)?;
+                change.after.validate()?;
+                if prior.path != change.path
+                    || prior.identity != change.deleted
+                    || prior.restore_parent.is_some()
+                    || prior.current != change.before
+                    || !change.before.protected
+                    || !change.after.protected
+                    || change.after.bytes.len() >= change.before.bytes.len()
+                    || change.deleted.volume_serial_number
+                        != change.replacement.volume_serial_number
+                    || self
+                        .acl_objects
+                        .identities
+                        .contains_key(&change.replacement)
+                {
+                    return Err(CapabilityStateError::InvalidAclMutation);
+                }
+                *revoking = Some(change.path);
             }
             Record::Restore { path, identity } if idle => {
                 let prior = self

@@ -8,6 +8,7 @@ cageforge-cli: [windows_setup_uninstall_filesystem_cleanup] The Windows setup fi
   operation: uninstall_setup
   decision source: unknown
 
-Keep the CLI and its permissions journal. If a managed file was renamed, restore its original name.
-For deleted NTFS files, retry in an elevated terminal under the same Windows account.
+Keep the CLI and its permissions journal. Close apps using managed files.
+Restore moved originals without overwriting other files.
+For NTFS cleanup, retry as the same Windows user in an elevated terminal.
   cageforge-cli setup uninstall

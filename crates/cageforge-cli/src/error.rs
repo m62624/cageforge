@@ -401,7 +401,7 @@ impl CliError {
             }
             Self::WindowsSetup(WindowsSetupError::UninstallFilesystemCleanup { .. }) => {
                 Some(format!(
-                    "Keep the CLI and its permissions journal. If a managed file was renamed, restore its original name.\nFor deleted NTFS files, retry in an elevated terminal under the same Windows account.\n  {CLI_NAME} setup uninstall"
+                    "Keep the CLI and its permissions journal. Close apps using managed files.\nRestore moved originals without overwriting other files.\nFor NTFS cleanup, retry as the same Windows user in an elevated terminal.\n  {CLI_NAME} setup uninstall"
                 ))
             }
             _ => None,
@@ -547,7 +547,9 @@ mod tests {
         let hint = cleanup
             .uninstall_hint(&mut cleanup.diagnostic_report())
             .unwrap();
+        assert!(hint.contains("without overwriting"));
         assert!(hint.contains("NTFS"));
+        assert!(hint.ends_with("cageforge-cli setup uninstall"));
         assert!(!hint.contains("--replace"));
         let active = CliError::WindowsSetup(WindowsSetupError::ActiveSandboxes);
         assert!(

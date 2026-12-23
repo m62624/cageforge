@@ -247,11 +247,22 @@ reference against the [in-use NTFS records](https://learn.microsoft.com/en-us/wi
 A lower occupied slot or a different live sequence at the same slot
 establishes absence. No file is modified in this case. An unavailable
 volume, insufficient rights, ambiguous metadata, a renamed file, or
-another live link must leave cleanup incomplete. A replacement at the
-original path still fails the ordinary identity check. Retain the record
-until the final atomic checkpoint. Interrupted cleanup repeats the proof.
-This rule does not resolve pending mutations or missing materialization
-markers. A volume query may require an elevated shell under the same owner.
+another live link must leave cleanup incomplete. Interrupted cleanup repeats
+the proof. This rule does not resolve pending mutations or missing
+materialization markers. A volume query may require an elevated shell under
+the same owner.
+
+A replacement never receives the deleted object's descriptor. Under the
+uninstall lease, allow revocation of copied read grants only after the same
+NTFS deletion proof. Require an unmanaged, single-link regular file owned
+by the setup user at the exact path and a pinned, unchanged managed parent.
+Both records must show just the same three additional read grants for the
+setup group, installation read SID and one AppContainer package. Require the
+exact protected file DACL and preserve protection, ordering and every other
+ACE. Journal both identities and the expected change before writing by
+handle. Retire the old record only after verified readback. An interrupted
+revocation can also finish on the exact protected result after repeating
+the checks. All other replacements block cleanup.
 
 For missing paths, persist the creation intent and exact protected descriptor
 before creating each component. Verify marker contents and pin marker and
@@ -432,7 +443,7 @@ review includes:
 | `windows-sandbox-rs/src/desktop.rs` | Private desktop for each launch | Private desktop is mandatory |
 | `windows-sandbox-rs/src/identity.rs`, `setup.rs`, and setup helper | Versioned users, protected credentials, ACL/firewall reconciliation | Upstream fixed account names become user-SID-scoped Cageforge identities; library does not silently launch weaker fallback |
 | `windows-sandbox-rs/src/acl.rs`, `acl_tests.rs`, `deny_read_*`, `allow.rs`, and `setup_provisioning.rs` | Capability ACEs, deny-read/write and persistent reconciliation | Handle-based reparse/TOCTOU validation; profile-scoped identities; protected-DACL writable boundaries preserve inheritable denies without deny/allow ordering or finite branch snapshots; no time-bounded best-effort security scan |
-| `windows-sandbox-rs/src/uninstall_windows.rs` and `deny_read_state.rs` | Coordinate teardown and preserve recoverability | Require evidence that a missing managed ACL object no longer exists before retiring its record. A path lookup failure alone is insufficient. |
+| `windows-sandbox-rs/src/uninstall_windows.rs`, `deny_read_state.rs` and `acl.rs::revoke_ace` | Coordinate teardown, revoke managed grants and preserve recoverability | Require proof of deletion. For recreated files, limit revocation to verified copied read grants on a pinned handle. Never restore a deleted object's descriptor by name. |
 | `windows-sandbox-rs/src/wfp.rs` and setup firewall module | Offline-account firewall and WFP filters | WFP failure is fatal, all configured policy is read back, and every active firewall profile must itself be enabled. Only the verified IPv4 ingress receives a WFP loopback permit. |
 | `network-proxy/src/windows_tcp_attribution.rs` and `windows_proxy_ingress.rs` | IPv4 four-tuple PID attribution | Cageforge binds the verified AppContainer package and Job to its gateway before resume. Descendants must satisfy both checks |
 | `windows-sandbox-rs/src/elevated/*` and command runner | Dedicated-user helper transport and lifecycle | Versioned minimal protocol with no Codex command/profile types |

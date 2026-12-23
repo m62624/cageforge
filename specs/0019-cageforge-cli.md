@@ -386,9 +386,11 @@ Run `setup uninstall` before removing the application files.
 For default Windows removal, append recovery advice to the human diagnostic
 after any trace. Suggest verifying the CLI source and running
 `helpers embedded --replace` before retrying only for a helper trust or
-checksum mismatch. For filesystem cleanup errors, preserve the journal
-and explain the original name and NTFS permissions requirements.
-Keep JSON diagnostics and exit codes unchanged. Never repair automatically.
+checksum mismatch. For filesystem cleanup errors, give only actions to
+preserve the journal, close applications, restore moved originals safely
+and retry under the same account in an elevated terminal. Omit advice on
+success. Keep JSON diagnostics and exit codes unchanged. Never refresh
+helpers automatically.
 
 The generated Homebrew formula installs `share/man/man1/cageforge-cli.1`
 by invoking the installed binary with `manual --format man`. The page
