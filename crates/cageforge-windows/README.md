@@ -13,23 +13,29 @@ For these examples, run `cargo add cageforge-windows --features embedded-helpers
 The default `bundled-helpers` feature tells the backend where to find separate files.
 If you already use the facade, import the setup types from `cageforge` instead.
 For a [custom helper pair](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#supplying-helpers-from-rust), pass the verified files to `WindowsSetupConfig::with_helpers`.
-Check the setup for the signed-in user. Ask for administrator approval only if setup is missing.
+
+Use `status()` for a read-only report. Use `verify()` when you need a ready
+installation and want to allow recovery after an interrupted state update.
+If you used `status()` to restore a missing primary file from a protected
+backup, switch that call to `verify()`. A read-only check reports the missing
+primary as an error even when a valid backup exists.
 
 ```rust,no_run
-use cageforge_windows::{WindowsSetup, WindowsSetupConfig, WindowsSetupStatus};
+use cageforge_windows::{WindowsSetup, WindowsSetupConfig, WindowsSetupError};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let setup = WindowsSetup::new(WindowsSetupConfig::new());
-    if matches!(setup.status()?, WindowsSetupStatus::Missing { .. }) {
-        setup.install()?;
-    }
-    let details = setup.verify()?;
+    let details = match setup.verify() {
+        Err(WindowsSetupError::Missing { .. }) => setup.install()?,
+        result => result?,
+    };
     println!("Setup directory {}", details.state_directory().display());
     Ok(())
 }
 ```
 
-`status` can report `Stale`. In that case, `verify` returns an error.
+`status()` returns `Missing`, `Stale` or `Ready` on success. If setup is stale,
+`verify()` returns an error.
 Stop all commands and close the backends before you repeat `install`.
 Each user has one [setup directory](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#owner-setup). Use that directory again for repairs.
 Windows can ask for approval again.

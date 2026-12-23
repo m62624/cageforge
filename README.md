@@ -17,7 +17,10 @@ cageforge-cli doctor
 cageforge-cli explain --preset read-only
 ```
 
-`doctor` checks your computer. `explain` shows the permissions without starting a program.
+`doctor` checks your computer without installing anything. On Linux and macOS,
+if the helper cache is empty, run `cageforge-cli helpers embedded` and repeat
+the check. A normal first launch can also prepare these files offline.
+`explain` shows the permissions without starting a program.
 The default policy lets the program read the current directory and system files it needs.
 It blocks network access and changes to the directory.
 

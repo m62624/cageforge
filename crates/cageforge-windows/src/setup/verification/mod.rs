@@ -21,6 +21,12 @@ use crate::runner::installation::COMMAND_RUNNER_NAME;
 use crate::setup::WindowsSetupDetails;
 use crate::setup::protocol::SETUP_HELPER_NAME;
 
+pub(crate) enum Verification<'a> {
+    ReadOnly,
+    Recover,
+    Backend(&'a mut CheckedResources),
+}
+
 /// Handles retained only when setup verification constructs a backend.
 #[derive(Default)]
 pub(crate) struct CheckedResources {
@@ -117,7 +123,7 @@ impl PinnedRunnerResources {
 pub(super) fn verify(
     details: &WindowsSetupDetails,
     setup_marker: fs::File,
-    mut checked: Option<&mut CheckedResources>,
+    mut mode: Verification<'_>,
 ) -> Result<(), WindowsSetupVerificationError> {
     if !crate::volume_acl::SystemVolume::open(false)
         .and_then(|root| root.inspect(details.owner_sid()))
@@ -149,7 +155,7 @@ pub(super) fn verify(
         paths::verify_protected_dacl(&capability_lock_path, details.owner_sid(), false)?;
     // The store pins and verifies the mutable record under its mutation lock.
     // Subsequent setup checks must leave it available for atomic replacement.
-    verify_capability_state(state, details.owner_sid(), checked.as_deref_mut())?;
+    verify_capability_state(state, details.owner_sid(), &mut mode)?;
     let mut credentials =
         paths::verify_protected_dacl(&credentials_path, details.owner_sid(), false)?;
     let mut setup_helper =
@@ -172,7 +178,7 @@ pub(super) fn verify(
     )?;
     firewall::verify(details)?;
     wfp::verify(details)?;
-    if let Some(checked) = checked {
+    if let Verification::Backend(checked) = mode {
         checked.runner = Some(runner_resources);
     }
     Ok(())
@@ -181,12 +187,13 @@ pub(super) fn verify(
 fn verify_capability_state(
     state_directory: &Path,
     owner_sid: &str,
-    checked: Option<&mut CheckedResources>,
+    mode: &mut Verification<'_>,
 ) -> Result<(), WindowsSetupVerificationError> {
     let store = CapabilityStateStore::new(state_directory, owner_sid);
-    match checked {
-        None => store.verify(),
-        Some(checked) => checked.verify_store(&store),
+    match mode {
+        Verification::ReadOnly => store.validate_primary(),
+        Verification::Recover => store.verify(),
+        Verification::Backend(checked) => checked.verify_store(&store),
     }
     .map_err(
         |source| WindowsSetupVerificationError::CapabilityStateInvalid {

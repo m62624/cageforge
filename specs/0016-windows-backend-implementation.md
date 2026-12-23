@@ -27,9 +27,10 @@ sandboxes. Check the administrator prompt before approving it. Setup creates
 or repairs local accounts, file permissions, firewall rules, protected
 resources and the installation marker for that user.
 
-Run `cageforge-cli setup status` to inspect the installation without elevation.
-Read the reported state. A successful status query can report missing or stale
-resources. Use `check` with your intended policy to test native preparation.
+Both `cageforge-cli setup status` and `cageforge-cli doctor` inspect the
+installation without elevation or recovery. A successful status query can
+report missing or stale resources. Use `check` with your intended policy
+to test native preparation.
 Ordinary runs verify setup without prompting for administrator rights.
 
 After an upgrade or a stale setup report, stop all sandboxes and retry
@@ -56,10 +57,12 @@ host or an offline profile if the task needs no network.
 ## Requirements
 
 Cargo selects Windows on x86_64 and AArch64 Windows targets. `bundled-helpers`
-selects the resource layout. `WindowsSetup::status` inspects the installation.
-Use `install` to provision or reconcile it, `verify` to check it and
+selects the resource layout. `WindowsSetup::status` reports `Missing`, `Stale`
+or `Ready` without modifying setup state. Validation failures remain errors.
+`WindowsSetup::verify` requires a ready installation and can recover an
+interrupted capability state update. It returns a typed error for missing
+or stale setup. Use `install` to provision or reconcile the installation and
 `uninstall` to remove it. Ordinary launches cannot provision the host.
-Missing or stale setup produces a typed failure.
 
 The filesystem must have a readable platform or root scope. A missing base
 produces `windows_filesystem_base_unavailable`. Common preflight rejects
@@ -411,6 +414,16 @@ Job authority is inherited outside the explicit child handle and Job-list
 attributes.
 
 ## Diagnostics and native verification
+
+The frozen `windows-sandbox-rs/src/identity.rs` separates readiness checks
+from setup refresh. Cageforge's `WindowsSetup::status` checks the installed
+pair and validates the protected primary snapshot and journal under lock.
+It never restores a backup, checkpoints the journal or removes pending
+files. A missing primary fails this check even if a backup exists.
+`WindowsSetup::verify` and backend initialization can restore a validated
+protected backup when the primary is missing. They reject invalid backups.
+The optional proxy check probes the system PSEC module and exports without
+constructing a launch-capable backend.
 
 Setup installs an on-demand Kernel-File service for the owner. Ordinary
 launches leave it idle. Uninstall removes the service and executable. Traced

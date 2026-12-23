@@ -33,7 +33,8 @@ use cageforge_policy_compose::{CompositionRequest, PolicyCeiling, compose};
 use cageforge_windows::{
     WindowsBackend, WindowsBackendConfig, WindowsBackendConfigError, WindowsBackendError,
     WindowsChild, WindowsRunnerFailureCode, WindowsRunnerFailureStage, WindowsSetup,
-    WindowsSetupConfig, WindowsSetupError, WindowsSetupStatus, WindowsSetupVerificationError,
+    WindowsSetupConfig, WindowsSetupDetails, WindowsSetupError, WindowsSetupStaleReason,
+    WindowsSetupStatus, WindowsSetupVerificationError,
 };
 use pretty_assertions::assert_eq;
 use sha2::{Digest, Sha256};
@@ -2352,7 +2353,7 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
     fs::write(&capability_backup, b"{}").expect("corrupt protected backup contents");
     assert!(matches!(
         setup
-            .status()
+            .verify()
             .expect_err("malformed backup must fail closed"),
         WindowsSetupError::Verification(
             WindowsSetupVerificationError::CapabilityStateInvalid { path, .. }
@@ -2366,13 +2367,28 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
     ));
     assert!(!capability_state.exists());
     assert!(capability_backup.is_file());
-    fs::write(&capability_backup, original_state).expect("restore valid backup fixture");
+    fs::write(&capability_backup, &original_state).expect("restore valid backup fixture");
     assert!(matches!(
-        setup.status().expect("status recovers protected backup"),
-        WindowsSetupStatus::Ready(_)
+        setup.status(),
+        Err(WindowsSetupError::Verification(
+            WindowsSetupVerificationError::CapabilityStateInvalid { path, .. }
+        )) if path == capability_state
     ));
+    assert!(!capability_state.exists());
+    assert_eq!(fs::read(&capability_backup).unwrap(), original_state);
+    assert_eq!(setup.verify().expect("recover protected backup"), second);
     assert!(capability_state.is_file());
     assert!(!capability_backup.exists());
+
+    let pending = capability_state.with_extension("json.next");
+    fs::write(&pending, b"incomplete replacement").unwrap();
+    let primary = fs::read(&capability_state).unwrap();
+    let status = setup.status().expect("read primary without recovery");
+    assert_eq!(WindowsSetupDetails::try_from(status).unwrap(), second);
+    assert_eq!(fs::read(&capability_state).unwrap(), primary);
+    assert_eq!(fs::read(&pending).unwrap(), b"incomplete replacement");
+    assert_eq!(setup.verify().expect("discard stale replacement"), second);
+    assert!(!pending.exists());
 
     let backend = WindowsBackend::new(
         WindowsBackendConfig::new()
@@ -2976,10 +2992,35 @@ fn absent_setup_is_reported_without_creating_host_state() {
         }
     );
     assert!(!state_directory.exists());
+    assert!(matches!(
+        setup.verify(),
+        Err(WindowsSetupError::Missing { path }) if path == state_directory.join("setup.json")
+    ));
+    assert!(!state_directory.exists());
     setup
         .uninstall()
         .expect("uninstalling absent setup is a no-op");
     assert!(!state_directory.exists());
+}
+
+#[test]
+fn requiring_ready_status_preserves_missing_and_stale_errors() {
+    let marker_path = PathBuf::from("setup.json");
+    let missing = WindowsSetupStatus::Missing {
+        marker_path: marker_path.clone(),
+    };
+    assert!(matches!(
+        WindowsSetupDetails::try_from(missing),
+        Err(WindowsSetupError::Missing { path }) if path == marker_path
+    ));
+    let stale = WindowsSetupStatus::Stale {
+        marker_path,
+        reason: WindowsSetupStaleReason::AccountIdentity,
+    };
+    assert!(matches!(
+        WindowsSetupDetails::try_from(stale),
+        Err(WindowsSetupError::AccountIdentityMismatch)
+    ));
 }
 
 #[test]

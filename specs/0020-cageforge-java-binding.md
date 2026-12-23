@@ -89,7 +89,9 @@ host:
   stream pipes, non-blocking status, bounded lifecycle operations, wait,
   asynchronous wait, termination, and close; and
   - `WindowsSetup.install`/`status`/`verify`/`uninstall` expose explicit
-     owner-scoped setup lifecycle and read-back operations. Installation retains
+     owner-scoped setup lifecycle and read-back operations. `status()` is a
+     read-only check. `verify()` can recover interrupted updates and reports
+     a missing installation without creating one. Installation retains
      the native Windows `runas`/UAC behavior and does not silently provision the
      machine during runtime creation. `WindowsSetup.isSupported()` provides a
      family-level Windows check without requiring a list of Windows releases.

@@ -42,7 +42,6 @@ public final class Main {
     private Main() {}
 
     private static void verifyMissingWindowsSetupReport() {
-        // Read-only verification of the actual initial Windows setup state.
         try {
             WindowsSetup.verify();
             throw new AssertionError("verification accepted missing Windows setup");
@@ -55,6 +54,9 @@ public final class Main {
             if (!report.equals(expected.getDiagnosticJson())
                     || !expected.getMessage().contains("[windows_setup_missing]")) {
                 throw new AssertionError("Windows setup report differs from the Rust report");
+            }
+            if (WindowsSetup.status() != WindowsSetupState.MISSING) {
+                throw new AssertionError("verification changed the missing Windows setup state");
             }
             System.out.println("windows-missing-setup-report=ok");
         }

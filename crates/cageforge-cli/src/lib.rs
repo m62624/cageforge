@@ -12,6 +12,7 @@
 mod cli;
 mod error;
 mod execution;
+mod helper_advice;
 mod helpers;
 #[cfg(feature = "config")]
 mod inspection;
@@ -123,11 +124,7 @@ fn run_outcome() -> i32 {
         recorder.record(TraceOperation::ParseArguments, TraceOutcome::Completed);
         recorder
     });
-    #[cfg(target_os = "windows")]
-    let default_uninstall = matches!(
-        &cli.command,
-        Command::Setup(SetupCommand::Uninstall { helpers_dir: None })
-    );
+    let action = helper_advice::Action::for_command(&cli.command);
     match execution::execute_inner(cli, recorder.as_mut(), &mut presentation) {
         Ok(code) => {
             if let Some(recorder) = recorder
@@ -145,14 +142,15 @@ fn run_outcome() -> i32 {
                     report = report.with_trace(recorder.finish());
                 }
             }
-            #[cfg(target_os = "windows")]
-            let hint = if default_uninstall && presentation.is_human() {
-                error.uninstall_hint(&mut report)
+            let hint = if presentation.is_human() {
+                action.hint(
+                    &error,
+                    &mut report,
+                    helper_advice::preparation_command().as_deref(),
+                )
             } else {
                 None
             };
-            #[cfg(not(target_os = "windows"))]
-            let hint = None;
             let human =
                 (hint.is_none() && report.trace.is_none() && presentation.is_human()).then(|| {
                     match error {

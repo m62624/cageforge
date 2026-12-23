@@ -43,6 +43,7 @@ cageforge-cli setup status
 ```
 
 Look for `setup is ready`. A successful status check can also report missing or stale resources.
+Both `setup status` and `doctor` leave the permissions journal and its recovery files unchanged.
 
 </details>
 
@@ -52,9 +53,11 @@ It uses the `CgfOn_` account only for direct network access.
 Setup also creates firewall rules and protected copies of the helpers under `%ProgramData%\Cageforge`.
 An ordinary launch checks these resources without an administrator prompt.
 
-After an upgrade, stop all sandboxed commands.
-If the report shows stale resources, repeat the installation step.
-Windows can ask for approval again.
+After an upgrade, run `cageforge-cli doctor`. It checks the user cache and
+the protected Windows installation separately. If the installation needs an
+update, stop all sandboxed commands and run `cageforge-cli setup install`.
+Windows can ask for approval again. Updating the cache alone leaves the
+installed copies unchanged.
 
 ## Native helpers
 

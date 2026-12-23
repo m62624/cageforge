@@ -15,5 +15,10 @@ requested workload, opens the grant store or asks for approval. Omit
 --approve and --permission-store. A successful check cannot guarantee that a
 later launch will succeed.
 
-Run doctor to check backend resources on this host. Optional capabilities
-are reported separately. Review them for the profile you intend to run.
+Run doctor to inspect the current helper set and host prerequisites. It
+never prepares, replaces or downloads helpers, repairs Windows setup or
+recovers a journal. On Windows, setup status uses the same read-only check.
+It reports missing or stale setup as a status, while doctor requires a ready
+installation. Use helpers embedded to populate an empty cache. Optional
+capabilities are reported separately. Review them for the profile you intend
+to run.

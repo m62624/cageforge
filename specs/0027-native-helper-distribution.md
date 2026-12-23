@@ -8,6 +8,13 @@ creating it. Use `cageforge-cli helpers verify` in a script that must fail
 if any required file is absent or invalid. Neither operation downloads or
 repairs files.
 
+Use `doctor` to check the current version and target without preparing the
+cache. It lists verified components and checks the protected installation
+separately on Windows. Normal launches can unpack missing embedded resources.
+A version or architecture mismatch requires the matching set in its own
+directory. Keep user-selected directories and trusted manifests separate from
+the default cache. Replacement always requires an explicit `--replace`.
+
 For an offline machine, use `cageforge-cli helpers embedded`. It writes the
 files shipped in the CLI and verifies them. Repeating it reuses a matching
 set. Use `helpers download` when you want the official archive for this exact
@@ -145,8 +152,8 @@ Quote paths containing spaces. Run `cageforge-cli helpers` as the signed-in
 user. For a custom path use the physical directory shown by `pwd -P`.
 A path through a symbolic link such as `/var` can fail verification.
 
-The helper archive contains `cageforge-macos-helper`. A first `doctor`,
-`check` or `run` can prepare it. The executable can remain in the cache after
+The helper archive contains `cageforge-macos-helper`. A first `check` or
+`run` can prepare it. The executable can remain in the cache after
 the temporary launchd service has gone away. Stop running commands before
 removing it. No persistent administrator installation is required.
 

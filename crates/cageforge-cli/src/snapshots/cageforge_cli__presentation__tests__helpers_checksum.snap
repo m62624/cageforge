@@ -1,0 +1,9 @@
+---
+source: crates/cageforge-cli/src/presentation.rs
+expression: rendered
+---
+cageforge-cli: [helper_checksum_mismatch] The cached helpers do not match this CLI build.
+  stage: prepare backend
+
+To restore a managed cache from a trusted release, run
+  cageforge-cli helpers embedded --replace

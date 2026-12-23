@@ -29,6 +29,7 @@ use crate::setup::protocol::{
     SetupOperation, SetupOutcome, SetupRequest, SetupResponse, read_bounded_message,
 };
 use crate::setup::state::{SETUP_STATE_VERSION, SetupMarker};
+use crate::setup::verification::Verification;
 
 /// Current on-disk Windows setup contract version.
 pub const WINDOWS_SETUP_VERSION: u32 = SETUP_STATE_VERSION;
@@ -101,7 +102,7 @@ pub enum WindowsSetupStaleReason {
     AccountIdentity,
 }
 
-/// Read-only setup inspector and explicit provisioning entry point.
+/// Windows setup inspection, verification and explicit provisioning.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowsSetup {
     config: WindowsSetupConfig,
@@ -164,6 +165,21 @@ impl WindowsSetupDetails {
     }
 }
 
+/// Require a ready result from an existing status check without accessing the host again.
+impl TryFrom<WindowsSetupStatus> for WindowsSetupDetails {
+    type Error = WindowsSetupError;
+
+    fn try_from(status: WindowsSetupStatus) -> Result<Self, Self::Error> {
+        match status {
+            WindowsSetupStatus::Missing { marker_path } => {
+                Err(WindowsSetupError::Missing { path: marker_path })
+            }
+            WindowsSetupStatus::Stale { reason, .. } => Err(stale_error(reason)),
+            WindowsSetupStatus::Ready(details) => Ok(*details),
+        }
+    }
+}
+
 impl WindowsSandboxAccounts {
     /// Returns the account used for disabled and proxy-routed networking.
     pub fn offline_name(&self) -> &str {
@@ -214,18 +230,18 @@ impl WindowsSetup {
         self.state_directory_for(&owner_sid)
     }
 
-    /// Inspect protected installation state without invoking the elevated helper.
+    /// Report the installation state without modifying it or invoking the elevated helper.
     ///
-    /// Missing and stale state are successful observations. Use [`Self::verify`]
-    /// if the caller requires a ready installation. A trust failure can return
-    /// an error even when the marker exists.
+    /// Missing and stale installations are successful observations. A missing or
+    /// invalid primary capability state is an error, even if a backup exists.
+    /// Use [`Self::verify`] to allow recovery and require a ready installation.
     pub fn status(&self) -> Result<WindowsSetupStatus, WindowsSetupError> {
-        self.status_inner(None)
+        self.status_inner(Verification::ReadOnly)
     }
 
     fn status_inner(
         &self,
-        checked: Option<&mut verification::CheckedResources>,
+        mode: Verification<'_>,
     ) -> Result<WindowsSetupStatus, WindowsSetupError> {
         let owner_sid = crate::win::current_user_sid()
             .map_err(|source| WindowsSetupError::CurrentUserSid { source })?;
@@ -291,7 +307,7 @@ impl WindowsSetup {
         }
         let details = marker.into_details(state_directory);
         verify_accounts(&details)?;
-        crate::setup::verification::verify(&details, marker_file, checked)?;
+        crate::setup::verification::verify(&details, marker_file, mode)?;
         self.check_pair(
             details.setup_helper_sha256(),
             details.command_runner_sha256(),
@@ -299,22 +315,20 @@ impl WindowsSetup {
         Ok(WindowsSetupStatus::Ready(Box::new(details)))
     }
 
-    /// Requires a current setup and returns its verified details.
+    /// Require a ready installation, allowing recovery of interrupted state updates.
+    ///
+    /// This can restore a missing primary from a validated protected backup,
+    /// checkpoint the journal and remove stale replacement files. Missing or
+    /// stale installations return errors. Use [`Self::status`] for a read-only check.
     pub fn verify(&self) -> Result<WindowsSetupDetails, WindowsSetupError> {
-        self.verify_with_resources(None)
+        self.verify_inner(Verification::Recover)
     }
 
-    pub(crate) fn verify_with_resources(
+    pub(crate) fn verify_inner(
         &self,
-        checked: Option<&mut verification::CheckedResources>,
+        mode: Verification<'_>,
     ) -> Result<WindowsSetupDetails, WindowsSetupError> {
-        match self.status_inner(checked)? {
-            WindowsSetupStatus::Missing { marker_path } => {
-                Err(WindowsSetupError::Missing { path: marker_path })
-            }
-            WindowsSetupStatus::Stale { reason, .. } => Err(stale_error(reason)),
-            WindowsSetupStatus::Ready(details) => Ok(*details),
-        }
+        self.status_inner(mode)?.try_into()
     }
 
     /// Runs the administrator-approved helper and verifies the completed setup.

@@ -148,17 +148,6 @@ impl Presentation {
         }
     }
 
-    #[cfg(all(feature = "config", target_os = "windows"))]
-    pub(crate) fn warning(&mut self, message: &str) {
-        // The structured final report carries the setup failure in JSON mode.
-        if self.options.format == DiagnosticFormat::Human {
-            self.diagnostic(&format!(
-                "{} {message}",
-                MessageStyle::Warning.paint("warning:")
-            ));
-        }
-    }
-
     #[cfg(all(
         feature = "config",
         any(target_os = "linux", target_os = "macos", target_os = "windows")
@@ -432,14 +421,65 @@ fn styled_trace(trace: &DiagnosticTrace) -> String {
 mod tests {
     use super::*;
 
+    use crate::{CliError, helper_advice::Action};
+    use cageforge::HelperError;
+
+    #[test]
+    fn guidance_only_offers_available_repair_sources() {
+        let error = CliError::Helpers(HelperError::Untrusted);
+        let hint = |action: Action, source| {
+            action
+                .hint(&error, &mut error.diagnostic_report(), source)
+                .unwrap()
+        };
+        let download = Some("cageforge-cli helpers download");
+        assert!(hint(Action::Default, download).ends_with("helpers download --replace"));
+        for text in [
+            hint(Action::Default, None),
+            hint(Action::Prepare, download),
+            hint(Action::Explicit, download),
+        ] {
+            assert!(!text.contains("--replace"), "{text}");
+            assert!(!text.contains("download"), "{text}");
+        }
+    }
+
+    #[test]
+    fn helper_guidance_follows_the_diagnostic_and_trace() {
+        let checksum = CliError::Helpers(HelperError::Checksum("launcher".into()));
+        let missing = CliError::Helpers(HelperError::Missing("helpers".into(), String::new()));
+        let version = CliError::Helpers(HelperError::Version("0.1.0".into()));
+        let target = CliError::Helpers(HelperError::Target("other-arch".into()));
+        let unsafe_path = CliError::Helpers(HelperError::Unsafe("helpers".into()));
+        for (name, action, error, trace) in [
+            ("helpers_missing", Action::Default, &missing, None),
+            ("helpers_checksum", Action::Default, &checksum, None),
+            (
+                "helpers_checksum_compact",
+                Action::Default,
+                &checksum,
+                Some(TraceDetail::Compact),
+            ),
+            (
+                "helpers_checksum_full",
+                Action::Default,
+                &checksum,
+                Some(TraceDetail::Full),
+            ),
+            ("helpers_explicit", Action::Explicit, &checksum, None),
+            ("helpers_version", Action::Default, &version, None),
+            ("helpers_target", Action::Default, &target, None),
+            ("helpers_unsafe", Action::Default, &unsafe_path, None),
+        ] {
+            snapshot_guidance(name, action, error, trace);
+        }
+    }
+
     // Exercise the renderer without uninstalling the machine's Windows setup.
     #[cfg(target_os = "windows")]
     #[test]
     fn uninstall_guidance_follows_the_diagnostic_and_trace() {
-        use crate::CliError;
-        use cageforge::{HelperError, WindowsSetupError};
-
-        let directory = tempfile::tempdir().unwrap();
+        use cageforge::WindowsSetupError;
         let untrusted =
             CliError::WindowsSetup(WindowsSetupError::NativeHelpers(HelperError::Untrusted));
         let cleanup = CliError::WindowsSetup(WindowsSetupError::UninstallFilesystemCleanup {
@@ -459,31 +499,37 @@ mod tests {
                 Some(TraceDetail::Full),
             ),
         ] {
-            let path = directory.path().join(name);
-            let mut presentation = Presentation::new(PresentationOptions {
-                format: DiagnosticFormat::Human,
-                color: ColorMode::Never,
-                file: Some(path.clone()),
-                log: None,
-                trace,
-            });
-            let mut report = error.diagnostic_report();
-            if let Some(mut recorder) = presentation.recorder() {
-                recorder.record(TraceOperation::ParseArguments, TraceOutcome::Started);
-                recorder.record(TraceOperation::ParseArguments, TraceOutcome::Completed);
-                recorder.record(TraceOperation::Setup, TraceOutcome::Started);
-                recorder.record(TraceOperation::Setup, TraceOutcome::Failed);
-                recorder.record_failure(&report);
-                let mut trace = recorder.finish();
-                // Execution IDs depend on which tests ran first.
-                trace.execution_id = 1;
-                report = report.with_trace(trace);
-            }
-            let hint = error.uninstall_hint(&mut report);
-            presentation.report(report, None, hint);
-            let rendered = std::fs::read_to_string(path).unwrap();
-            insta::assert_snapshot!(name, rendered);
+            snapshot_guidance(name, Action::Uninstall, error, trace);
         }
+        snapshot_guidance("setup_installed_helpers", Action::Default, &untrusted, None);
+    }
+
+    fn snapshot_guidance(name: &str, action: Action, error: &CliError, trace: Option<TraceDetail>) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(name);
+        let mut presentation = Presentation::new(PresentationOptions {
+            format: DiagnosticFormat::Human,
+            color: ColorMode::Never,
+            file: Some(path.clone()),
+            log: None,
+            trace,
+        });
+        let mut report = error.diagnostic_report();
+        if let Some(mut recorder) = presentation.recorder() {
+            recorder.record(TraceOperation::ParseArguments, TraceOutcome::Started);
+            recorder.record(TraceOperation::ParseArguments, TraceOutcome::Completed);
+            recorder.record(TraceOperation::Setup, TraceOutcome::Started);
+            recorder.record(TraceOperation::Setup, TraceOutcome::Failed);
+            recorder.record_failure(&report);
+            let mut trace = recorder.finish();
+            // Execution IDs depend on which tests ran first.
+            trace.execution_id = 1;
+            report = report.with_trace(trace);
+        }
+        let hint = action.hint(error, &mut report, Some("cageforge-cli helpers embedded"));
+        presentation.report(report, None, hint);
+        let rendered = std::fs::read_to_string(path).unwrap();
+        insta::assert_snapshot!(name, rendered);
     }
 
     #[test]

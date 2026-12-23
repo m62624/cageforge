@@ -66,6 +66,10 @@ fn command_and_facade() {
             .arg(operation);
         cmd
     };
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    Cageforge::helpers()
+        .embedded()
+        .expect("provision before read-only diagnostics");
     let doctor = cli("doctor").output().unwrap();
     assert!(doctor.status.success(), "{doctor:?}");
     assert!(String::from_utf8_lossy(&doctor.stdout).contains(std::env::consts::OS));

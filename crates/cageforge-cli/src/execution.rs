@@ -578,6 +578,9 @@ fn execute_setup(operation: SetupCommand, presentation: &Presentation) -> Result
                     "{} ({marker_path:?})",
                     MessageStyle::Warning.paint("Windows Cageforge setup is missing")
                 )?;
+                if presentation.is_human() {
+                    writeln!(stdout, "{}", crate::helper_advice::setup_hint())?;
+                }
             }
             cageforge::WindowsSetupStatus::Stale {
                 marker_path,
@@ -588,6 +591,9 @@ fn execute_setup(operation: SetupCommand, presentation: &Presentation) -> Result
                     "{} ({marker_path:?}, reason: {reason:?})",
                     MessageStyle::Warning.paint("Windows Cageforge setup is stale")
                 )?;
+                if presentation.is_human() {
+                    writeln!(stdout, "{}", crate::helper_advice::setup_hint())?;
+                }
             }
             cageforge::WindowsSetupStatus::Ready(details) => {
                 writeln!(
@@ -609,34 +615,6 @@ fn execute_setup(operation: SetupCommand, presentation: &Presentation) -> Result
         }
     }
     Ok(0)
-}
-
-#[cfg(all(feature = "config", target_os = "windows"))]
-fn warn_if_windows_setup_is_unavailable(
-    error: &cageforge::NativeSandboxError,
-    presentation: &mut Presentation,
-) {
-    use cageforge::{NativeSandboxError, WindowsBackendError, WindowsSetupError};
-
-    // Report the verification that actually blocked this launch. A separate
-    // status probe can disagree with it when setup changes concurrently.
-    let NativeSandboxError::Initialization { source } = error else {
-        return;
-    };
-    let Some(WindowsBackendError::Setup(error)) = source.downcast_ref() else {
-        return;
-    };
-    match error {
-        WindowsSetupError::Missing { .. } => presentation.warning(
-            &format!("Windows Cageforge setup is not installed; run `{} setup install` before running a sandbox", crate::CLI_NAME),
-        ),
-        WindowsSetupError::VersionMismatch { .. }
-        | WindowsSetupError::OwnerMismatch { .. }
-        | WindowsSetupError::AccountIdentityMismatch => presentation.warning(
-            &format!("Windows Cageforge setup is stale; run `{} setup install` to reconcile it", crate::CLI_NAME),
-        ),
-        _ => {}
-    }
 }
 
 #[cfg(feature = "config")]
@@ -693,11 +671,7 @@ fn execute_native_inner(
     }
     let config = crate::inspection::native_config(invocation.launch.gateway().clone())?;
     let backend = observe(&mut trace, TraceOperation::InitializeBackend, || {
-        let backend = cageforge::native_sandbox_with(config);
-        #[cfg(target_os = "windows")]
-        let backend =
-            backend.inspect_err(|error| warn_if_windows_setup_is_unavailable(error, presentation));
-        backend
+        cageforge::native_sandbox_with(config)
     })?;
     let mut child = backend.launch_with_warnings(
         invocation.launch.request(),

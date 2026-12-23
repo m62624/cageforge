@@ -17,7 +17,7 @@ mod host {
     }
 
     pub(super) fn diagnose(out: &mut impl Write) -> Result<(), CliError> {
-        let backend = backend(GatewayConfig::default())?;
+        let backend = LinuxBackend::new(super::inspect_config(out)?)?;
         writeln!(
             out,
             "Bubblewrap and user namespaces: {}",
@@ -91,19 +91,11 @@ mod host {
     }
 
     pub(super) fn diagnose(out: &mut impl Write) -> Result<(), CliError> {
-        backend(GatewayConfig::default())?;
+        MacosBackend::new(super::inspect_config(out)?)?;
         writeln!(
             out,
             "Seatbelt and process identity: {}",
             MessageStyle::Success.paint("OK")
-        )?;
-        writeln!(
-            out,
-            "Native helper: {:?}",
-            cageforge::Cageforge::helpers()
-                .resolve()?
-                .directory()
-                .join("cageforge-macos-helper")
         )?;
         Ok(())
     }
@@ -111,36 +103,61 @@ mod host {
 
 #[cfg(target_os = "windows")]
 mod host {
-    use super::{CliError, MessageStyle, native_config, probe_program};
-    use cageforge::{Cageforge, GatewayConfig, WindowsBackend};
+    use super::{CliError, MessageStyle, native_config};
+    use cageforge::{
+        Cageforge, GatewayConfig, HelperStatus, WindowsBackend, WindowsSetup, WindowsSetupConfig,
+        WindowsSetupDetails,
+    };
     use std::io::Write;
 
     pub(super) fn backend(gateway: GatewayConfig) -> Result<WindowsBackend, CliError> {
         Ok(WindowsBackend::new(native_config(gateway)?)?)
     }
 
-    pub(super) fn diagnose(out: &mut impl Write) -> Result<(), CliError> {
-        let backend = backend(GatewayConfig::default())?;
-        writeln!(
-            out,
-            "Windows setup and pinned runner resources: {}",
-            MessageStyle::Success.paint("OK")
-        )?;
-        // Check capability availability without creating or launching any workload.
-        let runtime = Cageforge::builder()
-            .windows_os_pipes()
-            .windows_os_sockets()
-            .net("example.com:443")
-            .build()?;
-        match runtime.plan(vec![probe_program()?])?.check(&backend) {
+    pub(super) fn diagnose(out: &mut impl Write, human: bool) -> Result<(), CliError> {
+        // An installed pair can work without a local cache. Inspect both,
+        // without opening a launch backend or running journal recovery.
+        let cache = Cageforge::helpers().status();
+        let setup = WindowsSetup::new(WindowsSetupConfig::new())
+            .status()
+            .and_then(WindowsSetupDetails::try_from);
+        match &cache {
+            Ok(HelperStatus::Verified(set)) => crate::helpers::show_verified(out, set)?,
+            Ok(HelperStatus::Missing(_)) => {
+                writeln!(out, "Optional helper cache: missing")?;
+                if human {
+                    writeln!(
+                        out,
+                        "{}",
+                        crate::helper_advice::missing_hint(
+                            false,
+                            crate::helper_advice::preparation_command().as_deref()
+                        )
+                    )?;
+                }
+            }
+            Err(_) => writeln!(out, "Helper cache: verification failed")?,
+        }
+        if setup.is_ok() {
+            writeln!(
+                out,
+                "Windows setup and pinned runner resources: {}",
+                MessageStyle::Success.paint("OK")
+            )?;
+        } else {
+            writeln!(out, "Windows setup: verification failed")?;
+        }
+        cache?;
+        setup?;
+        match WindowsBackend::probe_proxy_support() {
             Ok(()) => writeln!(
                 out,
-                "PSEC proxy preparation (optional): {}",
+                "PSEC proxy support (optional): {}",
                 MessageStyle::Success.paint("available")
             )?,
             Err(e) => writeln!(
                 out,
-                "PSEC proxy preparation (optional): {}\n  {e}",
+                "PSEC proxy support (optional): {}\n  {e}",
                 MessageStyle::Attention.paint("unavailable")
             )?,
         }
@@ -422,6 +439,13 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
     )
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn inspect_config(out: &mut impl Write) -> Result<cageforge::NativeSandboxConfig, CliError> {
+    let helpers = Cageforge::helpers().resolve()?;
+    crate::helpers::show_verified(out, &helpers)?;
+    Ok(cageforge::NativeSandboxConfig::new().with_helpers(&helpers)?)
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) fn native_config(
     gateway: cageforge::GatewayConfig,
@@ -462,7 +486,10 @@ pub(crate) fn doctor(presentation: &Presentation) -> Result<i32, CliError> {
         std::env::consts::OS,
         std::env::consts::ARCH
     )?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     host::diagnose(&mut out)?;
+    #[cfg(target_os = "windows")]
+    host::diagnose(&mut out, presentation.is_human())?;
     writeln!(
         out,
         "Backend checks complete. Each launch still requires native policy validation."

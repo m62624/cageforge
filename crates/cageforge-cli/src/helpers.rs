@@ -54,6 +54,7 @@ pub(crate) fn execute(
     trusted_manifest: Option<PathBuf>,
     presentation: &Presentation,
 ) -> Result<i32, CliError> {
+    let explicit = directory.is_some() || trusted_manifest.is_some();
     let mut manager = Cageforge::helpers();
     if let Some(dir) = directory {
         manager = manager.directory(dir)
@@ -74,11 +75,14 @@ pub(crate) fn execute(
         HelpersCommand::Status => match manager.status()? {
             HelperStatus::Missing(dir) => {
                 if presentation.is_human() {
+                    writeln!(out, "Directory  {}\nNo helpers installed.", dir.display())?;
                     writeln!(
                         out,
-                        "Directory  {}\nNo helpers installed. Run `{} helpers embedded`.",
-                        dir.display(),
-                        crate::CLI_NAME
+                        "{}",
+                        crate::helper_advice::missing_hint(
+                            explicit,
+                            crate::helper_advice::preparation_command().as_deref()
+                        )
                     )?;
                 } else {
                     writeln!(
@@ -123,6 +127,14 @@ pub(crate) fn execute(
         )?;
         return Ok(0);
     }
+    show_verified(&mut out, &set)?;
+    Ok(0)
+}
+
+pub(crate) fn show_verified(
+    out: &mut impl Write,
+    set: &cageforge::NativeHelpers,
+) -> std::io::Result<()> {
     writeln!(
         out,
         "Cageforge helpers {}\n\nTarget     {}\nSource     {:?}\nDirectory  {}\n\nComponents",
@@ -143,6 +155,5 @@ pub(crate) fn execute(
         out,
         "\nIntegrity  {}",
         MessageStyle::Success.paint("Verified")
-    )?;
-    Ok(0)
+    )
 }

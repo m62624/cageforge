@@ -679,12 +679,12 @@ class WindowsSetup:
     @staticmethod
     def status() -> builtins.str:
         r"""
-        Returns `"missing"`, `"stale"`, or `"ready"` without provisioning.
+        Returns `"missing"`, `"stale"`, or `"ready"` without changing setup state.
         """
     @staticmethod
     def verify() -> None:
         r"""
-        Verifies the complete owner-scoped Windows setup.
+        Requires a ready setup and allows recovery of interrupted state updates.
         """
     @staticmethod
     def uninstall() -> None:

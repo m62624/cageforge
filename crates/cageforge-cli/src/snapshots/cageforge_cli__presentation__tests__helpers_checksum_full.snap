@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/src/presentation.rs
+expression: rendered
+---
+cageforge-cli: [helper_checksum_mismatch] The cached helpers do not match this CLI build.
+  stage: prepare backend
+
+Trace (execution 1, 5 events, 0 dropped):
+  lifecycle collector: available
+  native operation collector: unavailable
+  1. parse arguments: started (observation)
+  2. parse arguments: completed (observation)
+  3. backend setup: started (observation)
+  4. backend setup: failed (observation)
+  5. reported failure: failed (observation), category: setup, stage: prepare backend
+
+To restore a managed cache from a trusted release, run
+  cageforge-cli helpers embedded --replace

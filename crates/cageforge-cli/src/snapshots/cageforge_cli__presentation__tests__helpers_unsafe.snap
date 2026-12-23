@@ -1,0 +1,8 @@
+---
+source: crates/cageforge-cli/src/presentation.rs
+expression: rendered
+---
+cageforge-cli: [helper_unsafe_path] Unsafe native helper path "helpers"
+  stage: prepare backend
+
+Choose a private directory owned by your account. Check its permissions and avoid links.

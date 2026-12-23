@@ -1,0 +1,8 @@
+---
+source: crates/cageforge-cli/src/presentation.rs
+expression: rendered
+---
+cageforge-cli: [helper_target_mismatch] Incompatible native helper target or executable other-arch
+  stage: prepare backend
+
+Select a verified helper set for this CLI version and platform in a separate directory.

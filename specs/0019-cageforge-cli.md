@@ -144,8 +144,13 @@ the requested workload, opens the grant store or asks for approval. Omit
 `--approve` and `--permission-store`. A successful check cannot guarantee
 that a later launch will succeed.
 
-Run `doctor` to check backend resources on this host. Optional capabilities
-are reported separately. Review them for the profile you intend to run.
+Run `doctor` to inspect the current helper set and host prerequisites.
+It never prepares, replaces or downloads helpers, repairs Windows setup or
+recovers a journal. On Windows, `setup status` uses the same read-only
+check. It reports missing or stale setup as a status, while `doctor`
+requires a ready installation. Use `helpers embedded` to populate an empty cache.
+Optional capabilities are reported separately. Review them for the profile
+you intend to run.
 
 ### Approval
 
@@ -431,4 +436,8 @@ The CLI uses the same verified sets as the Rust facade. Its executable never
 dispatches as its own launch helper. Keep the three Windows executables in
 the ZIP, PowerShell and MSI layouts. `setup install --helpers-dir PATH` selects
 an explicit verified directory. `helpers` defaults to read-only status.
-See the [resource lifecycle](0027-native-helper-distribution.md).
+Use typed helper failures and the selected resource location to append
+actionable guidance to human diagnostics after any trace. Preserve JSON
+and exit status. Distinguish the default cache, user-selected sources and
+protected Windows installation. Never silently replace existing files,
+download or elevate. See the [resource lifecycle](0027-native-helper-distribution.md).

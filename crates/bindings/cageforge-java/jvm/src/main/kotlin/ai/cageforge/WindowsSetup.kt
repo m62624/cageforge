@@ -20,7 +20,7 @@ object WindowsSetup {
         NativeBridge.nativeWindowsInstall(NativeLoader.load().toString())
     }
 
-    /** Returns the verified owner-scoped setup state without provisioning it. */
+    /** Reports the owner-scoped setup state without changing it. */
     @JvmStatic
     fun status(): WindowsSetupState {
         requireWindows()
@@ -32,7 +32,10 @@ object WindowsSetup {
         }
     }
 
-    /** Verifies the complete owner-scoped setup or throws a typed native error. */
+    /**
+     * Requires a ready setup and allows recovery of interrupted state updates.
+     * Throws a typed native error on failure.
+     */
     @JvmStatic
     fun verify() {
         requireWindows()
