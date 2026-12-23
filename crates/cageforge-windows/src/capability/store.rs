@@ -7,17 +7,19 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use cageforge_path::NativePathKey;
 use thiserror::Error;
 use windows_sys::Win32::Foundation::ERROR_LOCK_VIOLATION;
 
 use crate::ValidatedPathError;
 use crate::capability::lock::{CapabilityLock, CapabilityLockError};
+use crate::capability::snapshot::{AclIndex, LaunchSnapshot};
 use crate::capability::state::journal::{self, Record};
 use crate::capability::state::{
     CAPABILITY_LOCK_NAME, CAPABILITY_STATE_NAME, CapabilityRole, CapabilityState,
     CapabilityStateError, FilesystemCapability, ManagedAclObject, ManagedAclParent,
     MaterializedObject, NamedPipeAclObject, PersistedDacl, PersistedFileIdentity, authority_key,
-    entry_key,
+    entry_key, managed_acl_key,
 };
 use crate::capability::state::{database, storage};
 use crate::capability::state_runtime::{
@@ -31,6 +33,7 @@ use crate::filesystem::path::ValidatedPath;
 pub(crate) struct CapabilityStateSession<'store> {
     store: &'store CapabilityStateStore,
     database: storage::ProtectedDatabase,
+    index: Option<AclIndex>,
     journal: Option<JournalWriter>,
     failed: bool,
     lock: CapabilityLock,
@@ -319,7 +322,11 @@ impl CapabilityStateSession<'_> {
     }
 
     pub(crate) fn managed_acl_objects(&self) -> impl Iterator<Item = &ManagedAclObject> {
-        self.state.acl_objects.paths.values()
+        self.state
+            .acl_objects
+            .paths
+            .values()
+            .chain(self.index.iter().flat_map(AclIndex::iter))
     }
 
     pub(crate) fn checked_acl_object(
@@ -328,6 +335,13 @@ impl CapabilityStateSession<'_> {
         identity: &PersistedFileIdentity,
         current: &PersistedDacl,
     ) -> Result<Option<&ManagedAclObject>, CapabilityStateTransitionError> {
+        if let Some(index) = &self.index {
+            let key = NativePathKey::new(path);
+            let alias = index
+                .identity(identity)
+                .is_some_and(|other| managed_acl_key(other) != key);
+            return CapabilityState::check_record(path, identity, current, index.find(&key), alias);
+        }
         self.state.checked_acl_object(path, identity, current)
     }
 
@@ -335,12 +349,19 @@ impl CapabilityStateSession<'_> {
         &self,
         identity: &PersistedFileIdentity,
     ) -> Option<&ManagedAclObject> {
+        if let Some(index) = &self.index {
+            return index.identity(identity);
+        }
         let records = &self.state.acl_objects;
         records.paths.get(records.identities.get(identity)?)
     }
 
     pub(crate) fn managed_ancestor(&self, path: &Path) -> Option<&ManagedAclObject> {
-        cageforge_path::NativePathKey::new(path).ancestor_in(&self.state.acl_objects.paths)
+        let key = NativePathKey::new(path);
+        match &self.index {
+            Some(index) => key.ancestor_lookup(|ancestor| index.find(ancestor)),
+            None => key.ancestor_in(&self.state.acl_objects.paths),
+        }
     }
 
     pub(crate) fn named_pipe_acl_objects(&self) -> &[NamedPipeAclObject] {
@@ -369,7 +390,8 @@ impl CapabilityStateSession<'_> {
     }
 
     pub(crate) fn filesystem_cleanup_complete(&self) -> bool {
-        self.state.filesystem_cleanup_complete()
+        self.index.as_ref().is_none_or(AclIndex::is_empty)
+            && self.state.filesystem_cleanup_complete()
     }
 
     pub(crate) fn pending_materialization(&self) -> Option<PendingMaterializationView<'_>> {
@@ -472,6 +494,14 @@ impl CapabilityStateSession<'_> {
             return Ok(());
         }
         self.failed = true;
+        // No journal or native write may start with a partial recovery index.
+        if let Some(index) = self.index.take() {
+            if !self.state.acl_objects.is_empty() {
+                return Err(database::DatabaseError::Invalid.into());
+            }
+            self.state.acl_objects = index.expand()?;
+            self.state.validate_metadata()?;
+        }
         let path = self.store.state_path.with_extension("intent");
         let mut file = self.store.files().create(&path)?;
         let mut digest = [0; 32];
@@ -624,11 +654,51 @@ impl CapabilityStateStore {
     }
 
     pub(crate) fn begin(&self) -> Result<CapabilityStateSession<'_>, CapabilityStateStoreError> {
+        self.begin_launch(None)
+    }
+
+    pub(crate) fn launch_snapshot(
+        &self,
+    ) -> Result<Option<LaunchSnapshot>, CapabilityStateStoreError> {
+        // A size hint only. The protected handles and validated rows decide reuse.
+        const MIN_SNAPSHOT_BYTES: u64 = 512 * 1024;
+        if !std::fs::symlink_metadata(&self.state_path)
+            .is_ok_and(|file| file.is_file() && file.len() >= MIN_SNAPSHOT_BYTES)
+        {
+            return Ok(None);
+        }
+        let _lock = self.lock()?;
+        let Some(database) = self.files().clean_database()? else {
+            return Ok(None);
+        };
+        Ok(LaunchSnapshot::read(&database)?)
+    }
+
+    pub(crate) fn begin_launch(
+        &self,
+        snapshot: Option<LaunchSnapshot>,
+    ) -> Result<CapabilityStateSession<'_>, CapabilityStateStoreError> {
         let lock = self.lock()?;
-        let (state, database) = self.files().open(None)?;
+        let files = self.files();
+        let reused = if let Some(snapshot) = snapshot
+            && let Some(db) = files.clean_database()?
+            && let Some((state, index)) = snapshot.recheck(&db)?
+        {
+            Some((state, db, Some(index)))
+        } else {
+            None
+        };
+        let (state, database, index) = match reused {
+            Some(verified) => verified,
+            None => {
+                let (state, database) = files.open(None)?;
+                (state, database, None)
+            }
+        };
         Ok(CapabilityStateSession {
             store: self,
             database,
+            index,
             journal: None,
             failed: false,
             lock,

@@ -90,11 +90,20 @@ impl NativePathKey {
     /// Find the closest strict ancestor in a live map of validated absolute paths.
     #[doc(hidden)]
     pub fn ancestor_in<K: std::borrow::Borrow<Self> + Ord, T>(
-        mut self,
+        self,
         map: &BTreeMap<K, T>,
     ) -> Option<&T> {
+        self.ancestor_lookup(|key| map.get(key))
+    }
+
+    /// Query strict ancestors, nearest first, with an exact native-key lookup.
+    #[doc(hidden)]
+    pub fn ancestor_lookup<'a, T>(
+        mut self,
+        mut lookup: impl FnMut(&Self) -> Option<&'a T>,
+    ) -> Option<&'a T> {
         while self.0.pop().is_some() {
-            if let Some(value) = map.get(&self) {
+            if let Some(value) = lookup(&self) {
                 return Some(value);
             }
         }

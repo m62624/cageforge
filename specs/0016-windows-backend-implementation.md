@@ -630,6 +630,21 @@ During loading, validate each object before accepting it and reject duplicate
 file identities and native path keys. Immutable ACL bytes may be shared across
 objects without sharing the authority to modify them.
 
+As in the reference backend's `cap.rs` and `deny_read_state.rs`, retain
+authority assignments and ACL obligations across launches. Cageforge keeps
+the complete restoration evidence in its protected database. A backend may
+retain a compact, validated index for one launch. Reopen and pin the store
+under the mutation lock and recheck the entire snapshot before reuse.
+Require the same database identity, header, object count and ordered
+contents of both tables. A dirty journal, pending operation, migration or
+changed snapshot takes the normal load and recovery path.
+
+Use hashes only to select candidate paths. Resolve matches with native
+component equality and verify live file identity and permissions. Ambiguous
+keys require full duplicate detection. Restore the complete mutable indexes
+before starting any write. No database lock may span backend construction
+and a later launch.
+
 A checkpoint read-back may compare rows directly with the validated state.
 Read the entire committed snapshot in one transaction. Check its header,
 migration and log markers, every descriptor digest and every row binding.

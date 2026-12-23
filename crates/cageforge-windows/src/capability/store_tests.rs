@@ -3,6 +3,9 @@
 //! Private persistence boundaries. These fixtures leave a journal at exact
 //! commit boundaries that cannot be chosen through the public launch API.
 
+#[path = "snapshot_tests.rs"]
+mod snapshots;
+
 use std::fs;
 
 use rusqlite::{Connection, OpenFlags};
@@ -374,9 +377,11 @@ fn database_and_rollback_files_must_have_unique_verified_paths() {
         let (dir, store) = fixture();
         legacy(&store, LEGACY);
         store.verify().unwrap();
+        let snapshot = snapshots::read(&store);
         let path = store.state_path.with_extension(extension);
         let alias = dir.path().join("alias");
         fs::hard_link(&path, &alias).unwrap();
+        assert!(store.begin_launch(Some(snapshot)).is_err());
         assert!(store.validate_primary().is_err());
         assert!(store.verify().is_err());
         fs::remove_file(alias).unwrap();
@@ -409,11 +414,14 @@ fn malformed_rows_never_replace_the_original_descriptor() {
             .unwrap();
         session.resolve_acl_mutation(&id, &empty(true)).unwrap();
         session.finish().unwrap();
+        let snapshot = snapshots::read(&store);
         let db = Connection::open(&store.state_path).unwrap();
         db.execute_batch("PRAGMA journal_mode=TRUNCATE").unwrap();
         assert_eq!(db.execute(sql, []).unwrap(), 1);
         drop(db);
         let damaged = fs::read(&store.state_path).unwrap();
+        assert!(store.begin_launch(Some(snapshot)).is_err());
+        assert!(snapshots::try_read(&store).is_err());
         assert!(store.verify().is_err());
         assert_eq!(fs::read(&store.state_path).unwrap(), damaged);
     }
