@@ -54,7 +54,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsInstall<'call
     });
 }
 
-/// Reads the owner-scoped Windows setup state without provisioning it.
+/// Reads the owner-scoped Windows setup state without changing it.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsStatus<'caller>(
     mut unowned_env: EnvUnowned<'caller>,
@@ -89,7 +89,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsStatus<'calle
     })
 }
 
-/// Verifies the complete owner-scoped Windows setup.
+/// Requires a ready Windows setup and permits recovery of interrupted state updates.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsVerify<'caller>(
     mut unowned_env: EnvUnowned<'caller>,

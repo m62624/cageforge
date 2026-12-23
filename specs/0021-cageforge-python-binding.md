@@ -78,6 +78,11 @@ inputs; it does not depend on a development checkout's resource path.
 
 ## Public error and lifecycle contract
 
+`WindowsSetup.status()` reports `"missing"`, `"stale"`, or `"ready"` without
+changing setup state. `WindowsSetup.verify()` can recover interrupted updates
+and raises `CageforgeWindowsSetupError` for a missing installation without
+creating one.
+
 Expected failures are exposed through the structured `CageforgeError`
 hierarchy: configuration, initialization, launch, permission, process,
 stream, Windows setup, and unsupported-platform failures retain stable Python

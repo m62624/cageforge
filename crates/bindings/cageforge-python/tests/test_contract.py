@@ -90,7 +90,7 @@ def test_owner_directory_policy_uses_native_permissions(tmp_path: Path) -> None:
             cageforge.verify_owner_directory(tmp_path, private)
 
 
-def test_windows_setup_missing_report_from_read_only_verification() -> None:
+def test_windows_setup_verify_reports_missing_without_installing() -> None:
     if not cageforge.WindowsSetup.is_supported():
         pytest.skip("Windows setup verification requires Windows")
     state = cageforge.WindowsSetup.status()
@@ -99,7 +99,6 @@ def test_windows_setup_missing_report_from_read_only_verification() -> None:
     elif state != "missing":
         pytest.skip("existing setup is not modified for a diagnostic test")
 
-    # Verify is read-only. Do not remove an existing setup to create an error.
     with pytest.raises(cageforge.CageforgeWindowsSetupError) as caught:
         cageforge.WindowsSetup.verify()
     diagnostic_json = caught.value.diagnostic_json
@@ -116,6 +115,7 @@ def test_windows_setup_missing_report_from_read_only_verification() -> None:
         "decision_source": "unknown",
     }
     assert "[windows_setup_missing]" in str(caught.value)
+    assert cageforge.WindowsSetup.status() == "missing"
 
 
 def test_missing_preflight_grant_report_does_not_infer_owner_denial(tmp_path: Path) -> None:
