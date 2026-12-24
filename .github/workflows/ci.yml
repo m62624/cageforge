@@ -1158,6 +1158,21 @@ jobs:
       - name: Run network configuration examples on Windows with PSEC
         if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
         run: python ci/cli/config-examples.py target/debug/cageforge-cli.exe network
+      - name: Check removal of both Windows proxy receivers
+        if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
+        shell: pwsh
+        run: |
+          $cli = 'target/debug/cageforge-cli.exe'
+          $names = @(Get-NetFirewallRule -ErrorAction Stop | Where-Object {
+            $_.DisplayName -match '^Cageforge\.[a-f0-9]{16}\.(mxc-peer|proxy-peer)$'
+          } | Select-Object -ExpandProperty DisplayName)
+          if ($names.Count -ne 2 -or !($names -match '\.mxc-peer$') -or !($names -match '\.proxy-peer$')) {
+            throw 'Expected one ACL receiver rule and one MXC receiver rule'
+          }
+          & $cli setup uninstall
+          if ($LASTEXITCODE) { throw 'Windows setup cleanup failed' }
+          $remaining = Get-NetFirewallRule -ErrorAction Stop | Where-Object { $_.DisplayName -in $names }
+          if ($remaining) { throw 'A receiver rule remains after uninstall' }
       - name: Upload Windows native test report
         if: ${{ failure() && hashFiles('test-reports/**') != '' }}
         uses: actions/upload-artifact@v7

@@ -119,8 +119,8 @@ The command can then open any pipe that allows its token.
 MXC checks the Windows build and the ProcessContainer APIs.
 Use `WindowsBackend::probe_mxc_support()` or `cageforge-cli doctor` to check the host.
 Direct allows incoming and outgoing private network traffic.
-Proxy uses the installed receiver. Only the verified command process can use its route.
-Its child processes cannot use that route.
+For Proxy, start the network client directly. Only that process can use the MXC proxy.
+The receiver runs in a separate AppContainer under your account. Other local services stay blocked unless your policy allows them through the proxy.
 
 The ACL backend selects the [network mode](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#network-lowering) from your IP rules.
 Windows Firewall and Windows Filtering Platform (WFP) block direct connections from the Offline account.

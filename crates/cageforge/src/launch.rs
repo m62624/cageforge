@@ -703,6 +703,8 @@ impl SandboxBuilder {
     }
 
     /// Select the Windows backend before checking policy support.
+    /// Auto never retries a rejected policy on another backend.
+    /// ACL and the MXC proxy require Windows setup.
     #[cfg(target_os = "windows")]
     pub fn windows_backend(mut self, mode: crate::WindowsBackendMode) -> Self {
         self.windows_backend = Some(mode);

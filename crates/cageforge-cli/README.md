@@ -147,6 +147,8 @@ These profiles keep IP networking off.
 Use `standard-online` or `workspace-online` for direct access to the internet, localhost and the LAN.
 On Windows, these profiles delegate named pipes and Unix sockets to the OS.
 MXC also permits incoming private network traffic in Direct mode.
+For restricted access with `--net` on MXC, start the client directly.
+A child process cannot use the parent’s proxy route.
 
 ## Custom profiles
 

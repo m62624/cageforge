@@ -516,6 +516,8 @@ impl Cageforge {
     }
 
     /// Returns a built-in profile as TOML. This does not open a sandbox.
+    /// On Windows, auto selects MXC when available. Use exact paths with MXC.
+    /// Its proxy requires setup and serves only the command process.
     #[staticmethod]
     #[pyo3(signature=(name="standard", *, windows_backend="auto", windows_os_pipes=false, windows_os_sockets=false, system_access=None, system_paths=None))]
     fn preset_toml(

@@ -138,6 +138,7 @@ def offline(cli, root, work):
 
 class Origin(BaseHTTPRequestHandler):
     def do_GET(self):
+        self.server.requests += 1
         if self.path != "/probe":
             self.send_error(404)
             return
@@ -146,8 +147,27 @@ class Origin(BaseHTTPRequestHandler):
         self.wfile.write(b"verified")
 
 
+def check_windows_proxy(cli, work, curl, origin, url):
+    # Opening the gateway alone does not prove that the client can reach it.
+    # Require an HTTP decision and an independent count at the real origin.
+    destination = f"127.0.0.1:{origin.server_port}"
+    for backend in ("auto", "acl"):
+        for rule, status, hits in [(destination, "200", 1), ("example.invalid", "403", 0)]:
+            before = origin.requests
+            result = subprocess.run(
+                [cli, "run", "--windows-backend", backend, "--windows-os-pipes",
+                 "--windows-os-sockets", "--net", rule, "--", curl, "-q", "-sS",
+                 "--max-time", "10", "--output", "NUL", "--write-out", "%{http_code}", url],
+                cwd=work, capture_output=True, text=True, errors="replace",
+                stdin=subprocess.DEVNULL, timeout=90,
+            )
+            assert result.returncode == 0 and result.stdout.strip() == status, (backend, rule, result)
+            assert origin.requests == before + hits, (backend, rule, before, origin.requests)
+
+
 def network(cli, root, work):
     with HTTPServer(("127.0.0.1", 0), Origin) as origin:
+        origin.requests = 0
         worker = Thread(target=origin.serve_forever, daemon=True)
         worker.start()
         try:
@@ -170,6 +190,7 @@ def network(cli, root, work):
                         failures.append(f"Direct localhost ({label}): {error}")
                 if failures:
                     raise AssertionError("\n".join(failures))
+                check_windows_proxy(cli, work, curl, origin, url)
                 fixture = work / "nested-cmd.exe"
                 shutil.copyfile(cli.with_name("cageforge-windows-test-fixture.exe"), fixture)
                 (work / "approved.txt").write_bytes(b"permitted")

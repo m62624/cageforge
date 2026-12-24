@@ -123,18 +123,19 @@ pub(super) fn verify(details: &WindowsSetupDetails) -> Result<(), WindowsSetupVe
         .state_directory()
         .join("bin")
         .join(crate::runner::installation::COMMAND_RUNNER_NAME);
-    crate::peer_firewall::PeerRule::new(
+    crate::peer_firewall::PeerRule::both(
         details.owner_sid(),
         details.accounts().offline_sid(),
         details.proxy_ports(),
         program,
     )
-    .and_then(|rule| rule.verify(&rules))
+    .and_then(|peers| peers.iter().try_for_each(|peer| peer.verify(&rules)))
     .map_err(
         |source| WindowsSetupVerificationError::FirewallRulePropertyMismatch {
-            name: format!("{expected_policy_id}.proxy-peer"),
+            name: format!("{expected_policy_id} proxy receivers"),
             property: "loopback proxy receiver",
-            expected: "installed runner, offline account and peer package at the setup port".into(),
+            expected: "installed runner, matching account, port and peer package for each receiver"
+                .into(),
             actual: source.to_string(),
         },
     )?;

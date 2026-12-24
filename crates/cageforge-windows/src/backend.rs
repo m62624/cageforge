@@ -35,7 +35,9 @@ use crate::runner::session::{PendingRunnerSpawnRequest, RunnerSession};
 use crate::setup::verification::{CheckedResources, PinnedRunnerResources, Verification};
 use crate::setup::{WindowsSetup, WindowsSetupDetails};
 
-/// Windows execution with one fixed authority for the lifetime of this backend.
+/// Windows execution with one backend for the lifetime of the sandbox.
+/// MXC runs as the current user. Its proxy requires setup and serves only
+/// the command process. Launch the network client directly.
 pub struct WindowsBackend {
     config: WindowsBackendConfig,
     identity: BackendIdentity,
@@ -43,7 +45,7 @@ pub struct WindowsBackend {
     pub(crate) container_scopes: Option<Box<ContainerScopes>>,
 }
 
-// Only the elevated ACL implementation opens the installed state and journal.
+// Only ACL retains journal state. MXC checks setup when it needs the proxy.
 struct AclState {
     setup: WindowsSetupDetails,
     capability_state: CapabilityStateStore,

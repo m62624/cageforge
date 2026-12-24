@@ -49,8 +49,8 @@ Both `setup status` and `doctor` leave the permissions journal and its recovery 
 </details>
 
 Setup creates two local accounts for each Windows user who completes this step.
-Cageforge uses the `CgfOff_` account for offline commands and connections through the proxy.
-It uses the `CgfOn_` account only for direct network access.
+ACL uses `CgfOff_` for offline and proxy commands. It uses `CgfOn_` for direct access.
+MXC uses your account. Its proxy runs in a separate AppContainer. It needs no extra account.
 Setup also creates firewall rules and protected copies of the helpers under `%ProgramData%\Cageforge`.
 An ordinary launch checks these resources without an administrator prompt.
 

@@ -6,10 +6,14 @@ import java.io.Closeable
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** Select a Windows engine before checking the policy. */
+/** AUTO selects MXC when available. A rejected policy stops the launch. */
 enum class WindowsBackendMode {
     AUTO,
+
+    /** Use exact paths. The proxy requires setup and serves only the command process. */
     MXC,
+
+    /** Use the installed sandbox accounts. This engine also supports file globs. */
     ACL,
 }
 

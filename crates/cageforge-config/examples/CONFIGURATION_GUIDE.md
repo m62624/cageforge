@@ -99,6 +99,7 @@ The fixed Seatbelt rules for system commands and the loader also apply to `custo
 Windows Standard includes System32, SysWOW64, .NET, fonts, WinSxS, globalization, system resources and both Program Files trees.
 In `[profiles.NAME.platforms.windows]` set `backend = "auto"`, `"mxc"` or `"acl"`.
 Auto selects MXC on a supported host. Only ACL supports filesystem glob rules.
+For Proxy on MXC, run setup first. Start the network client directly. Its children cannot use the route.
 On Windows, include System32 in a custom runtime. Avoid broad grants to temporary directories.
 
 Use the [three-system example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/additional-runtime-paths.toml) to add a path.

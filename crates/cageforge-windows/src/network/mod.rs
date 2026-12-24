@@ -3,6 +3,7 @@
 //! Process-wide Windows proxy ingress and per-launch route isolation.
 
 pub(crate) mod attribution;
+mod owner_peer;
 mod peer;
 
 use std::collections::{HashMap, HashSet};
@@ -236,6 +237,20 @@ impl Drop for WindowsProxyRoute {
 }
 
 impl WindowsProxyIngress {
+    pub(crate) fn for_mxc(
+        setup: &crate::setup::WindowsSetupDetails,
+        resources: &crate::setup::verification::PinnedRunnerResources,
+        port: u16,
+    ) -> Result<Arc<Self>, WindowsNetworkGatewayError> {
+        Self::shared_with(setup.owner_sid(), &[port], |identity| {
+            let session = peer::Session::start_mxc(setup, resources, port)
+                .map_err(|source| WindowsNetworkGatewayError::PeerStart { source })?;
+            Self::start_with(identity, move |routes, ready, shutdown| {
+                session.run(routes, ready, shutdown)
+            })
+        })
+    }
+
     pub(crate) fn for_setup(
         setup: &crate::setup::WindowsSetupDetails,
         resources: &crate::setup::verification::PinnedRunnerResources,

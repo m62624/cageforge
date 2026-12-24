@@ -22,8 +22,9 @@ resolved roots. Reopen paths on every command. Check missing and protected
 paths again. Never cache file handles or file contents between commands.
 A temporary grant uses a separate context.
 
-For Proxy, verify the installed receiver and pin its AppContainer profile
-in `allowedProxyPeer`. Keep host loopback and general egress disabled.
+For Proxy, run the pinned receiver in a separate AppContainer under the same
+account as the MXC client. Check its Job and package SID before resume.
+Set `allowedProxyPeer` to that profile. Keep host loopback and general egress disabled.
 Bind the gateway to the receiver port. Admit only the live SDK process
 after TCP owner, creation time, package and process handle checks.
 The SDK does not expose the Job. Descendants cannot use this route.
@@ -353,13 +354,12 @@ Offline setup must prove all of the following:
 - local policy is effective rather than overridden or partially applied by
   Group Policy.
 
-Proxy routing uses one process-wide listener on `127.0.0.1` for HTTP and SOCKS5.
-The HTTP and SOCKS5 proxy URLs use different schemes and the same setup port.
-Commands launched for the same offline account and port name the same receiver
-AppContainer. Its inbound firewall rule requires that package SID, the offline
-account, the installed runner executable, and the exact IPv4 loopback address
+Each engine shares one process-wide HTTP and SOCKS5 listener on `127.0.0.1`.
+ACL uses the offline account and MXC uses the setup owner.
+Each inbound rule requires the matching package SID, account, port,
+installed runner executable and exact IPv4 loopback address
 at both ends. The executable filter uses the verified long path, including
-when Windows supplies a short temporary-directory alias. Setup verifies those scopes and removes the rule on uninstall.
+when Windows supplies a short temporary-directory alias. Setup verifies those scopes and removes both rules on uninstall.
 The offline-account runner launches the receiver suspended in a dedicated
 owner-controlled Job. The owner checks Job membership and the runner checks
 the receiver's package SID before it resumes. The receiver binds the setup
@@ -412,8 +412,9 @@ setup cannot reuse that port while the old ingress may still accept traffic.
 The registry retains only a weak reference, so a dropped backend cannot keep a
 confirmed-stopped ingress runtime alive across uninstall or reinstall.
 
-Setup derives the owner's single ingress port from its state root and persists it
-in the registered user-port range below
+Setup derives a port pair from the state root. It stores the even ACL port.
+MXC uses the next port. The offline account remains blocked on that port.
+Both ports are in the registered user-port range below
 Windows' default dynamic client-port range (`49152..=65535`). This avoids
 collisions with OS-reserved ephemeral ports. If an exact selected port is
 already unavailable, ingress startup returns a typed bind error; it does not

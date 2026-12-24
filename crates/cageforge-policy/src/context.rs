@@ -32,7 +32,8 @@ pub enum WindowsBackendMode {
     /// Prefer MXC when the system supports it. Never retry an incompatible request.
     #[default]
     Auto,
-    /// Require Microsoft ProcessContainer support.
+    /// Require Microsoft ProcessContainer support. Use exact paths.
+    /// Proxy needs Windows setup. Only the launched process can use its route.
     Mxc,
     /// Use the installed Windows sandbox accounts and ACL journal.
     Acl,

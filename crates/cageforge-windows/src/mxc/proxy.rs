@@ -28,14 +28,9 @@ impl Peer {
     pub(super) fn inspect(backend: &WindowsBackend) -> Result<Self, Error> {
         let setup = WindowsSetup::new(backend.config().setup().clone())
             .verify_inner(Verification::ReadOnly)?;
-        let &[port] = setup.proxy_ports() else {
-            return Err(Error::MxcPolicy(
-                "The proxy requires one verified receiver port.",
-            ));
-        };
-        if port == 0 {
-            return Err(Error::MxcPolicy("The proxy requires a fixed port."));
-        }
+        let port = crate::peer_firewall::mxc_port(setup.proxy_ports()).ok_or(Error::MxcPolicy(
+            "The proxy requires a verified receiver port.",
+        ))?;
         Ok(Self {
             setup,
             address: SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
@@ -47,7 +42,7 @@ impl Peer {
     }
 
     pub(super) fn profile(&self) -> String {
-        proxy_peer_profile(self.setup.accounts().offline_sid(), self.address.port())
+        proxy_peer_profile(self.setup.owner_sid(), self.address.port())
     }
 
     pub(super) fn start(
@@ -63,7 +58,7 @@ impl Peer {
         resources
             .verify_launch_security(self.setup.owner_sid(), self.setup.accounts().group_sid())
             .map_err(WindowsSetupError::from)?;
-        let ingress = WindowsProxyIngress::for_setup(&self.setup, &resources)?;
+        let ingress = WindowsProxyIngress::for_mxc(&self.setup, &resources, self.address.port())?;
         if ingress.address() != self.address {
             return Err(Error::MxcPolicy("The installed proxy endpoint changed."));
         }
