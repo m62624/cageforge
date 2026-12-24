@@ -15,6 +15,7 @@ without starting a child.
 | --- | --- |
 | [`cageforge/lib.rs`](../crates/cageforge/src/lib.rs) | Public exports |
 | [`cageforge/launch.rs`](../crates/cageforge/src/launch.rs) | Commands, plans and synchronous launches |
+| [`cageforge/session.rs`](../crates/cageforge/src/session.rs) | Session lifecycle and one-shot commands |
 | [`cageforge/runtime.rs`](../crates/cageforge/src/runtime.rs) | Host paths and composition |
 | [`cageforge/preset.rs`](../crates/cageforge/src/preset.rs) | Built-in policies and file selection |
 | [Built-in TOML profiles](../crates/cageforge/assets/profiles/) | Static inputs for export and policy resolution |
@@ -56,10 +57,12 @@ Relative rules resolve against the selected workspace. A builder creates an
 immutable sandbox. Commands on that sandbox can replace argv but cannot add
 permissions. Keep policy, context, command and gateway together for launch.
 
-With the `config` feature, `Preset` selects a general access policy
-(`Minimal`, `ReadOnly`, `Workspace` or `Build`). Built-ins supply no command
-template. To define a program and environment for a toolchain, use a trusted
-TOML file and select it with `Cageforge::from_file(path)?.profile(name)?`.
+With the `config` feature, `Preset` selects a built-in policy. The CLI defaults
+to `Standard`. It disables IP access, as do `Minimal`, `Workspace` and `Build`.
+`StandardOnline` and `WorkspaceOnline` allow IP access, including localhost
+and the local network. Built-ins supply no command template. To specify a
+program and its environment, use a trusted TOML file and select a profile
+with `Cageforge::from_file(path)?.profile(name)?`.
 
 `output` closes stdin, drains both pipes concurrently and retains at most
 1 MiB per stream. Report truncation separately for each stream. `status` uses
@@ -73,8 +76,8 @@ profiles requiring host approval. Hosts issuing grants use the explicit
 preflight API below. Grant identity must cover the actual selected executable
 and the same document bytes that were parsed.
 
-`Command::plan` and `Sandbox::plan` bind the selected command
-to its original paths and host ceiling. `LaunchPlan::preflight` requests the
+Use `Session::plan` or `OneShot::plan` to bind a command to its original
+paths and host ceiling. `LaunchPlan::preflight` requests the
 actual program, including replacements. `into_authorized` validates a grant
 against a freshly derived request and returns `AuthorizedLaunch`. The
 authorized object owns the command, effective policy and context. The host
@@ -83,9 +86,12 @@ The program grant covers an executable. Hosts that restrict arguments must
 review the complete command separately.
 
 `SandboxBuilder::build_with` accepts native helper settings from a trusted
-host. The runtime retains its gateway settings. On Windows, explicit
-`windows_os_pipes` and, for networked commands, `windows_os_sockets` opt
-into operating-system enforcement. Inline flags never relax a bound runtime.
+host. The runtime retains its gateway settings. On Windows, `Auto` selects
+MXC when available. MXC rejects filesystem globs before launch. Only ACL
+supports them. Use `windows_os_pipes` to accept Windows pipe permissions.
+For IP access or writable MXC paths, use `windows_os_sockets` to accept
+Windows socket permissions. This option alone does not enable IP access.
+Inline flags never relax a bound runtime.
 
 ## Cargo features and dependency boundaries
 

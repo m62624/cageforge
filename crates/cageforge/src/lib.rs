@@ -3,7 +3,8 @@
 //! Unified ergonomic facade for Cageforge sandbox execution.
 //!
 //! [`Sandbox`] holds a policy. Use [`Session`] for a series of commands on
-//! Linux, Windows, and macOS. The portable command, policy,
+//! Linux, Windows, and macOS. Use [`OneShot`] for one command.
+//! The portable command, policy,
 //! composition, path, and backend-contract types are re-exported here so an
 //! application can depend on one crate. The native backend is selected
 //! automatically from Rust's `target_os`.
