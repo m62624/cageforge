@@ -67,6 +67,28 @@ sets. Reject a host that allows a nested user namespace to restore privileges.
 Use a separate IPC namespace for System V resources. Prevent a controlling
 terminal from becoming a channel to the host.
 
+## Sessions and system paths
+
+Like the local process registry in `exec-server/src/local_process.rs`, a
+session owns its children. Close admission and wait for pending launches
+before stopping them. Share the verified Bubblewrap and helper snapshots
+until shutdown. Keep mounts, namespaces, streams, timers and gateways
+local to each launch. Prepare a new request for every command. An approved
+expansion runs once on a separate backend.
+
+Like `linux-sandbox/src/launcher.rs`, select and verify launchers before
+reuse. Scope the selection to one immutable Sandbox. Share sealed executables
+between concurrent sessions. The last session releases them unless a OneShot
+has pinned the pair to that configuration. Release that pair when the last
+configuration handle closes. Never retain mount leases or policy decisions
+in this cache. Retry failed initialization. Probe outside the cache lock.
+
+The platform defaults in `linux-sandbox/src/bwrap.rs` include all of `/etc`.
+Keep Minimal unchanged. Standard adds existing `/sbin`, `/etc/ssl/certs`,
+`/nix/store` and `/run/current-system/sw` as read roots. Accept the merged
+`/usr/sbin` alias and Nix store targets. Exclude unrelated redirects.
+Custom starts with no system paths. Explicit grants and denials still apply.
+
 ## Filesystem
 
 Apply [both immutable layers](0010-policy-composition.md) to the resolved working directory and every

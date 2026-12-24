@@ -145,6 +145,24 @@ with Cageforge.from_toml(null_input, context=RuntimeContext(smoke_directory, min
         assert b"probe-error" in process.read_stderr(4096)
 print("linux-null-stdin=ok")
 
+with Cageforge.from_toml(config, context=RuntimeContext(smoke_directory)) as sandbox:
+    with sandbox.start() as first, sandbox.start() as second:
+        first.shutdown()
+        first.shutdown()
+        single = sandbox.one_shot()
+        for launch in (second, single, second):
+            with launch.launch(["/bin/echo", "session"]) as child:
+                assert child.wait().exit_code == 0
+                assert child.read_stdout(1024).strip() == b"session"
+        for closed in (first, single):
+            try:
+                closed.launch(["/bin/true"])
+            except CageforgeLaunchError:
+                pass
+            else:
+                raise AssertionError("closed launcher accepted a command")
+print("linux-session-lifetime=ok")
+
 # Use the shipped on-demand profile in the Linux guest, where native Python
 # execution is available. The other native consumers exercise it via pytest.
 source = Path(os.environ["CAGEFORGE_SOURCE_ROOT"])

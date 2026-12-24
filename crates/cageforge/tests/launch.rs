@@ -437,3 +437,203 @@ fn one_command_expansion_rechecks_the_program_and_leaves_the_base_unchanged() {
     let again = sandbox.one_shot().command("reader").plan().unwrap();
     assert_eq!(access(&again, &input), FilesystemDecision::Deny);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_standard_reads_system_tools_without_the_whole_configuration_tree() {
+    use cageforge::{Sandbox, SystemAccess};
+
+    let temporary = tempfile::tempdir().unwrap();
+    let plan = |access| {
+        Sandbox::builder()
+            .workspace(temporary.path())
+            .system_access(access)
+            .build()
+            .unwrap()
+            .one_shot()
+            .command("/bin/sh")
+            .plan()
+            .unwrap()
+    };
+    let standard = plan(SystemAccess::Standard);
+    let minimal = plan(SystemAccess::Minimal);
+    let custom = plan(SystemAccess::Custom);
+    for path in [
+        "/sbin",
+        "/etc/ssl/certs",
+        "/nix/store",
+        "/run/current-system/sw",
+    ]
+    .map(Path::new)
+    {
+        if path.is_dir() {
+            let target = path.canonicalize().unwrap();
+            let expected = if target == path
+                || target.starts_with("/nix/store")
+                || (path == Path::new("/sbin") && target == Path::new("/usr/sbin"))
+            {
+                FilesystemDecision::Read
+            } else {
+                FilesystemDecision::Deny
+            };
+            assert_eq!(access(&standard, path), expected, "{path:?}");
+        }
+        assert_eq!(access(&minimal, path), FilesystemDecision::Deny);
+        assert_eq!(access(&custom, path), FilesystemDecision::Deny);
+    }
+    for path in ["/etc/passwd", "/etc/ssl/private", "/home", "/tmp"] {
+        assert_eq!(access(&standard, Path::new(path)), FilesystemDecision::Deny);
+    }
+}
+
+#[cfg(all(target_os = "linux", feature = "config", feature = "embedded-helpers"))]
+#[test]
+#[ignore = "run in the native Linux QEMU suite"]
+fn linux_session_lifetime() {
+    use cageforge::{
+        Config, FilesystemCapability, FilesystemOperation, GrantAuthority, PermissionScope,
+        PermissionSet, PlatformId, PreflightIdentity, Sandbox, SystemAccess,
+    };
+    use std::fs;
+    use std::io::{BufRead, BufReader, Read};
+
+    let temporary = tempfile::tempdir().unwrap();
+    let project = temporary.path().join("work");
+    fs::create_dir(&project).unwrap();
+    let input = temporary.path().join("shared");
+    fs::write(&input, "first").unwrap();
+    let config = Config::from_toml(include_str!(
+        "../../cageforge-config/examples/permission-on-demand.toml"
+    ))
+    .unwrap();
+    let base = Sandbox::from_profile(&config.resolve("tool").unwrap(), &project, None).unwrap();
+    let reader = Sandbox::builder()
+        .workspace(&project)
+        .read(&input)
+        .system_access(SystemAccess::Standard)
+        .build()
+        .unwrap();
+    // This test runs alone in the VM. Track only the two sealed executables.
+    let snapshots = || {
+        fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .filter_map(|entry| fs::read_link(entry.ok()?.path()).ok())
+            .filter(|path| {
+                path.as_os_str()
+                    .as_encoded_bytes()
+                    .starts_with(b"/memfd:cageforge-executable ")
+            })
+            .count()
+    };
+    let before = snapshots();
+    let (restricted, sibling) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| base.start().unwrap());
+        let second = base.start().unwrap();
+        (first.join().unwrap(), second)
+    });
+    assert_eq!(snapshots(), before + 2);
+    sibling.shutdown().unwrap();
+    assert_eq!(snapshots(), before + 2);
+    let allowed = reader.start().unwrap();
+    assert_eq!(snapshots(), before + 4);
+    let read = || restricted.command("/usr/bin/cat").arg(&input);
+    assert!(!read().output().unwrap().status.success());
+    let allowed_read = || {
+        allowed
+            .command("/usr/bin/cat")
+            .arg(&input)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(allowed_read().stdout, b"first");
+    fs::rename(&input, temporary.path().join("old")).unwrap();
+    fs::write(&input, "second").unwrap();
+    assert_eq!(allowed_read().stdout, b"second");
+    assert!(!read().output().unwrap().status.success());
+    let check = allowed
+        .command("/bin/sh")
+        .args([
+            "-c",
+            "test -d /etc/ssl/certs && test ! -e /etc/passwd && test ! -e /etc/ssl/private",
+        ])
+        .output()
+        .unwrap();
+    assert!(check.status.success());
+
+    let identity = PreflightIdentity::new(
+        "host",
+        "1",
+        "a".repeat(64),
+        "b".repeat(64),
+        PlatformId::current().unwrap(),
+        std::env::consts::ARCH,
+    );
+    let command = read().plan().unwrap();
+    let plan = command.preflight(identity.clone()).unwrap();
+    let extra = PermissionSet::new().with_filesystem(
+        FilesystemCapability::new(FilesystemOperation::Read, input.to_str().unwrap()).unwrap(),
+    );
+    let request = plan
+        .request_escalation(extra.clone(), "read one input")
+        .unwrap();
+    let grant = GrantAuthority::new()
+        .approve_escalation(request.request(), extra, PermissionScope::Launch, None)
+        .unwrap();
+    let mut approved = command
+        .into_escalated(identity, &request, grant)
+        .unwrap()
+        .launch()
+        .unwrap();
+    let mut result = String::new();
+    approved
+        .take_stdout()
+        .unwrap()
+        .read_to_string(&mut result)
+        .unwrap();
+    assert!(approved.wait().unwrap().success());
+    assert_eq!(result, "second");
+    assert!(!read().output().unwrap().status.success());
+
+    // Hold the first namespace open. A second command in this same session must
+    // have a separate mount namespace even when the policy is unchanged.
+    let mut held = restricted
+        .command("/bin/sh")
+        .args(["-c", "/usr/bin/readlink /proc/self/ns/mnt && sleep 60"])
+        .spawn()
+        .unwrap();
+    let mut pipe = BufReader::new(held.take_stdout().unwrap());
+    let other = restricted
+        .command("/usr/bin/readlink")
+        .arg("/proc/self/ns/mnt")
+        .output()
+        .unwrap();
+    assert!(other.status.success() && !other.stdout.is_empty());
+    let mut id = Vec::new();
+    pipe.read_until(b'\n', &mut id).unwrap();
+    assert!(id.starts_with(b"mnt:["));
+    assert_ne!(id, other.stdout);
+    let deferred = read();
+    let mut survivor = allowed.command("/bin/sleep").arg("60").spawn().unwrap();
+    restricted.shutdown().unwrap();
+    restricted.shutdown().unwrap();
+    assert!(held.wait().is_err());
+    assert!(matches!(deferred.spawn(), Err(RunError::SessionClosed)));
+    assert!(survivor.try_wait().unwrap().is_none());
+    assert_eq!(allowed_read().stdout, b"second");
+    assert_eq!(
+        reader
+            .one_shot()
+            .command("/usr/bin/cat")
+            .arg(input)
+            .output()
+            .unwrap()
+            .stdout,
+        b"second"
+    );
+    allowed.shutdown().unwrap();
+    assert!(survivor.wait().is_err());
+    assert_eq!(snapshots(), before + 2);
+    drop(allowed);
+    drop(reader);
+    assert_eq!(snapshots(), before);
+}

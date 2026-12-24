@@ -48,6 +48,11 @@ echo 'Running cageforge-linux tests with all features.'
 cargo test -p cageforge-linux --all-features --locked
 
 cargo test -p cageforge --no-default-features --locked
+# Run the facade with real helper snapshots inside the isolated guest.
+cargo test --locked -p cageforge --features config --test launch --no-run
+timeout 180 cargo test --locked -p cageforge --features config --test launch \
+    linux_session_lifetime -- --ignored --exact --color never --format pretty |
+    awk '{ print } /^test result: ok[.] 1 passed; 0 failed; 0 ignored;/ { passed++ } END { exit (passed != 1) }'
 
 echo 'Running the CLI checks with the config feature.'
 cargo clippy -p cageforge-cli --no-default-features --features config --all-targets --locked -- -D warnings
