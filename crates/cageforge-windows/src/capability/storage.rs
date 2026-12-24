@@ -49,6 +49,29 @@ struct LocalSecurityDescriptor(PSECURITY_DESCRIPTOR);
 type Result<T> = std::result::Result<T, DatabaseError>;
 
 impl ProtectedDatabase {
+    #[allow(dead_code)] // Elevated setup never reuses launch snapshots.
+    pub(crate) fn image_len(&self) -> Option<usize> {
+        self.file.metadata().ok()?.len().try_into().ok()
+    }
+
+    /// Read through the verified handle only, under the SQLite transaction.
+    /// A short, failed or inconsistent read cannot confirm an image.
+    #[allow(dead_code)] // Elevated setup never reuses launch snapshots.
+    pub(crate) fn visit_image(&self, mut visit: impl FnMut(&[u8]) -> bool) -> Option<()> {
+        use std::os::windows::fs::FileExt;
+        let length = self.file.metadata().ok()?.len();
+        let mut buffer = vec![0u8; 256 * 1024];
+        let mut offset = 0;
+        while offset < length {
+            let n = self.file.seek_read(&mut buffer, offset).ok()?;
+            if n == 0 || !visit(&buffer[..n]) {
+                return None;
+            }
+            offset += n as u64;
+        }
+        (offset == length && self.file.metadata().ok()?.len() == length).then_some(())
+    }
+
     #[allow(dead_code)] // Only the runtime reopens launch snapshots.
     pub(crate) fn identity(&self) -> Result<(u32, u32, u32)> {
         single_link_identity(&self.file)

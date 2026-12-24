@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/cli.rs
+expression: help
+---
+Restore project permissions. Keep the Windows installation
+
+Usage: cageforge-cli setup prune [OPTIONS]
+
+Options:
+      --diagnostic-format <FORMAT>  Report as human or json [default: human]
+      --project <ID>                Use a project ID from setup stats
+      --all                         Restore all projects, including imported state
+      --diagnostic-trace[=<MODE>]   Trace failures (compact) or all events (full)
+      --diagnostic-file <PATH>      Write reports to a new file instead of stderr
+      --dry-run                     Show the number of planned changes without changing permissions
+      --diagnostic-log <PATH>       Append live events as JSON Lines
+      --color <COLOR>               Color (auto, always or never) [default: auto]
+  -h, --help                        Print help

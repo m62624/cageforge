@@ -41,6 +41,27 @@ pub(crate) struct CapabilityState {
     pub(crate) materialized_objects: Vec<MaterializedObject>,
     pub(crate) pending_materialization: Option<PendingMaterialization>,
     pub(crate) pending_materialization_removal: Option<PendingMaterializationRemoval>,
+    #[serde(default)]
+    pub(crate) projects: Vec<ProjectUse>,
+    #[serde(default = "legacy_ownership")]
+    pub(crate) unassigned: bool,
+}
+
+// Legacy JSON snapshots do not have the ownership field. The initial
+// checkpoint and new journal frames always carry an explicit value.
+fn legacy_ownership() -> bool {
+    true
+}
+
+/// One edge per directory and filesystem policy. Explicit file ACLs already
+/// record membership through the policy SID. Never persist file contents.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct ProjectUse {
+    pub(crate) root: PathBuf,
+    pub(crate) identity: PersistedFileIdentity,
+    pub(crate) profile: String,
+    pub(crate) package: String,
+    pub(crate) capability: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -339,7 +360,20 @@ impl CapabilityState {
     }
 
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self, CapabilityStateError> {
-        Self::replay(bytes)
+        let mut state = Self::replay(bytes)?;
+        // A released JSON journal has no evidence of project ownership.
+        if state.entries.is_empty()
+            && state.acl_objects.is_empty()
+            && state.named_pipe_acls.is_empty()
+            && state.materialized_objects.is_empty()
+            && state.pending_acl_mutation.is_none()
+            && state.pending_inherited_acl_release.is_none()
+            && state.pending_materialization.is_none()
+            && state.pending_materialization_removal.is_none()
+        {
+            state.unassigned = false;
+        }
+        Ok(state)
     }
 
     #[cfg(test)]
@@ -373,6 +407,27 @@ impl CapabilityState {
         let namespace = canonical_sid(&self.namespace_sid)?;
         if namespace != self.namespace_sid {
             return Err(CapabilityStateError::NonCanonicalSid);
+        }
+        let mut associations = BTreeSet::new();
+        let profiles: BTreeSet<_> = self
+            .entries
+            .iter()
+            .map(|entry| &entry.profile_sha256)
+            .collect();
+        for project in &self.projects {
+            validate_root(&project.root)?;
+            validate_profile_identity(&project.profile)?;
+            validate_profile_identity(&project.package)?;
+            if !profiles.contains(&project.profile)
+                || !associations.insert((
+                    project.identity.key(),
+                    &project.profile,
+                    &project.package,
+                    project.capability,
+                ))
+            {
+                return Err(CapabilityStateError::DuplicateAuthority);
+            }
         }
         let mut identities = BTreeSet::new();
         let mut sids = BTreeSet::new();

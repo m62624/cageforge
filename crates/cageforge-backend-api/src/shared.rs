@@ -52,7 +52,7 @@ impl Drop for Lease<'_> {
 }
 
 impl SharedChild {
-    /// Takes ownership of a child returned by [`crate::DynSandbox`].
+    /// Takes ownership of a child returned by [`crate::Backend`].
     pub fn new(mut child: Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>) -> Self {
         Self {
             id: child.id(),

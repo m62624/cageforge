@@ -57,6 +57,11 @@ pub(crate) enum RunnerMessage {
         remote_port: u16,
         allowed: bool,
     },
+    SessionSpawn {
+        request: RunnerSpawnRequest,
+    },
+    EndSession,
+    SessionClosed,
     Spawn {
         request: RunnerSpawnRequest,
     },
@@ -257,6 +262,9 @@ impl RunnerMessage {
             Self::ProxyPeerListening { .. } => "proxy_peer_listening",
             Self::ProxyPeerConnection { .. } => "proxy_peer_connection",
             Self::ProxyPeerVerdict { .. } => "proxy_peer_verdict",
+            Self::SessionSpawn { .. } => "session_spawn",
+            Self::EndSession => "end_session",
+            Self::SessionClosed => "session_closed",
             Self::Spawn { .. } => "spawn",
             Self::Suspended { .. } => "suspended",
             Self::ResumeVerified { .. } => "resume_verified",

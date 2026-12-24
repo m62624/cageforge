@@ -128,7 +128,7 @@ fn documented_tool_profiles_are_file_only_and_preserve_permissions() {
     use cageforge::{
         EnvironmentSpec,
         FilesystemDecision::{Deny, Read, Write},
-        NetworkMode, PermissionMode, Preset, SandboxRuntime,
+        NetworkMode, PermissionMode, Preset, Sandbox,
     };
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -156,7 +156,7 @@ fn documented_tool_profiles_are_file_only_and_preserve_permissions() {
         let profile = config
             .resolve_for_platform(name, PlatformId::current().unwrap())
             .unwrap();
-        let runtime = SandboxRuntime::from_profile(&profile, root, None).unwrap();
+        let runtime = Sandbox::from_profile(&profile, root, None).unwrap();
         assert_eq!(runtime.template(), profile.command());
         let default = runtime.plan(Vec::new()).unwrap();
         assert_eq!(default.command().command().program(), program);

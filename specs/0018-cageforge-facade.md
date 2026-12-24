@@ -26,10 +26,30 @@ without starting a child.
 
 ## One command or a reusable policy
 
+`SandboxBuilder::build` creates an immutable `Sandbox`. Start a `Session` with
+`sandbox.start()`. A session owns its backend lease and active commands. It
+reuses the approved configuration. Each command has a new process tree,
+streams, time limit and native controls. Stop admission before shutdown.
+Wait for pending launches, terminate remaining children, then release resources.
+Retry a failed shutdown without reopening the session. A saved command or plan
+cannot start after shutdown. Closing one session leaves all others active.
+
+Use `sandbox.one_shot()` for a single independent command. Its launch consumes
+the selection. `Command::spawn` returns `Child`. `Command::output` returns `Output`.
+`NativeBackend` selects the implementation for this OS.
+
+`SystemAccess::Minimal` selects the existing runtime roots. `Standard` adds
+system tools. `Custom` starts with no implicit system paths. Add absolute
+paths with `system_read`. Profiles select the same set through
+`runtime.system_access` and `runtime.system_paths`. A new mode or a new list
+resets inherited additions. The runtime selector must grant read access.
+Keep workspace rules, executable mapping, network access and explicit denials
+separate. Never infer more access from program arguments.
+
 `Cageforge::command` starts with core environment variables, read access to
 the platform runtime and current workspace, no writes and no network access.
 Relative rules resolve against the selected workspace. A builder creates an
-immutable runtime. Commands on that runtime can replace argv but cannot add
+immutable sandbox. Commands on that sandbox can replace argv but cannot add
 permissions. Keep policy, context, command and gateway together for launch.
 
 With the `config` feature, `Preset` selects a general access policy
@@ -49,7 +69,7 @@ profiles requiring host approval. Hosts issuing grants use the explicit
 preflight API below. Grant identity must cover the actual selected executable
 and the same document bytes that were parsed.
 
-`SandboxCommand::plan` and `SandboxRuntime::plan` bind the selected command
+`Command::plan` and `Sandbox::plan` bind the selected command
 to its original paths and host ceiling. `LaunchPlan::preflight` requests the
 actual program, including replacements. `into_authorized` validates a grant
 against a freshly derived request and returns `AuthorizedLaunch`. The
@@ -111,8 +131,8 @@ separate host ceiling use the [composition API](0010-policy-composition.md) dire
 
 ## Execution
 
-`DynSandbox::launch` combines backend-bound preparation and spawn. The
-concrete `Sandbox` API exposes the two steps separately. A shared backend can
+`Backend::launch` combines backend-bound preparation and spawn. The
+concrete `PreparedExecution` API exposes the two steps separately. A shared backend can
 serve independent requests concurrently. Use [SharedChild](0011-backend-api-contract.md) when control
 and pipe operations run on separate threads. The public API is synchronous.
 

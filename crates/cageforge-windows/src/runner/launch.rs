@@ -5,8 +5,8 @@
 use std::ffi::c_void;
 use std::fs::File;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use thiserror::Error;
@@ -45,11 +45,22 @@ use crate::setup::verification::open_verified_credentials;
 
 const RUNNER_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
+#[derive(Default)]
+pub(crate) struct SessionRunner(Mutex<Option<RunnerLaunch>>);
+
 pub(crate) struct RunnerLaunch {
+    target: Option<ReturnTarget>,
+    idle: bool,
     request: Option<File>,
     response: Option<File>,
     pub(crate) job_handle: u64,
     boundary: Arc<BoundaryTerminator>,
+}
+
+struct ReturnTarget {
+    pool: Weak<SessionRunner>,
+    directory: PathBuf,
+    tag: String,
 }
 
 struct SuspendedRunner {
@@ -154,6 +165,83 @@ pub(crate) enum RunnerLaunchError {
 }
 
 impl RunnerLaunch {
+    pub(crate) fn for_command(
+        resources: &PinnedRunnerResources,
+        setup: &WindowsSetupDetails,
+        directory: &Path,
+        account: RunnerAccount,
+        session: Option<&Arc<SessionRunner>>,
+        tag: &str,
+    ) -> Result<Self, RunnerLaunchError> {
+        let Some(pool) = session else {
+            return Self::start(resources, setup, directory, account);
+        };
+        let idle = pool.0.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(mut launch) = idle
+            && launch.target.as_ref().is_some_and(|key| {
+                key.directory.as_os_str() == directory.as_os_str() && key.tag == tag
+            })
+            && launch.boundary.wait_runner(Duration::ZERO)?.is_none()
+            && let Some(boundary) = Arc::get_mut(&mut launch.boundary)
+        {
+            resources.verify_launch_security(setup.owner_sid(), setup.accounts().group_sid())?;
+            let _credentials = open_verified_credentials(setup)?;
+            launch.idle = false;
+            launch.job_handle = boundary.renew_job()?;
+            return Ok(launch);
+        }
+        let mut launch = Self::start(resources, setup, directory, account)?;
+        launch.target = Some(ReturnTarget {
+            pool: Arc::downgrade(pool),
+            directory: directory.to_owned(),
+            tag: tag.to_owned(),
+        });
+        Ok(launch)
+    }
+
+    pub(super) fn persistent(&self) -> bool {
+        self.target.is_some()
+    }
+
+    pub(super) fn park(mut self, response: File) {
+        self.response = Some(response);
+        self.idle = true;
+        if let Some(pool) = self
+            .target
+            .as_ref()
+            .and_then(|target| target.pool.upgrade())
+            && let Ok(mut slot) = pool.0.lock()
+            && slot.is_none()
+        {
+            *slot = Some(self);
+        }
+    }
+
+    pub(super) fn put_request(&mut self, request: File) {
+        self.request = Some(request);
+    }
+
+    fn close_idle(&mut self) -> Option<()> {
+        use super::session::{RunnerHandshakePhase, read_frame_until};
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let response = self.response.as_mut()?;
+        let mut read =
+            || read_frame_until(response, deadline, RunnerHandshakePhase::Readiness).ok();
+        if !matches!(read()?, RunnerMessage::Ready) {
+            return None;
+        }
+        write_frame(self.request.as_mut()?, RunnerMessage::EndSession).ok()?;
+        if !matches!(read()?, RunnerMessage::SessionClosed) {
+            return None;
+        }
+        self.boundary
+            .wait_runner(Duration::from_secs(5))
+            .ok()
+            .flatten()
+            .filter(|&code| code == 0)
+            .map(|_| ())
+    }
+
     pub(crate) fn start(
         runner_resources: &PinnedRunnerResources,
         setup: &WindowsSetupDetails,
@@ -228,6 +316,8 @@ impl RunnerLaunch {
         let boundary = Arc::new(BoundaryTerminator::new(job, &runner.process)?);
         runner.released = true;
         Ok(Self {
+            target: None,
+            idle: false,
             request: Some(request),
             response: Some(response.into_file()),
             job_handle,
@@ -254,7 +344,9 @@ impl RunnerLaunch {
 
 impl Drop for RunnerLaunch {
     fn drop(&mut self) {
-        let _ = self.boundary.terminate(125);
+        if !self.idle || self.close_idle().is_none() {
+            let _ = self.boundary.terminate(125);
+        }
     }
 }
 

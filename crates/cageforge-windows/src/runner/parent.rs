@@ -171,6 +171,18 @@ impl BoundaryTerminator {
         })
     }
 
+    // Only an exclusively owned runner can leave the idle slot. An old
+    // watchdog or process owner must never be able to signal the next Job.
+    pub(super) fn renew_job(&mut self) -> Result<u64, ParentBoundaryError> {
+        let job = ParentJob::new()?;
+        let handle = job.duplicate_assign_only_into(self.runner_process.as_raw_handle())?;
+        *self
+            .job
+            .get_mut()
+            .map_err(|_| ParentBoundaryError::StatePoisoned)? = Some(job);
+        Ok(handle)
+    }
+
     pub(crate) fn terminate(&self, exit_code: u32) -> Result<(), ParentBoundaryError> {
         let job_result = self.terminate_job(exit_code);
         let runner_result = self.terminate_runner(exit_code);

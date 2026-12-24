@@ -51,13 +51,16 @@ from cageforge import Cageforge, RuntimeContext
 workspace = Path.cwd()
 context = RuntimeContext(workspace)
 with Cageforge.from_toml_file(workspace / "log.toml", context=context) as sandbox:
-    with sandbox.launch() as child:
+    with sandbox.start() as session, session.launch() as child:
         while chunk := child.read_stdout(4096):
             print(chunk.decode("ascii"), end="")
         result = child.wait()
         if result.exit_code != 0:
             raise RuntimeError(f"Search exited with {result.exit_code}")
 ```
+
+Use `session.launch()` again for the next command. The session stops when its block ends.
+For a single command, use `with sandbox.one_shot().launch() as child:`.
 
 Expect `2:error: missing input`. This sample has a short ASCII log.
 For large jobs, read standard output and error concurrently.

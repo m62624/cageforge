@@ -97,6 +97,23 @@ class Cageforge private constructor(
         return SandboxProcess.fromHandle(process)
     }
 
+    /** Prepare an independent group of commands. */
+    fun start(): Session =
+        native.use { handle ->
+            val id = NativeBridge.nativeStartSession(handle)
+            try {
+                Session(Cageforge(id, nativeDirectory))
+            } catch (error: Throwable) {
+                NativeBridge.nativeCloseRuntime(id)
+                throw error
+            }
+        }
+
+    /** Use the resolved policy for a single process tree. */
+    fun oneShot(): OneShot = OneShot(this)
+
+    internal fun stopSession() = native.use(NativeBridge::nativeShutdownSession)
+
     /** Releases the native backend. Active processes must be closed first. */
     override fun close() = native.close()
 

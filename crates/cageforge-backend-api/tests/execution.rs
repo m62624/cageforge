@@ -15,15 +15,16 @@ use std::{
 };
 
 use cageforge_backend_api::{
-    BackendCapabilities, BackendContractError, BackendIdentity, BackendRequest, ChildStreams,
-    DiagnosticTraceRecorder, DynSandbox, LaunchWarning, PreparedBackendRequest, ProcessAccessError,
-    Sandbox, SandboxBackend, SandboxChild, SandboxExecutionError, TraceOperation, TraceOutcome,
+    Backend, BackendCapabilities, BackendContractError, BackendIdentity, BackendRequest,
+    ChildStreams, DiagnosticTraceRecorder, LaunchWarning, PreparedBackendRequest,
+    PreparedExecution, ProcessAccessError, SandboxBackend, SandboxChild, SandboxExecutionError,
+    TraceOperation, TraceOutcome,
 };
 use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec};
 use cageforge_policy::{PathResolutionContext, SandboxPolicy};
 use cageforge_policy_compose::{CompositionRequest, EffectiveSandbox, PolicyCeiling, compose};
 
-struct Backend {
+struct FixtureBackend {
     identity: BackendIdentity,
     capabilities: BackendCapabilities,
     state: Arc<State>,
@@ -58,7 +59,7 @@ enum FixtureError {
     Lifecycle,
 }
 
-impl SandboxBackend for Backend {
+impl SandboxBackend for FixtureBackend {
     fn identity(&self) -> &BackendIdentity {
         &self.identity
     }
@@ -68,7 +69,7 @@ impl SandboxBackend for Backend {
     }
 }
 
-impl Sandbox for Backend {
+impl PreparedExecution for FixtureBackend {
     type Child = Child;
     type Error = FixtureError;
 
@@ -193,8 +194,8 @@ fn inputs(program: &str) -> (CommandRequest, EffectiveSandbox, PathResolutionCon
     (command, effective, context)
 }
 
-fn backend(request: BackendRequest<'_>) -> Backend {
-    Backend {
+fn backend(request: BackendRequest<'_>) -> FixtureBackend {
+    FixtureBackend {
         identity: BackendIdentity::new(),
         capabilities: request.required_capabilities(),
         state: Arc::new(State::default()),
@@ -224,7 +225,7 @@ fn dynamic_launch_rejects_unsupported_capabilities_before_spawn() {
     let request = BackendRequest::new(&command, &effective);
     let mut backend = backend(request);
     backend.capabilities = BackendCapabilities::new();
-    let dynamic: &dyn DynSandbox = &backend;
+    let dynamic: &dyn Backend = &backend;
     let error = dynamic
         .launch_with_warnings(request, &context, None, &mut |_| {
             panic!("rejected preparation emitted a warning")
@@ -249,7 +250,7 @@ fn dynamic_spawn_preserves_native_error_type() {
     let request = BackendRequest::new(&command, &effective);
     let backend = backend(request);
     backend.state.fail_spawn.store(true, Ordering::SeqCst);
-    let dynamic: Box<dyn DynSandbox> = Box::new(backend);
+    let dynamic: Box<dyn Backend> = Box::new(backend);
     let error = dynamic
         .launch(request, &context)
         .err()
@@ -276,7 +277,7 @@ fn dynamic_launch_trace_observes_each_public_step_once() {
         }
         backend.state.fail_spawn.store(fail_spawn, Ordering::SeqCst);
         let mut recorder = DiagnosticTraceRecorder::new(Default::default());
-        let dynamic: &dyn DynSandbox = &backend;
+        let dynamic: &dyn Backend = &backend;
         let result = dynamic.launch_with_trace(request, &context, &mut recorder);
         let trace = recorder.finish();
         let mut expected = vec![
@@ -488,7 +489,7 @@ fn shared_dynamic_backend_keeps_concurrent_requests_and_child_ownership_separate
     let (command, effective, _) = inputs("template");
     let backend = backend(BackendRequest::new(&command, &effective));
     let state = Arc::clone(&backend.state);
-    let shared: Arc<dyn DynSandbox> = Arc::new(backend);
+    let shared: Arc<dyn Backend> = Arc::new(backend);
     let (sender, receiver) = mpsc::channel();
     thread::scope(|scope| {
         for index in 0..8 {

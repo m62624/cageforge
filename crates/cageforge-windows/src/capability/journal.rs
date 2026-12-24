@@ -42,6 +42,7 @@ pub(crate) enum Record {
     Resolved {
         applied: bool,
     },
+    Project(super::ProjectUse),
 }
 
 /// A one-way cleanup under the uninstall lock. Never install a replacement
@@ -218,6 +219,7 @@ impl CapabilityState {
             && self.pending_materialization.is_none()
             && self.pending_materialization_removal.is_none();
         match record {
+            Record::Project(project) if idle => self.projects.push(project),
             Record::Authorities(entries) if idle && !entries.is_empty() => {
                 for entry in entries {
                     let key = entry_key(&entry);

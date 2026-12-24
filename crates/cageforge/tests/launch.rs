@@ -253,3 +253,187 @@ fn file_launch_rechecks_the_selected_program_and_never_skips_preflight() {
         &[std::env::current_dir().unwrap()]
     );
 }
+
+#[test]
+fn system_roots_are_opt_in_and_custom_respects_explicit_rules() {
+    use cageforge::{Sandbox, SystemAccess};
+    let temp = tempfile::tempdir().unwrap();
+    let plan = |selection| {
+        Sandbox::builder()
+            .workspace(temp.path().join("project"))
+            .system_access(selection)
+            .read(temp.path().join("tools"))
+            .build()
+            .unwrap()
+            .one_shot()
+            .command("tool")
+            .plan()
+            .unwrap()
+    };
+    let minimal = plan(SystemAccess::Minimal);
+    let standard = plan(SystemAccess::Standard);
+    let custom = plan(SystemAccess::Custom);
+    assert!(!minimal.context().minimal_paths().is_empty());
+    assert!(custom.context().minimal_paths().is_empty());
+    for path in minimal.context().minimal_paths() {
+        assert_eq!(access(&standard, path), FilesystemDecision::Read);
+        assert_eq!(access(&custom, path), FilesystemDecision::Deny);
+    }
+    for config in [minimal, standard, custom] {
+        assert_eq!(
+            access(&config, &temp.path().join("tools/tool")),
+            FilesystemDecision::Read
+        );
+        assert_eq!(
+            access(&config, &temp.path().join("unrelated")),
+            FilesystemDecision::Deny
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "config")]
+fn runtime_selection_cannot_inherit_a_system_write_rule() {
+    let config = cageforge::Config::from_toml(
+        r#"
+        [profiles.base.filesystem]
+        mode = "restricted"
+        rules = [{target="minimal",access="write"}]
+        [profiles.child]
+        inherits = ["base"]
+        [profiles.child.runtime]
+        system_access = "standard"
+    "#,
+    )
+    .unwrap();
+    assert!(config.resolve("child").is_err());
+}
+
+#[test]
+#[cfg(feature = "config")]
+fn profile_inherits_system_access_and_can_reset_it() {
+    use cageforge::{Config, Sandbox, SystemAccess};
+    let config = Config::from_toml(
+        r#"
+        [profiles.base.runtime]
+        system_access = "standard"
+        [profiles.base.filesystem]
+        mode = "restricted"
+        rules = [{target="minimal",access="read"}]
+        [profiles.child]
+        inherits = ["base"]
+        [profiles.empty]
+        inherits = ["base"]
+        [profiles.empty.runtime]
+        system_access = "custom"
+    "#,
+    )
+    .unwrap();
+    let child = config.resolve("child").unwrap();
+    assert_eq!(child.system_access(), SystemAccess::Standard);
+    let custom = config.resolve("empty").unwrap();
+    assert_eq!(custom.system_access(), SystemAccess::Custom);
+    let plan = Sandbox::from_profile(&custom, &std::env::current_dir().unwrap(), None)
+        .unwrap()
+        .one_shot()
+        .command("tool")
+        .plan()
+        .unwrap();
+    assert!(plan.context().minimal_paths().is_empty());
+}
+
+#[test]
+fn explicit_system_paths_do_not_change_workspace_permissions() {
+    use cageforge::{Sandbox, SystemAccess};
+    let temp = tempfile::tempdir().unwrap();
+    let tools = temp.path().join("tools");
+    let project = temp.path().join("project");
+    let plan = Sandbox::builder()
+        .workspace(&project)
+        .system_access(SystemAccess::Custom)
+        .system_read(&tools)
+        .system_read(&tools)
+        .build()
+        .unwrap()
+        .one_shot()
+        .command("tool")
+        .plan()
+        .unwrap();
+    assert_eq!(plan.context().minimal_paths(), std::slice::from_ref(&tools));
+    assert_eq!(access(&plan, &project), FilesystemDecision::Read);
+    assert_eq!(access(&plan, &tools), FilesystemDecision::Read);
+    assert_eq!(access(&plan, temp.path()), FilesystemDecision::Deny);
+    assert!(
+        Sandbox::builder()
+            .system_read("../outside")
+            .build()
+            .is_err()
+    );
+}
+
+#[test]
+#[cfg(feature = "config")]
+fn one_command_expansion_rechecks_the_program_and_leaves_the_base_unchanged() {
+    use cageforge::{
+        Config, FilesystemCapability, FilesystemOperation, GrantAuthority, PermissionScope,
+        PermissionSet, PlatformId, PreflightIdentity, Sandbox,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let input = temp.path().join("extra");
+    let config = Config::from_toml(
+        r#"
+        [profiles.tool]
+        workspace_roots = { "." = true }
+        [profiles.tool.approval]
+        mode = "on-demand"
+        [profiles.tool.filesystem]
+        mode = "restricted"
+        rules = [{target="workspace-root",access="read"}]
+        [profiles.tool.network]
+        mode = "disabled"
+    "#,
+    )
+    .unwrap();
+    let profile = config.resolve("tool").unwrap();
+    let sandbox = Sandbox::from_profile(&profile, &project, None).unwrap();
+    let identity = PreflightIdentity::new(
+        "host",
+        "1",
+        "a".repeat(64),
+        "b".repeat(64),
+        PlatformId::current().unwrap(),
+        std::env::consts::ARCH,
+    );
+    let command = sandbox.one_shot().command("reader").plan().unwrap();
+    assert_eq!(access(&command, &input), FilesystemDecision::Deny);
+    let plan = command.preflight(identity.clone()).unwrap();
+    let extra = PermissionSet::new().with_filesystem(
+        FilesystemCapability::new(FilesystemOperation::Read, input.to_str().unwrap()).unwrap(),
+    );
+    let request = plan
+        .request_escalation(extra.clone(), "read one input")
+        .unwrap();
+    let grant = GrantAuthority::new()
+        .approve_escalation(request.request(), extra, PermissionScope::Launch, None)
+        .unwrap();
+    let other = sandbox.one_shot().command("different").plan().unwrap();
+    assert!(matches!(
+        other.into_escalated(identity.clone(), &request, grant.clone()),
+        Err(RunError::Preflight(
+            cageforge::PreflightError::GrantMismatch
+        ))
+    ));
+    let approved = command.into_escalated(identity, &request, grant).unwrap();
+    let policy = approved.request().sandbox();
+    let context = policy.path_context(approved.context()).unwrap();
+    assert_eq!(
+        policy
+            .filesystem()
+            .access_for_path(&input, &context)
+            .unwrap(),
+        FilesystemDecision::Read
+    );
+    let again = sandbox.one_shot().command("reader").plan().unwrap();
+    assert_eq!(access(&again, &input), FilesystemDecision::Deny);
+}

@@ -42,6 +42,37 @@ object WindowsSetup {
         NativeBridge.nativeWindowsVerify(NativeLoader.load().toString())
     }
 
+    /** Read the persistent project list without changing permissions. */
+    @JvmStatic
+    fun stats(): WindowsSetupStats {
+        requireWindows()
+        val raw = NativeBridge.nativeWindowsStats(NativeLoader.load().toString())
+        val projects = raw.drop(3).chunked(3).map { WindowsProject(it[0], it[1], it[2].toLong()) }
+        return WindowsSetupStats(raw[0].toLong(), raw[1].toLong(), raw[2].toBooleanStrict(), projects)
+    }
+
+    /** Restore permissions for one project. Use dryRun to preview the changes. */
+    @JvmStatic
+    @JvmOverloads
+    fun prune(
+        project: String,
+        dryRun: Boolean = false,
+    ): WindowsPruneReport = cleanup(project, dryRun)
+
+    /** Restore all projects and keep the installation. */
+    @JvmStatic
+    @JvmOverloads
+    fun pruneAll(dryRun: Boolean = false): WindowsPruneReport = cleanup(null, dryRun)
+
+    private fun cleanup(
+        project: String?,
+        dryRun: Boolean,
+    ): WindowsPruneReport {
+        requireWindows()
+        val raw = NativeBridge.nativeWindowsPrune(NativeLoader.load().toString(), project, project == null, dryRun)
+        return WindowsPruneReport(raw[0].toLong(), raw[1].toLong())
+    }
+
     /** Removes the owner-scoped Windows Cageforge boundary. */
     @JvmStatic
     fun uninstall() {
@@ -62,3 +93,12 @@ enum class WindowsSetupState {
     STALE,
     READY,
 }
+
+/** Registered project and number of distinct policies. */
+data class WindowsProject(val id: String, val root: String, val profiles: Long)
+
+/** Protected journal size and ownership information. */
+data class WindowsSetupStats(val databaseBytes: Long, val objects: Long, val unassigned: Boolean, val projects: List<WindowsProject>)
+
+/** Planned or verified changes to managed objects. */
+data class WindowsPruneReport(val restored: Long, val shared: Long)

@@ -7,12 +7,12 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cageforge_backend_api::{
     BackendCapabilities, BackendCapability, BackendIdentity, BackendRequest,
-    PreparedBackendRequest, Sandbox, SandboxBackend,
+    PreparedBackendRequest, PreparedExecution, SandboxBackend,
 };
 use cageforge_command::{
     CoreEnvironment, EnvironmentBase, EnvironmentInput, EnvironmentNameKey, TimeoutPolicy,
@@ -29,7 +29,7 @@ use crate::filesystem::plan::{FilesystemPlan, FilesystemPlanError};
 use crate::local_ipc::recover_named_pipe_acls;
 use crate::network::{WindowsProxyIngress, WindowsProxyRoute};
 use crate::process::{WindowsChild, recover_failed_session_start};
-use crate::runner::launch::RunnerLaunch;
+use crate::runner::launch::{RunnerLaunch, SessionRunner};
 use crate::runner::protocol::RunnerAccount;
 use crate::runner::session::{PendingRunnerSpawnRequest, RunnerSession};
 use crate::setup::verification::{CheckedResources, PinnedRunnerResources, Verification};
@@ -47,8 +47,17 @@ pub struct WindowsBackend {
     setup: WindowsSetupDetails,
     capability_state: CapabilityStateStore,
     snapshot: Mutex<Option<LaunchSnapshot>>,
-    runner_resources: PinnedRunnerResources,
+    runner_resources: Arc<PinnedRunnerResources>,
+    session: Option<WindowsSession>,
     identity: BackendIdentity,
+}
+
+// Field order matters. End the idle runner before releasing the setup lease.
+struct WindowsSession {
+    runner: Arc<SessionRunner>,
+    tree: crate::filesystem::acl::TreeCache,
+    _cache: Arc<crate::capability::snapshot::CacheKey>,
+    _lease: crate::capability::store::CapabilityActiveLease,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,7 +101,8 @@ impl WindowsBackend {
             setup,
             capability_state,
             snapshot: Mutex::new(checked.snapshot),
-            runner_resources,
+            runner_resources: Arc::new(runner_resources),
+            session: None,
             identity: BackendIdentity::new(),
         })
     }
@@ -183,18 +193,33 @@ impl WindowsBackend {
         // Transfer ownership once. Release the mutex before blocking on the
         // cross-process lock or doing I/O. Other callers load independently.
         let snapshot = self.snapshot.lock().ok().and_then(|mut slot| slot.take());
-        let state = self
-            .capability_state
-            .begin_launch(snapshot)
-            .map_err(WindowsBackendError::filesystem_enforcement)?;
-        let filesystem = FilesystemPlan::lower(self, &prepared).map_err(map_filesystem_plan)?;
-        let enforcement = FilesystemAclEnforcement::apply(
-            &filesystem,
-            state,
-            self.setup.accounts().group_sid(),
-            mode != WindowsExecutionMode::Disabled,
-        )
-        .map_err(WindowsBackendError::filesystem_enforcement)?;
+        let scope = self
+            .session
+            .as_ref()
+            .filter(|_| mode == WindowsExecutionMode::Disabled && trace.is_none());
+        let directory = prepared.working_directory(self)?;
+        let enforce = |snapshot| {
+            let state = self
+                .capability_state
+                .begin_launch(snapshot)
+                .map_err(WindowsBackendError::filesystem_enforcement)?;
+            let filesystem = FilesystemPlan::lower(self, &prepared).map_err(map_filesystem_plan)?;
+            FilesystemAclEnforcement::apply(
+                &filesystem,
+                directory,
+                state,
+                self.setup.accounts().group_sid(),
+                mode != WindowsExecutionMode::Disabled,
+                scope.map(|scope| &scope.tree),
+            )
+            .map_err(WindowsBackendError::filesystem_enforcement)
+        };
+        let (mut enforcement, warm_after_checkpoint) = enforce(snapshot)?;
+        if warm_after_checkpoint {
+            // Own writes invalidate the observation. Establish a clean baseline
+            // before returning the first child. Never loop on a busy directory.
+            enforcement = enforce(None)?.0;
+        }
         let command = prepared.command_spec(self)?;
         let environment = self.environment_input(sandbox.environment().base())?;
         let mut environment = prepared.apply_environment(self, environment)?;
@@ -222,11 +247,14 @@ impl WindowsBackend {
             proxy,
             account,
         };
-        let launch = RunnerLaunch::start(
+        let reuse = scope.map(|scope| &scope.runner);
+        let launch = RunnerLaunch::for_command(
             &self.runner_resources,
             &self.setup,
-            prepared.working_directory(self)?,
+            directory,
             account,
+            reuse,
+            &request.package_tag,
         )
         .map_err(WindowsBackendError::runner_launch)?;
         let session = match RunnerSession::start(
@@ -304,7 +332,30 @@ impl fmt::Debug for WindowsBackend {
     }
 }
 
-impl Sandbox for WindowsBackend {
+impl PreparedExecution for WindowsBackend {
+    fn session_instance(
+        &self,
+    ) -> Result<Option<Arc<dyn cageforge_backend_api::Backend>>, Self::Error> {
+        let lease = self
+            .capability_state
+            .acquire_active_lease()
+            .map_err(WindowsBackendError::filesystem_enforcement)?;
+        Ok(Some(Arc::new(Self {
+            config: self.config.clone(),
+            setup: self.setup.clone(),
+            capability_state: self.capability_state.clone(),
+            snapshot: Mutex::new(self.snapshot.lock().ok().and_then(|mut slot| slot.take())),
+            runner_resources: self.runner_resources.clone(),
+            session: Some(WindowsSession {
+                runner: Arc::new(SessionRunner::default()),
+                tree: Default::default(),
+                _cache: self.capability_state.cache.enter(),
+                _lease: lease,
+            }),
+            identity: BackendIdentity::new(),
+        })))
+    }
+
     type Child = WindowsChild;
     type Error = WindowsBackendError;
 
