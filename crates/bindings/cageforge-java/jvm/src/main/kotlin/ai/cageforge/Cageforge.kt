@@ -13,6 +13,13 @@ enum class WindowsBackendMode {
     ACL,
 }
 
+/** Choose system files independently of workspace and IP permissions. */
+enum class SystemAccess {
+    STANDARD,
+    MINIMAL,
+    CUSTOM,
+}
+
 /** JVM facade over one reusable native Cageforge backend and resolved profile. */
 class Cageforge private constructor(
     handle: Long,
@@ -140,9 +147,18 @@ class Cageforge private constructor(
             windowsBackend: WindowsBackendMode = WindowsBackendMode.AUTO,
             windowsOsPipes: Boolean = false,
             windowsOsSockets: Boolean = false,
+            systemAccess: SystemAccess? = null,
+            systemPaths: List<Path> = emptyList(),
         ): String {
             NativeLoader.load()
-            return NativeBridge.nativePresetToml(name, windowsBackend.name.lowercase(), windowsOsPipes, windowsOsSockets)
+            return NativeBridge.nativeConfiguredPresetToml(
+                name,
+                windowsBackend.name.lowercase(),
+                windowsOsPipes,
+                windowsOsSockets,
+                systemAccess?.name?.lowercase(),
+                systemPaths.map { it.toString() }.toTypedArray(),
+            )
         }
 
         /** Open a built-in profile. The default is offline. */
@@ -154,7 +170,13 @@ class Cageforge private constructor(
             windowsBackend: WindowsBackendMode = WindowsBackendMode.AUTO,
             windowsOsPipes: Boolean = false,
             windowsOsSockets: Boolean = false,
-        ): Cageforge = fromToml(presetToml(name, windowsBackend, windowsOsPipes, windowsOsSockets), context = context)
+            systemAccess: SystemAccess? = null,
+            systemPaths: List<Path> = emptyList(),
+        ): Cageforge =
+            fromToml(
+                presetToml(name, windowsBackend, windowsOsPipes, windowsOsSockets, systemAccess, systemPaths),
+                context = context,
+            )
 
         /** Returns validated profile names in deterministic lexical order. */
         @JvmStatic

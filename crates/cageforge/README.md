@@ -78,6 +78,7 @@ fn main() -> Result<(), RunError> {
 The default `SystemAccess::Standard` includes system tools and libraries.
 Use `Minimal` for fewer paths or `Custom` to select all paths yourself.
 Add a read path with `.system_read(path)` in any mode.
+With the `config` feature, use `Preset::configured_toml` to export a preset with these settings.
 On Windows, `.windows_backend(WindowsBackendMode::Auto)` selects MXC when available.
 ACL and the MXC proxy require setup. Each engine rejects unsupported policies before launch.
 For [log.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml), enable the `config` feature.

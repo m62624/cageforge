@@ -87,9 +87,11 @@ For a custom Rust backend, supply the paths in `PathResolutionContext`.
 ## Additional files and runtime directories
 
 Use a read rule with `target = "runtime"` for the runtime. Select the paths in `[profiles.NAME.runtime]`.
+The `minimal` preset starts in the system runtime and has no workspace access.
 The default `system_access = "standard"` includes system tools and libraries.
 Use `"minimal"` for fewer system paths. Use `"custom"` to start with an empty set.
 Add absolute paths with `system_paths = ["/opt/tools"]`.
+For a CLI preset, use `--system-access` and repeat `--system-path PATH` for each extra path.
 A new list or mode replaces inherited additions. Workspace permissions stay separate.
 On Linux, `standard` adds the loader settings, time zone, OS release, `/sbin`, TLS certificates and available Nix system paths.
 On macOS, `standard` includes system tools, frameworks, and library directories under `/opt/homebrew` and `/usr/local`.

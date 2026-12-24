@@ -111,3 +111,24 @@ def test_preset_rejects_unknown_names() -> None:
         Cageforge.preset_toml("read-only")
     with pytest.raises(CageforgeConfigurationError):
         Cageforge.preset_toml(windows_backend="unknown")
+
+
+@pytest.mark.parametrize("access", ["standard", "minimal", "custom"])
+def test_preset_runtime_options(access: str, tmp_path: Path) -> None:
+    paths = [tmp_path / "tools #1", tmp_path / "tools [2]"]
+    source = Cageforge.preset_toml(
+        "standard-online", system_access=access, system_paths=paths, windows_backend="acl"
+    )
+    assert f'system_access = "{access}"' in source
+    assert 'backend = "acl"' in source
+    assert "tools #1" in source and "tools [2]" in source
+    Cageforge.check_toml(source)
+
+
+def test_preset_options_validate_paths_before_opening_a_runtime() -> None:
+    with pytest.raises(CageforgeConfigurationError):
+        Cageforge.preset_toml(system_access="unknown")
+    with pytest.raises(CageforgeConfigurationError) as caught:
+        Cageforge.from_preset(system_paths=["relative"])
+    assert caught.value.diagnostic_json is not None
+    assert "system_paths" in caught.value.diagnostic_json

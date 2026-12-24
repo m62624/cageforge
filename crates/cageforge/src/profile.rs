@@ -3,10 +3,11 @@
 //! Resolve a profile once for a host, then derive its approval request from
 //! the same paths, environment and policy ceiling as the base composition.
 
-use crate::runtime::{bind_policy, runtime_context};
+use crate::runtime::{bind_policy, platform_minimal_root, runtime_context};
 use crate::{
-    EffectiveSandbox, PathResolutionContext, PermissionMode, PolicyCeiling, PreflightAccessError,
-    PreflightError, PreflightIdentity, PreflightPlan, ResolvedProfile, RuntimeInputError,
+    AccessMode, EffectiveSandbox, FilesystemRule, PathResolutionContext, PathSelector,
+    PermissionMode, PolicyCeiling, PreflightAccessError, PreflightError, PreflightIdentity,
+    PreflightPlan, ResolvedProfile, RuntimeInputError,
 };
 use std::path::Path;
 
@@ -21,6 +22,7 @@ pub struct ProfileInputs<'a> {
 
 impl<'a> ProfileInputs<'a> {
     /// Resolves workspace roots against an absolute host directory.
+    /// A runtime-only profile defaults to the system runtime directory.
     /// Pass `None` for the platform's default minimal root. On Linux the
     /// runtime aliases also apply when the host supplies a custom root.
     pub fn resolve(
@@ -37,6 +39,22 @@ impl<'a> ProfileInputs<'a> {
             profile.system_access(),
             profile.system_paths(),
         )?;
+        // An exported minimal preset must work like SandboxBuilder. Resolve
+        // workspace roots first. Keep explicit command directories unchanged.
+        let runtime_read = FilesystemRule::new(PathSelector::runtime(), AccessMode::Read);
+        let context = if profile
+            .command()
+            .and_then(|cmd| cmd.working_directory())
+            .is_none()
+            && profile.policy().filesystem().entries() == [runtime_read]
+        {
+            let start = minimal_path
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| platform_minimal_root(current_directory));
+            context.with_current_directory(start)?
+        } else {
+            context
+        };
         let environment = profile
             .command()
             .map(|command| command.environment().clone())

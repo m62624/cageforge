@@ -51,6 +51,8 @@ Use `standard-online` or `workspace-online` only when the command needs
 direct IP access, including localhost and the local network.
 
 Use `--system-access` with `standard`, `minimal` or `custom` to select system files.
+Repeat `--system-path PATH` to add absolute read paths to a preset.
+For a configuration file, set `runtime.system_paths` in the file.
 
 Run `profile list` to see the names and `profile show build` to inspect a
 policy. To make a profile for your own tools, save the output of

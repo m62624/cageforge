@@ -517,23 +517,49 @@ impl Cageforge {
 
     /// Returns a built-in profile as TOML. This does not open a sandbox.
     #[staticmethod]
-    #[pyo3(signature=(name="standard", *, windows_backend="auto",windows_os_pipes=false,windows_os_sockets=false))]
+    #[pyo3(signature=(name="standard", *, windows_backend="auto", windows_os_pipes=false, windows_os_sockets=false, system_access=None, system_paths=None))]
     fn preset_toml(
         name: &str,
         windows_backend: &str,
         windows_os_pipes: bool,
         windows_os_sockets: bool,
+        system_access: Option<&str>,
+        system_paths: Option<Vec<PathBuf>>,
     ) -> PyResult<String> {
         let preset = cageforge::Preset::named(name)
             .ok_or_else(|| configuration_error("Unknown Cageforge preset"))?;
         let backend = cageforge::WindowsBackendMode::named(windows_backend)
             .ok_or_else(|| configuration_error("Choose auto, mxc or acl"))?;
-        Ok(preset.for_windows(backend, windows_os_pipes, windows_os_sockets))
+        let access = system_access
+            .map(|name| {
+                cageforge::SystemAccess::named(name)
+                    .ok_or_else(|| configuration_error("Choose standard, minimal or custom"))
+            })
+            .transpose()?;
+        let paths = system_paths
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| {
+                p.into_os_string()
+                    .into_string()
+                    .map_err(|_| configuration_error("TOML system paths must be Unicode"))
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        preset
+            .configured_toml(
+                backend,
+                windows_os_pipes,
+                windows_os_sockets,
+                access,
+                &paths,
+            )
+            .map_err(configuration_diagnostic_error)
     }
 
     /// Creates a runtime from a built-in profile. The default is offline.
     #[staticmethod]
-    #[pyo3(signature=(name="standard", *, context=None,windows_backend="auto",windows_os_pipes=false,windows_os_sockets=false))]
+    #[allow(clippy::too_many_arguments)] // Keep options keyword-only and aligned with preset_toml.
+    #[pyo3(signature=(name="standard", *, context=None, windows_backend="auto", windows_os_pipes=false, windows_os_sockets=false, system_access=None, system_paths=None))]
     fn from_preset(
         py: Python<'_>,
         name: &str,
@@ -541,8 +567,17 @@ impl Cageforge {
         windows_backend: &str,
         windows_os_pipes: bool,
         windows_os_sockets: bool,
+        system_access: Option<&str>,
+        system_paths: Option<Vec<PathBuf>>,
     ) -> PyResult<Self> {
-        let toml = Self::preset_toml(name, windows_backend, windows_os_pipes, windows_os_sockets)?;
+        let toml = Self::preset_toml(
+            name,
+            windows_backend,
+            windows_os_pipes,
+            windows_os_sockets,
+            system_access,
+            system_paths,
+        )?;
         Self::from_toml(py, toml, None, context, None, None)
     }
 

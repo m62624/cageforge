@@ -1705,6 +1705,39 @@ fn inspection_ignores_project_files_and_hides_arguments_and_values() {
 
 #[cfg(feature = "config")]
 #[test]
+fn explain_adds_read_only_system_paths_and_rejects_relative_ones() {
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join("system one");
+    let second = root.path().join("system two");
+    let explain = |path: &std::path::Path| {
+        ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .env_remove("CAGEFORGE_CONFIG")
+            .args([
+                "--color",
+                "never",
+                "explain",
+                "--system-access",
+                "custom",
+                "--system-path",
+            ])
+            .arg(path)
+            .arg("--system-path")
+            .arg(&second)
+            .output()
+            .unwrap()
+    };
+    let result = explain(&first);
+    assert!(result.status.success(), "{result:?}");
+    let text = String::from_utf8(result.stdout).unwrap();
+    assert!(text.contains("System files  Custom"), "{text}");
+    for path in [first, second.clone()] {
+        assert!(text.contains(&format!("Read {path:?}")), "{text}");
+    }
+    assert!(!explain(std::path::Path::new("relative")).status.success());
+}
+
+#[cfg(feature = "config")]
+#[test]
 fn explicit_and_environment_selected_files_reject_inline_permissions() {
     for operation in ["check", "run", "explain"] {
         for pair in [
@@ -1713,6 +1746,8 @@ fn explicit_and_environment_selected_files_reject_inline_permissions() {
             ["--net", "example.org"],
             ["--env", "TOKEN=private-value"],
             ["--preset", "workspace"],
+            ["--system-access", "custom"],
+            ["--system-path", "tools"],
         ] {
             for environment in [true, false] {
                 let mut command = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"));

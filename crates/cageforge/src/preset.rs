@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Embedded, exportable policies. Only compile-time constants enter the TOML.
+//! Embedded policies. Serialize path overrides as TOML data before validation.
 
 use std::env;
 
@@ -80,6 +80,69 @@ impl Preset {
             ));
         }
         source
+    }
+
+    /// Export a preset with native preferences and optional runtime overrides.
+    /// Omitting the selection preserves the preset's own system paths.
+    /// Extra paths must use absolute paths for the current platform.
+    pub fn configured_toml(
+        self,
+        mode: crate::WindowsBackendMode,
+        os_pipes: bool,
+        os_sockets: bool,
+        access: Option<crate::SystemAccess>,
+        paths: &[String],
+    ) -> Result<String, crate::ReportedConfigError> {
+        use crate::{ConfigError, SystemAccess};
+        use toml::{Table, Value};
+        let source = self.for_windows(mode, os_pipes, os_sockets);
+        if access.is_none() && paths.is_empty() {
+            return Ok(source);
+        }
+
+        // Change only the selected table, including inherited online presets.
+        // A path is always a single TOML value, even with quotes or newlines.
+        let invalid = || ConfigError::InvalidToml {
+            message: "Cannot export the built-in runtime settings.".into(),
+            location: None,
+            context: None,
+        };
+        let mut document = source.parse::<Table>().map_err(|_| invalid())?;
+        let runtime = document
+            .get_mut("profiles")
+            .and_then(|profiles| profiles.get_mut(self.name()))
+            .and_then(Value::as_table_mut)
+            .ok_or_else(invalid)?
+            .entry("runtime")
+            .or_insert_with(|| Value::Table(Table::new()))
+            .as_table_mut()
+            .ok_or_else(invalid)?;
+        if let Some(access) = access {
+            let name = match access {
+                SystemAccess::Minimal => "minimal",
+                SystemAccess::Standard => "standard",
+                SystemAccess::Custom => "custom",
+            };
+            runtime.insert("system_access".into(), Value::String(name.into()));
+        }
+        if !paths.is_empty() {
+            runtime.insert(
+                "system_paths".into(),
+                Value::Array(paths.iter().cloned().map(Value::String).collect()),
+            );
+        }
+        let source = toml::to_string(&document).map_err(|_| invalid())?;
+        let config = Config::from_toml_reported(&source)?;
+        let platform = PlatformId::current().map_err(|e| ConfigError::InvalidValue {
+            profile: self.name().into(),
+            field: "platform".into(),
+            value: e.to_string(),
+            context: None,
+        })?;
+        config
+            .resolve_default_for_platform(platform)
+            .map_err(|e| config.report_error(e))?;
+        Ok(source)
     }
 
     /// Stable CLI and exported profile name.

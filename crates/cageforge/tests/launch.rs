@@ -497,6 +497,7 @@ fn linux_session_lifetime() {
     let temporary = tempfile::tempdir().unwrap();
     let project = temporary.path().join("work");
     fs::create_dir(&project).unwrap();
+    check_minimal_session(&project);
     let input = temporary.path().join("shared");
     fs::write(&input, "first").unwrap();
     let config = Config::from_toml(include_str!(
@@ -714,6 +715,7 @@ fn macos_session_lifetime() {
     let project = root.join("project");
     let input = root.join("shared");
     fs::create_dir(&project).unwrap();
+    check_minimal_session(&project);
     fs::write(&input, "approved").unwrap();
     let config = Config::from_toml(include_str!(
         "../../cageforge-config/examples/permission-on-demand.toml"
@@ -800,6 +802,165 @@ fn macos_session_lifetime() {
     reader.shutdown().unwrap();
 }
 
+// Exercise the exported form used by Python and JVM in each native suite.
+// A denied project must not prevent startup or become readable as a workaround.
+#[cfg(all(
+    feature = "config",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+fn check_minimal_session(project: &Path) {
+    use cageforge::{Config, PlatformId, Preset, Sandbox, WindowsBackendMode};
+    let source = Preset::Minimal.for_windows(WindowsBackendMode::Auto, true, false);
+    let profile = Config::from_toml(&source)
+        .unwrap()
+        .resolve_default_for_platform(PlatformId::current().unwrap())
+        .unwrap();
+    let sandbox = Sandbox::from_profile(&profile, project, None).unwrap();
+    let input = project.join("minimal-private.txt");
+    std::fs::write(&input, "private\n").unwrap();
+    let session = sandbox.start().unwrap();
+    #[cfg(target_os = "windows")]
+    let (ready, read) = {
+        let system = &cageforge::windows_runtime_roots()[0];
+        (
+            session
+                .command(system.join("cmd.exe"))
+                .args(["/d", "/c", "cd"]),
+            session.command(system.join("findstr.exe")).arg("private"),
+        )
+    };
+    #[cfg(not(target_os = "windows"))]
+    let (ready, read) = (
+        session.command("/usr/bin/true"),
+        session.command("/usr/bin/wc").arg("-c"),
+    );
+    assert!(ready.output().unwrap().status.success());
+    let output = read.arg(&input).output().unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    session.shutdown().unwrap();
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn exported_profiles_keep_the_builder_start_directory_and_workspace_access() {
+    use cageforge::{Preset, Sandbox};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for preset in Preset::ALL {
+        let inline = Sandbox::builder()
+            .workspace(root)
+            .preset(preset)
+            .build()
+            .unwrap();
+        let exported = Sandbox::from_profile(&preset.resolve().unwrap(), root, None).unwrap();
+        let a = inline.command("tool").plan().unwrap();
+        let b = exported.command("tool").plan().unwrap();
+        assert_eq!(
+            a.context().current_directory(),
+            b.context().current_directory()
+        );
+        assert_eq!(access(&a, root), access(&b, root));
+        if preset == Preset::Minimal {
+            assert_ne!(b.context().current_directory().unwrap(), root);
+            assert_eq!(access(&b, &root.join("job.log")), FilesystemDecision::Deny);
+            assert_eq!(
+                access(&b, b.context().current_directory().unwrap()),
+                FilesystemDecision::Read
+            );
+        }
+    }
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn runtime_only_profile_uses_runtime_for_a_command_without_a_directory() {
+    use cageforge::{Config, PlatformId, Preset, Sandbox};
+    let dir = tempfile::tempdir().unwrap();
+    let source = format!(
+        "{}\n[profiles.minimal.command]\nprogram = 'tool'\n",
+        Preset::Minimal.toml()
+    );
+    let profile = Config::from_toml(&source)
+        .unwrap()
+        .resolve_default_for_platform(PlatformId::current().unwrap())
+        .unwrap();
+    let runtime = Sandbox::from_profile(&profile, dir.path(), None).unwrap();
+    let plan = runtime.plan(Vec::new()).unwrap();
+    let cwd = plan.context().current_directory().unwrap();
+    assert_ne!(cwd, dir.path());
+    assert_eq!(access(&plan, cwd), FilesystemDecision::Read);
+    assert_eq!(access(&plan, dir.path()), FilesystemDecision::Deny);
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn runtime_only_profile_preserves_explicit_command_directories() {
+    use cageforge::{Config, PlatformId, Preset, Sandbox};
+    let root = tempfile::tempdir().unwrap();
+    let source = format!(
+        "{}\n[profiles.minimal.command]\nprogram = 'tool'\nworking_directory = '.'\n",
+        Preset::Minimal.toml()
+    );
+    let profile = Config::from_toml(&source)
+        .unwrap()
+        .resolve_default_for_platform(PlatformId::current().unwrap())
+        .unwrap();
+    let sandbox = Sandbox::from_profile(&profile, root.path(), None).unwrap();
+    let plan = sandbox.plan(Vec::new()).unwrap();
+    assert_eq!(plan.context().current_directory(), Some(root.path()));
+    assert_eq!(plan.command().working_directory(), Some(Path::new(".")));
+    assert_eq!(access(&plan, root.path()), FilesystemDecision::Deny);
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn exported_system_paths_are_data_and_preserve_the_selected_preset() {
+    use cageforge::{Config, PlatformId, Preset, SystemAccess, WindowsBackendMode};
+    let platform = PlatformId::current().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tools [2] # '用'");
+    let paths = [path.to_str().unwrap().to_owned()];
+    for preset in Preset::ALL {
+        let base = preset.resolve().unwrap();
+        for mode in [
+            None,
+            Some(SystemAccess::Standard),
+            Some(SystemAccess::Minimal),
+            Some(SystemAccess::Custom),
+        ] {
+            let source = preset
+                .configured_toml(WindowsBackendMode::Mxc, false, false, mode, &paths)
+                .unwrap();
+            let profile = Config::from_toml(&source)
+                .unwrap()
+                .resolve_default_for_platform(platform)
+                .unwrap();
+            assert_eq!(
+                profile.system_access(),
+                mode.unwrap_or(base.system_access())
+            );
+            assert_eq!(profile.system_paths(), std::slice::from_ref(&path));
+            assert_eq!(profile.policy(), base.policy());
+            if platform == PlatformId::Windows {
+                assert_eq!(profile.windows_backend(), WindowsBackendMode::Mxc);
+            }
+        }
+    }
+    for paths in [
+        vec!["relative".to_owned()],
+        vec![format!("{}/../outside", paths[0])],
+        vec![paths[0].clone(); 2],
+        vec![format!("{}\0foo", paths[0])],
+    ] {
+        assert!(
+            Preset::Standard
+                .configured_toml(WindowsBackendMode::Auto, false, false, None, &paths)
+                .is_err()
+        );
+    }
+}
+
 #[cfg(feature = "config")]
 #[test]
 fn exported_profiles_preserve_engine_network_and_git_boundaries() {
@@ -863,6 +1024,41 @@ fn exported_profiles_preserve_engine_network_and_git_boundaries() {
 }
 
 #[cfg(all(feature = "config", target_os = "windows"))]
+fn check_windows_inherited_glob(root: &Path) {
+    use cageforge::{Config, PlatformId, ProfileInputs, RuntimeInputError, WindowsBackendError};
+    let source = r#"
+default_profile = "child"
+[profiles.base]
+workspace_roots = { "." = true }
+[profiles.base.filesystem]
+mode = "restricted"
+rules = [
+    { target = "runtime", access = "read" },
+    { target = "workspace-root", access = "read" },
+    { target = "workspace-glob", pattern = "**/*.secret", access = "deny" },
+]
+[profiles.base.network]
+mode = "disabled"
+[profiles.child]
+inherits = ["base"]
+[profiles.child.platforms.windows]
+"#;
+    for engine in ["auto", "mxc", "acl"] {
+        let config = Config::from_toml(&format!("{source}backend = '{engine}'")).unwrap();
+        let profile = config
+            .resolve_default_for_platform(PlatformId::Windows)
+            .unwrap();
+        let result = ProfileInputs::resolve(&profile, root, None);
+        if engine == "acl" {
+            result.unwrap();
+        } else {
+            assert!(matches!(result, Err(RuntimeInputError::Windows(error))
+                if matches!(*error, WindowsBackendError::MxcGlobUnsupported)));
+        }
+    }
+}
+
+#[cfg(all(feature = "config", target_os = "windows"))]
 #[test]
 #[ignore = "run in Windows Sandbox with MXC"]
 fn windows_mxc_session_and_oneshot() {
@@ -874,6 +1070,8 @@ fn windows_mxc_session_and_oneshot() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("workspace");
     std::fs::create_dir(&root).unwrap();
+    check_windows_inherited_glob(&root);
+    check_minimal_session(&root);
     let file = root.join("job.log");
     std::fs::write(&file, "first\n").unwrap();
     let sandbox = Sandbox::builder()

@@ -265,6 +265,7 @@ pub(crate) fn has_overrides(args: &RunArgs) -> bool {
         return true;
     }
     args.system_access.is_some()
+        || !args.system_path.is_empty()
         || args.preset.is_some()
         || !args.read.is_empty()
         || !args.write.is_empty()
@@ -293,12 +294,19 @@ pub(crate) fn builtin(args: &RunArgs) -> Result<Sandbox, CliError> {
             .map(backend_mode)
             .transpose()?
             .unwrap_or_default();
-        let has_pattern = args.read.iter().chain(&args.write).any(|path| {
-            path.components().any(|part| match part {
-                std::path::Component::Normal(name) => name.to_string_lossy().contains(['*', '?']),
-                _ => false,
-            })
-        });
+        let has_pattern = args
+            .read
+            .iter()
+            .chain(&args.write)
+            .chain(&args.system_path)
+            .any(|path| {
+                path.components().any(|part| match part {
+                    std::path::Component::Normal(name) => {
+                        name.to_string_lossy().contains(['*', '?'])
+                    }
+                    _ => false,
+                })
+            });
         if has_pattern
             && cageforge::WindowsBackend::select_mode(mode)? == cageforge::WindowsBackendMode::Mxc
         {
@@ -307,12 +315,11 @@ pub(crate) fn builtin(args: &RunArgs) -> Result<Sandbox, CliError> {
         builder = builder.windows_backend(mode);
     }
     if let Some(value) = args.system_access.as_deref() {
-        builder = builder.system_access(match value {
-            "standard" => cageforge::SystemAccess::Standard,
-            "minimal" => cageforge::SystemAccess::Minimal,
-            "custom" => cageforge::SystemAccess::Custom,
-            _ => return Err(CliError::InvalidOptions),
-        });
+        builder = builder
+            .system_access(cageforge::SystemAccess::named(value).ok_or(CliError::InvalidOptions)?);
+    }
+    for path in &args.system_path {
+        builder = builder.system_read(path);
     }
     for path in &args.read {
         builder = builder.read(path);

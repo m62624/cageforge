@@ -359,6 +359,10 @@ pub struct RunArgs {
     #[arg(long, conflicts_with = "file",value_parser=["standard","minimal","custom"])]
     pub system_access: Option<String>,
 
+    /// Add an absolute read-only runtime path. Repeat for more paths.
+    #[arg(long, conflicts_with = "file", value_name = "PATH")]
+    pub system_path: Vec<PathBuf>,
+
     /// Choose a Windows engine before checking the policy (auto by default).
     #[cfg(target_os = "windows")]
     #[arg(long,value_parser=["auto","mxc","acl"])]

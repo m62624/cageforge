@@ -24,6 +24,8 @@ The CLI passes each argument to the program without opening a shell.
 
 By default, the program can read the current directory and the system runtime.
 It cannot change the directory contents or connect to the network.
+Use `--system-access` to select `standard`, `minimal` or `custom`.
+Repeat `--system-path PATH` to add absolute read paths.
 Your shell runs the preparation commands outside the sandbox.
 
 <details>

@@ -4,6 +4,7 @@ package ai.cageforge.smoke;
 
 import ai.cageforge.Cageforge;
 import ai.cageforge.WindowsBackendMode;
+import ai.cageforge.SystemAccess;
 import ai.cageforge.CageforgeConfigurationException;
 import ai.cageforge.CageforgeEscalationException;
 import ai.cageforge.CageforgeException;
@@ -220,6 +221,24 @@ public final class Main {
                 throw new AssertionError("missing built-in profile " + preset);
             }
             Cageforge.checkToml(source, preset, context);
+        }
+        for (SystemAccess access : SystemAccess.values()) {
+            String source = Cageforge.presetToml("minimal", WindowsBackendMode.AUTO, true, false,
+                    access, List.of(currentDirectory.resolve("tools #1"), currentDirectory.resolve("tools [2]")));
+            if (!source.contains("system_access = \"" + access.name().toLowerCase(java.util.Locale.ROOT) + "\"")
+                    || !source.contains("tools #1") || !source.contains("tools [2]")) {
+                throw new AssertionError("runtime preset export " + access);
+            }
+            Cageforge.checkToml(source, "minimal", context);
+        }
+        try {
+            Cageforge.presetToml("standard", WindowsBackendMode.AUTO, false, false,
+                    SystemAccess.CUSTOM, List.of(Path.of("relative")));
+            throw new AssertionError("relative system path was accepted");
+        } catch (CageforgeConfigurationException expected) {
+            if (expected.getDiagnosticJson() == null || !expected.getDiagnosticJson().contains("system_paths")) {
+                throw new AssertionError("missing system path diagnostic");
+            }
         }
         Cageforge.checkToml(toml, "smoke", context);
         try {

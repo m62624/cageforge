@@ -38,6 +38,18 @@ pub enum WindowsBackendMode {
     Acl,
 }
 
+impl SystemAccess {
+    /// Parse the system path set used in TOML, the CLI and bindings.
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "standard" => Some(Self::Standard),
+            "minimal" => Some(Self::Minimal),
+            "custom" => Some(Self::Custom),
+            _ => None,
+        }
+    }
+}
+
 impl WindowsBackendMode {
     /// Parse a Windows backend name from a CLI or binding.
     pub fn named(name: &str) -> Option<Self> {

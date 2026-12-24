@@ -44,6 +44,11 @@ paths with `system_read`. Profiles select the same set through
 resets inherited additions. The runtime selector must grant read access.
 Keep workspace rules, executable mapping, network access and explicit denials
 separate. Never infer more access from program arguments.
+Use `Preset::configured_toml` to apply runtime options to the selected
+preset. Preserve the base profiles and validate the result before export.
+If a profile grants only runtime reads and sets no working directory,
+start in the runtime directory. Keep the original workspace roots. An explicit
+command directory must pass the usual access check.
 
 `Cageforge::command` starts with core environment variables, read access to
 the platform runtime and current workspace, no writes and no network access.

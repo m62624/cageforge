@@ -22,6 +22,7 @@ dependencies {
 
 The JAR includes the native files for Linux, macOS and Windows.
 Use `Cageforge.fromPreset()` for the offline standard profile. Use `Cageforge.presetToml()` to inspect it.
+Set `systemAccess` to select the runtime. Add absolute paths to `systemPaths` for read access.
 On Windows, set `windowsOsPipes` to accept OS pipe permissions.
 MXC write access also needs `windowsOsSockets`.
 On Windows, `WindowsBackendMode.AUTO` selects MXC when available. ACL and the MXC proxy require [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup) first.

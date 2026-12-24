@@ -15,6 +15,7 @@ python -m pip install cageforge
 ```
 
 Use `Cageforge.from_preset()` for the offline standard profile. Use `Cageforge.preset_toml()` to inspect it.
+Set `system_access` to select the runtime. Add absolute paths to `system_paths` for read access.
 On Windows, set `windows_os_pipes=True` to accept OS pipe permissions.
 MXC write access also needs `windows_os_sockets=True`.
 On Windows, `windows_backend="auto"` selects MXC when available. ACL and the MXC proxy require

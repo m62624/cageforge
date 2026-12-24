@@ -269,13 +269,15 @@ fn java_string_array<'local>(
 
 /// Return a built-in profile without initializing a backend.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePresetToml<'caller>(
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeConfiguredPresetToml<'caller>(
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     name: JString<'caller>,
     backend: JString<'caller>,
     os_pipes: jni::sys::jboolean,
     os_sockets: jni::sys::jboolean,
+    system_access: JString<'caller>,
+    system_paths: JObjectArray<'caller, JString<'caller>>,
 ) -> jstring {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Configuration, |env| {
         let preset =
@@ -287,13 +289,47 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePresetToml<'caller>(
                 .ok_or_else(|| {
                     BindingError::new(BindingErrorKind::Configuration, "Choose auto, mxc or acl")
                 })?;
-        Ok(env
-            .new_string(preset.for_windows(
+        let access = if system_access.is_null() {
+            None
+        } else {
+            let name = java_string(env, system_access, "system access")?;
+            Some(cageforge::SystemAccess::named(&name).ok_or_else(|| {
+                BindingError::new(
+                    BindingErrorKind::Configuration,
+                    "Choose standard, minimal or custom",
+                )
+            })?)
+        };
+        if system_paths.is_null() {
+            return Err(BindingError::new(
+                BindingErrorKind::Configuration,
+                "Missing system paths",
+            ));
+        }
+        let count = system_paths.len(env)?;
+        let mut paths = Vec::with_capacity(count);
+        for index in 0..count {
+            let path = system_paths.get_element(env, index)?;
+            if path.is_null() {
+                return Err(BindingError::new(
+                    BindingErrorKind::Configuration,
+                    "Missing system path",
+                ));
+            }
+            let value = path.try_to_string(env)?;
+            env.delete_local_ref(path);
+            paths.push(value);
+        }
+        let toml = preset
+            .configured_toml(
                 mode,
                 os_pipes == jni::sys::JNI_TRUE,
                 os_sockets == jni::sys::JNI_TRUE,
-            ))?
-            .into_raw())
+                access,
+                &paths,
+            )
+            .map_err(BindingError::configuration)?;
+        Ok(env.new_string(toml)?.into_raw())
     })
 }
 
