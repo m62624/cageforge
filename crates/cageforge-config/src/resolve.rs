@@ -37,8 +37,6 @@ pub struct ResolvedProfile {
     description: Option<Box<str>>,
     workspace_roots: Vec<PathBuf>,
     executable_roots: Vec<PathBuf>,
-    system_access: cageforge_policy::SystemAccess,
-    system_paths: Vec<PathBuf>,
     policy: SandboxPolicy,
     command: Option<CommandRequest>,
     stdin_explicit: bool,
@@ -212,22 +210,6 @@ impl Config {
                 crate::error::WINDOWS_PIPE_LIST_UNSUPPORTED,
             ));
         }
-        // Check the resolved profile so an inherited rule cannot turn a new
-        // runtime path into a write grant.
-        if merged.runtime.as_ref().is_some_and(|runtime| {
-            runtime.system_access.is_some() || runtime.system_paths.is_some()
-        }) && merged.filesystem.as_ref().is_some_and(|fs| {
-            fs.rules.iter().any(|rule| {
-                matches!(rule.target, crate::model::RawFilesystemTarget::Minimal)
-                    && matches!(rule.access, crate::model::RawAccessMode::Write)
-            })
-        }) {
-            return Err(invalid_value(
-                name,
-                "filesystem.rules.access",
-                "system paths cannot use a minimal write rule",
-            ));
-        }
         let policy = build::build_policy(
             merged.filesystem.as_ref(),
             merged.network.as_ref(),
@@ -269,20 +251,6 @@ impl Config {
             description: merged.description.map(String::into_boxed_str),
             workspace_roots,
             executable_roots,
-            system_paths: merged
-                .runtime
-                .as_ref()
-                .and_then(|r| r.system_paths.as_ref())
-                .into_iter()
-                .flatten()
-                .map(PathBuf::from)
-                .collect(),
-            system_access: merged
-                .runtime
-                .as_ref()
-                .and_then(|r| r.system_access)
-                .map(Into::into)
-                .unwrap_or_default(),
             policy,
             command,
             stdin_explicit,
@@ -418,8 +386,6 @@ impl Config {
             "command.program",
             "approval",
             "runtime.executable_roots",
-            "runtime.system_access",
-            "runtime.system_paths",
         ]
         .into_iter()
         .filter_map(|field| {
@@ -440,16 +406,6 @@ impl Config {
 }
 
 impl ResolvedProfile {
-    /// Explicit read roots for the runtime selector.
-    pub fn system_paths(&self) -> &[PathBuf] {
-        &self.system_paths
-    }
-
-    /// System paths used by the runtime selector. The default is Minimal.
-    pub const fn system_access(&self) -> cageforge_policy::SystemAccess {
-        self.system_access
-    }
-
     /// Returns the selected profile's description, if configured.
     pub fn description(&self) -> Option<&str> {
         self.description.as_deref()
@@ -523,8 +479,6 @@ impl PartialEq for ResolvedProfile {
     fn eq(&self, other: &Self) -> bool {
         self.description == other.description
             && self.workspace_roots == other.workspace_roots
-            && self.system_paths == other.system_paths
-            && self.system_access == other.system_access
             && self.executable_roots == other.executable_roots
             && self.policy == other.policy
             && self.command == other.command

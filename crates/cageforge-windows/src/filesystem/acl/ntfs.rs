@@ -102,12 +102,7 @@ fn proves_absence(reference: u64, size: usize, bytes: &[u8]) -> bool {
 }
 
 #[allow(unsafe_code)]
-pub(super) fn query<'a>(
-    volume: &File,
-    code: u32,
-    input: &[u8],
-    output: &'a mut [u8],
-) -> Option<&'a [u8]> {
+fn query<'a>(volume: &File, code: u32, input: &[u8], output: &'a mut [u8]) -> Option<&'a [u8]> {
     let mut written = 0;
     let ptr = if input.is_empty() {
         std::ptr::null()

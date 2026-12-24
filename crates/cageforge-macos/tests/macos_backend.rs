@@ -1069,7 +1069,7 @@ fn restricted_command_can_start_a_native_runtime_program() {
         "restricted native runtime probe failed: {status:?}; stderr: {}",
         String::from_utf8_lossy(&stderr)
     );
-    let backend: Arc<dyn cageforge_backend_api::Backend> = Arc::new(backend);
+    let backend: Arc<dyn cageforge_backend_api::DynSandbox> = Arc::new(backend);
     thread::scope(|scope| {
         let workers: Vec<_> = (0..2)
             .map(|_| {

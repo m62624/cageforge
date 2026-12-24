@@ -129,9 +129,9 @@ fn network_runtime_public_api_is_available_from_the_root_crate() {
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_backend_implements_the_unified_facade_contract() {
-    use cageforge::{PreparedExecution, SandboxChild};
+    use cageforge::{Sandbox, SandboxChild};
 
-    fn assert_sandbox<B: PreparedExecution + cageforge::Backend>() {}
+    fn assert_sandbox<B: Sandbox + cageforge::DynSandbox>() {}
     fn assert_child<C: SandboxChild>() {}
 
     assert_sandbox::<cageforge::LinuxBackend>();
@@ -141,9 +141,9 @@ fn linux_backend_implements_the_unified_facade_contract() {
 #[cfg(target_os = "windows")]
 #[test]
 fn windows_backend_implements_the_unified_facade_contract() {
-    use cageforge::{PreparedExecution, SandboxChild};
+    use cageforge::{Sandbox, SandboxChild};
 
-    fn assert_sandbox<B: PreparedExecution + cageforge::Backend>() {}
+    fn assert_sandbox<B: Sandbox + cageforge::DynSandbox>() {}
     fn assert_child<C: SandboxChild>() {}
 
     assert_sandbox::<cageforge::WindowsBackend>();
@@ -153,9 +153,9 @@ fn windows_backend_implements_the_unified_facade_contract() {
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_backend_implements_the_unified_facade_contract() {
-    use cageforge::{PreparedExecution, SandboxChild};
+    use cageforge::{Sandbox, SandboxChild};
 
-    fn assert_sandbox<B: PreparedExecution + cageforge::Backend>() {}
+    fn assert_sandbox<B: Sandbox + cageforge::DynSandbox>() {}
     fn assert_child<C: SandboxChild>() {}
 
     assert_sandbox::<cageforge::MacosBackend>();

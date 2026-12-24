@@ -208,7 +208,3 @@ Ship the same verified per-target executables as the release bundles.
 Keep native resources inside the JAR and preserve the existing host resource
 selection. The binding does not enable a second embedded payload.
 See the [resource lifecycle](0027-native-helper-distribution.md).
-
-## Session lifecycle
-
-Use `start()` to get a closeable `Session`. Use `oneShot()` for one independent launch. Shutdown stops only this session. For Windows cleanup call `WindowsSetup.stats()`, then `prune(id, true)` to preview. Use `prune(id)` or `pruneAll()` to apply.

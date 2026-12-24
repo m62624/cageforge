@@ -9,7 +9,7 @@ use std::path::Path;
 
 use cageforge_backend_api::{
     BackendCapabilities, BackendCapability, BackendIdentity, BackendRequest,
-    PreparedBackendRequest, PreparedExecution, SandboxBackend,
+    PreparedBackendRequest, Sandbox, SandboxBackend,
 };
 use cageforge_command::{CoreEnvironment, EnvironmentBase, EnvironmentInput};
 use cageforge_path::is_within;
@@ -245,7 +245,7 @@ impl std::fmt::Debug for MacosBackend {
     }
 }
 
-impl PreparedExecution for MacosBackend {
+impl Sandbox for MacosBackend {
     type Child = MacosChild;
     type Error = MacosBackendError;
 

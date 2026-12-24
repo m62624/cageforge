@@ -26,11 +26,8 @@ use jni::{Env, EnvUnowned};
 
 use crate::error::{BindingError, BindingErrorKind, ffi_call_kind};
 
-#[derive(Clone)]
 struct RuntimeState {
-    backend: std::sync::Arc<dyn cageforge::Backend>,
-    session: Option<std::sync::Arc<cageforge::BackendSession>>,
-    allow_expansion: bool,
+    backend: Box<dyn cageforge::DynSandbox>,
     context: cageforge::PathResolutionContext,
     effective: cageforge::EffectiveSandbox,
     profile_command: Option<cageforge::CommandRequest>,
@@ -118,13 +115,7 @@ fn runtime_from_toml(
             cageforge::packaged_sandbox(&native_directory, profile.network_gateway().clone())
                 .map_err(BindingError::initialization)?;
         let state = RuntimeState {
-            backend: backend.into(),
-            session: None,
-            allow_expansion: matches!(
-                profile.approval().mode(),
-                cageforge::PermissionMode::OnDemand
-                    | cageforge::PermissionMode::PreflightAndOnDemand
-            ),
+            backend,
             context,
             effective: inputs.into_base().map_err(|error| {
                 BindingError::with_report(BindingErrorKind::Permission, error.diagnostic_report())
@@ -164,12 +155,7 @@ fn runtime_from_toml(
     let backend = cageforge::packaged_sandbox(&native_directory, profile.network_gateway().clone())
         .map_err(BindingError::initialization)?;
     let state = RuntimeState {
-        backend: backend.into(),
-        session: None,
-        allow_expansion: matches!(
-            profile.approval().mode(),
-            cageforge::PermissionMode::OnDemand | cageforge::PermissionMode::PreflightAndOnDemand
-        ),
+        backend,
         context,
         effective,
         profile_command: profile.command().cloned(),
@@ -426,46 +412,6 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeCreate<'caller>(
     })
 }
 
-/// Create a session with its own child registry and native lease.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeStartSession<'caller>(
-    mut unowned_env: EnvUnowned<'caller>,
-    _class: JClass<'caller>,
-    handle: jlong,
-) -> jlong {
-    ffi_call_kind(&mut unowned_env, BindingErrorKind::Launch, |_| {
-        let mut runtime = runtime_ref(handle)?.clone();
-        let scope = cageforge::BackendSession::start(runtime.backend.clone()).map_err(|e| {
-            BindingError::with_report(
-                BindingErrorKind::Launch,
-                cageforge::native_diagnostic_report(&e),
-            )
-        })?;
-        runtime.session = Some(std::sync::Arc::new(scope));
-        Ok(Box::into_raw(Box::new(runtime)) as jlong)
-    })
-}
-
-/// Stop a session before releasing its JVM handle. Retry on failure.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeShutdownSession<'caller>(
-    mut unowned_env: EnvUnowned<'caller>,
-    _class: JClass<'caller>,
-    handle: jlong,
-) {
-    ffi_call_kind(&mut unowned_env, BindingErrorKind::Launch, |_| {
-        if let Some(session) = &runtime_ref(handle)?.session {
-            session.shutdown().map_err(|e| {
-                BindingError::with_report(
-                    BindingErrorKind::Launch,
-                    cageforge::native_diagnostic_report(&e),
-                )
-            })?;
-        }
-        Ok(())
-    })
-}
-
 /// Launches a process from a runtime handle.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunch<'caller>(
@@ -489,15 +435,12 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunch<'caller>(
         }
         let backend_request = cageforge::BackendRequest::new(&request, &runtime.effective);
         let journal = open_journal(env, diagnostic_log)?;
-        let child = match &runtime.session {
-            Some(session) => session.launch(backend_request, &runtime.context, journal),
-            None => cageforge::launch_with_journal(
-                runtime.backend.as_ref(),
-                backend_request,
-                &runtime.context,
-                journal,
-            ),
-        }
+        let child = cageforge::launch_with_journal(
+            runtime.backend.as_ref(),
+            backend_request,
+            &runtime.context,
+            journal,
+        )
         .map_err(|error| {
             BindingError::runtime(BindingErrorKind::Launch, &runtime.source, &request, &error)
         })?;
@@ -519,23 +462,13 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunchEscalated<'cal
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Escalation, |env| {
         let runtime = runtime_ref(runtime)?;
         let escalation = escalation_ref(escalation)?;
-        let base = runtime
-            .preflight_plan
-            .as_ref()
-            .filter(|_| runtime.allow_expansion)
-            .ok_or_else(|| {
-                BindingError::with_report(
-                    BindingErrorKind::Escalation,
-                    cageforge::PreflightAccessError::EscalationDisabled.diagnostic_report(),
-                )
-            })?;
-        let authorized = base
-            .authorize_expansion(escalation, grant_ref(grant)?.clone())
+        let authorized = escalation
+            .authorize(grant_ref(grant)?.clone())
             .map_err(|error| {
                 BindingError::with_report(BindingErrorKind::Escalation, error.diagnostic_report())
             })?;
         let request = command_request(runtime, command_from_array(env, argv)?)?;
-        if runtime.preflight_required || runtime.approved_program.is_some() {
+        if runtime.preflight_required {
             let program = request.command().program().to_string_lossy();
             if runtime.approved_program.as_deref() != Some(program.as_ref()) {
                 return Err(BindingError::with_report(

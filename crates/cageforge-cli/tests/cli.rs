@@ -651,65 +651,12 @@ fn no_command_is_a_usage_error() {
 
 #[cfg(target_os = "windows")]
 #[test]
-fn windows_cleanup_help_is_snapshotted() {
-    for (name, action) in [("setup_stats", "stats"), ("setup_prune", "prune")] {
-        let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
-            .args(["setup", action, "--help"])
-            .output()
-            .expect("show setup help");
-        assert!(output.status.success());
-        let help = String::from_utf8(output.stdout)
-            .unwrap()
-            .replace("cageforge-cli.exe", "cageforge-cli")
-            .lines()
-            .map(str::trim_end)
-            .collect::<Vec<_>>()
-            .join("\n");
-        insta::assert_snapshot!(name, help);
-    }
-}
-
-#[cfg(target_os = "windows")]
-#[test]
 fn parses_windows_setup_commands() {
-    for args in [vec![], vec!["--dry-run"], vec!["--project", "id", "--all"]] {
-        assert!(
-            Cli::try_parse_from(["cageforge-cli", "setup", "prune"].into_iter().chain(args))
-                .is_err()
-        );
-    }
-    let selected = Cli::try_parse_from([
-        "cageforge-cli",
-        "setup",
-        "prune",
-        "--project",
-        "id",
-        "--dry-run",
-    ])
-    .unwrap();
-    assert!(matches!(
-        selected.command,
-        Command::Setup(SetupCommand::Prune {
-            project: Some(id),
-            all: false,
-            dry_run: true,
-        }) if id == "id"
-    ));
-    let all = Cli::try_parse_from(["cageforge-cli", "setup", "prune", "--all"]).unwrap();
-    assert!(matches!(
-        all.command,
-        Command::Setup(SetupCommand::Prune {
-            project: None,
-            all: true,
-            dry_run: false
-        })
-    ));
     for (arguments, expected) in [
         (
             ["cageforge-cli", "setup", "install"],
             SetupCommand::Install { helpers_dir: None },
         ),
-        (["cageforge-cli", "setup", "stats"], SetupCommand::Stats),
         (["cageforge-cli", "setup", "status"], SetupCommand::Status),
         (
             ["cageforge-cli", "setup", "uninstall"],

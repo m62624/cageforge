@@ -280,7 +280,7 @@ fn execute_run(
     mut trace: Option<&mut DiagnosticTraceRecorder>,
     presentation: &mut Presentation,
 ) -> Result<i32, CliError> {
-    use cageforge::{PermissionMode, Sandbox};
+    use cageforge::{PermissionMode, SandboxRuntime};
     if action != Action::Run && (args.approve || args.permission_store.is_some()) {
         return Err(CliError::InvalidOptions);
     }
@@ -308,7 +308,7 @@ fn execute_run(
         let cwd = std::env::current_dir()?;
         let minimal = platform_minimal_root(&cwd)?;
         let runtime = observe(&mut trace, TraceOperation::ComposePolicy, || {
-            Sandbox::from_profile(&profile, &cwd, Some(&minimal))
+            SandboxRuntime::from_profile(&profile, &cwd, Some(&minimal))
         })?;
         let digest = (profile.approval().mode() == PermissionMode::Preflight)
             .then(|| config.source_fingerprint(cageforge::sha256_digest));
@@ -330,7 +330,7 @@ fn execute_run(
         }
         argv.push(crate::inspection::probe_program()?);
     }
-    let launch = runtime.one_shot().plan(argv)?.terminal();
+    let launch = runtime.plan(argv)?.terminal();
     if action == Action::Explain {
         return crate::inspection::explain(
             &launch,
@@ -571,47 +571,6 @@ fn execute_setup(operation: SetupCommand, presentation: &Presentation) -> Result
                 details.state_directory()
             )?;
         }
-        SetupCommand::Stats => {
-            let stats = setup.stats()?;
-            writeln!(
-                stdout,
-                "Database bytes {}\nManaged objects {}\nProjects {}",
-                stats.database_bytes,
-                stats.objects,
-                stats.projects.len()
-            )?;
-            if stats.unassigned {
-                writeln!(
-                    stdout,
-                    "Imported permissions require full cleanup. Review with cageforge-cli setup prune --all --dry-run."
-                )?;
-            }
-            for item in stats.projects {
-                writeln!(
-                    stdout,
-                    "{}  {} profiles  {:?}",
-                    item.id, item.profiles, item.root
-                )?;
-            }
-        }
-        SetupCommand::Prune {
-            project,
-            all,
-            dry_run,
-        } => {
-            // Keep full cleanup explicit even for programmatically built commands.
-            if all == project.is_some() {
-                writeln!(stdout, "Select --project ID or --all.")?;
-                return Ok(2);
-            }
-            let report = setup.prune(project.as_deref(), dry_run)?;
-            let outcome = if dry_run { "Planned" } else { "Completed" };
-            writeln!(
-                stdout,
-                "{outcome}  restored {}  shared {}",
-                report.restored, report.shared
-            )?;
-        }
         SetupCommand::Status => match setup.status()? {
             cageforge::WindowsSetupStatus::Missing { marker_path } => {
                 writeln!(
@@ -840,7 +799,8 @@ stderr = "null"
             let profile = config.resolve_for_platform(name, platform).unwrap();
             for argv in [vec![], vec!["replacement".into()]] {
                 let cwd = std::env::current_dir().unwrap();
-                let runtime = cageforge::Sandbox::from_profile(&profile, &cwd, None).unwrap();
+                let runtime =
+                    cageforge::SandboxRuntime::from_profile(&profile, &cwd, None).unwrap();
                 let plan = runtime.plan(argv).unwrap().terminal();
                 let request = plan.command();
                 assert_eq!(

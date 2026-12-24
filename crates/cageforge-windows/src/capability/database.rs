@@ -247,11 +247,6 @@ impl ProtectedDatabase {
     ) -> Result<()> {
         state.validate()?;
         let mut db = self.connect()?;
-        if self.staged {
-            // Only initialize a new, unpublished database. Let SQLite return
-            // free pages in the same protected transaction as each cleanup.
-            db.pragma_update(None, "auto_vacuum", "FULL")?;
-        }
         let tx = db.transaction()?;
         if self.staged {
             for sql in [META, OBJECTS, DESCRIPTORS, DESCRIPTOR_INDEX] {

@@ -92,7 +92,6 @@ fn main() -> ExitCode {
         #[cfg(target_os = "windows")]
         Some(argument) if argument == "--nested-cmd" => nested_cmd::run(),
         Some(argument) if argument == "--parallel-file-grants" => parallel_file_grants(),
-        Some(argument) if argument == "--project-access" => project_access(),
         Some(argument) if argument == "--file-root-probe" => file_root_probe(),
         Some(argument) if argument == "--directory-listing-probe" => directory_listing_probe(),
         Some(argument) if argument == "--process-broker-child" => process_broker_child(),
@@ -184,36 +183,6 @@ fn directory_listing_probe() -> Result<(), String> {
         _ => return Err("missing listing expectation".into()),
     }
     Ok(())
-}
-
-fn project_access() -> Result<(), String> {
-    let mut args = std::env::args_os().skip(2);
-    let path = args.next().ok_or("missing path")?;
-    let mode = args.next().ok_or("missing check")?;
-    let contents = std::fs::read(&path).map_err(|e| format!("read {path:?}: {e}"))?;
-    match mode.to_str() {
-        Some("append") if contents == b"original" => std::fs::OpenOptions::new()
-            .append(true)
-            .open(path)
-            .and_then(|mut f| f.write_all(b"-written"))
-            .map_err(|e| e.to_string()),
-        Some("reader") if contents == b"original-written" => require_append_denied(&path),
-        Some("read-only") => {
-            require_append_denied(&path)?;
-            std::io::stdout()
-                .write_all(&contents)
-                .map_err(|e| e.to_string())
-        }
-        _ => Err("unexpected project file or check".into()),
-    }
-}
-
-fn require_append_denied(path: &std::ffi::OsStr) -> Result<(), String> {
-    match std::fs::OpenOptions::new().append(true).open(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Ok(()),
-        Err(e) => Err(format!("expected append denial for {path:?}: {e}")),
-        Ok(_) => Err(format!("unexpected append access to {path:?}")),
-    }
 }
 
 fn file_root_probe() -> Result<(), String> {

@@ -272,50 +272,43 @@ fn validate_runtime(
     let Some(runtime) = runtime else {
         return Ok(());
     };
-    for (field, paths) in [
-        (
-            "runtime.executable_roots",
-            runtime.executable_roots.as_slice(),
-        ),
-        (
-            "runtime.system_paths",
-            runtime.system_paths.as_deref().unwrap_or_default(),
-        ),
-    ] {
-        let mut roots = HashSet::with_capacity(paths.len());
-        for root in paths {
-            if root.is_empty() {
-                return Err(invalid_value(profile, field, "path must not be empty"));
-            }
-            if root.contains('\0') {
-                return Err(invalid_value(
-                    profile,
-                    field,
-                    "path must not contain a NUL character",
-                ));
-            }
-            let dialect = path_dialect(platform);
-            if !is_absolute_text(root, dialect) {
-                return Err(invalid_value(
-                    profile,
-                    field,
-                    format!("path must be absolute: {root:?}"),
-                ));
-            }
-            if contains_parent_traversal_text(root, dialect) {
-                return Err(invalid_value(
-                    profile,
-                    field,
-                    format!("path must not contain parent traversal: {root:?}"),
-                ));
-            }
-            if !roots.insert(PlatformPathKey::new(root, dialect)) {
-                return Err(invalid_value(
-                    profile,
-                    field,
-                    format!("duplicate path under native semantics: {root:?}"),
-                ));
-            }
+    let mut roots = HashSet::with_capacity(runtime.executable_roots.len());
+    for root in &runtime.executable_roots {
+        if root.is_empty() {
+            return Err(invalid_value(
+                profile,
+                "runtime.executable_roots",
+                "path must not be empty",
+            ));
+        }
+        if root.contains('\0') {
+            return Err(invalid_value(
+                profile,
+                "runtime.executable_roots",
+                "path must not contain a NUL character",
+            ));
+        }
+        let dialect = path_dialect(platform);
+        if !is_absolute_text(root, dialect) {
+            return Err(invalid_value(
+                profile,
+                "runtime.executable_roots",
+                format!("path must be absolute: {root:?}"),
+            ));
+        }
+        if contains_parent_traversal_text(root, dialect) {
+            return Err(invalid_value(
+                profile,
+                "runtime.executable_roots",
+                format!("path must not contain parent traversal: {root:?}"),
+            ));
+        }
+        if !roots.insert(PlatformPathKey::new(root, dialect)) {
+            return Err(invalid_value(
+                profile,
+                "runtime.executable_roots",
+                format!("duplicate path under native semantics: {root:?}"),
+            ));
         }
     }
     Ok(())

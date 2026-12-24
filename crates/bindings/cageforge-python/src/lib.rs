@@ -14,10 +14,7 @@
 mod error;
 mod grants;
 mod process;
-mod session;
 mod setup;
-
-use session::{OneShot, Session};
 
 use error::*;
 
@@ -254,11 +251,8 @@ pub struct GrantSummary {
     pub expires_at: Option<u64>,
 }
 
-#[derive(Clone)]
 struct RuntimeState {
-    backend: std::sync::Arc<dyn cageforge::Backend>,
-    session: Option<std::sync::Arc<cageforge::BackendSession>>,
-    allow_expansion: bool,
+    backend: Box<dyn cageforge::DynSandbox>,
     context: cageforge::PathResolutionContext,
     effective: cageforge::EffectiveSandbox,
     profile_command: Option<cageforge::CommandRequest>,
@@ -432,16 +426,6 @@ impl ChildState {
 #[gen_stub_pymethods]
 #[pymethods]
 impl Cageforge {
-    /// Start an independent session with the selected policy.
-    fn start(&self, py: Python<'_>) -> PyResult<Session> {
-        Session::start(self, py)
-    }
-
-    /// Prepare one command with independent ownership.
-    fn one_shot(&self) -> PyResult<OneShot> {
-        OneShot::new(self)
-    }
-
     /// Returns validated profile names in deterministic lexical order.
     #[staticmethod]
     fn profile_names(toml: String) -> PyResult<Vec<String>> {
@@ -570,13 +554,7 @@ impl Cageforge {
                 )
                 .map_err(initialization_diagnostic_error)?;
                 return Ok::<_, PyErr>(RuntimeState {
-                    backend: backend.into(),
-                    session: None,
-                    allow_expansion: matches!(
-                        profile.approval().mode(),
-                        cageforge::PermissionMode::OnDemand
-                            | cageforge::PermissionMode::PreflightAndOnDemand
-                    ),
+                    backend,
                     context: resolution,
                     effective: inputs
                         .into_base()
@@ -616,13 +594,7 @@ impl Cageforge {
                 cageforge::packaged_sandbox(&module_directory, profile.network_gateway().clone())
                     .map_err(initialization_diagnostic_error)?;
             Ok::<_, PyErr>(RuntimeState {
-                backend: backend.into(),
-                session: None,
-                allow_expansion: matches!(
-                    profile.approval().mode(),
-                    cageforge::PermissionMode::OnDemand
-                        | cageforge::PermissionMode::PreflightAndOnDemand
-                ),
+                backend,
                 context: resolution,
                 effective,
                 profile_command: profile.command().cloned(),
@@ -723,15 +695,12 @@ impl Cageforge {
             let backend_request = cageforge::BackendRequest::new(&request, &runtime.effective);
             let source = runtime.source.clone();
             let journal = open_journal(diagnostic_log.as_deref())?;
-            let child = match &runtime.session {
-                Some(session) => session.launch(backend_request, &runtime.context, journal),
-                None => cageforge::launch_with_journal(
-                    runtime.backend.as_ref(),
-                    backend_request,
-                    &runtime.context,
-                    journal,
-                ),
-            }
+            let child = cageforge::launch_with_journal(
+                runtime.backend.as_ref(),
+                backend_request,
+                &runtime.context,
+                journal,
+            )
             .map_err(|error| launch_diagnostic_error(&source, &request, &error))?;
             Ok::<_, PyErr>(ChildState::new(child))
         })?;
@@ -760,15 +729,9 @@ impl Cageforge {
                     .ok_or_else(|| escalation_error("runtime is closed"))?,
             )
         };
-        let plan = runtime
-            .preflight_plan
-            .clone()
-            .filter(|_| runtime.allow_expansion)
-            .ok_or_else(|| {
-                preflight_escalation_access_error(
-                    cageforge::PreflightAccessError::EscalationDisabled,
-                )
-            })?;
+        let plan = runtime.preflight_plan.clone().ok_or_else(|| {
+            preflight_escalation_access_error(cageforge::PreflightAccessError::EscalationDisabled)
+        })?;
         py.detach(move || {
             let additional =
                 permission_set_from_parts(filesystem, network).map_err(escalation_model_error)?;
@@ -807,20 +770,11 @@ impl Cageforge {
         let grant = grant_inner(grant)?.clone();
         let argv = argv.unwrap_or_default();
         let child = py.detach(move || {
-            let base = runtime
-                .preflight_plan
-                .as_ref()
-                .filter(|_| runtime.allow_expansion)
-                .ok_or_else(|| {
-                    preflight_escalation_access_error(
-                        cageforge::PreflightAccessError::EscalationDisabled,
-                    )
-                })?;
-            let authorized = base
-                .authorize_expansion(&escalation, grant)
+            let authorized = escalation
+                .authorize(grant)
                 .map_err(preflight_escalation_error)?;
             let request = command_request(&runtime, argv).map_err(escalation_error)?;
-            if runtime.preflight_required || runtime.approved_program.is_some() {
+            if runtime.preflight_required {
                 let program = request.command().program().to_string_lossy();
                 if runtime.approved_program.as_deref() != Some(program.as_ref()) {
                     return Err(preflight_escalation_access_error(
@@ -1183,8 +1137,6 @@ fn native_target() -> String {
 #[pymodule]
 fn _cageforge(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Cageforge>()?;
-    module.add_class::<Session>()?;
-    module.add_class::<OneShot>()?;
     module.add_class::<RuntimeContext>()?;
     module.add_class::<SandboxProcess>()?;
     module.add_class::<LaunchWarning>()?;

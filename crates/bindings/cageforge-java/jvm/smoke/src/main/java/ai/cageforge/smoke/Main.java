@@ -4,7 +4,6 @@ package ai.cageforge.smoke;
 
 import ai.cageforge.Cageforge;
 import ai.cageforge.CageforgeConfigurationException;
-import ai.cageforge.CageforgeEscalationException;
 import ai.cageforge.CageforgeException;
 import ai.cageforge.CageforgeInitializationException;
 import ai.cageforge.CageforgeInvalidPageSizeException;
@@ -322,46 +321,6 @@ public final class Main {
                 System.out.println("concurrent-instances=ok");
             }
             try (Cageforge runtime = openRuntime(toml, context, argv.get(0));
-                 var first = runtime.start();
-                 var second = runtime.start()) {
-                first.shutdown();
-                first.shutdown();
-                try (var ignored = first.launch(argv)) {
-                    throw new AssertionError("closed session accepted a command");
-                } catch (CageforgeLaunchException expected) {
-                    // The other session still owns its own commands.
-                }
-                if (windows) {
-                    try {
-                        WindowsSetup.pruneAll(true);
-                        throw new AssertionError("idle session permitted cleanup");
-                    } catch (CageforgeWindowsSetupException expected) {
-                        // No changes are permitted with an active session.
-                    }
-                }
-                var single = runtime.oneShot();
-                for (int i = 0; i < 3; i++) {
-                    try (var child = i == 1 ? single.launch(argv) : second.launch(argv)) {
-                        if (!Integer.valueOf(0).equals(child.waitForAsync().join().getExitCode())) {
-                            throw new AssertionError("independent launch failed");
-                        }
-                    }
-                }
-                try (var ignored = single.launch(argv)) {
-                    throw new AssertionError("one-shot accepted a second launch");
-                } catch (CageforgeLaunchException expected) {
-                    // Each OneShot can start one process tree.
-                }
-            }
-            if (windows) {
-                var stats = WindowsSetup.stats();
-                var preview = WindowsSetup.pruneAll(true);
-                if (stats.getProjects().isEmpty() || preview.getRestored() != stats.getObjects()
-                        || !stats.equals(WindowsSetup.stats())) {
-                    throw new AssertionError("inconsistent Windows cleanup preview");
-                }
-            }
-            try (Cageforge runtime = openRuntime(toml, context, argv.get(0));
                  SandboxProcess process = runtime.launch(argv)) {
                 if (!process.getWarnings().isEmpty()) {
                     throw new AssertionError("unexpected launch warnings for the offline profile");
@@ -404,7 +363,7 @@ public final class Main {
             System.out.println("stage=dynamic-escalation");
             approvedInput = Files.createTempDirectory("cageforge-java-approved-")
                     .toAbsolutePath().normalize();
-            String onDemandToml = withProgram(toml, argv.get(0)) + """
+            String onDemandToml = toml + """
 
                     [profiles.smoke.approval]
                     mode = "on-demand"
@@ -418,19 +377,10 @@ public final class Main {
                                  "read", approvedInput.toString())),
                          List.of(),
                          "read an approved input");
-                 PermissionGrant grant = new PermissionApprover().approveEscalation(escalation)) {
-                try (var ignored = runtime.oneShot().launchEscalated(
-                        escalation, grant, List.of("different-program"))) {
-                    throw new AssertionError("a different program accepted the expansion");
-                } catch (CageforgeEscalationException expected) {
-                    if (!expected.getMessage().contains("[preflight_command_mismatch]")) {
-                        throw expected;
-                    }
-                }
-                try (SandboxProcess process = runtime.oneShot().launchEscalated(escalation, grant, argv)) {
-                    if (!Integer.valueOf(0).equals(process.waitForAsync().join().getExitCode())) {
-                        throw new CageforgeException("dynamically authorized sandbox command failed");
-                    }
+                 PermissionGrant grant = new PermissionApprover().approveEscalation(escalation);
+                 SandboxProcess process = runtime.launchEscalated(escalation, grant, argv)) {
+                if (!Integer.valueOf(0).equals(process.waitForAsync().join().getExitCode())) {
+                    throw new CageforgeException("dynamically authorized sandbox command failed");
                 }
                 System.out.println("dynamic-escalation=ok");
             }
@@ -672,14 +622,10 @@ public final class Main {
         }
     }
 
-    private static String withProgram(String toml, String program) {
-        return toml.replace(
+    private static Cageforge openRuntime(String toml, RuntimeContext context, String program) {
+        String configuredToml = toml.replace(
                 "program = \"inherited-placeholder\"",
                 "program = \"" + tomlString(Path.of(program)) + "\"");
-    }
-
-    private static Cageforge openRuntime(String toml, RuntimeContext context, String program) {
-        String configuredToml = withProgram(toml, program);
         try (PermissionRequest request = Cageforge.permissionRequest(configuredToml, null, context);
                 PermissionGrant grant = new PermissionApprover().approve(request)) {
             return Cageforge.fromToml(configuredToml, null, context, grant, request);
