@@ -18,7 +18,7 @@ PLATFORM = {"linux": "linux", "darwin": "macos", "win32": "windows"}[sys.platfor
 
 
 def run_example(cli, root, workspace, name, posix, windows, *, replacements=(),
-                expected="verified", approve=True, profile=None, denied=False):
+                expected="verified", approve=True, profile=None, denied=False, backend=None):
     source = (EXAMPLES / (name + ".toml")).read_text(encoding="utf-8")
     for original, value in replacements:
         assert original in source, (name, original)
@@ -27,6 +27,9 @@ def run_example(cli, root, workspace, name, posix, windows, *, replacements=(),
     config.write_text(source, encoding="utf-8")
     store = root / (name + ".json")
     argv = [cli, "--diagnostic-format", "json", "run", "--config", config, "--permission-store", store]
+    if backend is not None:
+        assert WINDOWS
+        argv.extend(["--windows-backend", backend])
     if approve:
         argv.append("--approve")
     if profile:
@@ -153,12 +156,15 @@ def network(cli, root, work):
                 curl = Path(os.environ["SystemRoot"]) / "System32/curl.exe"
                 arguments = ["-q", "--noproxy", "*", "-fsS", url]
                 failures = []
-                for label, command in [
-                    ("curl.exe", ["curl.exe", *arguments]),
-                    ("cmd.exe -> curl.exe", ["cmd.exe", "/d", "/c", curl, *arguments]),
+                # Keep the ACL absolute-path case. MXC can start an absolute
+                # executable directly and use shell lookup in this empty workspace.
+                for label, backend, command in [
+                    ("curl.exe", "auto", [curl, *arguments]),
+                    ("cmd.exe -> curl.exe", "auto", ["cmd.exe", "/d", "/c", "curl.exe", *arguments]),
+                    ("ACL cmd.exe -> absolute curl.exe", "acl", ["cmd.exe", "/d", "/c", curl, *arguments]),
                 ]:
                     try:
-                        run_example(cli, root, work, "direct-network", "", command)
+                        run_example(cli, root, work, "direct-network", "", command, backend=backend)
                         print(f"Direct localhost ({label}): passed", flush=True)
                     except (AssertionError, subprocess.TimeoutExpired) as error:
                         failures.append(f"Direct localhost ({label}): {error}")
@@ -169,8 +175,10 @@ def network(cli, root, work):
                 (work / "approved.txt").write_bytes(b"permitted")
                 private = root / "ungranted.txt"
                 private.write_bytes(b"private fixture")
+                nested = [fixture, "--nested-cmd", "0", private, url]
                 run_example(cli, root, work, "direct-network", "",
-                            [fixture, "--nested-cmd", "0", private, url])
+                            [*nested, "--shell-names"], backend="auto")
+                run_example(cli, root, work, "direct-network", "", nested, backend="acl")
             else:
                 run_example(cli, root, work, "direct-network",
                             f"/usr/bin/curl -q --noproxy '*' -fsS {url}", "")
@@ -193,8 +201,17 @@ def network(cli, root, work):
     (work / "target").mkdir()
     target = "platform-targets-windows" if WINDOWS else "platform-targets-unix"
     if WINDOWS:
+        paths = [("C:/work/project", work), ("C:/cageforge-example", root / "site")]
+        # MXC rejects filesystem globs before evaluating the local IPC rules.
+        # Exercise the previous IPC failure independently on ACL.
+        doctor = subprocess.run([cli, "--color", "never", "doctor"], cwd=work,
+                                capture_output=True, text=True, check=True, timeout=90)
+        if "Selected backend: Mxc" in doctor.stdout.splitlines():
+            glob = run_example(cli, root, work, target, "", "echo unexpected", denied=True,
+                               replacements=paths, backend="auto")
+            assert glob["code"] == "windows_mxc_glob_unsupported", glob
         report = run_example(cli, root, work, target, "", "echo unexpected", denied=True,
-                             replacements=[("C:/work/project", work), ("C:/cageforge-example", root / "site")])
+                             replacements=paths, backend="acl")
         assert report["category"] == "unsupported" and report["stage"] == "prepare", report
         assert report.get("resource", {}).get("value") in {
             "network_local_ipc_isolation", "network_windows_named_pipe_rules"

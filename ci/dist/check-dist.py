@@ -94,7 +94,7 @@ def check_windows(directory, manifest):
             if sorted(a["path"] for a in assets if a["kind"] == "executable") != EXES:
                 raise ValueError(f"Incorrect executable list for {stem}{ext}")
         with ZipFile(directory / (stem + ".zip")) as archive:
-            if sorted(archive.namelist()) != ["LICENSE", "README.md", *EXES]:
+            if sorted(archive.namelist()) != ["LICENSE", "README.md", "THIRD_PARTY_NOTICES.md", *EXES]:
                 raise ValueError(f"Unexpected ZIP contents: {archive.namelist()}")
         for abi in ("gnu", "msvc"):
             target = f"{arch}-pc-windows-{abi}"
