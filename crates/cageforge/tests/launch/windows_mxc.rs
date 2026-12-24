@@ -311,7 +311,7 @@ fn mixed_terminal_streams_are_rejected_before_launch() {
     "#,
     )
     .unwrap()
-    .resolve("read")
+    .resolve_for_platform("read", PlatformId::Windows)
     .unwrap();
     let sandbox = Sandbox::from_profile(&profile, &project.root, None).unwrap();
     let plan = sandbox.one_shot().plan(Vec::new()).unwrap().terminal();
