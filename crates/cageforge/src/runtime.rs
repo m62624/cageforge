@@ -56,10 +56,17 @@ fn platform_root(current_directory: &Path) -> PathBuf {
 }
 
 pub(crate) fn platform_minimal_root(current_directory: &Path) -> PathBuf {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
         let _ = current_directory;
         PathBuf::from("/usr")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = current_directory;
+        // The loader has separate Seatbelt rules. Granting the parent
+        // here would include unrelated user installations under /usr/local.
+        PathBuf::from("/usr/bin")
     }
     #[cfg(target_os = "windows")]
     {

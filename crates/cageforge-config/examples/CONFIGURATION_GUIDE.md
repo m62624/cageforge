@@ -59,7 +59,7 @@ A declared workspace needs a rule before the command can read it.
 
 | Target | Use |
 | --- | --- |
-| `minimal` | System files for the runtime |
+| `runtime` | System files for the runtime |
 | `workspace-root` | Each declared workspace |
 | `workspace` | A path relative to a workspace, such as `out` |
 | `absolute` | One full path to a file or directory |
@@ -78,7 +78,7 @@ The table shows the smaller set for `system_access = "minimal"`.
 | System | Minimal runtime | Additional files to check |
 | --- | --- | --- |
 | Linux | `/usr`, `/bin`, `/lib` and `/lib64` when present | Certificates under `/etc` or a tool installed under `/opt` |
-| macOS | `/usr` and the system libraries and frameworks that Seatbelt permits | Executables and libraries outside the system runtime |
+| macOS | `/usr/bin` and the system libraries and frameworks that Seatbelt permits | Executables and libraries outside the system runtime |
 | Windows | The CLI uses `%SystemRoot%\System32` | Application DLLs and settings outside System32 |
 
 On Windows, Cageforge reads the system paths from Windows APIs.

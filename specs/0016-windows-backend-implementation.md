@@ -17,6 +17,11 @@ creation. Reject filesystem globs before scanning. Require a successful
 SDK check without DACL augmentation. Ordinary MXC commands do not open the
 ACL journal. A local path grant never overrides a Windows access denial.
 
+A session may reuse exact path decisions from the same composed policy and
+resolved roots. Reopen paths on every command. Check missing and protected
+paths again. Never cache file handles or file contents between commands.
+A temporary grant uses a separate context.
+
 For Proxy, verify the installed receiver and pin its AppContainer profile
 in `allowedProxyPeer`. Keep host loopback and general egress disabled.
 Bind the gateway to the receiver port. Admit only the live SDK process

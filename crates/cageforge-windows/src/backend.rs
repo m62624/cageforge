@@ -25,7 +25,7 @@ use crate::error::{
     WindowsBackendError, WindowsFilesystemShapeError, WindowsNetworkCombinationError,
 };
 use crate::filesystem::acl::FilesystemAclEnforcement;
-use crate::filesystem::plan::{FilesystemPlan, FilesystemPlanError};
+use crate::filesystem::plan::{ContainerScopes, FilesystemPlan, FilesystemPlanError};
 use crate::local_ipc::recover_named_pipe_acls;
 use crate::network::{WindowsProxyIngress, WindowsProxyRoute};
 use crate::process::{WindowsChild, recover_failed_session_start};
@@ -40,6 +40,7 @@ pub struct WindowsBackend {
     config: WindowsBackendConfig,
     identity: BackendIdentity,
     acl: Option<Box<AclState>>,
+    pub(crate) container_scopes: Option<Box<ContainerScopes>>,
 }
 
 // Only the elevated ACL implementation opens the installed state and journal.
@@ -74,6 +75,7 @@ impl WindowsBackend {
                 config,
                 identity: BackendIdentity::new(),
                 acl: None,
+                container_scopes: None,
             });
         }
         let mut checked = CheckedResources::default();
@@ -104,6 +106,7 @@ impl WindowsBackend {
         };
         Ok(Self {
             config,
+            container_scopes: None,
             acl: Some(Box::new(AclState {
                 setup,
                 capability_state,
@@ -381,8 +384,14 @@ impl PreparedExecution for WindowsBackend {
         &self,
     ) -> Result<Option<Arc<dyn cageforge_backend_api::Backend>>, Self::Error> {
         let Some(acl) = self.acl.as_ref() else {
-            // Each command gets a fresh ProcessContainer and its own process tree.
-            return Ok(None);
+            // Keep only the composed lexical rules in this session. The
+            // container, native path checks and process tree are per command.
+            return Ok(Some(Arc::new(Self {
+                config: self.config.clone(),
+                identity: BackendIdentity::new(),
+                acl: None,
+                container_scopes: Some(Box::default()),
+            })));
         };
         let lease = acl
             .capability_state
@@ -390,6 +399,7 @@ impl PreparedExecution for WindowsBackend {
             .map_err(WindowsBackendError::filesystem_enforcement)?;
         Ok(Some(Arc::new(Self {
             config: self.config.clone(),
+            container_scopes: None,
             acl: Some(Box::new(AclState {
                 setup: acl.setup.clone(),
                 capability_state: acl.capability_state.clone(),

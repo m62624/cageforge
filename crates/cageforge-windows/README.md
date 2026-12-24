@@ -34,9 +34,16 @@ session.shutdown()?;
 sandbox.one_shot().command(r"C:\Windows\System32\findstr.exe").args(["error", "job.log"]).status()?;
 ```
 
+Pass the full path of the program directly to `command`.
+With MXC, `cmd /c` can fail when it starts a program by its full path.
+
 Windows PowerShell 5.1 can start its file provider at the drive root.
 Use `[Environment]::CurrentDirectory` to resolve paths inside the workspace.
 Keep the drive root private.
+
+Some tools also list the parent directory. For a single file outside the
+workspace, `findstr` can fail even with read access. In PowerShell, use
+`[IO.File]::ReadAllText($path)` with the exact path.
 
 ## Windows requirements and setup
 

@@ -67,7 +67,7 @@ pub struct DoctorArgs {
 /// Supported CLI operations.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Run a program under the selected policy.
+    /// Run a program in a separate OneShot sandbox.
     #[command(group(launch_input()), after_help = launch_help("run"),
         override_usage = format!("{CLI_NAME} run [OPTIONS] -- PROGRAM [ARGS...]\n       {CLI_NAME} run (--config PATH | --saved NAME) [--profile NAME] [-- PROGRAM [ARGS...]]"))]
     Run(RunArgs),

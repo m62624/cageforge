@@ -608,6 +608,7 @@ fn linux_session_lifetime() {
 #[cfg(all(
     feature = "config",
     any(
+        target_os = "windows",
         target_os = "macos",
         all(target_os = "linux", feature = "embedded-helpers")
     )
@@ -689,6 +690,9 @@ fn macos_runtime_reads_are_separate_from_executable_mapping() {
         "/Applications",
         "/Users",
         "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/usr/local/etc",
+        "/usr/local/share",
     ] {
         assert_eq!(
             access(&launch, Path::new(path)),
@@ -894,9 +898,123 @@ fn windows_mxc_session_and_oneshot() {
         .unwrap();
     assert!(!denied.status.success());
     assert!(denied.stdout.is_empty());
-    let deferred = read();
-    session.shutdown().unwrap();
+    let approved = Sandbox::builder()
+        .windows_backend(WindowsBackendMode::Auto)
+        .workspace(&root)
+        .windows_os_pipes()
+        .read(&sibling)
+        .build()
+        .unwrap()
+        .start()
+        .unwrap();
+    // Unlike findstr, sort reads the file without listing its parent.
+    let sorter = finder.with_file_name("sort.exe");
+    let external = |scope: &cageforge::Session| scope.command(&sorter).arg(&sibling);
+    std::thread::scope(|workers| {
+        let permitted = workers.spawn(|| external(&approved).output().unwrap());
+        assert!(!external(&session).output().unwrap().status.success());
+        let output = permitted.join().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().trim(),
+            "only-outside"
+        );
+    });
+    // A replacement at the original path must be checked again. The
+    // renamed file must no longer be covered by the original grant.
+    let old = dir.path().join("old.txt");
+    std::fs::rename(&sibling, &old).unwrap();
+    std::fs::write(&sibling, "only-outside replacement\n").unwrap();
+    let output = external(&approved).output().unwrap();
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        "only-outside replacement"
+    );
+    let renamed = approved.command(&sorter).arg(&old).output().unwrap();
+    assert!(!renamed.status.success());
+    assert!(renamed.stdout.is_empty());
+    assert!(!external(&session).output().unwrap().status.success());
+    approved.shutdown().unwrap();
+
+    let profile = cageforge::Config::from_toml(
+        r#"
+        default_profile = "review"
+        [profiles.review]
+        workspace_roots = { "." = true }
+        [profiles.review.approval]
+        mode = "on-demand"
+        [profiles.review.command]
+        program = "cmd.exe"
+        stdio.stdin = "pipe"
+        [profiles.review.filesystem]
+        mode = "restricted"
+        rules = [
+          { target = "runtime", access = "read" },
+          { target = "workspace-root", access = "read" },
+        ]
+        [profiles.review.network]
+        mode = "disabled"
+        [profiles.review.platforms.windows.local_ipc]
+        windows_named_pipe_mode = "os_policy"
+    "#,
+    )
+    .unwrap()
+    .resolve_for_platform("review", cageforge::PlatformId::Windows)
+    .unwrap();
+    let limited = Sandbox::from_profile(&profile, &root, None)
+        .unwrap()
+        .start()
+        .unwrap();
+    assert!(!external(&limited).output().unwrap().status.success());
+    let result = read_with_launch_grant(external(&limited), &sibling);
+    assert_eq!(result.trim(), "only-outside replacement");
+    assert!(!external(&limited).output().unwrap().status.success());
+
+    // The second cmd.exe waits for stdin. Its output pipe must close on
+    // shutdown while the caller still holds the input pipe open.
+    use std::io::{BufRead, BufReader};
+    use std::time::Duration;
+    std::fs::write(
+        root.join("wait.cmd"),
+        b"@echo ready\r\n@set /p line=\r\n@echo done\r\n",
+    )
+    .unwrap();
+    let mut held = limited
+        .command(finder.with_file_name("cmd.exe"))
+        .args(["/d", "/c", "cmd.exe", "/d", "/c", "wait.cmd"])
+        .spawn()
+        .unwrap();
+    let input = held.take_stdin().unwrap();
+    let stdout = held.take_stdout().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            tx.send(line.unwrap()).unwrap();
+        }
+    });
+    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), "ready");
+    let deferred = external(&limited);
+    assert!(
+        other
+            .command(&finder)
+            .args(["/n", "first", "job.log"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(held.try_wait().unwrap().is_none());
+    limited.shutdown().unwrap();
+    assert!(held.wait().is_err());
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(5)),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+    );
+    reader.join().unwrap();
+    drop(input);
     assert!(matches!(deferred.spawn(), Err(RunError::SessionClosed)));
+    assert!(read().output().unwrap().status.success());
+    session.shutdown().unwrap();
     std::fs::write(&file, "second\n").unwrap();
     assert!(
         other

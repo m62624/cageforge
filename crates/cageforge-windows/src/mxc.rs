@@ -263,7 +263,8 @@ pub(super) fn prepare(
     }
     let stdio = request.stdio(backend)?;
     let options = options(stdio)?;
-    let plan = FilesystemPlan::for_container(backend, request).map_err(map_filesystem_plan)?;
+    let plan = FilesystemPlan::for_container(backend, request, backend.container_scopes.as_deref())
+        .map_err(map_filesystem_plan)?;
     let fs = filesystem(&plan)?;
     if !fs.readwrite_paths.is_empty()
         && request
