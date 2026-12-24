@@ -105,23 +105,38 @@ impl Schedule {
         let Some(directory) = path.parent() else {
             return Ok(None);
         };
-        let Some(op) = self
+        let planned = self
             .parents
             .get(ancestor.path().as_os_str())
             .and_then(|distance| operations.len().checked_sub(*distance))
-            .and_then(|index| operations.get(index))
-        else {
-            return Ok(None);
+            .and_then(|index| operations.get(index));
+        let managed_directory;
+        let parent = if let Some(op) = planned {
+            let AclOperationPath::Pinned(parent) = &op.path else {
+                return Ok(None);
+            };
+            if !op.reuse
+                || parent.final_path().as_os_str() != ancestor.path().as_os_str()
+                || !parent.is_fixed_directory()
+            {
+                return Ok(None);
+            }
+            parent
+        } else {
+            // A watched tree has a single read root. A closer managed
+            // directory still needs its own operation later in the plan.
+            if watch.is_none() || directory.as_os_str() != ancestor.path().as_os_str() {
+                return Ok(None);
+            }
+            let Some(path) = pin_directory(directory)? else {
+                return Ok(None);
+            };
+            managed_directory = rules.bind(path, true)?;
+            if !managed_directory.is_current_managed_acl(state)? {
+                return Ok(None);
+            }
+            &managed_directory.path
         };
-        let AclOperationPath::Pinned(parent) = &op.path else {
-            return Ok(None);
-        };
-        if !op.reuse
-            || parent.final_path().as_os_str() != ancestor.path().as_os_str()
-            || !parent.is_fixed_directory()
-        {
-            return Ok(None);
-        }
         // An intermediate directory can pin a spelling, never an ACL grant.
         // Only a direct managed parent can supply its handle for inheritance.
         let direct = directory.as_os_str() == parent.final_path().as_os_str();
@@ -151,24 +166,24 @@ impl Schedule {
             .iter()
             .map(|e| e.declaration.clone())
             .collect::<Vec<_>>();
-        if !direct {
-            // Nested verification opens the same managed ancestor for each
-            // inherited file. Keep these opens serial while amortizing name
-            // validation on the independently pinned immediate directory.
-            let Ok(pinned) = ValidatedPath::open_for_acl(directory) else {
-                return Ok(None);
+        if !direct || planned.is_none() {
+            // Reopen the managed ancestor for every inherited file. Only
+            // the exact spelling of the immediate directory is shared.
+            let directory_pin;
+            let pinned = if direct {
+                parent
+            } else {
+                let Some(path) = pin_directory(directory)? else {
+                    return Ok(None);
+                };
+                directory_pin = path;
+                &directory_pin
             };
-            if !pinned.is_fixed_directory()
-                || pinned.final_path().as_os_str() != directory.as_os_str()
-                || !pinned.is_current_directory()?
-            {
-                return Ok(None);
-            }
             return verify_children(
                 &paths,
                 &declarations,
                 state,
-                &pinned,
+                pinned,
                 ParentRole::NameOnly { root: parent },
                 ancestor,
                 watch,
@@ -221,6 +236,16 @@ impl Schedule {
         }
         Ok(result)
     }
+}
+
+fn pin_directory(directory: &Path) -> Result<Option<ValidatedPath>, FilesystemAclError> {
+    let Ok(path) = ValidatedPath::open_for_acl(directory) else {
+        return Ok(None);
+    };
+    Ok((path.is_fixed_directory()
+        && path.final_path().as_os_str() == directory.as_os_str()
+        && path.is_current_directory()?)
+    .then_some(path))
 }
 
 // Every non-empty input consumes at least one position. The scan is bounded

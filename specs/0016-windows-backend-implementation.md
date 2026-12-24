@@ -529,6 +529,13 @@ For inherited access resolve the current managed ancestor, reopen it and
 verify its identity and live DACL for each file. An intermediate directory
 used for path validation never supplies the managed ACL for that group.
 
+Unlike the frozen workspace rules in `windows-sandbox-rs/src/workspace_acl.rs`,
+a watched read session can find a protected journal entry on a subdirectory.
+If that entry is the immediate parent, bind its exact path, identity, live
+DACL and policy for this group only. Keep the directory in the plan.
+Reopen and check it for each inherited file as for other nested groups.
+If the binding is unavailable, verify the files individually.
+
 The frozen Windows ACL implementation queries the final name by handle.
 For a nested group Cageforge may bind the pinned managed ancestor's exact
 DOS and NT names independently of the immediate directory. Limit this

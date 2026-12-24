@@ -3601,6 +3601,10 @@ fn session_commands_recheck_files_and_do_not_share_child_controls() {
         };
         let mut old = execute("exit 17").unwrap();
         assert_eq!(old.wait().unwrap().code(), Some(17));
+        // These siblings inherit from a directory already in the journal.
+        for index in 0..16 {
+            fs::write(nested.join(format!("batch-{index:02}.log")), b"data").unwrap();
+        }
         let mut current = execute("exit 23").unwrap();
         drop(old);
         assert_eq!(current.wait().unwrap().code(), Some(23));
@@ -3612,7 +3616,14 @@ fn session_commands_recheck_files_and_do_not_share_child_controls() {
                 .unwrap()
                 .success()
         );
-        let private = nested.join("new.log");
+        assert!(
+            execute(r"type project\src\batch-15.log > nul")
+                .unwrap()
+                .wait()
+                .unwrap()
+                .success()
+        );
+        let private = nested.join("batch-08a.log");
         fs::write(&private, b"private\r\n").unwrap();
         let status = Command::new(shell.with_file_name("icacls.exe"))
             .arg(&private)
@@ -3623,7 +3634,7 @@ fn session_commands_recheck_files_and_do_not_share_child_controls() {
             .unwrap();
         assert!(status.success());
         assert!(
-            execute(r"type project\src\new.log > nul")
+            execute(r"type project\src\batch-08a.log > nul")
                 .unwrap()
                 .wait()
                 .unwrap()
