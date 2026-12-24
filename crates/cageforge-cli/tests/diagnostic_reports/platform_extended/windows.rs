@@ -20,7 +20,7 @@ fn windows_reports_have_named_snapshots_and_typed_parity() {
         E::MxcGlobUnsupported, CliError::Windows);
     report_case!("windows", "windows_mxc_policy", "windows_mxc_policy", (Category::Unsupported, Stage::Prepare), "prepare_policy", "MXC requires existing scope paths.", "";
         E::MxcPolicy("MXC requires existing scope paths."), CliError::Windows);
-    report_case!("windows", "windows_mxc_process", "windows_mxc_process", (Category::Runtime, Stage::Unknown), "manage_process", "The Windows MXC process operation failed.", "";
+    report_case!("windows", "windows_mxc_process", "windows_mxc_process", (Category::Runtime, Stage::Unknown), "manage_process", "The Windows MXC process operation failed.", "io";
         E::MxcProcess(Box::new(io())), CliError::Windows);
     report_case!("windows", "windows_filesystem_shape", "windows_filesystem_shape", (Category::Unsupported, Stage::Prepare), "prepare_filesystem", "The requested filesystem shape is not supported by this backend.", "filesystem_shape_cause";
         E::FilesystemShape(cageforge::WindowsFilesystemShapeError::ExternalOwnership), CliError::Windows);

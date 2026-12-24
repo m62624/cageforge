@@ -28,6 +28,10 @@ domains = [
   { pattern = "static.crates.io:443", access = "allow" },
 ]
 
+# Git uses a child process for HTTPS. Keep stdin closed during the build.
+[profiles.build.platforms.windows]
+backend = "acl"
+
 [profiles.build.platforms.windows.network]
 unix_socket_mode = "enabled"
 

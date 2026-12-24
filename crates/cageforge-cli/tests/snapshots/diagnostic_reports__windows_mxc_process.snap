@@ -6,14 +6,21 @@ expression: rendered
   stage: unknown
   platform: windows
   operation: manage_process
-  decision source: unknown
+  decision source: operating system
+  native: Win32 5
 
 JSON:
 {
   "category": "runtime",
   "code": "windows_mxc_process",
-  "decision_source": "unknown",
+  "decision_source": "os",
   "message": "The Windows MXC process operation failed.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
   "operation": "manage_process",
   "platform": "windows",
   "schema_version": 1,

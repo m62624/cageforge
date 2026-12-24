@@ -41,6 +41,7 @@ For rustup, use the actual compiler and Cargo paths.
 Keep build output and temporary files in the workspace.
 
 On Windows, use a dedicated directory such as `C:\build-work`.
+The profile selects ACL so the Git HTTPS helper can use the restricted proxy.
 Git can require access to parent directories. Check the Windows network requirements below.
 
 ## Linux

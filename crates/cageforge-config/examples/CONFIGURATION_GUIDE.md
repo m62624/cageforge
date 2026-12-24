@@ -163,6 +163,10 @@ This setting also applies when you replace the program.
 The CLI can still ask for approval. It forwards standard output and error to the terminal.
 Without this setting, the CLI connects the child to its own input.
 
+On Windows, MXC requires all three streams to inherit together or none of them.
+The CLI examples with closed input select ACL to keep terminal output.
+Run `cageforge-cli setup install` before you use them.
+
 Library requests start with closed input and separate output pipes.
 Select `stdin = "pipe"` to send data. Close the pipe after the last byte.
 For large outputs, read both output streams concurrently.

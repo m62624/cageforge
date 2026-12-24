@@ -119,6 +119,36 @@ fn runnable_examples_allow_the_platform_minimal_runtime() {
 }
 
 #[test]
+fn cli_examples_with_closed_input_select_acl_only_on_windows() {
+    use cageforge_command::StdioMode;
+    use cageforge_policy::WindowsBackendMode;
+
+    for (name, source) in [
+        ("build", include_str!("../examples/build.toml")),
+        ("log", include_str!("../examples/log.toml")),
+        (
+            "workspace-dev",
+            include_str!("../examples/workspace-development.toml"),
+        ),
+    ] {
+        let config = Config::from_toml(source).unwrap();
+        for (platform, backend) in [
+            (PlatformId::Windows, WindowsBackendMode::Acl),
+            (PlatformId::Linux, WindowsBackendMode::Auto),
+            (PlatformId::Macos, WindowsBackendMode::Auto),
+        ] {
+            let profile = config.resolve_default_for_platform(platform).unwrap();
+            assert_eq!(
+                profile.configured_stdin(),
+                Some(StdioMode::Null),
+                "{name} on {platform:?}"
+            );
+            assert_eq!(profile.windows_backend(), backend, "{name} on {platform:?}");
+        }
+    }
+}
+
+#[test]
 fn filtered_windows_examples_preserve_startup_paths() {
     let root = OsStr::new(r"D:\Windows");
     let app_data = OsStr::new(r"D:\Profiles\Example\AppData\Local");
