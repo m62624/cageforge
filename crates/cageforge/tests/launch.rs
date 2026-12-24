@@ -490,12 +490,9 @@ fn linux_standard_reads_system_tools_without_the_whole_configuration_tree() {
 #[test]
 #[ignore = "run in the native Linux QEMU suite"]
 fn linux_session_lifetime() {
-    use cageforge::{
-        Config, FilesystemCapability, FilesystemOperation, GrantAuthority, PermissionScope,
-        PermissionSet, PlatformId, PreflightIdentity, Sandbox, SystemAccess,
-    };
+    use cageforge::{Config, Sandbox, SystemAccess};
     use std::fs;
-    use std::io::{BufRead, BufReader, Read};
+    use std::io::{BufRead, BufReader};
 
     let temporary = tempfile::tempdir().unwrap();
     let project = temporary.path().join("work");
@@ -560,37 +557,7 @@ fn linux_session_lifetime() {
         .unwrap();
     assert!(check.status.success());
 
-    let identity = PreflightIdentity::new(
-        "host",
-        "1",
-        "a".repeat(64),
-        "b".repeat(64),
-        PlatformId::current().unwrap(),
-        std::env::consts::ARCH,
-    );
-    let command = read().plan().unwrap();
-    let plan = command.preflight(identity.clone()).unwrap();
-    let extra = PermissionSet::new().with_filesystem(
-        FilesystemCapability::new(FilesystemOperation::Read, input.to_str().unwrap()).unwrap(),
-    );
-    let request = plan
-        .request_escalation(extra.clone(), "read one input")
-        .unwrap();
-    let grant = GrantAuthority::new()
-        .approve_escalation(request.request(), extra, PermissionScope::Launch, None)
-        .unwrap();
-    let mut approved = command
-        .into_escalated(identity, &request, grant)
-        .unwrap()
-        .launch()
-        .unwrap();
-    let mut result = String::new();
-    approved
-        .take_stdout()
-        .unwrap()
-        .read_to_string(&mut result)
-        .unwrap();
-    assert!(approved.wait().unwrap().success());
+    let result = read_with_launch_grant(read(), &input);
     assert_eq!(result, "second");
     assert!(!read().output().unwrap().status.success());
 
@@ -636,4 +603,195 @@ fn linux_session_lifetime() {
     drop(allowed);
     drop(reader);
     assert_eq!(snapshots(), before);
+}
+
+#[cfg(all(
+    feature = "config",
+    any(
+        target_os = "macos",
+        all(target_os = "linux", feature = "embedded-helpers")
+    )
+))]
+fn read_with_launch_grant(read: cageforge::Command, input: &Path) -> String {
+    use cageforge::{
+        FilesystemCapability, FilesystemOperation, GrantAuthority, PermissionScope, PermissionSet,
+        PlatformId, PreflightIdentity,
+    };
+    use std::io::Read;
+
+    let identity = PreflightIdentity::new(
+        "host",
+        "1",
+        "a".repeat(64),
+        "b".repeat(64),
+        PlatformId::current().unwrap(),
+        std::env::consts::ARCH,
+    );
+    let command = read.plan().unwrap();
+    let plan = command.preflight(identity.clone()).unwrap();
+    let extra = PermissionSet::new().with_filesystem(
+        FilesystemCapability::new(FilesystemOperation::Read, input.to_str().unwrap()).unwrap(),
+    );
+    let request = plan
+        .request_escalation(extra.clone(), "read one input")
+        .unwrap();
+    let grant = GrantAuthority::new()
+        .approve_escalation(request.request(), extra, PermissionScope::Launch, None)
+        .unwrap();
+    let mut approved = command
+        .into_escalated(identity, &request, grant)
+        .unwrap()
+        .launch()
+        .unwrap();
+    let mut result = String::new();
+    approved
+        .take_stdout()
+        .unwrap()
+        .read_to_string(&mut result)
+        .unwrap();
+    assert!(approved.wait().unwrap().success());
+    result
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_runtime_reads_are_separate_from_executable_mapping() {
+    use cageforge::{Sandbox, SystemAccess};
+
+    let project = tempfile::tempdir().unwrap();
+    let sandbox = Sandbox::builder()
+        .workspace(project.path().canonicalize().unwrap())
+        .system_access(SystemAccess::Standard)
+        .build()
+        .unwrap();
+    let launch = sandbox.one_shot().command("/bin/sh").plan().unwrap();
+    for root in [
+        "/bin",
+        "/sbin",
+        "/usr/bin",
+        "/usr/sbin",
+        "/usr/libexec",
+        "/usr/lib",
+        "/usr/share",
+        "/System/Library/Frameworks",
+        "/System/Library/PrivateFrameworks",
+    ] {
+        assert_eq!(
+            access(&launch, Path::new(root)),
+            FilesystemDecision::Read,
+            "{root}"
+        );
+    }
+    assert!(launch.context().executable_roots().is_empty());
+    for path in [
+        "/private/etc/shells",
+        "/private/tmp",
+        "/Applications",
+        "/Users",
+        "/opt/homebrew/bin",
+    ] {
+        assert_eq!(
+            access(&launch, Path::new(path)),
+            FilesystemDecision::Deny,
+            "{path}"
+        );
+    }
+}
+
+#[cfg(all(target_os = "macos", feature = "config"))]
+#[test]
+#[ignore = "run in the native macOS job after staging the launchd helper"]
+fn macos_session_lifetime() {
+    use cageforge::{Config, Sandbox, SystemAccess};
+    use std::fs;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let project = root.join("project");
+    let input = root.join("shared");
+    fs::create_dir(&project).unwrap();
+    fs::write(&input, "approved").unwrap();
+    let config = Config::from_toml(include_str!(
+        "../../cageforge-config/examples/permission-on-demand.toml"
+    ))
+    .unwrap();
+    let sandbox = Sandbox::from_profile(&config.resolve("tool").unwrap(), &project, None).unwrap();
+    let base = sandbox.start().unwrap();
+    let sibling = sandbox.start().unwrap();
+    let reader = Sandbox::builder()
+        .workspace(&project)
+        .system_access(SystemAccess::Standard)
+        .read(&input)
+        .build()
+        .unwrap()
+        .start()
+        .unwrap();
+
+    let read = || base.command("/bin/cat").arg(&input);
+    assert!(!read().output().unwrap().status.success());
+    assert_eq!(read_with_launch_grant(read(), &input), "approved");
+    assert!(!read().output().unwrap().status.success());
+    assert_eq!(
+        reader
+            .command("/bin/cat")
+            .arg(&input)
+            .output()
+            .unwrap()
+            .stdout,
+        b"approved"
+    );
+    let tls_config = "/private/etc/ssl/openssl.cnf";
+    if Path::new(tls_config).try_exists().unwrap() {
+        let expected = fs::read(tls_config).unwrap();
+        let result = reader.command("/bin/cat").arg(tls_config).output().unwrap();
+        assert!(result.status.success());
+        assert_eq!(result.stdout, expected);
+    }
+    let unlisted = "/private/etc/shells";
+    assert!(!fs::read(unlisted).unwrap().is_empty());
+    assert!(
+        !reader
+            .command("/bin/cat")
+            .arg(unlisted)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+
+    let mut held = base
+        .command("/bin/sh")
+        .args(["-c", "/bin/sleep 60 & wait"])
+        .spawn()
+        .unwrap();
+    let mut free = sibling.command("/bin/sleep").arg("60").spawn().unwrap();
+    let deferred = read();
+    base.shutdown().unwrap();
+    base.shutdown().unwrap();
+    assert!(held.wait().is_err());
+    assert!(matches!(deferred.spawn(), Err(RunError::SessionClosed)));
+    assert!(free.try_wait().unwrap().is_none());
+    assert!(
+        !sandbox
+            .one_shot()
+            .command("/bin/cat")
+            .arg(&input)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    fs::write(&input, "new").unwrap();
+    assert_eq!(
+        reader
+            .command("/bin/cat")
+            .arg(&input)
+            .output()
+            .unwrap()
+            .stdout,
+        b"new"
+    );
+    sibling.shutdown().unwrap();
+    assert!(free.wait().is_err());
+    reader.shutdown().unwrap();
 }

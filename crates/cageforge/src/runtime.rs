@@ -101,7 +101,28 @@ fn standard_paths() -> Vec<PathBuf> {
         })
         .collect()
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(target_os = "macos")]
+    {
+        [
+            "/bin",
+            "/sbin",
+            "/usr/bin",
+            "/usr/sbin",
+            "/usr/libexec",
+            "/usr/lib",
+            "/usr/share",
+            "/System/Library/Frameworks",
+            "/System/Library/PrivateFrameworks",
+            "/opt/homebrew/lib",
+            "/usr/local/lib",
+            "/private/etc/ssl/certs",
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .filter(|path| path.canonicalize().is_ok_and(|target| target == *path))
+        .collect()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         Vec::new()
     }

@@ -968,6 +968,13 @@ jobs:
           python3 ci/dist/prepare-native-helpers.py
           cargo test -p cageforge-cli --no-default-features --features config --all-targets
           cargo doc -p cageforge-cli --no-default-features --features config --no-deps
+      - name: Check independent macOS sessions and one-time permissions
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          cargo test --locked -p cageforge --features config --test launch macos_session_lifetime \
+            -- --ignored --exact --color never --format pretty |
+            awk '{ print } /^test result: ok[.] 1 passed; 0 failed; 0 ignored;/ { passed++ } END { exit (passed != 1) }'
       - name: Verify native service startup diagnostics
         run: |
           cargo build --locked -p cageforge-cli

@@ -2864,6 +2864,28 @@ fn enabled_unix_socket_policy_rejects_an_explicit_denial() {
 }
 
 #[test]
+fn reusable_backend_checks_the_seatbelt_path_again_at_spawn() {
+    let workspace = TempDir::new().unwrap();
+    let program = workspace.path().join("sandbox-exec");
+    fs::write(&program, []).unwrap();
+    let backend =
+        MacosBackend::new(backend_config().with_seatbelt_executable(&program).unwrap()).unwrap();
+    let (command, effective, context) = request_for(
+        workspace.path(),
+        &restricted_policy(workspace.path()),
+        CommandSpec::new("/usr/bin/true").unwrap(),
+    );
+    let prepared = backend
+        .prepare(BackendRequest::new(&command, &effective), &context)
+        .unwrap();
+    fs::remove_file(&program).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/sandbox-exec", &program).unwrap();
+    assert!(matches!(backend.spawn(prepared),
+        Err(MacosBackendError::SeatbeltExecutableSymlink { path }) if path == program
+    ));
+}
+
+#[test]
 fn symlinked_seatbelt_executable_is_rejected_before_launch() {
     use std::os::unix::fs::symlink;
 
