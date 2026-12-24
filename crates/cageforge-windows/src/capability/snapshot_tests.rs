@@ -110,6 +110,36 @@ fn compact_lookup_matches_native_paths_ids_and_live_descriptors_and_preserves_co
 }
 
 #[test]
+fn a_session_reuses_a_small_index_and_rejects_a_changed_row() {
+    let (_dir, store) = fixture();
+    let mut state = CapabilityState::decode(LEGACY).unwrap();
+    for i in 1..=8 {
+        add(&mut state, i, &PathBuf::from(format!(r"C:\work\file{i}")));
+    }
+    legacy(&store, &state.encode().unwrap());
+    store.verify().unwrap();
+    assert!(store.launch_snapshot().unwrap().is_none());
+    let _pin = store.cache.enter();
+    for _ in 0..2 {
+        let session = store.begin_launch(None).unwrap();
+        assert!(session.index.is_some());
+        session.finish().unwrap();
+    }
+    let db = Connection::open(&store.state_path).unwrap();
+    db.execute_batch("PRAGMA journal_mode=TRUNCATE").unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE acl SET value=zeroblob(length(value)) WHERE id=?1",
+            rusqlite::params![id(8).key()]
+        )
+        .unwrap(),
+        1
+    );
+    drop(db);
+    assert!(store.begin_launch(None).is_err());
+}
+
+#[test]
 fn a_peer_commit_with_the_same_header_and_object_count_invalidates_the_index() {
     let (_dir, store) = fixture();
     legacy(&store, LEGACY);
@@ -121,7 +151,15 @@ fn a_peer_commit_with_the_same_header_and_object_count_invalidates_the_index() {
     session.resolve_acl_mutation(&id(1), &empty(true)).unwrap();
     session.finish().unwrap();
     assert!(store.launch_snapshot().unwrap().is_none());
-    let snapshot = read(&store);
+    // Warm the byte-image check before another process commits an equally
+    // sized object table. The prior image must no longer qualify.
+    let _pin = store.cache.enter();
+    store
+        .begin_launch(Some(read(&store)))
+        .unwrap()
+        .finish()
+        .unwrap();
+    store.begin_launch(None).unwrap().finish().unwrap();
     let peer = store.clone();
     let changed = path.clone();
     std::thread::spawn(move || {
@@ -138,7 +176,7 @@ fn a_peer_commit_with_the_same_header_and_object_count_invalidates_the_index() {
     })
     .join()
     .unwrap();
-    let session = store.begin_launch(Some(snapshot)).unwrap();
+    let session = store.begin_launch(None).unwrap();
     assert!(session.index.is_none());
     assert!(session.managed_identity(&id(1)).is_none());
     assert!(

@@ -30,9 +30,12 @@ struct ErasedChild<C> {
 /// [`PreparedExecution::spawn`] in sequence on the same instance. Implementing a backend
 /// remains a trusted integration responsibility, including native enforcement.
 pub trait Backend: SandboxBackend + Send + Sync {
-    /// Pins resources until the session has stopped all its children.
-    fn session_lease(&self) -> Result<Box<dyn Send + Sync>, SandboxExecutionError> {
-        Ok(Box::new(()))
+    /// Bind an isolated backend to this session. The returned owner pins its
+    /// resources until shutdown. Return `None` to share the original backend.
+    fn session_backend(
+        &self,
+    ) -> Result<Option<std::sync::Arc<dyn Backend>>, SandboxExecutionError> {
+        Ok(None)
     }
 
     /// Prepares and starts a command in a new sandbox boundary.
@@ -80,9 +83,12 @@ pub trait Backend: SandboxBackend + Send + Sync {
 /// Common preparation and process-launch contract for native Cageforge
 /// backends.
 pub trait PreparedExecution: SandboxBackend {
-    /// Reserves an idle session without holding a mutation lock.
-    fn acquire_session(&self) -> Result<Box<dyn Send + Sync>, Self::Error> {
-        Ok(Box::new(()))
+    /// Reserve a private session instance without holding a mutation lock.
+    fn session_instance(&self) -> Result<Option<std::sync::Arc<dyn Backend>>, Self::Error>
+    where
+        Self: Sized,
+    {
+        Ok(None)
     }
 
     /// The native child handle returned by [`Self::spawn`].
@@ -251,8 +257,10 @@ where
     B::Child: Send + 'static,
     B::Error: Send + Sync,
 {
-    fn session_lease(&self) -> Result<Box<dyn Send + Sync>, SandboxExecutionError> {
-        self.acquire_session()
+    fn session_backend(
+        &self,
+    ) -> Result<Option<std::sync::Arc<dyn Backend>>, SandboxExecutionError> {
+        self.session_instance()
             .map_err(|source| SandboxExecutionError::Prepare {
                 source: Box::new(source),
             })

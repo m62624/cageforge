@@ -32,16 +32,11 @@ pub struct BackendSession {
 }
 
 struct State {
-    resources: Option<Resources>,
+    resources: Option<Arc<dyn Backend>>,
     starting: usize,
     closing: bool,
     draining: bool,
     children: Vec<Weak<SharedChild>>,
-}
-
-struct Resources {
-    backend: Arc<dyn Backend>,
-    _lease: Box<dyn Send + Sync>,
 }
 
 struct Admission<'a>(&'a BackendSession);
@@ -95,13 +90,10 @@ impl OneShot {
 impl BackendSession {
     /// Start a session on the selected backend. Hold no database writer.
     pub fn start(backend: Arc<dyn Backend>) -> Result<Self, SandboxExecutionError> {
-        let lease = backend.session_lease()?;
+        let backend = backend.session_backend()?.unwrap_or(backend);
         Ok(Self {
             state: Mutex::new(State {
-                resources: Some(Resources {
-                    backend,
-                    _lease: lease,
-                }),
+                resources: Some(backend),
                 starting: 0,
                 closing: false,
                 draining: false,
@@ -138,7 +130,7 @@ impl BackendSession {
                 source: Box::new(RunError::SessionClosed),
             });
         }
-        let backend = Arc::clone(&state.resources.as_ref().expect("open session").backend);
+        let backend = Arc::clone(state.resources.as_ref().expect("open session"));
         state.starting += 1;
         drop(state);
         let _admission = Admission(self);

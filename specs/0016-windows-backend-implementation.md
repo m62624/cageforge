@@ -150,7 +150,7 @@ pinned credential file and expected digest before decrypting credentials.
 Authenticate the report pipe peer against the live parent. Transfer only the
 suspended runner process and thread handles to that parent.
 
-Each launch uses private channels with protected DACLs. Verify both endpoint
+Each runner uses private channels with protected DACLs. Verify both endpoint
 PIDs, the runner executable, manifest, account, logon SID and handle rights.
 Keep the report pipe connected through authentication and frame consumption.
 Only the bounded, versioned transport carries machine results. Never parse
@@ -194,8 +194,8 @@ explicit kill.
 
 Every successful terminal `wait` or `try_wait` result, including timeout and
 explicit termination, releases the route, pinned filesystem objects, and
-active-child lease only after the complete process boundary has been
-terminated. A runner, wait, or network-runtime error is not proof of
+active-child lease only after the Job is empty and the runner has exited or returned to its
+session. Only a successful command lifecycle permits reuse. A runner, wait, or network-runtime error is not proof of
 termination: that error path must retain the active-child lease and pinned
 enforcement resources, keep uninstall blocked, and let the caller retry or
 drop the child. Releasing those resources after an unconfirmed error could
@@ -618,13 +618,42 @@ A session can retain verified metadata in a process-wide LRU. On insertion
 use the smallest of 192 MiB, 1/16 of physical RAM and 1/8 of available RAM.
 If the memory query fails, retain no index. Expire idle entries on use after
 60 seconds. Release the entry at
-the last close. Recheck database identity, all row digests, pending intents
-and current filesystem permissions. Never cache file data or authorize an
-operation from an earlier check. Eviction only releases memory.
+the last close. Recheck database identity, contents, pending intents and
+current filesystem permissions. Never cache file contents. Eviction only
+releases memory.
 
 Standard runtime paths use existing Windows permissions on System32, SysWOW64,
 Fonts, WinSxS, Microsoft.NET and both Program Files directories when present.
 Do not grant recursive access to Windows, ProgramData or temporary directories.
+
+### Repeated commands on Windows
+
+The frozen `elevated/runner_client.rs` and `bin/command_runner/win.rs`
+authenticate one transport per spawn. Keep their process pinning, account
+check and request-specific restriction. An offline session without tracing
+can keep one authenticated runner for the same directory and package.
+Recheck the pinned helper and credentials. Verify the suspended child
+before each resume. Use a new Job, token, desktop and stream set each time.
+Join the watchdog and dispatcher. Confirm an empty Job before reuse.
+Discard the runner on interruption. Release its profile at shutdown.
+OneShot, traced commands and network routes use separate runners.
+
+The frozen `workspace_acl.rs` protects selected subdirectories. Rebuild the
+full Cageforge policy and check root handles and ACLs on every command.
+For one read root on fixed NTFS, start recursive change notification and
+record the USN journal position before scanning. Require one link per file.
+Track the verified directory IDs on that volume. Check both the object and
+parent IDs in each event. Skip reuse for an incomplete scan, a reparse point,
+an ambiguous path, additional restrictions or a full directory index.
+After setup writes, a large tree can need a second pass to start observation.
+Start the idle timer after that pass.
+
+Recheck the policy, root identity and database under the mutation lock.
+Read the journal through a metadata handle on the directory. Require an
+unbroken interval and a quiet notification. A name, attribute or security
+change invalidates observation. Repeat the full scan on missing evidence,
+journal gaps, unknown formats or expiry. A content edit requires no cache
+of the old data. The new child opens the file with current Windows permissions.
 
 ### ACL journal
 
@@ -684,7 +713,17 @@ Require the same database identity, header, object count and ordered
 contents of both tables. A dirty journal, pending operation, migration or
 changed snapshot takes the normal load and recovery path.
 
-Use hashes only to select candidate paths. Resolve matches with native
+Bind the verified rows to the complete database in a read transaction.
+Compare the image before and after validation. On reuse, check the header,
+pins and recovery state. Compare every byte with the saved metadata or
+recompute SHA-256 over the full database. If the image differs or the read
+fails, verify the rows. Count the saved image against the same RAM limit.
+Drop decoded rows before discarding an otherwise usable compact index.
+
+The reference uses canonical path keys for workspace authorities. For
+a managed object, compare the file ID, exact path and entire current DACL
+directly in the unique index. Use the full native lookup on any difference.
+Use path hashes only to select candidate paths. Resolve matches with native
 component equality and verify live file identity and permissions. Ambiguous
 keys require full duplicate detection. Restore the complete mutable indexes
 before starting any write. No database lock may span backend construction

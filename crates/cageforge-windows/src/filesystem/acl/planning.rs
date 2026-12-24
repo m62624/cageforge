@@ -12,6 +12,7 @@ use super::*;
 struct Descendants {
     paths: Vec<(NativePathKey, (PathBuf, usize))>,
     settled: usize,
+    incomplete: bool,
     rules: Vec<Vec<AclEntry>>,
     merged: BTreeMap<(usize, usize), usize>,
 }
@@ -24,7 +25,7 @@ impl Descendants {
     ) -> Result<(), FilesystemAclError> {
         let id = self.rules.len();
         self.rules.push(root.entries.values().cloned().collect());
-        visit_subtree(&root.path, excluded, |key, path| {
+        self.incomplete |= !visit_subtree(&root.path, excluded, |key, path| {
             self.paths.push((key, (path, id)));
         })?;
         // Discard overlapping names before another large scan. Waiting for
@@ -48,6 +49,7 @@ impl Descendants {
                 if key != prior {
                     return false;
                 }
+                self.incomplete = true;
                 if previous != id {
                     *previous = *self.merged.entry((*previous, *id)).or_insert_with(|| {
                         let mut combined = PendingAclOperation::new(PathBuf::new());
@@ -71,6 +73,7 @@ impl PreparedAclPlan {
         authorities: &FilesystemAuthorities,
         group_sid: &str,
         state: &CapabilityStateSession<'_>,
+        cache: Option<&TreeCache>,
     ) -> Result<Self, FilesystemAclError> {
         let mut builder = AclPlanBuilder::new(filesystem, authorities, group_sid);
         builder.collect()?;
@@ -100,7 +103,36 @@ impl PreparedAclPlan {
             ));
         }
 
+        // Only a single current, read-only directory can omit discovery.
+        // Every boundary and the current root DACL still run on every launch.
+        let single_read = cache.is_some()
+            && filesystem.missing_targets().is_empty()
+            && builder.denies.is_empty()
+            && roots.len() == 1
+            && filesystem.targets().iter().all(|t| {
+                matches!(
+                    t.access(),
+                    FilesystemPlanAccess::ReadRoot | FilesystemPlanAccess::PlatformReadRoot
+                )
+            });
+        let observation = if single_read
+            && let Some(cache) = cache
+            && roots[0].1.reuse
+            && let AclOperationPath::Pinned(path) = &roots[0].1.path
+        {
+            cache.check(path, filesystem, state)
+        } else {
+            None
+        };
         let readers = readers::ReaderBudget::new();
+        if let Some((watch, true)) = observation {
+            return Ok(Self {
+                large_read_root: false,
+                watch: Some(watch),
+                operations: roots.into_iter().map(|(_, op)| op).collect(),
+                readers,
+            });
+        }
         let mut discovered = Descendants::default();
         for root in builder.foundation.values() {
             let excluded = nested_acl_boundaries(&root.path, &builder.foundation, &builder.denies);
@@ -124,6 +156,13 @@ impl PreparedAclPlan {
             discovered.scan(root, &excluded)?;
         }
         discovered.coalesce();
+        // A checkpoint changes our own journal and directory notifications.
+        // An incomplete scan cannot authorize reuse, even on a quiet volume.
+        let observation = observation.filter(|_| !discovered.incomplete);
+        let large_read_root = single_read
+            && !discovered.incomplete
+            && discovered.paths.len() >= 4096
+            && matches!(&roots[0].1.path, AclOperationPath::Pinned(root) if root.is_fixed_directory());
         let rules = discovered
             .rules
             .into_iter()
@@ -160,6 +199,8 @@ impl PreparedAclPlan {
             emit(key, operation);
         }
         Ok(Self {
+            large_read_root,
+            watch: observation.map(|(watch, _)| watch),
             operations: levels.into_values().flatten().collect(),
             readers,
         })
@@ -268,6 +309,7 @@ mod tests {
             }
         }
         records.coalesce();
+        assert!(records.incomplete);
         assert_eq!(records.rules.len(), 3);
         assert_eq!(records.paths.len(), 100);
         for (_, (_, id)) in &records.paths {

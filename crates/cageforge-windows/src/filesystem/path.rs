@@ -66,6 +66,19 @@ impl ValidatedPath {
         )
     }
 
+    // Use a metadata-only handle on the same directory, never a raw volume.
+    // Share delete so that an idle session does not prevent a rename.
+    pub(super) fn journal_reader(&self) -> Option<File> {
+        use windows_sys::Win32::Storage::FileSystem::{FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE};
+        let reader = Self::open(
+            self.final_path(),
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        )
+        .ok()?;
+        (reader.identity() == self.identity()).then(|| File::from(reader.handle))
+    }
+
     pub(crate) fn open_file_for_execution(path: &Path) -> Result<Self, ValidatedPathError> {
         Self::open(path, READ_CONTROL | FILE_GENERIC_READ, FILE_SHARE_READ)
     }

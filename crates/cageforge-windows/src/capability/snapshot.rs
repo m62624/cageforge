@@ -16,7 +16,7 @@ use cageforge_path::NativePathKey;
 use sha2::{Digest, Sha256};
 
 use super::state::{
-    CapabilityState, ManagedAclObject, ManagedAcls, PersistedFileIdentity,
+    CapabilityState, ManagedAclObject, ManagedAcls, PersistedDacl, PersistedFileIdentity,
     database::{self, DatabaseError, Descriptors},
     managed_acl_key,
     storage::ProtectedDatabase,
@@ -55,7 +55,13 @@ pub(crate) struct AclIndex {
     descriptors: Vec<Descriptors>,
     by_path: Vec<(u64, usize)>,
     salt: RandomState,
+    image: Option<DatabaseImage>,
     proof: Option<((u32, u32, u32), [u8; 32])>,
+}
+
+enum DatabaseImage {
+    Bytes(Vec<u8>),
+    Digest([u8; 32]),
 }
 
 struct IndexedObject {
@@ -115,9 +121,9 @@ impl CacheKey {
         (hit.last.elapsed() <= MAX_IDLE).then_some(hit.snapshot)
     }
 
-    pub(crate) fn put(self: &Arc<Self>, snapshot: LaunchSnapshot) {
+    pub(crate) fn put(self: &Arc<Self>, mut snapshot: LaunchSnapshot) {
         let limit = available_budget();
-        let bytes = snapshot.retained_bytes().filter(|size| *size <= limit);
+        let bytes = snapshot.fit(limit);
         let mut retired = Vec::new();
         let Ok(mut entries) = CACHE.lock() else {
             return;
@@ -167,6 +173,10 @@ impl Drop for CacheKey {
 
 impl LaunchSnapshot {
     pub(crate) fn read(db: &ProtectedDatabase) -> Result<Option<Self>> {
+        Self::load(db, false)
+    }
+
+    pub(super) fn load(db: &ProtectedDatabase, session: bool) -> Result<Option<Self>> {
         let mut connection = db.connect()?;
         let tx = connection.transaction()?;
         let mut proof = Sha256::new();
@@ -184,6 +194,7 @@ impl LaunchSnapshot {
             return Ok(None);
         }
         header.validate_metadata()?;
+        let image = session.then(|| DatabaseImage::capture(db)).flatten();
         let mut index = AclIndex::default();
         // Grow from validated rows only. The header count is untrusted.
         index.descriptors = database::visit_objects(
@@ -206,6 +217,7 @@ impl LaunchSnapshot {
                 Ok(())
             },
         )?;
+        index.image = image.filter(|image| image.matches(db));
         index.by_path.sort_unstable();
         // Equal native paths and accidental hash collisions both require the
         // full loader, which compares keys and rejects duplicate paths.
@@ -221,8 +233,9 @@ impl LaunchSnapshot {
     }
 
     pub(crate) fn recheck(
-        self,
+        mut self,
         db: &ProtectedDatabase,
+        session: bool,
     ) -> Result<Option<(CapabilityState, AclIndex)>> {
         if db.identity()? != self.file {
             return Ok(None);
@@ -238,10 +251,23 @@ impl LaunchSnapshot {
         {
             return Ok(None);
         }
+        // Only a session can recycle this index. Bind a byte-for-byte image
+        // to a successful logical recheck, including the header and all rows.
+        if session
+            && self
+                .index
+                .image
+                .as_ref()
+                .is_some_and(|image| image.matches(db))
+        {
+            return Ok(Some(self.into_parts()));
+        }
+        let image = session.then(|| DatabaseImage::capture(db)).flatten();
         database::scan_rows(&tx, Some(&mut proof), |_| Ok(()))?;
         if <[u8; 32]>::from(proof.finalize()) != self.digest {
             return Ok(None);
         }
+        self.index.image = image.filter(|image| image.matches(db));
         Ok(Some(self.into_parts()))
     }
 
@@ -258,6 +284,31 @@ impl LaunchSnapshot {
             header,
             index,
         })
+    }
+
+    // Only owned, inactive snapshots can shed their lazy values. Do this
+    // outside the cache mutex and after releasing the cross-process lock.
+    fn fit(&mut self, limit: usize) -> Option<usize> {
+        let mut bytes = self.retained_bytes()?;
+        if bytes > limit
+            && let Some(DatabaseImage::Bytes(buffer)) = &self.index.image
+        {
+            let digest = Sha256::digest(buffer).into();
+            self.index.image = Some(DatabaseImage::Digest(digest));
+            bytes = self.retained_bytes()?;
+        }
+        if bytes > limit {
+            let decoded = *self.index.decoded.get_mut();
+            if decoded == 0 || bytes.checked_sub(decoded)? > limit {
+                return None;
+            }
+            for row in &mut self.index.rows {
+                row.value.take();
+            }
+            *self.index.decoded.get_mut() = 0;
+            bytes = self.retained_bytes()?;
+        }
+        (bytes <= limit).then_some(bytes)
     }
 
     // Charge allocated buffers and only the rows actually decoded. Never
@@ -286,6 +337,9 @@ impl LaunchSnapshot {
                     .capacity()
                     .checked_mul(size_of::<Descriptors>())?,
             )?;
+        if let Some(DatabaseImage::Bytes(buffer)) = &index.image {
+            bytes = bytes.checked_add(buffer.capacity())?;
+        }
         for (a, b, parent) in &index.descriptors {
             if parent.is_some() {
                 return None;
@@ -298,6 +352,10 @@ impl LaunchSnapshot {
 }
 
 impl AclIndex {
+    pub(super) fn verification(&self) -> Option<((u32, u32, u32), [u8; 32])> {
+        self.proof
+    }
+
     fn object(&self, pos: usize) -> &ManagedAclObject {
         let row = &self.rows[pos];
         row.value.get_or_init(|| {
@@ -308,11 +366,30 @@ impl AclIndex {
         })
     }
 
-    pub(crate) fn identity(&self, id: &PersistedFileIdentity) -> Option<&ManagedAclObject> {
+    fn position(&self, id: &PersistedFileIdentity) -> Option<usize> {
         self.rows
             .binary_search_by_key(&id.key(), |row| row.identity.key())
             .ok()
-            .map(|pos| self.object(pos))
+    }
+
+    // Uniqueness was checked for both identities and native paths at load.
+    // Keep the common exact match allocation-free. The caller still checks
+    // live ACEs and uses normal native path and alias checks for any miss.
+    pub(super) fn matches_current(
+        &self,
+        path: &Path,
+        id: &PersistedFileIdentity,
+        current: &PersistedDacl,
+    ) -> bool {
+        self.position(id).is_some_and(|pos| {
+            let row = &self.rows[pos];
+            Path::new(&self.paths[row.path.clone()]).as_os_str() == path.as_os_str()
+                && &self.descriptors[row.descriptor].1 == current
+        })
+    }
+
+    pub(crate) fn identity(&self, id: &PersistedFileIdentity) -> Option<&ManagedAclObject> {
+        self.position(id).map(|pos| self.object(pos))
     }
 
     pub(crate) fn find(&self, key: &NativePathKey) -> Option<&ManagedAclObject> {
@@ -347,6 +424,58 @@ impl AclIndex {
     }
 }
 
+impl DatabaseImage {
+    fn capture(db: &ProtectedDatabase) -> Option<Self> {
+        // Bound the temporary copy too. Large or fragmented journals keep
+        // only a digest. Never load a workspace file into this cache.
+        let limit = (available_budget() / 8).min(16 * 1024 * 1024);
+        let mut bytes = Vec::new();
+        let mut digest = Sha256::new();
+        let len = db.image_len()?;
+        let copying = len <= limit && bytes.try_reserve_exact(len).is_ok();
+        db.visit_image(|chunk| {
+            if copying {
+                if chunk.len() > len - bytes.len() {
+                    return false;
+                }
+                bytes.extend_from_slice(chunk);
+            } else {
+                digest.update(chunk);
+            }
+            true
+        })?;
+        Some(if copying {
+            Self::Bytes(bytes)
+        } else {
+            Self::Digest(digest.finalize().into())
+        })
+    }
+
+    fn matches(&self, db: &ProtectedDatabase) -> bool {
+        match self {
+            Self::Bytes(bytes) => {
+                let mut rest = bytes.as_slice();
+                let read = db.visit_image(|chunk| {
+                    let Some(tail) = rest.strip_prefix(chunk) else {
+                        return false;
+                    };
+                    rest = tail;
+                    true
+                });
+                read.is_some() && rest.is_empty()
+            }
+            Self::Digest(expected) => {
+                let mut digest = Sha256::new();
+                let read = db.visit_image(|chunk| {
+                    digest.update(chunk);
+                    true
+                });
+                read.is_some() && <[u8; 32]>::from(digest.finalize()) == *expected
+            }
+        }
+    }
+}
+
 impl IndexedObject {
     fn decode(&self, paths: &str, descriptors: &[Descriptors]) -> ManagedAclObject {
         let (original, current, restore_parent) = &descriptors[self.descriptor];
@@ -363,6 +492,54 @@ impl IndexedObject {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tight_budget_discards_copies_before_the_checked_index() {
+        let id = PersistedFileIdentity::new(17, [9; 16]);
+        let empty = PersistedDacl::new(vec![2, 0, 8, 0, 0, 0, 0, 0], false).unwrap();
+        let mut snapshot = LaunchSnapshot {
+            file: (1,2,3),
+            digest: [0;32],
+            header: CapabilityState::decode(br#"{"version":1,"namespace_sid":"S-1-5-21-1-2-3-4","entries":[],"acl_objects":[],"materialized_objects":[]}"#).unwrap(),
+            index: AclIndex::default(),
+        };
+        let index = &mut snapshot.index;
+        index.paths.push_str(r"C:\data");
+        index.descriptors.push((empty.clone(), empty, None));
+        index.rows.push(IndexedObject {
+            identity: id.clone(),
+            descriptor: 0,
+            path: 0..index.paths.len(),
+            value: OnceLock::new(),
+        });
+        let limit = snapshot.retained_bytes().unwrap();
+        let exact = Path::new(r"C:\data");
+        let current = snapshot.index.descriptors[0].1.clone();
+        assert!(snapshot.index.matches_current(exact, &id, &current));
+        assert!(
+            !snapshot
+                .index
+                .matches_current(Path::new(r"C:\DATA"), &id, &current)
+        );
+        assert!(!snapshot.index.matches_current(
+            exact,
+            &PersistedFileIdentity::new(17, [8; 16]),
+            &current
+        ));
+        let mut changed = current;
+        changed.protected = !changed.protected;
+        assert!(!snapshot.index.matches_current(exact, &id, &changed));
+        assert!(snapshot.index.rows[0].value.get().is_none());
+        let checked = snapshot.index.identity(&id).unwrap().clone();
+        let image = vec![13; 4096];
+        let hash: [u8; 32] = Sha256::digest(&image).into();
+        snapshot.index.image = Some(DatabaseImage::Bytes(image));
+        assert_eq!(snapshot.fit(limit), Some(limit));
+        assert!(matches!(snapshot.index.image, Some(DatabaseImage::Digest(value)) if value==hash));
+        assert!(snapshot.index.rows[0].value.get().is_none());
+        assert_eq!(snapshot.index.identity(&id), Some(&checked));
+        assert_eq!(snapshot.fit(limit - 1), None);
+    }
 
     #[test]
     fn idle_cache_is_bounded_by_both_physical_and_free_memory() {

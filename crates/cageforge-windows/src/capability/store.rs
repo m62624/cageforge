@@ -362,12 +362,37 @@ impl CapabilityStateSession<'_> {
         Ok(())
     }
 
+    pub(crate) fn has_writes(&self) -> bool {
+        self.journal.is_some()
+    }
+
+    pub(crate) fn verified_index(&self) -> Option<((u32, u32, u32), [u8; 32])> {
+        self.cache.as_ref()?;
+        self.index.as_ref()?.verification()
+    }
+
     pub(crate) fn managed_acl_objects(&self) -> impl Iterator<Item = &ManagedAclObject> {
         self.state
             .acl_objects
             .paths
             .values()
             .chain(self.index.iter().flat_map(AclIndex::iter))
+    }
+
+    pub(crate) fn matches_current_acl(
+        &self,
+        path: &Path,
+        identity: &PersistedFileIdentity,
+        current: &PersistedDacl,
+    ) -> Result<bool, CapabilityStateTransitionError> {
+        if self
+            .index
+            .as_ref()
+            .is_some_and(|index| index.matches_current(path, identity, current))
+        {
+            return Ok(true);
+        }
+        Ok(self.checked_acl_object(path, identity, current)?.is_some())
     }
 
     pub(crate) fn checked_acl_object(
@@ -747,16 +772,17 @@ impl CapabilityStateStore {
         let lock = self.lock()?;
         let files = self.files();
         let snapshot = snapshot.or_else(|| cache.as_ref().and_then(CacheKey::take));
+        // Even a tiny journal can describe a large inherited tree. Start
+        // observation at any size. A stale handoff still uses full recovery.
+        let fresh_session = cache.is_some() && snapshot.is_none();
         let reused = if let Some(snapshot) = snapshot
             && let Some(db) = files.clean_database()?
-            && let Some((state, index)) = snapshot.recheck(&db)?
+            && let Some((state, index)) = snapshot.recheck(&db, cache.is_some())?
         {
             Some((state, db, Some(index)))
-        } else if cache.is_some()
-            && std::fs::symlink_metadata(&self.state_path)
-                .is_ok_and(|file| file.is_file() && file.len() >= 512 * 1024)
+        } else if fresh_session
             && let Some(db) = files.clean_database()?
-            && let Some(snapshot) = LaunchSnapshot::read(&db)?
+            && let Some(snapshot) = LaunchSnapshot::load(&db, true)?
         {
             let (state, index) = snapshot.into_parts();
             Some((state, db, Some(index)))

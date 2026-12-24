@@ -89,6 +89,7 @@ impl Schedule {
         limit: usize,
         state: &CapabilityStateSession<'_>,
         budget: &mut ReaderBudget,
+        watch: Option<&watch::Watch>,
     ) -> Result<Option<VerifiedPrefix>, FilesystemAclError> {
         let first = &operations[0];
         let AclOperationPath::Discovered(path) = &first.path else {
@@ -169,12 +170,22 @@ impl Schedule {
                 state,
                 &pinned,
                 ParentRole::NameOnly { root: parent },
+                ancestor,
+                watch,
             )
             .map(Some);
         }
         let readers = budget.select(paths.len());
         let verify = |slice: &[&Path]| {
-            verify_children(slice, &declarations, state, parent, ParentRole::Managed)
+            verify_children(
+                slice,
+                &declarations,
+                state,
+                parent,
+                ParentRole::Managed,
+                ancestor,
+                watch,
+            )
         };
         if readers == 1 {
             return verify(&paths).map(Some);
@@ -250,6 +261,8 @@ fn verify_children(
     state: &CapabilityStateSession<'_>,
     parent: &ValidatedPath,
     role: ParentRole<'_>,
+    ancestor: &ManagedAclObject,
+    watch: Option<&watch::Watch>,
 ) -> Result<VerifiedPrefix, FilesystemAclError> {
     // Independent opens avoid sharing the synchronous parent file object
     // across workers. Keep the original directory pinned throughout.
@@ -289,11 +302,19 @@ fn verify_children(
             Err(error) if error.is_not_found() => break,
             Err(error) => return Err(error.into()),
         };
+        if let Some(watch) = watch {
+            watch.observe_file(&child);
+        }
         let op = rules.bind(child, false)?;
         let original = op.original.snapshot(&op.path)?;
         let identity = persisted_identity(&op.path);
         if !op.is_current_managed_acl_snapshot(state, &identity, &original)?
-            && !op.inherits_verified_managed_boundary(state, &original, &mut lookup)?
+            && !op.inherits_verified_managed_boundary(
+                state,
+                &original,
+                Some((parent.final_path(), ancestor)),
+                &mut lookup,
+            )?
         {
             break;
         }

@@ -3486,8 +3486,8 @@ fn project_prune_preserves_other_readers_and_excludes_idle_sessions() {
         .unwrap();
     }
     with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, _, setup| {
-        let lease = backend.acquire_session().unwrap();
-        let second = backend.acquire_session().unwrap();
+        let lease = backend.session_instance().unwrap().unwrap();
+        let second = backend.session_instance().unwrap().unwrap();
         for dry in [true, false] {
             assert!(matches!(
                 setup.prune(None, dry),
@@ -3563,4 +3563,95 @@ fn project_prune_preserves_other_readers_and_excludes_idle_sessions() {
             WindowsSetupStatus::Ready(_)
         ));
     });
+}
+
+#[test]
+fn session_commands_recheck_files_and_do_not_share_child_controls() {
+    use cageforge_backend_api::PreparedExecution as _;
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let nested = root.join("project").join("src");
+    fs::create_dir_all(&nested).unwrap();
+    let input = nested.join("job.log");
+    fs::write(&input, b"first\r\n").unwrap();
+    let original = volume_dacl::Snapshot::read(&input);
+    let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
+    with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, _, setup| {
+        let session = backend.session_instance().unwrap().unwrap();
+        let filesystem = FilesystemPolicy::restricted([
+            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Read),
+        ]);
+        let network = NetworkPolicy::disabled()
+            .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
+            .unwrap();
+        let execute = |line: &str| {
+            let cmd = CommandSpec::new(&shell)
+                .unwrap()
+                .with_args(["/d", "/c", line])
+                .unwrap();
+            let (command, effective, context) = request_with_filesystem_environment(
+                root,
+                filesystem.clone(),
+                network.clone(),
+                cmd,
+                EnvironmentSpec::inherit_core(),
+            );
+            session.launch(BackendRequest::new(&command, &effective), &context)
+        };
+        let mut old = execute("exit 17").unwrap();
+        assert_eq!(old.wait().unwrap().code(), Some(17));
+        let mut current = execute("exit 23").unwrap();
+        drop(old);
+        assert_eq!(current.wait().unwrap().code(), Some(23));
+        drop(current);
+        assert!(
+            execute(r"type project\src\job.log > nul")
+                .unwrap()
+                .wait()
+                .unwrap()
+                .success()
+        );
+        let private = nested.join("new.log");
+        fs::write(&private, b"private\r\n").unwrap();
+        let status = Command::new(shell.with_file_name("icacls.exe"))
+            .arg(&private)
+            .args(["/inheritance:r", "/grant:r"])
+            .arg(format!("*{}:F", backend.setup().owner_sid()))
+            .arg("*S-1-5-18:F")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(
+            execute(r"type project\src\new.log > nul")
+                .unwrap()
+                .wait()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            !execute(r"echo wrong>>project\src\job.log")
+                .unwrap()
+                .wait()
+                .unwrap()
+                .success()
+        );
+        assert_eq!(fs::read(&input).unwrap(), b"first\r\n");
+        let saved = workspace.path().with_extension("previous");
+        assert!(!saved.exists());
+        fs::rename(&input, &saved).unwrap();
+        fs::write(&input, b"replacement").unwrap();
+        let rejected = execute("exit 0").is_err();
+        fs::remove_file(&input).unwrap();
+        fs::rename(&saved, &input).unwrap();
+        assert!(rejected);
+        assert!(execute("exit 0").unwrap().wait().unwrap().success());
+        assert!(matches!(
+            setup.prune(None, true),
+            Err(WindowsSetupError::ActiveSandboxes)
+        ));
+        drop(session);
+        assert!(setup.prune(None, true).is_ok());
+    });
+    assert_eq!(volume_dacl::Snapshot::read(&input), original);
 }

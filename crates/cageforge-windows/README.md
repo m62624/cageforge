@@ -6,6 +6,9 @@ Run commands under a dedicated Windows account with [Cageforge](https://github.c
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to run a Windows system program.
 The [cageforge](https://crates.io/crates/cageforge) facade embeds the helpers by default.
 
+An offline `Session` can reuse its runner. Each command gets a new process
+tree and permissions check. Use `OneShot` for an independent launch.
+
 ## Windows requirements and setup
 
 If you use [cageforge-windows](https://crates.io/crates/cageforge-windows) directly, embedding is off by default.

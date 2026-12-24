@@ -234,4 +234,7 @@ See the [resource lifecycle](0027-native-helper-distribution.md).
 
 ## Session lifecycle
 
-`Backend` exposes object-safe launch and a session lease. `PreparedExecution` binds preparation and spawn to one concrete backend. Each lease ends after the session confirms termination of its children.
+`Backend::session_backend` can return a private execution instance. Use the
+original backend if it returns `None`. The typed implementation uses
+`PreparedExecution::session_instance`. Keep preparation and launch on the
+same instance. Release it after all session children have stopped.
