@@ -4,6 +4,8 @@
 //! unverified file in plan order, discarding speculative later results.
 //! A retry must use new handles and the current transaction state.
 
+mod directories;
+
 use std::ffi::OsString;
 use std::path::Component;
 use std::time::Instant;
@@ -16,7 +18,14 @@ use super::*;
 const MIN_BATCH: usize = 8;
 const MAX_BATCH: usize = 16_384;
 
+pub(super) struct Batch {
+    pub(super) limit: usize,
+    pub(super) verified: usize,
+    pub(super) records: Vec<AppliedAclOperation>,
+}
+
 pub(super) struct Schedule {
+    directories: readers::DirectoryBudget,
     // Distance from the end remains stable as the iterator consumes entries.
     parents: BTreeMap<OsString, usize>,
     // Entries after the current group, counted from the end of the plan.
@@ -55,6 +64,7 @@ impl Schedule {
             }
         }
         Self {
+            directories: Default::default(),
             parents,
             after: operations.len(),
             window: MAX_BATCH,
@@ -83,7 +93,42 @@ impl Schedule {
         }
     }
 
-    pub(super) fn verify_unchanged_prefix(
+    pub(super) fn verify_pending(
+        &mut self,
+        operations: &[AclOperation],
+        state: &CapabilityStateSession<'_>,
+        readers: &mut ReaderBudget,
+        watch: Option<&watch::Watch>,
+    ) -> Result<Option<Batch>, FilesystemAclError> {
+        let Some(limit) = self.next_limit(operations) else {
+            return Ok(None);
+        };
+        if self.window == MAX_BATCH
+            && limit < MAX_BATCH
+            && operations.len() >= 2 * FILES_PER_READER
+            && let Some(watch) = watch
+            && let Some(batch) = directories::verify(
+                operations,
+                limit,
+                state,
+                &self.parents,
+                &mut self.directories,
+                watch,
+            )?
+        {
+            self.after = operations.len() - batch.limit;
+            return Ok(Some(batch));
+        }
+        Ok(self
+            .verify_unchanged_prefix(operations, limit, state, readers, watch)?
+            .map(|(verified, records)| Batch {
+                limit,
+                verified,
+                records,
+            }))
+    }
+
+    fn verify_unchanged_prefix(
         &self,
         operations: &[AclOperation],
         limit: usize,
@@ -128,14 +173,11 @@ impl Schedule {
             if watch.is_none() || directory.as_os_str() != ancestor.path().as_os_str() {
                 return Ok(None);
             }
-            let Some(path) = pin_directory(directory)? else {
+            let Some(pin) = pin_managed_directory(directory, rules, state)? else {
                 return Ok(None);
             };
-            managed_directory = rules.bind(path, true)?;
-            if !managed_directory.is_current_managed_acl(state)? {
-                return Ok(None);
-            }
-            &managed_directory.path
+            managed_directory = pin;
+            &managed_directory
         };
         // An intermediate directory can pin a spelling, never an ACL grant.
         // Only a direct managed parent can supply its handle for inheritance.
@@ -236,6 +278,18 @@ impl Schedule {
         }
         Ok(result)
     }
+}
+
+fn pin_managed_directory(
+    directory: &Path,
+    rules: &CompiledAcl,
+    state: &CapabilityStateSession<'_>,
+) -> Result<Option<ValidatedPath>, FilesystemAclError> {
+    let Some(path) = pin_directory(directory)? else {
+        return Ok(None);
+    };
+    let bound = rules.bind(path, true)?;
+    Ok(bound.is_current_managed_acl(state)?.then_some(bound.path))
 }
 
 fn pin_directory(directory: &Path) -> Result<Option<ValidatedPath>, FilesystemAclError> {

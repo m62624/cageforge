@@ -190,20 +190,29 @@ fn project_access() -> Result<(), String> {
     let mut args = std::env::args_os().skip(2);
     let path = args.next().ok_or("missing path")?;
     let mode = args.next().ok_or("missing check")?;
-    let contents = std::fs::read(&path).map_err(|e| e.to_string())?;
+    let contents = std::fs::read(&path).map_err(|e| format!("read {path:?}: {e}"))?;
     match mode.to_str() {
         Some("append") if contents == b"original" => std::fs::OpenOptions::new()
             .append(true)
             .open(path)
             .and_then(|mut f| f.write_all(b"-written"))
             .map_err(|e| e.to_string()),
-        Some("reader") if contents == b"original-written" => {
-            match std::fs::OpenOptions::new().append(true).open(path) {
-                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Ok(()),
-                _ => Err("the reader must have no append access".into()),
-            }
+        Some("reader") if contents == b"original-written" => require_append_denied(&path),
+        Some("read-only") => {
+            require_append_denied(&path)?;
+            std::io::stdout()
+                .write_all(&contents)
+                .map_err(|e| e.to_string())
         }
         _ => Err("unexpected project file or check".into()),
+    }
+}
+
+fn require_append_denied(path: &std::ffi::OsStr) -> Result<(), String> {
+    match std::fs::OpenOptions::new().append(true).open(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Ok(()),
+        Err(e) => Err(format!("expected append denial for {path:?}: {e}")),
+        Ok(_) => Err(format!("unexpected append access to {path:?}")),
     }
 }
 

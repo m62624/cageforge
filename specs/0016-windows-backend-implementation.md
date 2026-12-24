@@ -521,7 +521,7 @@ Recheck both parent names before accepting even a partial prefix. Discard
 that reader's results if either name changes. Ambiguous spellings,
 short-name candidates and streams retain the usual DOS and long-name checks.
 
-Groups of siblings deeper under a pinned managed root stay serial.
+Within each nested directory, check siblings in sequence.
 They may share name verification buffers. The exact parent spelling and
 ACL template must agree throughout the group. Pin the immediate directory
 independently and apply all direct-child name checks against that directory.
@@ -535,6 +535,20 @@ If that entry is the immediate parent, bind its exact path, identity, live
 DACL and policy for this group only. Keep the directory in the plan.
 Reopen and check it for each inherited file as for other nested groups.
 If the binding is unavailable, verify the files individually.
+
+The frozen `setup_provisioning.rs` can run independent write roots in
+parallel. Cageforge can instead dispatch read checks for distinct managed
+directories in a bounded window of a watched tree. Pin and verify each
+directory independently. Use one reader per directory. Never reorder
+mutations. Join all workers before accepting results in plan order.
+Stop at the first unverified file. Reopen all paths after a repair.
+
+Measure serial cost first. Admit one helper for distinct directories only
+when idle capacity permits. Require at least as many files checked serially
+as in completed parallel windows. Charge more serial work if elapsed time
+or CPU per file rises. Discard credit after an interrupted parallel window.
+Missing measurements select serial directory checks. Keep measurements
+local to the plan. They never establish access.
 
 The frozen Windows ACL implementation queries the final name by handle.
 For a nested group Cageforge may bind the pinned managed ancestor's exact

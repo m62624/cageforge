@@ -590,27 +590,19 @@ impl PreparedAclPlan {
         let mut schedule = verification::Schedule::new(remaining.as_slice());
         while !remaining.as_slice().is_empty() {
             let pending = remaining.as_slice();
-            if let Some(limit) = schedule.next_limit(pending) {
-                match schedule.verify_unchanged_prefix(
-                    pending,
-                    limit,
-                    state,
-                    &mut readers,
-                    watch.as_ref(),
-                ) {
-                    Ok(Some((count, mut batch))) => {
-                        schedule.accept(limit, count);
-                        applied.append(&mut batch);
-                        if count > 0 {
-                            remaining.nth(count - 1);
-                        }
-                        if count == limit {
-                            continue;
-                        }
+            match schedule.verify_pending(pending, state, &mut readers, watch.as_ref()) {
+                Ok(Some(batch)) => {
+                    schedule.accept(batch.limit, batch.verified);
+                    applied.extend(batch.records);
+                    if batch.verified > 0 {
+                        remaining.nth(batch.verified - 1);
                     }
-                    Ok(None) => {}
-                    Err(error) => return Err(rollback(&applied, state, error)),
+                    if batch.verified == batch.limit {
+                        continue;
+                    }
                 }
+                Ok(None) => {}
+                Err(error) => return Err(rollback(&applied, state, error)),
             }
             let Some(operation) = remaining.next() else {
                 break;

@@ -3570,8 +3570,16 @@ fn session_commands_recheck_files_and_do_not_share_child_controls() {
     use cageforge_backend_api::PreparedExecution as _;
     let workspace = tempfile::tempdir().unwrap();
     let root = workspace.path();
+    let probe = root.join("probe.exe");
+    fs::copy(env!("CARGO_BIN_EXE_cageforge-windows-test-fixture"), &probe).unwrap();
     let nested = root.join("project").join("src");
     fs::create_dir_all(&nested).unwrap();
+    let projects = (0..8)
+        .map(|i| nested.join(format!("dir-{i}")))
+        .collect::<Vec<_>>();
+    for dir in &projects {
+        fs::create_dir(dir).unwrap();
+    }
     let input = nested.join("job.log");
     fs::write(&input, b"first\r\n").unwrap();
     let original = volume_dacl::Snapshot::read(&input);
@@ -3585,11 +3593,8 @@ fn session_commands_recheck_files_and_do_not_share_child_controls() {
         let network = NetworkPolicy::disabled()
             .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
             .unwrap();
-        let execute = |line: &str| {
-            let cmd = CommandSpec::new(&shell)
-                .unwrap()
-                .with_args(["/d", "/c", line])
-                .unwrap();
+        let execute = |program: &Path, args: [&str; 3]| {
+            let cmd = CommandSpec::new(program).unwrap().with_args(args).unwrap();
             let (command, effective, context) = request_with_filesystem_environment(
                 root,
                 filesystem.clone(),
@@ -3599,31 +3604,42 @@ fn session_commands_recheck_files_and_do_not_share_child_controls() {
             );
             session.launch(BackendRequest::new(&command, &effective), &context)
         };
-        let mut old = execute("exit 17").unwrap();
+        let exit = |line: &str| execute(&shell, ["/d", "/c", line]);
+        // Check the relative path and exact bytes inside the child. A shell
+        // redirection failure cannot prove that Windows denied an append.
+        let check_read_only = |path: &str, expected: &[u8]| {
+            let mut child = execute(&probe, ["--project-access", path, "read-only"]).unwrap();
+            let status = child.wait().unwrap();
+            let mut stdout = Vec::new();
+            let mut stderr = String::new();
+            child.stdout().unwrap().read_to_end(&mut stdout).unwrap();
+            child.stderr().unwrap().read_to_string(&mut stderr).unwrap();
+            assert!(
+                status.success(),
+                "read-only probe {path:?}: {status}, {stderr}"
+            );
+            assert_eq!(stdout, expected, "unexpected bytes from {path:?}");
+        };
+        let mut old = exit("exit 17").unwrap();
         assert_eq!(old.wait().unwrap().code(), Some(17));
         // These siblings inherit from a directory already in the journal.
         for index in 0..16 {
             fs::write(nested.join(format!("batch-{index:02}.log")), b"data").unwrap();
         }
-        let mut current = execute("exit 23").unwrap();
+        // Cross a serial calibration window, then interrupt a later group
+        // with a file that does not inherit the directory's permissions.
+        for dir in &projects {
+            for i in 0..500 {
+                fs::write(dir.join(format!("file-{i:03}.txt")), b"data").unwrap();
+            }
+        }
+        let mut current = exit("exit 23").unwrap();
         drop(old);
         assert_eq!(current.wait().unwrap().code(), Some(23));
         drop(current);
-        assert!(
-            execute(r"type project\src\job.log > nul")
-                .unwrap()
-                .wait()
-                .unwrap()
-                .success()
-        );
-        assert!(
-            execute(r"type project\src\batch-15.log > nul")
-                .unwrap()
-                .wait()
-                .unwrap()
-                .success()
-        );
-        let private = nested.join("batch-08a.log");
+        check_read_only(r"project\src\job.log", b"first\r\n");
+        check_read_only(r"project\src\batch-15.log", b"data");
+        let private = projects[6].join("file-255a.txt");
         fs::write(&private, b"private\r\n").unwrap();
         let status = Command::new(shell.with_file_name("icacls.exe"))
             .arg(&private)
@@ -3633,30 +3649,19 @@ fn session_commands_recheck_files_and_do_not_share_child_controls() {
             .status()
             .unwrap();
         assert!(status.success());
-        assert!(
-            execute(r"type project\src\batch-08a.log > nul")
-                .unwrap()
-                .wait()
-                .unwrap()
-                .success()
-        );
-        assert!(
-            !execute(r"echo wrong>>project\src\job.log")
-                .unwrap()
-                .wait()
-                .unwrap()
-                .success()
-        );
+        check_read_only(r"project\src\dir-6\file-255a.txt", b"private\r\n");
+        check_read_only(r"project\src\dir-7\file-499.txt", b"data");
+        assert_eq!(fs::read(projects[7].join("file-499.txt")).unwrap(), b"data");
         assert_eq!(fs::read(&input).unwrap(), b"first\r\n");
         let saved = workspace.path().with_extension("previous");
         assert!(!saved.exists());
         fs::rename(&input, &saved).unwrap();
         fs::write(&input, b"replacement").unwrap();
-        let rejected = execute("exit 0").is_err();
+        let rejected = exit("exit 0").is_err();
         fs::remove_file(&input).unwrap();
         fs::rename(&saved, &input).unwrap();
         assert!(rejected);
-        assert!(execute("exit 0").unwrap().wait().unwrap().success());
+        assert!(exit("exit 0").unwrap().wait().unwrap().success());
         assert!(matches!(
             setup.prune(None, true),
             Err(WindowsSetupError::ActiveSandboxes)
