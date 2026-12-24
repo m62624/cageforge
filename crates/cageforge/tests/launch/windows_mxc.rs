@@ -2,6 +2,9 @@
 
 //! Native MXC contracts. Run this group on Windows 11 before ACL setup.
 
+#[path = "windows_mxc_argv.rs"]
+mod argv;
+
 use super::{check_minimal_session, read_with_launch_grant};
 use cageforge::{
     Config, LaunchPlan, PlatformId, Preset, ProfileInputs, RunError, RuntimeInputError, Sandbox,

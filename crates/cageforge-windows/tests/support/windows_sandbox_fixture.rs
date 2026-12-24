@@ -259,6 +259,13 @@ fn file_root_probe() -> Result<(), String> {
 fn run() -> Result<(), String> {
     let mode = environment(MODE)?.to_string_lossy().into_owned();
     match mode.as_str() {
+        // Preserve the native argument boundaries, including argv[0] and empty strings.
+        #[cfg(target_os = "windows")]
+        "echo-argv" => serde_json::to_writer(
+            std::io::stdout().lock(),
+            &std::env::args_os().collect::<Vec<_>>(),
+        )
+        .map_err(|error| error.to_string()),
         "denied-read" => denied_read(),
         #[cfg(target_os = "windows")]
         "schannel" => check_schannel_client(),

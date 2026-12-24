@@ -56,6 +56,9 @@ cageforge-windows.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 cageforge-macos.workspace = true
 
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+proptest.workspace = true
+
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 

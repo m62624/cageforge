@@ -1052,6 +1052,7 @@ jobs:
         timeout-minutes: 10
         env:
           RUST_TEST_THREADS: '1'
+          CAGEFORGE_WINDOWS_TEST_FIXTURE: ${{ github.workspace }}\target\debug\cageforge-windows-test-fixture.exe
         run: |
           set -euo pipefail
           target/debug/cageforge-cli.exe --color never doctor | tr -d '\r' | tee mxc-doctor.txt

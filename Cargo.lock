@@ -267,6 +267,7 @@ dependencies = [
  "cageforge-windows",
  "insta",
  "libc",
+ "proptest",
  "serde",
  "serde_json",
  "sha2 0.11.0",
