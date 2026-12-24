@@ -189,144 +189,90 @@ pub(super) fn run() -> ExitCode {
         response,
         account,
     };
-    let mut lease: Option<(String, package::Profile)> = None;
-    loop {
-        if let Err(error) = write_frame(&mut transport.response, RunnerMessage::Ready) {
-            eprintln!("{COMMAND_RUNNER_NAME}: failed to report authenticated readiness: {error}");
-            return ExitCode::from(125);
-        }
-        let message = match read_frame(&mut transport.request) {
-            Ok(message) => message,
-            Err(error) => {
-                let failure = runner_failure(
-                    WindowsRunnerFailureStage::Request,
-                    WindowsRunnerFailureCode::RequestFrame,
-                    error
-                        .source()
-                        .and_then(|source| source.downcast_ref::<std::io::Error>())
-                        .and_then(std::io::Error::raw_os_error)
-                        .and_then(|code| u32::try_from(code).ok()),
-                    error.to_string(),
-                );
-                return transport.fail(failure);
-            }
-        };
-        if let Some((_, profile)) = &mut lease {
-            if matches!(message, RunnerMessage::EndSession) {
-                if let Err(error) = profile.release() {
-                    return transport.fail(runner_failure(
-                        error.stage(),
-                        error.failure_code(),
-                        error.native_code(),
-                        error.to_string(),
-                    ));
-                }
-                return match write_frame(&mut transport.response, RunnerMessage::SessionClosed) {
-                    Ok(()) => ExitCode::SUCCESS,
-                    Err(_) => ExitCode::from(125),
-                };
-            }
-            if !matches!(message, RunnerMessage::SessionSpawn { .. }) {
-                return transport.fail(runner_failure(
-                    WindowsRunnerFailureStage::Request,
-                    WindowsRunnerFailureCode::RequestFrame,
-                    None,
-                    "unexpected idle session request",
-                ));
-            }
-        }
-        if let RunnerMessage::StartProxyPeer {
-            port,
-            job,
-            commands,
-            events,
-        } = message
-        {
-            if !transport
-                .account
-                .matches(crate::runner_protocol::RunnerAccount::Offline)
-            {
-                return transport.fail(runner_failure(
-                    WindowsRunnerFailureStage::Request,
-                    WindowsRunnerFailureCode::RequestedAccountMismatch,
-                    None,
-                    "proxy receiver requires offline account",
-                ));
-            }
-            return match peer::supervise(&mut transport, port, job, commands, events) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => transport.fail(runner_failure(
-                    WindowsRunnerFailureStage::Process,
-                    WindowsRunnerFailureCode::ProxyPeer,
-                    error.raw_os_error().map(|e| e as u32),
-                    error.to_string(),
-                )),
-            };
-        }
-        let persistent = matches!(message, RunnerMessage::SessionSpawn { .. });
-        let (RunnerMessage::Spawn { request } | RunnerMessage::SessionSpawn { request }) = message
-        else {
-            let protocol_error = WindowsRunnerProtocolError::UnexpectedMessage {
-                phase: "initial spawn request",
-                actual: message.kind(),
-            };
+    if let Err(error) = write_frame(&mut transport.response, RunnerMessage::Ready) {
+        eprintln!("{COMMAND_RUNNER_NAME}: failed to report authenticated readiness: {error}");
+        return ExitCode::from(125);
+    }
+    let message = match read_frame(&mut transport.request) {
+        Ok(message) => message,
+        Err(error) => {
             let failure = runner_failure(
                 WindowsRunnerFailureStage::Request,
                 WindowsRunnerFailureCode::RequestFrame,
-                None,
-                protocol_error.to_string(),
+                error
+                    .source()
+                    .and_then(|source| source.downcast_ref::<std::io::Error>())
+                    .and_then(std::io::Error::raw_os_error)
+                    .and_then(|code| u32::try_from(code).ok()),
+                error.to_string(),
             );
             return transport.fail(failure);
-        };
-        if !transport.account.matches(request.account)
-            || persistent
-                && (request.account != crate::runner_protocol::RunnerAccount::Offline
-                    || request.proxy.is_some()
-                    || lease
-                        .as_ref()
-                        .is_some_and(|(tag, _)| tag != &request.package_tag))
+        }
+    };
+    if let RunnerMessage::StartProxyPeer {
+        port,
+        job,
+        commands,
+        events,
+    } = message
+    {
+        if !transport
+            .account
+            .matches(crate::runner_protocol::RunnerAccount::Offline)
         {
-            let failure = runner_failure(
+            return transport.fail(runner_failure(
                 WindowsRunnerFailureStage::Request,
                 WindowsRunnerFailureCode::RequestedAccountMismatch,
                 None,
-                "spawn request selected a different provisioned account",
+                "proxy receiver requires offline account",
+            ));
+        }
+        return match peer::supervise(&mut transport, port, job, commands, events) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => transport.fail(runner_failure(
+                WindowsRunnerFailureStage::Process,
+                WindowsRunnerFailureCode::ProxyPeer,
+                error.raw_os_error().map(|e| e as u32),
+                error.to_string(),
+            )),
+        };
+    }
+    let RunnerMessage::Spawn { request } = message else {
+        let protocol_error = WindowsRunnerProtocolError::UnexpectedMessage {
+            phase: "initial spawn request",
+            actual: message.kind(),
+        };
+        let failure = runner_failure(
+            WindowsRunnerFailureStage::Request,
+            WindowsRunnerFailureCode::RequestFrame,
+            None,
+            protocol_error.to_string(),
+        );
+        return transport.fail(failure);
+    };
+    if !transport.account.matches(request.account) {
+        let failure = runner_failure(
+            WindowsRunnerFailureStage::Request,
+            WindowsRunnerFailureCode::RequestedAccountMismatch,
+            None,
+            "spawn request selected a different provisioned account",
+        );
+        return transport.fail(failure);
+    }
+    let token = match token::RestrictedPrimaryToken::create(&request, transport.account.sid()) {
+        Ok(token) => token,
+        Err(error) => {
+            let failure = runner_failure(
+                error.stage(),
+                error.failure_code(),
+                error.native_code(),
+                error.to_string(),
             );
             return transport.fail(failure);
         }
-        let token = match token::RestrictedPrimaryToken::create(&request, transport.account.sid()) {
-            Ok(token) => token,
-            Err(error) => {
-                let failure = runner_failure(
-                    error.stage(),
-                    error.failure_code(),
-                    error.native_code(),
-                    error.to_string(),
-                );
-                return transport.fail(failure);
-            }
-        };
-        // Keep a separate registration lease. Each child still acquires and
-        // verifies its own package, token, desktop, Job and standard handles.
-        if persistent && lease.is_none() {
-            let profile = match package::Profile::acquire(&request.package_tag, token.user_sid()) {
-                Ok(profile) => profile,
-                Err(error) => {
-                    return transport.fail(runner_failure(
-                        error.stage(),
-                        error.failure_code(),
-                        error.native_code(),
-                        error.to_string(),
-                    ));
-                }
-            };
-            lease = Some((request.package_tag.clone(), profile));
-        }
-        let (mut process, thread) = match process::SpawnedProcess::start_suspended(
-            &token,
-            request,
-            installed.owner_sid(),
-        ) {
+    };
+    let (mut process, thread) =
+        match process::SpawnedProcess::start_suspended(&token, request, installed.owner_sid()) {
             Ok(process) => process,
             Err(error) => {
                 let failure = runner_failure(
@@ -338,66 +284,62 @@ pub(super) fn run() -> ExitCode {
                 return transport.fail(failure);
             }
         };
-        let process_id = process.id();
-        if let Err(error) = write_frame(
-            &mut transport.response,
-            RunnerMessage::Suspended { process_id },
-        ) {
-            return transport.fail(runner_failure(
-                WindowsRunnerFailureStage::Process,
-                WindowsRunnerFailureCode::ResponseFrame,
-                None,
-                error.to_string(),
-            ));
-        }
-        if let Err(failure) = require_resume_confirmation(&mut transport.request, process_id) {
-            drop(process);
-            return transport.fail(failure);
-        }
-        if let Err(error) = process::SpawnedProcess::resume_verified(thread) {
-            drop(process);
-            return transport.fail(runner_failure(
+    let process_id = process.id();
+    if let Err(error) = write_frame(
+        &mut transport.response,
+        RunnerMessage::Suspended { process_id },
+    ) {
+        return transport.fail(runner_failure(
+            WindowsRunnerFailureStage::Process,
+            WindowsRunnerFailureCode::ResponseFrame,
+            None,
+            error.to_string(),
+        ));
+    }
+    if let Err(failure) = require_resume_confirmation(&mut transport.request, process_id) {
+        drop(process);
+        return transport.fail(failure);
+    }
+    if let Err(error) = process::SpawnedProcess::resume_verified(thread) {
+        drop(process);
+        return transport.fail(runner_failure(
+            error.stage(),
+            error.failure_code(),
+            error.native_code(),
+            error.to_string(),
+        ));
+    }
+    if let Err(error) = write_frame(
+        &mut transport.response,
+        RunnerMessage::Spawned {
+            process_id: process.id(),
+        },
+    ) {
+        let failure = runner_failure(
+            WindowsRunnerFailureStage::Process,
+            WindowsRunnerFailureCode::ResponseFrame,
+            None,
+            error.to_string(),
+        );
+        return transport.fail(failure);
+    }
+    let exit_code = match process.wait() {
+        Ok(exit_code) => exit_code,
+        Err(error) => {
+            let failure = runner_failure(
                 error.stage(),
                 error.failure_code(),
                 error.native_code(),
                 error.to_string(),
-            ));
-        }
-        if let Err(error) = write_frame(
-            &mut transport.response,
-            RunnerMessage::Spawned {
-                process_id: process.id(),
-            },
-        ) {
-            let failure = runner_failure(
-                WindowsRunnerFailureStage::Process,
-                WindowsRunnerFailureCode::ResponseFrame,
-                None,
-                error.to_string(),
             );
             return transport.fail(failure);
         }
-        let exit_code = match process.wait() {
-            Ok(exit_code) => exit_code,
-            Err(error) => {
-                let failure = runner_failure(
-                    error.stage(),
-                    error.failure_code(),
-                    error.native_code(),
-                    error.to_string(),
-                );
-                return transport.fail(failure);
-            }
-        };
-        drop(process);
-        drop(token);
-        match write_frame(&mut transport.response, RunnerMessage::Exited { exit_code }) {
-            Ok(()) if persistent => continue,
-            Ok(()) => return ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("{COMMAND_RUNNER_NAME}: failed to report process exit: {error}");
-                return ExitCode::from(125);
-            }
+    };
+    match write_frame(&mut transport.response, RunnerMessage::Exited { exit_code }) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{COMMAND_RUNNER_NAME}: failed to report process exit: {error}");
+            ExitCode::from(125)
         }
     }
 }

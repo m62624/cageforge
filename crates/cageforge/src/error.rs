@@ -17,9 +17,6 @@ use crate::PackagedNativeResource;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum RunError {
-    /// The owning session no longer accepts commands.
-    #[error("the session has shut down")]
-    SessionClosed,
     /// Native helper authentication failed.
     #[error(transparent)]
     Helpers(#[from] crate::HelperError),

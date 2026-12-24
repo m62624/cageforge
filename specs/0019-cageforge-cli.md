@@ -267,7 +267,7 @@ status 2. The CLI retains the native setup commands on Windows.
 ## Execution sequence
 
 1. Select a built-in or read the explicit or saved file once and apply its platform overlay.
-2. Bind paths, environment, policy and ceiling in a `Sandbox`.
+2. Bind paths, environment, policy and ceiling in a `SandboxRuntime`.
 3. Select the final argv and terminal streams in a `LaunchPlan`.
 4. For preflight, identify the tool and the parsed document, then validate
    the grant for the selected program. A missing grant stops the launch.
@@ -441,7 +441,3 @@ actionable guidance to human diagnostics after any trace. Preserve JSON
 and exit status. Distinguish the default cache, user-selected sources and
 protected Windows installation. Never silently replace existing files,
 download or elevate. See the [resource lifecycle](0027-native-helper-distribution.md).
-
-## Session lifecycle
-
-`run` uses OneShot. On Windows, `setup stats` lists stable project IDs and the database size. Choose `setup prune --project ID` or `setup prune --all`. Use `--dry-run` for a read-only preview. Stop sessions and commands before pruning. Keep the installation and user grants.

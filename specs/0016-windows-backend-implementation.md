@@ -150,7 +150,7 @@ pinned credential file and expected digest before decrypting credentials.
 Authenticate the report pipe peer against the live parent. Transfer only the
 suspended runner process and thread handles to that parent.
 
-Each runner uses private channels with protected DACLs. Verify both endpoint
+Each launch uses private channels with protected DACLs. Verify both endpoint
 PIDs, the runner executable, manifest, account, logon SID and handle rights.
 Keep the report pipe connected through authentication and frame consumption.
 Only the bounded, versioned transport carries machine results. Never parse
@@ -194,8 +194,8 @@ explicit kill.
 
 Every successful terminal `wait` or `try_wait` result, including timeout and
 explicit termination, releases the route, pinned filesystem objects, and
-active-child lease only after the Job is empty and the runner has exited or returned to its
-session. Only a successful command lifecycle permits reuse. A runner, wait, or network-runtime error is not proof of
+active-child lease only after the complete process boundary has been
+terminated. A runner, wait, or network-runtime error is not proof of
 termination: that error path must retain the active-child lease and pinned
 enforcement resources, keep uninstall blocked, and let the caller retry or
 drop the child. Releasing those resources after an unconfirmed error could
@@ -521,34 +521,13 @@ Recheck both parent names before accepting even a partial prefix. Discard
 that reader's results if either name changes. Ambiguous spellings,
 short-name candidates and streams retain the usual DOS and long-name checks.
 
-Within each nested directory, check siblings in sequence.
+Groups of siblings deeper under a pinned managed root stay serial.
 They may share name verification buffers. The exact parent spelling and
 ACL template must agree throughout the group. Pin the immediate directory
 independently and apply all direct-child name checks against that directory.
 For inherited access resolve the current managed ancestor, reopen it and
 verify its identity and live DACL for each file. An intermediate directory
 used for path validation never supplies the managed ACL for that group.
-
-Unlike the frozen workspace rules in `windows-sandbox-rs/src/workspace_acl.rs`,
-a watched read session can find a protected journal entry on a subdirectory.
-If that entry is the immediate parent, bind its exact path, identity, live
-DACL and policy for this group only. Keep the directory in the plan.
-Reopen and check it for each inherited file as for other nested groups.
-If the binding is unavailable, verify the files individually.
-
-The frozen `setup_provisioning.rs` can run independent write roots in
-parallel. Cageforge can instead dispatch read checks for distinct managed
-directories in a bounded window of a watched tree. Pin and verify each
-directory independently. Use one reader per directory. Never reorder
-mutations. Join all workers before accepting results in plan order.
-Stop at the first unverified file. Reopen all paths after a repair.
-
-Measure serial cost first. Admit one helper for distinct directories only
-when idle capacity permits. Require at least as many files checked serially
-as in completed parallel windows. Charge more serial work if elapsed time
-or CPU per file rises. Discard credit after an interrupted parallel window.
-Missing measurements select serial directory checks. Keep measurements
-local to the plan. They never establish access.
 
 The frozen Windows ACL implementation queries the final name by handle.
 For a nested group Cageforge may bind the pinned managed ancestor's exact
@@ -615,67 +594,6 @@ Both indexes must change together on mutation, rollback, recovery and release.
 An indexed ancestor selects a candidate for identity, descriptor and ACE
 verification. The legacy version 1 array must be strictly ordered by native path key.
 
-### Session ownership and cleanup
-
-The reference keeps capability identities per directory and tracks denial
-state per principal. Its local process registry coordinates shutdown.
-Cageforge holds a shared activity lease for the session, including idle time.
-Hold the mutation lock only during a state transaction. Take the exclusive
-activity lock before pruning. Reject contention without waiting for a child.
-
-Associate the working directory's volume and file ID with each policy
-and its file capability mode. Use the installation header for these associations.
-The trustees in shared descriptors record object membership. Never infer
-ownership from a path prefix. Restore exclusive objects in dependency order.
-For a shared object remove only retired trustees. Reduce the group mask to
-the remaining grants. Check the pinned identity and descriptor before and
-after each change. Commit ownership changes only with the final checkpoint.
-Keep the journal on failure. Require full cleanup for unassigned legacy ACLs.
-
-For new databases and JSON imports, use SQLite FULL auto-vacuum to return
-free pages at commit. This does not select a project or change its permissions.
-
-A session can retain verified metadata in a process-wide LRU. On insertion
-use the smallest of 192 MiB, 1/16 of physical RAM and 1/8 of available RAM.
-If the memory query fails, retain no index. Expire idle entries on use after
-60 seconds. Release the entry at
-the last close. Recheck database identity, contents, pending intents and
-current filesystem permissions. Never cache file contents. Eviction only
-releases memory.
-
-Standard runtime paths use existing Windows permissions on System32, SysWOW64,
-Fonts, WinSxS, Microsoft.NET and both Program Files directories when present.
-Do not grant recursive access to Windows, ProgramData or temporary directories.
-
-### Repeated commands on Windows
-
-The frozen `elevated/runner_client.rs` and `bin/command_runner/win.rs`
-authenticate one transport per spawn. Keep their process pinning, account
-check and request-specific restriction. An offline session without tracing
-can keep one authenticated runner for the same directory and package.
-Recheck the pinned helper and credentials. Verify the suspended child
-before each resume. Use a new Job, token, desktop and stream set each time.
-Join the watchdog and dispatcher. Confirm an empty Job before reuse.
-Discard the runner on interruption. Release its profile at shutdown.
-OneShot, traced commands and network routes use separate runners.
-
-The frozen `workspace_acl.rs` protects selected subdirectories. Rebuild the
-full Cageforge policy and check root handles and ACLs on every command.
-For one read root on fixed NTFS, start recursive change notification and
-record the USN journal position before scanning. Require one link per file.
-Track the verified directory IDs on that volume. Check both the object and
-parent IDs in each event. Skip reuse for an incomplete scan, a reparse point,
-an ambiguous path, additional restrictions or a full directory index.
-After setup writes, a large tree can need a second pass to start observation.
-Start the idle timer after that pass.
-
-Recheck the policy, root identity and database under the mutation lock.
-Read the journal through a metadata handle on the directory. Require an
-unbroken interval and a quiet notification. A name, attribute or security
-change invalidates observation. Repeat the full scan on missing evidence,
-journal gaps, unknown formats or expiry. A content edit requires no cache
-of the old data. The new child opens the file with current Windows permissions.
-
 ### ACL journal
 
 The frozen reference stores persistent identities in `cap.rs` and tracks
@@ -734,17 +652,7 @@ Require the same database identity, header, object count and ordered
 contents of both tables. A dirty journal, pending operation, migration or
 changed snapshot takes the normal load and recovery path.
 
-Bind the verified rows to the complete database in a read transaction.
-Compare the image before and after validation. On reuse, check the header,
-pins and recovery state. Compare every byte with the saved metadata or
-recompute SHA-256 over the full database. If the image differs or the read
-fails, verify the rows. Count the saved image against the same RAM limit.
-Drop decoded rows before discarding an otherwise usable compact index.
-
-The reference uses canonical path keys for workspace authorities. For
-a managed object, compare the file ID, exact path and entire current DACL
-directly in the unique index. Use the full native lookup on any difference.
-Use path hashes only to select candidate paths. Resolve matches with native
+Use hashes only to select candidate paths. Resolve matches with native
 component equality and verify live file identity and permissions. Ambiguous
 keys require full duplicate detection. Restore the complete mutable indexes
 before starting any write. No database lock may span backend construction

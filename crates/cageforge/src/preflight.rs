@@ -244,23 +244,6 @@ impl PreflightPlan {
         })
     }
 
-    /// Check a one-command escalation against the receiving host and its ceiling.
-    pub fn authorize_expansion(
-        &self,
-        expansion: &PermissionEscalationPlan,
-        grant: PermissionGrant,
-    ) -> Result<AuthorizedPlan, PreflightError> {
-        if expansion.request().base_request() != self.request() {
-            return Err(PreflightError::GrantMismatch);
-        }
-        let checked =
-            self.request_escalation(expansion.additional().clone(), expansion.reason())?;
-        if checked.request() != expansion.request() {
-            return Err(PreflightError::GrantMismatch);
-        }
-        checked.authorize(grant)
-    }
-
     /// Authorizes the plan with a trusted grant.
     pub fn authorize(&self, grant: PermissionGrant) -> Result<AuthorizedPlan, PreflightError> {
         if !grant.matches(&self.request) {

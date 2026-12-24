@@ -4,7 +4,7 @@
 //!
 //! This crate is the typed boundary between [`cageforge_command`] and
 //! [`cageforge_policy_compose`] values and a native execution backend. The host can
-//! prepare native resources separately with [`HelperManager`]. [`PreparedExecution`] and [`Backend`] delegate execution
+//! prepare native resources separately with [`HelperManager`]. [`Sandbox`] and [`DynSandbox`] delegate execution
 //! to the selected native backend while [`SandboxChild`] exposes its lifecycle.
 //!
 //! Start with [`BackendRequest`] and [`BackendCapabilities`]. A native backend
@@ -50,7 +50,7 @@ use cageforge_policy_compose::{
 };
 
 pub use diagnostic::{BackendDiagnostic, BackendDiagnosticMetadata};
-pub use execution::{Backend, PreparedExecution, SandboxChild};
+pub use execution::{DynSandbox, Sandbox, SandboxChild};
 pub use report::{
     DiagnosticAuthority, DiagnosticCategory, DiagnosticCause, DiagnosticDecisionSource,
     DiagnosticLocation, DiagnosticReport, DiagnosticResource, DiagnosticResourceKind,

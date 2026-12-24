@@ -6,7 +6,7 @@ use std::env;
 
 use crate::{
     AccessMode, Config, FilesystemPolicy, FilesystemRule, FilesystemTarget, PathSelector,
-    PlatformId, PreflightError, ResolvedProfile, RunError, Sandbox,
+    PlatformId, PreflightError, ResolvedProfile, RunError, SandboxRuntime,
 };
 
 /// A trusted, parsed document before platform and profile selection.
@@ -27,10 +27,10 @@ pub enum Preset {
 
 impl ProfileFile {
     /// Selects a named profile for this host. Required approval remains enforced at launch.
-    pub fn profile(&self, name: &str) -> Result<Sandbox, RunError> {
+    pub fn profile(&self, name: &str) -> Result<SandboxRuntime, RunError> {
         let platform = PlatformId::current().map_err(PreflightError::from)?;
         let profile = self.0.resolve_for_platform(name, platform)?;
-        Sandbox::from_profile(&profile, &env::current_dir()?, None)
+        SandboxRuntime::from_profile(&profile, &env::current_dir()?, None)
     }
 }
 

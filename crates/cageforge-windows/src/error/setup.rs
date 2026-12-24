@@ -268,13 +268,6 @@ pub enum WindowsSetupError {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },
-    /// Project metadata or a journaled ACL could not be verified.
-    #[error("Windows project cleanup could not be verified: {source}")]
-    ProjectCleanup {
-        /// Exact identity, ownership or recovery failure.
-        #[source]
-        source: Box<dyn std::error::Error + Send + Sync>,
-    },
     /// Persistent host ACLs or materialized paths could not be restored exactly.
     #[error("failed to restore Windows filesystem state before uninstall: {source}")]
     UninstallFilesystemCleanup {

@@ -1,7 +1,7 @@
 # Specification 0011: Backend API Contract
 
-Use `Backend::launch` to prepare and start one command. If you need to
-inspect the prepared request, use the separate `PreparedExecution` operations on the
+Use `DynSandbox::launch` to prepare and start one command. If you need to
+inspect the prepared request, use the separate `Sandbox` operations on the
 same backend instance. Retain the child until completion or confirmed
 termination.
 
@@ -32,8 +32,8 @@ The crate exposes these types.
 - `BackendContractError`: common failures such as unsupported capabilities,
   invalid runtime context, or invalid environment preparation; and
 - `SandboxBackend`: capability discovery and stable backend identity;
-- `PreparedExecution` and `SandboxChild`: static execution and lifecycle contracts; and
-- `Backend`: object-safe launch through the same native implementation.
+- `Sandbox` and `SandboxChild`: static execution and lifecycle contracts; and
+- `DynSandbox`: object-safe launch through the same native implementation.
 
 `BackendRequest::prepare_for` performs preparation using the capabilities
 advertised by the supplied `SandboxBackend` and a backend-supplied runtime
@@ -167,7 +167,7 @@ perform those operations only after successful preparation and must follow
 
 A native backend may attach ordered `LaunchWarning` values to an accepted
 prepared request. Each warning carries a stable code and a short message.
-`Backend::launch_with_warnings` delivers each warning once, after preparation
+`DynSandbox::launch_with_warnings` delivers each warning once, after preparation
 succeeds and before spawn. A successfully launched dynamic child retains the same
 warnings. An unenforceable request returns an error before spawn.
 The CLI renders warnings through the selected diagnostic output. Python and
@@ -200,8 +200,8 @@ identity; cloning preserves identity and does not create a shared boundary.
 
 ## Process ownership
 
-`PreparedExecution` and `SandboxChild` preserve native child and error types.
-`Backend::launch` returns a type-erased child with the same destructor.
+`Sandbox` and `SandboxChild` preserve native child and error types.
+`DynSandbox::launch` returns a type-erased child with the same destructor.
 `SandboxExecutionError` retains the source error for each failed operation.
 
 Use `SharedChild` to share a dynamic child. Poll and kill take exclusive
@@ -231,10 +231,3 @@ The host prepares resources through `HelperManager` before backend construction.
 `NativeHelpers` carries the selected directory and immutable expected digests.
 Neither type is part of a workload request or a policy capability.
 See the [resource lifecycle](0027-native-helper-distribution.md).
-
-## Session lifecycle
-
-`Backend::session_backend` can return a private execution instance. Use the
-original backend if it returns `None`. The typed implementation uses
-`PreparedExecution::session_instance`. Keep preparation and launch on the
-same instance. Release it after all session children have stopped.

@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use cageforge_backend_api::{
     BackendCapabilities, BackendCapability, BackendIdentity, BackendRequest,
-    PreparedBackendRequest, PreparedExecution, SandboxBackend,
+    PreparedBackendRequest, Sandbox, SandboxBackend,
 };
 use cageforge_command::{EnvironmentBase, EnvironmentInput, StdioMode};
 use cageforge_policy::NetworkMode;
@@ -556,7 +556,7 @@ impl LinuxBackend {
     }
 }
 
-impl PreparedExecution for LinuxBackend {
+impl Sandbox for LinuxBackend {
     type Child = LinuxChild;
     type Error = LinuxBackendError;
 

@@ -13,19 +13,6 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 
-/// System paths used to resolve the runtime scope. This selection never
-/// grants write access or changes workspace and network rules.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum SystemAccess {
-    /// Keep the platform's minimum runtime roots.
-    #[default]
-    Minimal,
-    /// Include additional system tools and libraries for this host.
-    Standard,
-    /// Start with no implicit system paths. Supply explicit read rules.
-    Custom,
-}
-
 /// Runtime paths needed to resolve platform-independent policy selectors.
 ///
 /// The context is supplied by a harness or a platform backend. Constructing it

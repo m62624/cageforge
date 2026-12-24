@@ -7,7 +7,8 @@
 mod host {
     use super::{CliError, MessageStyle, native_config, probe_program};
     use cageforge::{
-        BubblewrapOrigin, Config, GatewayConfig, LinuxBackend, ResourceDirectorySource, Sandbox,
+        BubblewrapOrigin, Config, GatewayConfig, LinuxBackend, ResourceDirectorySource,
+        SandboxRuntime,
     };
     use std::io::Write;
 
@@ -57,7 +58,7 @@ mod host {
         // Preparation probes the actual Landlock socket right, even on a backport.
         let profile = Config::from_toml(include_str!("../assets/linux-doctor.toml"))?
             .resolve_for_platform("probe", cageforge::PlatformId::Linux)?;
-        let runtime = Sandbox::from_profile(&profile, &std::env::current_dir()?, None)?;
+        let runtime = SandboxRuntime::from_profile(&profile, &std::env::current_dir()?, None)?;
         let support = runtime.plan(vec![probe_program()?])?.check(&backend);
         match support {
             Ok(()) => writeln!(
@@ -167,7 +168,7 @@ mod host {
 use std::ffi::OsString;
 use std::io::{self, Write};
 
-use cageforge::{Cageforge, FilesystemTarget, LaunchPlan, Preset, Sandbox};
+use cageforge::{Cageforge, FilesystemTarget, LaunchPlan, Preset, SandboxRuntime};
 
 use crate::presentation::{MessageStyle, Presentation};
 use crate::{CliError, ProfileCommand, RunArgs};
@@ -239,7 +240,7 @@ pub(crate) fn has_overrides(args: &RunArgs) -> bool {
         || !args.env.is_empty()
 }
 
-pub(crate) fn builtin(args: &RunArgs) -> Result<Sandbox, CliError> {
+pub(crate) fn builtin(args: &RunArgs) -> Result<SandboxRuntime, CliError> {
     let selected = args
         .preset
         .as_deref()

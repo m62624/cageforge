@@ -34,7 +34,7 @@ const WATCHDOG_THREAD_NAME: &str = "cageforge-windows-timeout";
 
 pub(crate) struct RunnerSession {
     kernel_file: Option<crate::kernel_file::KernelFileTrace>,
-    launch: Option<RunnerLaunch>,
+    launch: RunnerLaunch,
     process: OwnedHandle,
     process_id: u32,
     stdin: Option<File>,
@@ -54,7 +54,7 @@ pub(crate) struct RunnerSessionStartError {
 }
 
 enum RunnerTerminal {
-    Exited(u32, File),
+    Exited(u32),
     TimedOut(Result<(), ParentBoundaryError>),
     Failed(RunnerSessionError),
 }
@@ -207,12 +207,7 @@ impl RunnerSession {
         let (standard_handles, stdin, stdout, stderr) = stdio.into_parts();
         let request = request.bind(standard_handles, launch.job_handle);
         let mut request_pipe = launch.take_request()?;
-        let message = if launch.persistent() {
-            RunnerMessage::SessionSpawn { request }
-        } else {
-            RunnerMessage::Spawn { request }
-        };
-        if let Err(error) = write_frame(&mut request_pipe, message) {
+        if let Err(error) = write_frame(&mut request_pipe, RunnerMessage::Spawn { request }) {
             let _ = boundary.terminate(125);
             return Err(error.into());
         }
@@ -259,11 +254,7 @@ impl RunnerSession {
                 &mut request_pipe,
                 RunnerMessage::ResumeVerified { process_id },
             )?;
-            if launch.persistent() {
-                launch.put_request(request_pipe);
-            } else {
-                drop(request_pipe);
-            }
+            drop(request_pipe);
             match read_frame_until(
                 &mut response_pipe,
                 Instant::now() + SPAWN_HANDSHAKE_TIMEOUT,
@@ -313,7 +304,7 @@ impl RunnerSession {
             .map_err(|source| RunnerSessionError::DispatcherStart { source })?;
         Ok(Self {
             kernel_file,
-            launch: Some(launch),
+            launch,
             process,
             process_id,
             stdin,
@@ -345,8 +336,8 @@ impl RunnerSession {
         self.process_id
     }
 
-    pub(crate) fn boundary(&self) -> Option<Arc<BoundaryTerminator>> {
-        self.launch.as_ref().map(RunnerLaunch::boundary)
+    pub(crate) fn boundary(&self) -> Arc<BoundaryTerminator> {
+        self.launch.boundary()
     }
 
     pub(crate) const fn finished(&self) -> bool {
@@ -411,9 +402,7 @@ impl RunnerSession {
         if let Some(mut watchdog) = self.watchdog.take() {
             watchdog.stop()?;
         }
-        self.boundary()
-            .ok_or(RunnerSessionError::LifecycleConsumed)?
-            .terminate(1)?;
+        self.launch.boundary().terminate(1)?;
         if !self.timed_out.load(Ordering::Acquire) {
             self.explicit_exit_code = Some(1);
         }
@@ -444,9 +433,7 @@ impl RunnerSession {
             // terminated. Keep Drop responsible for another bounded
             // termination attempt instead of making a failed lifecycle
             // indistinguishable from a confirmed terminal state.
-            if let Some(boundary) = self.boundary() {
-                let _ = boundary.terminate(125);
-            }
+            let _ = self.launch.boundary().terminate(125);
         } else {
             // Only a fully successful lifecycle may suppress the Drop retry.
             self.finished = true;
@@ -468,23 +455,10 @@ impl RunnerSession {
             return Ok(exit_status(exit_code));
         }
         match terminal {
-            RunnerTerminal::Exited(exit_code, response) => {
-                let launch = self
-                    .launch
-                    .as_ref()
-                    .ok_or(RunnerSessionError::LifecycleConsumed)?;
-                launch.boundary().terminate_job(exit_code)?;
-                if launch.persistent() {
-                    // The dispatcher and watchdog have joined. Transfer both
-                    // pipes together, leaving no control handle on this child.
-                    let launch = self
-                        .launch
-                        .take()
-                        .ok_or(RunnerSessionError::LifecycleConsumed)?;
-                    launch.park(response);
-                    return Ok(exit_status(exit_code));
-                }
-                let Some(runner_exit) = launch.boundary().wait_runner(RUNNER_EXIT_TIMEOUT)? else {
+            RunnerTerminal::Exited(exit_code) => {
+                self.launch.boundary().terminate_job(exit_code)?;
+                let Some(runner_exit) = self.launch.boundary().wait_runner(RUNNER_EXIT_TIMEOUT)?
+                else {
                     return Err(RunnerSessionError::RunnerExitTimeout);
                 };
                 if runner_exit != 0 {
@@ -503,10 +477,8 @@ impl RunnerSession {
 
 impl Drop for RunnerSession {
     fn drop(&mut self) {
-        if !self.finished
-            && let Some(boundary) = self.boundary()
-        {
-            let _ = boundary.terminate(125);
+        if !self.finished {
+            let _ = self.launch.boundary().terminate(125);
         }
         self.close_stdin();
         if let Some(mut watchdog) = self.watchdog.take() {
@@ -603,7 +575,7 @@ fn dispatch_responses(
     }
     match message {
         RunnerMessage::Exited { exit_code } => {
-            let _ = terminal.send(RunnerTerminal::Exited(exit_code, response));
+            let _ = terminal.send(RunnerTerminal::Exited(exit_code));
         }
         RunnerMessage::Failed { failure } => {
             let _ = boundary.terminate(125);

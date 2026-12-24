@@ -43,11 +43,12 @@ fn platform_root(current_directory: &Path) -> PathBuf {
     }
     #[cfg(target_os = "windows")]
     {
-        platform_minimal_root(current_directory)
-            .ancestors()
-            .last()
-            .expect("system directory")
-            .to_path_buf()
+        std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .and_then(|system_root| system_root.parent().map(Path::to_path_buf))
+            .filter(|root| root.is_absolute())
+            .or_else(|| current_directory.ancestors().last().map(Path::to_path_buf))
+            .unwrap_or_else(|| PathBuf::from(r"C:\"))
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
@@ -63,26 +64,11 @@ pub(crate) fn platform_minimal_root(current_directory: &Path) -> PathBuf {
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = current_directory;
-        crate::windows_runtime_roots()
-            .into_iter()
-            .next()
-            .unwrap_or_default() // An empty path fails validation in runtime_context.
+        platform_root(current_directory).join(r"Windows\System32")
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         current_directory.to_path_buf()
-    }
-}
-
-fn standard_paths() -> Vec<PathBuf> {
-    #[cfg(target_os = "windows")]
-    {
-        crate::windows_runtime_roots()
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Vec::new()
     }
 }
 
@@ -91,29 +77,15 @@ pub(crate) fn runtime_context(
     workspace_roots: &[PathBuf],
     minimal_path: Option<&Path>,
     executable_roots: &[PathBuf],
-    access: crate::SystemAccess,
-    system_paths: &[PathBuf],
 ) -> Result<PathResolutionContext, PolicyError> {
     let mut context = PathResolutionContext::new()
         .with_root(platform_root(current_directory))?
-        .with_current_directory(current_directory.to_path_buf())?;
-    if access != crate::SystemAccess::Custom || minimal_path.is_some() {
-        context = context.with_minimal_path(
+        .with_minimal_path(
             minimal_path
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| platform_minimal_root(current_directory)),
-        )?;
-    }
-    for path in system_paths {
-        context = context.with_minimal_path(path)?;
-    }
-    if access == crate::SystemAccess::Standard {
-        for path in standard_paths() {
-            if path.is_dir() {
-                context = context.with_minimal_path(path)?;
-            }
-        }
-    }
+        )?
+        .with_current_directory(current_directory.to_path_buf())?;
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
@@ -122,7 +94,7 @@ pub(crate) fn runtime_context(
             .with_slash_tmp(PathBuf::from("/tmp"))?;
     }
     #[cfg(target_os = "linux")]
-    if access != crate::SystemAccess::Custom {
+    {
         for path in crate::linux_minimal_runtime_aliases() {
             context = context.with_minimal_path(path)?;
         }

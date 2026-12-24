@@ -6,11 +6,6 @@ Use the [Cageforge](https://github.com/m62624/cageforge) CLI to run a program wi
 [Install the CLI](https://github.com/m62624/cageforge/blob/main/INSTALL.md) first.
 On Windows, complete [Windows setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
 
-On Windows, run `cageforge-cli setup stats` to list projects.
-Stop all sandboxes before cleanup. Preview with `cageforge-cli setup prune --project ID --dry-run`.
-Remove `--dry-run` to apply the changes. Use `--all` in place of `--project ID` to clear all projects.
-The installation and user files stay in place.
-
 ## Run without a file
 
 Start in an empty directory. Leave `CAGEFORGE_CONFIG` unset.

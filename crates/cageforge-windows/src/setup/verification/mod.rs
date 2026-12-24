@@ -24,7 +24,6 @@ use crate::setup::protocol::SETUP_HELPER_NAME;
 
 pub(crate) enum Verification<'a> {
     ReadOnly,
-    Inventory(&'a mut Option<(crate::capability::state::CapabilityState, u64)>),
     Recover,
     Backend(&'a mut CheckedResources),
 }
@@ -202,7 +201,6 @@ fn verify_capability_state(
     let store = CapabilityStateStore::new(state_directory, owner_sid);
     match mode {
         Verification::ReadOnly => store.validate_primary(),
-        Verification::Inventory(image) => store.inspect().map(|checked| **image = Some(checked)),
         Verification::Recover => store.verify(),
         Verification::Backend(checked) => checked.verify_store(&store),
     }
