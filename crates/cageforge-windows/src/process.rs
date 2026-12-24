@@ -292,8 +292,13 @@ impl Drop for WindowsChild {
         let Some(session) = self.session.take() else {
             return;
         };
+        let Some(boundary) = session.boundary() else {
+            // A completed session command has already confirmed an empty Job
+            // and returned its runner to the owning session.
+            return;
+        };
         let recovery = WindowsBoundaryRecovery {
-            boundary: Some(session.boundary()),
+            boundary: Some(boundary),
             session: Some(session),
             network_route: self.network_route.take(),
             filesystem_enforcement: self.filesystem_enforcement.take(),

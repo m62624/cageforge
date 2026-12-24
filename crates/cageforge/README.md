@@ -15,22 +15,27 @@ Start in the directory with [job.log](https://github.com/m62624/cageforge/blob/m
 The command can read the directory. It cannot change the files or use the network.
 On Windows, check the path to System32. Use `windows_os_pipes` only if you accept Windows pipe permissions.
 
+Use a `Session` for commands that share a policy. Each command has its own process tree and streams.
+
 ```rust,no_run
-use cageforge::{Cageforge, RunError};
+use cageforge::{RunError, Sandbox};
 
 fn main() -> Result<(), RunError> {
-    #[cfg(unix)]
-    let search = Cageforge::command("/usr/bin/grep").arg("-n");
+    let builder = Sandbox::builder();
     #[cfg(windows)]
-    let search = Cageforge::command(r"C:\Windows\System32\findstr.exe")
-        .windows_os_pipes()
-        .arg("/n");
+    let builder = builder.windows_os_pipes();
+    let sandbox = builder.build()?;
+    let session = sandbox.start()?;
+    #[cfg(windows)]
+    let (tool, flag) = (r"C:\Windows\System32\findstr.exe", "/n");
+    #[cfg(not(windows))]
+    let (tool, flag) = ("/usr/bin/grep", "-n");
 
-    let result = search.args(["error", "job.log"]).output()?;
-    print!("{}", String::from_utf8_lossy(&result.stdout));
-    if !result.status.success() {
-        eprintln!("Search exited with {}", result.status);
+    for term in ["error", "stop"] {
+        let result = session.command(tool).args([flag, term, "job.log"]).output()?;
+        print!("{}", String::from_utf8_lossy(&result.stdout));
     }
+    session.shutdown()?;
     Ok(())
 }
 ```
@@ -50,22 +55,29 @@ On Windows, [check the network and socket requirements](https://docs.rs/cageforg
 
 ## Reuse a policy
 
-A runtime can start several commands. Each launch has a separate sandbox.
-This example checks two commands without starting them.
+Use `OneShot` for a single command. It can run while a session is open.
 
-```rust
-use cageforge::{Cageforge, RunError};
+```rust,no_run
+use cageforge::{RunError, Sandbox};
 
 fn main() -> Result<(), RunError> {
-    let runtime = Cageforge::builder().env("GIT_OPTIONAL_LOCKS", "0").build()?;
-    let files = runtime.command("git").arg("ls-files").plan()?;
-    let changes = runtime.command("git").args(["diff", "--stat"]).plan()?;
-    assert_eq!(files.policy(), changes.policy());
+    let builder = Sandbox::builder();
+    #[cfg(windows)]
+    let builder = builder.windows_os_pipes();
+    let sandbox = builder.build()?;
+    #[cfg(windows)]
+    let tool = r"C:\Windows\System32\findstr.exe";
+    #[cfg(not(windows))]
+    let tool = "/usr/bin/grep";
+    let result = sandbox.one_shot().command(tool).args(["error", "job.log"]).output()?;
+    assert!(result.status.success());
     Ok(())
 }
 ```
 
-Set permissions on the builder. A command from a runtime cannot add new permissions.
+Set permissions on the builder. `SystemAccess::Minimal` is the default.
+Use `.system_access(SystemAccess::Standard)` for more system tools.
+Use `Custom` and `.system_read(path)` to select the runtime paths yourself.
 For [log.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml), enable the `config` feature.
 Use `Cageforge::from_file("log.toml")?.profile("errors")?` to make the runtime.
 The [profile example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs) shows how to inspect the selected command.
@@ -100,7 +112,7 @@ For a custom backend, use [cageforge-backend-api](https://crates.io/crates/cagef
 
 ## How it works
 
-A [runtime](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#one-command-or-a-reusable-policy) holds the permissions you can reuse.
+A [sandbox configuration](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#one-command-or-a-reusable-policy) holds the permissions you can reuse.
 A launch plan pairs those permissions with one command and its streams.
 At [launch](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#execution), the native backend checks the request and takes control of the process tree.
 

@@ -77,8 +77,8 @@ Cageforge runs the program after `--`. For the sample file, expect `2:error: mis
 ## Use a library
 
 Use the [cageforge](https://crates.io/crates/cageforge) Rust crate to run commands from your application.
-[Start with one command](https://docs.rs/cageforge/latest/cageforge/#run-a-command).
-The crate selects the backend for your system.
+[Start a session](https://docs.rs/cageforge/latest/cageforge/#run-a-command) to run several commands with the same permissions.
+Use `one_shot()` for a single command. The crate selects the native backend.
 For other languages, see the [Python](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/README.md)
 and [Java or Kotlin](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/README.md) guides.
 

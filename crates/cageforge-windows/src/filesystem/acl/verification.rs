@@ -4,6 +4,8 @@
 //! unverified file in plan order, discarding speculative later results.
 //! A retry must use new handles and the current transaction state.
 
+mod directories;
+
 use std::ffi::OsString;
 use std::path::Component;
 use std::time::Instant;
@@ -16,7 +18,14 @@ use super::*;
 const MIN_BATCH: usize = 8;
 const MAX_BATCH: usize = 16_384;
 
+pub(super) struct Batch {
+    pub(super) limit: usize,
+    pub(super) verified: usize,
+    pub(super) records: Vec<AppliedAclOperation>,
+}
+
 pub(super) struct Schedule {
+    directories: readers::DirectoryBudget,
     // Distance from the end remains stable as the iterator consumes entries.
     parents: BTreeMap<OsString, usize>,
     // Entries after the current group, counted from the end of the plan.
@@ -55,6 +64,7 @@ impl Schedule {
             }
         }
         Self {
+            directories: Default::default(),
             parents,
             after: operations.len(),
             window: MAX_BATCH,
@@ -83,12 +93,48 @@ impl Schedule {
         }
     }
 
-    pub(super) fn verify_unchanged_prefix(
+    pub(super) fn verify_pending(
+        &mut self,
+        operations: &[AclOperation],
+        state: &CapabilityStateSession<'_>,
+        readers: &mut ReaderBudget,
+        watch: Option<&watch::Watch>,
+    ) -> Result<Option<Batch>, FilesystemAclError> {
+        let Some(limit) = self.next_limit(operations) else {
+            return Ok(None);
+        };
+        if self.window == MAX_BATCH
+            && limit < MAX_BATCH
+            && operations.len() >= 2 * FILES_PER_READER
+            && let Some(watch) = watch
+            && let Some(batch) = directories::verify(
+                operations,
+                limit,
+                state,
+                &self.parents,
+                &mut self.directories,
+                watch,
+            )?
+        {
+            self.after = operations.len() - batch.limit;
+            return Ok(Some(batch));
+        }
+        Ok(self
+            .verify_unchanged_prefix(operations, limit, state, readers, watch)?
+            .map(|(verified, records)| Batch {
+                limit,
+                verified,
+                records,
+            }))
+    }
+
+    fn verify_unchanged_prefix(
         &self,
         operations: &[AclOperation],
         limit: usize,
         state: &CapabilityStateSession<'_>,
         budget: &mut ReaderBudget,
+        watch: Option<&watch::Watch>,
     ) -> Result<Option<VerifiedPrefix>, FilesystemAclError> {
         let first = &operations[0];
         let AclOperationPath::Discovered(path) = &first.path else {
@@ -104,23 +150,35 @@ impl Schedule {
         let Some(directory) = path.parent() else {
             return Ok(None);
         };
-        let Some(op) = self
+        let planned = self
             .parents
             .get(ancestor.path().as_os_str())
             .and_then(|distance| operations.len().checked_sub(*distance))
-            .and_then(|index| operations.get(index))
-        else {
-            return Ok(None);
+            .and_then(|index| operations.get(index));
+        let managed_directory;
+        let parent = if let Some(op) = planned {
+            let AclOperationPath::Pinned(parent) = &op.path else {
+                return Ok(None);
+            };
+            if !op.reuse
+                || parent.final_path().as_os_str() != ancestor.path().as_os_str()
+                || !parent.is_fixed_directory()
+            {
+                return Ok(None);
+            }
+            parent
+        } else {
+            // A watched tree has a single read root. A closer managed
+            // directory still needs its own operation later in the plan.
+            if watch.is_none() || directory.as_os_str() != ancestor.path().as_os_str() {
+                return Ok(None);
+            }
+            let Some(pin) = pin_managed_directory(directory, rules, state)? else {
+                return Ok(None);
+            };
+            managed_directory = pin;
+            &managed_directory
         };
-        let AclOperationPath::Pinned(parent) = &op.path else {
-            return Ok(None);
-        };
-        if !op.reuse
-            || parent.final_path().as_os_str() != ancestor.path().as_os_str()
-            || !parent.is_fixed_directory()
-        {
-            return Ok(None);
-        }
         // An intermediate directory can pin a spelling, never an ACL grant.
         // Only a direct managed parent can supply its handle for inheritance.
         let direct = directory.as_os_str() == parent.final_path().as_os_str();
@@ -150,31 +208,41 @@ impl Schedule {
             .iter()
             .map(|e| e.declaration.clone())
             .collect::<Vec<_>>();
-        if !direct {
-            // Nested verification opens the same managed ancestor for each
-            // inherited file. Keep these opens serial while amortizing name
-            // validation on the independently pinned immediate directory.
-            let Ok(pinned) = ValidatedPath::open_for_acl(directory) else {
-                return Ok(None);
+        if !direct || planned.is_none() {
+            // Reopen the managed ancestor for every inherited file. Only
+            // the exact spelling of the immediate directory is shared.
+            let directory_pin;
+            let pinned = if direct {
+                parent
+            } else {
+                let Some(path) = pin_directory(directory)? else {
+                    return Ok(None);
+                };
+                directory_pin = path;
+                &directory_pin
             };
-            if !pinned.is_fixed_directory()
-                || pinned.final_path().as_os_str() != directory.as_os_str()
-                || !pinned.is_current_directory()?
-            {
-                return Ok(None);
-            }
             return verify_children(
                 &paths,
                 &declarations,
                 state,
-                &pinned,
+                pinned,
                 ParentRole::NameOnly { root: parent },
+                ancestor,
+                watch,
             )
             .map(Some);
         }
         let readers = budget.select(paths.len());
         let verify = |slice: &[&Path]| {
-            verify_children(slice, &declarations, state, parent, ParentRole::Managed)
+            verify_children(
+                slice,
+                &declarations,
+                state,
+                parent,
+                ParentRole::Managed,
+                ancestor,
+                watch,
+            )
         };
         if readers == 1 {
             return verify(&paths).map(Some);
@@ -210,6 +278,28 @@ impl Schedule {
         }
         Ok(result)
     }
+}
+
+fn pin_managed_directory(
+    directory: &Path,
+    rules: &CompiledAcl,
+    state: &CapabilityStateSession<'_>,
+) -> Result<Option<ValidatedPath>, FilesystemAclError> {
+    let Some(path) = pin_directory(directory)? else {
+        return Ok(None);
+    };
+    let bound = rules.bind(path, true)?;
+    Ok(bound.is_current_managed_acl(state)?.then_some(bound.path))
+}
+
+fn pin_directory(directory: &Path) -> Result<Option<ValidatedPath>, FilesystemAclError> {
+    let Ok(path) = ValidatedPath::open_for_acl(directory) else {
+        return Ok(None);
+    };
+    Ok((path.is_fixed_directory()
+        && path.final_path().as_os_str() == directory.as_os_str()
+        && path.is_current_directory()?)
+    .then_some(path))
 }
 
 // Every non-empty input consumes at least one position. The scan is bounded
@@ -250,6 +340,8 @@ fn verify_children(
     state: &CapabilityStateSession<'_>,
     parent: &ValidatedPath,
     role: ParentRole<'_>,
+    ancestor: &ManagedAclObject,
+    watch: Option<&watch::Watch>,
 ) -> Result<VerifiedPrefix, FilesystemAclError> {
     // Independent opens avoid sharing the synchronous parent file object
     // across workers. Keep the original directory pinned throughout.
@@ -289,11 +381,19 @@ fn verify_children(
             Err(error) if error.is_not_found() => break,
             Err(error) => return Err(error.into()),
         };
+        if let Some(watch) = watch {
+            watch.observe_file(&child);
+        }
         let op = rules.bind(child, false)?;
         let original = op.original.snapshot(&op.path)?;
         let identity = persisted_identity(&op.path);
         if !op.is_current_managed_acl_snapshot(state, &identity, &original)?
-            && !op.inherits_verified_managed_boundary(state, &original, &mut lookup)?
+            && !op.inherits_verified_managed_boundary(
+                state,
+                &original,
+                Some((parent.final_path(), ancestor)),
+                &mut lookup,
+            )?
         {
             break;
         }

@@ -276,6 +276,13 @@ impl BackendDiagnostic for WindowsSetupError {
                 UNINSTALL_SETUP,
                 "The Windows setup removal could not be coordinated.",
             ),
+            Self::ProjectCleanup { .. } => windows_report(
+                "windows_setup_project_cleanup",
+                Category::Cleanup,
+                Stage::Cleanup,
+                "manage_projects",
+                "Check the project ID with cageforge-cli setup stats. Keep the permissions journal.",
+            ),
             Self::UninstallFilesystemCleanup { .. } => windows_report(
                 "windows_setup_uninstall_filesystem_cleanup",
                 Category::Cleanup,

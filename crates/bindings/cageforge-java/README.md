@@ -44,7 +44,8 @@ import java.nio.file.Path;
 public class Search {
     public static void main(String[] args) throws Exception {
         try (var sandbox = Cageforge.fromTomlFile(Path.of("log.toml"));
-             var child = sandbox.launchProcess()) {
+             var session = sandbox.start();
+             var child = session.launchProcess()) {
             child.getInputStream().transferTo(System.out);
             int code = child.waitFor();
             if (code != 0) throw new IllegalStateException("Search exited with " + code);
@@ -52,6 +53,9 @@ public class Search {
     }
 }
 ```
+
+Call `session.launchProcess()` again to reuse the policy. Closing the session stops its remaining commands.
+For one command, use `sandbox.oneShot().launch()`.
 
 Expect `2:error: missing input`. The program uses the Java `Process` API.
 For large jobs, read both output streams concurrently.
@@ -73,7 +77,7 @@ fun main() {
     val policy = Files.readString(Path.of("log.toml"))
     Cageforge.checkToml(policy, context = context)
     Cageforge.fromToml(policy, context = context).use { sandbox ->
-        sandbox.launch().use { child ->
+        sandbox.oneShot().launch().use { child ->
             child.stdout?.transferTo(System.out)
             check(child.waitFor().exitCode == 0)
         }

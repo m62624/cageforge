@@ -1504,7 +1504,7 @@ fn ordinary_bin_true_is_not_reserved_by_the_backend() {
 #[test]
 fn shared_dynamic_backend_enforces_each_concurrent_policy() {
     let temp = TempDir::new().expect("temporary workspace");
-    let backend: Arc<dyn cageforge_backend_api::DynSandbox> = Arc::new(backend());
+    let backend: Arc<dyn cageforge_backend_api::Backend> = Arc::new(backend());
     thread::scope(|scope| {
         let workers: Vec<_> = [SandboxPolicy::workspace(), SandboxPolicy::read_only()]
             .into_iter()

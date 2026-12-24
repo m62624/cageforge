@@ -4,6 +4,8 @@
 
 use super::*;
 
+type SetupStats = (u64, usize, bool, Vec<(String, PathBuf, usize)>);
+
 enum WindowsSetupOperation {
     Install,
     Verify,
@@ -35,6 +37,69 @@ impl WindowsSetup {
     #[staticmethod]
     fn verify(py: Python<'_>) -> PyResult<()> {
         windows_setup_call(py, WindowsSetupOperation::Verify)
+    }
+
+    /// Return the database size, object count, legacy flag and project IDs with paths.
+    #[staticmethod]
+    fn stats(py: Python<'_>) -> PyResult<SetupStats> {
+        #[cfg(target_os = "windows")]
+        {
+            let dir = module_native_directory(py)?;
+            py.detach(move || {
+                let stats = windows_setup(&dir)?.stats().map_err(setup_error)?;
+                let projects = stats
+                    .projects
+                    .into_iter()
+                    .map(|p| (p.id, p.root, p.profiles))
+                    .collect();
+                Ok((
+                    stats.database_bytes,
+                    stats.objects,
+                    stats.unassigned,
+                    projects,
+                ))
+            })
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = py;
+            Err(UnsupportedPlatformError::new_err(
+                "Windows setup is available only on Windows",
+            ))
+        }
+    }
+
+    /// Select one project ID or all projects. Return restored and shared object counts.
+    #[staticmethod]
+    #[pyo3(signature = (*, project=None, all=false, dry_run=false))]
+    fn prune(
+        py: Python<'_>,
+        project: Option<String>,
+        all: bool,
+        dry_run: bool,
+    ) -> PyResult<(usize, usize)> {
+        if project.is_some() == all {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "Select project or all=True",
+            ));
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let dir = module_native_directory(py)?;
+            py.detach(move || {
+                let changes = windows_setup(&dir)?
+                    .prune(project.as_deref(), dry_run)
+                    .map_err(setup_error)?;
+                Ok((changes.restored, changes.shared))
+            })
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (py, dry_run);
+            Err(UnsupportedPlatformError::new_err(
+                "Windows setup is available only on Windows",
+            ))
+        }
     }
 
     /// Removes the owner-scoped Windows boundary.

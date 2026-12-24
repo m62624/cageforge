@@ -34,6 +34,8 @@ impl<'a> ProfileInputs<'a> {
             &workspace_roots,
             minimal_path,
             profile.executable_roots(),
+            profile.system_access(),
+            profile.system_paths(),
         )?;
         let environment = profile
             .command()

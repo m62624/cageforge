@@ -148,6 +148,14 @@ impl ProfileMerger {
 
     fn merge_runtime(&mut self, child: &RawRuntime) {
         let merged = self.merged.runtime.get_or_insert_with(RawRuntime::default);
+        if child.system_access.is_some() {
+            merged.system_access = child.system_access;
+        }
+        // An explicit list replaces inherited roots. A new access mode
+        // also drops inherited extras unless this layer names them again.
+        if child.system_paths.is_some() || child.system_access.is_some() {
+            merged.system_paths.clone_from(&child.system_paths);
+        }
         for path in &child.executable_roots {
             let key = PlatformPathKey::new(path, self.dialect);
             if let Some(&index) = self.executable_roots.get(&key) {

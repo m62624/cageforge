@@ -1770,7 +1770,7 @@ fn check_concurrent_native_commands(network: NetworkPolicy) {
         "restricted native runtime probe failed: {status:?}; setup root: {:?}",
         details.state_directory()
     );
-    let backend: Arc<dyn cageforge_backend_api::DynSandbox> = Arc::new(backend);
+    let backend: Arc<dyn cageforge_backend_api::Backend> = Arc::new(backend);
     const WORKERS: usize = 20;
     let start = std::sync::Barrier::new(WORKERS);
     thread::scope(|scope| {
@@ -3467,4 +3467,207 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
     for (path, original) in originals {
         assert_eq!(volume_dacl::Snapshot::read(&path), original);
     }
+}
+
+#[test]
+fn project_prune_preserves_other_readers_and_excludes_idle_sessions() {
+    use cageforge_backend_api::PreparedExecution as _;
+    let writer = tempfile::tempdir().unwrap();
+    let reader = tempfile::tempdir().unwrap();
+    let shared = tempfile::tempdir().unwrap();
+    let sample = shared.path().join("shared.txt");
+    fs::write(&sample, b"original").unwrap();
+    let old = volume_dacl::Snapshot::read(&sample);
+    for workspace in [writer.path(), reader.path()] {
+        fs::copy(
+            env!("CARGO_BIN_EXE_cageforge-windows-test-fixture"),
+            workspace.join("probe.exe"),
+        )
+        .unwrap();
+    }
+    with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, _, setup| {
+        let lease = backend.session_instance().unwrap().unwrap();
+        let second = backend.session_instance().unwrap().unwrap();
+        for dry in [true, false] {
+            assert!(matches!(
+                setup.prune(None, dry),
+                Err(WindowsSetupError::ActiveSandboxes)
+            ));
+        }
+        drop(lease);
+        assert!(matches!(
+            setup.prune(None, true),
+            Err(WindowsSetupError::ActiveSandboxes)
+        ));
+        drop(second);
+        let launch = |workspace: &Path, mode: AccessMode, check: &str| {
+            let fs = FilesystemPolicy::restricted([
+                FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+                FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Read),
+                FilesystemRule::new(PathSelector::absolute(shared.path()).unwrap(), mode),
+            ]);
+            let net = NetworkPolicy::disabled()
+                .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
+                .unwrap();
+            let cmd = CommandSpec::new(workspace.join("probe.exe"))
+                .unwrap()
+                .with_args([
+                    std::ffi::OsStr::new("--project-access"),
+                    sample.as_os_str(),
+                    std::ffi::OsStr::new(check),
+                ])
+                .unwrap();
+            let (command, effective, context) = request_with_filesystem_environment(
+                workspace,
+                fs,
+                net,
+                cmd,
+                EnvironmentSpec::inherit_core(),
+            );
+            let prepared = backend
+                .prepare(BackendRequest::new(&command, &effective), &context)
+                .unwrap();
+            let mut child = backend.spawn(prepared).unwrap();
+            child.wait().unwrap().success()
+        };
+        assert!(launch(writer.path(), AccessMode::Write, "append"));
+        assert!(launch(reader.path(), AccessMode::Read, "reader"));
+        let stats = setup.stats().unwrap();
+        assert_eq!(stats.projects.len(), 2);
+        let id = &stats
+            .projects
+            .iter()
+            .find(|p| p.root.file_name() == writer.path().file_name())
+            .unwrap()
+            .id;
+        let checkpoint = backend.setup().state_directory().join("capabilities.db");
+        let bytes = fs::read(&checkpoint).unwrap();
+        let acl = volume_dacl::Snapshot::read(&sample);
+        assert!(setup.prune(Some("unknown"), false).is_err());
+        let preview = setup.prune(Some(id), true).unwrap();
+        assert!(preview.shared > 0);
+        assert_eq!(fs::read(&checkpoint).unwrap(), bytes);
+        assert_eq!(volume_dacl::Snapshot::read(&sample), acl);
+        assert_eq!(setup.prune(Some(id), false).unwrap(), preview);
+        assert_eq!(setup.stats().unwrap().projects.len(), 1);
+        assert!(launch(reader.path(), AccessMode::Read, "reader"));
+        let contents = fs::read(&sample).unwrap();
+        setup.prune(None, false).unwrap();
+        let stats = setup.stats().unwrap();
+        assert!(stats.projects.is_empty());
+        assert_eq!(stats.objects, 0);
+        assert_eq!(volume_dacl::Snapshot::read(&sample), old);
+        assert_eq!(fs::read(&sample).unwrap(), contents);
+        assert!(matches!(
+            setup.status().unwrap(),
+            WindowsSetupStatus::Ready(_)
+        ));
+    });
+}
+
+#[test]
+fn session_commands_recheck_files_and_do_not_share_child_controls() {
+    use cageforge_backend_api::PreparedExecution as _;
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let probe = root.join("probe.exe");
+    fs::copy(env!("CARGO_BIN_EXE_cageforge-windows-test-fixture"), &probe).unwrap();
+    let nested = root.join("project").join("src");
+    fs::create_dir_all(&nested).unwrap();
+    let projects = (0..8)
+        .map(|i| nested.join(format!("dir-{i}")))
+        .collect::<Vec<_>>();
+    for dir in &projects {
+        fs::create_dir(dir).unwrap();
+    }
+    let input = nested.join("job.log");
+    fs::write(&input, b"first\r\n").unwrap();
+    let original = volume_dacl::Snapshot::read(&input);
+    let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
+    with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, _, setup| {
+        let session = backend.session_instance().unwrap().unwrap();
+        let filesystem = FilesystemPolicy::restricted([
+            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Read),
+        ]);
+        let network = NetworkPolicy::disabled()
+            .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
+            .unwrap();
+        let execute = |program: &Path, args: [&str; 3]| {
+            let cmd = CommandSpec::new(program).unwrap().with_args(args).unwrap();
+            let (command, effective, context) = request_with_filesystem_environment(
+                root,
+                filesystem.clone(),
+                network.clone(),
+                cmd,
+                EnvironmentSpec::inherit_core(),
+            );
+            session.launch(BackendRequest::new(&command, &effective), &context)
+        };
+        let exit = |line: &str| execute(&shell, ["/d", "/c", line]);
+        // Check the relative path and exact bytes inside the child. A shell
+        // redirection failure cannot prove that Windows denied an append.
+        let check_read_only = |path: &str, expected: &[u8]| {
+            let mut child = execute(&probe, ["--project-access", path, "read-only"]).unwrap();
+            let status = child.wait().unwrap();
+            let mut stdout = Vec::new();
+            let mut stderr = String::new();
+            child.stdout().unwrap().read_to_end(&mut stdout).unwrap();
+            child.stderr().unwrap().read_to_string(&mut stderr).unwrap();
+            assert!(
+                status.success(),
+                "read-only probe {path:?}: {status}, {stderr}"
+            );
+            assert_eq!(stdout, expected, "unexpected bytes from {path:?}");
+        };
+        let mut old = exit("exit 17").unwrap();
+        assert_eq!(old.wait().unwrap().code(), Some(17));
+        // These siblings inherit from a directory already in the journal.
+        for index in 0..16 {
+            fs::write(nested.join(format!("batch-{index:02}.log")), b"data").unwrap();
+        }
+        // Cross a serial calibration window, then interrupt a later group
+        // with a file that does not inherit the directory's permissions.
+        for dir in &projects {
+            for i in 0..500 {
+                fs::write(dir.join(format!("file-{i:03}.txt")), b"data").unwrap();
+            }
+        }
+        let mut current = exit("exit 23").unwrap();
+        drop(old);
+        assert_eq!(current.wait().unwrap().code(), Some(23));
+        drop(current);
+        check_read_only(r"project\src\job.log", b"first\r\n");
+        check_read_only(r"project\src\batch-15.log", b"data");
+        let private = projects[6].join("file-255a.txt");
+        fs::write(&private, b"private\r\n").unwrap();
+        let status = Command::new(shell.with_file_name("icacls.exe"))
+            .arg(&private)
+            .args(["/inheritance:r", "/grant:r"])
+            .arg(format!("*{}:F", backend.setup().owner_sid()))
+            .arg("*S-1-5-18:F")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        check_read_only(r"project\src\dir-6\file-255a.txt", b"private\r\n");
+        check_read_only(r"project\src\dir-7\file-499.txt", b"data");
+        assert_eq!(fs::read(projects[7].join("file-499.txt")).unwrap(), b"data");
+        assert_eq!(fs::read(&input).unwrap(), b"first\r\n");
+        let saved = workspace.path().with_extension("previous");
+        assert!(!saved.exists());
+        fs::rename(&input, &saved).unwrap();
+        fs::write(&input, b"replacement").unwrap();
+        let rejected = exit("exit 0").is_err();
+        fs::remove_file(&input).unwrap();
+        fs::rename(&saved, &input).unwrap();
+        assert!(rejected);
+        assert!(exit("exit 0").unwrap().wait().unwrap().success());
+        assert!(matches!(
+            setup.prune(None, true),
+            Err(WindowsSetupError::ActiveSandboxes)
+        ));
+        drop(session);
+        assert!(setup.prune(None, true).is_ok());
+    });
+    assert_eq!(volume_dacl::Snapshot::read(&input), original);
 }

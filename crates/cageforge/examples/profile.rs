@@ -10,7 +10,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .nth(1)
         .ok_or("supply the path to log.toml")?;
     let runtime = Cageforge::from_file(path)?.profile("errors")?;
-    let plan = runtime.plan(Vec::new())?;
+    let plan = runtime.one_shot().plan(Vec::new())?;
     let program = plan.command().command();
     println!("Search program {:?}", program.program());
     println!("Network {:?}", plan.policy().network().mode());

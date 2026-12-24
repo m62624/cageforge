@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::process::ExitStatus;
 
 use crate::{
-    BackendRequest, DiagnosticTraceOptions, DiagnosticTraceRecorder, DynSandbox, LaunchWarning,
+    Backend, BackendRequest, DiagnosticTraceOptions, DiagnosticTraceRecorder, LaunchWarning,
     PathResolutionContext, SandboxChild, SandboxExecutionError, TraceJournal,
     native_diagnostic_report,
 };
@@ -102,7 +102,7 @@ impl SandboxChild for LoggedChild {
 /// Launches with an optional JSONL journal owned by this command. A successful
 /// wait drains the journal. Native launch and process errors keep their types.
 pub fn launch_with_journal(
-    backend: &dyn DynSandbox,
+    backend: &dyn Backend,
     request: BackendRequest<'_>,
     context: &PathResolutionContext,
     journal: Option<TraceJournal>,

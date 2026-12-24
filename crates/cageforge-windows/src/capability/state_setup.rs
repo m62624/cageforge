@@ -17,6 +17,8 @@ impl CapabilityState {
             materialized_objects: Vec::new(),
             pending_materialization: None,
             pending_materialization_removal: None,
+            projects: Vec::new(),
+            unassigned: false,
         };
         state.validate()?;
         Ok(state)

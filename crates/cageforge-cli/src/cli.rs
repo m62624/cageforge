@@ -267,6 +267,25 @@ pub enum SetupCommand {
     /// Check setup without elevation or recovery. Read the state even on success.
     #[command(after_help = format!("Usage: {CLI_NAME} setup status"))]
     Status,
+    /// List project IDs and show the size of the permissions database.
+    Stats,
+    /// Restore project permissions. Keep the Windows installation.
+    Prune {
+        /// Use a project ID from setup stats.
+        #[arg(
+            long,
+            value_name = "ID",
+            required_unless_present = "all",
+            conflicts_with = "all"
+        )]
+        project: Option<String>,
+        /// Restore all projects, including imported state.
+        #[arg(long)]
+        all: bool,
+        /// Show the number of planned changes without changing permissions.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Remove protected resources after stopping sandboxes. Keeps the CLI and cache.
     #[command(after_help = format!("Run before removing the CLI. To clear the cache separately, use {CLI_NAME} helpers remove --yes."))]
     Uninstall {

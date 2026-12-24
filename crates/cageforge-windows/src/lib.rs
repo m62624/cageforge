@@ -56,6 +56,7 @@ pub use error::{
     WindowsNetworkRuntimeFailure, WindowsRunnerProtocolError, WindowsSetupError,
     WindowsSetupVerificationError, WindowsStandardStreamError,
 };
+pub use filesystem::plan::windows_runtime_roots;
 pub use helpers::helpers;
 
 pub use process::WindowsChild;
@@ -67,6 +68,6 @@ pub use setup::protocol::{
     SetupFailureCode as WindowsSetupFailureCode, SetupStage as WindowsSetupStage,
 };
 pub use setup::{
-    WindowsSandboxAccounts, WindowsSetup, WindowsSetupDetails, WindowsSetupStaleReason,
-    WindowsSetupStatus,
+    WindowsProject, WindowsPruneReport, WindowsSandboxAccounts, WindowsSetup, WindowsSetupDetails,
+    WindowsSetupStaleReason, WindowsSetupStats, WindowsSetupStatus,
 };
