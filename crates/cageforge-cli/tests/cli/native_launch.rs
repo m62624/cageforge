@@ -135,10 +135,10 @@ fn command_and_facade() {
         command.current_dir(path);
         command
     };
-    let policy = cageforge::Preset::ReadOnly.toml();
+    let policy = cageforge::Preset::Standard.toml();
     #[cfg(windows)]
     let policy = format!(
-        "{policy}\n[profiles.read-only.platforms.windows.local_ipc]\nwindows_named_pipe_mode = \"os_policy\"\n"
+        "{policy}\n[profiles.standard.platforms.windows.local_ipc]\nwindows_named_pipe_mode = \"os_policy\"\n"
     );
     fs::write(path.join("trusted.toml"), policy).unwrap();
     let save = saved_cli()

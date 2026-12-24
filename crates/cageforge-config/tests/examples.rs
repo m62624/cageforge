@@ -110,7 +110,7 @@ fn runnable_examples_allow_the_platform_minimal_runtime() {
                 .filesystem()
                 .entries()
                 .iter()
-                .any(|entry| entry.access() == cageforge_policy::AccessMode::Read && matches!(entry.target(), FilesystemTarget::Scope(selector) if selector.is_minimal_scope())),
+                .any(|entry| entry.access() == cageforge_policy::AccessMode::Read && matches!(entry.target(), FilesystemTarget::Scope(selector) if selector.is_runtime_scope())),
             "{} must explicitly allow the platform minimal runtime",
             path.display()
         );

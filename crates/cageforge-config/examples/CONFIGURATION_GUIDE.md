@@ -70,29 +70,33 @@ A declared workspace needs a rule before the command can read it.
 Use paths for the selected system. For Windows, use forward slashes or single-quoted TOML strings.
 See the [Unix](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/platform-targets-unix.toml) and [Windows](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/platform-targets-windows.toml) path references.
 
-### The `minimal` selector
+### The `runtime` selector
 
-The host supplies actual paths. A `minimal` read rule gives access to those paths.
+The host resolves the system paths. A `runtime` read rule grants access to the selected set.
+The table shows the smaller set for `system_access = "minimal"`.
 
-| System | Default runtime | Additional files to check |
+| System | Minimal runtime | Additional files to check |
 | --- | --- | --- |
 | Linux | `/usr`, `/bin`, `/lib` and `/lib64` when present | Certificates under `/etc` or a tool installed under `/opt` |
 | macOS | `/usr` and the system libraries and frameworks that Seatbelt permits | Executables and libraries outside the system runtime |
 | Windows | The CLI uses `%SystemRoot%\System32` | Application DLLs and settings outside System32 |
 
-For a nonstandard Windows installation, give the Python or JVM context the actual System32 path.
+On Windows, Cageforge reads the system paths from Windows APIs.
 For a custom Rust backend, supply the paths in `PathResolutionContext`.
 
 ## Additional files and runtime directories
 
-Use a read rule with `target = "minimal"` for the runtime. Select the paths in `[profiles.NAME.runtime]`.
-The default `system_access = "minimal"` keeps the existing system paths.
-Use `"standard"` to include more system tools. Use `"custom"` to start with an empty set.
+Use a read rule with `target = "runtime"` for the runtime. Select the paths in `[profiles.NAME.runtime]`.
+The default `system_access = "standard"` includes system tools and libraries.
+Use `"minimal"` for fewer system paths. Use `"custom"` to start with an empty set.
 Add absolute paths with `system_paths = ["/opt/tools"]`.
 A new list or mode replaces inherited additions. Workspace permissions stay separate.
-On Linux, `standard` adds `/sbin`, `/etc/ssl/certs`, `/nix/store` and `/run/current-system/sw` when available.
+On Linux, `standard` adds the loader settings, time zone, OS release, `/sbin`, TLS certificates and available Nix system paths.
 On macOS, `standard` includes system tools, frameworks, and library directories under `/opt/homebrew` and `/usr/local`.
 The fixed Seatbelt rules for system commands and the loader also apply to `custom`. Set `executable_roots` separately.
+Windows Standard includes System32, SysWOW64, .NET, fonts, WinSxS, globalization, system resources and both Program Files trees.
+In `[profiles.NAME.platforms.windows]` set `backend = "auto"`, `"mxc"` or `"acl"`.
+Auto selects MXC on a supported host. Only ACL supports filesystem glob rules.
 On Windows, include System32 in a custom runtime. Avoid broad grants to temporary directories.
 
 Use the [three-system example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/additional-runtime-paths.toml) to add a path.
@@ -139,7 +143,9 @@ Use [direct access](https://github.com/m62624/cageforge/blob/main/crates/cagefor
 - On Windows, `windows_named_pipe_mode = "os_policy"` lets Windows control named pipes.
   The sandbox token and each pipe's permissions determine access.
   The backend refuses strict isolation. A list of individual pipe names is invalid.
-  Networked profiles also need OS control of pathname sockets and
+  For MXC write access, set `unix_socket_mode = "enabled"` in the Windows network section.
+  This delegates pathname sockets to Windows. The IP policy stays separate.
+  ACL networked profiles also need OS control of pathname sockets and
   [process isolation support](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access).
 
 ## Command settings

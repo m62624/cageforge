@@ -82,6 +82,16 @@ class Cageforge:
         Checks TOML parsing, profile resolution, and policy composition.
         """
     @staticmethod
+    def preset_toml(name: builtins.str = ..., *, windows_backend: builtins.str = ..., windows_os_pipes: builtins.bool = ..., windows_os_sockets: builtins.bool = ...) -> builtins.str:
+        r"""
+        Returns a built-in profile as TOML. This does not open a sandbox.
+        """
+    @staticmethod
+    def from_preset(name: builtins.str = ..., *, context: typing.Optional[RuntimeContext] = None, windows_backend: builtins.str = ..., windows_os_pipes: builtins.bool = ..., windows_os_sockets: builtins.bool = ...) -> Cageforge:
+        r"""
+        Creates a runtime from a built-in profile. The default is offline.
+        """
+    @staticmethod
     def from_toml(toml: builtins.str, profile_name: typing.Optional[builtins.str] = None, context: typing.Optional[RuntimeContext] = None, grant: typing.Optional[PermissionGrant] = None, request: typing.Optional[PermissionRequest] = None) -> Cageforge:
         r"""
         Creates a native runtime from TOML and the selected profile.

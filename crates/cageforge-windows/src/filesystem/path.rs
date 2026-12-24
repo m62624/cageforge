@@ -50,6 +50,15 @@ pub(crate) struct FilesystemObjectIdentity {
 }
 
 impl ValidatedPath {
+    /// Pin a policy boundary without requesting permission to change its DACL.
+    pub(super) fn open_for_container(path: &Path) -> Result<Self, ValidatedPathError> {
+        Self::open(
+            path,
+            windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+        )
+    }
+
     pub(crate) fn open_for_acl(path: &Path) -> Result<Self, ValidatedPathError> {
         Self::open(
             path,

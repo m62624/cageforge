@@ -211,7 +211,7 @@ fn workspace_paths_normalize_current_directory_and_reject_escape() {
 fn special_path_selectors_are_distinct() {
     let selectors = [
         PathSelector::root(),
-        PathSelector::minimal(),
+        PathSelector::runtime(),
         PathSelector::tmpdir(),
         PathSelector::slash_tmp(),
     ];
@@ -220,7 +220,7 @@ fn special_path_selectors_are_distinct() {
     assert_ne!(selectors[0], selectors[1]);
     assert_ne!(selectors[1], selectors[2]);
     assert!(PathSelector::root().is_root_scope());
-    assert!(PathSelector::minimal().is_minimal_scope());
+    assert!(PathSelector::runtime().is_runtime_scope());
     assert!(PathSelector::tmpdir().is_tmpdir_scope());
     assert!(PathSelector::slash_tmp().is_slash_tmp_scope());
     assert!(PathSelector::workspace_root().is_workspace_scope());
@@ -498,7 +498,7 @@ fn resolution_context_expands_all_runtime_scopes() {
         vec![native_path("/workspace/src")]
     );
     assert_eq!(
-        PathSelector::minimal().resolve(&context),
+        PathSelector::runtime().resolve(&context),
         vec![native_path("/usr/bin")]
     );
     assert_eq!(
@@ -999,7 +999,7 @@ fn filesystem_rules_support_carveouts_missing_paths_and_glob_depth() {
         FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Read)
             .with_missing_path_behavior(MissingPathBehavior::Skip),
         FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write)
-            .with_read_only_subpath(PathSelector::minimal())
+            .with_read_only_subpath(PathSelector::runtime())
             .expect("writable rule can contain a read-only subpath"),
     ])
     .normalized()
@@ -1018,7 +1018,7 @@ fn filesystem_rules_support_carveouts_missing_paths_and_glob_depth() {
     ));
     assert!(matches!(
         FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Read,)
-            .with_read_only_subpath(PathSelector::minimal()),
+            .with_read_only_subpath(PathSelector::runtime()),
         Err(PolicyError::InvalidRule { .. })
     ));
     assert!(matches!(
@@ -1168,7 +1168,7 @@ fn filesystem_modes_have_explicit_access_behavior() {
     );
     assert_eq!(
         restricted
-            .access_for(&PathSelector::minimal(), &context)
+            .access_for(&PathSelector::runtime(), &context)
             .expect("selector decision"),
         FilesystemDecision::Deny
     );
@@ -1203,7 +1203,7 @@ fn filesystem_modes_have_explicit_access_behavior() {
 fn non_restricted_filesystem_rules_are_rejected() {
     assert!(matches!(
         FilesystemPolicy::unrestricted().with_rule(FilesystemRule::new(
-            PathSelector::minimal(),
+            PathSelector::runtime(),
             AccessMode::Read,
         )),
         Err(PolicyError::InvalidRule { .. })

@@ -2,7 +2,9 @@
 source: crates/cageforge-cli/tests/cli.rs
 expression: list
 ---
-minimal      Read only the platform runtime
-read-only    Read the workspace and platform runtime
-workspace    Edit the workspace with protected Git metadata
-build        Write build artifacts under dist
+standard         Read the workspace and platform runtime
+standard-online  Read the workspace with full IP access, including localhost and LAN
+minimal          Read only the platform runtime
+workspace        Edit the workspace with protected Git metadata
+workspace-online Edit the workspace with full IP access, including localhost and LAN
+build            Write build artifacts under dist

@@ -43,7 +43,7 @@ impl EffectivePathContext {
         self.context.root_paths()
     }
 
-    /// Returns the platform-minimal paths retained by the composed context.
+    /// Returns the platform runtime paths retained by the composed context.
     pub fn minimal_paths(&self) -> &[PathBuf] {
         self.context.minimal_paths()
     }

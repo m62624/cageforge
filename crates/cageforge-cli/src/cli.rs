@@ -36,9 +36,32 @@ pub struct Cli {
     /// Color (auto, always or never).
     #[arg(long, global = true, value_enum, hide_possible_values = true, default_value_t = ColorMode::Auto)]
     pub color: ColorMode,
+    /// Legacy Windows ACL warning (auto, always or never).
+    #[cfg(target_os = "windows")]
+    #[arg(long, global = true, value_enum, value_name = "MODE", hide_possible_values = true,
+          env = "CAGEFORGE_ACL_WARNING", hide_env = true, default_value_t = AclWarning::Auto)]
+    pub acl_warning: AclWarning,
     #[command(subcommand)]
     /// The operation to perform.
     pub command: Command,
+}
+
+/// Read-only inspection. No native setup is required to select a profile.
+#[derive(Debug, clap::Args)]
+pub struct DoctorArgs {
+    /// Inspect the built-in runtime profile.
+    #[arg(long, conflicts_with = "config")]
+    pub preset: Option<String>,
+    /// Inspect a TOML configuration without preparing or launching a command.
+    #[arg(long)]
+    pub config: Option<PathBuf>,
+    /// Select a named profile inside the configuration.
+    #[arg(long, requires = "config")]
+    pub profile: Option<String>,
+    /// Select the Windows engine to inspect.
+    #[cfg(target_os = "windows")]
+    #[arg(long,value_parser=["auto","mxc","acl"])]
+    pub windows_backend: Option<String>,
 }
 
 /// Supported CLI operations.
@@ -62,7 +85,7 @@ pub enum Command {
     #[command(
         after_help = format!("Try: {CLI_NAME} doctor\nOptional features matter only when a profile requests them.")
     )]
-    Doctor,
+    Doctor(DoctorArgs),
     /// Show the profile directory, manage saved files or inspect built-ins.
     #[command(
         after_help = format!("Run {CLI_NAME} profile to locate saved files.\nUse profile list for built-ins or profile list --saved for saved names.")
@@ -145,7 +168,7 @@ pub enum ProfileCommand {
     },
     /// Describe a built-in profile and its rules.
     #[command(
-        after_help = format!("Try: {CLI_NAME} profile show read-only\nUse profile list to see the built-in names.")
+        after_help = format!("Try: {CLI_NAME} profile show standard\nUse profile list to see the built-in names.")
     )]
     Show {
         /// Built-in name.
@@ -153,7 +176,7 @@ pub enum ProfileCommand {
     },
     /// Write a standalone TOML document to stdout.
     #[command(
-        after_help = format!("Try: {CLI_NAME} profile export read-only\nSave the output to a new TOML file to customize it.")
+        after_help = format!("Try: {CLI_NAME} profile export standard\nSave the output to a new TOML file to customize it.")
     )]
     Export {
         /// Built-in name.
@@ -214,6 +237,18 @@ pub enum ColorMode {
     /// Force colors in human-readable terminal messages.
     Always,
     /// Do not emit colors.
+    Never,
+}
+
+/// Controls the performance advisory for the legacy Windows backend.
+#[cfg(target_os = "windows")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum AclWarning {
+    /// Report once per session in a terminal or a structured diagnostic stream.
+    Auto,
+    /// Show the advisory for each legacy launch.
+    Always,
+    /// Suppress this performance advisory only.
     Never,
 }
 
@@ -316,9 +351,18 @@ pub struct RunArgs {
     #[arg(long, requires = "file", value_name = "NAME")]
     pub profile: Option<String>,
 
-    /// Choose a built-in policy (default read-only).
+    /// Choose a built-in policy (default standard).
     #[arg(long, conflicts_with = "file", value_name = "NAME")]
     pub preset: Option<String>,
+
+    /// Select system files for a built-in profile (standard by default).
+    #[arg(long, conflicts_with = "file",value_parser=["standard","minimal","custom"])]
+    pub system_access: Option<String>,
+
+    /// Choose a Windows engine before checking the policy (auto by default).
+    #[cfg(target_os = "windows")]
+    #[arg(long,value_parser=["auto","mxc","acl"])]
+    pub windows_backend: Option<String>,
 
     /// Grant read access to a path under a built-in policy.
     #[arg(long, conflicts_with = "file", value_name = "PATH")]
@@ -341,9 +385,9 @@ pub struct RunArgs {
     #[arg(long, conflicts_with = "file")]
     pub windows_os_pipes: bool,
 
-    /// Delegate pathname sockets to Windows for networked commands.
+    /// Delegate pathname sockets to Windows, independent of IP access.
     #[cfg(target_os = "windows")]
-    #[arg(long, conflicts_with = "file", requires = "net")]
+    #[arg(long, conflicts_with = "file")]
     pub windows_os_sockets: bool,
 
     /// Approve without prompting. Use only from a trusted host.
@@ -369,7 +413,7 @@ fn after_help() -> String {
     let (setup_example, setup_note) = (
         format!("  {CLI_NAME} setup status\n"),
         format!(
-            "On Windows, run `{CLI_NAME} setup install` once before the first `run`. It may request UAC and keeps the setup for later launches.\n\n"
+            "Run `{CLI_NAME} doctor` to check the Windows backend. ACL and the MXC proxy require `{CLI_NAME} setup install`.\n\n"
         ),
     );
     #[cfg(not(target_os = "windows"))]
@@ -403,7 +447,7 @@ pub(crate) fn example_command() -> String {
 fn launch_help(action: &str) -> String {
     let example = match action {
         "run" => example_command(),
-        "check" => format!("{CLI_NAME} check --preset read-only"),
+        "check" => format!("{CLI_NAME} check --preset standard"),
         _ => format!("{CLI_NAME} explain --config sandbox.toml"),
     };
     let note = if action == "run" {

@@ -21,7 +21,10 @@ dependencies {
 ```
 
 The JAR includes the native files for Linux, macOS and Windows.
-On Windows, complete [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup) first.
+Use `Cageforge.fromPreset()` for the offline standard profile. Use `Cageforge.presetToml()` to inspect it.
+On Windows, set `windowsOsPipes` to accept OS pipe permissions.
+MXC write access also needs `windowsOsSockets`.
+On Windows, `WindowsBackendMode.AUTO` selects MXC when available. ACL and the MXC proxy require [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup) first.
 A JVM installer can check `WindowsSetup.status()` and call `WindowsSetup.install()`
 with the user's approval if the installation is missing.
 `WindowsSetup.status()` leaves setup state unchanged. Use `WindowsSetup.verify()`

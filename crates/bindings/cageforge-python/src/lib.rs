@@ -515,6 +515,37 @@ impl Cageforge {
         })
     }
 
+    /// Returns a built-in profile as TOML. This does not open a sandbox.
+    #[staticmethod]
+    #[pyo3(signature=(name="standard", *, windows_backend="auto",windows_os_pipes=false,windows_os_sockets=false))]
+    fn preset_toml(
+        name: &str,
+        windows_backend: &str,
+        windows_os_pipes: bool,
+        windows_os_sockets: bool,
+    ) -> PyResult<String> {
+        let preset = cageforge::Preset::named(name)
+            .ok_or_else(|| configuration_error("Unknown Cageforge preset"))?;
+        let backend = cageforge::WindowsBackendMode::named(windows_backend)
+            .ok_or_else(|| configuration_error("Choose auto, mxc or acl"))?;
+        Ok(preset.for_windows(backend, windows_os_pipes, windows_os_sockets))
+    }
+
+    /// Creates a runtime from a built-in profile. The default is offline.
+    #[staticmethod]
+    #[pyo3(signature=(name="standard", *, context=None,windows_backend="auto",windows_os_pipes=false,windows_os_sockets=false))]
+    fn from_preset(
+        py: Python<'_>,
+        name: &str,
+        context: Option<&RuntimeContext>,
+        windows_backend: &str,
+        windows_os_pipes: bool,
+        windows_os_sockets: bool,
+    ) -> PyResult<Self> {
+        let toml = Self::preset_toml(name, windows_backend, windows_os_pipes, windows_os_sockets)?;
+        Self::from_toml(py, toml, None, context, None, None)
+    }
+
     /// Creates a native runtime from TOML and the selected profile.
     #[staticmethod]
     #[pyo3(signature = (toml, profile_name=None, context=None, grant=None, request=None))]
@@ -564,9 +595,10 @@ impl Cageforge {
                     .map_err(runtime_input_error)?;
             let resolution = inputs.context().clone();
             if profile.approval().mode() == cageforge::PermissionMode::Disabled {
-                let backend = cageforge::packaged_sandbox(
+                let backend = cageforge::packaged_sandbox_with_backend(
                     &module_directory,
                     profile.network_gateway().clone(),
+                    profile.windows_backend(),
                 )
                 .map_err(initialization_diagnostic_error)?;
                 return Ok::<_, PyErr>(RuntimeState {
@@ -612,9 +644,12 @@ impl Cageforge {
             let approved_program = profile
                 .command()
                 .map(|command| command.command().program().to_string_lossy().into_owned());
-            let backend =
-                cageforge::packaged_sandbox(&module_directory, profile.network_gateway().clone())
-                    .map_err(initialization_diagnostic_error)?;
+            let backend = cageforge::packaged_sandbox_with_backend(
+                &module_directory,
+                profile.network_gateway().clone(),
+                profile.windows_backend(),
+            )
+            .map_err(initialization_diagnostic_error)?;
             Ok::<_, PyErr>(RuntimeState {
                 backend: backend.into(),
                 session: None,

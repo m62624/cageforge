@@ -48,6 +48,7 @@ pub(crate) struct RawProfile {
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawPlatformProfile {
+    pub(crate) backend: Option<RawWindowsBackend>,
     #[serde(default)]
     pub(crate) description: Option<String>,
     #[serde(default)]
@@ -228,7 +229,7 @@ pub(crate) enum RawFilesystemTarget {
     Workspace,
     WorkspaceRoot,
     Root,
-    Minimal,
+    Runtime,
     Tmpdir,
     SlashTmp,
     AbsoluteGlob,
@@ -334,6 +335,14 @@ pub(crate) struct RawRuntime {
     pub(crate) system_paths: Option<Vec<String>>,
     #[serde(default)]
     pub(crate) executable_roots: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum RawWindowsBackend {
+    Auto,
+    Mxc,
+    Acl,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]

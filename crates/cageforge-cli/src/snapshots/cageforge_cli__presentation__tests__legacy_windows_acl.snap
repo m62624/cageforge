@@ -1,0 +1,9 @@
+---
+source: crates/cageforge-cli/src/presentation.rs
+expression: text
+---
+warning: Cageforge is using the legacy Windows ACL backend.
+Large projects can take longer to start.
+warning: Cageforge is using the legacy Windows ACL backend.
+Large projects can take longer to start.
+warning: Independent warning.

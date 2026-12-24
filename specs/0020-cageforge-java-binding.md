@@ -78,7 +78,7 @@ host:
   create one reusable native runtime;
 - `RuntimeContext` supplies the absolute current directory used to resolve
   relative workspace declarations and an optional absolute `minimalPath` used
-  to resolve the TOML `minimal` filesystem selector. When omitted, the
+  to resolve the TOML `runtime` filesystem selector. When omitted, the
   binding uses the platform default (`/usr` on Unix and the host Windows
   `System32` directory). This escape hatch is important for applications that
   provide a small self-contained runtime directory and for deterministic

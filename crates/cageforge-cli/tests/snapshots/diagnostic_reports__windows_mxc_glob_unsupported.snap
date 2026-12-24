@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_mxc_glob_unsupported] The faster Windows MXC backend does not support glob patterns. Only the slower ACL backend supports them. Specify an exact file or directory path.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_filesystem
+  decision source: unknown
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "windows_mxc_glob_unsupported",
+  "decision_source": "unknown",
+  "message": "The faster Windows MXC backend does not support glob patterns. Only the slower ACL backend supports them. Specify an exact file or directory path.",
+  "operation": "prepare_filesystem",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

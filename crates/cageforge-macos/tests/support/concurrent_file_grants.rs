@@ -48,7 +48,7 @@ fn launch_reader(
     index: usize,
 ) -> MacosChild {
     let filesystem = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+        FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
         FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Read),
         FilesystemRule::new(
             PathSelector::absolute(files.join(index.to_string())).expect("file selector"),

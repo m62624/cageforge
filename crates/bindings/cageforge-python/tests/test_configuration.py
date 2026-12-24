@@ -22,7 +22,7 @@ default_profile = "read-only"
 
 [profiles.read-only.filesystem]
 mode = "restricted"
-rules = [{ target = "minimal", access = "read" }]
+rules = [{ target = "runtime", access = "read" }]
 
 [profiles.read-only.network]
 mode = "disabled"
@@ -96,3 +96,18 @@ def test_preflight_identity_report_is_preserved() -> None:
         "stage": "authorize",
         "operation": "validate_permission_request",
     }
+
+
+@pytest.mark.parametrize("name", ["standard", "minimal", "workspace", "build", "standard-online", "workspace-online"])
+def test_preset_export(name: str) -> None:
+    source = Cageforge.preset_toml(name, windows_backend="mxc", windows_os_pipes=True)
+    assert name in Cageforge.profile_names(source)
+    assert 'backend = "mxc"' in source
+    Cageforge.check_toml(source)
+
+
+def test_preset_rejects_unknown_names() -> None:
+    with pytest.raises(CageforgeConfigurationError):
+        Cageforge.preset_toml("read-only")
+    with pytest.raises(CageforgeConfigurationError):
+        Cageforge.preset_toml(windows_backend="unknown")

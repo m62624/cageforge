@@ -50,7 +50,7 @@ fn target_fragment(kind: u8, relative: &str, absolute: &str, missing_skip: bool)
         1 => format!("target = \"workspace\", path = \"{relative}\", {missing}access = \"write\""),
         2 => format!("target = \"workspace-root\", {missing}access = \"write\""),
         3 => format!("target = \"root\", {missing}access = \"write\""),
-        4 => format!("target = \"minimal\", {missing}access = \"write\""),
+        4 => format!("target = \"runtime\", {missing}access = \"read\""),
         5 => format!("target = \"tmpdir\", {missing}access = \"write\""),
         6 => format!("target = \"slash-tmp\", {missing}access = \"write\""),
         7 => format!(
@@ -86,7 +86,7 @@ fn expected_target(kind: u8, relative: &str, absolute: &str) -> FilesystemTarget
         1 => FilesystemTarget::Scope(PathSelector::workspace(relative).unwrap()),
         2 => FilesystemTarget::Scope(PathSelector::workspace_root()),
         3 => FilesystemTarget::Scope(PathSelector::root()),
-        4 => FilesystemTarget::Scope(PathSelector::minimal()),
+        4 => FilesystemTarget::Scope(PathSelector::runtime()),
         5 => FilesystemTarget::Scope(PathSelector::tmpdir()),
         6 => FilesystemTarget::Scope(PathSelector::slash_tmp()),
         7 => FilesystemTarget::Glob(
@@ -164,7 +164,9 @@ proptest! {
             .expect("generated probe path should be absolute");
         prop_assert_eq!(
             decision,
-            if kind < 7 {
+            if kind == 4 {
+                FilesystemDecision::Read
+            } else if kind < 7 {
                 FilesystemDecision::Write
             } else {
                 FilesystemDecision::Deny

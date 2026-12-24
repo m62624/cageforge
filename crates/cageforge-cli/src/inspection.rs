@@ -109,11 +109,39 @@ mod host {
     };
     use std::io::Write;
 
-    pub(super) fn backend(gateway: GatewayConfig) -> Result<WindowsBackend, CliError> {
-        Ok(WindowsBackend::new(native_config(gateway)?)?)
+    pub(super) fn backend(
+        gateway: GatewayConfig,
+        mode: cageforge::WindowsBackendMode,
+    ) -> Result<WindowsBackend, CliError> {
+        Ok(WindowsBackend::new(
+            native_config(gateway)?.with_backend(mode),
+        )?)
     }
 
-    pub(super) fn diagnose(out: &mut impl Write, human: bool) -> Result<(), CliError> {
+    pub(super) fn diagnose(
+        out: &mut impl Write,
+        human: bool,
+        mode: cageforge::WindowsBackendMode,
+        has_globs: bool,
+    ) -> Result<(), CliError> {
+        writeln!(out, "Requested backend: {mode:?}")?;
+        let support = WindowsBackend::probe_mxc_support();
+        match &support {
+            Ok(status) => writeln!(
+                out,
+                "MXC: {}",
+                status.legacy_reason().unwrap_or("available")
+            )?,
+            Err(_) => writeln!(out, "MXC: capability check failed")?,
+        }
+        let selected = if mode == cageforge::WindowsBackendMode::Acl {
+            Ok(mode)
+        } else {
+            support.and_then(|s| s.select(mode))
+        };
+        if let Ok(selected) = &selected {
+            writeln!(out, "Selected backend: {selected:?}")?;
+        }
         // An installed pair can work without a local cache. Inspect both,
         // without opening a launch backend or running journal recovery.
         let cache = Cageforge::helpers().status();
@@ -146,8 +174,12 @@ mod host {
         } else {
             writeln!(out, "Windows setup: verification failed")?;
         }
-        cache?;
-        setup?;
+        if selected? == cageforge::WindowsBackendMode::Acl {
+            cache?;
+            setup?;
+        } else if has_globs {
+            return Err(cageforge::WindowsBackendError::MxcGlobUnsupported.into());
+        }
         match WindowsBackend::probe_proxy_support() {
             Ok(()) => writeln!(
                 out,
@@ -207,7 +239,7 @@ pub(crate) fn profile(
                 writeln!(
                     out,
                     "{} {}",
-                    MessageStyle::Info.paint(&format!("{:<12}", item.name())),
+                    MessageStyle::Info.paint(&format!("{:<16}", item.name())),
                     item.description()
                 )?;
             }
@@ -232,11 +264,17 @@ pub(crate) fn has_overrides(args: &RunArgs) -> bool {
     if args.windows_os_pipes || args.windows_os_sockets {
         return true;
     }
-    args.preset.is_some()
+    args.system_access.is_some()
+        || args.preset.is_some()
         || !args.read.is_empty()
         || !args.write.is_empty()
         || !args.net.is_empty()
         || !args.env.is_empty()
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn backend_mode(value: &str) -> Result<cageforge::WindowsBackendMode, CliError> {
+    cageforge::WindowsBackendMode::named(value).ok_or(CliError::InvalidOptions)
 }
 
 pub(crate) fn builtin(args: &RunArgs) -> Result<Sandbox, CliError> {
@@ -245,8 +283,37 @@ pub(crate) fn builtin(args: &RunArgs) -> Result<Sandbox, CliError> {
         .as_deref()
         .map(preset)
         .transpose()?
-        .unwrap_or(Preset::ReadOnly);
+        .unwrap_or(Preset::Standard);
     let mut builder = Cageforge::builder().preset(selected);
+    #[cfg(target_os = "windows")]
+    {
+        let mode = args
+            .windows_backend
+            .as_deref()
+            .map(backend_mode)
+            .transpose()?
+            .unwrap_or_default();
+        let has_pattern = args.read.iter().chain(&args.write).any(|path| {
+            path.components().any(|part| match part {
+                std::path::Component::Normal(name) => name.to_string_lossy().contains(['*', '?']),
+                _ => false,
+            })
+        });
+        if has_pattern
+            && cageforge::WindowsBackend::select_mode(mode)? == cageforge::WindowsBackendMode::Mxc
+        {
+            return Err(cageforge::WindowsBackendError::MxcGlobUnsupported.into());
+        }
+        builder = builder.windows_backend(mode);
+    }
+    if let Some(value) = args.system_access.as_deref() {
+        builder = builder.system_access(match value {
+            "standard" => cageforge::SystemAccess::Standard,
+            "minimal" => cageforge::SystemAccess::Minimal,
+            "custom" => cageforge::SystemAccess::Custom,
+            _ => return Err(CliError::InvalidOptions),
+        });
+    }
     for path in &args.read {
         builder = builder.read(path);
     }
@@ -275,11 +342,12 @@ pub(crate) fn builtin(args: &RunArgs) -> Result<Sandbox, CliError> {
 pub(crate) fn probe_program() -> Result<OsString, CliError> {
     #[cfg(target_os = "windows")]
     {
-        Ok(
-            crate::execution::platform_minimal_root(&std::env::current_dir()?)?
-                .join("cmd.exe")
-                .into_os_string(),
-        )
+        Ok(cageforge::windows_runtime_roots()
+            .into_iter()
+            .next()
+            .ok_or(CliError::WindowsSystemRootUnavailable)?
+            .join("cmd.exe")
+            .into_os_string())
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -306,9 +374,16 @@ pub(crate) fn explain(
         writeln!(
             out,
             "{label}        Built-in preset {:?}",
-            preset_name.unwrap_or(Preset::ReadOnly.name())
+            preset_name.unwrap_or(Preset::Standard.name())
         )?;
     }
+    #[cfg(target_os = "windows")]
+    writeln!(
+        out,
+        "Windows backend  {:?} ({:?})",
+        cageforge::WindowsBackend::select_mode(plan.windows_backend())?,
+        plan.windows_backend()
+    )?;
     describe(out, plan, policy_only)?;
     Ok(0)
 }
@@ -344,6 +419,7 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
         env.filters().len()
     )?;
     writeln!(out, "Stdin         {:?}", command.stdio().stdin())?;
+    writeln!(out, "System files  {:?}", plan.system_access())?;
     let approval = plan.approval().mode();
     writeln!(out, "Approval      {approval:?}")?;
     if matches!(
@@ -461,7 +537,11 @@ pub(crate) fn check(
     policy_only: bool,
     presentation: &Presentation,
 ) -> Result<i32, CliError> {
-    let backend = host::backend(plan.gateway().clone())?;
+    let backend = host::backend(
+        plan.gateway().clone(),
+        #[cfg(target_os = "windows")]
+        plan.windows_backend(),
+    )?;
     plan.check(&backend)?;
     let scope = if policy_only {
         "policy (system program probe)"
@@ -477,7 +557,26 @@ pub(crate) fn check(
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-pub(crate) fn doctor(presentation: &Presentation) -> Result<i32, CliError> {
+pub(crate) fn doctor(
+    presentation: &Presentation,
+    args: &crate::cli::DoctorArgs,
+) -> Result<i32, CliError> {
+    let profile = if let Some(path) = &args.config {
+        let config = cageforge::Config::from_file_reported(path)?;
+        let platform = cageforge::PlatformId::current().map_err(cageforge::PreflightError::from)?;
+        match &args.profile {
+            Some(name) => config.resolve_for_platform(name, platform),
+            None => config.resolve_default_for_platform(platform),
+        }
+        .map_err(|e| config.report_error(e))?
+    } else {
+        args.preset
+            .as_deref()
+            .map(preset)
+            .transpose()?
+            .unwrap_or(Preset::Standard)
+            .resolve()?
+    };
     let mut out = presentation.terminal_stdout().lock();
     writeln!(
         out,
@@ -485,10 +584,25 @@ pub(crate) fn doctor(presentation: &Presentation) -> Result<i32, CliError> {
         std::env::consts::OS,
         std::env::consts::ARCH
     )?;
+    writeln!(out, "System files: {:?}", profile.system_access())?;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     host::diagnose(&mut out)?;
     #[cfg(target_os = "windows")]
-    host::diagnose(&mut out, presentation.is_human())?;
+    host::diagnose(
+        &mut out,
+        presentation.is_human(),
+        args.windows_backend
+            .as_deref()
+            .map(backend_mode)
+            .transpose()?
+            .unwrap_or(profile.windows_backend()),
+        profile
+            .policy()
+            .filesystem()
+            .entries()
+            .iter()
+            .any(|rule| matches!(rule.target(), FilesystemTarget::Glob(_))),
+    )?;
     writeln!(
         out,
         "Backend checks complete. Each launch still requires native policy validation."
@@ -498,11 +612,19 @@ pub(crate) fn doctor(presentation: &Presentation) -> Result<i32, CliError> {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(crate) fn check(_: &LaunchPlan, _: bool, presentation: &Presentation) -> Result<i32, CliError> {
-    doctor(presentation)
+    unsupported_platform(presentation)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-pub(crate) fn doctor(_: &Presentation) -> Result<i32, CliError> {
+pub(crate) fn doctor(
+    presentation: &Presentation,
+    _: &crate::cli::DoctorArgs,
+) -> Result<i32, CliError> {
+    unsupported_platform(presentation)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn unsupported_platform(_: &Presentation) -> Result<i32, CliError> {
     Err(cageforge::NativeSandboxError::UnsupportedPlatform {
         target_os: std::env::consts::OS,
     }

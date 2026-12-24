@@ -6,6 +6,13 @@ import java.io.Closeable
 import java.nio.file.Files
 import java.nio.file.Path
 
+/** Select a Windows engine before checking the policy. */
+enum class WindowsBackendMode {
+    AUTO,
+    MXC,
+    ACL,
+}
+
 /** JVM facade over one reusable native Cageforge backend and resolved profile. */
 class Cageforge private constructor(
     handle: Long,
@@ -124,6 +131,30 @@ class Cageforge private constructor(
             NativeLoader.load()
             return NativeBridge.nativeTraceSupportJson()
         }
+
+        /** Export a built-in profile without opening a sandbox. */
+        @JvmStatic
+        @JvmOverloads
+        fun presetToml(
+            name: String = "standard",
+            windowsBackend: WindowsBackendMode = WindowsBackendMode.AUTO,
+            windowsOsPipes: Boolean = false,
+            windowsOsSockets: Boolean = false,
+        ): String {
+            NativeLoader.load()
+            return NativeBridge.nativePresetToml(name, windowsBackend.name.lowercase(), windowsOsPipes, windowsOsSockets)
+        }
+
+        /** Open a built-in profile. The default is offline. */
+        @JvmStatic
+        @JvmOverloads
+        fun fromPreset(
+            name: String = "standard",
+            context: RuntimeContext = RuntimeContext(),
+            windowsBackend: WindowsBackendMode = WindowsBackendMode.AUTO,
+            windowsOsPipes: Boolean = false,
+            windowsOsSockets: Boolean = false,
+        ): Cageforge = fromToml(presetToml(name, windowsBackend, windowsOsPipes, windowsOsSockets), context = context)
 
         /** Returns validated profile names in deterministic lexical order. */
         @JvmStatic

@@ -25,7 +25,7 @@ impl BackendCapability {
             Self::FilesystemAbsoluteScopes => "filesystem_absolute_scopes",
             Self::FilesystemWorkspaceScopes => "filesystem_workspace_scopes",
             Self::FilesystemRootScopes => "filesystem_root_scopes",
-            Self::FilesystemMinimalScopes => "filesystem_minimal_scopes",
+            Self::FilesystemRuntimeScopes => "filesystem_runtime_scopes",
             Self::FilesystemTmpdirScopes => "filesystem_tmpdir_scopes",
             Self::FilesystemConventionalTemporaryScopes => {
                 "filesystem_conventional_temporary_scopes"
@@ -74,7 +74,7 @@ impl fmt::Display for BackendCapability {
             Self::FilesystemAbsoluteScopes => "absolute filesystem scope resolution",
             Self::FilesystemWorkspaceScopes => "workspace-root filesystem scope resolution",
             Self::FilesystemRootScopes => "system-root filesystem scope resolution",
-            Self::FilesystemMinimalScopes => "platform-minimal filesystem scope resolution",
+            Self::FilesystemRuntimeScopes => "platform runtime filesystem scope resolution",
             Self::FilesystemTmpdirScopes => "temporary-directory filesystem scope resolution",
             Self::FilesystemConventionalTemporaryScopes => {
                 "conventional temporary filesystem scope resolution"

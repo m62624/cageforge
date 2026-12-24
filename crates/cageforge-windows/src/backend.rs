@@ -17,7 +17,7 @@ use cageforge_backend_api::{
 use cageforge_command::{
     CoreEnvironment, EnvironmentBase, EnvironmentInput, EnvironmentNameKey, TimeoutPolicy,
 };
-use cageforge_policy::{FilesystemMode, NetworkMode};
+use cageforge_policy::{FilesystemMode, NetworkMode, WindowsBackendMode};
 
 use crate::capability::{snapshot::LaunchSnapshot, store::CapabilityStateStore};
 use crate::config::WindowsBackendConfig;
@@ -35,21 +35,20 @@ use crate::runner::session::{PendingRunnerSpawnRequest, RunnerSession};
 use crate::setup::verification::{CheckedResources, PinnedRunnerResources, Verification};
 use crate::setup::{WindowsSetup, WindowsSetupDetails};
 
-/// A Windows-native Cageforge backend bound to one verified elevated setup.
-///
-/// The backend is reusable: every [`Self::spawn`] call creates a new
-/// launch-specific Windows process boundary. Multiple backend instances and
-/// children may run concurrently over the same verified setup while retaining
-/// independent tokens, Job Objects, filesystem authorities, and network
-/// routes.
+/// Windows execution with one fixed authority for the lifetime of this backend.
 pub struct WindowsBackend {
     config: WindowsBackendConfig,
+    identity: BackendIdentity,
+    acl: Option<Box<AclState>>,
+}
+
+// Only the elevated ACL implementation opens the installed state and journal.
+struct AclState {
     setup: WindowsSetupDetails,
     capability_state: CapabilityStateStore,
     snapshot: Mutex<Option<LaunchSnapshot>>,
     runner_resources: Arc<PinnedRunnerResources>,
     session: Option<WindowsSession>,
-    identity: BackendIdentity,
 }
 
 // Field order matters. End the idle runner before releasing the setup lease.
@@ -61,15 +60,22 @@ struct WindowsSession {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WindowsExecutionMode {
+pub(crate) enum WindowsExecutionMode {
     Disabled,
     ProxyRouted,
     Direct,
 }
 
 impl WindowsBackend {
-    /// Constructs a backend after verifying the complete elevated setup.
+    /// Selects the engine before opening any ACL installation resources.
     pub fn new(config: WindowsBackendConfig) -> Result<Self, WindowsBackendError> {
+        if Self::select_mode(config.backend())? == WindowsBackendMode::Mxc {
+            return Ok(Self {
+                config,
+                identity: BackendIdentity::new(),
+                acl: None,
+            });
+        }
         let mut checked = CheckedResources::default();
         let setup = WindowsSetup::new(config.setup().clone())
             .verify_inner(Verification::Backend(&mut checked))?;
@@ -98,11 +104,13 @@ impl WindowsBackend {
         };
         Ok(Self {
             config,
-            setup,
-            capability_state,
-            snapshot: Mutex::new(checked.snapshot),
-            runner_resources: Arc::new(runner_resources),
-            session: None,
+            acl: Some(Box::new(AclState {
+                setup,
+                capability_state,
+                snapshot: Mutex::new(checked.snapshot),
+                runner_resources: Arc::new(runner_resources),
+                session: None,
+            })),
             identity: BackendIdentity::new(),
         })
     }
@@ -112,14 +120,25 @@ impl WindowsBackend {
         &self.config
     }
 
-    /// Returns the verified elevated setup bound to this backend instance.
-    pub const fn setup(&self) -> &WindowsSetupDetails {
-        &self.setup
+    /// Returns the selected mode, including the result of automatic selection.
+    pub const fn mode(&self) -> WindowsBackendMode {
+        if self.acl.is_some() {
+            WindowsBackendMode::Acl
+        } else {
+            WindowsBackendMode::Mxc
+        }
+    }
+
+    /// Returns the verified setup for the ACL backend.
+    pub fn setup(&self) -> Option<&WindowsSetupDetails> {
+        self.acl.as_ref().map(|acl| &acl.setup)
     }
 
     /// Returns the protected installed command-runner path.
-    pub fn command_runner_path(&self) -> &Path {
-        self.runner_resources.command_runner_path()
+    pub fn command_runner_path(&self) -> Option<&Path> {
+        self.acl
+            .as_ref()
+            .map(|acl| acl.runner_resources.command_runner_path())
     }
 
     /// Runs common Cageforge preflight and Windows-specific combination checks.
@@ -128,6 +147,18 @@ impl WindowsBackend {
         request: BackendRequest<'request>,
         context: &cageforge_policy::PathResolutionContext,
     ) -> Result<PreparedBackendRequest<'request, Self>, WindowsBackendError> {
+        self.prepare_request(request, context, true)
+    }
+
+    fn prepare_request<'a>(
+        &self,
+        request: BackendRequest<'a>,
+        context: &cageforge_policy::PathResolutionContext,
+        inspect: bool,
+    ) -> Result<PreparedBackendRequest<'a, Self>, WindowsBackendError> {
+        if self.acl.is_none() && request.sandbox().filesystem().requirements().globs() {
+            return Err(WindowsBackendError::MxcGlobUnsupported);
+        }
         let prepared = request
             .prepare_for(self, context)
             .map_err(|error| match error {
@@ -139,10 +170,22 @@ impl WindowsBackend {
                 other => WindowsBackendError::from(other),
             })?;
         let mode = execution_mode(&prepared, self)?;
+        if self.acl.is_none() {
+            // A standalone check needs the native result now. During launch,
+            // spawn_inner builds and pins the same plan just before creation.
+            if inspect {
+                crate::mxc::prepare(self, &prepared, mode)?;
+            }
+            return Ok(prepared);
+        }
         if mode != WindowsExecutionMode::Disabled {
             Self::probe_psec(mode == WindowsExecutionMode::Direct)?;
         }
-        Ok(prepared)
+        Ok(if self.config.backend() == WindowsBackendMode::Auto {
+            prepared.with_warning(Self::LEGACY_ACL_WARNING)
+        } else {
+            prepared
+        })
     }
 
     /// Check the optional proxy PSEC exports without initializing a backend.
@@ -176,30 +219,33 @@ impl WindowsBackend {
         trace: Option<crate::kernel_file::TraceRequest<'_>>,
     ) -> Result<WindowsChild, WindowsBackendError> {
         let mode = execution_mode(&prepared, self)?;
+        let Some(acl) = self.acl.as_deref() else {
+            return crate::mxc::spawn(self, &prepared, mode);
+        };
         let account = match mode {
             WindowsExecutionMode::Disabled | WindowsExecutionMode::ProxyRouted => {
                 RunnerAccount::Offline
             }
             WindowsExecutionMode::Direct => RunnerAccount::Online,
         };
-        let active_lease = self
+        let active_lease = acl
             .capability_state
             .acquire_active_lease()
             .map_err(WindowsBackendError::filesystem_enforcement)?;
         let sandbox = prepared.sandbox(self)?;
-        let network_route = self.network_route(mode, sandbox.network().clone())?;
+        let network_route = self.network_route(acl, mode, sandbox.network().clone())?;
         // A sibling launch may materialize missing paths and apply their final
         // DACLs. Observe path existence and enforce that plan in one transaction.
         // Transfer ownership once. Release the mutex before blocking on the
         // cross-process lock or doing I/O. Other callers load independently.
-        let snapshot = self.snapshot.lock().ok().and_then(|mut slot| slot.take());
-        let scope = self
+        let snapshot = acl.snapshot.lock().ok().and_then(|mut slot| slot.take());
+        let scope = acl
             .session
             .as_ref()
             .filter(|_| mode == WindowsExecutionMode::Disabled && trace.is_none());
         let directory = prepared.working_directory(self)?;
         let enforce = |snapshot| {
-            let state = self
+            let state = acl
                 .capability_state
                 .begin_launch(snapshot)
                 .map_err(WindowsBackendError::filesystem_enforcement)?;
@@ -208,7 +254,7 @@ impl WindowsBackend {
                 &filesystem,
                 directory,
                 state,
-                self.setup.accounts().group_sid(),
+                acl.setup.accounts().group_sid(),
                 mode != WindowsExecutionMode::Disabled,
                 scope.map(|scope| &scope.tree),
             )
@@ -249,8 +295,8 @@ impl WindowsBackend {
         };
         let reuse = scope.map(|scope| &scope.runner);
         let launch = RunnerLaunch::for_command(
-            &self.runner_resources,
-            &self.setup,
+            &acl.runner_resources,
+            &acl.setup,
             directory,
             account,
             reuse,
@@ -287,18 +333,19 @@ impl WindowsBackend {
 
     fn network_route(
         &self,
+        acl: &AclState,
         mode: WindowsExecutionMode,
         policy: cageforge_policy_compose::EffectiveNetworkPolicy,
     ) -> Result<Option<WindowsProxyRoute>, WindowsBackendError> {
         if mode != WindowsExecutionMode::ProxyRouted {
             return Ok(None);
         }
-        let ingress = WindowsProxyIngress::for_setup(&self.setup, &self.runner_resources)?;
+        let ingress = WindowsProxyIngress::for_setup(&acl.setup, &acl.runner_resources)?;
         let route = ingress.register_route(policy, self.config.network_gateway_config().clone())?;
         Ok(Some(route))
     }
 
-    fn environment_input(
+    pub(crate) fn environment_input(
         &self,
         base: EnvironmentBase,
     ) -> Result<EnvironmentInput, WindowsBackendError> {
@@ -322,11 +369,8 @@ impl fmt::Debug for WindowsBackend {
         formatter
             .debug_struct("WindowsBackend")
             .field("config", &self.config)
-            .field("setup", &self.setup)
-            .field(
-                "command_runner",
-                &self.runner_resources.command_runner_path(),
-            )
+            .field("setup", &self.setup())
+            .field("command_runner", &self.command_runner_path())
             .field("identity", &self.identity)
             .finish_non_exhaustive()
     }
@@ -336,22 +380,28 @@ impl PreparedExecution for WindowsBackend {
     fn session_instance(
         &self,
     ) -> Result<Option<Arc<dyn cageforge_backend_api::Backend>>, Self::Error> {
-        let lease = self
+        let Some(acl) = self.acl.as_ref() else {
+            // Each command gets a fresh ProcessContainer and its own process tree.
+            return Ok(None);
+        };
+        let lease = acl
             .capability_state
             .acquire_active_lease()
             .map_err(WindowsBackendError::filesystem_enforcement)?;
         Ok(Some(Arc::new(Self {
             config: self.config.clone(),
-            setup: self.setup.clone(),
-            capability_state: self.capability_state.clone(),
-            snapshot: Mutex::new(self.snapshot.lock().ok().and_then(|mut slot| slot.take())),
-            runner_resources: self.runner_resources.clone(),
-            session: Some(WindowsSession {
-                runner: Arc::new(SessionRunner::default()),
-                tree: Default::default(),
-                _cache: self.capability_state.cache.enter(),
-                _lease: lease,
-            }),
+            acl: Some(Box::new(AclState {
+                setup: acl.setup.clone(),
+                capability_state: acl.capability_state.clone(),
+                snapshot: Mutex::new(acl.snapshot.lock().ok().and_then(|mut slot| slot.take())),
+                runner_resources: acl.runner_resources.clone(),
+                session: Some(WindowsSession {
+                    runner: Arc::new(SessionRunner::default()),
+                    tree: Default::default(),
+                    _cache: acl.capability_state.cache.enter(),
+                    _lease: lease,
+                }),
+            })),
             identity: BackendIdentity::new(),
         })))
     }
@@ -367,6 +417,14 @@ impl PreparedExecution for WindowsBackend {
         WindowsBackend::prepare(self, request, context)
     }
 
+    fn prepare_for_launch<'a>(
+        &self,
+        request: BackendRequest<'a>,
+        context: &cageforge_policy::PathResolutionContext,
+    ) -> Result<PreparedBackendRequest<'a, Self>, Self::Error> {
+        self.prepare_request(request, context, false)
+    }
+
     fn spawn<'a>(
         &self,
         prepared: PreparedBackendRequest<'a, Self>,
@@ -379,8 +437,8 @@ impl PreparedExecution for WindowsBackend {
         prepared: PreparedBackendRequest<'a, Self>,
         sink: Option<std::sync::Arc<dyn cageforge_backend_api::TraceSink>>,
     ) -> Result<Self::Child, Self::Error> {
-        let subscription = Some(crate::kernel_file::TraceRequest {
-            owner: self.setup.owner_sid(),
+        let subscription = self.setup().map(|setup| crate::kernel_file::TraceRequest {
+            owner: setup.owner_sid(),
             sink: sink.clone(),
         });
         let mut child = self.spawn_inner(prepared, subscription)?;
@@ -397,7 +455,19 @@ impl SandboxBackend for WindowsBackend {
     }
 
     fn capabilities(&self) -> BackendCapabilities {
-        windows_capabilities()
+        let all = windows_capabilities();
+        if self.acl.is_some() {
+            return all;
+        }
+        all.iter()
+            .copied()
+            .filter(|c| {
+                !matches!(
+                    c,
+                    BackendCapability::FilesystemGlobs | BackendCapability::FilesystemGlobScanDepth
+                )
+            })
+            .collect()
     }
 }
 
@@ -416,7 +486,7 @@ fn windows_capabilities() -> BackendCapabilities {
         BackendCapability::FilesystemAbsoluteScopes,
         BackendCapability::FilesystemWorkspaceScopes,
         BackendCapability::FilesystemRootScopes,
-        BackendCapability::FilesystemMinimalScopes,
+        BackendCapability::FilesystemRuntimeScopes,
         BackendCapability::FilesystemTmpdirScopes,
         BackendCapability::FilesystemReadOnlySubpaths,
         BackendCapability::FilesystemGlobs,
@@ -480,7 +550,7 @@ fn execution_mode<'request>(
     }
 }
 
-fn apply_proxy_environment(
+pub(crate) fn apply_proxy_environment(
     environment: &mut BTreeMap<OsString, OsString>,
     address: std::net::SocketAddrV4,
 ) {
@@ -500,7 +570,7 @@ fn apply_proxy_environment(
     environment.insert(OsString::from(NO_PROXY), OsString::new());
 }
 
-fn timeout<'request>(
+pub(crate) fn timeout<'request>(
     prepared: &PreparedBackendRequest<'request, WindowsBackend>,
     backend: &WindowsBackend,
 ) -> Result<Option<Duration>, WindowsBackendError> {
@@ -575,7 +645,7 @@ fn is_windows_core_environment_name(name: &OsStr) -> bool {
         .any(|candidate| EnvironmentNameKey::new(OsStr::new(candidate)) == key)
 }
 
-fn map_filesystem_plan(error: FilesystemPlanError) -> WindowsBackendError {
+pub(crate) fn map_filesystem_plan(error: FilesystemPlanError) -> WindowsBackendError {
     match error {
         FilesystemPlanError::BackendContract(source) => source.into(),
         FilesystemPlanError::ExternalOwnership => {
@@ -663,7 +733,7 @@ mod tests {
             BackendCapability::FilesystemAbsoluteScopes,
             BackendCapability::FilesystemWorkspaceScopes,
             BackendCapability::FilesystemRootScopes,
-            BackendCapability::FilesystemMinimalScopes,
+            BackendCapability::FilesystemRuntimeScopes,
             BackendCapability::FilesystemTmpdirScopes,
             BackendCapability::FilesystemReadOnlySubpaths,
             BackendCapability::FilesystemGlobs,

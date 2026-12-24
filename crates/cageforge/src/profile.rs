@@ -47,6 +47,18 @@ impl<'a> ProfileInputs<'a> {
             &workspace_roots,
             profile.approval().mode(),
         )?;
+        // A profile can inherit a glob. Check the composed policy before
+        // any binding opens a launch backend or prepares native helpers.
+        #[cfg(target_os = "windows")]
+        if effective.filesystem().requirements().globs()
+            && crate::WindowsBackend::select_mode(profile.windows_backend())
+                .map_err(|error| RuntimeInputError::Windows(Box::new(error)))?
+                == crate::WindowsBackendMode::Mxc
+        {
+            return Err(RuntimeInputError::Windows(Box::new(
+                crate::WindowsBackendError::MxcGlobUnsupported,
+            )));
+        }
         Ok(Self {
             profile,
             context,

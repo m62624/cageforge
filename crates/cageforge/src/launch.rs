@@ -72,6 +72,7 @@ struct RuntimeState {
     ceiling: PolicyCeiling,
     context: PathResolutionContext,
     template: Option<CommandRequest>,
+    system_access: crate::SystemAccess,
     closed_input: bool,
     gateway: GatewayConfig,
     approval: ApprovalConfig,
@@ -102,7 +103,11 @@ enum LauncherLifetime {
 pub struct SandboxBuilder {
     helpers: Option<Box<crate::NativeHelpers>>,
     workspace: Option<PathBuf>,
-    system_access: crate::SystemAccess,
+    system_access: Option<crate::SystemAccess>,
+    #[cfg(target_os = "windows")]
+    windows_backend: Option<crate::WindowsBackendMode>,
+    #[cfg(feature = "config")]
+    offline: bool,
     system_paths: Vec<PathBuf>,
     paths: Vec<(PathBuf, AccessMode)>,
     domains: Vec<String>,
@@ -302,6 +307,12 @@ impl AuthorizedLaunch {
         self.plan.gateway()
     }
 
+    /// Returns the original engine choice after approval.
+    #[cfg(target_os = "windows")]
+    pub fn windows_backend(&self) -> crate::WindowsBackendMode {
+        self.plan.windows_backend()
+    }
+
     /// Starts the authorized command on its runtime's native backend.
     pub fn launch(self) -> Result<Child, RunError> {
         if let Some(scope) = &self.plan.session {
@@ -325,6 +336,17 @@ impl AuthorizedLaunch {
 }
 
 impl LaunchPlan {
+    /// Selected platform runtime paths.
+    pub fn system_access(&self) -> crate::SystemAccess {
+        self.runtime.0.system_access
+    }
+
+    /// Selected engine preference for this plan.
+    #[cfg(target_os = "windows")]
+    pub fn windows_backend(&self) -> crate::WindowsBackendMode {
+        self.runtime.0.config.backend()
+    }
+
     /// Connects terminal streams while preserving explicit null input.
     pub fn terminal(mut self) -> Self {
         self.command = self.command.with_stdio(StdioSpec::inherited());
@@ -515,11 +537,17 @@ impl Sandbox {
             ceiling,
             context,
             template: profile.command().cloned(),
+            system_access: profile.system_access(),
             closed_input: profile.configured_stdin() == Some(StdioMode::Null),
             gateway: profile.network_gateway().clone(),
             approval: profile.approval(),
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-            config: crate::NativeSandboxConfig::new(),
+            config: {
+                let config = crate::NativeSandboxConfig::new();
+                #[cfg(target_os = "windows")]
+                let config = config.with_backend(profile.windows_backend());
+                config
+            },
         })))
     }
 
@@ -603,7 +631,7 @@ impl SandboxBuilder {
 
     /// Select the set of read-only system roots. Add explicit paths with read.
     pub fn system_access(mut self, access: crate::SystemAccess) -> Self {
-        self.system_access = access;
+        self.system_access = Some(access);
         self
     }
 
@@ -634,6 +662,10 @@ impl SandboxBuilder {
     /// Disables outbound network access, clearing earlier destinations.
     pub fn offline(mut self) -> Self {
         self.domains.clear();
+        #[cfg(feature = "config")]
+        {
+            self.offline = true;
+        }
         self
     }
 
@@ -656,7 +688,7 @@ impl SandboxBuilder {
         self
     }
 
-    /// Delegates pathname sockets to Windows permissions for networked profiles.
+    /// Delegates pathname sockets to Windows without changing IP access.
     #[cfg(target_os = "windows")]
     pub fn windows_os_sockets(mut self) -> Self {
         self.sockets = true;
@@ -670,6 +702,13 @@ impl SandboxBuilder {
         self
     }
 
+    /// Select the Windows backend before checking policy support.
+    #[cfg(target_os = "windows")]
+    pub fn windows_backend(mut self, mode: crate::WindowsBackendMode) -> Self {
+        self.windows_backend = Some(mode);
+        self
+    }
+
     /// Initializes the native backend with host-provided helper paths.
     /// The runtime's gateway settings still apply.
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -677,6 +716,11 @@ impl SandboxBuilder {
         let mut builder = self;
         let config = match builder.helpers.take() {
             Some(set) => config.with_helpers(&set)?,
+            None => config,
+        };
+        #[cfg(target_os = "windows")]
+        let config = match builder.windows_backend {
+            Some(mode) => config.with_backend(mode),
             None => config,
         };
         let mut runtime = builder.build()?;
@@ -705,12 +749,20 @@ impl SandboxBuilder {
             .then(|| crate::runtime::platform_minimal_root(&root));
         #[cfg(not(feature = "config"))]
         let cwd: Option<PathBuf> = None;
+        #[cfg(feature = "config")]
+        let embedded = self.preset.map(Preset::resolve).transpose()?;
+        #[cfg(feature = "config")]
+        let access = self
+            .system_access
+            .or_else(|| embedded.as_ref().map(ResolvedProfile::system_access));
+        #[cfg(not(feature = "config"))]
+        let access = self.system_access;
         let context = runtime_context(
             cwd.as_deref().unwrap_or(&root),
             &roots,
             None,
             &[],
-            self.system_access,
+            access.unwrap_or_default(),
             &self.system_paths,
         )?;
         // An explicit write to the workspace replaces the implicit read
@@ -722,7 +774,11 @@ impl SandboxBuilder {
             .paths
             .iter()
             .any(|(path, access)| *access == AccessMode::Write && crate::paths_equal(path, &root));
-        let mut fs = self.base(write_workspace)?;
+        let mut fs = self.base(
+            write_workspace,
+            #[cfg(feature = "config")]
+            embedded.as_ref(),
+        )?;
         let mut env = EnvironmentSpec::inherit_core();
         for (key, value) in self.variables {
             env = env.with_var(key, value)?;
@@ -734,6 +790,13 @@ impl SandboxBuilder {
             fs = fs.with_rule(FilesystemRule::new(PathSelector::absolute(path)?, access))?;
         }
         let mut net = NetworkPolicy::disabled();
+        #[cfg(feature = "config")]
+        if let Some(profile) = embedded
+            .as_ref()
+            .filter(|_| !self.offline && self.domains.is_empty())
+        {
+            net = profile.policy().network().clone();
+        }
         if !self.domains.is_empty() {
             net = NetworkPolicy::enabled().with_domain_mode(DomainMode::Restricted);
             for domain in self.domains {
@@ -759,21 +822,31 @@ impl SandboxBuilder {
             ceiling,
             context,
             template: None,
+            system_access: access.unwrap_or_default(),
             closed_input: false,
             gateway: GatewayConfig::default(),
             approval: ApprovalConfig::default(),
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-            config: crate::NativeSandboxConfig::new(),
+            config: {
+                let config = crate::NativeSandboxConfig::new();
+                #[cfg(target_os = "windows")]
+                let config = config.with_backend(self.windows_backend.unwrap_or_default());
+                config
+            },
         })))
     }
 
-    fn base(&self, write_workspace: bool) -> Result<FilesystemPolicy, RunError> {
+    fn base(
+        &self,
+        write_workspace: bool,
+        #[cfg(feature = "config")] embedded: Option<&ResolvedProfile>,
+    ) -> Result<FilesystemPolicy, RunError> {
         #[cfg(feature = "config")]
-        if let Some(preset) = self.preset {
-            return preset.inline_policy(write_workspace);
+        if let (Some(preset), Some(profile)) = (self.preset, embedded) {
+            return preset.inline_policy(profile, write_workspace);
         }
         Ok(FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
             FilesystemRule::new(
                 PathSelector::workspace_root(),
                 if write_workspace {

@@ -8,13 +8,13 @@ Choose which files the program can change and which servers it can contact.
 ## Start with the CLI
 
 [Install the CLI](https://github.com/m62624/cageforge/blob/main/INSTALL.md) for your system.
-On Windows, complete the setup step before your first run.
+Each `run` starts a separate `OneShot` sandbox. On Windows, run `cageforge-cli doctor`. ACL and the MXC proxy require setup.
 Open a terminal in a new, empty directory.
 Leave `CAGEFORGE_CONFIG` unset for these examples.
 
 ```sh
 cageforge-cli doctor
-cageforge-cli explain --preset read-only
+cageforge-cli explain --preset standard
 ```
 
 `doctor` checks your computer without installing anything. On Linux and macOS,
@@ -111,7 +111,7 @@ Before [launch](https://github.com/m62624/cageforge/blob/main/specs/0018-cagefor
   [Seccomp](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#helper-and-hardening) limits system calls.
 - **macOS** applies a [Seatbelt profile](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md#host-and-policy) to each command.
   A [`launchd` service](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md#process-ownership) tracks its processes.
-- **Windows** uses a dedicated account, a [restricted token and a Job Object](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#launch-and-process-ownership).
+- **Windows** uses Microsoft MXC when available. The ACL backend uses a dedicated account, a [restricted token and a Job Object](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#launch-and-process-ownership).
   [Network access](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#network-lowering) and [named pipes](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#windows-command-policy) have separate rules.
 
 ## Isolation and licenses

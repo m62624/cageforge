@@ -98,7 +98,14 @@ struct WindowsIngressRecovery {
 
 struct LaunchIdentity {
     package_sid: String,
-    boundary: Weak<crate::runner::parent::BoundaryTerminator>,
+    boundary: ClientBoundary,
+}
+
+// A package is only the route selector. Every connection must also belong
+// to the verified runner Job or to the exact live SDK process.
+enum ClientBoundary {
+    Acl(Weak<crate::runner::parent::BoundaryTerminator>),
+    Mxc(std::os::windows::io::OwnedHandle),
 }
 
 struct WinsockSession;
@@ -162,7 +169,34 @@ impl WindowsProxyRoute {
         process: &std::os::windows::io::OwnedHandle,
         boundary: &Arc<crate::runner::parent::BoundaryTerminator>,
     ) -> Result<(), WindowsNetworkIngressError> {
-        let package = attribution::package_for_process(process)?;
+        self.register_identity(LaunchIdentity {
+            package_sid: attribution::package_for_process(process)?,
+            boundary: ClientBoundary::Acl(Arc::downgrade(boundary)),
+        })
+    }
+
+    pub(crate) fn register_mxc(
+        &self,
+        child: &mut mxc_sdk::v1::MxcProcess,
+    ) -> Result<(), WindowsNetworkIngressError> {
+        let process = attribution::open_process(child.id())?;
+        let package_sid = attribution::package_for_process(&process)?;
+        // Check the handle held by the SDK *after* opening the client. A
+        // reused PID cannot replace the SDK process while it is still live.
+        if !matches!(child.try_wait_detailed(), Ok(None)) {
+            return Err(WindowsNetworkIngressError::RouteMissing);
+        }
+        self.register_identity(LaunchIdentity {
+            package_sid,
+            boundary: ClientBoundary::Mxc(process),
+        })
+    }
+
+    fn register_identity(
+        &self,
+        identity: LaunchIdentity,
+    ) -> Result<(), WindowsNetworkIngressError> {
+        let package = &identity.package_sid;
         let routes = self
             .ingress
             .routes
@@ -172,16 +206,13 @@ impl WindowsProxyRoute {
             route
                 .package
                 .get()
-                .is_some_and(|id| id.package_sid == package)
+                .is_some_and(|id| &id.package_sid == package)
         }) {
             return Err(WindowsNetworkIngressError::RouteDuplicate);
         }
         self.services
             .package
-            .set(LaunchIdentity {
-                package_sid: package,
-                boundary: Arc::downgrade(boundary),
-            })
+            .set(identity)
             .map_err(|_| WindowsNetworkIngressError::RouteDuplicate)
     }
 
@@ -872,12 +903,18 @@ fn route_for_connection(
     let (pid, process) = attribution::connection_process(local, peer)?;
     let package = attribution::package_for_process(&process)?;
     let route = registered_route_for_package(routes, &package)?;
-    let boundary = route
+    let identity = route
         .package
         .get()
-        .and_then(|identity| identity.boundary.upgrade())
         .ok_or(WindowsNetworkIngressError::RouteMissing)?;
-    boundary.verify_held_process(&process, pid)?;
+    match &identity.boundary {
+        ClientBoundary::Acl(boundary) => boundary
+            .upgrade()
+            .ok_or(WindowsNetworkIngressError::RouteMissing)?
+            .verify_held_process(&process, pid)?,
+        ClientBoundary::Mxc(owner) if attribution::same_process(owner, &process) => {}
+        ClientBoundary::Mxc(_) => return Err(WindowsNetworkIngressError::RouteMissing),
+    }
     Ok(route)
 }
 
@@ -1036,7 +1073,7 @@ mod tests {
                 .package
                 .set(super::LaunchIdentity {
                     package_sid: package.into(),
-                    boundary: std::sync::Weak::new(),
+                    boundary: super::ClientBoundary::Acl(std::sync::Weak::new()),
                 })
                 .is_ok()
         );

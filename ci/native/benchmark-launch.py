@@ -80,7 +80,7 @@ workspace_roots = { "." = true }
 [profiles.p.filesystem]
 mode = "restricted"
 rules = [
-  { target = "minimal", access = "read" },
+  { target = "runtime", access = "read" },
   { target = "workspace-root", access = "read" },
 ''' + globs + ''']
 [profiles.p.network]

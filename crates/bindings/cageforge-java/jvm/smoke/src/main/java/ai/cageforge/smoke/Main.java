@@ -3,6 +3,7 @@
 package ai.cageforge.smoke;
 
 import ai.cageforge.Cageforge;
+import ai.cageforge.WindowsBackendMode;
 import ai.cageforge.CageforgeConfigurationException;
 import ai.cageforge.CageforgeEscalationException;
 import ai.cageforge.CageforgeException;
@@ -144,7 +145,7 @@ public final class Main {
         Path command = windows
                 ? windowsSystemPath(WINDOWS_CMD)
                 : Path.of("/bin/echo");
-        String filesystemRule = "{ target = \"minimal\", access = \"read\" }";
+        String filesystemRule = "{ target = \"runtime\", access = \"read\" }";
         String toml = """
                 default_profile = "smoke"
 
@@ -212,6 +213,13 @@ public final class Main {
                     throw new CageforgeException("permission store diagnostic missing or invalid");
                 }
             }
+        }
+        for (String preset : List.of("standard", "standard-online", "workspace", "workspace-online", "minimal", "build")) {
+            String source = Cageforge.presetToml(preset, WindowsBackendMode.MXC, true);
+            if (!Cageforge.profileNames(source).contains(preset)) {
+                throw new AssertionError("missing built-in profile " + preset);
+            }
+            Cageforge.checkToml(source, preset, context);
         }
         Cageforge.checkToml(toml, "smoke", context);
         try {

@@ -6,8 +6,27 @@ Run commands under macOS Seatbelt with [Cageforge](https://github.com/m62624/cag
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to check a property list with `plutil`.
 The [cageforge](https://crates.io/crates/cageforge) facade embeds the helpers by default.
 
-Use a `Session` to share the backend configuration. Each command has its own Seatbelt profile and process tree.
-Use `SystemAccess::Standard` for additional read paths. To load a custom executable, set `runtime.executable_roots` separately.
+The default runtime includes system tools, frameworks and libraries.
+Set `runtime.executable_roots` separately for custom executables.
+
+Use the `cageforge` crate for both examples. Start in a directory that contains `job.log`.
+
+1. Start a `Session` for repeated commands.
+
+```rust,ignore
+let sandbox = cageforge::Sandbox::builder().build()?;
+let session = sandbox.start()?;
+for word in ["error", "stop"] {
+    session.command("/usr/bin/grep").args([word, "job.log"]).status()?;
+}
+session.shutdown()?;
+```
+
+2. Use `OneShot` for a single command with the same settings.
+
+```rust,ignore
+sandbox.one_shot().command("/usr/bin/grep").args(["error", "job.log"]).status()?;
+```
 
 ## Prepare a backend
 

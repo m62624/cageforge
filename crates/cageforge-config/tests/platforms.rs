@@ -341,3 +341,43 @@ fn windows_pipe_mode_is_explicit_and_scoped_to_the_target() {
     }
     assert!(Config::from_toml(&source.replace("os_policy", "automatic")).is_err());
 }
+
+#[test]
+fn windows_backend_selection_is_inherited_and_can_be_reset() {
+    use cageforge_policy::WindowsBackendMode::{Acl, Auto, Mxc};
+    let source = r#"
+[profiles.parent.platforms.windows]
+backend = "acl"
+
+[profiles.inherited]
+inherits = ["parent"]
+
+[profiles.child]
+inherits = ["parent"]
+[profiles.child.platforms.windows]
+backend = "mxc"
+
+[profiles.reset]
+inherits = ["child"]
+[profiles.reset.platforms.windows]
+backend = "auto"
+"#;
+    let config = Config::from_toml(source).unwrap();
+    for (name, expected) in [("inherited", Acl), ("child", Mxc), ("reset", Auto)] {
+        assert_eq!(
+            config
+                .resolve_for_platform(name, PlatformId::Windows)
+                .unwrap()
+                .windows_backend(),
+            expected
+        );
+        assert_eq!(
+            config
+                .resolve_for_platform(name, PlatformId::Macos)
+                .unwrap()
+                .windows_backend(),
+            Auto
+        );
+    }
+    assert!(Config::from_toml(&source.replace("mxc", "unknown")).is_err());
+}

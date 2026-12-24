@@ -6,7 +6,7 @@ workspace_roots = { "." = true }
 [profiles.errors.filesystem]
 mode = "restricted"
 rules = [
-  { target = "minimal", access = "read" },
+  { target = "runtime", access = "read" },
   { target = "workspace-root", access = "read" },
 ]
 

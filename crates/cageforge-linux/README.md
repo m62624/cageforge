@@ -6,9 +6,27 @@ Run commands on Linux with the native backend for [Cageforge](https://github.com
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to test a program with its actual files.
 The [cageforge](https://crates.io/crates/cageforge) facade embeds the helpers by default.
 
-Start a `Session` in the facade to reuse the verified helpers. Each command gets its own mounts, process tree and streams.
-Repeated `OneShot` commands on one `Sandbox` also reuse these helpers. Drop the configuration to release them.
-Select `SystemAccess::Standard` to read system tools, TLS certificates and the Nix store when present.
+The default runtime includes system tools, TLS certificates and the Nix store when present.
+Each command gets separate mounts and streams. A session reuses verified helpers.
+
+Use the `cageforge` crate for both examples. Start in a directory that contains `job.log`.
+
+1. Start a `Session` for repeated commands.
+
+```rust,ignore
+let sandbox = cageforge::Sandbox::builder().build()?;
+let session = sandbox.start()?;
+for word in ["error", "stop"] {
+    session.command("/usr/bin/grep").args([word, "job.log"]).status()?;
+}
+session.shutdown()?;
+```
+
+2. Use `OneShot` for a single command with the same settings.
+
+```rust,ignore
+sandbox.one_shot().command("/usr/bin/grep").args(["error", "job.log"]).status()?;
+```
 
 ## Check the selected Bubblewrap
 

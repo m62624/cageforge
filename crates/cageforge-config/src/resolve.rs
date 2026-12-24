@@ -37,6 +37,7 @@ pub struct ResolvedProfile {
     description: Option<Box<str>>,
     workspace_roots: Vec<PathBuf>,
     executable_roots: Vec<PathBuf>,
+    windows_backend: cageforge_policy::WindowsBackendMode,
     system_access: cageforge_policy::SystemAccess,
     system_paths: Vec<PathBuf>,
     policy: SandboxPolicy,
@@ -214,18 +215,16 @@ impl Config {
         }
         // Check the resolved profile so an inherited rule cannot turn a new
         // runtime path into a write grant.
-        if merged.runtime.as_ref().is_some_and(|runtime| {
-            runtime.system_access.is_some() || runtime.system_paths.is_some()
-        }) && merged.filesystem.as_ref().is_some_and(|fs| {
+        if merged.filesystem.as_ref().is_some_and(|fs| {
             fs.rules.iter().any(|rule| {
-                matches!(rule.target, crate::model::RawFilesystemTarget::Minimal)
+                matches!(rule.target, crate::model::RawFilesystemTarget::Runtime)
                     && matches!(rule.access, crate::model::RawAccessMode::Write)
             })
         }) {
             return Err(invalid_value(
                 name,
                 "filesystem.rules.access",
-                "system paths cannot use a minimal write rule",
+                "system paths cannot use a runtime write rule",
             ));
         }
         let policy = build::build_policy(
@@ -277,6 +276,7 @@ impl Config {
                 .flatten()
                 .map(PathBuf::from)
                 .collect(),
+            windows_backend: merged.windows_backend,
             system_access: merged
                 .runtime
                 .as_ref()
@@ -445,7 +445,19 @@ impl ResolvedProfile {
         &self.system_paths
     }
 
-    /// System paths used by the runtime selector. The default is Minimal.
+    /// Select a Windows engine without changing the resolved permissions.
+    #[must_use]
+    pub fn with_windows_backend(mut self, mode: cageforge_policy::WindowsBackendMode) -> Self {
+        self.windows_backend = mode;
+        self
+    }
+
+    /// Backend preference from the Windows overlay.
+    pub const fn windows_backend(&self) -> cageforge_policy::WindowsBackendMode {
+        self.windows_backend
+    }
+
+    /// System paths used by the runtime selector. The default is Standard.
     pub const fn system_access(&self) -> cageforge_policy::SystemAccess {
         self.system_access
     }
@@ -524,6 +536,7 @@ impl PartialEq for ResolvedProfile {
         self.description == other.description
             && self.workspace_roots == other.workspace_roots
             && self.system_paths == other.system_paths
+            && self.windows_backend == other.windows_backend
             && self.system_access == other.system_access
             && self.executable_roots == other.executable_roots
             && self.policy == other.policy

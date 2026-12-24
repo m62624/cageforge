@@ -1,12 +1,12 @@
 # Specification 0018: Cageforge Facade Crate
 
-Use `cageforge` to embed the native sandbox in Rust. Start with
-`Cageforge::command` for a single command or `Cageforge::builder` for a reusable policy. Enable
-`config` and use [profile resolution](#resolve-a-profile) to load TOML.
+Use `cageforge` to embed the native sandbox in Rust. Build a policy with
+`Sandbox::builder()`. Call `start()` for a session or `one_shot()` for one command.
+Enable `config` and use [profile resolution](#resolve-a-profile) to load TOML.
 The [example](../crates/cageforge/examples/profile.rs) builds a request
 without starting a child.
 
-- Cargo selects one backend from the compilation target. There is no OS feature switch.
+- Cargo selects the platform at compile time. Windows selects MXC or ACL before launch.
 - `native_sandbox` uses host defaults. `native_sandbox_with` takes the native configuration.
 - `packaged_sandbox` accepts an absolute resource directory and gateway configuration.
 - Each launch creates a separate boundary. Sharing a backend shares no grants.
@@ -38,8 +38,7 @@ Use `sandbox.one_shot()` for a single independent command. Its launch consumes
 the selection. `Command::spawn` returns `Child`. `Command::output` returns `Output`.
 `NativeBackend` selects the implementation for this OS.
 
-`SystemAccess::Minimal` selects the existing runtime roots. `Standard` adds
-system tools. `Custom` starts with no implicit system paths. Add absolute
+The default `SystemAccess::Standard` includes system tools. `Minimal` keeps only the basic runtime roots. `Custom` starts with no implicit system paths. Add absolute
 paths with `system_read`. Profiles select the same set through
 `runtime.system_access` and `runtime.system_paths`. A new mode or a new list
 resets inherited additions. The runtime selector must grant read access.

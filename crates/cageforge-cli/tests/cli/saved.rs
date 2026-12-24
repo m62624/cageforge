@@ -150,7 +150,9 @@ fn reserved_names_require_an_alias_and_never_override_a_preset() {
     assert!(reserved.contains("reserved") && reserved.contains("--name work"));
     for name in [
         "minimal",
-        "READ-ONLY",
+        "STANDARD",
+        "standard-online",
+        "workspace-online",
         "workspace",
         "build",
         "con",
@@ -244,7 +246,7 @@ fn saved_files_never_merge_with_other_sources_or_additional_grants() {
 fn listing_pages_orders_only_valid_file_names_without_reading_their_contents() {
     let home = tempfile::tempdir().unwrap();
     let base = home.path();
-    fs::write(base.join("work.toml"), Preset::ReadOnly.toml()).unwrap();
+    fs::write(base.join("work.toml"), Preset::Standard.toml()).unwrap();
     invoke(base, &["profile", "save", "work.toml"], 0);
     let root = directory(base);
     for i in (0..31).rev() {

@@ -1,0 +1,15 @@
+
+[profiles.workspace-online]
+inherits = ["workspace"]
+description = "Edit the workspace with full IP access, including localhost and LAN"
+
+[profiles.workspace-online.network]
+mode = "enabled"
+domain_mode = "enabled"
+local_network_access = "allow"
+
+[profiles.workspace-online.platforms.windows.network]
+unix_socket_mode = "enabled"
+
+[profiles.workspace-online.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

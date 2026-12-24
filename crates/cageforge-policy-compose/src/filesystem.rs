@@ -42,7 +42,7 @@ pub struct EffectiveFilesystemRequirements {
     absolute_scopes: bool,
     workspace_scopes: bool,
     root_scopes: bool,
-    minimal_scopes: bool,
+    runtime_scopes: bool,
     tmpdir_scopes: bool,
     conventional_temporary_scopes: bool,
     globs: bool,
@@ -81,7 +81,7 @@ impl EffectiveFilesystemPolicy {
             absolute_scopes: false,
             workspace_scopes: false,
             root_scopes: false,
-            minimal_scopes: false,
+            runtime_scopes: false,
             tmpdir_scopes: false,
             conventional_temporary_scopes: false,
             globs: false,
@@ -177,8 +177,8 @@ impl EffectiveFilesystemRequirements {
     }
 
     /// Returns whether minimal-runtime scopes are present.
-    pub const fn minimal_scopes(self) -> bool {
-        self.minimal_scopes
+    pub const fn runtime_scopes(self) -> bool {
+        self.runtime_scopes
     }
 
     /// Returns whether temporary-directory scopes are present.
@@ -247,8 +247,8 @@ fn add_selector_requirements(
         requirements.workspace_scopes = true;
     } else if selector.is_root_scope() {
         requirements.root_scopes = true;
-    } else if selector.is_minimal_scope() {
-        requirements.minimal_scopes = true;
+    } else if selector.is_runtime_scope() {
+        requirements.runtime_scopes = true;
     } else if selector.is_tmpdir_scope() {
         requirements.tmpdir_scopes = true;
     } else if selector.is_slash_tmp_scope() {

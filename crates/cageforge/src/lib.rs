@@ -47,7 +47,7 @@ pub use launch::{
 };
 pub use native::{
     NativeDiagnosticMetadata, PackagedNativeResource, native_diagnostic_metadata,
-    native_diagnostic_report, native_sandbox, packaged_sandbox,
+    native_diagnostic_report, native_sandbox, packaged_sandbox, packaged_sandbox_with_backend,
 };
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub use native::{NativeSandboxConfig, native_sandbox_with};

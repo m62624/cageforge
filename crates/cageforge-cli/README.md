@@ -2,11 +2,16 @@
 
 # cageforge-cli
 
-Use the [Cageforge](https://github.com/m62624/cageforge) CLI to run a program with limits on files and network access.
-[Install the CLI](https://github.com/m62624/cageforge/blob/main/INSTALL.md) first.
-On Windows, complete [Windows setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
+Each `cageforge-cli run` command starts a separate `OneShot` sandbox.
+Use a [Cageforge](https://github.com/m62624/cageforge) library to run several commands in one `Session`.
 
-On Windows, run `cageforge-cli setup stats` to list projects.
+[Install the CLI](https://github.com/m62624/cageforge/blob/main/INSTALL.md) first.
+On Windows, run `cageforge-cli doctor`. The default `auto` selects MXC when available.
+ACL and the MXC proxy require [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
+Use `--windows-backend mxc` or `--windows-backend acl` to require an engine.
+A policy error stops the command. Use `--acl-warning never` to hide the performance warning.
+
+For ACL, run `cageforge-cli setup stats` to list projects.
 Stop all sandboxes before cleanup. Preview with `cageforge-cli setup prune --project ID --dry-run`.
 Remove `--dry-run` to apply the changes. Use `--all` in place of `--project ID` to clear all projects.
 The installation and user files stay in place.
@@ -81,12 +86,13 @@ If you require strict pipe isolation, keep the default. Cageforge will refuse th
 $system = "$env:SystemRoot\System32"
 New-Item -ItemType Directory out
 cageforge-cli run --windows-os-pipes -- "$system\cmd.exe" /d /c type fruit.txt
-cageforge-cli run --windows-os-pipes --write ./out -- "$system\sort.exe" fruit.txt /o out\list.txt
+cageforge-cli run --windows-os-pipes --windows-os-sockets --write ./out -- "$system\sort.exe" fruit.txt /o out\list.txt
 Get-Content out\list.txt
 ```
 
 The first run prints the original list. The second writes the sorted list under `out`.
-The commands work offline. Network access also requires
+The second command lets Windows control pathname sockets. MXC requires this for writable paths.
+Both commands keep IP access off. ACL network access requires
 [Windows process isolation](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access)
 and an explicit choice to let Windows control local sockets (`--windows-os-sockets`).
 
@@ -129,12 +135,16 @@ On Windows, use PowerShell 7 to write `base.toml` in UTF-8.
 ```sh
 cageforge-cli profile list
 cageforge-cli profile show build
-cageforge-cli profile export read-only > base.toml
+cageforge-cli profile export standard > base.toml
 ```
 
-All four presets start offline. Use `minimal` for system files alone.
-Use `read-only` to read the workspace too. Use `build` to write in `dist`.
-Create `dist` first. Use `workspace` to edit files with protection for Git metadata.
+The default `standard` reads the workspace and system files. Use `minimal` for system files alone.
+Use `workspace` to edit files or `build` to write in an existing `dist`. Git metadata stays protected.
+These profiles keep IP networking off.
+
+Use `standard-online` or `workspace-online` for direct access to the internet, localhost and the LAN.
+On Windows, these profiles delegate named pipes and Unix sockets to the OS.
+MXC also permits incoming private network traffic in Direct mode.
 
 ## Custom profiles
 
@@ -143,19 +153,19 @@ The example lets Cargo write in `target`. Create that directory before use.
 
 ```toml
 [profiles.python]
-inherits = ["read-only"]
+inherits = ["standard"]
 [profiles.python.command]
 program = "python3"
 environment.set.PYTHONDONTWRITEBYTECODE = "1"
 
 [profiles.node]
-inherits = ["read-only"]
+inherits = ["standard"]
 [profiles.node.command]
 program = "node"
 environment.set.NODE_DISABLE_COMPILE_CACHE = "1"
 
 [profiles.rust]
-inherits = ["read-only"]
+inherits = ["standard"]
 filesystem.rules = [{ target = "workspace", path = "target", access = "write" }]
 [profiles.rust.command]
 program = "cargo"

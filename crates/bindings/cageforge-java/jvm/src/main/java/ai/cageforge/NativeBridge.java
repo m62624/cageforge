@@ -14,6 +14,8 @@ final class NativeBridge {
             long grant,
             long request);
 
+    static native String nativePresetToml(String name, String backend, boolean osPipes, boolean osSockets);
+
     static native String[] nativeProfileNames(String toml);
 
     static native void nativeCheckToml(

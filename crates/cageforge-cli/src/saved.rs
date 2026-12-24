@@ -183,7 +183,24 @@ fn directory() -> Result<PathBuf, SavedConfigError> {
 // before descending, so a linked application directory cannot redirect a save.
 fn checked_directory(create: bool) -> Result<Option<PathBuf>, CliError> {
     let root = directory()?;
-    for path in [root.parent().ok_or(SavedConfigError::Directory)?, &root] {
+    let application = root.parent().ok_or(SavedConfigError::Directory)?;
+    #[cfg(windows)]
+    if create {
+        fs::create_dir_all(application.parent().ok_or(SavedConfigError::Directory)?)
+            .map_err(|_| SavedConfigError::Directory)?;
+    }
+    for path in [application, &root] {
+        #[cfg(windows)]
+        if create {
+            // Elevated Windows tokens can default to a group owner. Set the
+            // user owner at creation and verify existing directories unchanged.
+            match cageforge::create_owner_directory(path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(_) => return Err(SavedConfigError::Directory.into()),
+            }
+        }
+        #[cfg(not(windows))]
         if create {
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
@@ -195,7 +212,8 @@ fn checked_directory(create: bool) -> Result<Option<PathBuf>, CliError> {
                 .recursive(true)
                 .create(path)
                 .map_err(|_| SavedConfigError::Directory)?;
-        } else if let Err(error) = fs::symlink_metadata(path) {
+        }
+        if !create && let Err(error) = fs::symlink_metadata(path) {
             if error.kind() == io::ErrorKind::NotFound {
                 return Ok(None);
             }

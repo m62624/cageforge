@@ -12,6 +12,16 @@ fn windows_reports_have_named_snapshots_and_typed_parity() {
     use cageforge_cli::CliError;
     #[cfg(target_os = "windows")]
     let io = || std::io::Error::from_raw_os_error(5);
+    report_case!("windows", "windows_mxc_unavailable", "windows_mxc_unavailable", (Category::Unsupported, Stage::Prepare), "select_backend", "The Windows MXC backend is unavailable on this host.", "";
+        E::MxcUnavailable, CliError::Windows);
+    report_case!("windows", "windows_mxc_probe", "windows_mxc_probe", (Category::Setup, Stage::Prepare), "probe_mxc", "Windows could not verify MXC support.", "";
+        E::MxcProbe, CliError::Windows);
+    report_case!("windows", "windows_mxc_glob_unsupported", "windows_mxc_glob_unsupported", (Category::Unsupported, Stage::Prepare), "prepare_filesystem", "The faster Windows MXC backend does not support glob patterns. Only the slower ACL backend supports them. Specify an exact file or directory path.", "";
+        E::MxcGlobUnsupported, CliError::Windows);
+    report_case!("windows", "windows_mxc_policy", "windows_mxc_policy", (Category::Unsupported, Stage::Prepare), "prepare_policy", "MXC requires existing scope paths.", "";
+        E::MxcPolicy("MXC requires existing scope paths."), CliError::Windows);
+    report_case!("windows", "windows_mxc_process", "windows_mxc_process", (Category::Runtime, Stage::Unknown), "manage_process", "The Windows MXC process operation failed.", "";
+        E::MxcProcess(Box::new(io())), CliError::Windows);
     report_case!("windows", "windows_filesystem_shape", "windows_filesystem_shape", (Category::Unsupported, Stage::Prepare), "prepare_filesystem", "The requested filesystem shape is not supported by this backend.", "filesystem_shape_cause";
         E::FilesystemShape(cageforge::WindowsFilesystemShapeError::ExternalOwnership), CliError::Windows);
     report_case!("windows", "windows_network_combination", "windows_network_combination", (Category::Unsupported, Stage::Prepare), "prepare_network", "The requested network settings are not supported together.", "network_combination_cause";

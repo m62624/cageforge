@@ -95,6 +95,7 @@ fn independent_hosts_keep_the_surviving_file_policy() {
             .unwrap();
         let backend = WindowsBackend::new(
             super::WindowsBackendConfig::new()
+                .with_backend(cageforge_policy::WindowsBackendMode::Acl)
                 .with_setup(config)
                 .with_default_timeout(GRANT_TEST_TIMEOUT)
                 .unwrap(),
@@ -194,7 +195,7 @@ fn grant_reader(
         )
         .unwrap();
     let filesystem = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+        FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
         FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
         FilesystemRule::new(
             PathSelector::absolute(files[own].clone()).unwrap(),
@@ -251,7 +252,7 @@ fn native_applications_initialize_on_launch_unique_desktops() {
         let exe = work.join("desktop-name.exe");
         fs::copy(env!("CARGO_BIN_EXE_cageforge-windows-test-fixture"), &exe).unwrap();
         let filesystem = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
             FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
         ]);
         let command = CommandSpec::new(exe)
@@ -363,7 +364,7 @@ fn waiting_reader(
         ])
         .unwrap();
     let filesystem = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+        FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
         FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
         FilesystemRule::new(
             PathSelector::absolute(file.parent().unwrap()).unwrap(),

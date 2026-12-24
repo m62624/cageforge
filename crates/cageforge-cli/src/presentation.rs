@@ -14,6 +14,8 @@ use cageforge::{DiagnosticReport, DiagnosticTrace, TraceEventKind, TraceOperatio
 use crate::{CLI_NAME, Cli, ColorMode, DiagnosticFormat, TraceDetail};
 
 pub(crate) struct Presentation {
+    #[cfg(all(target_os = "windows", feature = "config"))]
+    acl_warning: crate::AclWarning,
     journal: Option<cageforge::TraceJournal>,
     options: PresentationOptions,
     file: Option<File>,
@@ -55,6 +57,8 @@ impl Presentation {
                     }
                 });
         Self {
+            #[cfg(all(target_os = "windows", feature = "config"))]
+            acl_warning: crate::AclWarning::Auto,
             journal,
             options,
             file: None,
@@ -63,13 +67,20 @@ impl Presentation {
     }
 
     pub(crate) fn for_cli(cli: &Cli) -> Self {
-        Self::new(PresentationOptions {
+        let presentation = Self::new(PresentationOptions {
             format: cli.diagnostic_format,
             color: cli.color,
             file: cli.diagnostic_file.clone(),
             trace: cli.diagnostic_trace,
             log: cli.diagnostic_log.clone(),
-        })
+        });
+        #[cfg(all(target_os = "windows", feature = "config"))]
+        let presentation = {
+            let mut configured = presentation;
+            configured.acl_warning = cli.acl_warning;
+            configured
+        };
+        presentation
     }
 
     pub(crate) fn recorder(&self) -> Option<cageforge::DiagnosticTraceRecorder> {
@@ -153,6 +164,21 @@ impl Presentation {
         any(target_os = "linux", target_os = "macos", target_os = "windows")
     ))]
     pub(crate) fn launch_warning(&mut self, warning: &cageforge::LaunchWarning) {
+        #[cfg(target_os = "windows")]
+        if warning.code == cageforge::WindowsBackend::LEGACY_ACL_WARNING.code {
+            match self.acl_warning {
+                crate::AclWarning::Never => return,
+                crate::AclWarning::Auto => {
+                    if self.is_human()
+                        && (self.options.file.is_some() || !io::stderr().is_terminal())
+                    {
+                        return;
+                    }
+                    self.acl_warning = crate::AclWarning::Never;
+                }
+                crate::AclWarning::Always => {}
+            }
+        }
         let text = match self.options.format {
             DiagnosticFormat::Human => format!(
                 "{} {}",
@@ -541,6 +567,53 @@ mod tests {
         );
         let trace = styled_trace(&recorder.finish());
         assert!(trace.contains("\x1b[38;5;214mcompleted\x1b[0m"), "{trace}");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn acl_preference_only_filters_the_performance_advisory() {
+        use crate::AclWarning;
+        let directory = tempfile::tempdir().unwrap();
+        for (mode, format, count) in [
+            (AclWarning::Auto, DiagnosticFormat::Human, 0),
+            (AclWarning::Auto, DiagnosticFormat::Json, 1),
+            (AclWarning::Always, DiagnosticFormat::Human, 2),
+            (AclWarning::Never, DiagnosticFormat::Json, 0),
+        ] {
+            let path = directory.path().join(format!("{mode:?}-{format:?}"));
+            let mut reporter = Presentation::new(PresentationOptions {
+                format,
+                color: ColorMode::Never,
+                file: Some(path.clone()),
+                log: None,
+                trace: None,
+            });
+            reporter.acl_warning = mode;
+            for _ in 0..2 {
+                reporter.launch_warning(&cageforge::WindowsBackend::LEGACY_ACL_WARNING);
+            }
+            reporter.launch_warning(&cageforge::LaunchWarning {
+                code: "unrelated",
+                message: "Independent warning.",
+            });
+            drop(reporter);
+            let text = std::fs::read_to_string(path).unwrap();
+            assert_eq!(text.matches("legacy Windows ACL backend").count(), count);
+            assert_eq!(text.matches("Independent warning.").count(), 1);
+            if mode == AclWarning::Always {
+                insta::assert_snapshot!("legacy_windows_acl", text);
+            }
+            if format == DiagnosticFormat::Json {
+                for line in text.lines() {
+                    let data: serde_json::Value = serde_json::from_str(line).unwrap();
+                    assert_eq!(data["severity"], "warning");
+                    assert!(matches!(
+                        data["code"].as_str(),
+                        Some("windows_legacy_acl" | "unrelated")
+                    ));
+                }
+            }
+        }
     }
 
     #[test]

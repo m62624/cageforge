@@ -146,7 +146,7 @@ def test_missing_preflight_grant_report_does_not_infer_owner_denial(tmp_path: Pa
     mode = "preflight"
     [profiles.smoke.filesystem]
     mode = "restricted"
-    rules = [{ target = "minimal", access = "read" }]
+    rules = [{ target = "runtime", access = "read" }]
     [profiles.smoke.network]
     mode = "disabled"
     """

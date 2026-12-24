@@ -151,7 +151,7 @@ fn builtins_only_grant_the_selected_paths() {
     let root = dir.path();
     for (preset, workspace, dist, target) in [
         (Preset::Minimal, Deny, Deny, Deny),
-        (Preset::ReadOnly, Read, Read, Read),
+        (Preset::Standard, Read, Read, Read),
         (Preset::Workspace, Write, Write, Write),
         (Preset::Build, Read, Write, Read),
     ] {
@@ -255,7 +255,7 @@ fn file_launch_rechecks_the_selected_program_and_never_skips_preflight() {
 }
 
 #[test]
-fn system_roots_are_opt_in_and_custom_respects_explicit_rules() {
+fn standard_runtime_and_custom_paths_respect_explicit_rules() {
     use cageforge::{Sandbox, SystemAccess};
     let temp = tempfile::tempdir().unwrap();
     let plan = |selection| {
@@ -298,7 +298,7 @@ fn runtime_selection_cannot_inherit_a_system_write_rule() {
         r#"
         [profiles.base.filesystem]
         mode = "restricted"
-        rules = [{target="minimal",access="write"}]
+        rules = [{target="runtime",access="write"}]
         [profiles.child]
         inherits = ["base"]
         [profiles.child.runtime]
@@ -319,7 +319,7 @@ fn profile_inherits_system_access_and_can_reset_it() {
         system_access = "standard"
         [profiles.base.filesystem]
         mode = "restricted"
-        rules = [{target="minimal",access="read"}]
+        rules = [{target="runtime",access="read"}]
         [profiles.child]
         inherits = ["base"]
         [profiles.empty]
@@ -794,4 +794,128 @@ fn macos_session_lifetime() {
     sibling.shutdown().unwrap();
     assert!(free.wait().is_err());
     reader.shutdown().unwrap();
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn exported_profiles_preserve_engine_network_and_git_boundaries() {
+    use cageforge::{
+        Config, LocalNetworkAccess, NetworkMode, PlatformId, Preset, SystemAccess,
+        WindowsBackendMode,
+    };
+    for preset in Preset::ALL {
+        let online = matches!(preset, Preset::StandardOnline | Preset::WorkspaceOnline);
+        let expected_access = if preset == Preset::Minimal {
+            SystemAccess::Minimal
+        } else {
+            SystemAccess::Standard
+        };
+        for mode in [
+            WindowsBackendMode::Auto,
+            WindowsBackendMode::Acl,
+            WindowsBackendMode::Mxc,
+        ] {
+            let config = Config::from_toml(&preset.for_windows(mode, true, true)).unwrap();
+            for platform in [PlatformId::Windows, PlatformId::Linux, PlatformId::Macos] {
+                let resolved = config.resolve_default_for_platform(platform).unwrap();
+                assert_eq!(
+                    resolved.windows_backend(),
+                    if platform == PlatformId::Windows {
+                        mode
+                    } else {
+                        WindowsBackendMode::Auto
+                    }
+                );
+                assert_eq!(resolved.system_access(), expected_access);
+                let net = resolved.policy().network();
+                if platform == PlatformId::Windows {
+                    assert_eq!(net.unix_socket_mode(), cageforge::UnixSocketMode::Enabled);
+                }
+                assert_eq!(net.mode() == NetworkMode::Enabled, online);
+                if online {
+                    assert_eq!(net.local_network_access(), LocalNetworkAccess::Allow);
+                }
+            }
+        }
+        let project = tempfile::tempdir().unwrap();
+        let plan = Cageforge::builder()
+            .preset(preset)
+            .workspace(project.path())
+            .build()
+            .unwrap()
+            .command("test")
+            .plan()
+            .unwrap();
+        assert_ne!(
+            access(&plan, &project.path().join(".git/config")),
+            FilesystemDecision::Write
+        );
+        assert_eq!(plan.system_access(), expected_access);
+        assert_eq!(
+            plan.policy().network().mode() == NetworkMode::Enabled,
+            online
+        );
+    }
+}
+
+#[cfg(all(feature = "config", target_os = "windows"))]
+#[test]
+#[ignore = "run in Windows Sandbox with MXC"]
+fn windows_mxc_session_and_oneshot() {
+    use cageforge::{Sandbox, WindowsBackend, WindowsBackendMode, WindowsMxcSupport};
+    assert_eq!(
+        WindowsBackend::probe_mxc_support().unwrap(),
+        WindowsMxcSupport::Available
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("workspace");
+    std::fs::create_dir(&root).unwrap();
+    let file = root.join("job.log");
+    std::fs::write(&file, "first\n").unwrap();
+    let sandbox = Sandbox::builder()
+        .workspace(&root)
+        .windows_backend(WindowsBackendMode::Mxc)
+        .windows_os_pipes()
+        .build()
+        .unwrap();
+    let session = sandbox.start().unwrap();
+    let other = sandbox.start().unwrap();
+    let finder = cageforge::windows_runtime_roots()[0].join("findstr.exe");
+    let read = || session.command(&finder).args(["/n", "first", "job.log"]);
+    assert!(read().output().unwrap().status.success());
+    // A readable project must not expose a sibling on the same volume.
+    let sibling = dir.path().join("sibling.txt");
+    std::fs::write(&sibling, "only-outside\n").unwrap();
+    let denied = session
+        .command(&finder)
+        .arg("only-outside")
+        .arg(&sibling)
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    assert!(denied.stdout.is_empty());
+    let deferred = read();
+    session.shutdown().unwrap();
+    assert!(matches!(deferred.spawn(), Err(RunError::SessionClosed)));
+    std::fs::write(&file, "second\n").unwrap();
+    assert!(
+        other
+            .command(&finder)
+            .args(["/n", "second", "job.log"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    other.shutdown().unwrap();
+    assert!(
+        sandbox
+            .one_shot()
+            .command(finder)
+            .args(["/n", "second", "job.log"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
 }

@@ -129,7 +129,7 @@ fn documented_examples_cover_their_declared_behavior() {
         .filesystem()
         .entries()
         .iter()
-        .any(|entry| matches!(entry.target(), FilesystemTarget::Scope(selector) if selector.is_minimal_scope())));
+        .any(|entry| matches!(entry.target(), FilesystemTarget::Scope(selector) if selector.is_runtime_scope())));
     assert_eq!(
         inherited.policy().network().domains()[1].access(),
         DomainAccess::Allow
@@ -720,7 +720,7 @@ rules = [
   {{ target = "workspace", path = ".", access = "write", read_only_subpaths = [{{ target = "workspace", path = ".git" }}] }},
   {{ target = "root", access = "read" }},
   {{ target = "workspace-root", access = "read" }},
-  {{ target = "minimal", access = "read" }},
+  {{ target = "runtime", access = "read" }},
   {{ target = "tmpdir", access = "write" }},
   {{ target = "slash-tmp", access = "write" }},
   {{ target = "absolute-glob", pattern = '{root}/**/*.json', access = "deny" }},

@@ -30,7 +30,8 @@ Open a new terminal. Check the version with `cageforge-cli --version`.
 
 ## Windows setup
 
-Run setup once as the user who will run the commands.
+Run `cageforge-cli doctor` to check the selected backend. MXC runs as the current user in a ProcessContainer.
+For ACL or the MXC proxy, run setup once as the user who will run the commands.
 
 <details>
 <summary>Windows — install and check the sandbox in PowerShell</summary>
@@ -71,13 +72,13 @@ for removal because older builds cannot read the database.
 A helper is a small program that starts or supervises a sandbox.
 The CLI, the default [Rust library](https://crates.io/crates/cageforge), the Python wheel and the JVM package supply the files.
 An application that uses a library can run without the CLI.
-Windows still requires setup through the CLI or the library.
+The Windows ACL backend requires setup through the CLI or the library.
 
 | System | What the helpers do |
 | --- | --- |
 | Linux | The launcher uses a compatible system Bubblewrap or the verified copy in the package. The kernel must allow user namespaces. |
 | macOS | A temporary `launchd` service starts the command under Seatbelt. |
-| Windows | The setup program prepares the accounts. The command runner starts each process under the selected account. |
+| Windows | MXC starts a ProcessContainer. ACL uses two local accounts and a protected runner. |
 
 The CLI can create its private cache on first use. A missing cache before that step is normal.
 To prepare the files offline and check them, run these commands.

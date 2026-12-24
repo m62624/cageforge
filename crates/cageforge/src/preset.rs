@@ -18,9 +18,13 @@ pub enum Preset {
     /// Only the platform runtime.
     Minimal,
     /// Read the workspace and platform runtime.
-    ReadOnly,
+    Standard,
+    /// Read the workspace with unrestricted IP networking.
+    StandardOnline,
     /// Permit workspace edits, preserving protected paths.
     Workspace,
+    /// Edit the workspace with unrestricted IP networking.
+    WorkspaceOnline,
     /// Write build artifacts under dist.
     Build,
 }
@@ -36,13 +40,55 @@ impl ProfileFile {
 
 impl Preset {
     /// All built-ins in the order displayed by the CLI.
-    pub const ALL: [Self; 4] = [Self::Minimal, Self::ReadOnly, Self::Workspace, Self::Build];
+    pub const ALL: [Self; 6] = [
+        Self::Standard,
+        Self::StandardOnline,
+        Self::Minimal,
+        Self::Workspace,
+        Self::WorkspaceOnline,
+        Self::Build,
+    ];
+
+    /// Resolve a built-in by its exported name. Unknown names do not use defaults.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|item| item.name() == name)
+    }
+
+    /// Export a built-in for a binding. Only fixed enum values enter TOML.
+    pub fn for_windows(
+        self,
+        mode: crate::WindowsBackendMode,
+        os_pipes: bool,
+        os_sockets: bool,
+    ) -> String {
+        let mut source = self.toml().to_owned();
+        let engine = match mode {
+            crate::WindowsBackendMode::Auto => "auto",
+            crate::WindowsBackendMode::Acl => "acl",
+            crate::WindowsBackendMode::Mxc => "mxc",
+        };
+        let name = self.name();
+        source.push_str(&format!(
+            "\n[profiles.{name}.platforms.windows]\nbackend = \"{engine}\"\n"
+        ));
+        if os_pipes && !matches!(self, Self::StandardOnline | Self::WorkspaceOnline) {
+            source.push_str(&format!("\n[profiles.{name}.platforms.windows.local_ipc]\nwindows_named_pipe_mode = \"os_policy\"\n"));
+        }
+        if os_sockets && !matches!(self, Self::StandardOnline | Self::WorkspaceOnline) {
+            source.push_str(&format!(
+                "\n[profiles.{name}.platforms.windows.network]\nunix_socket_mode = \"enabled\"\n"
+            ));
+        }
+        source
+    }
 
     /// Stable CLI and exported profile name.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Minimal => "minimal",
-            Self::ReadOnly => "read-only",
+            Self::Standard => "standard",
+            Self::StandardOnline => "standard-online",
+            Self::WorkspaceOnline => "workspace-online",
             Self::Workspace => "workspace",
             Self::Build => "build",
         }
@@ -52,7 +98,13 @@ impl Preset {
     pub const fn description(self) -> &'static str {
         match self {
             Self::Minimal => "Read only the platform runtime",
-            Self::ReadOnly => "Read the workspace and platform runtime",
+            Self::Standard => "Read the workspace and platform runtime",
+            Self::StandardOnline => {
+                "Read the workspace with full IP access, including localhost and LAN"
+            }
+            Self::WorkspaceOnline => {
+                "Edit the workspace with full IP access, including localhost and LAN"
+            }
             Self::Workspace => "Edit the workspace with protected Git metadata",
             Self::Build => "Write build artifacts under dist",
         }
@@ -62,16 +114,35 @@ impl Preset {
     pub const fn toml(self) -> &'static str {
         match self {
             Self::Minimal => include_str!("../assets/profiles/minimal.toml"),
-            Self::ReadOnly => include_str!("../assets/profiles/read-only.toml"),
-            Self::Workspace => include_str!("../assets/profiles/workspace.toml"),
+            Self::Standard => concat!(
+                "default_profile = \"standard\"\n",
+                include_str!("../assets/profiles/standard.toml")
+            ),
+            Self::StandardOnline => concat!(
+                "default_profile = \"standard-online\"\n",
+                include_str!("../assets/profiles/standard.toml"),
+                include_str!("../assets/profiles/standard-online.toml")
+            ),
+            Self::WorkspaceOnline => concat!(
+                "default_profile = \"workspace-online\"\n",
+                include_str!("../assets/profiles/workspace.toml"),
+                include_str!("../assets/profiles/workspace-online.toml")
+            ),
+            Self::Workspace => concat!(
+                "default_profile = \"workspace\"\n",
+                include_str!("../assets/profiles/workspace.toml")
+            ),
             Self::Build => include_str!("../assets/profiles/build.toml"),
         }
     }
 
-    pub(crate) fn inline_policy(self, write_workspace: bool) -> Result<FilesystemPolicy, RunError> {
-        let profile = self.resolve()?;
+    pub(crate) fn inline_policy(
+        self,
+        profile: &ResolvedProfile,
+        write_workspace: bool,
+    ) -> Result<FilesystemPolicy, RunError> {
         let base = profile.policy().filesystem();
-        if !write_workspace || self == Self::Workspace {
+        if !write_workspace || matches!(self, Self::Workspace | Self::WorkspaceOnline) {
             return Ok(base.clone());
         }
 

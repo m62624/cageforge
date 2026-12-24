@@ -114,9 +114,12 @@ fn runtime_from_toml(
     .map_err(runtime_input_binding_error)?;
     let context = inputs.context().clone();
     if profile.approval().mode() == cageforge::PermissionMode::Disabled {
-        let backend =
-            cageforge::packaged_sandbox(&native_directory, profile.network_gateway().clone())
-                .map_err(BindingError::initialization)?;
+        let backend = cageforge::packaged_sandbox_with_backend(
+            &native_directory,
+            profile.network_gateway().clone(),
+            profile.windows_backend(),
+        )
+        .map_err(BindingError::initialization)?;
         let state = RuntimeState {
             backend: backend.into(),
             session: None,
@@ -161,8 +164,12 @@ fn runtime_from_toml(
     let approved_program = profile
         .command()
         .map(|command| command.command().program().to_string_lossy().into_owned());
-    let backend = cageforge::packaged_sandbox(&native_directory, profile.network_gateway().clone())
-        .map_err(BindingError::initialization)?;
+    let backend = cageforge::packaged_sandbox_with_backend(
+        &native_directory,
+        profile.network_gateway().clone(),
+        profile.windows_backend(),
+    )
+    .map_err(BindingError::initialization)?;
     let state = RuntimeState {
         backend: backend.into(),
         session: None,
@@ -258,6 +265,36 @@ fn java_string_array<'local>(
         array.set_element(env, index, &value)?;
     }
     Ok(array.into_raw())
+}
+
+/// Return a built-in profile without initializing a backend.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePresetToml<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    name: JString<'caller>,
+    backend: JString<'caller>,
+    os_pipes: jni::sys::jboolean,
+    os_sockets: jni::sys::jboolean,
+) -> jstring {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Configuration, |env| {
+        let preset =
+            cageforge::Preset::named(&java_string(env, name, "preset")?).ok_or_else(|| {
+                BindingError::new(BindingErrorKind::Configuration, "Unknown Cageforge preset")
+            })?;
+        let mode =
+            cageforge::WindowsBackendMode::named(&java_string(env, backend, "Windows backend")?)
+                .ok_or_else(|| {
+                    BindingError::new(BindingErrorKind::Configuration, "Choose auto, mxc or acl")
+                })?;
+        Ok(env
+            .new_string(preset.for_windows(
+                mode,
+                os_pipes == jni::sys::JNI_TRUE,
+                os_sockets == jni::sys::JNI_TRUE,
+            ))?
+            .into_raw())
+    })
 }
 
 /// Returns validated profile names from an in-memory TOML document.

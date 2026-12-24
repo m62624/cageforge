@@ -27,8 +27,8 @@ fn usage_guidance_follows_the_command_without_repeating_values() {
         ("run", "-- before a program"),
         ("check", "--config sandbox.toml"),
         ("explain", "--config sandbox.toml"),
-        ("profile show", "profile show read-only"),
-        ("profile export", "profile export read-only"),
+        ("profile show", "profile show standard"),
+        ("profile export", "profile export standard"),
         ("permissions revoke", "permissions revoke --id GRANT_ID"),
         ("manual", "manual --help"),
         ("doctor", "doctor --help"),
@@ -99,7 +99,7 @@ fn explain_identifies_the_policy_source_and_requires_explicit_file_selection() {
     };
     let default = explain().output().unwrap();
     assert!(default.status.success(), "{default:?}");
-    assert!(String::from_utf8_lossy(&default.stdout).contains("Built-in preset \"read-only\""));
+    assert!(String::from_utf8_lossy(&default.stdout).contains("Built-in preset \"standard\""));
     let built_in = explain().args(["--preset", "build"]).output().unwrap();
     assert!(built_in.status.success());
     assert!(String::from_utf8_lossy(&built_in.stdout).contains("Built-in preset \"build\""));
@@ -141,7 +141,7 @@ fn documented_tool_profiles_are_file_only_and_preserve_permissions() {
         .split_once("```")
         .unwrap()
         .0;
-    let config = Config::from_toml(&format!("{}\n{examples}", Preset::ReadOnly.toml())).unwrap();
+    let config = Config::from_toml(&format!("{}\n{examples}", Preset::Standard.toml())).unwrap();
     for (name, program, key, value, target) in [
         ("python", "python3", "PYTHONDONTWRITEBYTECODE", "1", Read),
         ("node", "node", "NODE_DISABLE_COMPILE_CACHE", "1", Read),
@@ -216,10 +216,10 @@ fn explain_previews_host_approval_without_authorizing_run_or_check() {
     for mode in ["on-demand", "preflight-and-on-demand"] {
         let toml = format!(
             r#"{}
-[profiles.read-only.approval]
+[profiles.standard.approval]
 mode = "{mode}"
 "#,
-            cageforge::Preset::ReadOnly.toml()
+            cageforge::Preset::Standard.toml()
         );
         std::fs::write(&path, toml).unwrap();
         let cli = |operation: &str| {

@@ -14,7 +14,10 @@ Install the [Python package](https://pypi.org/project/cageforge/) for your syste
 python -m pip install cageforge
 ```
 
-The wheel includes the native files. On Windows, complete
+Use `Cageforge.from_preset()` for the offline standard profile. Use `Cageforge.preset_toml()` to inspect it.
+On Windows, set `windows_os_pipes=True` to accept OS pipe permissions.
+MXC write access also needs `windows_os_sockets=True`.
+On Windows, `windows_backend="auto"` selects MXC when available. ACL and the MXC proxy require
 [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup) before launch.
 In a Python installer, check `WindowsSetup.status()` first.
 Call `WindowsSetup.install()` for a missing installation with the user's approval.

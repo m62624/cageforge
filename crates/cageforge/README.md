@@ -9,7 +9,7 @@ Run a program in a native sandbox from Rust with [Cageforge](https://github.com/
 
 Add [cageforge](https://crates.io/crates/cageforge) to your application with `cargo add cageforge`.
 The default features include the [native helpers](https://github.com/m62624/cageforge/blob/main/INSTALL.md#native-helpers).
-On Windows, [check setup](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-requirements-and-setup) first.
+For the Windows ACL backend, [check setup](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-requirements-and-setup) first.
 
 Start in the directory with [job.log](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log).
 The command can read the directory. It cannot change the files or use the network.
@@ -53,7 +53,7 @@ For a single command, use `.read(path)` for an extra input or `.write(path)` for
 Create the directory first. Use `.net("example.org:443")` to allow one destination.
 On Windows, [check the network and socket requirements](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access) first.
 
-## Reuse a policy
+## Run one command
 
 Use `OneShot` for a single command. It can run while a session is open.
 
@@ -75,9 +75,11 @@ fn main() -> Result<(), RunError> {
 }
 ```
 
-Set permissions on the builder. `SystemAccess::Minimal` is the default.
-Use `.system_access(SystemAccess::Standard)` for more system tools.
-Use `Custom` and `.system_read(path)` to select the runtime paths yourself.
+The default `SystemAccess::Standard` includes system tools and libraries.
+Use `Minimal` for fewer paths or `Custom` to select all paths yourself.
+Add a read path with `.system_read(path)` in any mode.
+On Windows, `.windows_backend(WindowsBackendMode::Auto)` selects MXC when available.
+ACL and the MXC proxy require setup. Each engine rejects unsupported policies before launch.
 For [log.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml), enable the `config` feature.
 Use `Cageforge::from_file("log.toml")?.profile("errors")?` to make the runtime.
 The [profile example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs) shows how to inspect the selected command.

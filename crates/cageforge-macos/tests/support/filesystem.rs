@@ -45,7 +45,7 @@ fn overlapping_temp_and_workspace_grants_preserve_both_sets_of_exclusions() {
         };
         let policy = SandboxPolicy::new(
             FilesystemPolicy::restricted([
-                FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+                FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
                 grant(PathSelector::workspace_root(), workspace),
                 grant(PathSelector::tmpdir(), scratch),
             ]),
@@ -120,7 +120,7 @@ fn descriptor_mutations_are_restricted_even_with_a_writable_workspace() {
                         AccessMode::Read
                     },
                 ),
-                FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+                FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
             ]),
         };
         let exe = std::env::current_exe().unwrap();

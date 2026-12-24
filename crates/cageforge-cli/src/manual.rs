@@ -141,13 +141,22 @@ pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
         )?;
         #[cfg(target_os = "windows")]
         page.entry(
+            &format!("{CLI_NAME} doctor"),
+            "Show the default Windows backend. Use check with your command to see the selected backend.",
+        )?;
+        #[cfg(target_os = "windows")]
+        page.paragraph(
+            "Use --acl-warning auto, always or never to control the Legacy ACL notice. Set CAGEFORGE_ACL_WARNING to save your choice. Errors remain visible.",
+        )?;
+        #[cfg(target_os = "windows")]
+        page.entry(
             &crate::cli::example_command(),
             "Run echo only if you accept Windows pipe ACLs as the boundary.",
         )?;
         #[cfg(not(target_os = "windows"))]
         page.entry(
             &crate::cli::example_command(),
-            "Start with the default read-only policy.",
+            "Start with the default standard policy.",
         )?;
         page.entry(
             &format!("{CLI_NAME} explain --config sandbox.toml"),
@@ -158,7 +167,7 @@ pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
             "Preview the build policy without running the program.",
         )?;
         page.entry(
-            &format!("{CLI_NAME} profile export read-only > sandbox.toml"),
+            &format!("{CLI_NAME} profile export standard > sandbox.toml"),
             "Save a starting policy for your own tools. Edit it before use.",
         )?;
         page.entry(

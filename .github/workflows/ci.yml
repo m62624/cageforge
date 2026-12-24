@@ -1039,7 +1039,7 @@ jobs:
           cargo build --locked -p cageforge-windows --bins -p cageforge-cli
           cli=target/debug/cageforge-cli.exe
           profile=crates/cageforge-config/examples/runnable/windows/smoke.toml
-          if "$cli" --color never run --approve --config "$profile" > first-run.out 2> first-run.err; then
+          if "$cli" --color never run --windows-backend acl --approve --config "$profile" > first-run.out 2> first-run.err; then
             echo "A sandbox run succeeded before setup"
             exit 1
           fi
@@ -1047,6 +1047,22 @@ jobs:
           grep -Fq 'cageforge-cli setup install' first-run.err
           grep -Fq 'windows_setup_missing' first-run.err
           test ! -s first-run.out
+      - name: Check MXC on Windows 11 before ACL setup
+        if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
+        shell: pwsh
+        run: |
+          $report = & target/debug/cageforge-cli.exe --color never doctor
+          $report
+          $status = $LASTEXITCODE
+          if ($report -contains 'Selected backend: Acl' -and $report -match '^MXC: ' -and $report -notcontains 'MXC: available') {
+            Write-Output '::notice::This Windows image lacks MXC support. MXC tests did not run.'
+            exit 0
+          }
+          if ($status -ne 0 -or $report -notcontains 'Selected backend: Mxc') { throw 'Missing backend selection' }
+          $case = 'windows_mxc_session_and_oneshot'
+          $output = cargo test --locked -p cageforge --features config --test launch -- --ignored --exact $case
+          $output
+          if ($LASTEXITCODE -ne 0 -or $output -notcontains "test $case ... ok") { exit 1 }
       - name: Check helper cache ownership from PowerShell before setup
         if: matrix.feature_mode == 'all-features'
         shell: pwsh

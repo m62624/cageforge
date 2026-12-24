@@ -349,7 +349,7 @@ fn help_output_is_snapshotted() {
         )
         .replace("  cageforge-cli setup status\n", "")
         .replace(
-            "On Windows, run `cageforge-cli setup install` once before the first `run`. It may request UAC and keeps the setup for later launches.\n\n",
+            "Run `cageforge-cli doctor` to check the Windows backend. ACL and the MXC proxy require `cageforge-cli setup install`.\n\n",
             "",
         );
     assert!(!help.contains(cageforge::TraceBackend::current().unwrap().coverage_hint()));
@@ -359,6 +359,7 @@ fn help_output_is_snapshotted() {
     );
     let help = help
         .lines()
+        .filter(|line| !line.trim_start().starts_with("--acl-warning "))
         .map(str::trim_end)
         .collect::<Vec<_>>()
         .join("\n");
@@ -799,7 +800,7 @@ fn linux_cli_starts_a_sandbox_with_its_embedded_native_helper() {
     std::fs::write(
         &config,
         format!(
-            "default_profile = \"test\"\n\n[profiles.test]\nworkspace_roots = {{ \"{workspace_path}\" = true }}\n\n[profiles.test.approval]\nmode = \"preflight\"\npersistence = \"session\"\n\n[profiles.test.filesystem]\nmode = \"restricted\"\nrules = [\n  {{ target = \"minimal\", access = \"read\" }},\n  {{ target = \"workspace-root\", access = \"write\" }},\n]\n\n[profiles.test.network]\nmode = \"disabled\"\n"
+            "default_profile = \"test\"\n\n[profiles.test]\nworkspace_roots = {{ \"{workspace_path}\" = true }}\n\n[profiles.test.approval]\nmode = \"preflight\"\npersistence = \"session\"\n\n[profiles.test.filesystem]\nmode = \"restricted\"\nrules = [\n  {{ target = \"runtime\", access = \"read\" }},\n  {{ target = \"workspace-root\", access = \"write\" }},\n]\n\n[profiles.test.network]\nmode = \"disabled\"\n"
         ),
     )
     .expect("sandbox configuration");
@@ -1081,7 +1082,7 @@ persistence = "session"
 
 [profiles.test.filesystem]
 mode = "restricted"
-rules = [ { target = "minimal", access = "read" } ]
+rules = [ { target = "runtime", access = "read" } ]
 
 [profiles.test.network]
 mode = "disabled"

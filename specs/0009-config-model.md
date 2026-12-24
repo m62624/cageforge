@@ -19,7 +19,7 @@
 ## Choosing a profile
 
 If you supply only a command, `cageforge-cli run -- PROGRAM` uses the
-built-in `read-only` profile. Select another with `--preset NAME`. The CLI
+built-in `standard` profile. Select another with `--preset NAME`. The CLI
 never searches the project for configuration files.
 
 Point `--config PATH` at a trusted TOML file. You can set `CAGEFORGE_CONFIG`

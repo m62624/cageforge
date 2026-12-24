@@ -29,7 +29,7 @@ workspace_roots = {{{workspace_root} = true}}
 [profiles.smoke.filesystem]
 mode = "restricted"
 rules = [
-  {{ target = "minimal", access = "read" }},
+  {{ target = "runtime", access = "read" }},
   {{ target = "workspace-root", access = "write" }},
 ]
 

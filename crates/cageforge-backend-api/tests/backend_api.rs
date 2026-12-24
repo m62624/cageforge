@@ -158,7 +158,7 @@ fn all_capabilities() -> BackendCapabilities {
         BackendCapability::FilesystemAbsoluteScopes,
         BackendCapability::FilesystemWorkspaceScopes,
         BackendCapability::FilesystemRootScopes,
-        BackendCapability::FilesystemMinimalScopes,
+        BackendCapability::FilesystemRuntimeScopes,
         BackendCapability::FilesystemTmpdirScopes,
         BackendCapability::FilesystemConventionalTemporaryScopes,
         BackendCapability::FilesystemGlobs,
@@ -395,7 +395,7 @@ fn every_capability_has_a_human_readable_description() {
         BackendCapability::FilesystemAbsoluteScopes,
         BackendCapability::FilesystemWorkspaceScopes,
         BackendCapability::FilesystemRootScopes,
-        BackendCapability::FilesystemMinimalScopes,
+        BackendCapability::FilesystemRuntimeScopes,
         BackendCapability::FilesystemTmpdirScopes,
         BackendCapability::FilesystemConventionalTemporaryScopes,
         BackendCapability::FilesystemGlobs,
@@ -698,7 +698,7 @@ fn every_filesystem_scope_kind_requires_its_own_capability() {
         .with_read_only_subpath(PathSelector::root())
         .unwrap(),
         FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write)
-            .with_read_only_subpath(PathSelector::minimal())
+            .with_read_only_subpath(PathSelector::runtime())
             .unwrap(),
         FilesystemRule::new(PathSelector::tmpdir(), AccessMode::Write)
             .with_read_only_subpath(PathSelector::slash_tmp())
@@ -724,7 +724,7 @@ fn every_filesystem_scope_kind_requires_its_own_capability() {
         BackendCapability::FilesystemAbsoluteScopes,
         BackendCapability::FilesystemWorkspaceScopes,
         BackendCapability::FilesystemRootScopes,
-        BackendCapability::FilesystemMinimalScopes,
+        BackendCapability::FilesystemRuntimeScopes,
         BackendCapability::FilesystemTmpdirScopes,
         BackendCapability::FilesystemConventionalTemporaryScopes,
     ] {

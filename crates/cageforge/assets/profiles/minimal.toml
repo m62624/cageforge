@@ -4,10 +4,13 @@ default_profile = "minimal"
 description = "Read only the platform runtime"
 workspace_roots = { "." = true }
 
+[profiles.minimal.runtime]
+system_access = "minimal"
+
 [profiles.minimal.filesystem]
 mode = "restricted"
 rules = [
-  { target = "minimal", access = "read" },
+  { target = "runtime", access = "read" },
 ]
 
 [profiles.minimal.network]

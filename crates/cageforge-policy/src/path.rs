@@ -31,7 +31,7 @@ enum PathSelectorKind {
     Absolute(PathBuf),
     WorkspaceRoot(PathBuf),
     Root,
-    Minimal,
+    Runtime,
     Tmpdir,
     SlashTmp,
 }
@@ -93,10 +93,10 @@ impl PathSelector {
         })
     }
 
-    /// Creates the platform-minimal runtime scope.
-    pub const fn minimal() -> Self {
+    /// Creates the platform runtime scope.
+    pub const fn runtime() -> Self {
         Self {
-            kind: PathSelectorKind::Minimal,
+            kind: PathSelectorKind::Runtime,
         }
     }
 
@@ -124,7 +124,7 @@ impl PathSelector {
                 .map(|root| root.join(relative))
                 .collect(),
             PathSelectorKind::Root => context.root_paths().to_vec(),
-            PathSelectorKind::Minimal => context.minimal_paths().to_vec(),
+            PathSelectorKind::Runtime => context.minimal_paths().to_vec(),
             PathSelectorKind::Tmpdir => context
                 .tmpdir()
                 .into_iter()
@@ -143,7 +143,7 @@ impl PathSelector {
         match &self.kind {
             PathSelectorKind::Absolute(path) | PathSelectorKind::WorkspaceRoot(path) => Some(path),
             PathSelectorKind::Root
-            | PathSelectorKind::Minimal
+            | PathSelectorKind::Runtime
             | PathSelectorKind::Tmpdir
             | PathSelectorKind::SlashTmp => None,
         }
@@ -154,7 +154,7 @@ impl PathSelector {
         matches!(
             &self.kind,
             PathSelectorKind::Root
-                | PathSelectorKind::Minimal
+                | PathSelectorKind::Runtime
                 | PathSelectorKind::Tmpdir
                 | PathSelectorKind::SlashTmp
         )
@@ -171,9 +171,9 @@ impl PathSelector {
         matches!(&self.kind, PathSelectorKind::Root)
     }
 
-    /// Returns whether this selector targets the platform-minimal scope.
-    pub const fn is_minimal_scope(&self) -> bool {
-        matches!(&self.kind, PathSelectorKind::Minimal)
+    /// Returns whether this selector targets the platform runtime scope.
+    pub const fn is_runtime_scope(&self) -> bool {
+        matches!(&self.kind, PathSelectorKind::Runtime)
     }
 
     /// Returns whether this selector targets the platform temporary directory.
@@ -467,7 +467,7 @@ pub(crate) fn selectors_equal(left: &PathSelector, right: &PathSelector) -> bool
             paths_equal(left, right)
         }
         (PathSelectorKind::Root, PathSelectorKind::Root)
-        | (PathSelectorKind::Minimal, PathSelectorKind::Minimal)
+        | (PathSelectorKind::Runtime, PathSelectorKind::Runtime)
         | (PathSelectorKind::Tmpdir, PathSelectorKind::Tmpdir)
         | (PathSelectorKind::SlashTmp, PathSelectorKind::SlashTmp) => true,
         _ => false,
@@ -479,7 +479,7 @@ fn selector_kind_rank(kind: &PathSelectorKind) -> u8 {
         PathSelectorKind::Absolute(_) => 0,
         PathSelectorKind::WorkspaceRoot(_) => 1,
         PathSelectorKind::Root => 2,
-        PathSelectorKind::Minimal => 3,
+        PathSelectorKind::Runtime => 3,
         PathSelectorKind::Tmpdir => 4,
         PathSelectorKind::SlashTmp => 5,
     }

@@ -35,6 +35,8 @@ use crate::runner::launch::RunnerLaunchError;
 use crate::runner::protocol::{WindowsRunnerFailureCode, WindowsRunnerFailureStage};
 use crate::runner::session::RunnerSessionError;
 
+pub(crate) const MXC_GLOB_HINT: &str = "The faster Windows MXC backend does not support glob patterns. Only the slower ACL backend supports them. Specify an exact file or directory path.";
+
 pub(crate) const PSEC_HINT: &str =
     r#"If the command can run offline, use network.mode = "disabled"."#;
 
@@ -43,6 +45,21 @@ pub(crate) const PIPE_HINT: &str = r#"If owner policy permits, explicitly set wi
 /// Windows backend preparation, lowering, setup, and process failure.
 #[derive(Debug, Error)]
 pub enum WindowsBackendError {
+    /// This host cannot satisfy an explicit MXC request.
+    #[error("The Windows MXC backend is unavailable on this host.")]
+    MxcUnavailable,
+    /// The SDK could not establish native capabilities.
+    #[error("Windows could not verify MXC support.")]
+    MxcProbe,
+    /// MXC requires explicit path boundaries.
+    #[error("{MXC_GLOB_HINT}")]
+    MxcGlobUnsupported,
+    /// The native container cannot enforce a requested guarantee.
+    #[error("The Windows MXC backend cannot enforce this policy. {0}")]
+    MxcPolicy(&'static str),
+    /// An SDK operation failed after policy selection.
+    #[error("The Windows MXC process operation failed.")]
+    MxcProcess(#[source] Box<dyn std::error::Error + Send + Sync>),
     /// The host cannot supply the native process security environment for this route.
     #[error("This Windows host does not support the requested network mode. {PSEC_HINT}")]
     PsecUnavailable {
