@@ -147,11 +147,31 @@ class Origin(BaseHTTPRequestHandler):
         self.wfile.write(b"verified")
 
 
-def check_windows_proxy(cli, work, curl, origin, url):
+def check_mxc_loopback(cli, work, curl, origin, url):
+    # Use the same client and live origin for the positive and negative cases.
+    for preset in ("standard-online", "standard"):
+        before = origin.requests
+        result = subprocess.run(
+            [cli, "run", "--windows-backend", "mxc", "--windows-os-pipes", "--preset", preset,
+             "--", curl, "-q", "--noproxy", "*", "-fsS", "--max-time", "5", url],
+            cwd=work, capture_output=True, text=True, errors="replace",
+            stdin=subprocess.DEVNULL, timeout=90,
+        )
+        if preset == "standard-online":
+            assert result.returncode == 0 and result.stdout == "verified", result
+            assert origin.requests == before + 1, (preset, before, origin.requests)
+        else:
+            # Require a connection failure or timeout from curl, not a CLI setup error.
+            assert result.returncode in (7, 28) and not result.stdout, result
+            assert origin.requests == before, (preset, before, origin.requests)
+        print(f"MXC localhost ({preset}): passed", flush=True)
+
+
+def check_windows_proxy(cli, work, curl, origin, url, backends):
     # Opening the gateway alone does not prove that the client can reach it.
     # Require an HTTP decision and an independent count at the real origin.
     destination = f"127.0.0.1:{origin.server_port}"
-    for backend in ("auto", "acl"):
+    for backend in backends:
         for rule, status, hits in [(destination, "200", 1), ("example.invalid", "403", 0)]:
             before = origin.requests
             result = subprocess.run(
@@ -163,9 +183,14 @@ def check_windows_proxy(cli, work, curl, origin, url):
             )
             assert result.returncode == 0 and result.stdout.strip() == status, (backend, rule, result)
             assert origin.requests == before + hits, (backend, rule, before, origin.requests)
+        print(f"Proxy allow and deny ({backend}): passed", flush=True)
 
 
 def network(cli, root, work):
+    if WINDOWS:
+        doctor = subprocess.run([cli, "--color", "never", "doctor"], cwd=work,
+                                capture_output=True, text=True, check=True, timeout=90)
+        mxc = "Selected backend: Mxc" in doctor.stdout.splitlines()
     with HTTPServer(("127.0.0.1", 0), Origin) as origin:
         origin.requests = 0
         worker = Thread(target=origin.serve_forever, daemon=True)
@@ -190,7 +215,10 @@ def network(cli, root, work):
                         failures.append(f"Direct localhost ({label}): {error}")
                 if failures:
                     raise AssertionError("\n".join(failures))
-                check_windows_proxy(cli, work, curl, origin, url)
+                if mxc:
+                    check_mxc_loopback(cli, work, curl, origin, url)
+                backends = ("auto", "mxc", "acl") if mxc else ("auto", "acl")
+                check_windows_proxy(cli, work, curl, origin, url, backends)
                 fixture = work / "nested-cmd.exe"
                 shutil.copyfile(cli.with_name("cageforge-windows-test-fixture.exe"), fixture)
                 (work / "approved.txt").write_bytes(b"permitted")
@@ -225,9 +253,7 @@ def network(cli, root, work):
         paths = [("C:/work/project", work), ("C:/cageforge-example", root / "site")]
         # MXC rejects filesystem globs before evaluating the local IPC rules.
         # Exercise the previous IPC failure independently on ACL.
-        doctor = subprocess.run([cli, "--color", "never", "doctor"], cwd=work,
-                                capture_output=True, text=True, check=True, timeout=90)
-        if "Selected backend: Mxc" in doctor.stdout.splitlines():
+        if mxc:
             glob = run_example(cli, root, work, target, "", "echo unexpected", denied=True,
                                replacements=paths, backend="auto")
             assert glob["code"] == "windows_mxc_glob_unsupported", glob

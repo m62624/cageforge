@@ -1,0 +1,460 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Native MXC contracts. Run this group on Windows 11 before ACL setup.
+
+use super::{check_minimal_session, read_with_launch_grant};
+use cageforge::{
+    Config, LaunchPlan, PlatformId, Preset, ProfileInputs, RunError, RuntimeInputError, Sandbox,
+    Session, WindowsBackend, WindowsBackendConfig, WindowsBackendError, WindowsBackendMode,
+    WindowsMxcSupport,
+};
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tempfile::TempDir;
+
+struct Project {
+    dir: TempDir,
+    root: PathBuf,
+}
+
+impl Project {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("workspace");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("job.log"), "first\n").unwrap();
+        Self { dir, root }
+    }
+
+    fn sandbox(&self) -> Sandbox {
+        Sandbox::builder()
+            .workspace(&self.root)
+            .windows_backend(WindowsBackendMode::Mxc)
+            .windows_os_pipes()
+            .build()
+            .unwrap()
+    }
+
+    fn sibling(&self) -> PathBuf {
+        let file = self.dir.path().join("sibling.txt");
+        fs::write(&file, "only-outside\n").unwrap();
+        file
+    }
+
+    fn reader(&self, file: &Path) -> Session {
+        Sandbox::builder()
+            .windows_backend(WindowsBackendMode::Auto)
+            .workspace(&self.root)
+            .windows_os_pipes()
+            .read(file)
+            .build()
+            .unwrap()
+            .start()
+            .unwrap()
+    }
+
+    fn on_demand(&self) -> Session {
+        let profile = Config::from_toml(
+            r#"
+        default_profile = "review"
+        [profiles.review]
+        workspace_roots = { "." = true }
+        [profiles.review.approval]
+        mode = "on-demand"
+        [profiles.review.command]
+        program = "cmd.exe"
+        stdio.stdin = "pipe"
+        [profiles.review.filesystem]
+        mode = "restricted"
+        rules = [
+          { target = "runtime", access = "read" },
+          { target = "workspace-root", access = "read" },
+        ]
+        [profiles.review.network]
+        mode = "disabled"
+        [profiles.review.platforms.windows.local_ipc]
+        windows_named_pipe_mode = "os_policy"
+    "#,
+        )
+        .unwrap()
+        .resolve_for_platform("review", PlatformId::Windows)
+        .unwrap();
+        Sandbox::from_profile(&profile, &self.root, None)
+            .unwrap()
+            .start()
+            .unwrap()
+    }
+}
+
+fn system_tool(name: &str) -> PathBuf {
+    cageforge::windows_runtime_roots()[0].join(name)
+}
+
+// sort reads an exact file without requesting a directory listing.
+fn read_file(session: &Session, path: &Path) -> cageforge::Command {
+    session.command(system_tool("sort.exe")).arg(path)
+}
+
+fn assert_read(command: cageforge::Command, expected: &str) {
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), expected);
+}
+
+fn assert_denied(command: cageforge::Command) {
+    let output = command.output().unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+}
+
+fn assert_mxc_refusal(plan: LaunchPlan, message: &str) {
+    let backend =
+        WindowsBackend::new(WindowsBackendConfig::new().with_backend(plan.windows_backend()))
+            .unwrap();
+    assert_eq!(backend.mode(), WindowsBackendMode::Mxc);
+    let launch = plan.into_authorized(None).unwrap();
+    match backend.prepare(launch.request(), launch.context()) {
+        Err(WindowsBackendError::MxcPolicy(actual)) => assert_eq!(actual, message),
+        Err(other) => panic!("unexpected preparation error: {other:?}"),
+        Ok(_) => panic!("expected MXC to reject the policy before launch"),
+    }
+}
+
+#[test]
+#[ignore = "requires Windows 11 with MXC"]
+fn auto_and_explicit_mxc_start_without_acl_resources() {
+    assert_eq!(
+        WindowsBackend::probe_mxc_support().unwrap(),
+        WindowsMxcSupport::Available
+    );
+    for mode in [WindowsBackendMode::Auto, WindowsBackendMode::Mxc] {
+        let backend = WindowsBackend::new(WindowsBackendConfig::new().with_backend(mode)).unwrap();
+        assert_eq!(backend.mode(), WindowsBackendMode::Mxc);
+        assert!(backend.setup().is_none());
+        assert!(backend.command_runner_path().is_none());
+    }
+}
+
+#[test]
+#[ignore = "requires Windows 11 with MXC"]
+fn inherited_globs_do_not_switch_auto_to_acl() {
+    let project = Project::new();
+    let source = r#"
+default_profile = "child"
+[profiles.base]
+workspace_roots = { "." = true }
+[profiles.base.filesystem]
+mode = "restricted"
+rules = [
+    { target = "runtime", access = "read" },
+    { target = "workspace-root", access = "read" },
+    { target = "workspace-glob", pattern = "**/*.secret", access = "deny" },
+]
+[profiles.base.network]
+mode = "disabled"
+[profiles.child]
+inherits = ["base"]
+[profiles.child.platforms.windows]
+"#;
+    for engine in ["auto", "mxc", "acl"] {
+        let config = Config::from_toml(&format!("{source}backend = '{engine}'")).unwrap();
+        let profile = config
+            .resolve_default_for_platform(PlatformId::Windows)
+            .unwrap();
+        let result = ProfileInputs::resolve(&profile, &project.root, None);
+        if engine == "acl" {
+            result.unwrap();
+        } else {
+            assert!(matches!(result, Err(RuntimeInputError::Windows(error))
+                if matches!(*error, WindowsBackendError::MxcGlobUnsupported)));
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Windows 11 with MXC"]
+fn minimal_starts_without_exposing_the_project() {
+    let project = Project::new();
+    check_minimal_session(&project.root);
+}
+
+#[test]
+#[ignore = "requires Windows 11 with MXC"]
+fn session_and_one_shot_see_current_contents_only_in_the_workspace() {
+    let project = Project::new();
+    let sandbox = project.sandbox();
+    let session = sandbox.start().unwrap();
+    let finder = system_tool("findstr.exe");
+    let sibling = project.sibling();
+    assert_read(
+        session.command(&finder).args(["/n", "first", "job.log"]),
+        "1:first",
+    );
+    assert_denied(session.command(&finder).arg("only-outside").arg(&sibling));
+    fs::write(project.root.join("job.log"), "second\n").unwrap();
+    assert_read(
+        session.command(&finder).args(["/n", "second", "job.log"]),
+        "1:second",
+    );
+    session.shutdown().unwrap();
+    assert_read(
+        sandbox
+            .one_shot()
+            .command(&finder)
+            .args(["/n", "second", "job.log"]),
+        "1:second",
+    );
+    assert_denied(
+        sandbox
+            .one_shot()
+            .command(&finder)
+            .arg("only-outside")
+            .arg(&sibling),
+    );
+}
+
+#[test]
+#[ignore = "requires Windows 11 with MXC"]
+fn concurrent_sessions_keep_exact_file_grants_separate() {
+    let project = Project::new();
+    let file = project.sibling();
+    let restricted = project.sandbox().start().unwrap();
+    let approved = project.reader(&file);
+    std::thread::scope(|workers| {
+        let permitted = workers.spawn(|| assert_read(read_file(&approved, &file), "only-outside"));
+        assert_denied(read_file(&restricted, &file));
+        permitted.join().unwrap();
+    });
+    approved.shutdown().unwrap();
+    assert_denied(read_file(&restricted, &file));
+    restricted.shutdown().unwrap();
+}
+
+#[test]
+#[ignore = "requires Windows 11 with MXC"]
+fn exact_grant_covers_the_replacement_but_not_the_renamed_file() {
+    let project = Project::new();
+    let file = project.sibling();
+    let old = project.dir.path().join("old.txt");
+    let approved = project.reader(&file);
+    let restricted = project.sandbox().start().unwrap();
+    assert_read(read_file(&approved, &file), "only-outside");
+    fs::rename(&file, &old).unwrap();
+    fs::write(&file, "only-outside replacement\n").unwrap();
+    assert_read(read_file(&approved, &file), "only-outside replacement");
+    assert_denied(read_file(&approved, &old));
+    assert_denied(read_file(&restricted, &file));
+    approved.shutdown().unwrap();
+    restricted.shutdown().unwrap();
+}
+
+#[test]
+#[ignore = "requires Windows 11 with MXC"]
+fn one_command_file_approval_leaves_the_session_unchanged() {
+    let project = Project::new();
+    let file = project.sibling();
+    let session = project.on_demand();
+    assert_denied(read_file(&session, &file));
+    let result = read_with_launch_grant(read_file(&session, &file), &file);
+    assert_eq!(result.trim(), "only-outside");
+    assert_denied(read_file(&session, &file));
+    session.shutdown().unwrap();
+}
+
+#[test]
+#[ignore = "requires Windows 11 with MXC"]
+fn one_command_directory_approval_does_not_extend_to_other_sessions() {
+    let project = Project::new();
+    let folder = project.dir.path().join("extra");
+    fs::create_dir(&folder).unwrap();
+    let input = folder.join("data.txt");
+    fs::write(&input, "reviewed\n").unwrap();
+    let session = project.on_demand();
+    let other = project.on_demand();
+    assert_denied(read_file(&session, &input));
+    assert_denied(read_file(&other, &input));
+    let result = read_with_launch_grant(read_file(&session, &input), &folder);
+    assert_eq!(result.trim(), "reviewed");
+    assert_denied(read_file(&session, &input));
+    assert_denied(read_file(&other, &input));
+    session.shutdown().unwrap();
+    other.shutdown().unwrap();
+}
+
+#[test]
+#[ignore = "requires Windows 11 with MXC"]
+fn mixed_terminal_streams_are_rejected_before_launch() {
+    let project = Project::new();
+    let profile = Config::from_toml(
+        r#"
+        [profiles.read]
+        workspace_roots = { "." = true }
+        [profiles.read.command]
+        program = "cmd.exe"
+        args = ["/d", "/c", "echo", "ready"]
+        stdio.stdin = "null"
+        [profiles.read.filesystem]
+        mode = "restricted"
+        rules = [
+            { target = "runtime", access = "read" },
+            { target = "workspace-root", access = "read" },
+        ]
+        [profiles.read.network]
+        mode = "disabled"
+        [profiles.read.platforms.windows.local_ipc]
+        windows_named_pipe_mode = "os_policy"
+    "#,
+    )
+    .unwrap()
+    .resolve("read")
+    .unwrap();
+    let sandbox = Sandbox::from_profile(&profile, &project.root, None).unwrap();
+    let plan = sandbox.one_shot().plan(Vec::new()).unwrap().terminal();
+    assert_mxc_refusal(
+        plan,
+        "MXC requires all three standard streams to inherit together.",
+    );
+    // The same closed input works with two piped outputs.
+    assert_read(
+        sandbox
+            .one_shot()
+            .command(system_tool("cmd.exe"))
+            .args(["/d", "/c", "echo", "ready"]),
+        "ready",
+    );
+}
+
+#[test]
+#[ignore = "requires Windows 11 with MXC"]
+fn missing_startup_variables_are_reported_before_launch() {
+    let project = Project::new();
+    for name in ["SystemRoot", "LOCALAPPDATA"] {
+        let plan = Sandbox::builder()
+            .workspace(&project.root)
+            .windows_os_pipes()
+            .env(name, "")
+            .build()
+            .unwrap()
+            .one_shot()
+            .command(system_tool("cmd.exe"))
+            .args(["/d", "/c", "echo", "ready"])
+            .plan()
+            .unwrap();
+        assert_mxc_refusal(
+            plan,
+            "The MXC environment requires SystemRoot and LOCALAPPDATA.",
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires Windows 11 with MXC"]
+fn workspace_writes_require_explicit_socket_delegation() {
+    let project = Project::new();
+    let workspace = || {
+        Sandbox::builder()
+            .workspace(&project.root)
+            .preset(Preset::Workspace)
+            .windows_os_pipes()
+            .windows_backend(WindowsBackendMode::Mxc)
+    };
+    let cmd = system_tool("cmd.exe");
+    let args = ["/d", "/c", "mkdir", "output"];
+    let plan = workspace()
+        .build()
+        .unwrap()
+        .one_shot()
+        .command(&cmd)
+        .args(args)
+        .plan()
+        .unwrap();
+    assert_mxc_refusal(
+        plan,
+        "MXC cannot isolate Unix sockets in writable directories.",
+    );
+    let target = project.root.join("output");
+    let reader = project.sandbox().start().unwrap();
+    let writer = workspace()
+        .windows_os_sockets()
+        .build()
+        .unwrap()
+        .start()
+        .unwrap();
+    let denied = reader.command(&cmd).args(args).output().unwrap();
+    assert!(!denied.status.success(), "{denied:?}");
+    assert!(!target.exists());
+    let allowed = writer.command(&cmd).args(args).output().unwrap();
+    assert!(allowed.status.success(), "{allowed:?}");
+    assert!(target.is_dir());
+    writer.shutdown().unwrap();
+    reader.shutdown().unwrap();
+}
+
+#[test]
+#[ignore = "requires Windows 11 with MXC"]
+fn shutdown_stops_descendants_and_saved_commands_but_not_other_sessions() {
+    let project = Project::new();
+    let limited = project.on_demand();
+    let sandbox = project.sandbox();
+    let session = sandbox.start().unwrap();
+    let other = sandbox.start().unwrap();
+    let finder = system_tool("findstr.exe");
+    // The second cmd.exe waits for stdin. Its output pipe must close on
+    // shutdown while the caller still holds the input pipe open.
+    fs::write(
+        project.root.join("wait.cmd"),
+        b"@echo ready\r\n@set /p line=\r\n@echo done\r\n",
+    )
+    .unwrap();
+    let mut held = limited
+        .command(system_tool("cmd.exe"))
+        .args(["/d", "/c", "cmd.exe", "/d", "/c", "wait.cmd"])
+        .spawn()
+        .unwrap();
+    let input = held.take_stdin().unwrap();
+    let stdout = held.take_stdout().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            tx.send(line.unwrap()).unwrap();
+        }
+    });
+    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), "ready");
+    let deferred = limited.command(&finder).arg("first").arg("job.log");
+    let saved = limited
+        .command(&finder)
+        .arg("first")
+        .arg("job.log")
+        .plan()
+        .unwrap()
+        .into_authorized(None)
+        .unwrap();
+    assert_read(
+        other.command(&finder).args(["/n", "first", "job.log"]),
+        "1:first",
+    );
+    assert!(held.try_wait().unwrap().is_none());
+    limited.shutdown().unwrap();
+    assert!(held.wait().is_err());
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(5)),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+    );
+    reader.join().unwrap();
+    drop(input);
+    assert!(matches!(deferred.spawn(), Err(RunError::SessionClosed)));
+    assert!(matches!(saved.launch(), Err(RunError::SessionClosed)));
+    assert_read(
+        session.command(&finder).args(["/n", "first", "job.log"]),
+        "1:first",
+    );
+    session.shutdown().unwrap();
+    fs::write(project.root.join("job.log"), "second\n").unwrap();
+    assert_read(
+        other.command(&finder).args(["/n", "second", "job.log"]),
+        "1:second",
+    );
+    other.shutdown().unwrap();
+}
