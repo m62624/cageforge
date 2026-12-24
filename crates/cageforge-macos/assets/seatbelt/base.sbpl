@@ -167,6 +167,7 @@
   (literal "/private/etc/hosts")
   (literal "/private/etc/resolv.conf")
   (literal "/private/etc/ssl/cert.pem")
+  (literal "/private/etc/ssl/openssl.cnf")
   (literal "/private/etc/passwd")
   (literal "/private/etc/protocols")
   (literal "/private/etc/services")

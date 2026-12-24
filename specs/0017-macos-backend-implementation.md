@@ -36,7 +36,9 @@ symlinked roots. Custom starts with no portable system grants. The fixed
 Seatbelt rules for system commands and the loader still apply. Keep the
 default `/usr` root for Minimal. It already covers `/usr/local/lib`.
 
-Limit the fixed policy to named configuration files under `/etc`.
+The platform defaults above grant directory reads under `/etc`. Limit
+the fixed policy to named files. Permit LibreSSL to read its system
+`openssl.cnf` and `cert.pem` without granting access to the TLS directory.
 Keep Homebrew, user directories, temporary directories and additional
 executable mapping rights out of the baseline. Apply the normal path
 checks and denials to each Standard read root.

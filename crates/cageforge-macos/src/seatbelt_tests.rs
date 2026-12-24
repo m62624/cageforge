@@ -158,13 +158,17 @@ fn base_profile_does_not_widen_restricted_filesystem_scopes() {
     for root in [
         "/etc",
         "/private/etc",
+        "/etc/ssl",
+        "/private/etc/ssl",
         "/opt/homebrew/lib",
         "/usr/local/lib",
     ] {
         assert!(!policy.contains(&format!("(subpath \"{root}\")")));
     }
     assert!(!policy.contains("/private/etc/master.passwd"));
-    assert!(policy.contains("(literal \"/private/etc/ssl/cert.pem\")"));
+    for name in ["cert.pem", "openssl.cnf"] {
+        assert!(policy.contains(&format!("(literal \"/private/etc/ssl/{name}\")")));
+    }
     assert!(!policy.contains("file-write* (subpath \"/tmp\")"));
     assert!(!policy.contains("file-write* (subpath \"/private/tmp\")"));
     assert!(policy.contains("(subpath \"/usr/lib\")"));

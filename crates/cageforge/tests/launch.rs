@@ -740,6 +740,13 @@ fn macos_session_lifetime() {
             .stdout,
         b"approved"
     );
+    let tls_config = "/private/etc/ssl/openssl.cnf";
+    if Path::new(tls_config).try_exists().unwrap() {
+        let expected = fs::read(tls_config).unwrap();
+        let result = reader.command("/bin/cat").arg(tls_config).output().unwrap();
+        assert!(result.status.success());
+        assert_eq!(result.stdout, expected);
+    }
     let unlisted = "/private/etc/shells";
     assert!(!fs::read(unlisted).unwrap().is_empty());
     assert!(
