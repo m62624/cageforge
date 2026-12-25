@@ -23,6 +23,10 @@ rules = [
 [profiles.smoke.network]
 mode = "disabled"
 
+# Use ACL for workspace writes with Unix sockets disabled.
+[profiles.smoke.platforms.windows]
+backend = "acl"
+
 [profiles.smoke.platforms.windows.local_ipc]
 windows_named_pipe_mode = "os_policy"
 
