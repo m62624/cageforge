@@ -136,27 +136,22 @@ fn command_and_facade() {
     #[cfg(unix)]
     assert_eq!(child.stderr, b"error");
 
-    // The saved copy lives outside the workspace. Both native preparation
-    // and execution must still bind the policy to the caller's workspace.
-    let saved_home = super::helpers::private_directory()
+    // The file lives outside the project. Relative paths still refer to
+    // the directory of the CLI invocation for both ways to select a file.
+    let settings = super::helpers::private_directory()
         .tempdir_in(path.parent().unwrap())
         .unwrap();
-    let saved_cli = || {
-        let mut command = super::saved::cli(saved_home.path());
-        command.current_dir(path);
-        command
-    };
-    let policy = include_str!("../../../cageforge-config/examples/minimal-policy.toml");
-    fs::write(path.join("trusted.toml"), policy).unwrap();
-    let save = saved_cli()
-        .args(["profile", "save", "trusted.toml"])
-        .output()
-        .unwrap();
-    assert!(save.status.success(), "{save:?}");
-    fs::remove_file(path.join("trusted.toml")).unwrap();
+    let config = settings.path().join("trusted.toml");
+    fs::write(
+        &config,
+        include_str!("../../../cageforge-config/examples/minimal-policy.toml"),
+    )
+    .unwrap();
     for action in ["check", "run"] {
-        let result = saved_cli()
-            .args([action, "--saved", "trusted", "--", PROGRAM])
+        let result = cli(action)
+            .arg("--config")
+            .arg(&config)
+            .args(["--", PROGRAM])
             .args(OUTPUT)
             .output()
             .unwrap();
@@ -165,8 +160,9 @@ fn command_and_facade() {
             assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "sandbox");
         }
     }
-    let denied_write = saved_cli()
-        .args(["run", "--saved", "trusted", "--", PROGRAM])
+    let denied_write = cli("run")
+        .env("CAGEFORGE_CONFIG", &config)
+        .args(["--", PROGRAM])
         .args(COPY)
         .output()
         .unwrap();
@@ -232,7 +228,7 @@ fn command_and_facade() {
     );
     let runtime = builder.build_with(config).unwrap();
     let selected = Cageforge::helpers()
-        .directory(saved_home.path().join("selected"))
+        .directory(settings.path().join("selected"))
         .embedded()
         .unwrap();
     let inline = Cageforge::command(PROGRAM).helpers(&selected).args(OUTPUT);

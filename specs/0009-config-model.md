@@ -29,9 +29,7 @@ Use `cageforge-cli profile export read-only` to print one as TOML.
 The CLI never searches the project for configuration files.
 
 Point `--config PATH` at a trusted TOML file. You can set `CAGEFORGE_CONFIG`
-instead. A command-line path takes priority. To choose a saved copy,
-unset `CAGEFORGE_CONFIG` and use `--saved NAME`. Select a profile inside
-either file with `--profile NAME`. If you omit the profile name, the file
+instead. A command-line path takes priority. Select a profile inside the file with `--profile NAME`. If you omit the profile name, the file
 must set `default_profile`.
 
 A file supplies the entire policy. You cannot combine it with additional paths, network destinations or environment overrides on the

@@ -1,5 +1,5 @@
 ---
-source: crates/cageforge-cli/tests/cli/saved.rs
+source: crates/cageforge-cli/tests/cli/profiles.rs
 expression: "lines.join(\"\\n\")"
 ---
 Description   Сборка проекта

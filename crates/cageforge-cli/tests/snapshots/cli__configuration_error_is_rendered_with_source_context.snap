@@ -10,6 +10,6 @@ cageforge-cli: configuration error:
   3 | ****************************
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   Source values redacted.
-  platform: linux
+  platform: <host>
   profile: broken
   operation: validate_path

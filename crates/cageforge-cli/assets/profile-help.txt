@@ -1,9 +1,0 @@
-Saved configurations: {directory:?}
-
-  {cli} profile list                        Show templates
-  {cli} profile list --saved                List saved names
-  {cli} profile save file.toml --name work  Copy a trusted file
-  {cli} explain --saved work --profile test  Show a profile and its description
-
-Reserved template names: {reserved}
-Choose a new --name to keep both copies. Only --replace overwrites a saved file.

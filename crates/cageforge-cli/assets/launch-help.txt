@@ -3,6 +3,6 @@ Examples:
   {cli} {action} --config sandbox.toml -- tool arg
 
 Use --config for a trusted file and -- before a program.
-Use --saved NAME for a saved file. Grant project access with --read . or --read-write .
+Grant project access with --read . or --read-write .
 Select a profile inside a file with --profile NAME.
 {note}

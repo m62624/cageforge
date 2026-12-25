@@ -225,25 +225,8 @@ pub(crate) fn profile(
     presentation: &Presentation,
 ) -> Result<i32, CliError> {
     let mut out = presentation.terminal_stdout().lock();
-    let Some(command) = command else {
-        return crate::saved::overview(&mut out);
-    };
-    match command {
-        ProfileCommand::Save {
-            path,
-            name,
-            replace,
-        } => {
-            crate::saved::save(&mut out, &path, name.as_deref(), replace)?;
-        }
-        ProfileCommand::List {
-            saved: true,
-            limit,
-            after,
-        } => {
-            crate::saved::list(&mut out, limit, after.as_deref())?;
-        }
-        ProfileCommand::List { saved: false, .. } => {
+    match command.unwrap_or(ProfileCommand::List) {
+        ProfileCommand::List => {
             for (name, document) in CONFIG_TEMPLATES {
                 let description = template_description(document)?;
                 writeln!(

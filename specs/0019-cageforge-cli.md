@@ -14,7 +14,6 @@
 | [`cageforge-cli/presentation.rs`](../crates/cageforge-cli/src/presentation.rs) | Output and exit diagnostics |
 | [`cageforge-cli/main.rs`](../crates/cageforge-cli/src/main.rs) | Binary entry point |
 | [`cageforge-cli/manual.rs`](../crates/cageforge-cli/src/manual.rs) | Offline text and man output |
-| [`cageforge-cli/saved.rs`](../crates/cageforge-cli/src/saved.rs) | User configuration storage, selection and paged listing |
 | [`cageforge-cli/error.rs`](../crates/cageforge-cli/src/error.rs) | Command errors and usage reports |
 
 See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
@@ -22,7 +21,7 @@ See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/mai
 ## User contract
 
 The default policy grants read access to standard system files. It blocks the network.
-Never search the project for a profile. Select a trusted file with `--config`, `--saved`
+Never search the project for a profile. Select a trusted file with `--config`
 or `CAGEFORGE_CONFIG`. A named `--profile` requires a file.
 Keep permission changes in that file. Inline rules apply only without a file.
 
@@ -41,7 +40,7 @@ affect unrelated processes.
 
 Use `cageforge-cli profile list` to list the templates.
 Use `profile show NAME` to inspect one. Use `profile export NAME` to copy its TOML.
-Select the saved document with `--config FILE`.
+Select the exported file with `--config FILE`.
 
 Use `--read PATH`, `--read-write PATH` and `--deny PATH` for inline rules.
 Each option takes one path. Repeat an option to select more paths.
@@ -56,70 +55,6 @@ Use `--net HOST` for restricted networking. Check the local IPC rules for your s
 On Windows, choose `--windows-backend auto`, `mxc` or `acl`. Auto prefers MXC when available.
 A policy error stops the launch. Check `doctor` for the selected backend.
 Enable OS pipe or socket access only when the program needs it.
-
-### Saved configurations
-
-Run `cageforge-cli profile` to see the user directory and common commands.
-Nothing is loaded from that directory until you select a name. Use
-`profile save tool.toml` to validate and copy a trusted document there.
-Saving preserves the original file and copies all profiles and comments.
-Relative workspace paths still refer to the launch directory. Review the
-copy with `explain` before using it. Saving grants no permissions.
-
-The file stem becomes the saved name. Use `--name work` to choose another.
-Use ASCII letters, digits, hyphens and underscores, starting with a letter
-or digit. Built-in names and Windows device names are reserved. For example,
-save `build.toml` with `profile save build.toml --name work`. You can still
-use the original with `--config build.toml`.
-
-An existing copy stays intact unless you explicitly pass `--replace`.
-To update work.toml, run `profile save build.toml --name work --replace`.
-To keep both copies, choose another name. Invalid input leaves the current
-copy untouched. Replacement never overrides a reserved name.
-
-Use `profile list --saved` to see up to 25 names in lexical order.
-Use `--limit` for 1 to 100 names and `--after NAME` to continue after
-the last name. Listing reads directory entries without parsing their TOML.
-
-Use `explain --saved work --profile build` to preview the build profile in
-work.toml. Use the same selectors with `check` and `run`. A missing name
-is an error. The CLI never falls back to a built-in or project file.
-
-### Linux configuration directory
-
-Saved files live in `$XDG_CONFIG_HOME/cageforge/profiles`. If
-`XDG_CONFIG_HOME` is empty or unset, use `$HOME/.config/cageforge/profiles`.
-
-### macOS configuration directory
-
-Saved files live in `$HOME/Library/Application Support/Cageforge/profiles`.
-
-### Windows configuration directory
-
-Saved files live in `%LOCALAPPDATA%\Cageforge\profiles`.
-
-### Saved file contract
-
-The list cursor is exclusive. A page retains at most the requested number of names
-between directory entries. Pipes receive only names, one per line.
-A terminal also shows how to request the next page.
-
-`RunArgs::saved` is a file selector for `run`, `check` and `explain`.
-Reject a simultaneous `config` path, including one from `CAGEFORGE_CONFIG`.
-Apply these checks to programmatically constructed arguments too. Resolve
-the same `Config`, policy, source identity and approval requirements as
-for an explicit path. The alias never grants authority. A saved
-configuration and a persistent permission grant have separate lifecycles.
-
-Trust the absolute, host-selected user configuration root. Reject parent
-traversal, linked managed directories, directories writable by other users
-and nonregular files. Match reserved names without regard to ASCII case.
-Validate the document before publishing its original bytes from the same
-directory. Creation must fail if a concurrent writer takes the name.
-`--replace` permits atomic replacement of a regular file. Saving checks
-the document structure. Resolution and native preparation still happen
-when the caller selects a profile for a launch.
-Report storage and naming failures through `CliError::SavedConfig`.
 
 ### Inspecting a launch
 
@@ -229,14 +164,13 @@ missing, duplicated or stale sections.
 
 [The generator](../ci/cli/cli-manual.py) selects the following sources.
 Each platform receives only its own first-run instructions, IPC rules
-and locations for saved configurations and grants.
+and locations for saved grants.
 
 | Manual topic | Contract |
 | --- | --- |
 | Profiles, arguments, access | [Selection](0009-config-model.md#choosing-a-profile), [argv](0008-command-model.md#program-and-arguments), [access](0006-policy-model.md#checking-access) |
-| Templates and inspection | [Built-in profiles](#built-in-profiles), [saved configurations](#saved-configurations), [inspecting a launch](#inspecting-a-launch) |
+| Templates and inspection | [Built-in profiles](#built-in-profiles), [inspecting a launch](#inspecting-a-launch) |
 | First run | [Linux](0014-linux-backend-implementation.md#first-run), [macOS](0017-macos-backend-implementation.md#first-run), [Windows](0016-windows-backend-implementation.md#first-run) |
-| Saved file locations | [Linux](#linux-configuration-directory), [macOS](#macos-configuration-directory), [Windows](#windows-configuration-directory) |
 | Local services | [Linux sockets](0023-local-ipc-capability.md#linux-sockets), [macOS sockets](0023-local-ipc-capability.md#macos-sockets), [Windows pipes](0023-local-ipc-capability.md#windows-pipes) |
 | macOS executable roots | [Loading programs](0024-macos-executable-runtime-roots.md#loading-programs) |
 | Permission requests and storage | [Approval](#approval), [grants](0022-permission-store-management.md#cli-grants), [Linux](0022-permission-store-management.md#linux-store), [macOS](0022-permission-store-management.md#macos-store), [Windows](0022-permission-store-management.md#windows-store) |
@@ -267,7 +201,7 @@ status 2. The CLI retains the native setup commands on Windows.
 
 ## Execution sequence
 
-1. Select a built-in or read the explicit or saved file once and apply its platform overlay.
+1. Build the inline policy or read the selected file once and apply its platform overlay.
 2. Bind paths, environment, policy and ceiling in a `Sandbox`.
 3. Select the final argv and terminal streams in a `LaunchPlan`.
 4. For preflight, identify the tool and the parsed document, then validate
@@ -286,11 +220,8 @@ returns 1.
 
 ## Embedding
 
-For `Command::Profile { command }`, `None` displays the directory and
-`Some(ProfileCommand::List { saved, limit, after })` selects a listing.
-`ProfileCommand::Save { path, name, replace }` copies a document. Keep
-`RunArgs::saved` unset when passing `RunArgs::config`. Both selectors use
-`RunArgs::profile` for a name inside the document.
+For `Command::Profile { command }`, `None` and `Some(ProfileCommand::List)` both list templates.
+Use `RunArgs::config` for the file and `RunArgs::profile` for the profile name.
 
 The standalone executable preserves the full native exit code. The Rust
 embedding helpers return an eight-bit status for compatibility.

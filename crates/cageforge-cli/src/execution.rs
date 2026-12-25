@@ -285,18 +285,14 @@ fn execute_run(
         return Err(CliError::InvalidOptions);
     }
     let platform = cageforge::PlatformId::current().map_err(cageforge::PreflightError::from)?;
-    let (runtime, source, digest) = if args.config.is_some() || args.saved.is_some() {
+    let (runtime, source, digest) = if let Some(path) = &args.config {
         // Enforce this at the adapter boundary as well as in clap. Embedders
         // can construct RunArgs directly without using the process parser.
         if crate::inspection::has_overrides(&args) {
             return Err(CliError::InvalidOptions);
         }
         let config = observe(&mut trace, TraceOperation::LoadConfiguration, || {
-            match (&args.config, &args.saved) {
-                (Some(path), None) => Ok(cageforge::Config::from_file_reported(path)?),
-                (None, Some(name)) => crate::saved::load(name),
-                _ => Err(CliError::InvalidOptions),
-            }
+            cageforge::Config::from_file_reported(path)
         })?;
         if action == Action::Explain
             && args.profile.is_none()

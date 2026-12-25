@@ -13,8 +13,8 @@ mod helpers;
 mod native_launch;
 
 #[cfg(feature = "config")]
-#[path = "cli/saved.rs"]
-mod saved;
+#[path = "cli/profiles.rs"]
+mod profiles;
 
 use std::ffi::OsString;
 use std::process::Command as ProcessCommand;
@@ -88,7 +88,7 @@ fn root_is_not_an_implicit_grant_and_cannot_be_enabled_with_dot() {
 #[test]
 fn requires_a_config_path_for_run() {
     assert!(Cli::try_parse_from(["cageforge-cli", "run", "true"]).is_err());
-    // A profile within a file still requires --config or --saved.
+    // A profile name selects a section within a file.
     let result = Cli::try_parse_from([
         "cageforge-cli",
         "run",
@@ -191,13 +191,25 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(!text.contains("never-echo-this-missing-profile"));
     assert!(!text.contains("{cli}"));
-    assert!(text.contains("--saved") && text.contains("--replace"));
-    assert!(!text.contains("github.com"));
+    assert!(!text.contains("--saved") && !text.contains("profile save"));
+    // Only the Windows manual links to the optional compatibility matrix.
+    let links = text
+        .lines()
+        .filter(|line| line.contains("github.com"))
+        .collect::<Vec<_>>();
+    if cfg!(windows) {
+        assert_eq!(
+            links,
+            [
+                "https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility"
+            ]
+        );
+    } else {
+        assert!(links.is_empty());
+    }
     for section in [
         "PROFILES",
         "BUILT-IN PROFILES",
-        "SAVED CONFIGURATIONS",
-        "CONFIGURATION DIRECTORY",
         "NATIVE HELPERS",
         "CUSTOM HELPERS",
         "SOURCE BUILDS",
@@ -517,6 +529,9 @@ fn configuration_error_is_rendered_with_source_context() {
     let stderr = String::from_utf8_lossy(&output.stderr)
         .replace(&config.display().to_string(), "<config.toml>");
     if cfg!(feature = "config") {
+        let platform = format!("  platform: {}", std::env::consts::OS);
+        assert!(stderr.lines().any(|line| line == platform), "{stderr}");
+        let stderr = stderr.replace(&platform, "  platform: <host>");
         insta::assert_snapshot!(stderr);
     } else {
         assert_config_required(&output);

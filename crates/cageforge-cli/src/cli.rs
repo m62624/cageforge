@@ -66,11 +66,11 @@ pub struct DoctorArgs {
 pub enum Command {
     /// Run a program in a separate OneShot sandbox.
     #[command(group(launch_input()), after_help = launch_help("run"),
-        override_usage = format!("{CLI_NAME} run [OPTIONS] -- PROGRAM [ARGS...]\n       {CLI_NAME} run (--config PATH | --saved NAME) [--profile NAME] [-- PROGRAM [ARGS...]]"))]
+        override_usage = format!("{CLI_NAME} run [OPTIONS] -- PROGRAM [ARGS...]\n       {CLI_NAME} run --config PATH [--profile NAME] [-- PROGRAM [ARGS...]]"))]
     Run(RunArgs),
     /// Check sandbox support for a policy without launching.
     #[command(group(launch_input()), after_help = launch_help("check"),
-        override_usage = format!("{CLI_NAME} check [OPTIONS] -- PROGRAM [ARGS...]\n       {CLI_NAME} check (--config PATH | --saved NAME) [-- PROGRAM [ARGS...]]"),
+        override_usage = format!("{CLI_NAME} check [OPTIONS] -- PROGRAM [ARGS...]\n       {CLI_NAME} check --config PATH [-- PROGRAM [ARGS...]]"),
         mut_arg("approve", |a| a.hide(true)), mut_arg("permission_store", |a| a.hide(true)))]
     Check(RunArgs),
     /// Show the selected policy. Omit --profile to also list profiles in the file.
@@ -83,12 +83,9 @@ pub enum Command {
         after_help = format!("Try: {CLI_NAME} doctor\nOptional features matter only when a profile requests them.")
     )]
     Doctor(DoctorArgs),
-    /// Show the profile directory, manage saved files or inspect templates.
-    #[command(
-        after_help = format!("Run {CLI_NAME} profile to locate saved files.\nUse profile list for templates or profile list --saved for saved names.")
-    )]
+    /// List, inspect or export TOML templates.
     Profile {
-        /// Omit the subcommand to print the directory and common actions.
+        /// Omit the subcommand to list templates.
         #[command(subcommand)]
         command: Option<ProfileCommand>,
     },
@@ -134,35 +131,11 @@ pub enum Command {
     Setup(SetupCommand),
 }
 
-/// Built-in policies and explicitly saved user configurations.
+/// Exportable TOML templates.
 #[derive(Debug, Subcommand)]
 pub enum ProfileCommand {
-    /// List templates or one page of saved names.
-    #[command(after_help = format!("Try: {CLI_NAME} profile list --saved --limit 25\nContinue with --after NAME using the last name on the page."))]
-    List {
-        /// List saved TOML files instead of templates.
-        #[arg(long)]
-        saved: bool,
-        /// Number of saved names to print (1 to 100).
-        #[arg(long, requires = "saved", default_value_t = 25, value_parser = clap::value_parser!(u16).range(1..=100))]
-        limit: u16,
-        /// Start after this saved name in alphabetical order.
-        #[arg(long, requires = "saved", value_name = "NAME")]
-        after: Option<String>,
-    },
-    /// Copy a trusted TOML file into the user profile directory.
-    #[command(after_help = format!("Try: {CLI_NAME} profile save sandbox.toml --name work\nChoose another --name to keep both files. Use --replace only to overwrite the saved copy."))]
-    Save {
-        /// Source file. Its contents are copied, leaving the original in place.
-        #[arg(value_name = "PATH")]
-        path: PathBuf,
-        /// Saved name without .toml (default: the source file stem).
-        #[arg(long)]
-        name: Option<String>,
-        /// Replace the saved copy after validating the new document.
-        #[arg(long)]
-        replace: bool,
-    },
+    /// List template names and descriptions.
+    List,
     /// Describe a configuration template and its rules.
     #[command(
         after_help = format!("Try: {CLI_NAME} profile show read-only\nUse profile list to see the template names.")
@@ -334,30 +307,25 @@ pub struct RunArgs {
     #[arg(
         long,
         env = "CAGEFORGE_CONFIG",
-        group = "file",
         hide_env_values = true,
         value_name = "PATH"
     )]
     pub config: Option<PathBuf>,
 
-    /// Load a saved TOML file by name. See profile list --saved.
-    #[arg(long, group = "file", conflicts_with = "config", value_name = "NAME")]
-    pub saved: Option<String>,
-
     /// Select a named profile. This overrides default_profile in the TOML file.
-    #[arg(long, requires = "file", value_name = "NAME")]
+    #[arg(long, requires = "config", value_name = "NAME")]
     pub profile: Option<String>,
 
     /// Select read-only system files. The default is standard.
-    #[arg(long, conflicts_with_all = ["file", "system_path"], value_parser=["standard","minimal"])]
+    #[arg(long, conflicts_with_all = ["config", "system_path"], value_parser=["standard","minimal"])]
     pub system: Option<String>,
 
     /// Replace the system set with absolute read-only paths. Repeat for more paths.
-    #[arg(long, conflicts_with = "file", value_name = "PATH")]
+    #[arg(long, conflicts_with = "config", value_name = "PATH")]
     pub system_path: Vec<PathBuf>,
 
     /// Use a private temporary directory for this command.
-    #[arg(long, conflicts_with = "file", value_parser=["disabled","private"])]
+    #[arg(long, conflicts_with = "config", value_parser=["disabled","private"])]
     pub temp: Option<String>,
 
     /// Choose a Windows engine before checking the policy (auto by default).
@@ -366,33 +334,33 @@ pub struct RunArgs {
     pub windows_backend: Option<String>,
 
     /// Read one file or directory. Repeat for more paths.
-    #[arg(long, conflicts_with = "file", value_name = "PATH")]
+    #[arg(long, conflicts_with = "config", value_name = "PATH")]
     pub read: Vec<PathBuf>,
 
     /// Read and change one file or directory.
-    #[arg(long, conflicts_with = "file", value_name = "PATH")]
+    #[arg(long, conflicts_with = "config", value_name = "PATH")]
     pub read_write: Vec<PathBuf>,
 
     /// Block a file or directory, including its descendants.
-    #[arg(long, conflicts_with = "file", value_name = "PATH")]
+    #[arg(long, conflicts_with = "config", value_name = "PATH")]
     pub deny: Vec<PathBuf>,
 
     /// Allow an outbound domain pattern through the gateway.
-    #[arg(long, conflicts_with = "file", value_name = "HOST[:PORT]")]
+    #[arg(long, conflicts_with = "config", value_name = "HOST[:PORT]")]
     pub net: Vec<String>,
 
     /// Set one variable for the command.
-    #[arg(long, conflicts_with = "file", value_name = "NAME=VALUE")]
+    #[arg(long, conflicts_with = "config", value_name = "NAME=VALUE")]
     pub env: Vec<String>,
 
     /// Delegate named pipes to the Windows token and pipe ACLs.
     #[cfg(target_os = "windows")]
-    #[arg(long, conflicts_with = "file")]
+    #[arg(long, conflicts_with = "config")]
     pub windows_os_pipes: bool,
 
     /// Delegate pathname sockets to Windows, independent of IP access.
     #[cfg(target_os = "windows")]
-    #[arg(long, conflicts_with = "file")]
+    #[arg(long, conflicts_with = "config")]
     pub windows_os_sockets: bool,
 
     /// Approve without prompting. Use only from a trusted host.
@@ -435,7 +403,7 @@ fn after_help() -> String {
 
 fn launch_input() -> clap::ArgGroup {
     clap::ArgGroup::new("input")
-        .args(["config", "saved", "command"])
+        .args(["config", "command"])
         .multiple(true)
         .required(true)
 }
@@ -499,7 +467,7 @@ fn usage_guide(arguments: &[OsString]) -> String {
     }
     let mut guide = match command.get_name() {
         "run" | "check" | "explain" => format!(
-            "Use --config for a file, or -- before a program.\n  {path} --config sandbox.toml\n  {path} -- PROGRAM [ARGS...]\nUse --saved NAME for a saved file. It conflicts with --config and CAGEFORGE_CONFIG.\nUse --read . or --read-write . to share the launch directory."
+            "Use --config for a file, or -- before a program.\n  {path} --config sandbox.toml\n  {path} -- PROGRAM [ARGS...]\nUse --read . or --read-write . to share the launch directory."
         ),
         _ => command
             .get_after_help()

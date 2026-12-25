@@ -133,19 +133,8 @@ only its permissions. Each profile can have a one-line description of up to 160 
 Keep permission changes in the file when you use `--config`.
 An explicit path takes priority over `CAGEFORGE_CONFIG`.
 
-## Save a configuration
-
-```sh
-cageforge-cli profile
-cageforge-cli profile save log.toml --name review
-cageforge-cli profile list --saved
-cageforge-cli explain --saved review
-```
-
-`profile` shows your directory. `save` copies the whole file there.
-The original stays in place. Choose a new name to keep both versions.
-To update the saved copy, repeat the save command with `--replace`.
-Template names and Windows device names are reserved. Unset `CAGEFORGE_CONFIG` before you use `--saved`.
+Use a single source for your settings. Point `--config` or `CAGEFORGE_CONFIG` to the file.
+The CLI reads the file on each invocation.
 
 ## Inspect and export profiles
 

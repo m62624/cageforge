@@ -1,6 +1,6 @@
 Use {cli} profile list to list the templates. Use profile show NAME
-to inspect one. Use profile export NAME to copy its TOML. Select the saved
-document with --config FILE.
+to inspect one. Use profile export NAME to copy its TOML. Select the
+exported file with --config FILE.
 
 Use --read PATH, --read-write PATH and --deny PATH for inline rules. Each
 option takes one path. Repeat an option to select more paths. A deny also
