@@ -1,14 +1,10 @@
 # Run from the folder that contains job.log. Expect matching lines with their line numbers.
 default_profile = "errors"
 
-[profiles.errors]
-workspace_roots = { "." = true }
-
 [profiles.errors.filesystem]
-mode = "restricted"
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "read" },
+system = "standard"
+paths = [
+  { path = ".", access = "read" },
 ]
 
 [profiles.errors.network]

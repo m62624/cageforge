@@ -163,7 +163,7 @@ pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
             "Preview the default profile from a trusted file.",
         )?;
         page.entry(
-            &format!("{CLI_NAME} explain --preset build -- tool"),
+            &format!("{CLI_NAME} explain --read-write ./dist -- tool"),
             "Preview the build policy without running the program.",
         )?;
         page.entry(

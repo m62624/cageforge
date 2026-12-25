@@ -7,7 +7,7 @@ use super::{
 use cageforge_backend_api::BackendRequest;
 use cageforge_command::{CommandSpec, EnvironmentSpec, StdioMode, StdioSpec};
 use cageforge_policy::{
-    AccessMode, FilesystemPolicy, FilesystemRule, NetworkPolicy, PathSelector, WindowsNamedPipeMode,
+    Access, FilesystemPolicy, FilesystemRule, NetworkPolicy, PathSelector, WindowsNamedPipeMode,
 };
 use std::{
     fs,
@@ -195,11 +195,11 @@ fn grant_reader(
         )
         .unwrap();
     let filesystem = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+        FilesystemRule::new(PathSelector::runtime(), Access::Read),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
         FilesystemRule::new(
             PathSelector::absolute(files[own].clone()).unwrap(),
-            AccessMode::Read,
+            Access::Read,
         ),
     ]);
     let network = network
@@ -252,8 +252,8 @@ fn native_applications_initialize_on_launch_unique_desktops() {
         let exe = work.join("desktop-name.exe");
         fs::copy(env!("CARGO_BIN_EXE_cageforge-windows-test-fixture"), &exe).unwrap();
         let filesystem = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
         ]);
         let command = CommandSpec::new(exe)
             .unwrap()
@@ -364,11 +364,11 @@ fn waiting_reader(
         ])
         .unwrap();
     let filesystem = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+        FilesystemRule::new(PathSelector::runtime(), Access::Read),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
         FilesystemRule::new(
             PathSelector::absolute(file.parent().unwrap()).unwrap(),
-            AccessMode::Read,
+            Access::Read,
         ),
     ]);
     let (request, effective, context) = request_with_filesystem_environment(

@@ -199,16 +199,25 @@ mod host {
 use std::ffi::OsString;
 use std::io::{self, Write};
 
-use cageforge::{Cageforge, FilesystemTarget, LaunchPlan, Preset, Sandbox};
+use cageforge::{
+    Access, CONFIG_TEMPLATES, Cageforge, FilesystemTarget, LaunchPlan, Sandbox, SystemPaths, Temp,
+};
 
 use crate::presentation::{MessageStyle, Presentation};
 use crate::{CliError, ProfileCommand, RunArgs};
 
-fn preset(name: &str) -> Result<Preset, CliError> {
-    Preset::ALL
-        .into_iter()
-        .find(|item| item.name() == name)
+fn template(name: &str) -> Result<(&'static str, &'static str), CliError> {
+    CONFIG_TEMPLATES
+        .iter()
+        .copied()
+        .find(|(key, _)| *key == name)
         .ok_or(CliError::InvalidOptions)
+}
+
+fn template_description(document: &str) -> Result<String, CliError> {
+    let config = cageforge::Config::from_toml(document)?;
+    let profile = config.resolve_default()?;
+    Ok(profile.description().unwrap_or_default().to_owned())
 }
 
 pub(crate) fn profile(
@@ -235,26 +244,28 @@ pub(crate) fn profile(
             crate::saved::list(&mut out, limit, after.as_deref())?;
         }
         ProfileCommand::List { saved: false, .. } => {
-            for item in Preset::ALL {
+            for (name, document) in CONFIG_TEMPLATES {
+                let description = template_description(document)?;
                 writeln!(
                     out,
                     "{} {}",
-                    MessageStyle::Info.paint(&format!("{:<16}", item.name())),
-                    item.description()
+                    MessageStyle::Info.paint(&format!("{name:<16}")),
+                    description
                 )?;
             }
         }
         ProfileCommand::Show { name } => {
-            let item = preset(&name)?;
+            let (name, document) = template(&name)?;
+            let description = template_description(document)?;
             writeln!(
                 out,
                 "{} · {}\n\n{}",
-                MessageStyle::Info.paint(item.name()),
-                item.description(),
-                item.toml()
+                MessageStyle::Info.paint(name),
+                description,
+                document
             )?;
         }
-        ProfileCommand::Export { name } => write!(out, "{}", preset(&name)?.toml())?,
+        ProfileCommand::Export { name } => write!(out, "{}", template(&name)?.1)?,
     }
     Ok(0)
 }
@@ -264,11 +275,12 @@ pub(crate) fn has_overrides(args: &RunArgs) -> bool {
     if args.windows_os_pipes || args.windows_os_sockets {
         return true;
     }
-    args.system_access.is_some()
+    args.system.is_some()
         || !args.system_path.is_empty()
-        || args.preset.is_some()
+        || args.temp.is_some()
+        || !args.deny.is_empty()
         || !args.read.is_empty()
-        || !args.write.is_empty()
+        || !args.read_write.is_empty()
         || !args.net.is_empty()
         || !args.env.is_empty()
 }
@@ -279,13 +291,24 @@ pub(crate) fn backend_mode(value: &str) -> Result<cageforge::WindowsBackendMode,
 }
 
 pub(crate) fn builtin(args: &RunArgs) -> Result<Sandbox, CliError> {
-    let selected = args
-        .preset
-        .as_deref()
-        .map(preset)
-        .transpose()?
-        .unwrap_or(Preset::Standard);
-    let mut builder = Cageforge::builder().preset(selected);
+    let system = if !args.system_path.is_empty() {
+        SystemPaths::custom(&args.system_path)
+    } else if args.system.as_deref() == Some("minimal") {
+        SystemPaths::Minimal
+    } else {
+        SystemPaths::Standard
+    };
+    let temp = if args.temp.as_deref() == Some("private") {
+        Temp::Private
+    } else {
+        Temp::Disabled
+    };
+    let mut builder = Cageforge::builder()
+        .system(system)
+        .temp(temp)
+        .paths(&args.read, Access::Read)
+        .paths(&args.read_write, Access::ReadWrite)
+        .paths(&args.deny, Access::Deny);
     #[cfg(target_os = "windows")]
     {
         let mode = args
@@ -297,7 +320,8 @@ pub(crate) fn builtin(args: &RunArgs) -> Result<Sandbox, CliError> {
         let has_pattern = args
             .read
             .iter()
-            .chain(&args.write)
+            .chain(&args.read_write)
+            .chain(&args.deny)
             .chain(&args.system_path)
             .any(|path| {
                 path.components().any(|part| match part {
@@ -313,19 +337,6 @@ pub(crate) fn builtin(args: &RunArgs) -> Result<Sandbox, CliError> {
             return Err(cageforge::WindowsBackendError::MxcGlobUnsupported.into());
         }
         builder = builder.windows_backend(mode);
-    }
-    if let Some(value) = args.system_access.as_deref() {
-        builder = builder
-            .system_access(cageforge::SystemAccess::named(value).ok_or(CliError::InvalidOptions)?);
-    }
-    for path in &args.system_path {
-        builder = builder.system_read(path);
-    }
-    for path in &args.read {
-        builder = builder.read(path);
-    }
-    for path in &args.write {
-        builder = builder.write(path);
     }
     for domain in &args.net {
         builder = builder.net(domain);
@@ -362,27 +373,56 @@ pub(crate) fn probe_program() -> Result<OsString, CliError> {
     }
 }
 
+/// Show only metadata here. Do not resolve other profiles or print command values.
+pub(crate) fn profile_overview(
+    config: &cageforge::Config,
+    platform: cageforge::PlatformId,
+    presentation: &Presentation,
+) -> Result<(), CliError> {
+    let mut out = presentation.terminal_stdout().lock();
+    let default = config.default_profile_name();
+    writeln!(out, "{}", MessageStyle::Info.paint("Profiles"))?;
+    for (name, text) in config.profile_descriptions(Some(platform)) {
+        write!(out, "  {name}")?;
+        if default == Some(name) {
+            write!(out, " (default)")?;
+        }
+        if let Some(text) = text.filter(|s| !s.trim().is_empty()) {
+            write!(out, "  {text}")?;
+        }
+        writeln!(out)?;
+    }
+    if default.is_none() {
+        writeln!(
+            out,
+            "Select a profile with --profile NAME or set default_profile in the TOML file."
+        )?;
+    } else {
+        writeln!(out)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn explain(
     plan: &LaunchPlan,
     policy_only: bool,
-    source: Option<&cageforge::ProfileSourceContext>,
-    preset_name: Option<&str>,
+    source: Option<&cageforge::ResolvedProfile>,
     presentation: &Presentation,
 ) -> Result<i32, CliError> {
     let mut out = presentation.terminal_stdout().lock();
     let label = MessageStyle::Info.paint("Source");
-    if let Some(source) = source {
+    if let Some(profile) = source {
+        let source = profile.source_context();
         write!(out, "{label}        TOML profile {:?}", source.profile())?;
         if let Some(path) = source.config_path() {
             write!(out, " in {path:?}")?;
         }
         writeln!(out)?;
+        if let Some(text) = profile.description().filter(|s| !s.trim().is_empty()) {
+            writeln!(out, "{}   {text}", MessageStyle::Info.paint("Description"))?;
+        }
     } else {
-        writeln!(
-            out,
-            "{label}        Built-in preset {:?}",
-            preset_name.unwrap_or(Preset::Standard.name())
-        )?;
+        writeln!(out, "{label}        Command line")?;
     }
     #[cfg(target_os = "windows")]
     writeln!(
@@ -413,7 +453,7 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
         writeln!(out)?;
     }
     for root in context.workspace_roots() {
-        writeln!(out, "Workspace     {root:?}")?;
+        writeln!(out, "Path base     {root:?}")?;
     }
     if let Some(cwd) = command.working_directory().or(context.current_directory()) {
         writeln!(out, "Directory     {cwd:?}")?;
@@ -426,7 +466,8 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
         env.filters().len()
     )?;
     writeln!(out, "Stdin         {:?}", command.stdio().stdin())?;
-    writeln!(out, "System files  {:?}", plan.system_access())?;
+    writeln!(out, "System files  {:?}", plan.system())?;
+    writeln!(out, "Temp          {:?}", plan.temp())?;
     let approval = plan.approval().mode();
     writeln!(out, "Approval      {approval:?}")?;
     if matches!(
@@ -577,12 +618,7 @@ pub(crate) fn doctor(
         }
         .map_err(|e| config.report_error(e))?
     } else {
-        args.preset
-            .as_deref()
-            .map(preset)
-            .transpose()?
-            .unwrap_or(Preset::Standard)
-            .resolve()?
+        cageforge::Config::from_toml("[profiles.default]")?.resolve("default")?
     };
     let mut out = presentation.terminal_stdout().lock();
     writeln!(
@@ -591,7 +627,8 @@ pub(crate) fn doctor(
         std::env::consts::OS,
         std::env::consts::ARCH
     )?;
-    writeln!(out, "System files: {:?}", profile.system_access())?;
+    writeln!(out, "System files: {:?}", profile.system())?;
+    writeln!(out, "Temp: {:?}", profile.temp())?;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     host::diagnose(&mut out)?;
     #[cfg(target_os = "windows")]

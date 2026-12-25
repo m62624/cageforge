@@ -155,8 +155,7 @@ def offline(cli, root, work):
     (work / "project").mkdir()
     (work / "generated").mkdir()
     run_example(cli, root, work, "workspace-development",
-                "echo ok >artifact && echo verified", "echo ok>artifact && echo verified",
-                replacements=[("/work/shared", work), ("/work/generated", work / "generated")])
+                "echo ok >artifact && echo verified", "echo ok>artifact && echo verified")
     assert (work / "project/artifact").read_text().strip() == "ok"
 
     site = root / "runtime"
@@ -339,9 +338,7 @@ def network(cli, root, work):
     (work / "cache").mkdir()
     (work / "artifacts").mkdir()
     run_example(cli, root, work, "profile-inheritance",
-                'printf "%s\\n" "$CI_JOB"', "echo %CI_JOB%", expected="cageforge",
-                replacements=[("/work/project", work), ("/work/cache", work / "cache"),
-                              ("/work/artifacts", work / "artifacts")])
+                'printf "%s\\n" "$CI_JOB"', "echo %CI_JOB%", expected="cageforge")
     run_example(cli, root, work, "permission-inheritance", "echo verified", "echo verified",
                 approve=not WINDOWS)
     # The all-fields references use host paths and a sample command. Provide

@@ -118,7 +118,9 @@ Use only files you trust.
 - `run` starts the command. Use `--` to supply a program or replace the one in the file.
 
 The current directory determines the workspace. The file location does not change it.
-Use `--profile` to select a profile inside the file.
+Set `default_profile` at the top of your file. Use `--profile NAME` to override it.
+`explain` lists the profiles and describes the default. Select one name to see
+only its permissions. Each profile can have a one-line description of up to 160 characters.
 Keep permission changes in the file when you use `--config`.
 An explicit path takes priority over `CAGEFORGE_CONFIG`.
 
@@ -158,10 +160,18 @@ A child process cannot use the parent’s proxy route.
 
 ## Custom profiles
 
-Append these sections to `base.toml`. Each profile changes one tool's settings.
+Save this file as `base.toml`. Each profile changes one tool's settings.
 The example lets Cargo write in `target`. Create that directory before use.
 
 ```toml
+default_profile = "standard"
+
+[profiles.standard]
+description = "Read the project offline"
+
+[profiles.standard.filesystem]
+paths = [{ path = ".", access = "read" }]
+
 [profiles.python]
 inherits = ["standard"]
 [profiles.python.command]
@@ -176,7 +186,7 @@ environment.set.NODE_DISABLE_COMPILE_CACHE = "1"
 
 [profiles.rust]
 inherits = ["standard"]
-filesystem.rules = [{ target = "workspace", path = "target", access = "write" }]
+filesystem.paths = [{ path = "target", access = "read-write" }]
 [profiles.rust.command]
 program = "cargo"
 environment.set.CARGO_NET_OFFLINE = "true"

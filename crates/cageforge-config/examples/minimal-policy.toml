@@ -1,17 +1,15 @@
-# This policy allows workspace reads. The built-in minimal preset allows only runtime files.
-# The dot selects the launch directory. The workspace-root rule below grants read access.
+# Minimal selects the system files. It does not grant project access.
+# The dot selects the launch directory. The explicit rule below grants read access.
 # Supply the program after --. This file has no default command.
 default_profile = "read-only"
 
 [profiles.read-only]
-workspace_roots = { "." = true }
 description = "Read project files and deny outbound networking"
 
 [profiles.read-only.filesystem]
-mode = "restricted"
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "read" },
+system = "minimal"
+paths = [
+  { path = ".", access = "read" },
 ]
 
 [profiles.read-only.network]

@@ -3,13 +3,16 @@
 //! Resolve a profile once for a host, then derive its approval request from
 //! the same paths, environment and policy ceiling as the base composition.
 
-use crate::runtime::{bind_policy, platform_minimal_root, runtime_context};
+use crate::runtime::{bind_policy, checked_context, runtime_context};
 use crate::{
-    AccessMode, EffectiveSandbox, FilesystemRule, PathResolutionContext, PathSelector,
-    PermissionMode, PolicyCeiling, PreflightAccessError, PreflightError, PreflightIdentity,
-    PreflightPlan, ResolvedProfile, RuntimeInputError,
+    Config, EffectiveSandbox, PathResolutionContext, PermissionMode, PlatformId, PolicyCeiling,
+    PreflightAccessError, PreflightError, PreflightIdentity, PreflightPlan, ResolvedProfile,
+    RunError, RuntimeInputError, Sandbox,
 };
 use std::path::Path;
+
+/// A trusted configuration before platform and profile selection.
+pub struct ProfileFile(pub(crate) Config);
 
 /// Host paths and effective policy for a resolved TOML profile.
 /// Creating these inputs neither grants permissions nor starts a process.
@@ -20,8 +23,17 @@ pub struct ProfileInputs<'a> {
     ceiling: PolicyCeiling,
 }
 
+impl ProfileFile {
+    /// Select a profile and bind relative paths to the current directory.
+    pub fn profile(&self, name: &str) -> Result<Sandbox, RunError> {
+        let platform = PlatformId::current().map_err(PreflightError::from)?;
+        let profile = self.0.resolve_for_platform(name, platform)?;
+        Sandbox::from_profile(&profile, &std::env::current_dir()?, None)
+    }
+}
+
 impl<'a> ProfileInputs<'a> {
-    /// Resolves workspace roots against an absolute host directory.
+    /// Resolves relative paths against an absolute host directory.
     /// A runtime-only profile defaults to the system runtime directory.
     /// Pass `None` for the platform's default minimal root. On Linux the
     /// runtime aliases also apply when the host supplies a custom root.
@@ -30,31 +42,23 @@ impl<'a> ProfileInputs<'a> {
         current_directory: &Path,
         minimal_path: Option<&Path>,
     ) -> Result<Self, RuntimeInputError> {
-        let workspace_roots = profile.resolve_workspace_roots(current_directory)?;
+        // A relative path has a base, not an implicit read grant.
+        let roots = [current_directory.to_owned()];
         let context = runtime_context(
             current_directory,
-            &workspace_roots,
+            &roots,
             minimal_path,
             profile.executable_roots(),
-            profile.system_access(),
-            profile.system_paths(),
+            profile.system(),
         )?;
-        // An exported minimal preset must work like SandboxBuilder. Resolve
-        // workspace roots first. Keep explicit command directories unchanged.
-        let runtime_read = FilesystemRule::new(PathSelector::runtime(), AccessMode::Read);
-        let context = if profile
-            .command()
-            .and_then(|cmd| cmd.working_directory())
-            .is_none()
-            && profile.policy().filesystem().entries() == [runtime_read]
-        {
-            let start = minimal_path
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| platform_minimal_root(current_directory));
-            context.with_current_directory(start)?
-        } else {
-            context
-        };
+        let context = checked_context(
+            profile.policy(),
+            context,
+            profile
+                .command()
+                .and_then(|cmd| cmd.working_directory())
+                .is_some(),
+        )?;
         let environment = profile
             .command()
             .map(|command| command.environment().clone())
@@ -62,7 +66,7 @@ impl<'a> ProfileInputs<'a> {
         let (effective, ceiling) = bind_policy(
             profile.policy(),
             &environment,
-            &workspace_roots,
+            &roots,
             profile.approval().mode(),
         )?;
         // A profile can inherit a glob. Check the composed policy before

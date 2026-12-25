@@ -27,8 +27,8 @@ fn usage_guidance_follows_the_command_without_repeating_values() {
         ("run", "-- before a program"),
         ("check", "--config sandbox.toml"),
         ("explain", "--config sandbox.toml"),
-        ("profile show", "profile show standard"),
-        ("profile export", "profile export standard"),
+        ("profile show", "profile show read-only"),
+        ("profile export", "profile export read-only"),
         ("permissions revoke", "permissions revoke --id GRANT_ID"),
         ("manual", "manual --help"),
         ("doctor", "doctor --help"),
@@ -62,7 +62,7 @@ fn inspection_colors_are_optional_and_exports_stay_plain() {
         String::from_utf8(result.stdout).unwrap()
     };
     for args in [
-        &["explain", "--preset", "build"][..],
+        &["explain", "--system", "minimal"][..],
         &["profile", "list"],
         &["profile", "show", "build"],
     ] {
@@ -88,7 +88,11 @@ fn inspection_colors_are_optional_and_exports_stay_plain() {
 fn explain_identifies_the_policy_source_and_requires_explicit_file_selection() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("private.toml");
-    std::fs::write(&path, cageforge::Preset::Build.toml()).unwrap();
+    std::fs::write(
+        &path,
+        include_str!("../../../cageforge-config/examples/build.toml"),
+    )
+    .unwrap();
     let explain = || {
         let mut command = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"));
         command
@@ -99,10 +103,21 @@ fn explain_identifies_the_policy_source_and_requires_explicit_file_selection() {
     };
     let default = explain().output().unwrap();
     assert!(default.status.success(), "{default:?}");
-    assert!(String::from_utf8_lossy(&default.stdout).contains("Built-in preset \"standard\""));
-    let built_in = explain().args(["--preset", "build"]).output().unwrap();
-    assert!(built_in.status.success());
-    assert!(String::from_utf8_lossy(&built_in.stdout).contains("Built-in preset \"build\""));
+    assert!(String::from_utf8_lossy(&default.stdout).contains("Command line"));
+    for &(name, source) in cageforge::CONFIG_TEMPLATES {
+        let export = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .args(["profile", "export", name])
+            .output()
+            .unwrap();
+        assert!(export.status.success(), "{name}: {export:?}");
+        assert_eq!(
+            String::from_utf8(export.stdout)
+                .unwrap()
+                .replace("\r\n", "\n")
+                .trim(),
+            source.replace("\r\n", "\n").trim()
+        );
+    }
     let file = explain().arg("--config").arg(&path).output().unwrap();
     assert!(file.status.success(), "{file:?}");
     let text = String::from_utf8_lossy(&file.stdout);
@@ -128,7 +143,7 @@ fn documented_tool_profiles_are_file_only_and_preserve_permissions() {
     use cageforge::{
         EnvironmentSpec,
         FilesystemDecision::{Deny, Read, Write},
-        NetworkMode, PermissionMode, Preset, Sandbox,
+        NetworkMode, PermissionMode, Sandbox,
     };
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -141,7 +156,7 @@ fn documented_tool_profiles_are_file_only_and_preserve_permissions() {
         .split_once("```")
         .unwrap()
         .0;
-    let config = Config::from_toml(&format!("{}\n{examples}", Preset::Standard.toml())).unwrap();
+    let config = Config::from_toml(examples).unwrap();
     for (name, program, key, value, target) in [
         ("python", "python3", "PYTHONDONTWRITEBYTECODE", "1", Read),
         ("node", "node", "NODE_DISABLE_COMPILE_CACHE", "1", Read),
@@ -183,9 +198,9 @@ fn documented_tool_profiles_are_file_only_and_preserve_permissions() {
         assert_ne!(access(plan.context().current_directory().unwrap()), Deny);
 
         let writable = cageforge::Cageforge::builder()
-            .workspace(root)
+            .current_dir(root)
             .env(key, value)
-            .write(".")
+            .path(root, cageforge::Access::ReadWrite)
             .build()
             .unwrap()
             .command("tool")
@@ -215,11 +230,10 @@ fn explain_previews_host_approval_without_authorizing_run_or_check() {
     let store = dir.path().join("unused.json");
     for mode in ["on-demand", "preflight-and-on-demand"] {
         let toml = format!(
-            r#"{}
+            r#"default_profile = "standard"
 [profiles.standard.approval]
 mode = "{mode}"
 "#,
-            cageforge::Preset::Standard.toml()
         );
         std::fs::write(&path, toml).unwrap();
         let cli = |operation: &str| {

@@ -6,14 +6,10 @@
 # that do not need custom runtime limits can omit the entire `gateway` table.
 default_profile = "restricted-network"
 
-[profiles.gateway-base]
-workspace_roots = { "." = true }
-
 [profiles.gateway-base.filesystem]
-mode = "restricted"
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "read" },
+system = "standard"
+paths = [
+  { path = ".", access = "read" },
 ]
 
 [profiles.gateway-base.network]

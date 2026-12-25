@@ -27,8 +27,6 @@ mod launch;
 mod native;
 mod preflight;
 #[cfg(feature = "config")]
-mod preset;
-#[cfg(feature = "config")]
 mod profile;
 mod runtime;
 mod session;
@@ -54,8 +52,6 @@ pub use native::{
 pub use native::{NativeSandboxConfig, native_sandbox_with};
 #[cfg(feature = "config")]
 pub use native::{config_diagnostic_for_runtime_failure, native_diagnostic_report_with_source};
-#[cfg(feature = "config")]
-pub use preset::{Preset, ProfileFile};
 
 pub use cageforge_backend_api::*;
 pub use cageforge_command::*;
@@ -79,7 +75,7 @@ pub use preflight::{
     AuthorizedPlan, PermissionEscalationPlan, PreflightIdentity, PreflightPlan, sha256_digest,
 };
 #[cfg(feature = "config")]
-pub use profile::ProfileInputs;
+pub use profile::{ProfileFile, ProfileInputs};
 pub use session::{BackendSession, OneShot, Session};
 
 #[cfg(feature = "config")]

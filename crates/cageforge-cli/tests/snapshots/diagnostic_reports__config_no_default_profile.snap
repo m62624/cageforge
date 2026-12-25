@@ -2,14 +2,14 @@
 source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
-[missing_default_profile] No default profile is configured.
+[missing_default_profile] Set default_profile in the TOML file or select a profile by name.
   stage: resolve profile
 
 JSON:
 {
   "category": "configuration",
   "code": "missing_default_profile",
-  "message": "No default profile is configured.",
+  "message": "Set default_profile in the TOML file or select a profile by name.",
   "schema_version": 1,
   "severity": "error",
   "stage": "config_resolve"

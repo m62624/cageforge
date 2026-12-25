@@ -10,8 +10,8 @@ use cageforge_backend_api::{
 };
 use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec, StdioMode, StdioSpec};
 use cageforge_policy::{
-    AccessMode, ConnectionAuthorization, DomainAccess, DomainMode, FilesystemDecision,
-    FilesystemMode, FilesystemPolicy, FilesystemRule, NetworkDecision, NetworkMode, NetworkPolicy,
+    Access, ConnectionAuthorization, DomainAccess, DomainMode, FilesystemDecision, FilesystemMode,
+    FilesystemPolicy, FilesystemRule, NetworkDecision, NetworkMode, NetworkPolicy,
     PathResolutionContext, PathSelector, ResolvedNetworkTarget, UnixSocketMode,
 };
 use cageforge_policy_compose::{
@@ -100,10 +100,10 @@ fn native_path_string(path: &str) -> String {
 
 fn effective_request() -> (CommandRequest, cageforge_policy_compose::EffectiveSandbox) {
     let filesystem = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write)
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite)
             .with_read_only_subpath(PathSelector::workspace("secrets").unwrap())
             .unwrap(),
-        FilesystemRule::workspace_glob("**/*.secret", AccessMode::Deny).unwrap(),
+        FilesystemRule::workspace_glob("**/*.secret", Access::Deny).unwrap(),
     ])
     .with_glob_scan_max_depth(std::num::NonZeroUsize::new(8).unwrap())
     .unwrap();
@@ -226,7 +226,7 @@ fn prepared_request_exposes_complete_native_lowering_inputs() {
         layer
             .entries()
             .iter()
-            .any(|rule| rule.access() == AccessMode::Write)
+            .any(|rule| rule.access() == Access::ReadWrite)
     }));
     assert!(filesystem_layers.iter().any(|layer| {
         layer
@@ -649,11 +649,10 @@ fn required_capabilities_cover_external_enforcement_modes() {
 
 #[test]
 fn workspace_globs_require_workspace_scope_support() {
-    let filesystem = FilesystemPolicy::restricted([FilesystemRule::workspace_glob(
-        "secrets/**",
-        AccessMode::Deny,
-    )
-    .unwrap()]);
+    let filesystem =
+        FilesystemPolicy::restricted([
+            FilesystemRule::workspace_glob("secrets/**", Access::Deny).unwrap()
+        ]);
     let requested = cageforge_policy::SandboxPolicy::new(
         filesystem,
         cageforge_policy::NetworkPolicy::disabled(),
@@ -693,17 +692,17 @@ fn every_filesystem_scope_kind_requires_its_own_capability() {
     let filesystem = FilesystemPolicy::restricted([
         FilesystemRule::new(
             PathSelector::absolute(native_path("/workspace")).unwrap(),
-            AccessMode::Write,
+            Access::ReadWrite,
         )
         .with_read_only_subpath(PathSelector::root())
         .unwrap(),
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write)
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite)
             .with_read_only_subpath(PathSelector::runtime())
             .unwrap(),
-        FilesystemRule::new(PathSelector::tmpdir(), AccessMode::Write)
+        FilesystemRule::new(PathSelector::tmpdir(), Access::ReadWrite)
             .with_read_only_subpath(PathSelector::slash_tmp())
             .unwrap(),
-        FilesystemRule::absolute_glob(native_path_string("/outside/*.secret"), AccessMode::Deny)
+        FilesystemRule::absolute_glob(native_path_string("/outside/*.secret"), Access::Deny)
             .unwrap(),
     ]);
     let requested = cageforge_policy::SandboxPolicy::new(

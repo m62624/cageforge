@@ -15,19 +15,6 @@ pub(crate) fn bind_policy(
     roots: &[PathBuf],
     mode: PermissionMode,
 ) -> Result<(EffectiveSandbox, PolicyCeiling), RuntimeInputError> {
-    // A workspace can default to the caller's directory. Never expand a
-    // workspace-wide grant to a whole volume, even in a multi-root profile.
-    if roots.iter().any(|root| root.parent().is_none()) {
-        let workspace = crate::FilesystemTarget::Scope(crate::PathSelector::workspace_root());
-        if policy
-            .filesystem()
-            .entries()
-            .iter()
-            .any(|entry| entry.target() == &workspace && entry.access().can_read())
-        {
-            return Err(RuntimeInputError::WorkspaceAtRoot);
-        }
-    }
     let outer = if matches!(
         mode,
         PermissionMode::OnDemand | PermissionMode::PreflightAndOnDemand
@@ -168,23 +155,23 @@ pub(crate) fn runtime_context(
     workspace_roots: &[PathBuf],
     minimal_path: Option<&Path>,
     executable_roots: &[PathBuf],
-    access: crate::SystemAccess,
-    system_paths: &[PathBuf],
+    system: &crate::SystemPaths,
 ) -> Result<PathResolutionContext, PolicyError> {
     let mut context = PathResolutionContext::new()
         .with_root(platform_root(current_directory))?
         .with_current_directory(current_directory.to_path_buf())?;
-    if access != crate::SystemAccess::Custom || minimal_path.is_some() {
+    if let crate::SystemPaths::Custom(paths) = system {
+        for path in paths {
+            context = context.with_minimal_path(path)?;
+        }
+    } else {
         context = context.with_minimal_path(
             minimal_path
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| platform_minimal_root(current_directory)),
         )?;
     }
-    for path in system_paths {
-        context = context.with_minimal_path(path)?;
-    }
-    if access == crate::SystemAccess::Standard {
+    if *system == crate::SystemPaths::Standard {
         for path in standard_paths() {
             if path.is_dir() || path.is_file() {
                 context = context.with_minimal_path(path)?;
@@ -192,27 +179,62 @@ pub(crate) fn runtime_context(
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        context = context
-            .with_tmpdir(std::env::temp_dir())?
-            .with_slash_tmp(PathBuf::from("/tmp"))?;
-    }
     #[cfg(target_os = "linux")]
-    if access != crate::SystemAccess::Custom {
+    if !matches!(system, crate::SystemPaths::Custom(_)) {
         for path in crate::linux_minimal_runtime_aliases() {
             context = context.with_minimal_path(path)?;
         }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        context = context.with_tmpdir(std::env::temp_dir())?;
     }
     for root in workspace_roots {
         context = context.with_workspace_root(root)?;
     }
     for root in executable_roots {
         context = context.with_executable_root(root)?;
+    }
+    Ok(context)
+}
+
+// Validate resolved selectors, including relative paths and inherited rules.
+// This compares declarations only. Native preparation checks file identities.
+pub(crate) fn checked_context(
+    policy: &SandboxPolicy,
+    context: PathResolutionContext,
+    explicit_cwd: bool,
+) -> Result<PathResolutionContext, RuntimeInputError> {
+    use crate::{FilesystemDecision, FilesystemTarget, is_within};
+    let fs = policy.filesystem();
+    for rule in fs.entries().iter().filter(|rule| rule.access().can_read()) {
+        let FilesystemTarget::Scope(scope) = rule.target() else {
+            continue;
+        };
+        for path in scope.resolve(&context) {
+            if path.parent().is_none() {
+                return Err(RuntimeInputError::FilesystemRoot);
+            }
+            if rule.access().can_write()
+                && context
+                    .minimal_paths()
+                    .iter()
+                    .any(|system| is_within(&path, system) || is_within(system, &path))
+            {
+                return Err(RuntimeInputError::SystemWrite);
+            }
+        }
+    }
+    if !explicit_cwd
+        && let Some(cwd) = context.current_directory()
+        && fs.access_for_path(cwd, &context)? == FilesystemDecision::Deny
+    {
+        // The base for relative rules stays fixed even when the process must
+        // start elsewhere. Never select the host temp directory as a fallback.
+        if let Some(start) = context
+            .minimal_paths()
+            .iter()
+            .find(|path| path.is_dir())
+            .cloned()
+        {
+            return Ok(context.with_current_directory(start)?);
+        }
     }
     Ok(context)
 }

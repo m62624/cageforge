@@ -6,12 +6,11 @@
 use super::super::error::{ConfigError, invalid_value};
 use super::super::model::{
     RawAccessMode, RawDomainAccess, RawDomainMode, RawDomainRule, RawFilesystem, RawFilesystemMode,
-    RawFilesystemRule, RawFilesystemTarget, RawLocalIpc, RawLocalNetworkAccess,
-    RawMissingPathBehavior, RawNetwork, RawNetworkMode, RawSelector, RawUnixSocketMode,
-    RawUnixSocketRule,
+    RawFilesystemRule, RawLocalIpc, RawLocalNetworkAccess, RawMissingPathBehavior, RawNetwork,
+    RawNetworkMode, RawUnixSocketMode, RawUnixSocketRule,
 };
 use cageforge_policy::{
-    AccessMode, DomainAccess, DomainMode, FilesystemMode, FilesystemPolicy, FilesystemRule,
+    Access, DomainAccess, DomainMode, FilesystemMode, FilesystemPolicy, FilesystemRule,
     FilesystemTarget, LocalIpcEndpoint, LocalNetworkAccess, MissingPathBehavior, NetworkMode,
     NetworkPolicy, PathPattern, PathSelector, SandboxPolicy, UnixSocketMode,
 };
@@ -46,7 +45,16 @@ fn build_filesystem(
         FilesystemMode::Unrestricted => FilesystemPolicy::unrestricted(),
         FilesystemMode::External => FilesystemPolicy::external(),
     };
-    for raw_rule in &raw.rules {
+    if mode == FilesystemMode::Restricted {
+        policy = policy
+            .with_rule(FilesystemRule::new(PathSelector::runtime(), Access::Read))
+            .map_err(|source| ConfigError::Policy {
+                profile: profile.to_owned(),
+                source,
+                context: None,
+            })?;
+    }
+    for raw_rule in &raw.paths {
         let rule = build_filesystem_rule(raw_rule, profile)?;
         policy = policy
             .with_rule(rule)
@@ -102,93 +110,32 @@ fn build_filesystem_rule(
     profile: &str,
 ) -> Result<FilesystemRule, ConfigError> {
     let access = access_mode(raw.access);
-    let target = match raw.target {
-        RawFilesystemTarget::Absolute => {
-            if raw.pattern.is_some() {
-                return Err(invalid_value(
-                    profile,
-                    "filesystem.rules.pattern",
-                    "not allowed for a scope target",
-                ));
-            }
-            FilesystemTarget::Scope(build_selector(
-                &RawSelector {
-                    target: RawFilesystemTarget::Absolute,
-                    path: raw.path.clone(),
-                },
+    let target = match (&raw.path, &raw.glob) {
+        (Some(path), None) => FilesystemTarget::Scope(build_selector(path, profile)?),
+        (None, Some(glob)) => {
+            let pattern = if std::path::Path::new(glob).is_absolute() {
+                PathPattern::absolute(glob)
+            } else {
+                PathPattern::workspace(glob)
+            };
+            FilesystemTarget::Glob(pattern.map_err(|source| ConfigError::Policy {
+                profile: profile.to_owned(),
+                source,
+                context: None,
+            })?)
+        }
+        _ => {
+            return Err(invalid_value(
                 profile,
-                "filesystem.rules.path",
-            )?)
-        }
-        RawFilesystemTarget::Workspace
-        | RawFilesystemTarget::WorkspaceRoot
-        | RawFilesystemTarget::Root
-        | RawFilesystemTarget::Runtime
-        | RawFilesystemTarget::Tmpdir
-        | RawFilesystemTarget::SlashTmp => {
-            if raw.pattern.is_some() {
-                return Err(invalid_value(
-                    profile,
-                    "filesystem.rules.pattern",
-                    "not allowed for a scope target",
-                ));
-            }
-            FilesystemTarget::Scope(build_selector(
-                &RawSelector {
-                    target: raw.target,
-                    path: raw.path.clone(),
-                },
-                profile,
-                "filesystem.rules.path",
-            )?)
-        }
-        RawFilesystemTarget::AbsoluteGlob => {
-            if raw.path.is_some() {
-                return Err(invalid_value(
-                    profile,
-                    "filesystem.rules.path",
-                    "not allowed for a glob target",
-                ));
-            }
-            FilesystemTarget::Glob(
-                PathPattern::absolute(required_string(
-                    raw.pattern.as_deref(),
-                    profile,
-                    "filesystem.rules.pattern",
-                )?)
-                .map_err(|source| ConfigError::Policy {
-                    profile: profile.to_owned(),
-                    source,
-                    context: None,
-                })?,
-            )
-        }
-        RawFilesystemTarget::WorkspaceGlob => {
-            if raw.path.is_some() {
-                return Err(invalid_value(
-                    profile,
-                    "filesystem.rules.path",
-                    "not allowed for a glob target",
-                ));
-            }
-            FilesystemTarget::Glob(
-                PathPattern::workspace(required_string(
-                    raw.pattern.as_deref(),
-                    profile,
-                    "filesystem.rules.pattern",
-                )?)
-                .map_err(|source| ConfigError::Policy {
-                    profile: profile.to_owned(),
-                    source,
-                    context: None,
-                })?,
-            )
+                "filesystem.paths",
+                "specify exactly one path or glob",
+            ));
         }
     };
     if matches!(&target, FilesystemTarget::Glob(_)) && raw.missing_path.is_some() {
         return Err(invalid_value(
             profile,
-            "filesystem.rules.missing_path",
+            "filesystem.paths.missing_path",
             "not allowed for a glob target",
         ));
     }
@@ -207,11 +154,7 @@ fn build_filesystem_rule(
     }
     for selector in &raw.read_only_subpaths {
         rule = rule
-            .with_read_only_subpath(build_selector(
-                selector,
-                profile,
-                "filesystem.rules.read_only_subpaths",
-            )?)
+            .with_read_only_subpath(build_selector(selector, profile)?)
             .map_err(|source| ConfigError::Policy {
                 profile: profile.to_owned(),
                 source,
@@ -221,56 +164,14 @@ fn build_filesystem_rule(
     Ok(rule)
 }
 
-fn build_selector(
-    raw: &RawSelector,
-    profile: &str,
-    field: &str,
-) -> Result<PathSelector, ConfigError> {
-    let path = || raw.path.clone().map(PathBuf::from);
-    let require_path = || path().ok_or_else(|| invalid_value(profile, field, "path is required"));
-    let reject_path = || {
-        if raw.path.is_some() {
-            Err(invalid_value(
-                profile,
-                field,
-                "path is not allowed for this target",
-            ))
-        } else {
-            Ok(())
-        }
+fn build_selector(raw: &str, profile: &str) -> Result<PathSelector, ConfigError> {
+    let path = PathBuf::from(raw);
+    let selector = if path.is_absolute() {
+        PathSelector::absolute(path)
+    } else {
+        PathSelector::workspace(path)
     };
-    let result = match raw.target {
-        RawFilesystemTarget::Absolute => PathSelector::absolute(require_path()?),
-        RawFilesystemTarget::Workspace => PathSelector::workspace(require_path()?),
-        RawFilesystemTarget::WorkspaceRoot => {
-            reject_path()?;
-            Ok(PathSelector::workspace_root())
-        }
-        RawFilesystemTarget::Root => {
-            reject_path()?;
-            Ok(PathSelector::root())
-        }
-        RawFilesystemTarget::Runtime => {
-            reject_path()?;
-            Ok(PathSelector::runtime())
-        }
-        RawFilesystemTarget::Tmpdir => {
-            reject_path()?;
-            Ok(PathSelector::tmpdir())
-        }
-        RawFilesystemTarget::SlashTmp => {
-            reject_path()?;
-            Ok(PathSelector::slash_tmp())
-        }
-        value => {
-            return Err(invalid_value(
-                profile,
-                field,
-                format!("unsupported selector {value:?}"),
-            ));
-        }
-    };
-    result.map_err(|source| ConfigError::Policy {
+    selector.map_err(|source| ConfigError::Policy {
         profile: profile.to_owned(),
         source,
         context: None,
@@ -402,11 +303,11 @@ fn local_network_access(value: RawLocalNetworkAccess) -> LocalNetworkAccess {
     }
 }
 
-fn access_mode(value: RawAccessMode) -> AccessMode {
+fn access_mode(value: RawAccessMode) -> Access {
     match value {
-        RawAccessMode::Read => AccessMode::Read,
-        RawAccessMode::Write => AccessMode::Write,
-        RawAccessMode::Deny => AccessMode::Deny,
+        RawAccessMode::Read => Access::Read,
+        RawAccessMode::ReadWrite => Access::ReadWrite,
+        RawAccessMode::Deny => Access::Deny,
     }
 }
 
@@ -415,12 +316,4 @@ fn domain_access(value: RawDomainAccess) -> DomainAccess {
         RawDomainAccess::Allow => DomainAccess::Allow,
         RawDomainAccess::Deny => DomainAccess::Deny,
     }
-}
-
-fn required_string<'a>(
-    value: Option<&'a str>,
-    profile: &str,
-    field: &str,
-) -> Result<&'a str, ConfigError> {
-    value.ok_or_else(|| invalid_value(profile, field, "value is required"))
 }

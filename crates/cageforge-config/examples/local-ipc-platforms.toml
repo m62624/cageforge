@@ -4,14 +4,10 @@
 # working directory, executable runtime files, or unrelated filesystem access.
 default_profile = "tool"
 
-[profiles.tool]
-workspace_roots = { "." = true }
-
 [profiles.tool.filesystem]
-mode = "restricted"
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "write" },
+system = "standard"
+paths = [
+  { path = ".", access = "read-write" },
 ]
 
 [profiles.tool.platforms.linux.local_ipc]

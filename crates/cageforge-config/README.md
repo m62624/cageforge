@@ -8,7 +8,9 @@ Resolve a profile to inspect its permissions, command and gateway settings.
 
 ## Find the default profile
 
-The parser accepts a policy without a command. A host can supply the program later.
+Set `default_profile` at the top of the file. An explicit name takes priority.
+Cageforge never selects the first profile by position. Each profile can have
+a one-line description of up to 160 Unicode characters.
 
 ```rust
 use cageforge_config::{Config, ConfigError};
@@ -16,11 +18,15 @@ use cageforge_config::{Config, ConfigError};
 fn main() -> Result<(), ConfigError> {
     let config = Config::from_toml(r#"
         default_profile = "report"
+        [profiles.report]
+        description = "Read the build report"
         [profiles.report.network]
         mode = "disabled"
     "#)?;
     assert_eq!(config.default_profile_name(), Some("report"));
-    assert!(config.resolve_default()?.command().is_none());
+    let report = config.resolve_default()?;
+    assert_eq!(report.description(), Some("Read the build report"));
+    assert!(report.command().is_none());
     Ok(())
 }
 ```

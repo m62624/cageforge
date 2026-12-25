@@ -4,14 +4,10 @@
 # An unsupported policy stops the launch. It never changes the selected backend.
 default_profile = "offline"
 
-[profiles.offline]
-workspace_roots = { "." = true }
-
 [profiles.offline.filesystem]
-mode = "restricted"
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "read" },
+system = "standard"
+paths = [
+  { path = ".", access = "read" },
 ]
 
 # IP access is off. For writes with Unix sockets blocked, select ACL.

@@ -28,7 +28,7 @@ use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec};
 use cageforge_config::Config;
 use cageforge_permissions::PlatformId;
 use cageforge_policy::{
-    AccessMode, DomainAccess, DomainMode, FilesystemPolicy, FilesystemRule, NetworkPolicy,
+    Access, DomainAccess, DomainMode, FilesystemPolicy, FilesystemRule, NetworkPolicy,
     PathResolutionContext, PathSelector, SandboxPolicy, UnixSocketMode,
 };
 use cageforge_policy_compose::{CompositionRequest, PolicyCeiling, compose};
@@ -196,8 +196,8 @@ fn request_with_environment(
     let minimal = workspace.join(".cageforge-test-runtime");
     fs::create_dir_all(&minimal).expect("minimal runtime fixture directory");
     let filesystem = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+        FilesystemRule::new(PathSelector::runtime(), Access::Read),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
     ])
     .with_additional_protected_relative_path(".cageforge-test-protected")
     .expect("protected test path");
@@ -225,8 +225,8 @@ fn request_with_full_filesystem_environment(
     request_with_filesystem_environment(
         workspace,
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
         ]),
         network,
         command,
@@ -1733,8 +1733,8 @@ fn check_concurrent_native_commands(network: NetworkPolicy) {
     let environment = EnvironmentSpec::inherit_core();
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
         ]),
         network
             .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
@@ -1836,9 +1836,9 @@ fn check_directory_listing(network: NetworkPolicy) {
                 ])
                 .unwrap();
             let filesystem = FilesystemPolicy::restricted([
-                FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-                FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
-                FilesystemRule::new(PathSelector::absolute(root).unwrap(), AccessMode::Read),
+                FilesystemRule::new(PathSelector::runtime(), Access::Read),
+                FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
+                FilesystemRule::new(PathSelector::absolute(root).unwrap(), Access::Read),
             ]);
             let (request, effective, context) = request_with_filesystem_environment(
                 workspace,
@@ -1985,21 +1985,21 @@ fn check_read_file_root_and_cleanup(network: NetworkPolicy) {
         );
         let environment = EnvironmentSpec::inherit_core();
         let mut rules = vec![
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
             FilesystemRule::new(
                 PathSelector::absolute(&file).expect("absolute file"),
-                AccessMode::Read,
+                Access::Read,
             ),
             FilesystemRule::new(
                 PathSelector::absolute(&spaced_file).expect("absolute spaced file"),
-                AccessMode::Read,
+                Access::Read,
             ),
         ];
         if allow_parent {
             rules.push(FilesystemRule::new(
                 PathSelector::absolute(resources.path()).expect("absolute resource directory"),
-                AccessMode::Read,
+                Access::Read,
             ));
         }
         let filesystem = FilesystemPolicy::restricted(rules);
@@ -3109,9 +3109,9 @@ fn uninstall_revokes_only_copied_reads_on_a_recreated_ntfs_file() {
     let parent = volume_dacl::Snapshot::read(root);
     with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, temp, setup| {
         let filesystem = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
-            FilesystemRule::new(PathSelector::absolute(root).unwrap(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
+            FilesystemRule::new(PathSelector::absolute(root).unwrap(), Access::Read),
         ]);
         let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
         let (command, effective, context) = request_with_filesystem_environment(
@@ -3213,14 +3213,11 @@ fn existing_read_only_subtrees_preserve_reads_and_nested_denials() {
     with_test_backend(END_TO_END_PROBE_TIMEOUT, |backend, _| {
         let run = |script: &str| {
             let filesystem = FilesystemPolicy::restricted([
-                FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-                FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write)
+                FilesystemRule::new(PathSelector::runtime(), Access::Read),
+                FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite)
                     .with_read_only_subpath(PathSelector::workspace("ro").unwrap())
                     .unwrap(),
-                FilesystemRule::new(
-                    PathSelector::workspace("ro/hidden").unwrap(),
-                    AccessMode::Deny,
-                ),
+                FilesystemRule::new(PathSelector::workspace("ro/hidden").unwrap(), Access::Deny),
             ]);
             let cmd = CommandSpec::new(&shell)
                 .unwrap()
@@ -3525,10 +3522,10 @@ fn project_prune_preserves_other_readers_and_excludes_idle_sessions() {
             Err(WindowsSetupError::ActiveSandboxes)
         ));
         drop(second);
-        let launch = |workspace: &Path, mode: AccessMode, check: &str| {
+        let launch = |workspace: &Path, mode: Access, check: &str| {
             let fs = FilesystemPolicy::restricted([
-                FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-                FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Read),
+                FilesystemRule::new(PathSelector::runtime(), Access::Read),
+                FilesystemRule::new(PathSelector::workspace_root(), Access::Read),
                 FilesystemRule::new(PathSelector::absolute(shared.path()).unwrap(), mode),
             ]);
             let net = NetworkPolicy::disabled()
@@ -3555,8 +3552,8 @@ fn project_prune_preserves_other_readers_and_excludes_idle_sessions() {
             let mut child = backend.spawn(prepared).unwrap();
             child.wait().unwrap().success()
         };
-        assert!(launch(writer.path(), AccessMode::Write, "append"));
-        assert!(launch(reader.path(), AccessMode::Read, "reader"));
+        assert!(launch(writer.path(), Access::ReadWrite, "append"));
+        assert!(launch(reader.path(), Access::Read, "reader"));
         let stats = setup.stats().unwrap();
         assert_eq!(stats.projects.len(), 2);
         let id = &stats
@@ -3579,7 +3576,7 @@ fn project_prune_preserves_other_readers_and_excludes_idle_sessions() {
         assert_eq!(volume_dacl::Snapshot::read(&sample), acl);
         assert_eq!(setup.prune(Some(id), false).unwrap(), preview);
         assert_eq!(setup.stats().unwrap().projects.len(), 1);
-        assert!(launch(reader.path(), AccessMode::Read, "reader"));
+        assert!(launch(reader.path(), Access::Read, "reader"));
         let contents = fs::read(&sample).unwrap();
         setup.prune(None, false).unwrap();
         let stats = setup.stats().unwrap();
@@ -3616,8 +3613,8 @@ fn session_commands_recheck_files_and_do_not_share_child_controls() {
     with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, _, setup| {
         let session = backend.session_instance().unwrap().unwrap();
         let filesystem = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::Read),
         ]);
         let network = NetworkPolicy::disabled()
             .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)

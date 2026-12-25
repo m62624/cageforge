@@ -110,7 +110,7 @@ fn runnable_examples_allow_the_platform_minimal_runtime() {
                 .filesystem()
                 .entries()
                 .iter()
-                .any(|entry| entry.access() == cageforge_policy::AccessMode::Read && matches!(entry.target(), FilesystemTarget::Scope(selector) if selector.is_runtime_scope())),
+                .any(|entry| entry.access() == cageforge_policy::Access::Read && matches!(entry.target(), FilesystemTarget::Scope(selector) if selector.is_runtime_scope())),
             "{} must explicitly allow the platform minimal runtime",
             path.display()
         );
@@ -120,9 +120,7 @@ fn runnable_examples_allow_the_platform_minimal_runtime() {
 
 #[test]
 fn windows_offline_write_examples_use_acl_with_unix_sockets_disabled() {
-    use cageforge_policy::{
-        AccessMode, NetworkMode, PathSelector, UnixSocketMode, WindowsBackendMode,
-    };
+    use cageforge_policy::{Access, NetworkMode, PathSelector, UnixSocketMode, WindowsBackendMode};
 
     for name in [
         "runnable/windows/smoke",
@@ -153,7 +151,7 @@ fn windows_offline_write_examples_use_acl_with_unix_sockets_disabled() {
                 .filesystem()
                 .entries()
                 .iter()
-                .any(|entry| entry.target() == &workspace && entry.access() == AccessMode::Write)
+                .any(|entry| entry.target() == &workspace && entry.access() == Access::ReadWrite)
         );
     }
 }

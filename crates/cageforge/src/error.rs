@@ -71,9 +71,12 @@ pub enum RuntimeInputError {
     #[cfg(target_os = "windows")]
     #[error(transparent)]
     Windows(Box<crate::WindowsBackendError>),
-    /// A workspace-wide read or write would apply to a filesystem root.
-    #[error("Select a project directory below the filesystem root or use the minimal preset.")]
-    WorkspaceAtRoot,
+    /// A path grant would apply to a drive or filesystem root.
+    #[error("Select a directory below the filesystem root.")]
+    FilesystemRoot,
+    /// A user rule could change a file in the selected system set.
+    #[error("Select a writable directory outside the read-only system paths.")]
+    SystemWrite,
     /// Lexical validation of a workspace root failed.
     #[error("workspace root: {0}")]
     WorkspaceRoot(#[from] cageforge_path::PathResolutionError),
@@ -176,19 +179,22 @@ impl RuntimeInputError {
         match self {
             #[cfg(target_os = "windows")]
             Self::Windows(source) => source.diagnostic_report(),
-            Self::WorkspaceAtRoot => {
+            Self::FilesystemRoot | Self::SystemWrite => {
                 let mut report = DiagnosticReport::new(
                     DiagnosticCategory::Configuration,
-                    "workspace_at_filesystem_root",
+                    match self {
+                        Self::FilesystemRoot => "filesystem_root_grant",
+                        _ => "system_path_write",
+                    },
                     DiagnosticStage::ConfigResolve,
                     self.to_string(),
                 );
-                report.field = Some("workspace_roots".to_owned());
+                report.field = Some("filesystem.paths".to_owned());
                 report
             }
             Self::WorkspaceRoot(source) => {
                 let mut report = source.diagnostic_report();
-                report.field = Some("workspace_roots".to_owned());
+                report.field = Some("filesystem.paths".to_owned());
                 report
             }
             Self::Policy(source) => source.diagnostic_report(),

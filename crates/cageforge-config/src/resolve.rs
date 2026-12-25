@@ -35,11 +35,10 @@ pub struct Config {
 #[derive(Debug, Clone)]
 pub struct ResolvedProfile {
     description: Option<Box<str>>,
-    workspace_roots: Vec<PathBuf>,
     executable_roots: Vec<PathBuf>,
     windows_backend: cageforge_policy::WindowsBackendMode,
-    system_access: cageforge_policy::SystemAccess,
-    system_paths: Vec<PathBuf>,
+    system: cageforge_policy::SystemPaths,
+    temp: cageforge_policy::Temp,
     policy: SandboxPolicy,
     command: Option<CommandRequest>,
     stdin_explicit: bool,
@@ -168,6 +167,20 @@ impl Config {
         self.raw.profiles.keys().map(String::as_str)
     }
 
+    /// Lists profile names and descriptions in name order.
+    ///
+    /// A platform description replaces the profile text. A child profile has
+    /// its own description. Listing does not prepare a command or resolve permissions.
+    pub fn profile_descriptions(
+        &self,
+        platform: Option<PlatformId>,
+    ) -> impl Iterator<Item = (&str, Option<&str>)> {
+        self.raw
+            .profiles
+            .iter()
+            .map(move |(name, profile)| (name.as_str(), profile.description_for(platform)))
+    }
+
     /// Returns the configured default profile name, if one exists.
     pub fn default_profile_name(&self) -> Option<&str> {
         self.raw.default_profile.as_deref()
@@ -213,20 +226,6 @@ impl Config {
                 crate::error::WINDOWS_PIPE_LIST_UNSUPPORTED,
             ));
         }
-        // Check the resolved profile so an inherited rule cannot turn a new
-        // runtime path into a write grant.
-        if merged.filesystem.as_ref().is_some_and(|fs| {
-            fs.rules.iter().any(|rule| {
-                matches!(rule.target, crate::model::RawFilesystemTarget::Runtime)
-                    && matches!(rule.access, crate::model::RawAccessMode::Write)
-            })
-        }) {
-            return Err(invalid_value(
-                name,
-                "filesystem.rules.access",
-                "system paths cannot use a runtime write rule",
-            ));
-        }
         let policy = build::build_policy(
             merged.filesystem.as_ref(),
             merged.network.as_ref(),
@@ -246,11 +245,6 @@ impl Config {
                 .and_then(|network| network.gateway.as_ref()),
             name,
         )?;
-        let workspace_roots = merged
-            .workspace_roots
-            .into_iter()
-            .filter_map(|(path, enabled)| enabled.then_some(PathBuf::from(path)))
-            .collect();
         let executable_roots = merged
             .runtime
             .as_ref()
@@ -266,23 +260,20 @@ impl Config {
         let source_context = self.source_context(name, platform, command.as_ref());
         Ok(ResolvedProfile {
             description: merged.description.map(String::into_boxed_str),
-            workspace_roots,
             executable_roots,
-            system_paths: merged
-                .runtime
+            system: merged
+                .filesystem
                 .as_ref()
-                .and_then(|r| r.system_paths.as_ref())
-                .into_iter()
-                .flatten()
-                .map(PathBuf::from)
-                .collect(),
-            windows_backend: merged.windows_backend,
-            system_access: merged
-                .runtime
-                .as_ref()
-                .and_then(|r| r.system_access)
+                .and_then(|f| f.system.as_ref())
                 .map(Into::into)
                 .unwrap_or_default(),
+            temp: merged
+                .filesystem
+                .as_ref()
+                .and_then(|f| f.temp)
+                .map(Into::into)
+                .unwrap_or_default(),
+            windows_backend: merged.windows_backend,
             policy,
             command,
             stdin_explicit,
@@ -292,7 +283,8 @@ impl Config {
         })
     }
 
-    /// Resolves the configured default profile.
+    /// Resolves the name in `default_profile`.
+    /// Returns an error if the key is absent, even for a single profile.
     pub fn resolve_default(&self) -> Result<ResolvedProfile, ConfigError> {
         let name = self
             .default_profile_name()
@@ -410,7 +402,7 @@ impl Config {
         command: Option<&CommandRequest>,
     ) -> ProfileSourceContext {
         let fields = [
-            "workspace_roots",
+            "filesystem.paths",
             "filesystem",
             "network",
             "local_ipc",
@@ -418,8 +410,8 @@ impl Config {
             "command.program",
             "approval",
             "runtime.executable_roots",
-            "runtime.system_access",
-            "runtime.system_paths",
+            "filesystem.system",
+            "filesystem.temp",
         ]
         .into_iter()
         .filter_map(|field| {
@@ -440,9 +432,14 @@ impl Config {
 }
 
 impl ResolvedProfile {
-    /// Explicit read roots for the runtime selector.
-    pub fn system_paths(&self) -> &[PathBuf] {
-        &self.system_paths
+    /// Read-only runtime paths. The default is Standard.
+    pub fn system(&self) -> &cageforge_policy::SystemPaths {
+        &self.system
+    }
+
+    /// Scratch directory policy for each execution.
+    pub const fn temp(&self) -> cageforge_policy::Temp {
+        self.temp
     }
 
     /// Select a Windows engine without changing the resolved permissions.
@@ -457,35 +454,9 @@ impl ResolvedProfile {
         self.windows_backend
     }
 
-    /// System paths used by the runtime selector. The default is Standard.
-    pub const fn system_access(&self) -> cageforge_policy::SystemAccess {
-        self.system_access
-    }
-
     /// Returns the selected profile's description, if configured.
     pub fn description(&self) -> Option<&str> {
         self.description.as_deref()
-    }
-
-    /// Returns enabled workspace roots declared by the selected profile.
-    ///
-    /// The paths are declarations only. A backend or harness resolves relative
-    /// paths against its execution context and registers the resulting
-    /// absolute paths in [`cageforge_policy::PathResolutionContext`].
-    pub fn workspace_roots(&self) -> &[PathBuf] {
-        &self.workspace_roots
-    }
-
-    /// Resolves each declared workspace root against the supplied directory.
-    /// This is a lexical operation. Native enforcement still checks the objects.
-    pub fn resolve_workspace_roots(
-        &self,
-        current_directory: &Path,
-    ) -> Result<Vec<PathBuf>, cageforge_path::PathResolutionError> {
-        self.workspace_roots
-            .iter()
-            .map(|root| cageforge_path::resolve_lexical_path(current_directory, root))
-            .collect()
     }
 
     /// Returns absolute runtime roots whose executable files may be mapped by
@@ -534,10 +505,9 @@ impl ResolvedProfile {
 impl PartialEq for ResolvedProfile {
     fn eq(&self, other: &Self) -> bool {
         self.description == other.description
-            && self.workspace_roots == other.workspace_roots
-            && self.system_paths == other.system_paths
+            && self.system == other.system
             && self.windows_backend == other.windows_backend
-            && self.system_access == other.system_access
+            && self.temp == other.temp
             && self.executable_roots == other.executable_roots
             && self.policy == other.policy
             && self.command == other.command

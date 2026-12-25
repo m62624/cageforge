@@ -1,0 +1,9 @@
+---
+source: crates/cageforge-cli/tests/cli/saved.rs
+expression: overview
+---
+Profiles
+  app (default)  Сборка проекта
+  empty
+  silent
+  test  Run the tests

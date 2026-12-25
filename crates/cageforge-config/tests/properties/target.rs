@@ -44,22 +44,32 @@ fn target_fragment(kind: u8, relative: &str, absolute: &str, missing_skip: bool)
     };
     match kind {
         0 => format!(
-            "target = \"absolute\", path = \"{}\", {missing}access = \"write\"",
+            "path = \"{}\", {missing}access = \"read-write\"",
             absolute_text(absolute)
         ),
-        1 => format!("target = \"workspace\", path = \"{relative}\", {missing}access = \"write\""),
-        2 => format!("target = \"workspace-root\", {missing}access = \"write\""),
-        3 => format!("target = \"root\", {missing}access = \"write\""),
-        4 => format!("target = \"runtime\", {missing}access = \"read\""),
-        5 => format!("target = \"tmpdir\", {missing}access = \"write\""),
-        6 => format!("target = \"slash-tmp\", {missing}access = \"write\""),
+        1 => format!("path = \"{relative}\", {missing}access = \"read-write\""),
+        2 => format!("path = \".\", {missing}access = \"read-write\""),
+        3 => format!(
+            "path = \"{}\", {missing}access = \"read-write\"",
+            absolute_text("root")
+        ),
+        4 => format!(
+            "path = \"{}\", {missing}access = \"read\"",
+            absolute_text("minimal")
+        ),
+        5 => format!(
+            "path = \"{}\", {missing}access = \"read-write\"",
+            absolute_text("tmpdir")
+        ),
+        6 => format!(
+            "path = \"{}\", {missing}access = \"read-write\"",
+            absolute_text("slash-tmp")
+        ),
         7 => format!(
-            "target = \"absolute-glob\", pattern = \"{}/**/*.secret\", access = \"deny\"",
+            "glob = \"{}/**/*.secret\", access = \"deny\"",
             absolute_text(absolute)
         ),
-        8 => format!(
-            "target = \"workspace-glob\", pattern = \"{relative}/**/*.secret\", access = \"deny\""
-        ),
+        8 => format!("glob = \"{relative}/**/*.secret\", access = \"deny\""),
         _ => unreachable!("strategy only produces known filesystem targets"),
     }
 }
@@ -73,7 +83,7 @@ default_profile = "targets"
 [profiles.targets.filesystem]
 mode = "restricted"
 glob_scan_max_depth = 3
-rules = [{{ {rule} }}]
+paths = [{{ {rule} }}]
 "#
     )
 }
@@ -85,10 +95,10 @@ fn expected_target(kind: u8, relative: &str, absolute: &str) -> FilesystemTarget
         ),
         1 => FilesystemTarget::Scope(PathSelector::workspace(relative).unwrap()),
         2 => FilesystemTarget::Scope(PathSelector::workspace_root()),
-        3 => FilesystemTarget::Scope(PathSelector::root()),
-        4 => FilesystemTarget::Scope(PathSelector::runtime()),
-        5 => FilesystemTarget::Scope(PathSelector::tmpdir()),
-        6 => FilesystemTarget::Scope(PathSelector::slash_tmp()),
+        3 => FilesystemTarget::Scope(PathSelector::absolute(absolute_text("root")).unwrap()),
+        4 => FilesystemTarget::Scope(PathSelector::absolute(absolute_text("minimal")).unwrap()),
+        5 => FilesystemTarget::Scope(PathSelector::absolute(absolute_text("tmpdir")).unwrap()),
+        6 => FilesystemTarget::Scope(PathSelector::absolute(absolute_text("slash-tmp")).unwrap()),
         7 => FilesystemTarget::Glob(
             PathPattern::absolute(format!("{}/**/*.secret", absolute_text(absolute))).unwrap(),
         ),
@@ -145,7 +155,7 @@ proptest! {
             .resolve_default()
             .expect("generated target config should resolve");
         let filesystem = resolved.policy().filesystem();
-        let rule = &filesystem.entries()[0];
+        let rule = &filesystem.entries()[1];
         let expected_target = expected_target(kind, &relative, &absolute);
 
         prop_assert_eq!(rule.target(), &expected_target);

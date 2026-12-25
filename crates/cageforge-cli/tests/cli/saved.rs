@@ -6,7 +6,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use cageforge::Preset;
+use cageforge::CONFIG_TEMPLATES;
+
+const BUILD: &str = include_str!("../../../cageforge-config/examples/build.toml");
+const READ_ONLY: &str = include_str!("../../../cageforge-config/examples/minimal-policy.toml");
 
 fn directory(home: &Path) -> PathBuf {
     #[cfg(target_os = "linux")]
@@ -46,7 +49,7 @@ fn invoke(home: &Path, args: &[&str], code: i32) -> String {
 fn profile_locates_the_user_directory_without_creating_it_or_loading_local_files() {
     let home = tempfile::tempdir().unwrap();
     let base = home.path();
-    fs::write(base.join("work.toml"), Preset::Build.toml()).unwrap();
+    fs::write(base.join("work.toml"), BUILD).unwrap();
     let help = invoke(base, &["profile"], 0);
     assert!(
         help.lines()
@@ -55,7 +58,7 @@ fn profile_locates_the_user_directory_without_creating_it_or_loading_local_files
             .contains(&format!("{:?}", directory(base))),
         "{help}"
     );
-    for name in Preset::ALL.map(Preset::name) {
+    for &(name, _) in CONFIG_TEMPLATES {
         assert!(help.contains(name));
     }
     assert!(help.contains("profile list --saved") && help.contains("--replace"));
@@ -81,13 +84,13 @@ fn save_preserves_source_comments_and_inner_profiles_and_requires_explicit_repla
     let saved = directory(base).join("work.toml");
     let original = format!(
         "# keep me\n{}\n[profiles.tools]\ninherits = [\"build\"]\n",
-        Preset::Build.toml()
+        BUILD
     );
     fs::write(&source, &original).unwrap();
     invoke(base, &["profile", "save", "work.toml"], 0);
     assert_eq!(fs::read_to_string(&source).unwrap(), original);
     assert_eq!(fs::read_to_string(&saved).unwrap(), original);
-    fs::write(&source, Preset::Minimal.toml()).unwrap();
+    fs::write(&source, READ_ONLY).unwrap();
     let error = invoke(base, &["profile", "save", "work.toml"], 2);
     assert!(
         error.contains("cli_saved_config_exists")
@@ -135,25 +138,26 @@ fn save_preserves_source_comments_and_inner_profiles_and_requires_explicit_repla
     fs::write(&source, "[broken").unwrap();
     invoke(base, &["profile", "save", "work.toml", "--replace"], 2);
     assert_eq!(fs::read_to_string(&saved).unwrap(), original);
-    fs::write(&source, Preset::Minimal.toml()).unwrap();
+    fs::write(&source, READ_ONLY).unwrap();
     invoke(base, &["profile", "save", "work.toml", "--replace"], 0);
-    assert_eq!(fs::read_to_string(&saved).unwrap(), Preset::Minimal.toml());
-    assert!(invoke(base, &["explain", "--saved", "work"], 0).contains("TOML profile \"minimal\""));
+    assert_eq!(fs::read_to_string(&saved).unwrap(), READ_ONLY);
+    assert!(
+        invoke(base, &["explain", "--saved", "work"], 0).contains("TOML profile \"read-only\"")
+    );
 }
 
 #[test]
-fn reserved_names_require_an_alias_and_never_override_a_preset() {
+fn reserved_names_require_an_alias_and_never_override_a_template() {
     let home = tempfile::tempdir().unwrap();
     let base = home.path();
-    fs::write(base.join("build.toml"), Preset::Build.toml()).unwrap();
+    fs::write(base.join("build.toml"), BUILD).unwrap();
     let reserved = invoke(base, &["profile", "save", "build.toml"], 2);
     assert!(reserved.contains("reserved") && reserved.contains("--name work"));
     for name in [
-        "minimal",
-        "STANDARD",
-        "standard-online",
-        "workspace-online",
-        "workspace",
+        "read-only",
+        "DEVELOPMENT",
+        "direct",
+        "proxy",
         "build",
         "con",
         "LPT1",
@@ -212,9 +216,12 @@ fn saved_files_never_merge_with_other_sources_or_additional_grants() {
     for command in ["run", "check", "explain"] {
         for (option, value) in [
             ("--config", "other.toml"),
-            ("--preset", "minimal"),
+            ("--system", "minimal"),
+            ("--system-path", "."),
+            ("--temp", "private"),
+            ("--deny", "."),
             ("--read", "."),
-            ("--write", "."),
+            ("--read-write", "."),
             ("--net", "example.org"),
             ("--env", "KEY=value"),
         ] {
@@ -246,7 +253,7 @@ fn saved_files_never_merge_with_other_sources_or_additional_grants() {
 fn listing_pages_orders_only_valid_file_names_without_reading_their_contents() {
     let home = tempfile::tempdir().unwrap();
     let base = home.path();
-    fs::write(base.join("work.toml"), Preset::Standard.toml()).unwrap();
+    fs::write(base.join("work.toml"), READ_ONLY).unwrap();
     invoke(base, &["profile", "save", "work.toml"], 0);
     let root = directory(base);
     for i in (0..31).rev() {
@@ -289,7 +296,7 @@ fn saved_file_and_directory_links_cannot_redirect_read_or_replacement() {
     let base = home.path();
     let root = directory(base);
     let source = base.join("work.toml");
-    fs::write(&source, Preset::Build.toml()).unwrap();
+    fs::write(&source, BUILD).unwrap();
     // Create the private directories through the CLI before testing a link.
     // Plain create_dir_all can grant group writes under umask 0002.
     invoke(base, &["profile", "save", "work.toml"], 0);
@@ -301,7 +308,7 @@ fn saved_file_and_directory_links_cannot_redirect_read_or_replacement() {
     assert_eq!(invoke(base, &["profile", "list", "--saved"], 0), "");
     let error = invoke(base, &["profile", "save", "work.toml", "--replace"], 2);
     assert!(error.contains("cli_saved_config_unsafe_file"), "{error}");
-    assert_eq!(fs::read_to_string(&source).unwrap(), Preset::Build.toml());
+    assert_eq!(fs::read_to_string(&source).unwrap(), BUILD);
     assert_eq!(fs::read_link(&saved).unwrap(), source);
     fs::remove_file(&saved).unwrap();
     fs::remove_dir(&root).unwrap();
@@ -324,9 +331,9 @@ fn group_writable_saved_directory_blocks_read_and_replacement() {
     let base = home.path();
     let root = directory(base);
     let source = base.join("work.toml");
-    fs::write(&source, Preset::Build.toml()).unwrap();
+    fs::write(&source, BUILD).unwrap();
     invoke(base, &["profile", "save", "work.toml"], 0);
-    fs::write(&source, Preset::Minimal.toml()).unwrap();
+    fs::write(&source, READ_ONLY).unwrap();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o775)).unwrap();
 
     for args in [
@@ -337,8 +344,107 @@ fn group_writable_saved_directory_blocks_read_and_replacement() {
         let error = invoke(base, args, 2);
         assert!(error.contains("cli_saved_config_directory"), "{error}");
     }
-    assert_eq!(
-        fs::read_to_string(root.join("work.toml")).unwrap(),
-        Preset::Build.toml()
-    );
+    assert_eq!(fs::read_to_string(root.join("work.toml")).unwrap(), BUILD);
+}
+
+#[test]
+fn explain_uses_only_the_selected_description() {
+    let home = tempfile::tempdir().unwrap();
+    let base = home.path();
+    fs::write(
+        base.join("work.toml"),
+        r#"default_profile = "app"
+[profiles.app]
+description = "Сборка проекта"
+[profiles.app.command]
+program = "tool"
+environment.set.SECRET = "private-value"
+[profiles.test]
+description = "Run the tests"
+[profiles.empty]
+description = ""
+[profiles.silent]
+inherits = ["app"]
+"#,
+    )
+    .unwrap();
+    invoke(base, &["profile", "save", "work.toml"], 0);
+    let mut lines = Vec::new();
+    for (args, expected) in [
+        (&["explain", "--saved", "work"][..], Some("Сборка проекта")),
+        (
+            &["explain", "--config", "work.toml", "--profile", "test"],
+            Some("Run the tests"),
+        ),
+        (&["explain", "--saved", "work", "--profile", "empty"], None),
+        (&["explain", "--saved", "work", "--profile", "silent"], None),
+    ] {
+        let preview = invoke(base, args, 0);
+        assert!(!preview.contains("private-value"));
+        if args.contains(&"--profile") {
+            assert!(!preview.starts_with("Profiles"));
+            assert!(!preview.contains("Сборка проекта"));
+        } else {
+            let overview = preview.split_once("\n\n").unwrap().0;
+            insta::assert_snapshot!("profile_overview", overview);
+            assert!(preview.contains("TOML profile \"app\""));
+        }
+        let descriptions: Vec<_> = preview
+            .lines()
+            .filter(|line| line.starts_with("Description"))
+            .collect();
+        assert_eq!(
+            descriptions.len(),
+            usize::from(expected.is_some()),
+            "{preview}"
+        );
+        if let Some(text) = expected {
+            assert!(descriptions[0].ends_with(text));
+            lines.push(descriptions[0].to_owned());
+        }
+    }
+    insta::assert_snapshot!("selected_descriptions", lines.join("\n"));
+}
+
+#[test]
+fn description_limit_has_a_safe_diagnostic() {
+    let home = tempfile::tempdir().unwrap();
+    let base = home.path();
+    fs::write(
+        base.join("too-long.toml"),
+        format!("[profiles.test]\ndescription = \"{}\"\n", "я".repeat(161)),
+    )
+    .unwrap();
+    let message = invoke(base, &["explain", "--config", "too-long.toml"], 2);
+    assert!(message.contains("160"), "{message}");
+    assert!(!message.contains('я'));
+    insta::assert_snapshot!("description_limit", message);
+}
+
+#[test]
+fn an_unnamed_launch_requires_a_default_even_with_one_profile() {
+    let home = tempfile::tempdir().unwrap();
+    let base = home.path();
+    for text in ["[profiles.test]\n", "[profiles.test]\n[profiles.other]\n"] {
+        fs::write(base.join("test.toml"), text).unwrap();
+        for action in ["run", "check"] {
+            let error = invoke(
+                base,
+                &[action, "--config", "test.toml", "--", "never-launch"],
+                2,
+            );
+            assert!(error.contains("missing_default_profile"), "{error}");
+            assert!(error.contains("default_profile"));
+        }
+        let list = invoke(base, &["explain", "--config", "test.toml"], 0);
+        assert!(list.contains("  test\n"));
+        assert!(list.contains("--profile NAME"));
+        assert!(!list.contains("(default)"));
+        let explicit = invoke(
+            base,
+            &["explain", "--config", "test.toml", "--profile", "test"],
+            0,
+        );
+        assert!(explicit.contains("TOML profile \"test\""));
+    }
 }

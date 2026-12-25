@@ -3,12 +3,13 @@ source: crates/cageforge-cli/tests/cli.rs
 expression: stderr
 ---
 cageforge-cli: configuration error:
-[invalid_value] A profile field contains an invalid or incomplete value.
+[policy_parent_traversal] The supplied policy path contains a disallowed parent traversal component.
   stage: resolve profile
-  --> <config.toml>:4:1
+  --> <config.toml>:3:1
     |
-  4 | workspace_roots = * ************ * **** *
-    | ^^^^^^^^^^^^^^^
+  3 | ****************************
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   Source values redacted.
+  platform: linux
   profile: broken
-  field: workspace_roots
+  operation: validate_path

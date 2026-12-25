@@ -2,14 +2,10 @@
 # Only the section for your OS applies. These paths add read access outside the workspace.
 default_profile = "tool"
 
-[profiles.tool]
-workspace_roots = { "." = true }
-
 [profiles.tool.filesystem]
-mode = "restricted"
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "read" },
+system = "standard"
+paths = [
+  { path = ".", access = "read" },
 ]
 
 [profiles.tool.network]
@@ -20,19 +16,19 @@ mode = "disabled"
 windows_named_pipe_mode = "os_policy"
 
 [profiles.tool.platforms.linux.filesystem]
-rules = [
-  { target = "absolute", path = "/etc/example-tool/tool.conf", access = "read" },
+paths = [
+  { path = "/etc/example-tool/tool.conf", access = "read" },
 ]
 
 [profiles.tool.platforms.macos.filesystem]
-rules = [
-  { target = "absolute", path = "/opt/example-tool/runtime", access = "read" },
+paths = [
+  { path = "/opt/example-tool/runtime", access = "read" },
 ]
 
 [profiles.tool.platforms.macos.runtime]
 executable_roots = ["/opt/example-tool/runtime"]
 
 [profiles.tool.platforms.windows.filesystem]
-rules = [
-  { target = "absolute", path = 'C:\Apps\ExampleTool', access = "read" },
+paths = [
+  { path = 'C:\Apps\ExampleTool', access = "read" },
 ]

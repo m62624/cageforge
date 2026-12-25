@@ -31,7 +31,7 @@ use cageforge_linux::{
 use cageforge_network_proxy::GatewayConfig;
 use cageforge_permissions::PlatformId;
 use cageforge_policy::{
-    AccessMode, DomainAccess, DomainMode, FilesystemPolicy, FilesystemRule, LocalIpcEndpoint,
+    Access, DomainAccess, DomainMode, FilesystemPolicy, FilesystemRule, LocalIpcEndpoint,
     LocalNetworkAccess, NetworkPolicy, PathResolutionContext, PathSelector, SandboxPolicy,
     UnixSocketMode,
 };
@@ -311,14 +311,14 @@ fn request_with_environment(
 
 fn nested_repository_filesystem(parent: &Path, workspace: &Path) -> FilesystemPolicy {
     FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
+        FilesystemRule::new(PathSelector::runtime(), Access::Read),
         FilesystemRule::new(
             PathSelector::absolute(parent).expect("parent repository selector"),
-            AccessMode::Read,
+            Access::Read,
         ),
         FilesystemRule::new(
             PathSelector::absolute(workspace).expect("nested workspace selector"),
-            AccessMode::Write,
+            Access::ReadWrite,
         ),
     ])
 }
@@ -1091,9 +1091,9 @@ fn nested_write_roots_keep_metadata_in_place_across_launches() {
     fs::create_dir(workspace.join(".git")).unwrap();
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::root(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
-            FilesystemRule::new(PathSelector::absolute(&nested).unwrap(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::root(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
+            FilesystemRule::new(PathSelector::absolute(&nested).unwrap(), Access::ReadWrite),
         ]),
         NetworkPolicy::disabled(),
     );
@@ -1189,12 +1189,12 @@ fn denied_existing_file_cannot_be_read() {
     std::fs::write(&denied, "secret").expect("denied fixture");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::root(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::root(), Access::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
             FilesystemRule::new(
                 PathSelector::workspace("secret.txt").expect("secret selector"),
-                AccessMode::Deny,
+                Access::Deny,
             ),
         ]),
         NetworkPolicy::disabled(),
@@ -1232,16 +1232,16 @@ fn multiple_denied_files_use_independent_empty_masks() {
     std::fs::write(&second, "second").expect("second fixture");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::root(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::root(), Access::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
             FilesystemRule::new(
                 PathSelector::workspace("first-secret").expect("first selector"),
-                AccessMode::Deny,
+                Access::Deny,
             ),
             FilesystemRule::new(
                 PathSelector::workspace("second-secret").expect("second selector"),
-                AccessMode::Deny,
+                Access::Deny,
             ),
         ]),
         NetworkPolicy::disabled(),
@@ -1311,8 +1311,8 @@ fn restricted_root_rejects_unmounted_root_writes() {
     let workspace = TempDir::new().expect("temporary workspace");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
         ]),
         NetworkPolicy::disabled(),
     );
@@ -1344,15 +1344,15 @@ fn writable_child_remains_available_below_a_read_only_parent() {
     let output = allowed.join("output.txt");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write)
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite)
                 .with_read_only_subpath(
                     PathSelector::workspace("readonly").expect("read-only selector"),
                 )
                 .expect("read-only carveout"),
             FilesystemRule::new(
                 PathSelector::workspace("readonly/allowed").expect("allowed selector"),
-                AccessMode::Write,
+                Access::ReadWrite,
             ),
         ]),
         NetworkPolicy::disabled(),
@@ -1401,8 +1401,8 @@ fn unrelated_inherited_file_descriptors_do_not_cross_the_sandbox_boundary() {
 
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
         ]),
         NetworkPolicy::disabled(),
     );
@@ -1761,13 +1761,13 @@ fn read_only_symlink_masks_fail_closed_before_launch() {
     let outside = TempDir::new_in("/var/tmp").expect("outside directory");
     let link = temp.path().join("protected");
     std::os::unix::fs::symlink(outside.path(), &link).expect("symlink fixture");
-    let rule = FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write)
+    let rule = FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite)
         .with_read_only_subpath(PathSelector::workspace("protected").expect("selector"))
         .expect("carveout");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::root(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::root(), Access::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
             rule,
         ]),
         NetworkPolicy::disabled(),
@@ -1838,13 +1838,13 @@ fn missing_path_skip_does_not_suppress_non_not_found_errors() {
     let invalid_child = blocking_file.join("child");
     let deny = FilesystemRule::new(
         PathSelector::absolute(&invalid_child).expect("absolute deny path"),
-        AccessMode::Deny,
+        Access::Deny,
     )
     .with_missing_path_behavior(cageforge_policy::MissingPathBehavior::Skip);
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::root(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::root(), Access::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
             deny,
         ]),
         NetworkPolicy::disabled(),
@@ -1877,12 +1877,12 @@ fn deny_glob_is_expanded_and_enforced_before_launch() {
     std::fs::write(&public, "public").expect("public fixture");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::root(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::root(), Access::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
             FilesystemRule::workspace_glob(
                 "secret/**/{private,{secret,内部}}/[a-c][0-9].{token,secret}",
-                AccessMode::Deny,
+                Access::Deny,
             )
             .expect("glob"),
         ]),
@@ -1921,10 +1921,10 @@ fn deny_glob_cannot_be_bypassed_through_a_symlinked_directory() {
         .expect("directory symlink");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::root(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
-            FilesystemRule::workspace_glob("**/token.txt", AccessMode::Deny).expect("glob"),
+            FilesystemRule::new(PathSelector::root(), Access::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
+            FilesystemRule::workspace_glob("**/token.txt", Access::Deny).expect("glob"),
         ]),
         NetworkPolicy::disabled(),
     );
@@ -1958,10 +1958,10 @@ fn deny_glob_scan_terminates_on_a_directory_symlink_cycle() {
     .expect("cycle symlink");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::root(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
-            FilesystemRule::workspace_glob("**/*.secret", AccessMode::Deny).expect("glob"),
+            FilesystemRule::new(PathSelector::root(), Access::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
+            FilesystemRule::workspace_glob("**/*.secret", Access::Deny).expect("glob"),
         ]),
         NetworkPolicy::disabled(),
     );
@@ -2428,12 +2428,12 @@ fn explicit_dev_shm_scope_remains_usable_without_exposing_backend_runtime() {
     let output = shared.path().join("created.txt");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::root(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::root(), Access::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
             FilesystemRule::new(
                 PathSelector::absolute(shared.path()).expect("dev shm selector"),
-                AccessMode::Write,
+                Access::ReadWrite,
             ),
         ]),
         NetworkPolicy::disabled(),
@@ -2651,12 +2651,12 @@ fn reserved_proc_mounts_fail_closed_before_launch() {
     let temp = TempDir::new().expect("temporary workspace");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::root(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::root(), Access::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
             FilesystemRule::new(
                 PathSelector::absolute("/proc").expect("proc selector"),
-                AccessMode::Deny,
+                Access::Deny,
             ),
         ]),
         NetworkPolicy::disabled(),
@@ -3324,8 +3324,8 @@ fn assert_common_seccomp_policy(network: NetworkPolicy) {
     let unix_target = workspace.path().join("target.sock");
     let unix_listener = UnixDatagram::bind(&unix_target).expect("Unix datagram target");
     let filesystem = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::root(), AccessMode::Read),
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+        FilesystemRule::new(PathSelector::root(), Access::Read),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
     ]);
     let policy = SandboxPolicy::new(filesystem, network);
     let environment = EnvironmentSpec::inherit_all()
@@ -3512,8 +3512,8 @@ fn sandboxed_commands_cannot_create_nested_user_namespaces() {
 fn restricted_child_cannot_create_core_dumps() {
     let workspace = TempDir::new().expect("temporary workspace");
     let filesystem = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::root(), AccessMode::Read),
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+        FilesystemRule::new(PathSelector::root(), Access::Read),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
     ]);
     let policy = SandboxPolicy::new(filesystem, NetworkPolicy::disabled());
     let environment = EnvironmentSpec::inherit_all()
@@ -3552,8 +3552,8 @@ fn restricted_child_cannot_create_core_dumps() {
 fn restricted_child_has_trusted_ptrace_guard_after_exec() {
     let workspace = TempDir::new().expect("temporary workspace");
     let filesystem = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::root(), AccessMode::Read),
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+        FilesystemRule::new(PathSelector::root(), Access::Read),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
     ]);
     let policy = SandboxPolicy::new(filesystem, NetworkPolicy::disabled());
     let environment = EnvironmentSpec::inherit_all()
@@ -3593,8 +3593,8 @@ fn restricted_child_allows_generic_fork_exec_descendant() {
     let workspace = TempDir::new().expect("temporary workspace");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::root(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::root(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
         ]),
         NetworkPolicy::disabled(),
     );
@@ -3634,8 +3634,8 @@ fn restricted_child_allows_generic_fork_exec_descendant() {
 fn restricted_child_cannot_escape_tracer_with_clone_untraced() {
     let workspace = TempDir::new().expect("temporary workspace");
     let filesystem = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::root(), AccessMode::Read),
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+        FilesystemRule::new(PathSelector::root(), Access::Read),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
     ]);
     let policy = SandboxPolicy::new(filesystem, NetworkPolicy::disabled());
     let environment = EnvironmentSpec::inherit_all()
@@ -3831,13 +3831,13 @@ fn read_only_carveout_remains_read_only_under_workspace_write() {
     let temp = TempDir::new().expect("temporary workspace");
     let readonly = temp.path().join("readonly.txt");
     std::fs::write(&readonly, "original").expect("readonly fixture");
-    let rule = FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write)
+    let rule = FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite)
         .with_read_only_subpath(PathSelector::workspace("readonly.txt").expect("selector"))
         .expect("carveout");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::root(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::root(), Access::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
             rule,
         ]),
         NetworkPolicy::disabled(),
@@ -3917,11 +3917,11 @@ fn explicit_workspace_symlink_scope_cannot_bind_an_external_directory() {
     std::os::unix::fs::symlink(outside.path(), &link).expect("symlink");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
             FilesystemRule::new(
                 PathSelector::workspace("expose").expect("workspace symlink selector"),
-                AccessMode::Write,
+                Access::ReadWrite,
             ),
         ])
         .dangerously_allow_git_write(),
@@ -3990,10 +3990,10 @@ fn grouped_globs_cover_new_denies_on_repeated_launches() {
         std::fs::write(tree.join(name), "secret").unwrap();
         let policy = SandboxPolicy::new(
             FilesystemPolicy::restricted([
-                FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-                FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
-                FilesystemRule::workspace_glob("project/**/*.key", AccessMode::Deny).unwrap(),
-                FilesystemRule::workspace_glob("project/**/*.pem", AccessMode::Deny).unwrap(),
+                FilesystemRule::new(PathSelector::runtime(), Access::Read),
+                FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
+                FilesystemRule::workspace_glob("project/**/*.key", Access::Deny).unwrap(),
+                FilesystemRule::workspace_glob("project/**/*.pem", Access::Deny).unwrap(),
             ]),
             NetworkPolicy::disabled(),
         );

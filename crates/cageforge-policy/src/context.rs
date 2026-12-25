@@ -13,17 +13,26 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 
-/// System paths used to resolve the runtime scope. This selection never
-/// grants write access or changes workspace and network rules.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum SystemAccess {
-    /// Keep the platform's minimum runtime roots.
+/// Read-only files for the system runtime. A custom list replaces both built-in sets.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SystemPaths {
+    /// Use the minimum runtime for the platform.
     Minimal,
-    /// Include additional system tools and libraries for this host.
+    /// Include system tools and libraries.
     #[default]
     Standard,
-    /// Start with no implicit system paths. Supply explicit read rules.
-    Custom,
+    /// Use only these absolute paths, subject to mandatory OS requirements.
+    Custom(Vec<PathBuf>),
+}
+
+/// Lifetime of a writable scratch directory.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Temp {
+    /// Do not add any temporary directory to the policy.
+    #[default]
+    Disabled,
+    /// Create a directory for one session or one standalone execution.
+    Private,
 }
 
 /// Windows execution engine chosen before validating the request.
@@ -39,15 +48,11 @@ pub enum WindowsBackendMode {
     Acl,
 }
 
-impl SystemAccess {
-    /// Parse the system path set used in TOML, the CLI and bindings.
-    pub fn named(name: &str) -> Option<Self> {
-        match name {
-            "standard" => Some(Self::Standard),
-            "minimal" => Some(Self::Minimal),
-            "custom" => Some(Self::Custom),
-            _ => None,
-        }
+impl SystemPaths {
+    /// Collect individual paths without splitting their contents.
+    /// The host validates each path when it binds the configuration.
+    pub fn custom(paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Self {
+        Self::Custom(paths.into_iter().map(|p| p.as_ref().to_owned()).collect())
     }
 }
 

@@ -1,0 +1,6 @@
+---
+source: crates/cageforge-cli/tests/cli/saved.rs
+expression: "lines.join(\"\\n\")"
+---
+Description   Сборка проекта
+Description   Run the tests

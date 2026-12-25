@@ -322,7 +322,6 @@ fn profile_inputs_bind_the_program_and_require_the_configured_grant() {
     let config = Config::from_toml(
         r#"
         [profiles.tool]
-        workspace_roots = { "." = true }
         [profiles.tool.command]
         program = "test-tool"
         [profiles.tool.approval]

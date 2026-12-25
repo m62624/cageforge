@@ -3,9 +3,6 @@
 # keeps the approved grant in memory and asks again in a later session.
 default_profile = "session-tool"
 
-[profiles.session-tool]
-workspace_roots = { "." = true }
-
 [profiles.session-tool.approval]
 mode = "preflight"
 timeout_ms = 5000
@@ -13,10 +10,9 @@ on_timeout = "deny"
 persistence = "session"
 
 [profiles.session-tool.filesystem]
-mode = "restricted"
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "write" },
+system = "standard"
+paths = [
+  { path = ".", access = "read-write" },
 ]
 
 [profiles.session-tool.network]

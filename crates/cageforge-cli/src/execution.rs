@@ -298,6 +298,15 @@ fn execute_run(
                 _ => Err(CliError::InvalidOptions),
             }
         })?;
+        if action == Action::Explain
+            && args.profile.is_none()
+            && (config.default_profile_name().is_none() || config.profile_names().nth(1).is_some())
+        {
+            crate::inspection::profile_overview(&config, platform, presentation)?;
+            if config.default_profile_name().is_none() {
+                return Ok(0);
+            }
+        }
         let profile = observe(&mut trace, TraceOperation::ResolveProfile, || {
             match args.profile.as_deref() {
                 Some(name) => config.resolve_for_platform(name, platform),
@@ -316,7 +325,7 @@ fn execute_run(
         })?;
         let digest = (profile.approval().mode() == PermissionMode::Preflight)
             .then(|| config.source_fingerprint(cageforge::sha256_digest));
-        (runtime, Some(profile.source_context().clone()), digest)
+        (runtime, Some(profile), digest)
     } else {
         if args.profile.is_some() {
             return Err(CliError::InvalidOptions);
@@ -348,16 +357,10 @@ fn execute_run(
         return Err(cageforge::WindowsBackendError::MxcGlobUnsupported.into());
     }
     if action == Action::Explain {
-        return crate::inspection::explain(
-            &launch,
-            missing,
-            source.as_ref(),
-            args.preset.as_deref(),
-            presentation,
-        );
+        return crate::inspection::explain(&launch, missing, source.as_ref(), presentation);
     }
     let source = source.map(|s| {
-        s.with_command(
+        s.source_context().clone().with_command(
             launch
                 .command()
                 .command()

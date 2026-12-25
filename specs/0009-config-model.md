@@ -4,7 +4,10 @@
 
 - Reject unknown fields and invalid inheritance graphs.
 - Linearize inheritance once. Apply the platform overlay and validate the profile.
-- Resolve workspace roots against an absolute directory with `ResolvedProfile::resolve_workspace_roots`.
+- Bind relative paths to one absolute host directory before launch. The directory grants no access.
+- Accept `filesystem.system` as `minimal`, `standard` (default), or a list of absolute read-only paths. A list replaces all inherited system paths.
+- Each `filesystem.paths` entry specifies one path or one deny glob. Omitted access means deny. An inherited denial cannot be widened.
+- Use `filesystem.temp = "private"` for a directory owned by one execution. The default is `disabled`.
 - Use one schema for the CLI and host integrations.
 
 | File or module | Responsibility |

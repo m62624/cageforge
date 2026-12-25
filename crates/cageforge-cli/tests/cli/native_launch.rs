@@ -146,11 +146,7 @@ fn command_and_facade() {
         command.current_dir(path);
         command
     };
-    let policy = cageforge::Preset::Standard.toml();
-    #[cfg(windows)]
-    let policy = format!(
-        "{policy}\n[profiles.standard.platforms.windows.local_ipc]\nwindows_named_pipe_mode = \"os_policy\"\n"
-    );
+    let policy = include_str!("../../../cageforge-config/examples/minimal-policy.toml");
     fs::write(path.join("trusted.toml"), policy).unwrap();
     let save = saved_cli()
         .args(["profile", "save", "trusted.toml"])
@@ -183,7 +179,7 @@ fn command_and_facade() {
     {
         let strict = cli("check")
             .args(OPTIONS)
-            .args(["--write", "dist", "--", PROGRAM])
+            .args(["--read", ".", "--read-write", "dist", "--", PROGRAM])
             .args(COPY)
             .output()
             .unwrap();
@@ -200,7 +196,7 @@ fn command_and_facade() {
         #[cfg(windows)]
         write.arg("--windows-os-sockets");
         let result = write
-            .args(["--write", "dist", "--", PROGRAM])
+            .args(["--read", ".", "--read-write", "dist", "--", PROGRAM])
             .args(COPY)
             .output()
             .unwrap();
@@ -211,6 +207,7 @@ fn command_and_facade() {
     fs::remove_file(&marker).unwrap();
     let denied = cli("run")
         .args(OPTIONS)
+        .args(["--read", "."])
         .args(["--", PROGRAM])
         .args(COPY)
         .output()
@@ -228,7 +225,11 @@ fn command_and_facade() {
         assert!(!strict.status.success(), "{strict:?}");
     }
 
-    let (builder, config) = host::configure(Cageforge::builder().workspace(path));
+    let (builder, config) = host::configure(
+        Cageforge::builder()
+            .current_dir(path)
+            .path(path, cageforge::Access::Read),
+    );
     let runtime = builder.build_with(config).unwrap();
     let selected = Cageforge::helpers()
         .directory(saved_home.path().join("selected"))

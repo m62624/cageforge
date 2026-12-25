@@ -8,7 +8,7 @@ use cageforge_command::{
 use cageforge_config::{Config, ConfigError, DiagnosticSeverity, GatewayConfig};
 use cageforge_network_proxy::GatewayConfigError;
 use cageforge_policy::{
-    AccessMode, DomainAccess, DomainMode, FilesystemMode, FilesystemTarget, LocalNetworkAccess,
+    Access, DomainAccess, DomainMode, FilesystemMode, FilesystemTarget, LocalNetworkAccess,
     MissingPathBehavior, NetworkMode, PathSelector, UnixSocketMode,
 };
 use pretty_assertions::assert_eq;
@@ -108,21 +108,21 @@ fn documented_examples_cover_their_declared_behavior() {
         .expect("inheritance example parses")
         .resolve_default()
         .expect("inheritance example resolves");
+    assert_eq!(inherited.temp(), cageforge_policy::Temp::Private);
+    let entries = inherited.policy().filesystem().entries();
+    assert_eq!(entries.len(), 4);
+    assert_eq!(entries[2].access(), Access::Deny);
     assert_eq!(
-        inherited.workspace_roots(),
-        &[
-            PathBuf::from("/work/artifacts"),
-            PathBuf::from("/work/project")
-        ]
+        entries[2].target(),
+        &FilesystemTarget::Scope(PathSelector::workspace("cache").unwrap())
     );
-    assert_eq!(inherited.policy().filesystem().entries().len(), 3);
     assert!(
         inherited
             .policy()
             .filesystem()
             .entries()
             .iter()
-            .any(|entry| entry.access() == AccessMode::Write)
+            .any(|entry| entry.access() == Access::ReadWrite)
     );
     assert!(inherited
         .policy()
@@ -293,10 +293,7 @@ fn platform_example_exercises_every_config_field() {
         .unwrap_or_else(|error| panic!("{name} should resolve: {error}"));
 
     let filesystem = resolved.policy().filesystem();
-    #[cfg(unix)]
-    assert_eq!(filesystem.entries().len(), 9);
-    #[cfg(windows)]
-    assert_eq!(filesystem.entries().len(), 8);
+    assert_eq!(filesystem.entries().len(), 7);
     assert_eq!(filesystem.glob_scan_max_depth(), NonZeroUsize::new(6));
     assert_eq!(filesystem.protected_relative_paths().len(), 3);
 
@@ -343,7 +340,7 @@ default_profile = "workspace"
 
 [profiles.workspace.filesystem]
 mode = "restricted"
-rules = [{ target = "workspace-root", access = "write" }]
+paths = [{ path = ".", access = "read-write" }]
 
 [profiles.workspace.network]
 mode = "disabled"
@@ -374,10 +371,13 @@ milliseconds = 2500
     let resolved = config.resolve_default().expect("default resolves");
 
     let expected_policy = cageforge_policy::SandboxPolicy::new(
-        cageforge_policy::FilesystemPolicy::restricted([cageforge_policy::FilesystemRule::new(
-            PathSelector::workspace_root(),
-            AccessMode::Write,
-        )]),
+        cageforge_policy::FilesystemPolicy::restricted([
+            cageforge_policy::FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            cageforge_policy::FilesystemRule::new(
+                PathSelector::workspace_root(),
+                Access::ReadWrite,
+            ),
+        ]),
         cageforge_policy::NetworkPolicy::disabled(),
     );
     assert_eq!(resolved.policy(), &expected_policy);
@@ -412,7 +412,7 @@ default_profile = "final"
 
 [profiles.base.filesystem]
 mode = "restricted"
-rules = [{ target = "workspace-root", access = "read" }]
+paths = [{ path = ".", access = "read" }]
 
 [profiles.base.network]
 mode = "enabled"
@@ -433,7 +433,7 @@ mode = "limit"
 milliseconds = 100
 
 [profiles.override.filesystem]
-rules = [{ target = "tmpdir", access = "write" }]
+paths = [{ path = "cache", access = "read-write" }]
 
 [profiles.override.network]
 domains = [{ pattern = "blocked.example.com", access = "deny" }]
@@ -449,9 +449,9 @@ set = { OVERRIDE = "yes", SHARED = "override" }
 inherits = ["base", "override"]
 
 [profiles.final.filesystem]
-rules = [
-  { target = "workspace-root", access = "write" },
-  { target = "slash-tmp", access = "write" },
+paths = [
+  { path = ".", access = "read-write" },
+  { path = "artifacts", access = "read-write" },
 ]
 
 [profiles.final.network]
@@ -471,18 +471,13 @@ mode = "disabled"
     .expect("valid config");
 
     let resolved = config.resolve_default().expect("default resolves");
-    assert_eq!(resolved.policy().filesystem().entries().len(), 3);
-    assert_eq!(
-        resolved.policy().filesystem().entries()[0].access(),
-        AccessMode::Write
-    );
-    assert_eq!(
-        resolved.policy().filesystem().entries()[1].access(),
-        AccessMode::Write
-    );
-    assert_eq!(
-        resolved.policy().filesystem().entries()[2].access(),
-        AccessMode::Write
+    let rules = resolved.policy().filesystem().entries();
+    assert_eq!(rules.len(), 4);
+    assert_eq!(rules[0].access(), Access::Read);
+    assert!(
+        rules[1..]
+            .iter()
+            .all(|rule| rule.access() == Access::ReadWrite)
     );
     assert_eq!(resolved.policy().network().mode(), NetworkMode::Enabled);
     assert_eq!(
@@ -715,16 +710,11 @@ default_profile = "all"
 
 [profiles.all.filesystem]
 glob_scan_max_depth = 8
-rules = [
-  {{ target = "absolute", path = '{root}', access = "read", missing_path = "skip" }},
-  {{ target = "workspace", path = ".", access = "write", read_only_subpaths = [{{ target = "workspace", path = ".git" }}] }},
-  {{ target = "root", access = "read" }},
-  {{ target = "workspace-root", access = "read" }},
-  {{ target = "runtime", access = "read" }},
-  {{ target = "tmpdir", access = "write" }},
-  {{ target = "slash-tmp", access = "write" }},
-  {{ target = "absolute-glob", pattern = '{root}/**/*.json', access = "deny" }},
-  {{ target = "workspace-glob", pattern = 'target/**/*.rlib', access = "deny" }},
+paths = [
+  {{ path = '{root}', access = "read", missing_path = "skip" }},
+  {{ path = ".", access = "read-write", read_only_subpaths = [".git"] }},
+  {{ glob = '{root}/**/*.json', access = "deny" }},
+  {{ glob = 'target/**/*.rlib', access = "deny" }},
 ]
 
 [profiles.all.network]
@@ -759,26 +749,26 @@ mode = "backend-default"
 
     let filesystem = resolved.policy().filesystem();
     assert_eq!(filesystem.mode(), FilesystemMode::Restricted);
-    assert_eq!(filesystem.entries().len(), 9);
+    assert_eq!(filesystem.entries().len(), 5);
     assert_eq!(
         filesystem.glob_scan_max_depth().map(|depth| depth.get()),
         Some(8)
     );
     assert_eq!(
-        filesystem.entries()[0].missing_path_behavior(),
+        filesystem.entries()[1].missing_path_behavior(),
         MissingPathBehavior::Skip
     );
-    assert_eq!(filesystem.entries()[1].read_only_subpaths().len(), 1);
+    assert_eq!(filesystem.entries()[2].read_only_subpaths().len(), 1);
     assert_eq!(
-        filesystem.entries()[2].target(),
-        &FilesystemTarget::Scope(PathSelector::root())
+        filesystem.entries()[0].target(),
+        &FilesystemTarget::Scope(PathSelector::runtime())
     );
     assert!(matches!(
-        filesystem.entries()[7].target(),
+        filesystem.entries()[3].target(),
         FilesystemTarget::Glob(pattern) if pattern.is_absolute()
     ));
     assert!(matches!(
-        filesystem.entries()[8].target(),
+        filesystem.entries()[4].target(),
         FilesystemTarget::Glob(pattern) if !pattern.is_absolute()
     ));
 
@@ -823,7 +813,13 @@ fn policy_only_profile_uses_safe_defaults() {
         resolved.policy().filesystem().mode(),
         FilesystemMode::Restricted
     );
-    assert!(resolved.policy().filesystem().entries().is_empty());
+    assert_eq!(
+        resolved.policy().filesystem().entries(),
+        &[cageforge_policy::FilesystemRule::new(
+            PathSelector::runtime(),
+            Access::Read
+        )]
+    );
     assert_eq!(resolved.policy().network().mode(), NetworkMode::Disabled);
     assert_eq!(resolved.command(), None);
 }
@@ -836,7 +832,7 @@ default_profile = "profile"
 
 [profiles.profile.filesystem]
 additional_protected_paths = [".cargo"]
-rules = [{ target = "workspace-root", access = "write" }]
+paths = [{ path = ".", access = "read-write" }]
 
 [profiles.profile.filesystem.security]
 dangerously_allow_git_write = true
@@ -857,7 +853,7 @@ fn child_profile_can_restore_default_git_protection_after_parent_opt_out() {
 default_profile = "restored"
 
 [profiles.permissive.filesystem]
-rules = [{ target = "workspace-root", access = "write" }]
+paths = [{ path = ".", access = "read-write" }]
 
 [profiles.permissive.filesystem.security]
 dangerously_allow_git_write = true
@@ -922,93 +918,82 @@ additional_protected_paths = [".GIT"]
 }
 
 #[test]
-fn resolves_profile_metadata_and_workspace_roots() {
+fn inherited_system_sets_replace_defaults_and_omitted_access_denies() {
     let config = Config::from_toml(
         r#"
 [profiles.parent]
-description = "shared workspace policy"
-
-[profiles.parent.workspace_roots]
-"/workspace/shared" = true
-"/workspace/removed" = true
-
+description = "shared read policy"
+[profiles.parent.filesystem]
+system = "minimal"
+paths = [{ path = "shared", access = "read" }, { path = "blocked" }]
 [profiles.child]
+description = "child policy"
 inherits = ["parent"]
-description = "child workspace policy"
-
-[profiles.child.workspace_roots]
-"/workspace/removed" = false
-"relative/shared" = true
-"/workspace/shared" = true
-"relative/disabled" = false
+[profiles.child.filesystem]
+system = []
+paths = [{ path = "./blocked", access = "read-write" }, { path = "shared" }]
 "#,
     )
-    .expect("metadata and workspace roots should parse");
-
+    .unwrap();
+    let parent = config.resolve("parent").unwrap();
+    assert_eq!(parent.description(), Some("shared read policy"));
+    assert_eq!(parent.system(), &cageforge_policy::SystemPaths::Minimal);
+    let child = config.resolve("child").unwrap();
+    assert_eq!(child.description(), Some("child policy"));
     assert_eq!(
-        config
-            .resolve("parent")
-            .expect("parent resolves")
-            .description(),
-        Some("shared workspace policy")
+        child.system(),
+        &cageforge_policy::SystemPaths::Custom(vec![])
     );
-    let resolved = config.resolve("child").expect("child resolves");
-    assert_eq!(resolved.description(), Some("child workspace policy"));
-    assert_eq!(
-        resolved.workspace_roots(),
-        &[
-            PathBuf::from("/workspace/shared"),
-            PathBuf::from("relative/shared"),
-        ]
+    assert_eq!(child.temp(), cageforge_policy::Temp::Disabled);
+    let entries = child.policy().filesystem().entries();
+    assert_eq!(entries.len(), 3);
+    assert!(
+        entries[1..]
+            .iter()
+            .all(|entry| entry.access() == Access::Deny)
     );
 }
 
 #[test]
-fn workspace_root_overrides_use_native_path_identity() {
-    let (parent_root, child_root) = if cfg!(windows) {
+fn path_overrides_use_native_identity() {
+    let (parent, child) = if cfg!(windows) {
         ("C:/Workspace", "c:/workspace")
     } else {
         ("/workspace/shared", "/workspace/shared/")
     };
     let source = format!(
         r#"
-[profiles.parent.workspace_roots]
-"{parent_root}" = true
-
+[profiles.parent.filesystem]
+paths = [{{path = "{parent}", access = "read"}}]
 [profiles.child]
 inherits = ["parent"]
-
-[profiles.child.workspace_roots]
-"{child_root}" = false
+[profiles.child.filesystem]
+paths = [{{path = "{child}", access = "deny"}}]
 "#
     );
-    let config = Config::from_toml(&source).expect("workspace root override should parse");
-
-    assert!(
-        config
-            .resolve("child")
-            .expect("child profile should resolve")
-            .workspace_roots()
-            .is_empty()
+    let profile = Config::from_toml(&source)
+        .unwrap()
+        .resolve("child")
+        .unwrap();
+    assert_eq!(profile.policy().filesystem().entries().len(), 2);
+    assert_eq!(
+        profile.policy().filesystem().entries()[1].access(),
+        Access::Deny
     );
 }
 
-#[cfg(windows)]
 #[test]
-fn duplicate_workspace_roots_are_rejected_under_windows_identity() {
+fn duplicate_paths_are_rejected_under_windows_identity() {
     let error = Config::from_toml(
         r#"
-[profiles.safe.workspace_roots]
-"C:/Workspace" = true
-"c:/workspace" = false
+[profiles.safe.platforms.windows.filesystem]
+paths = [{ path = "C:/Workspace", access = "read" }, {path = "c:/workspace"}]
 "#,
     )
-    .expect_err("case variants must not create an ambiguous Windows root");
-
-    assert!(matches!(
-        error,
-        ConfigError::InvalidValue { field, .. } if field == "workspace_roots"
-    ));
+    .expect_err("ambiguous Windows path");
+    assert!(
+        matches!(error, ConfigError::InvalidValue { field, .. } if field == "filesystem.paths")
+    );
 }
 
 #[test]
@@ -1217,9 +1202,9 @@ fn rejects_semantic_policy_duplicates_within_one_profile() {
         r#"
 default_profile = "safe"
 [profiles.safe.filesystem]
-rules = [
-  { target = "workspace", path = "./src", access = "deny" },
-  { target = "workspace", path = "src", access = "write" },
+paths = [
+  { path = "./src", access = "deny" },
+  { path = "src", access = "read-write" },
 ]
 "#,
         r#"
@@ -1348,13 +1333,13 @@ fn shared_ancestors_are_applied_once_before_sibling_overrides() {
     let config = Config::from_toml(
         r#"
 [profiles.base.filesystem]
-rules = [{ target = "workspace-root", access = "read" }]
+paths = [{ path = ".", access = "read" }]
 
 [profiles.left]
 inherits = ["base"]
 
 [profiles.left.filesystem]
-rules = [{ target = "workspace-root", access = "write" }]
+paths = [{ path = ".", access = "read-write" }]
 
 [profiles.right]
 inherits = ["base"]
@@ -1388,22 +1373,22 @@ fn inherited_scope_overrides_use_semantic_path_identity() {
     let config = Config::from_toml(
         r#"
 [profiles.parent.filesystem]
-rules = [{ target = "workspace", path = "./src", access = "deny" }]
+paths = [{ path = "./src", access = "deny" }]
 
 [profiles.child]
 inherits = ["parent"]
 
 [profiles.child.filesystem]
-rules = [{ target = "workspace", path = "src", access = "write" }]
+paths = [{ path = "src", access = "read-write" }]
 "#,
     )
     .expect("semantic path variants should parse");
 
     let resolved = config.resolve("child").expect("profile should resolve");
-    assert_eq!(resolved.policy().filesystem().entries().len(), 1);
+    assert_eq!(resolved.policy().filesystem().entries().len(), 2);
     assert_eq!(
-        resolved.policy().filesystem().entries()[0].access(),
-        cageforge_policy::AccessMode::Write
+        resolved.policy().filesystem().entries()[1].access(),
+        cageforge_policy::Access::Deny
     );
 }
 
@@ -1412,7 +1397,7 @@ fn ownership_mode_overrides_clear_incompatible_inherited_rules() {
     let config = Config::from_toml(
         r#"
 [profiles.parent.filesystem]
-rules = [{ target = "workspace-root", access = "write" }]
+paths = [{ path = ".", access = "read-write" }]
 
 [profiles.parent.network]
 mode = "enabled"
@@ -1477,23 +1462,23 @@ fn rejects_invalid_policy_values_and_unused_fields() {
             "filesystem mode",
         ),
         (
-            "[profiles.p.filesystem]\nrules = [{ target = \"workspace-root\", path = \"bad\", access = \"read\" }]\n",
+            "[profiles.p.filesystem]\npaths = [{ path = \"bad\", glob = \"bad\", access = \"read\" }]\n",
             "special selector path",
         ),
         (
-            "[profiles.p.filesystem]\nrules = [{ target = \"workspace-glob\", path = \"bad\", pattern = \"src/**\", access = \"read\" }]\n",
+            "[profiles.p.filesystem]\npaths = [{ path = \"bad\", glob = \"src/**\", access = \"read\" }]\n",
             "glob path",
         ),
         (
-            "[profiles.p.filesystem]\nrules = [{ target = \"workspace-glob\", pattern = \"src/**\", access = \"read\", missing_path = \"skip\" }]\n",
+            "[profiles.p.filesystem]\npaths = [{ glob = \"src/**\", access = \"read\", missing_path = \"skip\" }]\n",
             "glob missing-path behavior",
         ),
         (
-            "[profiles.p.filesystem]\nrules = [{ target = \"workspace-glob\", pattern = \"src/**\", access = \"read\" }]\n",
+            "[profiles.p.filesystem]\npaths = [{ glob = \"src/**\", access = \"read\" }]\n",
             "portable read glob",
         ),
         (
-            "[profiles.p.filesystem]\nrules = [{ target = \"workspace\", path = \"../escape\", access = \"read\" }]\n",
+            "[profiles.p.filesystem]\npaths = [{ path = \"../escape\", access = \"read\" }]\n",
             "parent traversal",
         ),
         (
@@ -1509,22 +1494,25 @@ fn rejects_invalid_policy_values_and_unused_fields() {
         match Config::from_toml(&format!("default_profile = \"p\"\n{source}")) {
             Ok(config) => assert!(config.resolve_default().is_err(), "{label} should fail"),
             Err(error) => assert!(
-                matches!(error, ConfigError::InvalidToml { .. }),
+                matches!(
+                    error,
+                    ConfigError::InvalidToml { .. } | ConfigError::InvalidValue { .. }
+                ),
                 "{label} should fail with a typed TOML value error: {error}"
             ),
         }
     }
 
     let error = Config::from_toml(
-        "default_profile = \"p\"\n[profiles.p.filesystem]\nrules = [{ target = \"workspace-root\", access = \"read\", pattern = \"oops\" }]\n",
+        "default_profile = \"p\"\n[profiles.p.filesystem]\npaths = [{ path = \".\", access = \"read\", glob = \"oops\" }]\n",
     )
-    .expect("parse unused pattern").resolve_default().expect_err("unused pattern");
+    .expect_err("ambiguous target");
     assert!(
-        matches!(error, ConfigError::InvalidValue { field, .. } if field == "filesystem.rules.pattern")
+        matches!(error, ConfigError::InvalidValue { field, .. } if field == "filesystem.paths")
     );
 
     let error = Config::from_toml(
-        "default_profile = \"p\"\n[profiles.p.filesystem]\nrules = [{ target = \"workspace-glob\", pattern = \"src/**\", access = \"write\" }]\n",
+        "default_profile = \"p\"\n[profiles.p.filesystem]\npaths = [{ glob = \"src/**\", access = \"read-write\" }]\n",
     )
     .expect("glob source should parse")
     .resolve_default()
@@ -1533,7 +1521,7 @@ fn rejects_invalid_policy_values_and_unused_fields() {
         error,
         ConfigError::Policy {
             source: cageforge_policy::PolicyError::UnsupportedGlobAccess {
-                access: AccessMode::Write
+                access: Access::ReadWrite
             },
             ..
         }
@@ -1591,27 +1579,27 @@ fn rejects_remaining_policy_and_command_builder_errors() {
     let absolute = root.to_string_lossy();
     let sources = [
         (
-            "[profiles.p.filesystem]\nrules = [{ target = \"absolute\", access = \"read\" }]\n",
+            "[profiles.p.filesystem]\npaths = [{ target = \"absolute\", access = \"read\" }]\n",
             "required absolute path",
         ),
         (
-            "[profiles.p.filesystem]\nrules = [{ target = \"absolute-glob\", access = \"read\" }]\n",
+            "[profiles.p.filesystem]\npaths = [{ target = \"absolute-glob\", access = \"read\" }]\n",
             "required absolute glob",
         ),
         (
-            "[profiles.p.filesystem]\nrules = [{ target = \"absolute\", path = \"PLACEHOLDER\", pattern = \"oops\", access = \"read\" }]\n",
+            "[profiles.p.filesystem]\npaths = [{ path = \"PLACEHOLDER\", pattern = \"oops\", access = \"read\" }]\n",
             "absolute scope pattern",
         ),
         (
-            "[profiles.p.filesystem]\nrules = [{ target = \"unknown\", access = \"read\" }]\n",
+            "[profiles.p.filesystem]\npaths = [{ target = \"unknown\", access = \"read\" }]\n",
             "unknown filesystem target",
         ),
         (
-            "[profiles.p.filesystem]\nrules = [{ target = \"workspace-root\", access = \"unknown\" }]\n",
+            "[profiles.p.filesystem]\npaths = [{ path = \".\", access = \"unknown\" }]\n",
             "unknown filesystem access",
         ),
         (
-            "[profiles.p.filesystem]\nrules = [{ target = \"workspace-root\", access = \"read\", missing_path = \"unknown\" }]\n",
+            "[profiles.p.filesystem]\npaths = [{ path = \".\", access = \"read\", missing_path = \"unknown\" }]\n",
             "unknown missing-path behavior",
         ),
         (
@@ -1619,7 +1607,7 @@ fn rejects_remaining_policy_and_command_builder_errors() {
             "zero glob depth",
         ),
         (
-            "[profiles.p.filesystem]\nmode = \"unrestricted\"\nrules = [{ target = \"workspace-root\", access = \"read\" }]\n",
+            "[profiles.p.filesystem]\nmode = \"unrestricted\"\npaths = [{ path = \".\", access = \"read\" }]\n",
             "unrestricted filesystem rule",
         ),
         (
@@ -1682,18 +1670,21 @@ fn rejects_remaining_policy_and_command_builder_errors() {
         match Config::from_toml(&format!("default_profile = \"p\"\n{source}")) {
             Ok(config) => assert!(config.resolve_default().is_err(), "{label} should fail"),
             Err(error) => assert!(
-                matches!(error, ConfigError::InvalidToml { .. }),
+                matches!(
+                    error,
+                    ConfigError::InvalidToml { .. } | ConfigError::InvalidValue { .. }
+                ),
                 "{label} should fail with a typed TOML value error: {error}"
             ),
         }
     }
 
     let error =
-        Config::from_toml("default_profile = \"p\"\n[profiles.p.workspace_roots]\n\"\" = true\n")
-            .expect_err("empty workspace root should fail validation");
+        Config::from_toml("default_profile = \"p\"\n[profiles.p.filesystem]\nsystem = [\"\"]\n")
+            .expect_err("empty system path should fail validation");
     assert!(matches!(
         error,
-        ConfigError::InvalidValue { field, .. } if field == "workspace_roots"
+        ConfigError::InvalidValue { field, .. } if field == "filesystem.system"
     ));
 }
 
@@ -1796,7 +1787,8 @@ fn exposes_json_schema_and_structured_diagnostics() {
     let schema_text = schema_json.to_string();
     assert!(!schema_text.contains("\"named_pipes\""));
     assert!(schema_text.contains("\"windows_named_pipe_mode\""));
-    assert!(schema_text.contains("workspace_roots"));
+    assert!(!schema_text.contains("workspace_roots"));
+    assert!(schema_text.contains("paths"));
     assert!(schema_text.contains("root"));
     assert!(schema_text.contains("description"));
     assert!(schema_text.contains("filters"));
@@ -1835,18 +1827,11 @@ fn exposes_json_schema_and_structured_diagnostics() {
 #[test]
 fn large_inherited_profiles_merge_canonical_entries_once() {
     const ENTRY_COUNT: usize = 256;
-    let mut source =
-        String::from("default_profile = \"child\"\n\n[profiles.base.workspace_roots]\n");
+    let mut source = String::from("default_profile = \"child\"\n");
+    source.push_str("\n[profiles.base.filesystem]\nmode = \"restricted\"\npaths = [\n");
     for index in 0..ENTRY_COUNT {
-        writeln!(source, "\"root-{index}\" = true").expect("write root");
-    }
-    source.push_str("\n[profiles.base.filesystem]\nmode = \"restricted\"\nrules = [\n");
-    for index in 0..ENTRY_COUNT {
-        writeln!(
-            source,
-            "  {{ target = \"workspace\", path = \"dir-{index}\", access = \"read\" }},"
-        )
-        .expect("write filesystem rule");
+        writeln!(source, "  {{ path = \"dir-{index}\", access = \"read\" }},")
+            .expect("write filesystem rule");
     }
     source.push_str(
         "]\n\n[profiles.base.network]\nmode = \"enabled\"\ndomain_mode = \"restricted\"\ndomains = [\n",
@@ -1869,12 +1854,9 @@ fn large_inherited_profiles_merge_canonical_entries_once() {
 [profiles.child]
 inherits = ["base"]
 
-[profiles.child.workspace_roots]
-"root-0" = false
-
 [profiles.child.filesystem]
-rules = [
-  { target = "workspace", path = "./dir-0", access = "deny" },
+paths = [
+  { path = "./dir-0", access = "deny" },
 ]
 
 [profiles.child.network]
@@ -1891,8 +1873,10 @@ var_0 = "child"
         .expect("large config parses")
         .resolve_default()
         .expect("large config resolves");
-    assert_eq!(resolved.workspace_roots().len(), ENTRY_COUNT - 1);
-    assert_eq!(resolved.policy().filesystem().entries().len(), ENTRY_COUNT);
+    assert_eq!(
+        resolved.policy().filesystem().entries().len(),
+        ENTRY_COUNT + 1
+    );
     assert_eq!(resolved.policy().network().domains().len(), ENTRY_COUNT);
     let command = resolved.command().expect("inherited command");
     assert_eq!(command.environment().overrides().len(), ENTRY_COUNT);
@@ -1960,9 +1944,9 @@ fn safe_source_excerpt_marks_location_without_exposing_values() {
 #[test]
 fn unknown_assignment_field_suggests_only_public_schema_names() {
     for (key, expected) in [
-        ("workspce_roots", "workspace_roots"),
-        ("worskpace_roots", "workspace_roots"),
-        ("workspace_rootss", "workspace_roots"),
+        ("filsystem", "filesystem"),
+        ("filesytem", "filesystem"),
+        ("filesystemm", "filesystem"),
     ] {
         let source = format!("[profiles.demo]\n{key} = {{ \"private-path\" = true }}");
         let error = Config::from_toml_reported(&source).expect_err("unknown field");
@@ -2040,4 +2024,94 @@ fn document_fingerprint_uses_the_bytes_that_were_parsed() {
     let input = "# original\r\n[profiles.tool]\r\n";
     let doc = cageforge_config::Config::from_toml(input).unwrap();
     assert_eq!(doc.source_fingerprint(<[u8]>::to_vec), input.as_bytes());
+}
+
+#[test]
+fn profile_descriptions_are_bounded_single_lines_on_every_platform() {
+    use cageforge_config::MAX_DESCRIPTION_CHARS;
+    let limit = "я".repeat(MAX_DESCRIPTION_CHARS);
+    for table in ["profiles.demo", "profiles.demo.platforms.windows"] {
+        let source = format!("[{table}]\ndescription = \"{limit}\"");
+        let parsed = Config::from_toml(&source).unwrap();
+        let win = cageforge_permissions::PlatformId::Windows;
+        assert_eq!(
+            parsed.profile_descriptions(Some(win)).next(),
+            Some(("demo", Some(limit.as_str())))
+        );
+        for extra in ["x", r"\n", r"\u001B", r"\u2028", r"\u202E"] {
+            let prefix = if extra == "x" {
+                limit.as_str()
+            } else {
+                "private-value"
+            };
+            let source = format!("[{table}]\ndescription = \"{prefix}{extra}\"");
+            let err = Config::from_toml(&source).unwrap_err();
+            assert_eq!(err.diagnostic().field(), Some("description"));
+            assert!(err.to_string().contains("160"));
+            assert!(!err.to_string().contains("private-value"));
+        }
+    }
+    let schema: serde_json::Value =
+        serde_json::from_str(&cageforge_config::config_schema_json().unwrap()).unwrap();
+    for name in ["RawProfile", "RawPlatformProfile"] {
+        assert_eq!(
+            schema["$defs"][name]["properties"]["description"]["maxLength"],
+            MAX_DESCRIPTION_CHARS
+        );
+    }
+}
+
+#[test]
+fn profile_listing_uses_the_same_local_description_as_resolution() {
+    let config = Config::from_toml(
+        r#"
+        [profiles.base]
+        description = "Common"
+        [profiles.base.platforms.linux]
+        description = "Linux only"
+        [profiles.child]
+        inherits = ["base"]
+        [profiles.empty]
+        description = ""
+    "#,
+    )
+    .unwrap();
+    let linux = cageforge_permissions::PlatformId::Linux;
+    assert_eq!(
+        config.profile_descriptions(None).collect::<Vec<_>>(),
+        [
+            ("base", Some("Common")),
+            ("child", None),
+            ("empty", Some(""))
+        ]
+    );
+    for (name, text) in config.profile_descriptions(Some(linux)) {
+        assert_eq!(
+            text,
+            config
+                .resolve_for_platform(name, linux)
+                .unwrap()
+                .description()
+        );
+    }
+}
+
+#[test]
+fn profile_order_never_decides_the_default() {
+    for body in [
+        "[profiles.a]\n[profiles.z]\n",
+        "[profiles.z]\n[profiles.a]\n",
+    ] {
+        let config = Config::from_toml(body).unwrap();
+        assert!(matches!(
+            config.resolve_default(),
+            Err(ConfigError::NoDefaultProfile { .. })
+        ));
+        let config = Config::from_toml(&format!("default_profile = 'z'\n{body}")).unwrap();
+        assert_eq!(
+            config.resolve_default().unwrap().source_context().profile(),
+            "z"
+        );
+        assert_eq!(config.resolve("a").unwrap().source_context().profile(), "a");
+    }
 }

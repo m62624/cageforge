@@ -9,9 +9,7 @@
 
 use std::num::NonZeroUsize;
 
-use cageforge_policy::{
-    AccessMode, FilesystemMode, FilesystemPolicy, FilesystemTarget, PathSelector,
-};
+use cageforge_policy::{Access, FilesystemMode, FilesystemPolicy, FilesystemTarget, PathSelector};
 
 use crate::context::{ContextIdentity, EffectivePathContext};
 use crate::lowering::EffectiveFilesystemLowering;
@@ -108,7 +106,7 @@ impl EffectiveFilesystemPolicy {
                         } else {
                             requirements.workspace_scopes = true;
                         }
-                        requirements.glob_scan_depth |= rule.access() == AccessMode::Deny;
+                        requirements.glob_scan_depth |= rule.access() == Access::Deny;
                     }
                 }
                 for selector in rule.read_only_subpaths() {
@@ -262,7 +260,7 @@ fn effective_glob_scan_depth(policy: &FilesystemPolicy) -> Option<Option<NonZero
         .iter()
         .any(|entry| {
             matches!(entry.target(), cageforge_policy::FilesystemTarget::Glob(_))
-                && entry.access() == AccessMode::Deny
+                && entry.access() == Access::Deny
         })
         .then_some(policy.glob_scan_max_depth())
 }

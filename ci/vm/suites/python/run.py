@@ -24,13 +24,11 @@ config = f"""
 default_profile = "smoke"
 
 [profiles.smoke]
-workspace_roots = {{{workspace_root} = true}}
 
 [profiles.smoke.filesystem]
 mode = "restricted"
-rules = [
-  {{ target = "runtime", access = "read" }},
-  {{ target = "workspace-root", access = "write" }},
+paths = [
+  {{ path = {workspace_root}, access = "read-write" }},
 ]
 
 [profiles.smoke.network]

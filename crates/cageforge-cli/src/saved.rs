@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Explicit, per-user copies of trusted TOML documents. Listing never opens
-//! a document. Loading goes through the same parser as an explicit file.
+//! Explicit, per-user copies of trusted TOML documents. The default list reads names only.
+//! Use explain to inspect one profile in a saved document.
 
 use std::collections::BinaryHeap;
 use std::fs;
@@ -9,7 +9,7 @@ use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use cageforge::{
-    Config, OwnerDirectoryPolicy, Preset, contains_parent_traversal, open_owner_directory,
+    CONFIG_TEMPLATES, Config, OwnerDirectoryPolicy, contains_parent_traversal, open_owner_directory,
 };
 use tempfile::NamedTempFile;
 
@@ -21,7 +21,11 @@ pub(crate) fn overview(out: &mut impl Write) -> Result<i32, CliError> {
         include_str!("../assets/profile-help.txt"),
         directory = directory()?,
         cli = CLI_NAME,
-        reserved = Preset::ALL.map(Preset::name).join(", "),
+        reserved = CONFIG_TEMPLATES
+            .iter()
+            .map(|item| item.0)
+            .collect::<Vec<_>>()
+            .join(", "),
     )?;
     Ok(0)
 }
@@ -139,9 +143,9 @@ fn validate_name(name: &str) -> Result<(), SavedConfigError> {
     {
         return Err(SavedConfigError::InvalidName);
     }
-    if Preset::ALL
+    if CONFIG_TEMPLATES
         .iter()
-        .any(|p| p.name().eq_ignore_ascii_case(name))
+        .any(|p| p.0.eq_ignore_ascii_case(name))
     {
         return Err(SavedConfigError::ReservedName);
     }

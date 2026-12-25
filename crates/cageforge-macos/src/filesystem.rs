@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 
 use cageforge_backend_api::{PreparedBackendRequest, SandboxBackend};
 use cageforge_path::{NativePathKey, contains_parent_traversal, is_within, normalize_lexical_path};
-use cageforge_policy::{AccessMode, FilesystemDecision, FilesystemMode, FilesystemTarget};
+use cageforge_policy::{Access, FilesystemDecision, FilesystemMode, FilesystemTarget};
 use cageforge_policy_compose::{EffectiveFilesystemLayer, EffectivePathContext};
 
 use crate::error::MacosFilesystemError;
@@ -170,7 +170,7 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemCollector<'scope, 'request, 
                     }
                 }
                 FilesystemTarget::Glob(pattern) => {
-                    if rule.access() != AccessMode::Deny {
+                    if rule.access() != Access::Deny {
                         return Err(MacosFilesystemError::NonDenyGlob {
                             pattern: pattern.as_str().to_owned(),
                         });

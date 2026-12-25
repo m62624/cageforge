@@ -29,7 +29,7 @@ pub enum CliError {
     #[error("{0}")]
     Execution(#[from] cageforge::SandboxExecutionError),
     /// Invalid selection of a built-in profile or additional grants.
-    #[error("invalid preset or incompatible launch options")]
+    #[error("invalid template or incompatible launch options")]
     InvalidOptions,
     /// A high-level command rejected the requested combination.
     #[error(transparent)]
@@ -162,7 +162,7 @@ pub enum SavedConfigError {
     InvalidName,
     /// A built-in policy owns this name.
     #[error(
-        "This name is reserved for a built-in profile. Use --preset for the built-in or save the file under another name, for example `profile save build.toml --name work`."
+        "This name is reserved for a template. Save the file under another name, for example `profile save build.toml --name work`."
     )]
     ReservedName,
     /// Reserved device names are excluded on all platforms.
@@ -263,7 +263,7 @@ impl CliError {
                 Category::Configuration,
                 "cli_invalid_options",
                 Stage::ConfigResolve,
-                "Check the preset name and launch options. Extra grants require a built-in profile.",
+                "Check the template name and launch options. Set file permissions in the TOML or on the command line.",
             ),
             Self::Run(_) => (
                 Category::Configuration,

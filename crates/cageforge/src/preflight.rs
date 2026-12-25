@@ -9,7 +9,7 @@ use cageforge_permissions::{
     PermissionGrant, PermissionRequest, PermissionSet, PlatformId, ProcessCapability,
 };
 use cageforge_policy::{
-    AccessMode, DomainAccess, DomainMode, FilesystemMode, FilesystemPolicy, FilesystemRule,
+    Access, DomainAccess, DomainMode, FilesystemMode, FilesystemPolicy, FilesystemRule,
     FilesystemTarget, LocalIpcEndpoint, LocalNetworkAccess, NetworkMode, NetworkPolicy,
     PathSelector, SandboxPolicy, UnixSocketMode,
 };
@@ -473,8 +473,8 @@ fn expanded_policy(
                     .with_rule(FilesystemRule::new(
                         selector,
                         match capability.operation() {
-                            FilesystemOperation::Read => AccessMode::Read,
-                            FilesystemOperation::Write => AccessMode::Write,
+                            FilesystemOperation::Read => Access::Read,
+                            FilesystemOperation::Write => Access::ReadWrite,
                             _ => {
                                 return Err(PreflightError::UnsupportedEscalationCapability(
                                     "invalid filesystem operation",
@@ -604,7 +604,7 @@ fn narrow_filesystem(
             for rule in original.entries() {
                 match rule.target() {
                     FilesystemTarget::Glob(_) => {
-                        if rule.access() == AccessMode::Deny {
+                        if rule.access() == Access::Deny {
                             entries.push(rule.clone());
                         }
                     }
@@ -757,11 +757,11 @@ fn network_approved(approved: &PermissionSet, endpoint: &str) -> Result<bool, Pr
         .any(|capability| capability.endpoint() == endpoint))
 }
 
-fn filesystem_operation(access: AccessMode) -> FilesystemOperation {
+fn filesystem_operation(access: Access) -> FilesystemOperation {
     match access {
-        AccessMode::Read => FilesystemOperation::Read,
-        AccessMode::Write => FilesystemOperation::Write,
-        AccessMode::Deny => FilesystemOperation::Deny,
+        Access::Read => FilesystemOperation::Read,
+        Access::ReadWrite => FilesystemOperation::Write,
+        Access::Deny => FilesystemOperation::Deny,
     }
 }
 
@@ -790,7 +790,7 @@ mod tests {
         let policy = SandboxPolicy::new(
             FilesystemPolicy::restricted([FilesystemRule::new(
                 PathSelector::absolute(tool_path).unwrap(),
-                AccessMode::Read,
+                Access::Read,
             )]),
             NetworkPolicy::disabled(),
         );
@@ -826,7 +826,7 @@ mod tests {
         let policy = SandboxPolicy::new(
             FilesystemPolicy::restricted([FilesystemRule::new(
                 PathSelector::absolute(runtime_root.clone()).unwrap(),
-                AccessMode::Read,
+                Access::Read,
             )]),
             NetworkPolicy::disabled(),
         );
@@ -886,11 +886,11 @@ mod tests {
             FilesystemPolicy::restricted([
                 FilesystemRule::new(
                     PathSelector::absolute(approved_path.clone()).unwrap(),
-                    AccessMode::Read,
+                    Access::Read,
                 ),
                 FilesystemRule::new(
                     PathSelector::absolute(denied_path.clone()).unwrap(),
-                    AccessMode::Read,
+                    Access::Read,
                 ),
             ]),
             NetworkPolicy::disabled(),
@@ -952,7 +952,7 @@ mod tests {
         let policy = SandboxPolicy::new(
             FilesystemPolicy::restricted([FilesystemRule::new(
                 PathSelector::absolute(base_path.clone()).unwrap(),
-                AccessMode::Read,
+                Access::Read,
             )]),
             NetworkPolicy::disabled(),
         );

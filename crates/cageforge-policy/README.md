@@ -35,7 +35,7 @@ The example calculates the access for two paths without creating files.
 
 ```rust
 use cageforge_policy::{
-    AccessMode, FilesystemDecision, FilesystemPolicy, FilesystemRule,
+    Access, FilesystemDecision, FilesystemPolicy, FilesystemRule,
     PathResolutionContext, PathSelector,
 };
 
@@ -43,8 +43,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = std::env::current_dir()?;
     let paths = PathResolutionContext::new().with_workspace_root(&root)?;
     let files = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Read),
-        FilesystemRule::new(PathSelector::workspace("out")?, AccessMode::Write),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::Read),
+        FilesystemRule::new(PathSelector::workspace("out")?, Access::ReadWrite),
     ]);
 
     assert_eq!(files.access_for_path(&root.join("job.log"), &paths)?, FilesystemDecision::Read);
