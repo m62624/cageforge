@@ -748,7 +748,10 @@ fn parses_windows_setup_commands() {
     for (arguments, expected) in [
         (
             ["cageforge-cli", "setup", "install"],
-            SetupCommand::Install { helpers_dir: None },
+            SetupCommand::Install {
+                helpers_dir: None,
+                windows_backend: None,
+            },
         ),
         (["cageforge-cli", "setup", "stats"], SetupCommand::Stats),
         (["cageforge-cli", "setup", "status"], SetupCommand::Status),
@@ -764,11 +767,48 @@ fn parses_windows_setup_commands() {
         assert_eq!(actual, expected);
     }
 
+    for backend in ["acl", "mxc", "both"] {
+        let cli = Cli::try_parse_from([
+            "cageforge-cli",
+            "setup",
+            "install",
+            "--windows-backend",
+            backend,
+        ])
+        .unwrap();
+        assert!(matches!(cli.command, Command::Setup(SetupCommand::Install {
+            windows_backend: Some(name), helpers_dir: None
+        }) if name == backend));
+    }
+    for mode in ["auto", "unknown"] {
+        assert!(
+            Cli::try_parse_from([
+                "cageforge-cli",
+                "setup",
+                "install",
+                "--windows-backend",
+                mode
+            ])
+            .is_err()
+        );
+    }
+    assert!(
+        Cli::try_parse_from([
+            "cageforge-cli",
+            "setup",
+            "uninstall",
+            "--windows-backend",
+            "acl"
+        ])
+        .is_err()
+    );
+
     let directory = r"C:\Program Files\Cageforge\bin";
     for (operation, expected) in [
         (
             "install",
             SetupCommand::Install {
+                windows_backend: None,
                 helpers_dir: Some(directory.into()),
             },
         ),

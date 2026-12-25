@@ -34,6 +34,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsInstall<'call
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     native_directory: JString<'caller>,
+    target: JString<'caller>,
 ) {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::WindowsSetup, |env| {
         #[cfg(not(target_os = "windows"))]
@@ -44,14 +45,25 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsInstall<'call
                 java_string(env, native_directory, "native resource directory")?,
                 "native resource directory",
             )?;
-            windows_setup(&directory)?
-                .install()
-                .map_err(windows_setup_error)?;
+            use cageforge::WindowsSetupTarget;
+            let setup = windows_setup(&directory)?;
+            match java_string(env, target, "Windows setup target")?.as_str() {
+                "AUTO" => setup.install(),
+                "MXC" => setup.install_for(WindowsSetupTarget::Mxc),
+                "ACL" => setup.install_for(WindowsSetupTarget::Acl),
+                "BOTH" => setup.install_for(WindowsSetupTarget::Both),
+                _ => {
+                    return Err(BindingError::from(
+                        "Invalid Windows setup target".to_string(),
+                    ));
+                }
+            }
+            .map_err(windows_setup_error)?;
             Ok(())
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = native_directory;
+            let _ = (native_directory, target);
             Err::<(), _>(BindingError::from(
                 "Windows setup is available only on Windows".to_string(),
             ))

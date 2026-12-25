@@ -2,8 +2,6 @@
 source: crates/cageforge-cli/src/presentation.rs
 expression: text
 ---
-warning: Cageforge is using the legacy Windows ACL backend.
-Large projects can take longer to start.
-warning: Cageforge is using the legacy Windows ACL backend.
-Large projects can take longer to start.
+warning: The Cageforge ACL backend can start large projects more slowly than MXC.
+warning: The Cageforge ACL backend can start large projects more slowly than MXC.
 warning: Independent warning.

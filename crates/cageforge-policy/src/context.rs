@@ -41,13 +41,17 @@ pub enum Temp {
 /// Windows execution engine chosen before validating the request.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum WindowsBackendMode {
-    /// Prefer MXC when the system supports it. Never retry an incompatible request.
+    /// Use [MXC](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) when available. Otherwise use ACL.
+    /// A rejected policy stops the launch. Auto never retries it with ACL.
     #[default]
     Auto,
-    /// Require Microsoft ProcessContainer support. Use exact paths.
-    /// Proxy needs Windows setup. Only the launched process can use its route.
+    /// Run a [ProcessContainer](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) as the current user.
+    /// Use exact paths. Only the command process can use MXC Proxy, which requires setup.
     Mxc,
-    /// Use the installed Windows sandbox accounts and ACL journal.
+    /// Use two installed accounts and the ACL journal. Supports globs and child proxy clients.
+    ///
+    /// **Warning:** Large projects can start more slowly than with MXC.
+    /// See [ACL setup and warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
     Acl,
 }
 

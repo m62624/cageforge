@@ -22,6 +22,7 @@ On Windows, `windows_backend="auto"` selects MXC when available. ACL and the MXC
 [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup) before launch.
 In a Python installer, check `WindowsSetup.status()` first.
 Call `WindowsSetup.install()` for a missing installation with the user's approval.
+Auto prefers MXC. Use [`WindowsSetup.install(backend="both")`](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection) to prepare both backends.
 `WindowsSetup.status()` leaves setup state unchanged. Use `WindowsSetup.verify()`
 to require a ready installation and allow recovery from a protected backup.
 After a package upgrade, the protected helpers may still belong to the previous

@@ -1,5 +1,6 @@
 # Start a local HTTP service on 127.0.0.1:8080. Supply the client after --.
-# Run cageforge-cli setup install once before using Proxy or ACL.
+# On an MXC host, use cageforge-cli setup install --windows-backend both to try both proxy profiles.
+# For ACL alone, use cageforge-cli setup install --windows-backend acl.
 # Select a profile with --profile. Auto selects MXC when available, otherwise ACL.
 # An unsupported policy stops the launch. It never changes the selected backend.
 default_profile = "offline"

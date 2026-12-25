@@ -43,8 +43,13 @@ def test_native_target_is_a_platform_architecture_pair() -> None:
 
 
 def test_windows_setup_matches_native_platform_behavior() -> None:
+    with pytest.raises(ValueError, match="auto, mxc, acl or both"):
+        cageforge.WindowsSetup.install(backend="invalid")
     if cageforge.WindowsSetup.is_supported():
         return
+    for backend in ("auto", "mxc", "acl", "both"):
+        with pytest.raises(cageforge.UnsupportedPlatformError):
+            cageforge.WindowsSetup.install(backend=backend)
     with pytest.raises(cageforge.UnsupportedPlatformError):
         cageforge.WindowsSetup.status()
     with pytest.raises(cageforge.UnsupportedPlatformError):

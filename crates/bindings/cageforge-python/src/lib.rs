@@ -536,6 +536,8 @@ impl Cageforge {
     }
 
     /// Build an offline profile. Pass one (path, access) pair per rule.
+    /// On Windows, auto prefers MXC. ACL supports globs and can start large projects more slowly.
+    /// See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility
     /// Use temp="private" for a directory per session or standalone command.
     /// A read-write rule for a shared temp path also exposes other files there.
     #[staticmethod]

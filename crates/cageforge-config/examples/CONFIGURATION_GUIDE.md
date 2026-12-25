@@ -141,7 +141,7 @@ A gateway limit controls resources such as connection time. It does not grant ac
 Use [direct access](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/direct-network.toml) only if the program can contact any destination, including local services.
 
 On Windows, compare the profiles in [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml).
-Run `cageforge-cli setup install` before using ACL or the MXC proxy.
+Use `cageforge-cli setup install --windows-backend both` to try both proxy profiles on an MXC host.
 Use `mxc-proxy` for a client you start directly. Use `acl-proxy` for a program that starts a network helper.
 
 ### First launch and local IPC
@@ -173,7 +173,7 @@ Without this setting, the CLI connects the child to its own input.
 
 On Windows, MXC requires all three streams to inherit together or none of them.
 The CLI examples with closed input select ACL to keep terminal output.
-Run `cageforge-cli setup install` before you use them.
+Run `cageforge-cli setup install --windows-backend acl` before you use them.
 
 Library requests start with closed input and separate output pipes.
 Select `stdin = "pipe"` to send data. Close the pipe after the last byte.

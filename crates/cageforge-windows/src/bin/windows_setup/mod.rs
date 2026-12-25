@@ -31,7 +31,9 @@ use crate::capability_state::{self, CapabilityState, database::DatabaseError, st
 use crate::runner_installation::COMMAND_RUNNER_NAME;
 use crate::setup_protocol::SETUP_HELPER_NAME;
 use crate::setup_protocol::{SetupFailureCode, SetupOperation, SetupRequest, SetupStage};
-use crate::setup_state::{SETUP_STATE_VERSION, SetupMarker, SetupMarkerAccounts};
+use crate::setup_state::{
+    SETUP_STATE_VERSION, SetupMarker, SetupMarkerAccounts, WindowsSetupTarget,
+};
 
 pub(super) type NativeSetupResult<T> = Result<T, NativeSetupFailure>;
 
@@ -78,13 +80,49 @@ pub(super) fn execute(
     progress(SetupStage::Request, "validating setup request boundary");
     security::validate_request_boundary(request)?;
     match request.operation {
-        SetupOperation::Install => install(request, progress),
+        SetupOperation::Install => install(request, WindowsSetupTarget::Both, progress),
+        SetupOperation::InstallAcl => install(request, WindowsSetupTarget::Acl, progress),
+        SetupOperation::InstallMxc => install(request, WindowsSetupTarget::Mxc, progress),
         SetupOperation::Uninstall => uninstall(request),
+    }
+}
+
+const INSTALLED_BACKENDS: &str = "InstalledBackends";
+
+fn installed_backends(
+    lease: &registry::OwnerSetupLease,
+    request: &SetupRequest,
+) -> NativeSetupResult<Option<WindowsSetupTarget>> {
+    use WindowsSetupTarget::{Acl, Both, Mxc};
+    match lease.read_grant(INSTALLED_BACKENDS)?.as_deref() {
+        Some("acl") => Ok(Some(Acl)),
+        Some("mxc") => Ok(Some(Mxc)),
+        Some("both") => Ok(Some(Both)),
+        // Existing installations predate backend selection. Preserve both
+        // receivers on repair, including an interrupted marker replacement.
+        None if lease.read_grant("OfflineAccountView")?.is_some()
+            || lease.read_grant("OnlineAccountView")?.is_some()
+            || setup_path_exists(
+                &request
+                    .state_directory
+                    .join(crate::setup_protocol::CREDENTIALS_FILE),
+            )? =>
+        {
+            Ok(Some(Both))
+        }
+        None => Ok(None),
+        _ => Err(NativeSetupFailure::new(
+            SetupStage::StateDirectory,
+            SetupFailureCode::SetupRegistryRead,
+            None,
+            "invalid installed backend set",
+        )),
     }
 }
 
 fn install(
     request: &SetupRequest,
+    requested: WindowsSetupTarget,
     progress: &mut dyn FnMut(SetupStage, &str),
 ) -> NativeSetupResult<()> {
     progress(
@@ -105,6 +143,21 @@ fn install(
     let marker_path = request
         .state_directory
         .join(crate::setup_protocol::SETUP_MARKER_FILE);
+    // Record the union under the owner mutex before changing any resource.
+    // A failed or interrupted upgrade must still be completely removable.
+    let previous = installed_backends(&owner_setup_lease, request)?;
+    let target = match previous {
+        Some(old) if old != requested => WindowsSetupTarget::Both,
+        _ => requested,
+    };
+    owner_setup_lease.record_grant(
+        INSTALLED_BACKENDS,
+        match target {
+            WindowsSetupTarget::Acl => "acl",
+            WindowsSetupTarget::Mxc => "mxc",
+            WindowsSetupTarget::Both => "both",
+        },
+    )?;
     match fs::remove_file(&marker_path) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -118,6 +171,23 @@ fn install(
         }
     }
 
+    if !target.includes_acl() {
+        progress(
+            SetupStage::StateDirectory,
+            "preparing the protected MXC receiver",
+        );
+        let manifest = resources::stage(request, None, &resources)?;
+        let policy = firewall::install_and_verify(request, None, true, progress)?;
+        return write_marker(
+            request,
+            target,
+            None,
+            String::new(),
+            manifest,
+            policy,
+            String::new(),
+        );
+    }
     progress(
         SetupStage::OfflineAccount,
         "provisioning dedicated sandbox accounts",
@@ -127,7 +197,7 @@ fn install(
         SetupStage::StateDirectory,
         "staging protected helper resources and runner manifest",
     );
-    let runner_manifest_sha256 = resources::stage(request, &accounts, &resources)?;
+    let runner_manifest_sha256 = resources::stage(request, Some(&accounts), &resources)?;
     progress(
         SetupStage::AccountRights,
         "applying offline account logon rights",
@@ -159,8 +229,12 @@ fn install(
         SetupStage::Firewall,
         "installing and verifying firewall policy",
     );
-    let firewall_policy_id =
-        firewall::install_and_verify(request, &accounts.offline_sid, progress)?;
+    let firewall_policy_id = firewall::install_and_verify(
+        request,
+        Some(&accounts.offline_sid),
+        target.includes_mxc(),
+        progress,
+    )?;
     progress(SetupStage::Wfp, "installing WFP policy");
     let wfp_provider_id = wfp::install_and_verify(
         &owner_setup_lease,
@@ -182,7 +256,8 @@ fn install(
     }
     let result = write_marker(
         request,
-        accounts,
+        target,
+        Some(accounts),
         credential_sha256,
         runner_manifest_sha256,
         firewall_policy_id,
@@ -199,7 +274,8 @@ fn install(
 
 fn write_marker(
     request: &SetupRequest,
-    accounts: ProvisionedAccounts,
+    backends: WindowsSetupTarget,
+    accounts: Option<ProvisionedAccounts>,
     credential_sha256: String,
     runner_manifest_sha256: String,
     firewall_policy_id: String,
@@ -208,14 +284,15 @@ fn write_marker(
     let marker = SetupMarker {
         version: SETUP_STATE_VERSION,
         owner_sid: request.owner_sid.clone(),
-        accounts: SetupMarkerAccounts {
+        backends,
+        accounts: accounts.map(|accounts| SetupMarkerAccounts {
             offline_name: accounts.offline_name,
             offline_sid: accounts.offline_sid,
             online_name: accounts.online_name,
             online_sid: accounts.online_sid,
             group_name: accounts.group_name,
             group_sid: accounts.group_sid,
-        },
+        }),
         proxy_ports: request.proxy_ports.clone(),
         firewall_policy_id,
         wfp_provider_id,
@@ -471,27 +548,30 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
     };
     let mutation = mutation_guard(&pinned_lock)?;
     require_completed_filesystem_cleanup(request)?;
-    trace_service::remove(&request.owner_sid, &owner_setup_lease)?;
+    let backends = installed_backends(&owner_setup_lease, request)?;
     firewall::remove(&request.owner_sid)?;
-    wfp::remove(
-        &owner_setup_lease,
-        &request.owner_sid,
-        crate::firewall_contract::proxy_port_pair_for_state_directory(&request.state_directory),
-    )?;
-    volume_sync::Change::begin(&request.owner_sid, false)?;
-    rights::owner_view(
-        &owner_setup_lease,
-        "OfflineAccountView",
-        &request.owner_sid,
-        None,
-    )?;
-    rights::owner_view(
-        &owner_setup_lease,
-        "OnlineAccountView",
-        &request.owner_sid,
-        None,
-    )?;
-    accounts::remove(request)?;
+    if backends.is_some_and(WindowsSetupTarget::includes_acl) {
+        trace_service::remove(&request.owner_sid, &owner_setup_lease)?;
+        wfp::remove(
+            &owner_setup_lease,
+            &request.owner_sid,
+            crate::firewall_contract::proxy_port_pair_for_state_directory(&request.state_directory),
+        )?;
+        volume_sync::Change::begin(&request.owner_sid, false)?;
+        rights::owner_view(
+            &owner_setup_lease,
+            "OfflineAccountView",
+            &request.owner_sid,
+            None,
+        )?;
+        rights::owner_view(
+            &owner_setup_lease,
+            "OnlineAccountView",
+            &request.owner_sid,
+            None,
+        )?;
+        accounts::remove(request)?;
+    }
     for path in [
         request
             .state_directory
@@ -555,6 +635,7 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
             }
         }
     }
+    owner_setup_lease.forget_grant(INSTALLED_BACKENDS)?;
     owner_setup_lease.clear()?;
     Ok(())
 }

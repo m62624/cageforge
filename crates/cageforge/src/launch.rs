@@ -778,6 +778,8 @@ impl SandboxBuilder {
     /// Auto never retries a rejected policy on another backend.
     /// ACL and the MXC proxy require Windows setup.
     /// Select ACL when a child process needs the proxy.
+    /// **Warning:** ACL can start large projects more slowly than MXC.
+    /// See [Windows backends](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) and [ACL warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
     #[cfg(target_os = "windows")]
     pub fn windows_backend(mut self, mode: crate::WindowsBackendMode) -> Self {
         self.windows_backend = Some(mode);

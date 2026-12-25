@@ -298,7 +298,9 @@ fn with_test_setup(timeout: Duration, check: impl FnOnce(WindowsBackend, &Path, 
         setup: &setup,
         armed: true,
     };
-    setup.install().unwrap();
+    setup
+        .install_for(cageforge_windows::WindowsSetupTarget::Acl)
+        .unwrap();
     let backend = WindowsBackend::new(
         WindowsBackendConfig::new()
             .with_backend(cageforge_policy::WindowsBackendMode::Acl)
@@ -554,7 +556,9 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
         setup: &setup,
         armed: true,
     };
-    let installed = setup.install().expect("install native Windows setup");
+    let installed = setup
+        .install_for(cageforge_windows::WindowsSetupTarget::Acl)
+        .expect("install native Windows setup");
     let backend_config = WindowsBackendConfig::new()
         .with_backend(cageforge_policy::WindowsBackendMode::Acl)
         .with_setup(setup.config().clone())
@@ -641,7 +645,7 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
     let mut child = backend.spawn(prepared).expect("spawn named-pipe probe");
     let package = child_package_sid(child.id());
     let owner = installed.owner_sid();
-    let account = installed.accounts().offline_sid();
+    let account = installed.accounts().expect("ACL identities").offline_sid();
     // Only the test server owns these objects. Both DACLs admit the server owner;
     // the readable pipe additionally admits this sandbox account and package.
     let server_acl = format!("D:P(A;;GA;;;SY)(A;;GA;;;{owner})");
@@ -1617,7 +1621,9 @@ fn both_helper_hashes_are_checked_before_elevation() {
             .with_command_runner_path(&runner)
             .unwrap()
             .with_helper_digests(first, second);
-        let error = WindowsSetup::new(config).install().expect_err("bad pin");
+        let error = WindowsSetup::new(config)
+            .install_for(cageforge_windows::WindowsSetupTarget::Acl)
+            .expect_err("bad pin");
         assert!(
             matches!(error, WindowsSetupError::NativeHelpers(cageforge_windows::HelperError::Checksum(actual)) if actual == name)
         );
@@ -1716,7 +1722,9 @@ fn check_concurrent_native_commands(network: NetworkPolicy) {
         setup: &setup,
         armed: true,
     };
-    let details = setup.install().expect("native runtime setup");
+    let details = setup
+        .install_for(cageforge_windows::WindowsSetupTarget::Acl)
+        .expect("native runtime setup");
     let backend = WindowsBackend::new(
         WindowsBackendConfig::new()
             .with_backend(cageforge_policy::WindowsBackendMode::Acl)
@@ -1895,7 +1903,9 @@ fn check_read_file_root_and_cleanup(network: NetworkPolicy) {
         setup: &setup,
         armed: true,
     };
-    setup.install().expect("install file-root setup");
+    setup
+        .install_for(cageforge_windows::WindowsSetupTarget::Acl)
+        .expect("install file-root setup");
     let backend = WindowsBackend::new(
         WindowsBackendConfig::new()
             .with_backend(cageforge_policy::WindowsBackendMode::Acl)
@@ -2085,7 +2095,9 @@ fn runnable_windows_profile_launches_through_the_native_backend_api() {
         setup: &setup,
         armed: true,
     };
-    setup.install().expect("install native Windows setup");
+    setup
+        .install_for(cageforge_windows::WindowsSetupTarget::Acl)
+        .expect("install native Windows setup");
     let backend = WindowsBackend::new(
         WindowsBackendConfig::new()
             .with_backend(cageforge_policy::WindowsBackendMode::Acl)
@@ -2172,12 +2184,14 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
     let windows = PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot"));
     let volume = windows.ancestors().last().expect("system volume root");
     let original_acl = volume_dacl::Snapshot::read(volume);
-    let first = setup.install().expect("first elevated setup");
+    let first = setup
+        .install_for(cageforge_windows::WindowsSetupTarget::Acl)
+        .expect("first elevated setup");
     let installed_acl = volume_dacl::Snapshot::read(volume);
     installed_acl.assert_install_delta(&original_acl);
     assert_ne!(
-        first.accounts().offline_sid(),
-        first.accounts().online_sid()
+        first.accounts().expect("ACL identities").offline_sid(),
+        first.accounts().expect("ACL identities").online_sid()
     );
     assert_eq!(first.proxy_ports().len(), 1);
     assert!(matches!(
@@ -2240,7 +2254,9 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
     std::os::windows::fs::symlink_file(&credential_reparse_target, &credential_path)
         .expect("credential file symlink");
 
-    let second = setup.install().expect("idempotent elevated setup");
+    let second = setup
+        .install_for(cageforge_windows::WindowsSetupTarget::Acl)
+        .expect("idempotent elevated setup");
     assert_eq!(volume_dacl::Snapshot::read(volume), installed_acl);
     assert_eq!(
         fs::read(&credential_reparse_target).expect("read credential reparse target"),
@@ -2642,8 +2658,10 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
     let workspace_raw_acl_before_descendant = raw_acl_diagnostic(workspace.path());
     let access_progress_acl_before_descendant = acl_diagnostic(&access_progress);
     let access_progress_raw_acl_before_descendant = raw_acl_diagnostic(&access_progress);
-    let filesystem_authorities_before_descendant =
-        checkpoint::diagnostic(&capability_state, first.accounts().group_sid());
+    let filesystem_authorities_before_descendant = checkpoint::diagnostic(
+        &capability_state,
+        first.accounts().expect("ACL identities").group_sid(),
+    );
 
     let descendant_ready = workspace.path().join("descendant-ready.txt");
     let descendant_marker = workspace.path().join("descendant-escaped.txt");

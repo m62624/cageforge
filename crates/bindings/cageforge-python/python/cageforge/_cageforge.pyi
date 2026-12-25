@@ -95,6 +95,8 @@ class Cageforge:
     def config_toml(*, paths: typing.Optional[typing.Sequence[tuple[builtins.str | os.PathLike[str] | pathlib.Path, builtins.str]]] = None, system: typing.Optional[builtins.str] = None, system_paths: typing.Optional[typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path]] = None, temp: builtins.str = ..., description: typing.Optional[builtins.str] = None, windows_backend: builtins.str = ..., windows_os_pipes: builtins.bool = ..., windows_os_sockets: builtins.bool = ...) -> builtins.str:
         r"""
         Build an offline profile. Pass one (path, access) pair per rule.
+        On Windows, auto prefers MXC. ACL supports globs and can start large projects more slowly.
+        See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility
         Use temp="private" for a directory per session or standalone command.
         A read-write rule for a shared temp path also exposes other files there.
         """
@@ -723,9 +725,11 @@ class WindowsSetup:
         Returns whether this interpreter runs on Windows.
         """
     @staticmethod
-    def install() -> None:
+    def install(*, backend: builtins.str = ...) -> None:
         r"""
-        Installs or reconciles the owner-scoped Windows boundary.
+        Install Windows components. Auto prefers MXC.
+        ACL can start large projects more slowly than MXC. ACL and both create two accounts.
+        See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection
         """
     @staticmethod
     def status() -> builtins.str:

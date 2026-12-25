@@ -44,6 +44,7 @@ impl Action {
             Command::Setup(setup) => match setup {
                 crate::SetupCommand::Install {
                     helpers_dir: Some(_),
+                    ..
                 }
                 | crate::SetupCommand::Uninstall {
                     helpers_dir: Some(_),
@@ -192,8 +193,11 @@ impl Action {
                 report.message = helper.to_string();
                 self.cache_hint(helper, report, command)
             }
-            E::Missing { .. }
-            | E::VersionMismatch { .. }
+            E::Missing { .. } => Some(format!(
+                "{}\nFor an explicit ACL launch, run\n  {CLI_NAME} setup install --windows-backend acl",
+                setup_hint()
+            )),
+            E::VersionMismatch { .. }
             | E::OwnerMismatch { .. }
             | E::AccountIdentityMismatch
             | E::Verification(WindowsSetupVerificationError::DigestMismatch {

@@ -6,14 +6,17 @@ import java.io.Closeable
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** AUTO selects MXC when available. A rejected policy stops the launch. */
+/**
+ * AUTO selects MXC when available. A rejected policy stops the launch.
+ * See [Windows backends](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+ */
 enum class WindowsBackendMode {
     AUTO,
 
     /** Use exact paths. The proxy requires setup and serves only the command process. */
     MXC,
 
-    /** Use the installed sandbox accounts. This engine also supports file globs. */
+    /** Use two installed accounts and support globs. Large projects can start more slowly than with MXC. */
     ACL,
 }
 

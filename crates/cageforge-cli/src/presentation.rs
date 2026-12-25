@@ -14,7 +14,7 @@ use cageforge::{DiagnosticReport, DiagnosticTrace, TraceEventKind, TraceOperatio
 use crate::{CLI_NAME, Cli, ColorMode, DiagnosticFormat, TraceDetail};
 
 pub(crate) struct Presentation {
-    #[cfg(all(target_os = "windows", feature = "config"))]
+    #[cfg(target_os = "windows")]
     acl_warning: crate::AclWarning,
     journal: Option<cageforge::TraceJournal>,
     options: PresentationOptions,
@@ -57,7 +57,7 @@ impl Presentation {
                     }
                 });
         Self {
-            #[cfg(all(target_os = "windows", feature = "config"))]
+            #[cfg(target_os = "windows")]
             acl_warning: crate::AclWarning::Auto,
             journal,
             options,
@@ -74,7 +74,7 @@ impl Presentation {
             trace: cli.diagnostic_trace,
             log: cli.diagnostic_log.clone(),
         });
-        #[cfg(all(target_os = "windows", feature = "config"))]
+        #[cfg(target_os = "windows")]
         let presentation = {
             let mut configured = presentation;
             configured.acl_warning = cli.acl_warning;
@@ -159,9 +159,9 @@ impl Presentation {
         }
     }
 
-    #[cfg(all(
-        feature = "config",
-        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    #[cfg(any(
+        windows,
+        all(feature = "config", any(target_os = "linux", target_os = "macos"))
     ))]
     pub(crate) fn launch_warning(&mut self, warning: &cageforge::LaunchWarning) {
         #[cfg(target_os = "windows")]
@@ -191,6 +191,11 @@ impl Presentation {
             .to_string(),
         };
         self.diagnostic(&text);
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(crate) fn acl_warnings_disabled(&self) -> bool {
+        matches!(self.acl_warning, crate::AclWarning::Never)
     }
 
     // Interactive prompts stay on the terminal even with a diagnostic file.
@@ -598,7 +603,7 @@ mod tests {
             });
             drop(reporter);
             let text = std::fs::read_to_string(path).unwrap();
-            assert_eq!(text.matches("legacy Windows ACL backend").count(), count);
+            assert_eq!(text.matches("Cageforge ACL backend").count(), count);
             assert_eq!(text.matches("Independent warning.").count(), 1);
             if mode == AclWarning::Always {
                 insta::assert_snapshot!("legacy_windows_acl", text);

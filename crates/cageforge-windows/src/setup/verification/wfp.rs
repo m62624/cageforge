@@ -143,7 +143,7 @@ pub(super) fn verify(details: &WindowsSetupDetails) -> Result<(), WindowsSetupVe
     let port_pair =
         crate::firewall_contract::proxy_port_pair_for_state_directory(details.state_directory());
     for filter in filter_expectations(details.owner_sid(), port_pair) {
-        verify_filter(&engine, &filter, details.accounts().offline_sid())?;
+        verify_filter(&engine, &filter, details.acl_accounts()?.offline_sid())?;
     }
     Ok(())
 }

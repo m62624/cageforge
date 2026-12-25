@@ -4,6 +4,20 @@ package ai.cageforge
 
 import java.util.Locale
 
+/** See [Windows setup](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection). */
+enum class WindowsSetupTarget {
+    AUTO,
+
+    /** Prepare MXC Proxy without creating local users. */
+    MXC,
+
+    /** Create two local accounts. Large projects can start more slowly than with MXC. */
+    ACL,
+
+    /** Prepare both backends with the same two ACL accounts. */
+    BOTH,
+}
+
 /** Explicit Windows provisioning operations. Installation may display UAC. */
 object WindowsSetup {
     /** Returns whether the current JVM belongs to the Windows OS family. */
@@ -13,11 +27,12 @@ object WindowsSetup {
             .lowercase(Locale.ROOT)
             .contains("windows")
 
-    /** Installs or reconciles the owner-scoped Windows Cageforge boundary. */
+    /** Add components without removing an installed backend. Auto prefers MXC. */
     @JvmStatic
-    fun install() {
+    @JvmOverloads
+    fun install(backend: WindowsSetupTarget = WindowsSetupTarget.AUTO) {
         requireWindows()
-        NativeBridge.nativeWindowsInstall(NativeLoader.load().toString())
+        NativeBridge.nativeWindowsInstall(NativeLoader.load().toString(), backend.name)
     }
 
     /** Reports the owner-scoped setup state without changing it. */

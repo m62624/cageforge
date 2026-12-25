@@ -29,6 +29,7 @@ On Windows, `WindowsBackendMode.AUTO` selects MXC when available. ACL and the MX
 Use the ACL profile for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
 A JVM installer can check `WindowsSetup.status()` and call `WindowsSetup.install()`
 with the user's approval if the installation is missing.
+Auto prefers MXC. Use [`WindowsSetup.install(WindowsSetupTarget.BOTH)`](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection) to prepare both backends.
 `WindowsSetup.status()` leaves setup state unchanged. Use `WindowsSetup.verify()`
 to require a ready installation and allow recovery from a protected backup.
 After a package upgrade, the protected helpers may still belong to the previous

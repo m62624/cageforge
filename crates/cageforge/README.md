@@ -105,6 +105,9 @@ On Windows, `.windows_backend(WindowsBackendMode::Auto)` selects MXC when availa
 ACL and the MXC proxy require setup. Each engine rejects unsupported policies before launch.
 MXC requires `.windows_os_sockets()` for writable paths, including private temp.
 Select `WindowsBackendMode::Acl` for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+Use `WindowsSetup::install_for(WindowsSetupTarget::Acl)` to add ACL.
+ACL uses two local users and can start large projects more slowly than MXC.
+See [setup options](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection) and [how to disable CLI warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
 
 With `config`, load [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml) on Windows.
 Use `mxc-proxy` for a direct client or `acl-proxy` if a child needs the proxy.

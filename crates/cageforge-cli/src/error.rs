@@ -148,9 +148,15 @@ pub enum CliError {
 }
 
 // Keep command-line switches out of native errors and the language bindings.
-fn private_temp_advice(report: &mut DiagnosticReport) {
+fn windows_advice(report: &mut DiagnosticReport) {
     let configured = report.profile.is_some() || report.config_path.is_some();
     let hint = match (report.code.as_str(), configured) {
+        ("windows_setup_acl_missing", _) => {
+            "Stop active sandboxes and run cageforge-cli setup install --windows-backend acl"
+        }
+        ("windows_setup_mxc_missing", _) => {
+            "Stop active sandboxes and run cageforge-cli setup install --windows-backend mxc"
+        }
         ("windows_mxc_private_temp_proxy", false) => {
             "Use --windows-backend acl (slower) to keep both. Or use --temp disabled or remove --net for offline use."
         }
@@ -177,7 +183,7 @@ impl CliError {
     /// failures that do not yet have a detailed domain-owned report.
     pub fn diagnostic_report(&self) -> DiagnosticReport {
         let mut report = self.source_report();
-        private_temp_advice(&mut report);
+        windows_advice(&mut report);
         report
     }
 
@@ -437,6 +443,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_backend_help_matches_the_cli_in_text_and_json() {
+        let mut rendered = String::new();
+        for mode in ["acl", "mxc"] {
+            let mut report = DiagnosticReport::new(
+                DiagnosticCategory::Setup,
+                format!("windows_setup_{mode}_missing"),
+                DiagnosticStage::Prepare,
+                "Missing component.",
+            );
+            report.hint = Some("WindowsSetupTarget::Acl".into());
+            windows_advice(&mut report);
+            let hint = report.hint.as_deref().unwrap();
+            assert!(hint.ends_with(&format!("--windows-backend {mode}")));
+            assert!(
+                report.render_human().contains(hint) && report.to_json().unwrap().contains(hint)
+            );
+            rendered.push_str(hint);
+            rendered.push('\n');
+        }
+        insta::assert_snapshot!("setup_component_help", rendered);
+    }
+
+    #[test]
     fn private_temp_advice_distinguishes_inline_and_profile_fixes() {
         for (code, message) in [
             (
@@ -463,7 +492,7 @@ mod tests {
                 if configured {
                     report.profile = Some("build".into());
                 }
-                private_temp_advice(&mut report);
+                windows_advice(&mut report);
                 let hint = report.hint.as_deref().unwrap();
                 assert!(!hint.contains("::"));
                 assert!(hint.contains("--windows-backend acl (slower)"));

@@ -165,18 +165,23 @@ mod host {
             }
             Err(_) => writeln!(out, "Helper cache: verification failed")?,
         }
-        if setup.is_ok() {
+        if let Ok(details) = &setup {
+            writeln!(out, "Installed backends: {:?}", details.backends())?;
             writeln!(
                 out,
                 "Windows setup and pinned runner resources: {}",
                 MessageStyle::Success.paint("OK")
             )?;
+        } else if matches!(setup, Err(cageforge::WindowsSetupError::Missing { .. })) {
+            writeln!(out, "Windows setup: missing")?;
         } else {
             writeln!(out, "Windows setup: verification failed")?;
         }
         if selected? == cageforge::WindowsBackendMode::Acl {
             cache?;
-            setup?;
+            if !setup?.backends().includes_acl() {
+                return Err(cageforge::WindowsSetupError::BackendMissing { backend: "acl" }.into());
+            }
         } else if has_globs {
             return Err(cageforge::WindowsBackendError::MxcGlobUnsupported.into());
         }

@@ -97,8 +97,8 @@ pub(super) fn read(
             password: online,
         },
     };
-    if credentials.offline().name() != details.accounts().offline_name()
-        || credentials.online().name() != details.accounts().online_name()
+    if credentials.offline().name() != details.acl_accounts()?.offline_name()
+        || credentials.online().name() != details.acl_accounts()?.online_name()
         || credentials.offline().password_wide().len() < 2
         || credentials.online().password_wide().len() < 2
         || credentials.offline().password_wide() == credentials.online().password_wide()

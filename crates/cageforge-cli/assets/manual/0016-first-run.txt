@@ -7,15 +7,14 @@ the launch. Use ACL for Proxy with private temp. MXC requires OS control of
 Unix sockets for writable paths, including private temp. See
 https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility
 MXC requires exact paths for filesystem rules. Only ACL supports filesystem
-glob patterns. Use --acl-warning never to hide the automatic ACL performance
-warning.
+glob patterns.
 
-Installing the CLI with MSI, PowerShell or a ZIP puts the programs on disk.
-For ACL or the MXC proxy, run {cli} setup install once as the
-Windows user who will launch sandboxes. Check the administrator prompt
-before approving it. Setup creates or repairs local accounts, file
-permissions, firewall rules, protected resources and the installation marker
-for that user.
+Run {cli} setup install for MXC Proxy or ACL. Setup selects MXC when
+supported. To choose, add --windows-backend mxc, acl or both. A repeat keeps
+the first backend. MXC uses your account. ACL can start large projects more
+slowly. It creates two local users. Check their names before you approve
+setup. Set CAGEFORGE_ACL_WARNING=never to hide the performance warning. Use
+auto to restore it.
 
 Both {cli} setup status and {cli} doctor inspect the
 installation without elevation or recovery. A successful status query can

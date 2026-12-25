@@ -78,8 +78,14 @@ pub(super) fn initialization_error(error: impl ToString) -> PyErr {
 }
 
 // Adapt both the structured report and the exception to the caller's API.
-pub(super) fn private_temp_advice(report: &mut cageforge::DiagnosticReport) {
+pub(super) fn windows_advice(report: &mut cageforge::DiagnosticReport) {
     let hint = match report.code.as_str() {
+        "windows_setup_acl_missing" => {
+            r#"Stop active sandboxes and call WindowsSetup.install(backend="acl")."#
+        }
+        "windows_setup_mxc_missing" => {
+            r#"Stop active sandboxes and call WindowsSetup.install(backend="mxc")."#
+        }
         "windows_mxc_private_temp_proxy" => {
             r#"Set backend = "acl" in the Windows profile (slower) to keep both. Or set temp = "disabled" or disable networking in the profile."#
         }
@@ -97,6 +103,7 @@ fn checked_setup_report(mut report: cageforge::DiagnosticReport) -> cageforge::D
     if report.platform.as_deref() != Some("windows") {
         return report;
     }
+    windows_advice(&mut report);
     match (report.operation.as_deref(), report.code.as_str()) {
         (Some("verify_setup"), "windows_setup_missing" | "windows_setup_version_mismatch") => {}
         (Some("verify_native_helpers"), "helper_checksum_mismatch") => {
@@ -130,7 +137,7 @@ pub(super) fn launch_diagnostic_error(
         Some(command.command().program()),
         error,
     );
-    private_temp_advice(&mut report);
+    windows_advice(&mut report);
     let command = display_command(command);
     let diagnostic =
         cageforge::config_diagnostic_for_runtime_failure(source, Some(&command), error);
@@ -341,13 +348,42 @@ mod tests {
                 "Rejected.",
             );
             report.hint = Some("Temp::Private".into());
-            super::private_temp_advice(&mut report);
+            super::windows_advice(&mut report);
             assert_eq!(report.code, code);
             let hint = report.hint.as_deref().unwrap();
             assert!(hint.contains(option) && hint.contains("slower"));
             assert!(!hint.contains("--") && !hint.contains("::"));
             assert!(report.render_human().contains(hint));
             assert!(!report.to_json().unwrap().contains("Temp::"));
+        }
+    }
+
+    #[test]
+    fn missing_backend_advice_uses_the_binding_api() {
+        for (code, expected) in [
+            (
+                "windows_setup_acl_missing",
+                r#"WindowsSetup.install(backend="acl")"#,
+            ),
+            (
+                "windows_setup_mxc_missing",
+                r#"WindowsSetup.install(backend="mxc")"#,
+            ),
+        ] {
+            let mut report = DiagnosticReport::new(
+                DiagnosticCategory::Setup,
+                code,
+                DiagnosticStage::Prepare,
+                "Missing component.",
+            );
+            report.platform = Some("windows".into());
+            report.operation = Some("verify_setup".into());
+            report.hint = Some("WindowsSetupTarget::Acl".into());
+            let report = checked_setup_report(report);
+            assert_eq!(
+                report.hint.unwrap(),
+                format!("Stop active sandboxes and call {expected}.")
+            );
         }
     }
 

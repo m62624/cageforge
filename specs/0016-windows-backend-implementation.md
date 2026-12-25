@@ -155,14 +155,14 @@ A policy error stops the launch.
 Use ACL for Proxy with private temp. MXC requires OS control of Unix sockets
 for writable paths, including private temp. See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility
 MXC requires exact paths for filesystem rules.
-Only ACL supports filesystem glob patterns. Use `--acl-warning never` to
-hide the automatic ACL performance warning.
+Only ACL supports filesystem glob patterns.
 
-Installing the CLI with MSI, PowerShell or a ZIP puts the programs on disk.
-For ACL or the MXC proxy, run `cageforge-cli setup install` once
-as the Windows user who will launch sandboxes. Check the administrator prompt before approving it. Setup creates
-or repairs local accounts, file permissions, firewall rules, protected
-resources and the installation marker for that user.
+Run `cageforge-cli setup install` for MXC Proxy or ACL. Setup selects MXC
+when supported. To choose, add `--windows-backend mxc`, `acl` or `both`.
+A repeat keeps the first backend. MXC uses your account. ACL can start
+large projects more slowly. It creates two local users. Check their names
+before you approve setup. Set `CAGEFORGE_ACL_WARNING=never` to hide the
+performance warning. Use `auto` to restore it.
 
 Both `cageforge-cli setup status` and `cageforge-cli doctor` inspect the
 installation without elevation or recovery. A successful status query can
@@ -191,6 +191,55 @@ Direct and proxy networking require a compatible process security environment
 (PSEC). If the host reports `windows_psec_unavailable`, choose a compatible
 host or an offline profile if the task needs no network.
 
+## Windows setup selection
+
+Run `setup install` as the user who will run sandboxes. Check the administrator
+prompt. No TOML file is required. The table describes a new installation.
+
+| `cageforge-cli setup install` option | Components | New local users |
+| --- | --- | --- |
+| No option | MXC if supported. ACL only if the host lacks MXC support. | 0 or 2 |
+| `--windows-backend mxc` | Protected MXC proxy receiver and its firewall rule | 0 |
+| `--windows-backend acl` | ACL accounts, group, protected runner, proxy receiver and network controls | 2 |
+| `--windows-backend both` | Both sets of components | 2 |
+
+MXC Offline and Direct need no installation. A failed capability check stops
+automatic selection. Explicit `mxc` and `both` require MXC support.
+A rejected policy never triggers a second launch with a different backend.
+
+Install the other backend to add it. A repeat keeps installed components and
+reuses both ACL users. Each receiver has one owner-specific firewall rule.
+Use `setup status` to see the installed set. Use `doctor` to see the selected
+execution backend. Only setup accepts `both`. A command uses one backend.
+
+In Rust use `WindowsSetup::install()` or `install_for(WindowsSetupTarget::Both)`.
+In Python use `WindowsSetup.install(backend="both")`. In Java and Kotlin use
+`WindowsSetup.install(WindowsSetupTarget.BOTH)`. Omit the argument for Auto.
+
+## Windows ACL warnings
+
+ACL can start large projects more slowly than MXC because it checks file
+permissions. Before elevation, the CLI lists the ACL users for this owner.
+`CgfOff_` is for Offline and Proxy. `CgfOn_` is for Direct. The suffix comes
+from the Windows owner ID. Stop all sandboxes and run
+`cageforge-cli setup uninstall` to remove the installation and its users.
+
+Use `--acl-warning never` for one command. Use `CAGEFORGE_ACL_WARNING` for
+all CLI commands. The flag overrides the environment variable. `auto` shows
+the performance warning once on an interactive terminal or in JSON diagnostics.
+`always` also shows it in redirected text. `never` hides the warning. Setup
+still lists the accounts and the removal command. Errors remain visible.
+
+| Shell | Current shell | Future shells |
+| --- | --- | --- |
+| PowerShell | `$env:CAGEFORGE_ACL_WARNING = 'never'` | `[Environment]::SetEnvironmentVariable('CAGEFORGE_ACL_WARNING','never','User')` |
+| Windows Command Prompt | `set "CAGEFORGE_ACL_WARNING=never"` | `setx CAGEFORGE_ACL_WARNING never` |
+| Bash or Zsh | `export CAGEFORGE_ACL_WARNING=never` | Add the export to `~/.bashrc` or `~/.zshrc`. |
+
+Replace `never` with `auto` to restore the default. Only the Windows CLI emits
+this warning. The Rust API reports `windows_legacy_acl` when Auto selects ACL.
+The application controls how it presents that warning.
+
 ## Requirements
 
 Cargo selects Windows on x86_64 and AArch64 Windows targets. `bundled-helpers`
@@ -206,6 +255,8 @@ produces `windows_filesystem_base_unavailable`. Common preflight rejects
 `FilesystemUnrestricted`. The default strict pipe policy is unsupported.
 Only the owner can select [OS-managed pipe access](0023-local-ipc-capability.md).
 
+For ACL, use these accounts and controls.
+
 | Network | Account | File authority | Prerequisite |
 | --- | --- | --- | --- |
 | Disabled | Offline | Policy-specific AppContainer SID | Verified offline controls |
@@ -219,7 +270,7 @@ The runner checks the API again. Disabled mode has no PSEC dependency.
 
 ## Owner setup
 
-Scope the group, offline and online accounts to the real user's SID. One
+For ACL, scope the group, offline and online accounts to the real user's SID. One
 persistent binding selects that owner's state root. A missing root can be
 reconciled. A malformed or redirected root cannot. The helper verifies the
 default ProgramData path independently. Its default state directory is
@@ -229,7 +280,8 @@ manifest under its protected `bin` directory. Create protected directories with
 their final descriptors. Reject unexpected owners, hard links, reparse points
 and final-path changes. Pin resources without write or delete sharing.
 
-`runner-manifest.json` records version 1, the owner, account and group
+For MXC alone, record the receiver SID in the runner manifest. Do not create an ACL credential record.
+For ACL, `runner-manifest.json` records version 1, the owner, account and group
 identities and runner SHA-256. Only the separate version 1 credential record
 stores [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) ciphertext. Keep plaintext in zeroizing memory.
 Replace protected records without following an existing path for writes.
@@ -459,7 +511,7 @@ ACL uses the offline account and MXC uses the setup owner.
 Each inbound rule requires the matching package SID, account, port,
 installed runner executable and exact IPv4 loopback address
 at both ends. The executable filter uses the verified long path, including
-when Windows supplies a short temporary-directory alias. Setup verifies those scopes and removes both rules on uninstall.
+when Windows supplies a short temporary-directory alias. Setup verifies each installed receiver. Uninstall removes all copies of the owner’s receiver rules.
 The offline-account runner launches the receiver suspended in a dedicated
 owner-controlled Job. The owner checks Job membership and the runner checks
 the receiver's package SID before it resumes. The receiver binds the setup
@@ -593,7 +645,7 @@ backup if the primary is absent. It rejects invalid backups.
 The optional proxy check probes the system PSEC module and exports without
 constructing a launch-capable backend.
 
-Setup installs an on-demand Kernel-File service for the owner. Ordinary
+ACL setup installs an on-demand Kernel-File service for the owner. Ordinary
 launches leave it idle. Uninstall removes the service and executable. Traced
 runs can record verified file opens and completion NTSTATUS. Short-lived
 descendants can exit before attribution. Keep native paths when there is no

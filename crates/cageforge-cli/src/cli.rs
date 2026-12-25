@@ -126,7 +126,7 @@ pub enum Command {
     #[cfg(target_os = "windows")]
     #[command(
         subcommand,
-        after_help = format!("Try: {CLI_NAME} setup status\nRun setup install once before your first launch. Repeating it repairs the same installation.")
+        after_help = format!("Try: {CLI_NAME} setup status\nUse setup install for ACL or MXC Proxy. Offline and Direct on MXC need no setup.")
     )]
     Setup(SetupCommand),
 }
@@ -262,9 +262,12 @@ pub struct PermissionsRevokeAllArgs {
 #[cfg(target_os = "windows")]
 #[derive(Debug, Eq, PartialEq, Subcommand)]
 pub enum SetupCommand {
-    /// Create or repair this user’s sandbox resources. May request UAC.
+    /// Install MXC if available, or ACL otherwise. May request UAC.
     #[command(after_help = format!("Check with {CLI_NAME} setup status. Stop sandboxes before upgrading. No prior uninstall is needed."))]
     Install {
+        /// Add a backend or both. ACL creates two users and can start more slowly than MXC.
+        #[arg(long, value_name = "BACKEND", value_parser = ["mxc", "acl", "both"])]
+        windows_backend: Option<String>,
         /// Read a verified pair from this absolute path for this operation only.
         #[arg(long, value_name = "PATH")]
         helpers_dir: Option<PathBuf>,

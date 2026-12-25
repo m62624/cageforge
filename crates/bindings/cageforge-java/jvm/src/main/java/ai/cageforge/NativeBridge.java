@@ -145,7 +145,7 @@ final class NativeBridge {
 
     static native void nativeCloseProcess(long process);
 
-    static native void nativeWindowsInstall(String nativeDirectory);
+    static native void nativeWindowsInstall(String nativeDirectory, String target);
 
     static native int nativeWindowsStatus(String nativeDirectory);
 

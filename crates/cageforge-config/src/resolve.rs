@@ -443,6 +443,8 @@ impl ResolvedProfile {
     }
 
     /// Select a Windows engine without changing the resolved permissions.
+    /// Auto prefers MXC. ACL supports globs and can start large projects more slowly.
+    /// See [Windows backends](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
     #[must_use]
     pub fn with_windows_backend(mut self, mode: cageforge_policy::WindowsBackendMode) -> Self {
         self.windows_backend = mode;

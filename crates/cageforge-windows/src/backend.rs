@@ -99,7 +99,7 @@ impl WindowsBackend {
         let runner_resources = match checked.runner {
             Some(pinned) => {
                 pinned
-                    .verify_launch_security(setup.owner_sid(), setup.accounts().group_sid())
+                    .verify_launch_security(setup.owner_sid(), setup.runner_reader())
                     .map_err(crate::error::WindowsSetupError::from)?;
                 pinned
             }
@@ -271,7 +271,7 @@ impl WindowsBackend {
                 &filesystem,
                 directory,
                 state,
-                acl.setup.accounts().group_sid(),
+                acl.setup.runner_reader(),
                 mode != WindowsExecutionMode::Disabled,
                 scope.map(|scope| &scope.tree),
             )

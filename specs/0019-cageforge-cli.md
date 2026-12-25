@@ -318,6 +318,9 @@ releases. The MSI product code can change with the release.
 The CLI prepares its embedded pair unless an explicit helper directory is selected. The separate
 `setup install` step stages the two helpers under
 `%ProgramData%\Cageforge\windows-sandbox\<owner-key>\bin` by default.
+The default install follows the host. Use `--windows-backend mxc`, `acl` or `both`
+to add components. See [setup selection](0016-windows-backend-implementation.md#windows-setup-selection)
+and [ACL warnings](0016-windows-backend-implementation.md#windows-acl-warnings).
 Follow the [Windows resource and owner checks](0016-windows-backend-implementation.md#owner-setup).
 Run `setup uninstall` before removing the application files.
 For default Windows removal, append recovery advice to the human diagnostic

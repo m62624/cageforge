@@ -568,13 +568,44 @@ fn prompt_for_approval(
 }
 
 #[cfg(target_os = "windows")]
-fn execute_setup(operation: SetupCommand, presentation: &Presentation) -> Result<i32, CliError> {
+fn setup_plan(
+    target: cageforge::WindowsSetupTarget,
+    automatic: bool,
+    names: Option<[String; 2]>,
+) -> String {
+    use cageforge::WindowsSetupTarget;
+    let selection = match target {
+        WindowsSetupTarget::Mxc => "MXC",
+        WindowsSetupTarget::Acl => "ACL",
+        WindowsSetupTarget::Both => "MXC and ACL",
+    };
+    let mut plan = format!("Cageforge Windows setup: {selection}");
+    if let Some([offline, online]) = names {
+        if automatic {
+            plan.push_str("\nMXC is unavailable on this host. Cageforge selected ACL.");
+        }
+        plan.push_str(&format!(
+            "\nCageforge creates or reuses two local Windows accounts for its ACL backend.\n  {offline} (Offline and Proxy)\n  {online} (Direct)\nTo remove the installation and both accounts, run\n  {} setup uninstall",
+            crate::CLI_NAME
+        ));
+    } else {
+        plan.push_str("\nMXC Proxy uses the current Windows account.");
+    }
+    plan
+}
+
+#[cfg(target_os = "windows")]
+fn execute_setup(
+    operation: SetupCommand,
+    presentation: &mut Presentation,
+) -> Result<i32, CliError> {
     use std::io::Write as _;
     let mut stdout = presentation.terminal_stdout().lock();
     let config = cageforge::WindowsSetupConfig::new();
     let config = match &operation {
         SetupCommand::Install {
             helpers_dir: Some(dir),
+            ..
         }
         | SetupCommand::Uninstall {
             helpers_dir: Some(dir),
@@ -583,8 +614,35 @@ fn execute_setup(operation: SetupCommand, presentation: &Presentation) -> Result
     };
     let setup = cageforge::WindowsSetup::new(config);
     match operation {
-        SetupCommand::Install { .. } => {
-            let details = setup.install()?;
+        SetupCommand::Install {
+            windows_backend, ..
+        } => {
+            use cageforge::WindowsSetupTarget;
+            let target = match windows_backend.as_deref() {
+                Some("mxc") => WindowsSetupTarget::Mxc,
+                Some("acl") => WindowsSetupTarget::Acl,
+                Some("both") => WindowsSetupTarget::Both,
+                Some(_) => return Err(CliError::InvalidOptions),
+                None => cageforge::WindowsSetup::automatic_target()?,
+            };
+            let names = target
+                .includes_acl()
+                .then(cageforge::WindowsSetup::acl_account_names)
+                .transpose()?;
+            writeln!(
+                stdout,
+                "{}",
+                setup_plan(
+                    target,
+                    windows_backend.is_none() && !presentation.acl_warnings_disabled(),
+                    names
+                )
+            )?;
+            stdout.flush()?;
+            if target.includes_acl() {
+                presentation.launch_warning(&cageforge::WindowsBackend::LEGACY_ACL_WARNING);
+            }
+            let details = setup.install_for(target)?;
             writeln!(
                 stdout,
                 "{} (state directory: {:?})",
@@ -665,6 +723,7 @@ fn execute_setup(operation: SetupCommand, presentation: &Presentation) -> Result
                     details.version(),
                     details.state_directory()
                 )?;
+                writeln!(stdout, "Installed backends: {:?}", details.backends())?;
             }
         },
         SetupCommand::Uninstall { .. } => {
@@ -783,6 +842,17 @@ fn execute_schema() -> Result<i32, CliError> {
 #[cfg(all(test, feature = "config"))]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn install_notices_identify_the_accounts_before_elevation() {
+        use cageforge::WindowsSetupTarget::{Acl, Both, Mxc};
+        let names = || Some(["CgfOff_0123456789ab".into(), "CgfOn_0123456789ab".into()]);
+        insta::assert_snapshot!("install_acl_auto", setup_plan(Acl, true, names()));
+        insta::assert_snapshot!("install_acl", setup_plan(Acl, false, names()));
+        insta::assert_snapshot!("install_both", setup_plan(Both, false, names()));
+        insta::assert_snapshot!("install_mxc", setup_plan(Mxc, true, None));
+    }
 
     #[cfg(target_os = "windows")]
     #[test]

@@ -72,6 +72,9 @@ class RuntimeContextTest {
     fun windowsSetupIsTypedAndNonDestructiveOnNonWindows() {
         if (WindowsSetup.isSupported()) return
         assertFailsWith<UnsupportedPlatformException> { WindowsSetup.install() }
+        WindowsSetupTarget.entries.forEach { target ->
+            assertFailsWith<UnsupportedPlatformException> { WindowsSetup.install(target) }
+        }
         assertFailsWith<UnsupportedPlatformException> { WindowsSetup.status() }
         assertFailsWith<UnsupportedPlatformException> { WindowsSetup.verify() }
     }

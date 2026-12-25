@@ -8,6 +8,9 @@ type SetupStats = (u64, usize, bool, Vec<(String, PathBuf, usize)>);
 
 enum WindowsSetupOperation {
     Install,
+    InstallMxc,
+    InstallAcl,
+    InstallBoth,
     Verify,
     Uninstall,
 }
@@ -21,10 +24,24 @@ impl WindowsSetup {
         cfg!(target_os = "windows")
     }
 
-    /// Installs or reconciles the owner-scoped Windows boundary.
+    /// Install Windows components. Auto prefers MXC.
+    /// ACL can start large projects more slowly than MXC. ACL and both create two accounts.
+    /// See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection
     #[staticmethod]
-    fn install(py: Python<'_>) -> PyResult<()> {
-        windows_setup_call(py, WindowsSetupOperation::Install)
+    #[pyo3(signature=(*, backend="auto"))]
+    fn install(py: Python<'_>, backend: &str) -> PyResult<()> {
+        let operation = match backend {
+            "auto" => WindowsSetupOperation::Install,
+            "mxc" => WindowsSetupOperation::InstallMxc,
+            "acl" => WindowsSetupOperation::InstallAcl,
+            "both" => WindowsSetupOperation::InstallBoth,
+            _ => {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "Select auto, mxc, acl or both for Windows setup.",
+                ));
+            }
+        };
+        windows_setup_call(py, operation)
     }
 
     /// Returns `"missing"`, `"stale"`, or `"ready"` without changing setup state.
@@ -119,8 +136,13 @@ fn windows_setup_call(py: Python<'_>, operation: WindowsSetupOperation) -> PyRes
     py.detach(move || {
         #[cfg(target_os = "windows")]
         {
+            use cageforge::WindowsSetupTarget;
             let setup = windows_setup(&native_directory)?;
+            let install = |target| setup.install_for(target).map(|_| ()).map_err(setup_error);
             match operation {
+                WindowsSetupOperation::InstallMxc => install(WindowsSetupTarget::Mxc),
+                WindowsSetupOperation::InstallAcl => install(WindowsSetupTarget::Acl),
+                WindowsSetupOperation::InstallBoth => install(WindowsSetupTarget::Both),
                 WindowsSetupOperation::Install => setup.install().map(|_| ()).map_err(setup_error),
                 WindowsSetupOperation::Verify => {
                     setup.verify().map(|_| ()).map_err(setup_check_error)
