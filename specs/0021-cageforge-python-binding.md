@@ -6,9 +6,10 @@ to check a TOML profile with `Cageforge.check_toml`. For preflight, review
 context manager inside the sandbox context so the process closes first.
 The CPython package includes the native PyO3 adapter and TOML support.
 
-`from_preset` and `preset_toml` use the same preset and validation rules.
-Keep the preset defaults unless the caller sets `system_access` or adds
-absolute read paths with `system_paths`.
+Use `Cageforge.config_toml` for an inline policy. Use `template_toml` for a sample and `profile_description` for its description.
+Each path has an explicit access mode. The system list replaces the read-only defaults.
+A session can keep one private temporary directory. Each OneShot gets a separate directory.
+Resolve file, profile and inline policies through the same Rust validation.
 
 - Build one resource set per wheel target. Keep Linux Bubblewrap in the wheel resource directory, with no second copy in the CPython extension or adapter.
 - Release the GIL for blocking calls. Keep errors typed until the detached operation finishes.
@@ -22,6 +23,8 @@ absolute read paths with `system_paths`.
 | [`cageforge-python/process.rs`](../crates/bindings/cageforge-python/src/process.rs) | Operations and close |
 | [`cageforge-python/setup.rs`](../crates/bindings/cageforge-python/src/setup.rs) | Windows setup |
 | [`cageforge-python/bin/stub_gen.rs`](../crates/bindings/cageforge-python/src/bin/stub_gen.rs) | Type stub generation |
+
+See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
 
 ## Interpreter and ABI contract
 

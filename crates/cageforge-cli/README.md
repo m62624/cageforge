@@ -10,6 +10,7 @@ On Windows, run `cageforge-cli doctor`. The default `auto` selects MXC when avai
 ACL and the MXC proxy require [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
 Use `--windows-backend mxc` or `--windows-backend acl` to require an engine.
 A policy error stops the command. Use `--acl-warning never` to hide the performance warning.
+Use `--windows-backend acl` for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
 
 For ACL, run `cageforge-cli setup stats` to list projects.
 Stop all sandboxes before cleanup. Preview with `cageforge-cli setup prune --project ID --dry-run`.
@@ -22,10 +23,17 @@ Start in an empty directory. Leave `CAGEFORGE_CONFIG` unset.
 Put the program and its arguments after `--`.
 The CLI passes each argument to the program without opening a shell.
 
-By default, the program can read the current directory and the system runtime.
-It cannot change the directory contents or connect to the network.
-Use `--system-access` to select `standard`, `minimal` or `custom`.
-Repeat `--system-path PATH` to add absolute read paths.
+The default policy reads system files and blocks the network.
+Use `--read .` or `--read-write .` to grant project access. Use `--deny ./secrets` for an exception.
+Each flag takes one path. Relative paths start at the launch directory.
+Choose `--system minimal` for fewer system files. The default is `standard`.
+Repeat `--system-path PATH` to replace that set with absolute read-only paths.
+
+Use `--temp private` for a fresh directory per command. Cageforge sets `TEMP`, `TMP` and `TMPDIR`.
+For tools that ignore these variables, `--read-write /tmp` or PowerShell's `--read-write "$env:TEMP"`
+grants access to the entire shared directory. This exposes other files there.
+On Windows, MXC requires `--windows-os-sockets` for writable paths, including private temp.
+
 Your shell runs the preparation commands outside the sandbox.
 
 <details>
@@ -33,9 +41,9 @@ Your shell runs the preparation commands outside the sandbox.
 
 ```sh
 printf 'pear\napple\npear\n' > fruit.txt
-cageforge-cli run -- /usr/bin/sort -u fruit.txt
+cageforge-cli run --read . -- /usr/bin/sort -u fruit.txt
 mkdir out
-cageforge-cli run --write ./out -- /usr/bin/sort -u -o out/list.txt fruit.txt
+cageforge-cli run --read . --read-write ./out -- /usr/bin/sort -u -o out/list.txt fruit.txt
 ```
 
 The first run prints `apple` and `pear` once each.
@@ -63,9 +71,9 @@ See the [Linux requirements](https://docs.rs/cageforge-linux/latest/cageforge_li
 
 ```sh
 printf '{ Name = "Sample"; }\n' > app.plist
-cageforge-cli run -- /usr/bin/plutil -lint app.plist
+cageforge-cli run --read . -- /usr/bin/plutil -lint app.plist
 mkdir out
-cageforge-cli run --write ./out -- /usr/bin/plutil -convert json -o out/app.json app.plist
+cageforge-cli run --read . --read-write ./out -- /usr/bin/plutil -convert json -o out/app.json app.plist
 cat out/app.json
 ```
 
@@ -87,8 +95,8 @@ If you require strict pipe isolation, keep the default. Cageforge will refuse th
 'pear', 'apple', 'banana' | Set-Content fruit.txt -Encoding ascii
 $system = "$env:SystemRoot\System32"
 New-Item -ItemType Directory out
-cageforge-cli run --windows-os-pipes -- "$system\cmd.exe" /d /c type fruit.txt
-cageforge-cli run --windows-os-pipes --windows-os-sockets --write ./out -- "$system\sort.exe" fruit.txt /o out\list.txt
+cageforge-cli run --read . --windows-os-pipes -- "$system\cmd.exe" /d /c type fruit.txt
+cageforge-cli run --windows-os-pipes --windows-os-sockets --read . --read-write ./out -- "$system\sort.exe" fruit.txt /o out\list.txt
 Get-Content out\list.txt
 ```
 
@@ -114,10 +122,11 @@ For other tasks, choose a [sample profile](https://github.com/m62624/cageforge/b
 Use only files you trust.
 
 - `explain` shows the source and the permissions. It hides argument and environment values.
-- `check` tests native preparation without starting the program. It uses a system program if the profile has no command.
+- `check` tests the selected profile and backend together. It starts no workload and grants no access.
+  It uses a system program if the profile has no command. A pass cannot guarantee that the program will succeed.
 - `run` starts the command. Use `--` to supply a program or replace the one in the file.
 
-The current directory determines the workspace. The file location does not change it.
+The CLI resolves relative paths from the launch directory. The file location does not change that base.
 Set `default_profile` at the top of your file. Use `--profile NAME` to override it.
 `explain` lists the profiles and describes the default. Select one name to see
 only its permissions. Each profile can have a one-line description of up to 160 characters.
@@ -136,7 +145,7 @@ cageforge-cli explain --saved review
 `profile` shows your directory. `save` copies the whole file there.
 The original stays in place. Choose a new name to keep both versions.
 To update the saved copy, repeat the save command with `--replace`.
-Preset names and Windows device names are reserved. Unset `CAGEFORGE_CONFIG` before you use `--saved`.
+Template names and Windows device names are reserved. Unset `CAGEFORGE_CONFIG` before you use `--saved`.
 
 ## Inspect and export profiles
 
@@ -145,16 +154,14 @@ On Windows, use PowerShell 7 to write `base.toml` in UTF-8.
 ```sh
 cageforge-cli profile list
 cageforge-cli profile show build
-cageforge-cli profile export standard > base.toml
+cageforge-cli profile export read-only > base.toml
 ```
 
-The default `standard` reads the workspace and system files. Use `minimal` for system files alone.
-Use `workspace` to edit files or `build` to write in an existing `dist`. Git metadata stays protected.
-These profiles keep IP networking off.
+Choose `read-only` to inspect a project or `development` to edit selected directories.
+The `build` template permits specific HTTPS hosts. Edit its toolchain paths before use.
+Use `proxy` for restricted networking. Review `direct` before use. It permits a wider network.
+Export a template and select it with `--config base.toml`.
 
-Use `standard-online` or `workspace-online` for direct access to the internet, localhost and the LAN.
-On Windows, these profiles delegate named pipes and Unix sockets to the OS.
-MXC also permits incoming private network traffic in Direct mode.
 For restricted access with `--net` on MXC, start the client directly.
 A child process cannot use the parent’s proxy route.
 

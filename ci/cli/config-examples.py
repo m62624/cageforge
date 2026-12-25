@@ -82,7 +82,7 @@ def check_child_stdin(cli, root):
     source = (EXAMPLES / "runnable" / PLATFORM / "smoke.toml").read_text(encoding="utf-8")
     if WINDOWS:
         binary = work / "stdin-probe.exe"
-        subprocess.run(["rustc", "--edition=2024", Path(__file__).resolve().parents[1] / "bindings/binding-process-fixture.rs",
+        subprocess.run(["rustc", "--edition=2024", "-Ctarget-feature=+crt-static", Path(__file__).resolve().parents[1] / "bindings/binding-process-fixture.rs",
                         "-o", binary], check=True)
         command = [binary, "stdin-probe"]
     else:
@@ -103,25 +103,64 @@ def check_child_stdin(cli, root):
 
 
 def check_workspace_access(cli, work, path):
-    # Use an absolute argument in both runs. Only standard grants workspace reads.
+    # Use an absolute argument in both runs. The grant must be explicit with either system set.
     reader = ([Path(os.environ["SystemRoot"]) / "System32/findstr.exe", "verified"]
               if WINDOWS else ["/bin/cat"])
     options = ["--windows-os-pipes"] if WINDOWS else []
-    for preset in ("standard", "minimal"):
+    for system, grants in (("standard", []), ("minimal", []), ("standard", ["--read", "."]), ("minimal", ["--read", "."])):
         result = subprocess.run(
-            [cli, "run", "--preset", preset, *options, "--", *reader, path],
+            [cli, "run", "--system", system, *grants, *options, "--", *reader, path],
             cwd=work, stdin=subprocess.DEVNULL, capture_output=True, timeout=90,
         )
-        if preset == "standard":
+        if grants:
             assert result.returncode == 0 and result.stdout.strip() == b"verified", result
         else:
             assert result.returncode in (1, 2) and not result.stdout, result
             assert b"cageforge-cli:" not in result.stderr, result
 
 
+def check_windows_temp(cli, work, backend):
+    cmd = Path(os.environ["SystemRoot"]) / "System32/cmd.exe"
+    options = ["--temp", "private", "--windows-backend", backend, "--windows-os-pipes"]
+    if backend == "mxc":
+        for action in ("check", "run"):
+            for extra, conflict, advice in [
+                ([], "sockets", "--windows-os-sockets"),
+                (["--windows-os-sockets", "--net", "example.invalid"], "proxy", "--temp disabled"),
+            ]:
+                refused = subprocess.run(
+                    [cli, "--diagnostic-format", "json", action, *options, *extra,
+                     "--", cmd, "/d", "/c", "echo", "unexpected"],
+                    cwd=work, capture_output=True, text=True, timeout=90)
+                assert refused.returncode and not refused.stdout.strip(), refused
+                diagnostic = json.loads(refused.stderr)
+                assert diagnostic["code"] == f"windows_mxc_private_temp_{conflict}", refused
+                assert "--windows-backend acl (slower)" in diagnostic["hint"], refused
+                assert advice in diagnostic["hint"] and "Temp::" not in diagnostic["hint"], refused
+        options.append("--windows-os-sockets")
+    # Preparation must accept the valid combination without running the command.
+    checked = subprocess.run([cli, "check", *options, "--", cmd, "/d", "/c", "echo", "unexpected"],
+                             cwd=work, capture_output=True, text=True, timeout=90)
+    assert checked.returncode == 0 and "unexpected" not in checked.stdout, checked
+    common = [cli, "--diagnostic-format", "json", "run", *options]
+    # Use three independent references to the same storage. The child must
+    # create and read the marker. The parent checks cleanup after exit.
+    result = subprocess.run([*common, "--", cmd, "/d", "/c", "echo", "%TMPDIR%", "&&",
+                             "echo", "%TMP%", "&&", "echo", "%TEMP%", "&&",
+                             "echo", "verified", r">%TEMP%\marker", "&&", "type", r"%TMP%\marker"],
+                            cwd=work, capture_output=True, text=True, errors="replace", timeout=90)
+    assert result.returncode == 0, result
+    directory, tmp, temp, marker = result.stdout.strip().splitlines()
+    path = Path(directory.strip())
+    assert path == Path(tmp.strip()) == Path(temp.strip()), result
+    assert marker.strip() == "verified" and path.is_absolute() and not path.exists(), result
+    print(f"Windows {backend} private temp: write, read and cleanup passed", flush=True)
+
+
 def offline(cli, root, work):
     check_child_stdin(cli, root)
     if WINDOWS:
+        check_windows_temp(cli, work, "acl")
         with local_origin() as origin:
             check_windows_profiles(cli, root, work, origin, offline_only=True)
     log = work / "job.log"
@@ -137,6 +176,16 @@ def offline(cli, root, work):
     EXERCISED.add("log.toml")
     (work / "input.txt").write_text("verified\n", encoding="ascii")
     check_workspace_access(cli, work, work / "input.txt")
+    # The default working directory can be a system directory for a file-only
+    # grant. Pass an absolute input. The child must write only to private temp.
+    source = work / "input.txt"
+    private_input = shlex.quote(str(source))
+    run_example(cli, root, work, "private-temp",
+                f'cat {private_input} >"$TMPDIR/out" && cat "$TMPDIR/out" && ! (echo bad >{private_input})',
+                ["cmd.exe", "/d", "/c", "<", source, "set", "/p", "line=", "&&",
+                 "echo", "verified", ">%TEMP%\\out", "&&", "type", "%TMP%\\out",
+                 "&&", "(", "(echo bad)", ">", source, "||", "exit", "/b", "0", ")"])
+    assert source.read_text().strip() == "verified"
     run_example(cli, root, work, "minimal-policy",
                 "cat input.txt && ! (echo changed >input.txt)", "(echo changed)>input.txt || type input.txt")
     assert (work / "input.txt").read_text().strip() == "verified"
@@ -154,8 +203,13 @@ def offline(cli, root, work):
     assert protected.read_text().strip() == "preserved"
     (work / "project").mkdir()
     (work / "generated").mkdir()
+    (work / "project/secrets").mkdir(parents=True, exist_ok=True)
+    pinned = work / "project/secrets/config"
+    pinned.write_text("original", encoding="ascii")
     run_example(cli, root, work, "workspace-development",
-                "echo ok >artifact && echo verified", "echo ok>artifact && echo verified")
+                "echo ok >artifact && ! (echo changed >secrets/config) && echo verified",
+                r"echo ok>artifact && ((echo changed)>secrets\config || echo verified)")
+    assert pinned.read_text() == "original"
     assert (work / "project/artifact").read_text().strip() == "ok"
 
     site = root / "runtime"
@@ -179,7 +233,10 @@ def offline(cli, root, work):
     assert store.is_file(), store
     run_example(cli, root, work, "permission-preflight", read, read_file_win,
                 replacements=[(config_path, data)], approve=False)
-    store = run_example(cli, root, work, "permission-session", "echo verified", "echo verified")
+    store = run_example(cli, root, work, "permission-session",
+                        "echo verified >session.txt && cat session.txt",
+                        "echo verified>session.txt && type session.txt")
+    assert (work / "session.txt").read_text().strip() == "verified"
     assert not store.exists(), store
 
 
@@ -217,9 +274,11 @@ def check_windows_profiles(cli, root, work, origin, *, offline_only=False, acl_o
     config.write_text(source.replace("127.0.0.1:8080", address), encoding="utf-8")
     curl = Path(os.environ["SystemRoot"]) / "System32/curl.exe"
 
-    def request(profile, url, expected):
+    def request(profile, url, expected, backend=None):
         before = origin.requests
         selection = ["--profile", profile] if profile else []
+        if backend:
+            selection += ["--windows-backend", backend]
         bypass = ["--noproxy", "*"] if profile in (None, "direct") else []
         result = subprocess.run(
             [cli, "run", "--config", config, *selection, "--", curl, "-q", *bypass, "-sS",
@@ -252,25 +311,68 @@ def check_windows_profiles(cli, root, work, origin, *, offline_only=False, acl_o
         request(profile, f"http://localhost:{origin.server_port}/probe", "403")
         print(f"network.toml: {profile} allowed the exact IP and denied a different host", flush=True)
 
+    if not acl_only:
+        # Use an actual published offline file. Override only its engine.
+        root_input = work / "input.txt"
+        root_input.touch(exist_ok=True)
+        for action in ("check", "run"):
+            result = subprocess.run(
+                [cli, "--diagnostic-format", "json", action, "--config", EXAMPLES / "private-temp.toml",
+                 "--windows-backend", "mxc", "--", curl, "-q", "--version"],
+                cwd=work, capture_output=True, text=True, timeout=90,
+            )
+            assert result.returncode and not result.stdout.strip(), result
+            report = json.loads(result.stderr)
+            assert report["code"] == "windows_mxc_private_temp_sockets", result
+            assert report["profile"] == "scratch" and report["field"] == "filesystem.temp", result
+            assert 'unix_socket_mode = "enabled"' in report["hint"], result
+    # Add only private storage. The direct and proxy route checks must still hold.
+    private = source.replace("127.0.0.1:8080", address).replace(
+        "[profiles.offline.filesystem]", '[profiles.offline.filesystem]\ntemp = "private"')
+    assert 'temp = "private"' in private
+    config.write_text(private, encoding="utf-8")
+    for backend in (["acl"] if acl_only else ["acl", "mxc"]):
+        request("direct", url, "200", backend)
+        print(f"Windows {backend} Direct with private temp passed", flush=True)
+    request("acl-proxy", url, "200")
+    request("acl-proxy", f"http://localhost:{origin.server_port}/probe", "403")
+    print("Windows ACL Proxy with private temp passed", flush=True)
+    if not acl_only:
+        for action in ("check", "run"):
+            before = origin.requests
+            result = subprocess.run(
+                [cli, "--diagnostic-format", "json", action, "--config", config,
+                 "--profile", "mxc-proxy", "--", curl, "-q", "-sS", url],
+                cwd=work, capture_output=True, text=True, timeout=90,
+            )
+            assert result.returncode != 0 and origin.requests == before, result
+            report = json.loads(result.stderr)
+            assert report["code"] == "windows_mxc_private_temp_proxy", result
+            assert report["profile"] == "mxc-proxy" and report["field"] == "filesystem.temp", result
+            assert 'temp = "disabled"' in report["hint"], result
+            assert "--windows-backend acl" in report["hint"], result
+            assert "Temp::" not in report["hint"], result
+
 
 def check_mxc_loopback(cli, work, curl, origin, url):
     # Use the same client and live origin for the positive and negative cases.
-    for preset in ("standard-online", "standard"):
+    for mode in ("direct", "offline"):
+        options = (["--config", EXAMPLES / "direct-network.toml"] if mode == "direct" else ["--windows-os-pipes"])
         before = origin.requests
         result = subprocess.run(
-            [cli, "run", "--windows-backend", "mxc", "--windows-os-pipes", "--preset", preset,
+            [cli, "run", "--windows-backend", "mxc", *options,
              "--", curl, "-q", "--noproxy", "*", "-fsS", "--max-time", "5", url],
             cwd=work, capture_output=True, text=True, errors="replace",
             stdin=subprocess.DEVNULL, timeout=90,
         )
-        if preset == "standard-online":
+        if mode == "direct":
             assert result.returncode == 0 and result.stdout == "verified", result
-            assert origin.requests == before + 1, (preset, before, origin.requests)
+            assert origin.requests == before + 1, (mode, before, origin.requests)
         else:
             # Require a connection failure or timeout from curl, not a CLI setup error.
             assert result.returncode in (7, 28) and not result.stdout, result
-            assert origin.requests == before, (preset, before, origin.requests)
-        print(f"MXC localhost ({preset}): passed", flush=True)
+            assert origin.requests == before, (mode, before, origin.requests)
+        print(f"MXC localhost ({mode}): passed", flush=True)
 
 
 def check_windows_proxy(cli, work, curl, origin, url, backends):
@@ -319,6 +421,7 @@ def network(cli, root, work):
                 raise AssertionError("\n".join(failures))
             check_windows_profiles(cli, root, work, origin, acl_only=not mxc)
             if mxc:
+                check_windows_temp(cli, work, "mxc")
                 check_mxc_loopback(cli, work, curl, origin, url)
             backends = ("auto", "mxc", "acl") if mxc else ("auto", "acl")
             check_windows_proxy(cli, work, curl, origin, url, backends)
@@ -334,21 +437,33 @@ def network(cli, root, work):
         else:
             run_example(cli, root, work, "direct-network",
                         f"/usr/bin/curl -q --noproxy '*' -fsS {url}", "")
-    run_example(cli, root, work, "network-gateway", "echo verified", "echo verified")
+    (work / "readonly.txt").write_text("verified\n", encoding="ascii")
+    run_example(cli, root, work, "network-gateway",
+                "cat readonly.txt && ! (echo bad >readonly.txt)",
+                "(echo bad)>readonly.txt || type readonly.txt")
+    assert (work / "readonly.txt").read_text().strip() == "verified"
     (work / "cache").mkdir()
     (work / "artifacts").mkdir()
+    (work / "cache/closed").write_text("closed", encoding="ascii")
     run_example(cli, root, work, "profile-inheritance",
-                'printf "%s\\n" "$CI_JOB"', "echo %CI_JOB%", expected="cageforge")
-    run_example(cli, root, work, "permission-inheritance", "echo verified", "echo verified",
-                approve=not WINDOWS)
+                'echo "$CI_JOB" >"$TMPDIR/job" && ! (cat cache/closed) && cat "$TMPDIR/job"',
+                r"echo %CI_JOB%>%TMPDIR%\job && (type cache\closed || type %TMPDIR%\job)",
+                expected="cageforge")
+    run_example(cli, root, work, "permission-inheritance",
+                "echo verified >inherited && cat inherited",
+                "echo verified>inherited && type inherited", approve=not WINDOWS)
+    assert (work / "inherited").read_text().strip() == "verified"
     # The all-fields references use host paths and a sample command. Provide
     # the sites in a disposable directory while keeping their policy fields.
     (work / "src/secrets").mkdir(parents=True)
     (work / "relative/workspace").mkdir(parents=True)
+    # A read-only external dependency must not alias the writable project.
+    dependency = root / "dependency"
+    dependency.mkdir()
     (work / "target").mkdir()
     target = "platform-targets-windows" if WINDOWS else "platform-targets-unix"
     if WINDOWS:
-        paths = [("C:/work/project", work), ("C:/cageforge-example", root / "site")]
+        paths = [("C:/work/project", dependency), ("C:/cageforge-example", root / "site")]
         # MXC rejects filesystem globs before evaluating the local IPC rules.
         # Exercise the previous IPC failure independently on ACL.
         if mxc:
@@ -367,8 +482,9 @@ def network(cli, root, work):
         with socket.socket(socket.AF_UNIX) as listener:
             listener.bind(str(sock))
             listener.listen()
-            run_example(cli, root, work, target, "echo verified", "",
-                        replacements=[("/work/project", work), ("/var/tmp/cageforge-example", root / "site"),
+            run_example(cli, root, work, target,
+                        "echo ok >artifact && ! (echo bad >secrets/blocked) && echo verified", "",
+                        replacements=[("/work/project", dependency), ("/var/tmp/cageforge-example", root / "site"),
                                       ("/var/run/cageforge-example.sock", sock)])
 
 

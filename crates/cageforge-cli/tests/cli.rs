@@ -825,7 +825,7 @@ fn linux_cli_starts_a_sandbox_with_its_embedded_native_helper() {
     std::fs::write(
         &config,
         format!(
-            "default_profile = \"test\"\n\n[profiles.test]\n\n[profiles.test.approval]\nmode = \"preflight\"\npersistence = \"session\"\n\n[profiles.test.filesystem]\nmode = \"restricted\"\nrules = [\n  {{ path = '{workspace_path}', access = \"read-write\" }},\n]\n\n[profiles.test.network]\nmode = \"disabled\"\n"
+            "default_profile = \"test\"\n\n[profiles.test]\n\n[profiles.test.approval]\nmode = \"preflight\"\npersistence = \"session\"\n\n[profiles.test.filesystem]\nmode = \"restricted\"\npaths = [\n  {{ path = '{workspace_path}', access = \"read-write\" }},\n]\n\n[profiles.test.network]\nmode = \"disabled\"\n"
         ),
     )
     .expect("sandbox configuration");

@@ -198,6 +198,27 @@ pub enum SavedConfigError {
     Empty,
 }
 
+// Keep command-line switches out of native errors and the language bindings.
+fn private_temp_advice(report: &mut DiagnosticReport) {
+    let configured = report.profile.is_some() || report.config_path.is_some();
+    let hint = match (report.code.as_str(), configured) {
+        ("windows_mxc_private_temp_proxy", false) => {
+            "Use --windows-backend acl (slower) to keep both. Or use --temp disabled or remove --net for offline use."
+        }
+        ("windows_mxc_private_temp_proxy", true) => {
+            "Use --windows-backend acl (slower) to keep both. Or set temp = \"disabled\" or disable networking in the profile."
+        }
+        ("windows_mxc_private_temp_sockets", false) => {
+            "Use --windows-backend acl (slower) for offline use. Or allow OS socket access with --windows-os-sockets. To keep MXC and block sockets, use --temp disabled and remove all writable paths."
+        }
+        ("windows_mxc_private_temp_sockets", true) => {
+            "Use --windows-backend acl (slower) for offline use. Or set unix_socket_mode = \"enabled\" to allow OS socket access. To keep MXC and block sockets, disable private temp and remove all writable paths."
+        }
+        _ => return,
+    };
+    report.hint = Some(hint.to_owned());
+}
+
 impl CliError {
     pub(crate) const fn exit_code(&self) -> u8 {
         2
@@ -206,6 +227,12 @@ impl CliError {
     /// Produces a version-one report with conservative classifications for
     /// failures that do not yet have a detailed domain-owned report.
     pub fn diagnostic_report(&self) -> DiagnosticReport {
+        let mut report = self.source_report();
+        private_temp_advice(&mut report);
+        report
+    }
+
+    fn source_report(&self) -> DiagnosticReport {
         use DiagnosticCategory as Category;
         use DiagnosticStage as Stage;
 
@@ -485,4 +512,61 @@ pub(crate) fn usage_report(kind: clap::error::ErrorKind) -> DiagnosticReport {
     );
     report.operation = Some("parse_arguments".to_owned());
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_temp_advice_distinguishes_inline_and_profile_fixes() {
+        for (code, message) in [
+            (
+                "windows_mxc_private_temp_proxy",
+                "MXC cannot combine Proxy with private temporary storage.",
+            ),
+            (
+                "windows_mxc_private_temp_sockets",
+                "MXC needs Windows control of Unix sockets for private temporary storage.",
+            ),
+        ] {
+            for configured in [false, true] {
+                let mut report = DiagnosticReport::new(
+                    DiagnosticCategory::Unsupported,
+                    code,
+                    DiagnosticStage::Prepare,
+                    message,
+                );
+                report.platform = Some("windows".into());
+                report.operation = Some("prepare_private_temp".into());
+                report.field = Some("filesystem.temp".into());
+                report.decision_source = Some(DiagnosticDecisionSource::Unknown);
+                report.hint = Some("Temp::Disabled".into());
+                if configured {
+                    report.profile = Some("build".into());
+                }
+                private_temp_advice(&mut report);
+                let hint = report.hint.as_deref().unwrap();
+                assert!(!hint.contains("::"));
+                assert!(hint.contains("--windows-backend acl (slower)"));
+                let source = if configured { "profile" } else { "inline" };
+                let rendered =
+                    format!("{}\n\n{}", report.render_human(), report.to_json().unwrap());
+                insta::assert_snapshot!(format!("{code}_{source}"), rendered);
+                #[cfg(target_os = "windows")]
+                if !configured {
+                    let error = match code {
+                        "windows_mxc_private_temp_proxy" => {
+                            cageforge::WindowsBackendError::MxcPrivateTempProxy
+                        }
+                        _ => cageforge::WindowsBackendError::MxcPrivateTempSockets,
+                    };
+                    let native = error.diagnostic_report();
+                    assert_eq!(native.code, code);
+                    assert!(!native.hint.as_ref().unwrap().contains("--"));
+                    assert_eq!(CliError::Windows(error).diagnostic_report(), report);
+                }
+            }
+        }
+    }
 }

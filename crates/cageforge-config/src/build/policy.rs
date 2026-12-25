@@ -54,6 +54,25 @@ fn build_filesystem(
                 context: None,
             })?;
     }
+    if matches!(raw.temp, Some(crate::model::RawTemp::Private)) {
+        if mode != FilesystemMode::Restricted {
+            return Err(invalid_value(
+                profile,
+                "filesystem.temp",
+                "Private storage requires restricted filesystem access.",
+            ));
+        }
+        policy = policy
+            .with_rule(FilesystemRule::new(
+                PathSelector::tmpdir(),
+                Access::ReadWrite,
+            ))
+            .map_err(|source| ConfigError::Policy {
+                profile: profile.to_owned(),
+                source,
+                context: None,
+            })?;
+    }
     for raw_rule in &raw.paths {
         let rule = build_filesystem_rule(raw_rule, profile)?;
         policy = policy

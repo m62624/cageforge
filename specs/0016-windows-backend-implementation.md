@@ -50,14 +50,111 @@ requires administrator-provisioned sandbox accounts.
 | [`cageforge-windows/psec.rs`](../crates/cageforge-windows/src/psec.rs) | Process security environment |
 | [`cageforge-windows/error.rs`](../crates/cageforge-windows/src/error.rs) | Setup, verification, runner and network failures |
 
+## Windows backend compatibility
+
+Start with `auto`. Run `cageforge-cli doctor` to see the selected engine.
+Auto checks the host. It does not switch engines when a policy fails.
+Select ACL explicitly before launch if the policy needs it.
+ACL can take longer to start because it checks permissions on project files.
+
+### Network, storage and local sockets
+
+✅ means the engine supports the combination on a compatible host.
+❌ means the command must stop before launch. Setup, named pipes and the
+other requirements below still apply. Each row describes the effective
+policy after inheritance and any approved grants.
+
+- **Offline** disables IP traffic. This is the default.
+- **Proxy** applies destination or local address rules. The client must use HTTP or SOCKS5.
+- **Direct** allows all IP destinations, including localhost. It removes the proxy restrictions.
+- **OS sockets** lets Windows control Unix domain sockets. This setting does not enable IP traffic.
+- **Read only** means no writable path. **Write** means one or more writable paths.
+  Private Temp adds a writable directory even when the project is read only.
+
+| IP mode | Project and other paths | Private Temp | OS sockets | MXC | ACL |
+| --- | --- | --- | --- | --- | --- |
+| Offline | Read only | Off | Off | ✅ | ✅ |
+| Offline | Read only | Off | On | ✅ | ✅ |
+| Offline | Write | Off | Off | ❌ | ✅ |
+| Offline | Write | Off | On | ✅ | ✅ |
+| Offline | Any | On | Off | ❌ | ✅ |
+| Offline | Any | On | On | ✅ | ✅ |
+| Proxy | Any | Off | Off | ❌ | ❌ |
+| Proxy | Any | Off | On | ✅ First process only | ✅ Client and children |
+| Proxy | Any | On | Off | ❌ | ❌ |
+| Proxy | Any | On | On | ❌ | ✅ |
+| Direct | Any | Off | Off | ❌ | ❌ |
+| Direct | Any | Off | On | ✅ | ✅ |
+| Direct | Any | On | Off | ❌ | ❌ |
+| Direct | Any | On | On | ✅ | ✅ |
+
+On MXC, Direct also permits incoming private network traffic.
+Do not use Direct to solve a Proxy conflict. It removes the destination limits.
+If Windows must block Unix sockets, use Offline. For writes, select ACL.
+
+### Other requirements
+
+| Request | MXC | ACL |
+| --- | --- | --- |
+| Start without Windows setup | ✅ Offline and Direct | ❌ |
+| Use Proxy without setup | ❌ | ❌ |
+| Use exact files, directories and nested denials | ✅ Subject to existing NTFS rights | ✅ Subject to ACL preparation |
+| Use filesystem glob rules | ❌ Use exact paths | ✅ |
+| Let Windows check named pipes | ✅ | ✅ |
+| Require strict pipe isolation or select individual pipes | ❌ | ❌ |
+| Allow only selected Unix socket paths | ❌ | ❌ |
+| Inherit all standard streams or capture all streams | ✅ | ✅ |
+| Close stdin and inherit terminal output | ❌ | ✅ |
+| Use a Session or OneShot | ✅ | ✅ |
+| Give a child process the same restricted proxy route | ❌ | ✅ |
+
+Both engines require `windows_named_pipe_mode = "os_policy"` for Windows launches.
+The sandbox token and each pipe's permissions control access. This is separate
+from Unix sockets and from the standard streams. See [requirements](#requirements)
+for the Windows APIs and versions that each mode needs.
+
+### Resolve a conflict
+
+| Condition | Keep the requested feature | Alternative |
+| --- | --- | --- |
+| `windows_mxc_private_temp_proxy` | Select ACL to keep Proxy and private Temp. Keep OS sockets on. | Disable private Temp and start the proxy client directly. Or disable networking and keep OS sockets on. |
+| `windows_mxc_private_temp_sockets` | Use Offline with ACL to keep private Temp and block sockets. | Let Windows control sockets. Or disable private Temp and remove all other write grants. |
+| MXC write access with OS sockets off | Select ACL for offline writes. | Let Windows control sockets or make all paths read only. |
+| Proxy or Direct with OS sockets off | Let Windows control sockets if the policy permits it. | Disable IP access. Changing the backend alone does not help. |
+| A child needs Proxy on MXC | Select ACL to keep the process tree and destination limits. | Start the client directly without private Temp. |
+| MXC rejects a glob | Select ACL to keep the pattern. | Use exact paths only if they express the full rule. |
+| MXC rejects mixed standard streams | Select ACL to keep the stream settings. | Inherit all three streams or capture them together. |
+
+Use these settings for the selected profile. Replace `NAME` with its name.
+For a TOML launch, edit the file. The CLI also accepts a backend override.
+
+| Change | TOML | CLI without a file |
+| --- | --- | --- |
+| Select ACL | `backend = "acl"` under `profiles.NAME.platforms.windows` | `--windows-backend acl` |
+| Select MXC | `backend = "mxc"` in the same section | `--windows-backend mxc` |
+| Let Windows control named pipes | `windows_named_pipe_mode = "os_policy"` under `profiles.NAME.platforms.windows.local_ipc` | `--windows-os-pipes` |
+| Let Windows control Unix sockets | `unix_socket_mode = "enabled"` under `profiles.NAME.platforms.windows.network` | `--windows-os-sockets` |
+| Block Unix sockets offline | `unix_socket_mode = "disabled"` in that network section | Omit `--windows-os-sockets` |
+| Turn private Temp on or off | `temp = "private"` or `temp = "disabled"` under `profiles.NAME.filesystem` | `--temp private` or `--temp disabled` |
+| Disable IP access | Set `mode = "disabled"` under `profiles.NAME.network`. Remove conflicting inherited network rules. | Omit all `--net` options |
+
+Disabling private Temp removes the extra grant. It does not grant access to the
+host's shared Temp. A program that ignores the environment needs an explicit
+path rule. This can expose files from other applications.
+See the [Windows profiles](../crates/cageforge-config/examples/runnable/windows/network.toml)
+and the [offline Temp profile](../crates/cageforge-config/examples/private-temp.toml).
+
 ## First run
 
-The standard-online and workspace-online profiles delegate named pipes
-and Unix sockets to Windows. Both profiles allow direct IP access.
+The direct network template delegates named pipes and Unix sockets to Windows.
+Use it only when you need direct IP access.
 MXC enables both directions of private network communication in Direct mode.
 On Windows, `--windows-backend auto` checks the host first. It selects MXC
 when supported and ACL otherwise. Use `mxc` or `acl` to require an engine.
-A policy error stops the launch. MXC requires exact paths for filesystem rules.
+A policy error stops the launch.
+Use ACL for Proxy with private temp. MXC requires OS control of Unix sockets
+for writable paths, including private temp. See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility
+MXC requires exact paths for filesystem rules.
 Only ACL supports filesystem glob patterns. Use `--acl-warning never` to
 hide the automatic ACL performance warning.
 
@@ -438,6 +535,18 @@ Launching a command in this mode leaves pipe ACLs intact. Private authenticated
 runner channels and standard streams retain their transport-specific controls.
 
 ## Environment and standard streams
+
+Windows can set TEMP and TMP to the AppContainer directory on entry.
+For private Temp, the facade creates a directory for each Session or OneShot.
+It pins the embedded `cageforge-temp.exe` in that directory until cleanup.
+The adapter runs inside the same sandbox. It sets TEMP and TMP from the
+private TMPDIR and starts the command without an implicit shell.
+Use an explicit command interpreter for batch files. The adapter forwards
+the exit code. It returns 126 if it cannot start the command.
+Only the first MXC process can use Proxy. The adapter would own that route.
+Reject this combination before starting either process.
+The library reports the affected `filesystem.temp` field. The CLI and bindings
+keep the same diagnostic code and supply guidance for their own interface.
 
 The backend selects a conservative Windows core environment containing only
 the platform variables required for executable lookup, user profile, locale,

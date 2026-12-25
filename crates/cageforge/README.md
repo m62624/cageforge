@@ -18,10 +18,10 @@ On Windows, check the path to System32. Use `windows_os_pipes` only if you accep
 Use a `Session` for commands that share a policy. Each command has its own process tree and streams.
 
 ```rust,no_run
-use cageforge::{RunError, Sandbox};
+use cageforge::{Access, RunError, Sandbox};
 
 fn main() -> Result<(), RunError> {
-    let builder = Sandbox::builder();
+    let builder = Sandbox::builder().path(".", Access::Read);
     #[cfg(windows)]
     let builder = builder.windows_os_pipes();
     let sandbox = builder.build()?;
@@ -49,7 +49,7 @@ An invalid request or a launch failure returns `RunError`.
 | `status()` | Use the terminal and wait for the exit status. |
 | `spawn()` | Manage the pipes and the child. For large results, read both output streams concurrently. |
 
-For a single command, use `.read(path)` for an extra input or `.write(path)` for an output directory.
+Use `.path(path, Access::Read)` for input or `.path(path, Access::ReadWrite)` for output.
 Create the directory first. Use `.net("example.org:443")` to allow one destination.
 On Windows, [check the network and socket requirements](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access) first.
 
@@ -58,10 +58,10 @@ On Windows, [check the network and socket requirements](https://docs.rs/cageforg
 Use `OneShot` for a single command. It can run while a session is open.
 
 ```rust,no_run
-use cageforge::{RunError, Sandbox};
+use cageforge::{Access, RunError, Sandbox};
 
 fn main() -> Result<(), RunError> {
-    let builder = Sandbox::builder();
+    let builder = Sandbox::builder().path(".", Access::Read);
     #[cfg(windows)]
     let builder = builder.windows_os_pipes();
     let sandbox = builder.build()?;
@@ -75,12 +75,36 @@ fn main() -> Result<(), RunError> {
 }
 ```
 
-The default `SystemAccess::Standard` includes system tools and libraries.
-Use `Minimal` for fewer paths or `Custom` to select all paths yourself.
-Add a read path with `.system_read(path)` in any mode.
-With the `config` feature, use `Preset::configured_toml` to export a preset with these settings.
+## Select paths
+
+The default `SystemPaths::Standard` grants read access to system tools and libraries.
+`Minimal` uses a smaller set. Neither grants project access.
+Use `SystemPaths::custom(["/usr/bin", "/usr/lib"])` to replace the set.
+An empty list removes optional system paths. Each program still needs its runtime.
+
+```rust,no_run
+use cageforge::{Access, Sandbox, SystemPaths, Temp};
+
+let sandbox = Sandbox::builder()
+    .system(SystemPaths::Standard)
+    .path(".", Access::ReadWrite)
+    .path("secrets", Access::Deny)
+    .paths(["/opt/sdk", "/data/shared"], Access::Read)
+    .temp(Temp::Private)
+    .build()?;
+# Ok::<(), cageforge::RunError>(())
+```
+
+A relative path uses the launch base. A command's working directory cannot change that base.
+A deny rule also blocks descendants. Each path is one value, even if it contains spaces.
+Private storage sets `TEMP`, `TMP` and `TMPDIR`. Each session or standalone command gets its own directory.
+If a tool always uses `/tmp`, you can grant `.path("/tmp", Access::ReadWrite)` instead.
+This exposes other files there. Prefer a dedicated directory.
+
 On Windows, `.windows_backend(WindowsBackendMode::Auto)` selects MXC when available.
 ACL and the MXC proxy require setup. Each engine rejects unsupported policies before launch.
+MXC requires `.windows_os_sockets()` for writable paths, including private temp.
+Select `WindowsBackendMode::Acl` for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
 
 With `config`, load [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml) on Windows.
 Use `mxc-proxy` for a direct client or `acl-proxy` if a child needs the proxy.
@@ -108,6 +132,7 @@ Use a launch plan to inspect a request before you start the program.
 The following example uses the same log and the terminal.
 If a profile requires approval, supply the [host grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application).
 `None` cannot approve a request.
+For a single extra file, see [approve access for one command](https://docs.rs/cageforge/latest/cageforge/struct.LaunchPlan.html#method.into_escalated).
 
 ```rust,no_run
 use cageforge::Cageforge;
@@ -120,7 +145,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .windows_os_pipes()
         .args(["/d", "/c", "type", "job.log"]);
 
-    let plan = command.plan()?.terminal();
+    let plan = command.path(".", cageforge::Access::Read).plan()?.terminal();
     println!("Program {:?}", plan.command().command().program());
     let mut child = plan.into_authorized(None)?.launch()?;
     println!("Result {}", child.wait()?);

@@ -53,6 +53,11 @@ impl EffectivePathContext {
         self.context.executable_roots()
     }
 
+    /// Returns the host request for private temporary storage.
+    pub fn temp(&self) -> cageforge_policy::Temp {
+        self.context.temp()
+    }
+
     /// Returns the platform temporary directory, if one was supplied.
     pub fn tmpdir(&self) -> Option<&std::path::Path> {
         self.context.tmpdir()

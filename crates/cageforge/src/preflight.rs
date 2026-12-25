@@ -554,7 +554,12 @@ fn expanded_policy(
         }
     }
 
-    Ok((SandboxPolicy::new(filesystem, network), context))
+    let policy = SandboxPolicy::new(filesystem, network);
+    // An approval can add project paths, but it must preserve the same
+    // read-only system roots and volume boundary as the initial request.
+    let context = crate::runtime::checked_context(&policy, context, true)
+        .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
+    Ok((policy, context))
 }
 
 fn policy_permission_contains(
@@ -609,6 +614,24 @@ fn narrow_filesystem(
                         }
                     }
                     FilesystemTarget::Scope(selector) => {
+                        // A private directory gets its name after approval. Keep the
+                        // original selector only if the host approved this capability.
+                        if selector.is_tmpdir_scope()
+                            && context.temp() == crate::Temp::Private
+                            && context.tmpdir().is_none()
+                        {
+                            let operation = filesystem_operation(rule.access());
+                            let capability = FilesystemCapability::new(
+                                operation,
+                                format!("selector:{selector:?}"),
+                            )?;
+                            if operation == FilesystemOperation::Deny
+                                || approved.filesystem().contains(&capability)
+                            {
+                                entries.push(rule.clone());
+                            }
+                            continue;
+                        }
                         for path in selector.resolve(context) {
                             let operation = filesystem_operation(rule.access());
                             let capability = FilesystemCapability::new(
@@ -782,6 +805,28 @@ mod tests {
 
     fn test_absolute_path(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("cageforge-preflight-{name}"))
+    }
+
+    #[test]
+    fn approved_expansion_keeps_system_paths_read_only_and_rejects_volume_roots() {
+        let system = test_absolute_path("runtime");
+        let root = system.ancestors().last().unwrap().to_owned();
+        let context = cageforge_policy::PathResolutionContext::new()
+            .with_minimal_path(&system)
+            .unwrap();
+        for (operation, path) in [
+            (FilesystemOperation::Write, system.join("bin")),
+            (
+                FilesystemOperation::Write,
+                system.parent().unwrap().to_owned(),
+            ),
+            (FilesystemOperation::Read, root),
+        ] {
+            let additional = PermissionSet::new().with_filesystem(
+                FilesystemCapability::new(operation, path.to_string_lossy().into_owned()).unwrap(),
+            );
+            assert!(expanded_policy(&SandboxPolicy::workspace(), &context, &additional).is_err());
+        }
     }
 
     #[test]

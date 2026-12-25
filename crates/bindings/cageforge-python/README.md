@@ -14,8 +14,8 @@ Install the [Python package](https://pypi.org/project/cageforge/) for your syste
 python -m pip install cageforge
 ```
 
-Use `Cageforge.from_preset()` for the offline standard profile. Use `Cageforge.preset_toml()` to inspect it.
-Set `system_access` to select the runtime. Add absolute paths to `system_paths` for read access.
+Use `Cageforge.template_toml("read-only")` to inspect a sample profile.
+Use `system_paths` to replace the default system files with absolute read-only paths.
 On Windows, set `windows_os_pipes=True` to accept OS pipe permissions.
 MXC write access also needs `windows_os_sockets=True`.
 On Windows, `windows_backend="auto"` selects MXC when available. ACL and the MXC proxy require
@@ -73,6 +73,29 @@ In an async application, `wait_for_async` keeps the event loop free.
 
 Keep any [approval decision](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application)
 in the host. Catch `CageforgeConfigurationError` for invalid input.
+
+## Select paths
+
+```python
+from pathlib import Path
+from cageforge import Access, Cageforge, SystemPaths, Temp
+
+policy = Cageforge.config_toml(
+    paths=[(Path("."), Access.READ_WRITE), ("secrets", Access.DENY)],
+    system=SystemPaths.STANDARD,
+    temp=Temp.PRIVATE,
+    description="Edit the project offline",
+)
+print(Cageforge.profile_description(policy))
+```
+
+Pass the result to `Cageforge.from_toml(policy)`.
+On Windows, set `windows_os_pipes=True` if you accept OS pipe permissions.
+Offline writes with sockets disabled require `windows_backend="acl"`.
+A session shares one private directory. OneShot gets a new directory.
+For a tool that requires the shared directory, use `("/tmp", Access.READ_WRITE)` instead of private temp.
+On Windows, select ACL for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+This exposes other files in that directory.
 
 ## How it works
 

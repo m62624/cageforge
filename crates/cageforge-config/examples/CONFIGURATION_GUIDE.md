@@ -40,12 +40,13 @@ Restore `error` before you use the library examples.
 | Field | Effect in this example |
 | --- | --- |
 | `default_profile` | The CLI uses `errors` unless you select another profile with `--profile`. |
-| `workspace_roots` | The dot selects the directory where you start the CLI. Moving the TOML file does not move the workspace. |
-| `filesystem.rules` | Two read rules give the command its system files and the workspace. The program can read other files in that workspace too. |
+| `filesystem.system` | Select read-only system tools and libraries. |
+| `filesystem.paths` | The rule for `.` lets the program read the launch directory. |
 | `network.mode` | The program cannot make IP connections. |
 | `command` | The program gets each item in `args` as a separate argument. `stdin = "null"` prevents it from reading your terminal. |
 | `platforms.windows` | Only Windows uses the changes in this section. The common rules still apply. |
 
+Set `description` on each profile to describe its use in one line of up to 160 characters.
 A file can omit the command. Supply the program and its arguments after `--`.
 This also replaces a command in the file. The permissions and time limit still apply.
 For [multiple profiles](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/profile-inheritance.toml), `inherits` selects parent profiles.
@@ -53,31 +54,33 @@ Cageforge applies the selected system's settings after inheritance.
 
 ## Paths and selectors
 
-Use the smallest scope that contains the required files.
-An omitted filesystem section gives an empty restricted policy.
-A declared workspace needs a rule before the command can read it.
-A path in a command argument grants no access.
-The default `standard` preset reads the launch directory and its subdirectories.
-Start the CLI in the project directory. Cageforge rejects a workspace-wide read
-or write at a filesystem root such as `/` or `C:\`.
+Select one file or directory per rule. The CLI resolves relative paths from the launch directory.
+The location of the TOML file and the command's working directory do not change that base.
+Arguments do not grant access. Cageforge rejects grants to a volume root.
 
-| Target | Use |
+| Rule | Effect |
 | --- | --- |
-| `runtime` | System files for the runtime |
-| `workspace-root` | Each declared workspace |
-| `workspace` | A path relative to a workspace, such as `out` |
-| `absolute` | One full path to a file or directory |
-| `tmpdir` or `slash-tmp` | The system temporary directory or the Unix `/tmp` mapping |
-| `workspace-glob` or `absolute-glob` | A pattern for a deny rule |
-| `root` | The whole root that the host supplies |
+| `{ path = ".", access = "read" }` | Read the project. |
+| `{ path = "target", access = "read-write" }` | Create, change and delete build files. |
+| `{ path = "secrets" }` | Deny this directory and all descendants. |
+| `{ glob = "**/*.secret", access = "deny" }` | Deny matching files on a backend that supports globs. |
+
+An explicit deny always wins. Omitted access means deny.
+Set `temp = "private"` under `filesystem` for isolated writable storage.
+Programs can find it through `TEMP`, `TMP` or `TMPDIR`.
+A tool that ignores these variables might need `{ path = "/tmp", access = "read-write" }` instead.
+That rule also exposes other files in the shared directory.
+See [private-temp.toml](private-temp.toml). The example uses ACL on Windows.
+MXC requires `unix_socket_mode = "enabled"` for any writable path, including private temp.
+Use ACL for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+The IP network can stay disabled.
 
 Use paths for the selected system. For Windows, use forward slashes or single-quoted TOML strings.
 See the [Unix](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/platform-targets-unix.toml) and [Windows](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/platform-targets-windows.toml) path references.
 
-### The `runtime` selector
+### Read-only system files
 
-The host resolves the system paths. A `runtime` read rule grants access to the selected set.
-The table shows the smaller set for `system_access = "minimal"`.
+Use `system = "minimal"` for the smaller set below.
 
 | System | Minimal runtime | Additional files to check |
 | --- | --- | --- |
@@ -90,13 +93,11 @@ For a custom Rust backend, supply the paths in `PathResolutionContext`.
 
 ## Additional files and runtime directories
 
-Use a read rule with `target = "runtime"` for the runtime. Select the paths in `[profiles.NAME.runtime]`.
-The `minimal` preset starts in the system runtime and has no workspace access.
-The default `system_access = "standard"` includes system tools and libraries.
-Use `"minimal"` for fewer system paths. Use `"custom"` to start with an empty set.
-Add absolute paths with `system_paths = ["/opt/tools"]`.
-For a CLI preset, use `--system-access` and repeat `--system-path PATH` for each extra path.
-A new list or mode replaces inherited additions. Workspace permissions stay separate.
+The default `system = "standard"` includes system tools and libraries.
+Use `system = ["/usr/bin", "/usr/lib", "/lib"]` to replace all optional paths.
+Use `system = []` to clear them. Check that your program still has its loader and libraries.
+Repeat `--system-path PATH` for a custom set on the command line.
+To keep the defaults and add a dependency, give it a separate `read` rule.
 On Linux, `standard` adds the loader settings, time zone, OS release, `/sbin`, TLS certificates and available Nix system paths.
 On macOS, `standard` includes system tools, frameworks, and library directories under `/opt/homebrew` and `/usr/local`.
 The fixed Seatbelt rules for system commands and the loader also apply to `custom`. Set `executable_roots` separately.

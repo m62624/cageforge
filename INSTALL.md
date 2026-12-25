@@ -32,6 +32,7 @@ Open a new terminal. Check the version with `cageforge-cli --version`.
 
 Run `cageforge-cli doctor` to check the selected backend. MXC runs as the current user in a ProcessContainer.
 For ACL or the MXC proxy, run setup once as the user who will run the commands.
+See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) before you choose a network or temporary storage mode.
 
 <details>
 <summary>Windows — install and check the sandbox in PowerShell</summary>

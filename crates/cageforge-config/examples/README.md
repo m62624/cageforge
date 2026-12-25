@@ -8,11 +8,14 @@ Use the [CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-
 For your own program, start with the closest example below.
 Replace sample paths and server names before you run it.
 
+See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for file permissions, private temp and network modes.
+
 ## Files and programs
 
 | Example | What to change or check |
 | --- | --- |
 | [Read-only workspace](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/minimal-policy.toml) | Supply your program after `--`. Check that it can read the input and cannot change it. |
+| [Private temp](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/private-temp.toml) | Read one input. Write temporary output in the private directory. |
 | [Development workspace](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/workspace-development.toml) | Set the workspace paths. Create `project` for the working directory. |
 | [Runtime files](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/additional-runtime-paths.toml) | Give the program access to one extra file or installation directory. |
 | [Git metadata](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/trusted-metadata-write.toml) | Use a disposable directory. This profile permits writes to `.git`. |

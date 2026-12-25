@@ -4,6 +4,7 @@
 
 Read trusted TOML files for [Cageforge](https://github.com/m62624/cageforge).
 Resolve a profile to inspect its permissions, command and gateway settings.
+See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network access and IPC.
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to run the [log example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log).
 
 ## Find the default profile
@@ -20,6 +21,9 @@ fn main() -> Result<(), ConfigError> {
         default_profile = "report"
         [profiles.report]
         description = "Read the build report"
+        [profiles.report.filesystem]
+        paths = [{ path = "report.txt", access = "read" }]
+        temp = "private"
         [profiles.report.network]
         mode = "disabled"
     "#)?;
@@ -61,5 +65,5 @@ Read the [diagnostic report](https://github.com/m62624/cageforge/blob/main/specs
 
 The [resolver](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#resolution-rules) reads parent profiles from left to right.
 For each profile, it applies the common rules first and the [platform settings](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#configuration-boundary) next.
-A child profile can replace a rule for the same target.
-The host supplies the workspace when you [run the profile](https://docs.rs/cageforge/latest/cageforge/#reuse-a-policy).
+A child profile can replace an allow rule. An inherited filesystem deny stays in effect.
+The host supplies the base for relative paths when you [run the profile](https://docs.rs/cageforge/latest/cageforge/#run-a-command).

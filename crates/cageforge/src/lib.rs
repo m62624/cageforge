@@ -30,6 +30,7 @@ mod preflight;
 mod profile;
 mod runtime;
 mod session;
+mod temp;
 
 pub use diagnostic::{
     diagnostic_log_open_report, gateway_config_diagnostic_report,
@@ -75,7 +76,7 @@ pub use preflight::{
     AuthorizedPlan, PermissionEscalationPlan, PreflightIdentity, PreflightPlan, sha256_digest,
 };
 #[cfg(feature = "config")]
-pub use profile::{ProfileFile, ProfileInputs};
+pub use profile::{BindingProfile, ProfileFile, ProfileInputs};
 pub use session::{BackendSession, OneShot, Session};
 
 #[cfg(feature = "config")]

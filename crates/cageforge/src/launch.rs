@@ -320,6 +320,29 @@ impl AuthorizedLaunch {
         self.plan.windows_backend()
     }
 
+    /// Runs a standalone command with native warnings and a diagnostic recorder.
+    #[doc(hidden)]
+    pub fn launch_observed(
+        &self,
+        backend: &dyn Backend,
+        trace: Option<&mut crate::DiagnosticTraceRecorder>,
+        observer: &mut dyn FnMut(&crate::LaunchWarning),
+    ) -> Result<Child, SandboxExecutionError> {
+        if self.plan.session.is_some() {
+            return Err(SandboxExecutionError::Prepare {
+                source: Box::new(RunError::LockedProfile),
+            });
+        }
+        let bound = crate::temp::TempStorage::default().bind(self.request(), self.context())?;
+        let child = backend.launch_with_warnings(
+            bound.request(self.request()),
+            &bound.context,
+            trace,
+            observer,
+        )?;
+        Ok(crate::journal_launch::retain_temp(child, bound.lease))
+    }
+
     /// Starts the authorized command on its runtime's native backend.
     pub fn launch(self) -> Result<Child, RunError> {
         if let Some(scope) = &self.plan.session {
@@ -335,10 +358,20 @@ impl AuthorizedLaunch {
                 .plan
                 .runtime
                 .shared_backend(LauncherLifetime::Configuration)?;
-            return Ok(backend.launch(self.request(), self.context())?);
+            return Ok(crate::launch_with_journal(
+                backend.as_ref(),
+                self.request(),
+                self.context(),
+                None,
+            )?);
         }
         let backend = self.plan.runtime.backend()?;
-        Ok(backend.launch(self.request(), self.context())?)
+        Ok(crate::launch_with_journal(
+            backend.as_ref(),
+            self.request(),
+            self.context(),
+            None,
+        )?)
     }
 }
 
@@ -398,8 +431,9 @@ impl LaunchPlan {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub fn check(&self, backend: &HostBackend) -> Result<(), SandboxExecutionError> {
         let request = BackendRequest::new(&self.command, &self.runtime.0.effective);
+        let bound = crate::temp::TempStorage::default().bind(request, self.context())?;
         backend
-            .prepare(request, self.context())
+            .prepare(bound.request(request), &bound.context)
             .map(|_| ())
             .map_err(|e| SandboxExecutionError::Prepare {
                 source: Box::new(e),
@@ -450,7 +484,34 @@ impl LaunchPlan {
 
     /// Use a host-approved expansion for this command only.
     /// Rebuild the request against this exact policy, ceiling and program.
-    /// The approved process has its own backend and outlives the base session.
+    /// The approved process has its own backend. It can outlive the base session.
+    ///
+    /// Use an on-demand profile. The host must review the exact request before approval.
+    ///
+    /// ```no_run
+    /// use cageforge::{Child, FilesystemCapability, FilesystemOperation, GrantAuthority,
+    ///     LaunchPlan, PermissionEscalationRequest, PermissionScope, PermissionSet, PreflightIdentity};
+    ///
+    /// fn read_extra_input(
+    ///     command: LaunchPlan,
+    ///     identity: PreflightIdentity,
+    ///     input: &str,
+    ///     approve: impl FnOnce(&PermissionEscalationRequest) -> bool,
+    /// ) -> Result<Child, Box<dyn std::error::Error>> {
+    ///     let extra = PermissionSet::new().with_filesystem(
+    ///         FilesystemCapability::new(FilesystemOperation::Read, input)?,
+    ///     );
+    ///     let plan = command.preflight(identity.clone())?;
+    ///     let expansion = plan.request_escalation(extra.clone(), "Read the selected input")?;
+    ///     if !approve(expansion.request()) {
+    ///         return Err("The host denied access.".into());
+    ///     }
+    ///     let grant = GrantAuthority::new().approve_escalation(
+    ///         expansion.request(), extra, PermissionScope::Launch, None,
+    ///     )?;
+    ///     Ok(command.into_escalated(identity, &expansion, grant)?.launch()?)
+    /// }
+    /// ```
     pub fn into_escalated(
         mut self,
         identity: PreflightIdentity,
@@ -648,7 +709,11 @@ impl SandboxBuilder {
         self
     }
 
-    /// Request scratch space for each session or standalone command.
+    /// Set TEMP, TMP and TMPDIR to private storage for each session or standalone command.
+    /// On MXC, any writable path requires explicit OS socket access.
+    /// Use ACL for Proxy with private storage. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+    /// For a program that uses a fixed shared folder, grant that path instead.
+    /// A shared grant exposes other files there.
     pub fn temp(mut self, temp: Temp) -> Self {
         self.temp = temp;
         self
@@ -770,6 +835,12 @@ impl SandboxBuilder {
         }
         let mut entries = Vec::with_capacity(self.paths.len() + 1);
         entries.push(FilesystemRule::new(PathSelector::runtime(), Access::Read));
+        if self.temp == Temp::Private {
+            entries.push(FilesystemRule::new(
+                PathSelector::tmpdir(),
+                Access::ReadWrite,
+            ));
+        }
         for (path, access) in self.paths {
             let selector = if path.is_absolute() {
                 PathSelector::absolute(path)?
@@ -796,7 +867,7 @@ impl SandboxBuilder {
             }
         }
         let policy = SandboxPolicy::new(fs, net);
-        let context = checked_context(&policy, context, directory.is_some())?;
+        let context = checked_context(&policy, context.with_temp(self.temp), directory.is_some())?;
         let (effective, ceiling) = bind_policy(&policy, &env, &roots, PermissionMode::Disabled)?;
         Ok(Sandbox(Arc::new(RuntimeState {
             #[cfg(any(target_os = "linux", target_os = "macos"))]

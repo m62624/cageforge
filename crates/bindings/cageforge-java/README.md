@@ -21,11 +21,12 @@ dependencies {
 ```
 
 The JAR includes the native files for Linux, macOS and Windows.
-Use `Cageforge.fromPreset()` for the offline standard profile. Use `Cageforge.presetToml()` to inspect it.
-Set `systemAccess` to select the runtime. Add absolute paths to `systemPaths` for read access.
+Use `Cageforge.templateToml("read-only")` to inspect a sample profile.
+Use `system(List.of(path))` to replace the default system files with absolute read-only paths.
 On Windows, set `windowsOsPipes` to accept OS pipe permissions.
 MXC write access also needs `windowsOsSockets`.
 On Windows, `WindowsBackendMode.AUTO` selects MXC when available. ACL and the MXC proxy require [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup) first.
+Use the ACL profile for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
 A JVM installer can check `WindowsSetup.status()` and call `WindowsSetup.install()`
 with the user's approval if the installation is missing.
 `WindowsSetup.status()` leaves setup state unchanged. Use `WindowsSetup.verify()`
@@ -92,6 +93,26 @@ fun main() {
 The two examples use the same search. Each launch gets its own sandbox.
 Use `CageforgeConfigurationException` for profile errors.
 Keep [approval decisions](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application) in the host.
+
+## Select paths
+
+```java
+var policy = Cageforge.builder()
+    .system(SystemPaths.STANDARD)
+    .path(Path.of("."), Access.READ_WRITE)
+    .path(Path.of("secrets"), Access.DENY)
+    .temp(Temp.PRIVATE)
+    .description("Edit the project offline")
+    .toToml();
+System.out.println(Cageforge.profileDescription(policy));
+```
+
+Import the types from `ai.cageforge`. Call `build()` to open the sandbox directly.
+On Windows, use `windowsOsPipes()` if you accept OS pipe permissions.
+Offline writes with sockets disabled require `windowsBackend(WindowsBackendMode.ACL)`.
+A session shares one private directory. OneShot gets a new directory.
+For a tool that requires the shared directory, use `path(Path.of("/tmp"), Access.READ_WRITE)` instead.
+This exposes other files in that directory.
 
 ## How it works
 

@@ -10,6 +10,12 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
+#[test]
+#[ignore = "requires Windows with completed ACL setup"]
+fn private_temp_is_local_to_one_acl_session() {
+    super::windows_mxc::check_private_temp(WindowsBackendMode::Acl);
+}
+
 // The origin accepts one request per API and backend. Keep the wait bounded
 // so a failed launch cannot strand the test in accept().
 fn serve(listener: TcpListener, expected: usize) {

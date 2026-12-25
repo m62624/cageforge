@@ -8,6 +8,8 @@ Check what a [Cageforge](https://github.com/m62624/cageforge) backend must suppo
 `SandboxBackend` reports identity and capabilities. Use `Backend::launch` to start a command.
 `PreparedExecution` separates preparation from launch. `SandboxChild` controls the process.
 
+See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for file permissions, private temp and network modes.
+
 ## Inspect a capability
 
 A backend reports its capabilities as a set.

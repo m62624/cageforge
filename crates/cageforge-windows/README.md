@@ -13,14 +13,19 @@ It uses exact paths and leaves NTFS permissions in place. Only ACL supports file
 A policy error stops the launch. Cageforge never retries on another backend.
 
 Use `windows_os_pipes()` only if you accept Windows pipe permissions.
-With MXC, writable paths also require `windows_os_sockets()`. IP access stays separate.
+With MXC, writable paths also require `windows_os_sockets()`. This includes `Temp::Private`.
+Use ACL for private temp with Unix sockets disabled. IP access stays separate.
+Use ACL for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
 
 Use the `cageforge` crate for both examples. Start in a directory that contains `job.log`.
 
-1. Start a `Session` for repeated commands.
+1. Start a `Session` for repeated commands. The path rule grants access to this directory.
 
 ```rust,ignore
-let sandbox = cageforge::Sandbox::builder().windows_os_pipes().build()?;
+let sandbox = cageforge::Sandbox::builder()
+    .path(".", cageforge::Access::Read)
+    .windows_os_pipes()
+    .build()?;
 let session = sandbox.start()?;
 for word in ["error", "stop"] {
     session.command(r"C:\Windows\System32\findstr.exe").args([word, "job.log"]).status()?;

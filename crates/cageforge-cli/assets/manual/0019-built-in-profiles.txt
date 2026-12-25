@@ -1,27 +1,20 @@
-Each run uses OneShot. Use the library API for a Session. Pass the program
-and arguments after --.
+Use {cli} profile list to list the templates. Use profile show NAME
+to inspect one. Use profile export NAME to copy its TOML. Select the saved
+document with --config FILE.
 
-The default standard profile reads the workspace and system files. Use
-minimal for the runtime alone. Use workspace to edit files. Use build to
-write in an existing dist directory. These four profiles keep IP networking
-off. Git metadata stays protected.
+Use --read PATH, --read-write PATH and --deny PATH for inline rules. Each
+option takes one path. Repeat an option to select more paths. A deny also
+blocks descendants. The launch directory and command arguments grant no
+access. Use --read . to read the launch directory. A grant cannot cover a
+volume root.
 
-Use standard-online or workspace-online only when the command needs direct
-IP access, including localhost and the local network.
+--system standard selects common system tools. Use --system minimal for
+fewer paths. Use repeated --system-path PATH options instead to set your own
+absolute read-only paths. Use --temp private for a new temporary directory.
+The command receives TEMP, TMP and TMPDIR.
 
-Use --system-access with standard, minimal or custom to select system files.
-Repeat --system-path PATH to add absolute read paths to a preset. For a
-configuration file, set runtime.system_paths in the file.
-
-Run profile list to see the names and profile show build to inspect a
-policy. To make a profile for your own tools, save the output of
-{cli} profile export standard to a trusted TOML file. Set the
-program, environment and paths for your system in that file. Select it with
---config PATH or --saved NAME. Select a profile inside that file with
---profile NAME.
-
-Repeat --read PATH and --write PATH to add paths. Relative paths use the
-workspace and cannot contain parent traversal. Use --net HOST to allow a
-destination through the restricted gateway. Use --env NAME=VALUE for a
-variable. Command-line values may be visible to other processes. Avoid
-secrets. A file-based policy is required for explicit denies and approval.
+Use --net HOST for restricted networking. Check the local IPC rules for your
+system. On Windows, choose --windows-backend auto, mxc or acl. Auto prefers
+MXC when available. A policy error stops the launch. Check doctor for the
+selected backend. Enable OS pipe or socket access only when the program
+needs it.

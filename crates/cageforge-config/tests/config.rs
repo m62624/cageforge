@@ -19,11 +19,15 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const COMMON_EXAMPLES: [(&str, &str); 7] = [
+const COMMON_EXAMPLES: &[(&str, &str)] = &[
     ("build.toml", include_str!("../examples/build.toml")),
     (
         "minimal-policy.toml",
         include_str!("../examples/minimal-policy.toml"),
+    ),
+    (
+        "private-temp.toml",
+        include_str!("../examples/private-temp.toml"),
     ),
     (
         "workspace-development.toml",
@@ -86,7 +90,7 @@ fn platform_example() -> (&'static str, &'static str) {
 
 #[test]
 fn documented_examples_are_live_parse_and_resolution_fixtures() {
-    for (name, source) in COMMON_EXAMPLES {
+    for &(name, source) in COMMON_EXAMPLES {
         let config = Config::from_toml(source)
             .unwrap_or_else(|error| panic!("{name} should remain valid TOML: {error}"));
         config
@@ -110,12 +114,15 @@ fn documented_examples_cover_their_declared_behavior() {
         .expect("inheritance example resolves");
     assert_eq!(inherited.temp(), cageforge_policy::Temp::Private);
     let entries = inherited.policy().filesystem().entries();
-    assert_eq!(entries.len(), 4);
-    assert_eq!(entries[2].access(), Access::Deny);
-    assert_eq!(
-        entries[2].target(),
-        &FilesystemTarget::Scope(PathSelector::workspace("cache").unwrap())
-    );
+    assert_eq!(entries.len(), 5);
+    for (selector, access) in [
+        (PathSelector::tmpdir(), Access::ReadWrite),
+        (PathSelector::workspace("cache").unwrap(), Access::Deny),
+    ] {
+        assert!(entries.iter().any(|rule| rule.target()
+            == &FilesystemTarget::Scope(selector.clone())
+            && rule.access() == access));
+    }
     assert!(
         inherited
             .policy()

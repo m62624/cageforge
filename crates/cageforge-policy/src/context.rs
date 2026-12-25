@@ -32,6 +32,9 @@ pub enum Temp {
     #[default]
     Disabled,
     /// Create a directory for one session or one standalone execution.
+    /// Programs must use TEMP, TMP or TMPDIR. This does not grant the whole host temp path.
+    /// MXC requires explicit OS socket access for this writable directory.
+    /// Use ACL for Proxy with private storage. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
     Private,
 }
 
@@ -82,6 +85,7 @@ pub struct PathResolutionContext {
     minimal_path_keys: HashSet<NativePathKey>,
     executable_roots: Vec<PathBuf>,
     executable_root_keys: HashSet<NativePathKey>,
+    temp: Temp,
     tmpdir: Option<PathBuf>,
     slash_tmp: Option<PathBuf>,
     current_directory: Option<PathBuf>,
@@ -99,6 +103,7 @@ impl PathResolutionContext {
             minimal_path_keys: HashSet::new(),
             executable_roots: Vec::new(),
             executable_root_keys: HashSet::new(),
+            temp: Temp::Disabled,
             tmpdir: None,
             slash_tmp: None,
             current_directory: None,
@@ -148,6 +153,17 @@ impl PathResolutionContext {
             self.executable_roots.push(path);
         }
         Ok(self)
+    }
+
+    /// Selects the lifetime of the temporary directory. This grants no access.
+    pub fn with_temp(mut self, temp: Temp) -> Self {
+        self.temp = temp;
+        self
+    }
+
+    /// Returns the temporary storage requested by the host.
+    pub fn temp(&self) -> Temp {
+        self.temp
     }
 
     /// Sets the platform temporary directory.

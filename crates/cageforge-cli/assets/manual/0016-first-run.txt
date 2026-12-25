@@ -1,11 +1,14 @@
-The standard-online and workspace-online profiles delegate named pipes and
-Unix sockets to Windows. Both profiles allow direct IP access. MXC enables
-both directions of private network communication in Direct mode. On Windows,
+The direct network template delegates named pipes and Unix sockets to
+Windows. Use it only when you need direct IP access. MXC enables both
+directions of private network communication in Direct mode. On Windows,
 --windows-backend auto checks the host first. It selects MXC when supported
 and ACL otherwise. Use mxc or acl to require an engine. A policy error stops
-the launch. MXC requires exact paths for filesystem rules. Only ACL supports
-filesystem glob patterns. Use --acl-warning never to hide the automatic ACL
-performance warning.
+the launch. Use ACL for Proxy with private temp. MXC requires OS control of
+Unix sockets for writable paths, including private temp. See
+https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility
+MXC requires exact paths for filesystem rules. Only ACL supports filesystem
+glob patterns. Use --acl-warning never to hide the automatic ACL performance
+warning.
 
 Installing the CLI with MSI, PowerShell or a ZIP puts the programs on disk.
 For ACL or the MXC proxy, run {cli} setup install once as the

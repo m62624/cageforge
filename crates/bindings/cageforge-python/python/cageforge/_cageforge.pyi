@@ -82,14 +82,21 @@ class Cageforge:
         Checks TOML parsing, profile resolution, and policy composition.
         """
     @staticmethod
-    def preset_toml(name: builtins.str = ..., *, windows_backend: builtins.str = ..., windows_os_pipes: builtins.bool = ..., windows_os_sockets: builtins.bool = ..., system_access: typing.Optional[builtins.str] = None, system_paths: typing.Optional[typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path]] = None) -> builtins.str:
+    def profile_description(toml: builtins.str, profile_name: typing.Optional[builtins.str] = None) -> typing.Optional[builtins.str]:
         r"""
-        Returns a built-in profile as TOML. This does not open a sandbox.
+        Get the selected description. Omit the name to use default_profile.
         """
     @staticmethod
-    def from_preset(name: builtins.str = ..., *, context: typing.Optional[RuntimeContext] = None, windows_backend: builtins.str = ..., windows_os_pipes: builtins.bool = ..., windows_os_sockets: builtins.bool = ..., system_access: typing.Optional[builtins.str] = None, system_paths: typing.Optional[typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path]] = None) -> Cageforge:
+    def template_toml(name: builtins.str) -> builtins.str:
         r"""
-        Creates a runtime from a built-in profile. The default is offline.
+        Return one published TOML template without opening a sandbox.
+        """
+    @staticmethod
+    def config_toml(*, paths: typing.Optional[typing.Sequence[tuple[builtins.str | os.PathLike[str] | pathlib.Path, builtins.str]]] = None, system: typing.Optional[builtins.str] = None, system_paths: typing.Optional[typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path]] = None, temp: builtins.str = ..., description: typing.Optional[builtins.str] = None, windows_backend: builtins.str = ..., windows_os_pipes: builtins.bool = ..., windows_os_sockets: builtins.bool = ...) -> builtins.str:
+        r"""
+        Build an offline profile. Pass one (path, access) pair per rule.
+        Use temp="private" for a directory per session or standalone command.
+        A read-write rule for a shared temp path also exposes other files there.
         """
     @staticmethod
     def from_toml(toml: builtins.str, profile_name: typing.Optional[builtins.str] = None, context: typing.Optional[RuntimeContext] = None, grant: typing.Optional[PermissionGrant] = None, request: typing.Optional[PermissionRequest] = None) -> Cageforge:

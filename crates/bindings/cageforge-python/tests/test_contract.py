@@ -139,14 +139,13 @@ def test_missing_preflight_grant_report_does_not_infer_owner_denial(tmp_path: Pa
     toml = """
     default_profile = "smoke"
     [profiles.smoke]
-    workspace_roots = { "." = true }
     [profiles.smoke.command]
     program = "ordinary-missing-program"
     [profiles.smoke.approval]
     mode = "preflight"
     [profiles.smoke.filesystem]
     mode = "restricted"
-    rules = [{ target = "runtime", access = "read" }]
+    system = "standard"
     [profiles.smoke.network]
     mode = "disabled"
     """
@@ -174,7 +173,6 @@ def test_runtime_input_validation_preserves_the_typed_policy_report(tmp_path: Pa
     toml = """
     default_profile = "smoke"
     [profiles.smoke]
-    workspace_roots = { "." = true }
     """
     with pytest.raises(cageforge.CageforgeConfigurationError) as caught:
         cageforge.Cageforge.check_toml(toml, context=context)

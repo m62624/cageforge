@@ -176,6 +176,18 @@ impl WindowsBackend {
             })?;
         let mode = execution_mode(&prepared, self)?;
         if self.acl.is_none() {
+            // Check the effective policy before opening paths or preparing a proxy.
+            // The temp adapter is the initial process. Its child cannot own the MXC route.
+            if context.temp() == cageforge_policy::Temp::Private {
+                if mode == WindowsExecutionMode::ProxyRouted {
+                    return Err(WindowsBackendError::MxcPrivateTempProxy);
+                }
+                if prepared.network_lowering(self)?.layers().any(|layer| {
+                    layer.unix_socket_mode() != cageforge_policy::UnixSocketMode::Enabled
+                }) {
+                    return Err(WindowsBackendError::MxcPrivateTempSockets);
+                }
+            }
             // A standalone check needs the native result now. During launch,
             // spawn_inner builds and pins the same plan just before creation.
             if inspect {

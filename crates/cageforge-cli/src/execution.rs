@@ -377,7 +377,13 @@ fn execute_run(
         return Err(cageforge::PreflightError::UnsupportedMode(settings.mode()).into());
     }
     if action == Action::Check {
-        return crate::inspection::check(&launch, missing, presentation);
+        return crate::inspection::check(&launch, missing, presentation).map_err(|error| {
+            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+            if let Some(source) = source {
+                return enrich_native_error(source, error);
+            }
+            error
+        });
     }
     let approval = if let Some(digest) = digest {
         let executable_bytes = std::fs::read(std::env::current_exe()?)?;
@@ -721,9 +727,8 @@ fn execute_native_inner(
     let backend = observe(&mut trace, TraceOperation::InitializeBackend, || {
         cageforge::native_sandbox_with(config)
     })?;
-    let mut child = backend.launch_with_warnings(
-        invocation.launch.request(),
-        invocation.launch.context(),
+    let mut child = invocation.launch.launch_observed(
+        backend.as_ref(),
         trace.as_deref_mut(),
         &mut |warning| presentation.launch_warning(warning),
     )?;

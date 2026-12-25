@@ -7,12 +7,15 @@ from pathlib import Path
 
 import pytest
 from cageforge import (
+    Access,
     Cageforge,
     CageforgeConfigurationError,
     CageforgeInvalidPageSizeError,
     CageforgePermissionError,
     PermissionStore,
     RuntimeContext,
+    SystemPaths,
+    Temp,
 )
 
 CONFIG = """
@@ -22,7 +25,7 @@ default_profile = "read-only"
 
 [profiles.read-only.filesystem]
 mode = "restricted"
-rules = [{ target = "runtime", access = "read" }]
+system = "standard"
 
 [profiles.read-only.network]
 mode = "disabled"
@@ -54,11 +57,11 @@ def test_configuration_failures_are_structured() -> None:
 
 def test_configuration_suggestion_does_not_expose_unknown_key_or_value() -> None:
     with pytest.raises(CageforgeConfigurationError) as caught:
-        Cageforge.profile_names('[profiles.demo]\nworkspce_roots = { "private-path" = true }')
+        Cageforge.profile_names('[profiles.demo.filesystem]\npahts = { "private-path" = true }')
     diagnostic_json = caught.value.diagnostic_json
     assert diagnostic_json is not None
-    assert json.loads(diagnostic_json)["suggestion"] == "workspace_roots"
-    assert "workspce_roots" not in diagnostic_json
+    assert json.loads(diagnostic_json)["suggestion"] == "paths"
+    assert "pahts" not in diagnostic_json
     assert "private-path" not in diagnostic_json
 
 
@@ -98,47 +101,65 @@ def test_preflight_identity_report_is_preserved() -> None:
     }
 
 
-@pytest.mark.parametrize("name", ["standard", "minimal", "workspace", "build", "standard-online", "workspace-online"])
-def test_preset_export(name: str) -> None:
-    source = Cageforge.preset_toml(name, windows_backend="mxc", windows_os_pipes=True)
-    assert name in Cageforge.profile_names(source)
-    assert 'backend = "mxc"' in source
+@pytest.mark.parametrize("name", ["read-only", "development", "build", "direct", "proxy"])
+def test_template_export(name: str) -> None:
+    source = Cageforge.template_toml(name)
+    assert Cageforge.profile_description(source)
     Cageforge.check_toml(source)
 
 
-def test_workspace_grant_rejects_a_filesystem_root(tmp_path: Path) -> None:
-    context = RuntimeContext(Path(tmp_path.anchor))
-    Cageforge.check_toml(Cageforge.preset_toml("minimal"), context=context)
-    for preset in ("standard", "workspace"):
-        with pytest.raises(CageforgeConfigurationError) as caught:
-            Cageforge.check_toml(Cageforge.preset_toml(preset), context=context)
-        assert caught.value.code == "workspace_at_filesystem_root"
-        assert caught.value.field == "workspace_roots"
-
-
-def test_preset_rejects_unknown_names() -> None:
-    with pytest.raises(CageforgeConfigurationError):
-        Cageforge.preset_toml("read-only")
-    with pytest.raises(CageforgeConfigurationError):
-        Cageforge.preset_toml(windows_backend="unknown")
-
-
-@pytest.mark.parametrize("access", ["standard", "minimal", "custom"])
-def test_preset_runtime_options(access: str, tmp_path: Path) -> None:
-    paths = [tmp_path / "tools #1", tmp_path / "tools [2]"]
-    source = Cageforge.preset_toml(
-        "standard-online", system_access=access, system_paths=paths, windows_backend="acl"
-    )
-    assert f'system_access = "{access}"' in source
-    assert 'backend = "acl"' in source
-    assert "tools #1" in source and "tools [2]" in source
-    Cageforge.check_toml(source)
-
-
-def test_preset_options_validate_paths_before_opening_a_runtime() -> None:
-    with pytest.raises(CageforgeConfigurationError):
-        Cageforge.preset_toml(system_access="unknown")
+def test_profile_description_selection() -> None:
+    text = "я" * 160
+    source = Cageforge.config_toml(description=text) + '\n[profiles.other]\ndescription = "Other"\n'
+    assert Cageforge.profile_description(source) == text
+    assert Cageforge.profile_description(source, "other") == "Other"
+    assert Cageforge.profile_description(Cageforge.config_toml()) is None
     with pytest.raises(CageforgeConfigurationError) as caught:
-        Cageforge.from_preset(system_paths=["relative"])
-    assert caught.value.diagnostic_json is not None
-    assert "system_paths" in caught.value.diagnostic_json
+        Cageforge.config_toml(description=text + "x")
+    assert caught.value.field == "description"
+    with pytest.raises(CageforgeConfigurationError) as missing:
+        Cageforge.profile_description("[profiles.only]")
+    assert missing.value.code == "missing_default_profile"
+
+
+def test_no_implicit_workspace_and_explicit_root_refused(tmp_path: Path) -> None:
+    context = RuntimeContext(Path(tmp_path.anchor))
+    for system in SystemPaths:
+        Cageforge.check_toml(Cageforge.config_toml(system=system), context=context)
+    for access in [Access.READ, Access.READ_WRITE]:
+        with pytest.raises(CageforgeConfigurationError) as caught:
+            Cageforge.check_toml(Cageforge.config_toml(paths=[(".", access)]), context=context)
+        assert caught.value.code == "filesystem_root_grant"
+        assert caught.value.field == "filesystem.paths"
+
+
+def test_invalid_template_or_options() -> None:
+    with pytest.raises(CageforgeConfigurationError):
+        Cageforge.template_toml("unknown")
+    with pytest.raises(CageforgeConfigurationError):
+        Cageforge.config_toml(windows_backend="unknown")
+    with pytest.raises(CageforgeConfigurationError):
+        Cageforge.config_toml(system="unknown")
+    with pytest.raises(CageforgeConfigurationError):
+        Cageforge.config_toml(system="standard", system_paths=[])
+    with pytest.raises(CageforgeConfigurationError) as caught:
+        Cageforge.config_toml(system_paths=["relative"])
+    assert caught.value.field == "filesystem.system"
+
+
+def test_literal_paths_temp_and_read_only_system(tmp_path: Path) -> None:
+    paths = [tmp_path / "tools #1", tmp_path / "tools [2]"]
+    source = Cageforge.config_toml(
+        system_paths=paths, windows_backend="acl", temp=Temp.PRIVATE,
+        paths=[("src",Access.READ_WRITE),("src/secrets",Access.DENY),("lib, sdk",Access.READ)],
+    )
+    assert 'backend = "acl"' in source and 'temp = "private"' in source
+    assert "tools #1" in source and "tools [2]" in source
+    assert "lib, sdk" in source and "src/secrets" in source
+    Cageforge.check_toml(source)
+    conflict = Cageforge.config_toml(
+        system_paths=paths, paths=[(tmp_path,Access.READ_WRITE)]
+    )
+    with pytest.raises(CageforgeConfigurationError) as caught:
+        Cageforge.check_toml(conflict)
+    assert caught.value.code == "system_path_write"

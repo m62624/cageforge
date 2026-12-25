@@ -28,11 +28,14 @@ from cageforge import (
     CageforgeStreamError,
     CageforgeWindowsSetupError,
     GrantPageCursor,
+    OneShot,
     PermissionApprover,
     PermissionGrant,
     PermissionStore,
     RevokeResult,
     RuntimeContext,
+    Session,
+    Temp,
     WindowsSetup,
     wait_for_async,
 )
@@ -91,16 +94,14 @@ def ensure_windows_setup() -> None:
 
 
 def runtime_context(tmp_path: Path) -> RuntimeContext:
-    minimal_path = tmp_path / "minimal"
-    minimal_path.mkdir()
-    return RuntimeContext(tmp_path, minimal_path)
+    return RuntimeContext(tmp_path)
 
 
 def test_configuration_errors_expose_stable_source_fields() -> None:
     source = (
         'default_profile = "broken"\n\n'
-        '[profiles.broken]\n'
-        'workspace_roots = { "../outside" = true }\n'
+        '[profiles.broken.filesystem]\n'
+        'system = ["../outside"]\n'
     )
 
     with pytest.raises(CageforgeConfigurationError) as caught:
@@ -109,7 +110,7 @@ def test_configuration_errors_expose_stable_source_fields() -> None:
     error = caught.value
     assert error.code == "invalid_value"
     assert error.profile == "broken"
-    assert error.field == "workspace_roots"
+    assert error.field == "filesystem.system"
     assert error.config_path is None
     assert error.line == 4
     assert error.column == 1
@@ -119,8 +120,8 @@ def test_configuration_errors_from_file_keep_the_config_path(tmp_path: Path) -> 
     config = tmp_path / "broken.toml"
     config.write_text(
         'default_profile = "broken"\n\n'
-        '[profiles.broken]\n'
-        'workspace_roots = { "../outside" = true }\n',
+        '[profiles.broken.filesystem]\n'
+        'system = ["../outside"]\n',
         encoding="utf-8",
     )
 
@@ -153,7 +154,8 @@ def windows_process_fixture(tmp_path_factory: pytest.TempPathFactory) -> Path | 
         return None
     binary = tmp_path_factory.mktemp("binding-process") / "binding-process.exe"
     subprocess.run(
-        ["rustc", "--edition=2024", ROOT / "ci/bindings/binding-process-fixture.rs", "-o", binary],
+        ["rustc", "--edition=2024", "-Ctarget-feature=+crt-static",
+         ROOT / "ci/bindings/binding-process-fixture.rs", "-o", binary],
         check=True,
     )
     return binary
@@ -437,6 +439,54 @@ stderr = "pipe"
                 assert process.wait().exit_code == 0
                 assert process.read_stdout(4096).strip() == b"eof"
                 assert b"probe-error" in process.read_stderr(4096)
+
+
+def test_private_temp_lifetime_and_explicit_project_access(tmp_path: Path) -> None:
+    require_linux_guest()
+    ensure_windows_setup()
+    windows = sys.platform == "win32"
+    toml = Cageforge.config_toml(
+        temp=Temp.PRIVATE, windows_os_pipes=windows, windows_backend="acl"
+    )
+    project_file = tmp_path / "ordinary.txt"
+    project_file.write_text("private", encoding="ascii")
+    shell = [r"C:\Windows\System32\cmd.exe", "/d", "/c"] if windows else ["/bin/sh", "-c"]
+
+    def scratch(source: Session | OneShot) -> Path:
+        names = (
+            ["echo", "%TMPDIR%", "&&", "echo", "%TEMP%", "&&", "echo", "%TMP%"]
+            if windows else ['printf "%s\\n" "$TMPDIR" "$TEMP" "$TMP"']
+        )
+        with source.launch([*shell, *names]) as process:
+            assert process.wait().exit_code == 0
+            values = process.read_stdout(4096).decode().splitlines()
+        directory, temp, tmp = (Path(value.strip()) for value in values)
+        assert directory == temp == tmp
+        return directory
+
+    def read(source: Session, file: Path, allowed: bool) -> None:
+        argv = [*shell, "type", str(file)] if windows else ["/bin/cat", str(file)]
+        with source.launch(argv) as process:
+            assert (process.wait().exit_code == 0) == allowed
+            if allowed:
+                assert process.read_stdout(4096).strip() == b"private"
+
+    with Cageforge.from_toml(toml, context=runtime_context(tmp_path)) as runtime:
+        with runtime.start() as first, runtime.start() as second:
+            data = scratch(first)
+            other = scratch(second)
+            assert data.is_absolute() and data.is_dir() and other.is_dir() and other != data
+            assert scratch(first) == data
+            marker = data / "marker"
+            marker.write_text("private", encoding="ascii")
+            read(first, marker, True)
+            read(second, marker, False)
+            read(first, project_file, False)
+            transient = scratch(runtime.one_shot())
+            assert transient not in (data, other)
+            assert not transient.exists()
+            assert data.is_dir() and other.is_dir()
+        assert not data.exists() and not other.exists()
 
 
 def test_session_shutdown_and_one_shot_are_independent(tmp_path: Path) -> None:

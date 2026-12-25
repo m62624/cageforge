@@ -5,6 +5,8 @@
 Define which files and network destinations a [Cageforge](https://github.com/m62624/cageforge) command can use.
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to run a command under a policy.
 
+See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for file permissions, private temp and network modes.
+
 ## Restrict a destination
 
 Check a host name before you give a policy to the backend.

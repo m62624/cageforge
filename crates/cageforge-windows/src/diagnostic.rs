@@ -89,6 +89,16 @@ impl BackendDiagnostic for WindowsBackendError {
             Self::MxcUnavailable => windows_report("windows_mxc_unavailable", Category::Unsupported, Stage::Prepare, "select_backend", "The Windows MXC backend is unavailable on this host."),
             Self::MxcProbe => windows_report("windows_mxc_probe", Category::Setup, Stage::Prepare, "probe_mxc", "Windows could not verify MXC support."),
             Self::MxcGlobUnsupported => windows_report("windows_mxc_glob_unsupported", Category::Unsupported, Stage::Prepare, "prepare_filesystem", crate::error::MXC_GLOB_HINT),
+            Self::MxcPrivateTempProxy => private_temp_report(
+                "windows_mxc_private_temp_proxy",
+                "MXC cannot combine Proxy with private temporary storage.",
+                "Select WindowsBackendMode::Acl (slower), use Temp::Disabled, or disable networking.",
+            ),
+            Self::MxcPrivateTempSockets => private_temp_report(
+                "windows_mxc_private_temp_sockets",
+                "MXC needs Windows control of Unix sockets for private temporary storage.",
+                "Select WindowsBackendMode::Acl (slower) for offline use. Otherwise allow OS socket policy explicitly or remove all writable paths, including Temp::Private.",
+            ),
             Self::MxcPolicy(hint) => windows_report("windows_mxc_policy", Category::Unsupported, Stage::Prepare, "prepare_policy", hint),
             Self::MxcProcess(_) => windows_report("windows_mxc_process", Category::Runtime, Stage::Unknown, "manage_process", "The Windows MXC process operation failed."),
             Self::FilesystemShape { .. } => windows_report("windows_filesystem_shape", Category::Unsupported, Stage::Prepare, PREPARE_FILESYSTEM, "The requested filesystem shape is not supported by this backend."),
@@ -264,6 +274,24 @@ impl BackendDiagnostic for WindowsStandardStreamError {
             })
             .with_native_fact(native.map(|code| NativeDiagnosticFact::Win32 { code, api: None }))
     }
+}
+
+fn private_temp_report(
+    code: &'static str,
+    message: &'static str,
+    hint: &'static str,
+) -> BackendDiagnosticMetadata {
+    BackendDiagnosticMetadata::new(code, Some("filesystem.temp"))
+        .with_classification(
+            code,
+            Category::Unsupported,
+            Stage::Prepare,
+            message,
+            Some(PLATFORM),
+        )
+        .with_operation("prepare_private_temp")
+        .with_decision_source(DiagnosticDecisionSource::Unknown)
+        .with_guidance("unsupported", hint)
 }
 
 fn windows_report(

@@ -47,6 +47,10 @@ paths = [
   { path = "artifacts", access = "read-write" },
 ]
 
+# Only the first MXC process has the proxy route. Use ACL for Proxy with private temp.
+[profiles.ci.platforms.windows]
+backend = "acl"
+
 [profiles.ci.network]
 domains = [
   { pattern = "blocked.example.com", access = "allow" },

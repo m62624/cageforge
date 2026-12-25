@@ -17,14 +17,14 @@
 | [`cageforge-cli/saved.rs`](../crates/cageforge-cli/src/saved.rs) | User configuration storage, selection and paged listing |
 | [`cageforge-cli/error.rs`](../crates/cageforge-cli/src/error.rs) | Command errors and usage reports |
 
+See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
+
 ## User contract
 
-Without a configuration source, `cageforge-cli run -- PROGRAM [ARGS]` uses
-the built-in `standard` profile. Never search the workspace for a profile.
-Use `--preset` or select a trusted file with `--config`, `--saved` or
-`CAGEFORGE_CONFIG`.
-A named `--profile` requires a file. Reject preset overrides together with a
-file, including one selected by the environment.
+The default policy grants read access to standard system files. It blocks the network.
+Never search the project for a profile. Select a trusted file with `--config`, `--saved`
+or `CAGEFORGE_CONFIG`. A named `--profile` requires a file.
+Keep permission changes in that file. Inline rules apply only without a file.
 
 Use a trusted file and an explicit command together as follows.
 
@@ -39,33 +39,23 @@ affect unrelated processes.
 
 ### Built-in profiles
 
-Each `run` uses OneShot. Use the library API for a Session.
-Pass the program and arguments after `--`.
+Use `cageforge-cli profile list` to list the templates.
+Use `profile show NAME` to inspect one. Use `profile export NAME` to copy its TOML.
+Select the saved document with `--config FILE`.
 
-The default `standard` profile reads the workspace and system files.
-Use `minimal` for the runtime alone. Use `workspace` to edit files.
-Use `build` to write in an existing `dist` directory.
-These four profiles keep IP networking off. Git metadata stays protected.
+Use `--read PATH`, `--read-write PATH` and `--deny PATH` for inline rules.
+Each option takes one path. Repeat an option to select more paths.
+A deny also blocks descendants. The launch directory and command arguments grant no access.
+Use `--read .` to read the launch directory. A grant cannot cover a volume root.
 
-Use `standard-online` or `workspace-online` only when the command needs
-direct IP access, including localhost and the local network.
+`--system standard` selects common system tools. Use `--system minimal` for fewer paths.
+Use repeated `--system-path PATH` options instead to set your own absolute read-only paths.
+Use `--temp private` for a new temporary directory. The command receives `TEMP`, `TMP` and `TMPDIR`.
 
-Use `--system-access` with `standard`, `minimal` or `custom` to select system files.
-Repeat `--system-path PATH` to add absolute read paths to a preset.
-For a configuration file, set `runtime.system_paths` in the file.
-
-Run `profile list` to see the names and `profile show build` to inspect a
-policy. To make a profile for your own tools, save the output of
-`cageforge-cli profile export standard` to a trusted TOML file. Set the
-program, environment and paths for your system in that file. Select it
-with `--config PATH` or `--saved NAME`. Select a profile inside that file
-with `--profile NAME`.
-
-Repeat `--read PATH` and `--write PATH` to add paths. Relative paths use the
-workspace and cannot contain parent traversal. Use `--net HOST` to allow
-a destination through the restricted gateway. Use `--env NAME=VALUE` for
-a variable. Command-line values may be visible to other processes. Avoid
-secrets. A file-based policy is required for explicit denies and approval.
+Use `--net HOST` for restricted networking. Check the local IPC rules for your system.
+On Windows, choose `--windows-backend auto`, `mxc` or `acl`. Auto prefers MXC when available.
+A policy error stops the launch. Check `doctor` for the selected backend.
+Enable OS pipe or socket access only when the program needs it.
 
 ### Saved configurations
 
@@ -133,13 +123,13 @@ Report storage and naming failures through `CliError::SavedConfig`.
 
 ### Inspecting a launch
 
-Use `doctor --preset NAME` or `doctor --config PATH` to check the runtime. On Windows, the report includes the requested and selected backend.
+Use `doctor` or `doctor --config PATH` to check the runtime. On Windows, the report includes the requested and selected backend.
 
 Start with `cageforge-cli explain` to preview the default policy. If
 `CAGEFORGE_CONFIG` is set, this previews the selected file instead.
-Use `explain --config sandbox.toml` for a trusted file. Use `--preset build`
-for a built-in when no file is selected. The source line identifies which
-policy supplied the rules, even if the two profiles share a name.
+Use `explain --config sandbox.toml` to see profile descriptions and the default policy.
+Without a default, select a name with `--profile NAME` to inspect its rules.
+Run and check require a selection or a declared `default_profile`.
 
 Pass `-- PROGRAM ARGS` to preview a command. Check the program, directories,
 environment mode, stdin, approval and access rules.
@@ -151,6 +141,9 @@ without a program uses a system program as a probe. Neither command runs
 the requested workload, opens the grant store or asks for approval. Omit
 `--approve` and `--permission-store`. A successful check cannot guarantee
 that a later launch will succeed.
+On Windows, check and run must report the same private Temp conflict.
+Preserve the profile, field and source location. Use switches for inline
+requests and profile settings for TOML inputs.
 
 Run `doctor` to inspect the current helper set and host prerequisites.
 It never prepares, replaces or downloads helpers, repairs Windows setup or
@@ -241,7 +234,7 @@ and locations for saved configurations and grants.
 | Manual topic | Contract |
 | --- | --- |
 | Profiles, arguments, access | [Selection](0009-config-model.md#choosing-a-profile), [argv](0008-command-model.md#program-and-arguments), [access](0006-policy-model.md#checking-access) |
-| Presets and inspection | [Built-in profiles](#built-in-profiles), [saved configurations](#saved-configurations), [inspecting a launch](#inspecting-a-launch) |
+| Templates and inspection | [Built-in profiles](#built-in-profiles), [saved configurations](#saved-configurations), [inspecting a launch](#inspecting-a-launch) |
 | First run | [Linux](0014-linux-backend-implementation.md#first-run), [macOS](0017-macos-backend-implementation.md#first-run), [Windows](0016-windows-backend-implementation.md#first-run) |
 | Saved file locations | [Linux](#linux-configuration-directory), [macOS](#macos-configuration-directory), [Windows](#windows-configuration-directory) |
 | Local services | [Linux sockets](0023-local-ipc-capability.md#linux-sockets), [macOS sockets](0023-local-ipc-capability.md#macos-sockets), [Windows pipes](0023-local-ipc-capability.md#windows-pipes) |

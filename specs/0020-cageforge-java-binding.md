@@ -6,9 +6,10 @@ profile with `Cageforge.checkToml`. For preflight, review
 `Cageforge.permissionRequest` before passing the request and its grant
 to `Cageforge.fromTomlFile`. Close the process before the sandbox.
 
-`fromPreset` and `presetToml` use the same preset and validation rules.
-Keep the preset defaults unless the caller sets `systemAccess` or adds
-absolute read paths with `systemPaths`.
+Use `Cageforge.builder()` for an inline policy. Use `templateToml` for a sample and `profileDescription` for its description.
+Each path has an explicit access mode. The system list replaces the read-only defaults.
+A session can keep one private temporary directory. Each OneShot gets a separate directory.
+Resolve file, profile and inline policies through the same Rust validation.
 
 - Build the JNI adapter with profile support. Keep Linux Bubblewrap in the JAR resource directory, with no second copy in the adapter.
 - Validate handles and inputs at the JNI boundary. Map typed failures to stable exception categories.
@@ -22,6 +23,8 @@ absolute read paths with `systemPaths`.
 | [`cageforge-java/grants.rs`](../crates/bindings/cageforge-java/src/grants.rs) | Grant and store handles |
 | [`cageforge-java/process.rs`](../crates/bindings/cageforge-java/src/process.rs) | Child and stream calls |
 | [`cageforge-java/setup.rs`](../crates/bindings/cageforge-java/src/setup.rs) | Windows setup |
+
+See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
 
 ## Native bridge and distribution
 
@@ -69,7 +72,7 @@ The private Cargo package has `publish = false`.
 The JVM API intentionally does not mirror every Rust model or expose native
 backend structs. Detailed policy remains in the validated Cageforge TOML
 format, including profile inheritance, filesystem rules, network rules,
-environment transformations, workspace-root declarations, commands, and
+environment transformations, explicit filesystem paths, commands, and
 timeouts.
 
 The thin public surface covers every launch and security operation needed by a
@@ -81,7 +84,7 @@ host:
 - `Cageforge.fromToml` and `Cageforge.fromTomlFile` select a profile and
   create one reusable native runtime;
 - `RuntimeContext` supplies the absolute current directory used to resolve
-  relative workspace declarations and an optional absolute `minimalPath` used
+  relative paths and an optional absolute `minimalPath` used
   to resolve the TOML `runtime` filesystem selector. When omitted, the
   binding uses the platform default (`/usr` on Unix and the host Windows
   `System32` directory). This escape hatch is important for applications that
@@ -109,7 +112,7 @@ The binding must keep these invariants from the Rust facade:
 
 1. TOML is parsed and resolved by `cageforge-config`; Java strings are not a
    second policy language.
-2. Relative workspace declarations are resolved against the supplied absolute
+2. Relative paths are resolved against the supplied absolute
    current directory with lexical parent traversal rejected. The optional
    minimal path must also be absolute. The runtime context is explicit and
    never inferred from filesystem discovery.

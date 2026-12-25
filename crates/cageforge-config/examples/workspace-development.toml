@@ -1,6 +1,6 @@
 # Create project and generated under the launch directory before running Cargo.
 #
-# The profile can write in all declared workspace roots, but the policy crate
+# The profile can edit the project. It cannot read project/secrets. The policy crate
 # protects .git by default. The extra protected paths make generated metadata
 # read-only as well. `core` is intentionally selected instead of inheriting
 # every variable from the launcher.
@@ -15,7 +15,7 @@ glob_scan_max_depth = 8
 additional_protected_paths = [".cargo", ".env"]
 paths = [
   { path = ".", access = "read-write" },
-  { path = "generated", access = "read-write" },
+  { path = "project/secrets", access = "deny" },
 ]
 
 [profiles.workspace-dev.network]

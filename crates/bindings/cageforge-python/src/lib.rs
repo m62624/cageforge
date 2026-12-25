@@ -515,72 +515,65 @@ impl Cageforge {
         })
     }
 
-    /// Returns a built-in profile as TOML. This does not open a sandbox.
-    /// On Windows, auto selects MXC when available. Use exact paths with MXC.
-    /// Its proxy requires setup and serves only the command process.
+    /// Get the selected description. Omit the name to use default_profile.
     #[staticmethod]
-    #[pyo3(signature=(name="standard", *, windows_backend="auto", windows_os_pipes=false, windows_os_sockets=false, system_access=None, system_paths=None))]
-    fn preset_toml(
-        name: &str,
-        windows_backend: &str,
-        windows_os_pipes: bool,
-        windows_os_sockets: bool,
-        system_access: Option<&str>,
-        system_paths: Option<Vec<PathBuf>>,
-    ) -> PyResult<String> {
-        let preset = cageforge::Preset::named(name)
-            .ok_or_else(|| configuration_error("Unknown Cageforge preset"))?;
-        let backend = cageforge::WindowsBackendMode::named(windows_backend)
-            .ok_or_else(|| configuration_error("Choose auto, mxc or acl"))?;
-        let access = system_access
-            .map(|name| {
-                cageforge::SystemAccess::named(name)
-                    .ok_or_else(|| configuration_error("Choose standard, minimal or custom"))
-            })
-            .transpose()?;
-        let paths = system_paths
-            .unwrap_or_default()
-            .into_iter()
-            .map(|p| {
-                p.into_os_string()
-                    .into_string()
-                    .map_err(|_| configuration_error("TOML system paths must be Unicode"))
-            })
-            .collect::<PyResult<Vec<_>>>()?;
-        preset
-            .configured_toml(
-                backend,
-                windows_os_pipes,
-                windows_os_sockets,
-                access,
-                &paths,
-            )
-            .map_err(configuration_diagnostic_error)
+    #[pyo3(signature=(toml, profile_name=None))]
+    fn profile_description(toml: &str, profile_name: Option<&str>) -> PyResult<Option<String>> {
+        let config = config_from_toml(toml).map_err(configuration_diagnostic_error)?;
+        let profile =
+            resolve_profile(&config, profile_name).map_err(configuration_diagnostic_error)?;
+        Ok(profile.description().map(str::to_owned))
     }
 
-    /// Creates a runtime from a built-in profile. The default is offline.
+    /// Return one published TOML template without opening a sandbox.
     #[staticmethod]
-    #[allow(clippy::too_many_arguments)] // Keep options keyword-only and aligned with preset_toml.
-    #[pyo3(signature=(name="standard", *, context=None, windows_backend="auto", windows_os_pipes=false, windows_os_sockets=false, system_access=None, system_paths=None))]
-    fn from_preset(
-        py: Python<'_>,
-        name: &str,
-        context: Option<&RuntimeContext>,
+    fn template_toml(name: &str) -> PyResult<String> {
+        cageforge::CONFIG_TEMPLATES
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, source)| source.to_string())
+            .ok_or_else(|| configuration_error("Unknown configuration template"))
+    }
+
+    /// Build an offline profile. Pass one (path, access) pair per rule.
+    /// Use temp="private" for a directory per session or standalone command.
+    /// A read-write rule for a shared temp path also exposes other files there.
+    #[staticmethod]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature=(*, paths=None, system=None, system_paths=None, temp="disabled", description=None, windows_backend="auto", windows_os_pipes=false, windows_os_sockets=false))]
+    fn config_toml(
+        paths: Option<Vec<(PathBuf, String)>>,
+        system: Option<String>,
+        system_paths: Option<Vec<PathBuf>>,
+        temp: &str,
+        description: Option<String>,
         windows_backend: &str,
         windows_os_pipes: bool,
         windows_os_sockets: bool,
-        system_access: Option<&str>,
-        system_paths: Option<Vec<PathBuf>>,
-    ) -> PyResult<Self> {
-        let toml = Self::preset_toml(
-            name,
-            windows_backend,
+    ) -> PyResult<String> {
+        let text = |p: PathBuf| {
+            p.into_os_string()
+                .into_string()
+                .map_err(|_| configuration_error("TOML paths must be Unicode"))
+        };
+        cageforge::BindingProfile {
+            paths: paths
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(path, access)| Ok((text(path)?, access)))
+                .collect::<PyResult<_>>()?,
+            system,
+            system_paths: system_paths
+                .map(|paths| paths.into_iter().map(text).collect::<PyResult<_>>())
+                .transpose()?,
+            temp: temp.into(),
+            description,
+            windows_backend: windows_backend.into(),
             windows_os_pipes,
             windows_os_sockets,
-            system_access,
-            system_paths,
-        )?;
-        Self::from_toml(py, toml, None, context, None, None)
+        }
+        .into_toml()
+        .map_err(configuration_diagnostic_error)
     }
 
     /// Creates a native runtime from TOML and the selected profile.

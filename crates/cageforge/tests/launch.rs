@@ -1094,3 +1094,40 @@ fn exported_templates_use_the_same_permissions_as_the_files() {
         }
     }
 }
+
+#[test]
+fn private_temp_is_symbolic_until_admission_and_shared_temp_is_opt_in() {
+    use cageforge::{FilesystemTarget, PathSelector, Temp};
+    let root = tempfile::tempdir().unwrap();
+    let temp = root.path().join("shared");
+    let plan = Cageforge::command("tool").arg(&temp).plan().unwrap();
+    assert_eq!(plan.temp(), Temp::Disabled);
+    assert_eq!(access(&plan, &temp), FilesystemDecision::Deny);
+    let private = Cageforge::command("tool")
+        .temp(Temp::Private)
+        .plan()
+        .unwrap();
+    assert_eq!(private.context().temp(), Temp::Private);
+    assert!(private.context().tmpdir().is_none());
+    assert_eq!(access(&private, &temp), FilesystemDecision::Deny);
+    assert!(
+        private
+            .policy()
+            .filesystem()
+            .entries()
+            .iter()
+            .any(
+                |r| r.target() == &FilesystemTarget::Scope(PathSelector::tmpdir())
+                    && r.access() == Access::ReadWrite
+            )
+    );
+    let shared = Cageforge::command("tool")
+        .path(&temp, Access::ReadWrite)
+        .plan()
+        .unwrap();
+    assert_eq!(
+        access(&shared, &temp.join("task")),
+        FilesystemDecision::Write
+    );
+    assert_eq!(access(&shared, root.path()), FilesystemDecision::Deny);
+}
