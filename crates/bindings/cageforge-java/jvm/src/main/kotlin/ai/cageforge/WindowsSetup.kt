@@ -35,15 +35,30 @@ object WindowsSetup {
         NativeBridge.nativeWindowsInstall(NativeLoader.load().toString(), backend.name)
     }
 
-    /** Reports the owner-scoped setup state without changing it. */
+    /**
+     * Check setup without installing or repairing it.
+     * Set [usesProxy] for Proxy. Offline and Direct use the default.
+     */
     @JvmStatic
-    fun status(): WindowsSetupState {
+    @JvmOverloads
+    fun status(
+        backend: WindowsBackendMode = WindowsBackendMode.AUTO,
+        usesProxy: Boolean = false,
+    ): WindowsSetupStatus {
         requireWindows()
-        return when (NativeBridge.nativeWindowsStatus(NativeLoader.load().toString())) {
-            0 -> WindowsSetupState.MISSING
-            1 -> WindowsSetupState.STALE
-            2 -> WindowsSetupState.READY
-            else -> throw CageforgeException("Cageforge returned an invalid Windows setup state")
+        val raw = NativeBridge.nativeWindowsSetupStatus(NativeLoader.load().toString(), backend.name.lowercase(), usesProxy)
+        if (raw.size !in 5..7) throw CageforgeWindowsSetupException("Invalid Windows setup status")
+        return try {
+            WindowsSetupStatus(
+                state = WindowsSetupState.valueOf(raw[0].uppercase()),
+                staleReason = raw[1].takeIf { it.isNotEmpty() }?.let { WindowsSetupStaleReason.valueOf(it.uppercase()) },
+                selectedBackend = WindowsBackendMode.valueOf(raw[2].uppercase()),
+                requiresSetup = raw[3].toBooleanStrict(),
+                installTarget = raw[4].takeIf { it.isNotEmpty() }?.let { WindowsSetupTarget.valueOf(it.uppercase()) },
+                installedBackends = raw.drop(5).map { WindowsBackendMode.valueOf(it.uppercase()) }.toSet(),
+            )
+        } catch (_: IllegalArgumentException) {
+            throw CageforgeWindowsSetupException("Invalid Windows setup status")
         }
     }
 
@@ -108,6 +123,27 @@ enum class WindowsSetupState {
     STALE,
     READY,
 }
+
+/** A mismatch in the verified setup marker. */
+enum class WindowsSetupStaleReason {
+    VERSION,
+    OWNER,
+    ACCOUNT_IDENTITY,
+}
+
+/**
+ * [selectedBackend] resolves AUTO. Only a ready setup lists [installedBackends].
+ * [requiresSetup] is true for ACL and MXC Proxy, even when setup is ready.
+ * [installTarget] names a missing component. It is null for stale state or when no installation is needed.
+ */
+data class WindowsSetupStatus(
+    val state: WindowsSetupState,
+    val staleReason: WindowsSetupStaleReason?,
+    val installedBackends: Set<WindowsBackendMode>,
+    val selectedBackend: WindowsBackendMode,
+    val requiresSetup: Boolean,
+    val installTarget: WindowsSetupTarget?,
+)
 
 /** Registered project and number of distinct policies. */
 data class WindowsProject(val id: String, val root: String, val profiles: Long)

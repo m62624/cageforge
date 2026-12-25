@@ -88,8 +88,11 @@ def require_linux_guest() -> None:
 
 def ensure_windows_setup() -> None:
     if sys.platform == "win32":
-        if WindowsSetup.status() != "ready":
-            WindowsSetup.install()
+        # The Windows smoke profile explicitly selects ACL, even on an MXC host.
+        status = WindowsSetup.status(backend="acl")
+        assert status.state != "stale", status.stale_reason
+        if status.install_target is not None:
+            WindowsSetup.install(backend=status.install_target)
         WindowsSetup.verify()
 
 
@@ -276,9 +279,17 @@ import faulthandler
 from cageforge import WindowsSetup
 
 assert faulthandler.is_enabled()
-if WindowsSetup.status() != "ready":
-    WindowsSetup.install()
-assert WindowsSetup.status() == "ready"
+status = WindowsSetup.status(backend="acl")
+assert status.state != "stale", status.stale_reason
+if status.install_target is not None:
+    WindowsSetup.install(backend=status.install_target)
+ready = WindowsSetup.status(backend="acl", uses_proxy=True)
+assert ready.state == "ready" and ready.stale_reason is None
+assert "acl" in ready.installed_backends and ready.selected_backend == "acl"
+assert ready.requires_setup and ready.install_target is None
+if WindowsSetup.status().selected_backend == "mxc":
+    proxy = WindowsSetup.status(backend="mxc", uses_proxy=True)
+    assert proxy.install_target == (None if "mxc" in ready.installed_backends else "mxc")
 WindowsSetup.verify()
 assert faulthandler.is_enabled()
 print("setup verified")

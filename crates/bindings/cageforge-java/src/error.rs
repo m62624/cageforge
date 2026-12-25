@@ -73,8 +73,7 @@ impl BindingError {
     }
 
     #[cfg(target_os = "windows")]
-    pub(crate) fn setup_check(error: cageforge::WindowsSetupError) -> Self {
-        use cageforge::BackendDiagnostic;
+    pub(crate) fn setup_check(error: impl cageforge::BackendDiagnostic) -> Self {
         Self::with_report(
             BindingErrorKind::WindowsSetup,
             checked_setup_report(error.diagnostic_report()),

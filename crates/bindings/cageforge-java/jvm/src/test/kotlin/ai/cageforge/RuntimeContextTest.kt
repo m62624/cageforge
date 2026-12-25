@@ -76,6 +76,9 @@ class RuntimeContextTest {
             assertFailsWith<UnsupportedPlatformException> { WindowsSetup.install(target) }
         }
         assertFailsWith<UnsupportedPlatformException> { WindowsSetup.status() }
+        WindowsBackendMode.entries.forEach { backend ->
+            assertFailsWith<UnsupportedPlatformException> { WindowsSetup.status(backend, usesProxy = true) }
+        }
         assertFailsWith<UnsupportedPlatformException> { WindowsSetup.verify() }
     }
 }

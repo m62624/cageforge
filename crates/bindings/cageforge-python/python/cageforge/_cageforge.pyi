@@ -49,6 +49,7 @@ __all__ = [
     "Session",
     "UnsupportedPlatformError",
     "WindowsSetup",
+    "WindowsSetupStatus",
     "native_target",
     "verify_owner_directory",
 ]
@@ -732,9 +733,10 @@ class WindowsSetup:
         See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection
         """
     @staticmethod
-    def status() -> builtins.str:
+    def status(*, backend: builtins.str = ..., uses_proxy: builtins.bool = ...) -> WindowsSetupStatus:
         r"""
-        Returns `"missing"`, `"stale"`, or `"ready"` without changing setup state.
+        Check setup without installing or repairing it. Select auto, acl or mxc.
+        Set uses_proxy=True for Proxy. Offline and Direct use the default.
         """
     @staticmethod
     def verify() -> None:
@@ -755,6 +757,42 @@ class WindowsSetup:
     def uninstall() -> None:
         r"""
         Removes the owner-scoped Windows boundary.
+        """
+
+@typing.final
+class WindowsSetupStatus:
+    r"""
+    Read-only snapshot for the requested Windows backend and network mode.
+    """
+    @property
+    def state(self) -> builtins.str:
+        r"""
+        Installation state: `missing`, `stale` or `ready`.
+        """
+    @property
+    def stale_reason(self) -> typing.Optional[builtins.str]:
+        r"""
+        A stale marker has a `version`, `owner` or `account_identity` mismatch.
+        """
+    @property
+    def installed_backends(self) -> builtins.list[builtins.str]:
+        r"""
+        Verified components (`acl` and/or `mxc`). Empty unless the state is ready.
+        """
+    @property
+    def selected_backend(self) -> builtins.str:
+        r"""
+        Native selection: `acl` or `mxc`.
+        """
+    @property
+    def requires_setup(self) -> builtins.bool:
+        r"""
+        True for ACL and for MXC Proxy, even when setup is ready.
+        """
+    @property
+    def install_target(self) -> typing.Optional[builtins.str]:
+        r"""
+        Missing component to install. None for stale state or when no installation is needed.
         """
 
 @typing.final

@@ -45,6 +45,9 @@ def test_native_target_is_a_platform_architecture_pair() -> None:
 def test_windows_setup_matches_native_platform_behavior() -> None:
     with pytest.raises(ValueError, match="auto, mxc, acl or both"):
         cageforge.WindowsSetup.install(backend="invalid")
+    for invalid in ("both", "Auto", "acl\0", ""):
+        with pytest.raises(ValueError, match="auto, acl or mxc"):
+            cageforge.WindowsSetup.status(backend=invalid)
     if cageforge.WindowsSetup.is_supported():
         return
     for backend in ("auto", "mxc", "acl", "both"):
@@ -52,6 +55,9 @@ def test_windows_setup_matches_native_platform_behavior() -> None:
             cageforge.WindowsSetup.install(backend=backend)
     with pytest.raises(cageforge.UnsupportedPlatformError):
         cageforge.WindowsSetup.status()
+    for requested in ("auto", "acl", "mxc"):
+        with pytest.raises(cageforge.UnsupportedPlatformError):
+            cageforge.WindowsSetup.status(backend=requested, uses_proxy=True)
     with pytest.raises(cageforge.UnsupportedPlatformError):
         cageforge.WindowsSetup.stats()
     with pytest.raises(cageforge.UnsupportedPlatformError):
@@ -106,11 +112,30 @@ def test_owner_directory_policy_uses_native_permissions(tmp_path: Path) -> None:
 def test_windows_setup_verify_reports_missing_without_installing() -> None:
     if not cageforge.WindowsSetup.is_supported():
         pytest.skip("Windows setup verification requires Windows")
-    state = cageforge.WindowsSetup.status()
+    status = cageforge.WindowsSetup.status()
+    assert isinstance(status, cageforge.WindowsSetupStatus)
+    state = status.state
     if os.environ.get("CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP") == "1":
         assert state == "missing", "the fresh CI runner must start without Cageforge setup"
     elif state != "missing":
         pytest.skip("existing setup is not modified for a diagnostic test")
+
+    assert status.installed_backends == []
+    assert status.stale_reason is None
+    assert status.selected_backend in ("acl", "mxc")
+    assert status.requires_setup == (status.selected_backend == "acl")
+    assert status.install_target == ("acl" if status.requires_setup else None)
+    proxy = cageforge.WindowsSetup.status(uses_proxy=True)
+    assert proxy.requires_setup and proxy.install_target == status.selected_backend
+    acl = cageforge.WindowsSetup.status(backend="acl")
+    assert acl.requires_setup and acl.install_target == acl.selected_backend == "acl"
+    if status.selected_backend == "mxc":
+        mxc = cageforge.WindowsSetup.status(backend="mxc")
+        assert not mxc.requires_setup and mxc.install_target is None
+    else:
+        with pytest.raises(cageforge.CageforgeWindowsSetupError) as unavailable:
+            cageforge.WindowsSetup.status(backend="mxc")
+        assert "windows_mxc_unavailable" in str(unavailable.value)
 
     hint = "Stop active sandboxes and call WindowsSetup.install()."
     expected = {
@@ -128,13 +153,15 @@ def test_windows_setup_verify_reports_missing_without_installing() -> None:
     with pytest.raises(cageforge.CageforgeWindowsSetupError) as caught:
         cageforge.WindowsSetup.verify()
     with pytest.raises(cageforge.CageforgeInitializationError) as init:
-        cageforge.Cageforge.from_toml('default_profile = "smoke"\n[profiles.smoke]\n')
+        cageforge.Cageforge.from_toml(
+            'default_profile = "smoke"\n[profiles.smoke.platforms.windows]\nbackend = "acl"\n'
+        )
     for error in (caught.value, init.value):
         assert error.diagnostic_json is not None
         assert json.loads(error.diagnostic_json) == expected
         assert "[windows_setup_missing]" in str(error)
         assert hint in str(error)
-    assert cageforge.WindowsSetup.status() == "missing"
+    assert cageforge.WindowsSetup.status().state == "missing"
 
 
 def test_missing_preflight_grant_report_does_not_infer_owner_denial(tmp_path: Path) -> None:

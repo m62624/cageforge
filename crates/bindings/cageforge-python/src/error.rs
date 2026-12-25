@@ -305,7 +305,7 @@ pub(super) fn process_error(error: ProcessAccessError) -> PyErr {
 }
 
 #[cfg(target_os = "windows")]
-pub(super) fn setup_check_error(error: cageforge::WindowsSetupError) -> PyErr {
+pub(super) fn setup_check_error(error: impl cageforge::BackendDiagnostic) -> PyErr {
     setup_exception(checked_setup_report(error.diagnostic_report()))
 }
 

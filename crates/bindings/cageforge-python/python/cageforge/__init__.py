@@ -46,6 +46,7 @@ from ._cageforge import (
     Session,
     UnsupportedPlatformError,
     WindowsSetup,
+    WindowsSetupStatus,
     native_target,
     verify_owner_directory,
 )
@@ -119,6 +120,7 @@ __all__ = [
     "Temp",
     "UnsupportedPlatformError",
     "WindowsSetup",
+    "WindowsSetupStatus",
     "native_target",
     "verify_owner_directory",
     "wait_for_async",

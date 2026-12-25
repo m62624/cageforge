@@ -25,13 +25,52 @@ Use `Cageforge.templateToml("read-only")` to inspect a sample profile.
 Use `system(List.of(path))` to replace the default system files with absolute read-only paths.
 On Windows, set `windowsOsPipes` to accept OS pipe permissions.
 MXC write access also needs `windowsOsSockets`.
-On Windows, `WindowsBackendMode.AUTO` selects MXC when available. ACL and the MXC proxy require [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup) first.
 Use the ACL profile for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
-A JVM installer can check `WindowsSetup.status()` and call `WindowsSetup.install()`
-with the user's approval if the installation is missing.
-Auto prefers MXC. Use [`WindowsSetup.install(WindowsSetupTarget.BOTH)`](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection) to prepare both backends.
-`WindowsSetup.status()` leaves setup state unchanged. Use `WindowsSetup.verify()`
-to require a ready installation and allow recovery from a protected backup.
+
+## Check Windows setup
+
+`WindowsSetup.status()` now returns a read-only snapshot. Use `getState()` in Java or `state` in Kotlin for the previous enum value.
+Auto selects MXC when available.
+ACL always needs [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
+MXC needs it only for Proxy. Pass the same backend as your profile.
+Call this example from an installer after the user approves installation.
+
+```java
+import ai.cageforge.WindowsBackendMode;
+import ai.cageforge.WindowsSetup;
+import ai.cageforge.WindowsSetupState;
+
+class Installer {
+    static void ensureSetup(WindowsBackendMode backend, boolean usesProxy) {
+        var status = WindowsSetup.status(backend, usesProxy);
+        System.out.println(status.getSelectedBackend());
+        System.out.println(status.getInstalledBackends());
+        if (!status.getRequiresSetup()) return;
+        if (status.getState() == WindowsSetupState.STALE) {
+            throw new IllegalStateException("Check Windows setup (" + status.getStaleReason() + ")");
+        }
+        if (status.getInstallTarget() != null) {
+            WindowsSetup.install(status.getInstallTarget());
+        }
+    }
+}
+```
+
+Use `Installer.ensureSetup(WindowsBackendMode.AUTO, false)` for Offline or Direct.
+Use `true` for Proxy. In Kotlin, read the same fields as properties.
+
+```kotlin
+import ai.cageforge.WindowsBackendMode
+import ai.cageforge.WindowsSetup
+
+val status = WindowsSetup.status(WindowsBackendMode.AUTO, usesProxy = true)
+println(status.selectedBackend)
+println(status.installedBackends)
+```
+
+A ready installation can lack the selected backend. To prepare both, call
+[`WindowsSetup.install(WindowsSetupTarget.BOTH)`](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection).
+`WindowsSetup.verify()` can recover interrupted updates.
 After a package upgrade, the protected helpers may still belong to the previous
 release. If the setup check reports `helper_checksum_mismatch` with a
 `WindowsSetup.install()` hint, stop active sandboxes and call that method

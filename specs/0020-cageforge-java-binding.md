@@ -105,6 +105,18 @@ host:
      The methods are linkable from every JVM target but fail with a typed
      `UnsupportedPlatformException` before native loading on non-Windows hosts.
 
+`WindowsSetup.status(backend, usesProxy)` defaults to `AUTO` and `false`.
+It returns a `WindowsSetupStatus` snapshot. Use `state` for `MISSING`, `STALE`
+or `READY`. Only a ready installation lists verified `installedBackends`.
+A stale installation reports `staleReason` as `VERSION`, `OWNER` or `ACCOUNT_IDENTITY`.
+
+`selectedBackend` is the result of native selection. Set `usesProxy` only for
+Proxy. ACL always sets `requiresSetup`. MXC sets it only for Proxy.
+`installTarget` is `ACL` or `MXC` when the required component is missing.
+It is `null` for stale state, an installed component or a mode that needs
+no setup. Check stale state before installation. Selection and verification
+errors throw `CageforgeWindowsSetupException`.
+
 `SandboxProcess.warnings` exposes the ordered preparation warnings for a
 successful launch, each with a stable `code` and a human-readable `message`.
 

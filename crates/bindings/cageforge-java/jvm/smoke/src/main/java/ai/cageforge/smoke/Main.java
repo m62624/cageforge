@@ -29,6 +29,8 @@ import ai.cageforge.RuntimeContext;
 import ai.cageforge.SandboxProcess;
 import ai.cageforge.WindowsSetup;
 import ai.cageforge.WindowsSetupState;
+import ai.cageforge.WindowsSetupStatus;
+import ai.cageforge.WindowsSetupTarget;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -46,18 +48,38 @@ public final class Main {
     private Main() {}
 
     private static void verifyMissingWindowsSetupReport() {
+        var status = WindowsSetup.status();
+        boolean acl = status.getSelectedBackend() == WindowsBackendMode.ACL;
+        var proxy = WindowsSetup.status(WindowsBackendMode.AUTO, true);
+        if (!status.getInstalledBackends().isEmpty() || status.getStaleReason() != null
+                || status.getSelectedBackend() == WindowsBackendMode.AUTO
+                || status.getRequiresSetup() != acl
+                || status.getInstallTarget() != (acl ? WindowsSetupTarget.ACL : null)
+                || !proxy.getRequiresSetup()
+                || proxy.getInstallTarget() != (acl ? WindowsSetupTarget.ACL : WindowsSetupTarget.MXC)) {
+            throw new AssertionError("incorrect setup plan on a clean host");
+        }
+        if (acl) {
+            try {
+                WindowsSetup.status(WindowsBackendMode.MXC);
+                throw new AssertionError("explicit MXC request fell back to ACL");
+            } catch (CageforgeWindowsSetupException expected) {
+                if (!expected.getMessage().contains("windows_mxc_unavailable")) throw expected;
+            }
+        }
         try {
             WindowsSetup.verify();
             throw new AssertionError("verification accepted missing Windows setup");
         } catch (CageforgeWindowsSetupException expected) {
             assertMissingSetupHint(expected);
         }
-        try (Cageforge ignored = Cageforge.fromToml("default_profile = \"smoke\"\n[profiles.smoke]\n")) {
+        try (Cageforge ignored = Cageforge.fromToml(
+                "default_profile = \"smoke\"\n[profiles.smoke.platforms.windows]\nbackend = \"acl\"\n")) {
             throw new AssertionError("initialization accepted missing Windows setup");
         } catch (CageforgeInitializationException expected) {
             assertMissingSetupHint(expected);
         }
-        if (WindowsSetup.status() != WindowsSetupState.MISSING) {
+        if (WindowsSetup.status().getState() != WindowsSetupState.MISSING) {
             throw new AssertionError("a setup check changed the missing installation");
         }
         System.out.println("windows-missing-setup-report=ok");
@@ -287,7 +309,8 @@ public final class Main {
         Path processFixture = currentDirectory.resolve("binding-process.exe");
         try {
             if (windows) {
-                WindowsSetupState initialSetup = WindowsSetup.status();
+                WindowsSetupStatus initial = WindowsSetup.status(WindowsBackendMode.ACL);
+                WindowsSetupState initialSetup = initial.getState();
                 if ("1".equals(System.getenv("CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP"))
                         && initialSetup != WindowsSetupState.MISSING) {
                     throw new AssertionError("the fresh CI runner must start without Cageforge setup");
@@ -295,10 +318,26 @@ public final class Main {
                 if (initialSetup == WindowsSetupState.MISSING) {
                     verifyMissingWindowsSetupReport();
                 }
-                cleanupWindowsSetup = initialSetup != WindowsSetupState.READY;
-                WindowsSetup.install();
-                if (WindowsSetup.status() != WindowsSetupState.READY) {
-                    throw new CageforgeException("Windows setup did not become ready");
+                if (initialSetup == WindowsSetupState.STALE) {
+                    throw new AssertionError("stale setup: " + initial.getStaleReason());
+                }
+                cleanupWindowsSetup = initialSetup == WindowsSetupState.MISSING;
+                if (initial.getInstallTarget() != null) {
+                    WindowsSetup.install(initial.getInstallTarget());
+                }
+                var ready = WindowsSetup.status(WindowsBackendMode.ACL, true);
+                if (ready.getState() != WindowsSetupState.READY
+                        || !ready.getInstalledBackends().contains(WindowsBackendMode.ACL)
+                        || ready.getSelectedBackend() != WindowsBackendMode.ACL
+                        || !ready.getRequiresSetup() || ready.getInstallTarget() != null) {
+                    throw new CageforgeException("ACL setup did not become ready");
+                }
+                if (WindowsSetup.status().getSelectedBackend() == WindowsBackendMode.MXC) {
+                    var proxy = WindowsSetup.status(WindowsBackendMode.MXC, true);
+                    boolean installed = ready.getInstalledBackends().contains(WindowsBackendMode.MXC);
+                    if (proxy.getInstallTarget() != (installed ? null : WindowsSetupTarget.MXC)) {
+                        throw new AssertionError("incorrect MXC Proxy setup plan");
+                    }
                 }
                 WindowsSetup.verify();
             }
@@ -693,7 +732,7 @@ public final class Main {
             try {
                 if (windows && cleanupWindowsSetup) {
                     WindowsSetup.uninstall();
-                    if (WindowsSetup.status() != WindowsSetupState.MISSING) {
+                    if (WindowsSetup.status().getState() != WindowsSetupState.MISSING) {
                         throw new CageforgeException("Windows setup was not removed");
                     }
                 }

@@ -18,13 +18,35 @@ Use `Cageforge.template_toml("read-only")` to inspect a sample profile.
 Use `system_paths` to replace the default system files with absolute read-only paths.
 On Windows, set `windows_os_pipes=True` to accept OS pipe permissions.
 MXC write access also needs `windows_os_sockets=True`.
-On Windows, `windows_backend="auto"` selects MXC when available. ACL and the MXC proxy require
-[setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup) before launch.
-In a Python installer, check `WindowsSetup.status()` first.
-Call `WindowsSetup.install()` for a missing installation with the user's approval.
-Auto prefers MXC. Use [`WindowsSetup.install(backend="both")`](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection) to prepare both backends.
-`WindowsSetup.status()` leaves setup state unchanged. Use `WindowsSetup.verify()`
-to require a ready installation and allow recovery from a protected backup.
+
+## Check Windows setup
+
+`WindowsSetup.status()` now returns a read-only snapshot. Read `status.state` for the previous string value.
+Auto selects MXC when available.
+ACL always needs [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
+MXC needs it only for Proxy. Pass the same backend as your profile.
+Call this example from an installer after the user approves installation.
+
+```python
+from cageforge import WindowsSetup
+
+
+def ensure_setup(backend: str = "auto", *, uses_proxy: bool = False) -> None:
+    status = WindowsSetup.status(backend=backend, uses_proxy=uses_proxy)
+    print(status.selected_backend, status.installed_backends)
+    if not status.requires_setup:
+        return
+    if status.state == "stale":
+        raise RuntimeError(f"Check Windows setup ({status.stale_reason})")
+    if status.install_target is not None:
+        WindowsSetup.install(backend=status.install_target)
+```
+
+Use `ensure_setup()` for Auto with Offline or Direct. Use
+`ensure_setup("mxc", uses_proxy=True)` for MXC Proxy.
+A ready installation can lack the selected backend. To prepare both, call
+[`WindowsSetup.install(backend="both")`](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection).
+`WindowsSetup.verify()` can recover interrupted updates.
 After a package upgrade, the protected helpers may still belong to the previous
 release. If the setup check reports `helper_checksum_mismatch` with a
 `WindowsSetup.install()` hint, stop active sandboxes and call that method

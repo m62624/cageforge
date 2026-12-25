@@ -4,6 +4,24 @@
 
 use super::*;
 
+/// Read-only snapshot for the requested Windows backend and network mode.
+#[gen_stub_pyclass]
+#[pyclass(frozen, get_all, module = "cageforge._cageforge")]
+pub struct WindowsSetupStatus {
+    /// Installation state: `missing`, `stale` or `ready`.
+    pub state: String,
+    /// A stale marker has a `version`, `owner` or `account_identity` mismatch.
+    pub stale_reason: Option<String>,
+    /// Verified components (`acl` and/or `mxc`). Empty unless the state is ready.
+    pub installed_backends: Vec<String>,
+    /// Native selection: `acl` or `mxc`.
+    pub selected_backend: String,
+    /// True for ACL and for MXC Proxy, even when setup is ready.
+    pub requires_setup: bool,
+    /// Missing component to install. None for stale state or when no installation is needed.
+    pub install_target: Option<String>,
+}
+
 type SetupStats = (u64, usize, bool, Vec<(String, PathBuf, usize)>);
 
 enum WindowsSetupOperation {
@@ -44,10 +62,46 @@ impl WindowsSetup {
         windows_setup_call(py, operation)
     }
 
-    /// Returns `"missing"`, `"stale"`, or `"ready"` without changing setup state.
+    /// Check setup without installing or repairing it. Select auto, acl or mxc.
+    /// Set uses_proxy=True for Proxy. Offline and Direct use the default.
     #[staticmethod]
-    fn status(py: Python<'_>) -> PyResult<String> {
-        windows_setup_status(py)
+    #[pyo3(signature = (*, backend="auto", uses_proxy=false))]
+    fn status(py: Python<'_>, backend: &str, uses_proxy: bool) -> PyResult<WindowsSetupStatus> {
+        let mode = cageforge::WindowsBackendMode::named(backend).ok_or_else(|| {
+            pyo3::exceptions::PyValueError::new_err("Select auto, acl or mxc for a launch.")
+        })?;
+        #[cfg(target_os = "windows")]
+        {
+            let directory = module_native_directory(py)?;
+            py.detach(move || {
+                let status = cageforge::BindingWindowsSetupStatus::read(
+                    &windows_setup(&directory)?,
+                    mode,
+                    uses_proxy,
+                )
+                .map_err(setup_check_error)?;
+                Ok(WindowsSetupStatus {
+                    state: status.state.into(),
+                    stale_reason: status.stale_reason.map(String::from),
+                    installed_backends: status
+                        .installed_backends
+                        .iter()
+                        .copied()
+                        .map(String::from)
+                        .collect(),
+                    selected_backend: status.selected_backend.into(),
+                    requires_setup: status.requires_setup,
+                    install_target: status.install_target.map(String::from),
+                })
+            })
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (py, mode, uses_proxy);
+            Err(UnsupportedPlatformError::new_err(
+                "Windows setup is available only on Windows",
+            ))
+        }
     }
 
     /// Requires a ready setup and allows recovery of interrupted state updates.
@@ -154,35 +208,6 @@ fn windows_setup_call(py: Python<'_>, operation: WindowsSetupOperation) -> PyRes
         {
             let _ = native_directory;
             let _ = operation;
-            Err(UnsupportedPlatformError::new_err(
-                "Windows setup is available only on Windows",
-            ))
-        }
-    })
-}
-
-fn windows_setup_status(py: Python<'_>) -> PyResult<String> {
-    if !cfg!(target_os = "windows") {
-        return Err(UnsupportedPlatformError::new_err(
-            "Windows setup is available only on Windows",
-        ));
-    }
-    let native_directory = module_native_directory(py)?;
-    py.detach(move || {
-        #[cfg(target_os = "windows")]
-        {
-            match windows_setup(&native_directory)?
-                .status()
-                .map_err(setup_check_error)?
-            {
-                cageforge::WindowsSetupStatus::Missing { .. } => Ok("missing".to_string()),
-                cageforge::WindowsSetupStatus::Stale { .. } => Ok("stale".to_string()),
-                cageforge::WindowsSetupStatus::Ready(_) => Ok("ready".to_string()),
-            }
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            let _ = native_directory;
             Err(UnsupportedPlatformError::new_err(
                 "Windows setup is available only on Windows",
             ))

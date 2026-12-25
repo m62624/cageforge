@@ -85,10 +85,19 @@ inputs; it does not depend on a development checkout's resource path.
 
 ## Public error and lifecycle contract
 
-`WindowsSetup.status()` reports `"missing"`, `"stale"`, or `"ready"` without
-changing setup state. `WindowsSetup.verify()` can recover interrupted updates
-and raises `CageforgeWindowsSetupError` for a missing installation without
-creating one.
+`WindowsSetup.status(backend="auto", uses_proxy=False)` returns a read-only
+`WindowsSetupStatus`. Use `state` for `missing`, `stale` or `ready`. Only a
+ready installation lists verified `installed_backends`. A stale installation
+reports `stale_reason` as `version`, `owner` or `account_identity`.
+
+`selected_backend` is the result of native selection. Set `uses_proxy=True`
+only for Proxy. ACL always sets `requires_setup`. MXC sets it only for Proxy.
+`install_target` is `acl` or `mxc` when the required component is missing.
+It is `None` for stale state, an installed component or a mode that needs
+no setup. Check stale state before installation. Selection and verification
+errors raise `CageforgeWindowsSetupError`. Only an explicit install can request UAC.
+`WindowsSetup.verify()` can recover interrupted updates and reports a missing
+installation without creating one.
 
 Expected failures are exposed through the structured `CageforgeError`
 hierarchy: configuration, initialization, launch, permission, process,

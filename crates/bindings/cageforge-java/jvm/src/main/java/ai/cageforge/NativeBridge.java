@@ -147,7 +147,8 @@ final class NativeBridge {
 
     static native void nativeWindowsInstall(String nativeDirectory, String target);
 
-    static native int nativeWindowsStatus(String nativeDirectory);
+    static native String[] nativeWindowsSetupStatus(
+            String nativeDirectory, String backend, boolean usesProxy);
 
     static native void nativeWindowsVerify(String nativeDirectory);
 
