@@ -3008,6 +3008,53 @@ fn missing_process_security_environment_rejects_network_before_launch() {
 }
 
 #[test]
+fn uninstall_requires_both_protected_directory_and_marker_to_be_gone() {
+    let workspace = tempfile::tempdir().unwrap();
+    with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, temp, setup| {
+        let root = workspace.path();
+        let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
+        let cmd = CommandSpec::new(shell)
+            .unwrap()
+            .with_args(["/d", "/c", "exit 0"])
+            .unwrap();
+        let (command, effective, context) =
+            restricted_request_with_environment(root, cmd, EnvironmentSpec::inherit_core());
+        let prepared = backend
+            .prepare(BackendRequest::new(&command, &effective), &context)
+            .unwrap();
+        let mut child = backend.spawn(prepared).unwrap();
+        assert!(child.wait().unwrap().success());
+        drop(child);
+        drop(backend);
+
+        let protected = root.join(".cageforge-test-protected");
+        let marker = protected.join(".cageforge-materialized-path");
+        let moved = temp.join("retained-marker");
+        let blocked = || {
+            assert!(matches!(
+                setup.uninstall(),
+                Err(WindowsSetupError::UninstallFilesystemCleanup { .. })
+            ));
+        };
+        fs::rename(&marker, &moved).unwrap();
+        blocked();
+        assert!(protected.is_dir());
+        fs::remove_dir(&protected).unwrap();
+        blocked();
+        assert!(moved.is_file());
+        fs::remove_file(&moved).unwrap();
+
+        // A private temp lease removes its entire tree before uninstall.
+        workspace.close().unwrap();
+        setup.uninstall().expect("both NTFS identities are gone");
+        assert!(matches!(
+            setup.status().unwrap(),
+            WindowsSetupStatus::Missing { .. }
+        ));
+    });
+}
+
+#[test]
 fn uninstall_distinguishes_deleted_files_from_live_ids_and_replacements() {
     let workspace = tempfile::tempdir().unwrap();
     let root = workspace.path();

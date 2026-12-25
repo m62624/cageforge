@@ -401,9 +401,8 @@ A lower occupied slot or a different live sequence at the same slot
 establishes absence. No file is modified in this case. An unavailable
 volume, insufficient rights, ambiguous metadata, a renamed file, or
 another live link must leave cleanup incomplete. Interrupted cleanup repeats
-the proof. This rule does not resolve pending mutations or missing
-materialization markers. A volume query may require an elevated shell under
-the same owner.
+the proof. This rule does not resolve pending mutations. A volume query
+may require an elevated shell under the same owner.
 
 A replacement never receives the deleted object's descriptor. Under the
 uninstall lease, allow revocation of copied read grants only after the same
@@ -422,6 +421,10 @@ before creating each component. Verify marker contents and pin marker and
 directory identities through the child lifetime. Record removal separately.
 On uninstall, work deepest first. Recheck identity, marker and directory
 emptiness before deleting by handle. Preserve changed or nonempty objects.
+If a directory is missing, require NTFS proof that both the original
+directory and its marker are gone. Retire only the settled record at
+checkpoint. Do not delete anything at the path. A missing marker in a
+live directory still blocks removal.
 
 ## Network lowering
 

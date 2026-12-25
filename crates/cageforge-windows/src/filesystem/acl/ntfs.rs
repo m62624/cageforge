@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! A failed pathname lookup cannot distinguish deletion from a rename.
-//! Only use this check for settled ACL records under the uninstall lease.
+//! Use only for settled records under the uninstall lease.
 
 use std::fs::File;
 use std::mem::{offset_of, size_of};
 use std::os::windows::io::AsRawHandle;
-use std::path::{Component, Prefix};
+use std::path::{Component, Path, Prefix};
 
 use windows_sys::Win32::Storage::FileSystem::GetVolumeNameForVolumeMountPointW;
 use windows_sys::Win32::System::IO::DeviceIoControl;
@@ -16,17 +16,25 @@ use windows_sys::Win32::System::Ioctl::{
 };
 use zeroize::Zeroizing;
 
-use crate::capability::state::ManagedAclObject;
+use crate::capability::state::{ManagedAclObject, MaterializedObject, PersistedFileIdentity};
 
 const SLOT_MASK: u64 = (1 << 48) - 1;
 const RECORD_START: usize = offset_of!(NTFS_FILE_RECORD_OUTPUT_BUFFER, FileRecordBuffer);
 
 pub(super) fn confirmed_deleted(object: &ManagedAclObject) -> bool {
-    let identity = object.identity();
+    identity_absent(object.path(), object.identity())
+}
+
+pub(super) fn confirmed_materialization_deleted(object: &MaterializedObject) -> bool {
+    identity_absent(object.path(), object.identity())
+        && identity_absent(object.marker_path(), object.marker_identity())
+}
+
+fn identity_absent(path: &Path, identity: &PersistedFileIdentity) -> bool {
     let Ok(reference) = u64::try_from(u128::from_le_bytes(identity.file_id)) else {
         return false;
     };
-    let Some(Component::Prefix(prefix)) = object.path().components().next() else {
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
         return false;
     };
     let Prefix::VerbatimDisk(drive) = prefix.kind() else {

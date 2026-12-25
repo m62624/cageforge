@@ -454,7 +454,18 @@ pub(super) fn remove_materialized_object(
     object: &MaterializedObject,
     owner: &LocalSid,
 ) -> Result<(), FilesystemAclError> {
-    let directory = verify_materialized_directory_for_cleanup(object, owner)?;
+    let directory = match verify_materialized_directory_for_cleanup(object, owner) {
+        Ok(directory) => directory,
+        // A private temp tree can disappear before uninstall. A missing
+        // marker in a live directory still fails the normal checks below.
+        Err(FilesystemAclError::InvalidPath(error))
+            if error.is_not_found() && ntfs::confirmed_materialization_deleted(object) =>
+        {
+            state.retire_deleted_materialization(object)?;
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
     let marker = verify_materialized_marker_for_cleanup(object, owner)?;
     state.begin_materialization_removal(object.path())?;
     delete_validated_path(marker, object.marker_path())?;
