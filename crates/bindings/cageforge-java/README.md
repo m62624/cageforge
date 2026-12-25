@@ -47,7 +47,7 @@ class Installer {
         System.out.println(status.getInstalledBackends());
         if (!status.getRequiresSetup()) return;
         if (status.getState() == WindowsSetupState.STALE) {
-            throw new IllegalStateException("Check Windows setup (" + status.getStaleReason() + ")");
+            throw new IllegalStateException(status.getHint());
         }
         if (status.getInstallTarget() != null) {
             WindowsSetup.install(status.getInstallTarget());

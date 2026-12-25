@@ -121,7 +121,7 @@ def test_windows_setup_verify_reports_missing_without_installing() -> None:
         pytest.skip("existing setup is not modified for a diagnostic test")
 
     assert status.installed_backends == []
-    assert status.stale_reason is None
+    assert status.stale_reason is None and status.hint is None
     assert status.selected_backend in ("acl", "mxc")
     assert status.requires_setup == (status.selected_backend == "acl")
     assert status.install_target == ("acl" if status.requires_setup else None)

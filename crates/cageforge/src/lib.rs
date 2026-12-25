@@ -31,7 +31,6 @@ mod profile;
 mod runtime;
 mod session;
 mod temp;
-#[cfg(target_os = "windows")]
 mod windows_setup;
 
 pub use diagnostic::{
@@ -80,7 +79,6 @@ pub use preflight::{
 #[cfg(feature = "config")]
 pub use profile::{BindingProfile, ProfileFile, ProfileInputs};
 pub use session::{BackendSession, OneShot, Session};
-#[cfg(target_os = "windows")]
 #[doc(hidden)]
 pub use windows_setup::BindingWindowsSetupStatus;
 

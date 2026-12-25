@@ -94,8 +94,12 @@ reports `stale_reason` as `version`, `owner` or `account_identity`.
 only for Proxy. ACL always sets `requires_setup`. MXC sets it only for Proxy.
 `install_target` is `acl` or `mxc` when the required component is missing.
 It is `None` for stale state, an installed component or a mode that needs
-no setup. Check stale state before installation. Selection and verification
+no setup. Read `hint` for the next step if setup is stale. Selection and verification
 errors raise `CageforgeWindowsSetupError`. Only an explicit install can request UAC.
+
+For stale state, `verify()` and initialization errors carry the same hint in
+the message and the JSON report. Only a version mismatch suggests an explicit
+update. For an owner or account mismatch, check the identities first.
 `WindowsSetup.verify()` can recover interrupted updates and reports a missing
 installation without creating one.
 

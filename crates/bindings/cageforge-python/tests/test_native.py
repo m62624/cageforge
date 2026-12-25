@@ -90,7 +90,7 @@ def ensure_windows_setup() -> None:
     if sys.platform == "win32":
         # The Windows smoke profile explicitly selects ACL, even on an MXC host.
         status = WindowsSetup.status(backend="acl")
-        assert status.state != "stale", status.stale_reason
+        assert status.state != "stale", status.hint
         if status.install_target is not None:
             WindowsSetup.install(backend=status.install_target)
         WindowsSetup.verify()
@@ -280,11 +280,11 @@ from cageforge import WindowsSetup
 
 assert faulthandler.is_enabled()
 status = WindowsSetup.status(backend="acl")
-assert status.state != "stale", status.stale_reason
+assert status.state != "stale", status.hint
 if status.install_target is not None:
     WindowsSetup.install(backend=status.install_target)
 ready = WindowsSetup.status(backend="acl", uses_proxy=True)
-assert ready.state == "ready" and ready.stale_reason is None
+assert ready.state == "ready" and ready.stale_reason is None and ready.hint is None
 assert "acl" in ready.installed_backends and ready.selected_backend == "acl"
 assert ready.requires_setup and ready.install_target is None
 if WindowsSetup.status().selected_backend == "mxc":

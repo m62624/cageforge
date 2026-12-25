@@ -102,6 +102,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsSetupStatus<'
                 status.selected_backend.to_owned(),
                 status.requires_setup.to_string(),
                 status.install_target.unwrap_or_default().to_owned(),
+                status.hint.unwrap_or_default().to_owned(),
             ];
             fields.extend(status.installed_backends.iter().copied().map(String::from));
             java_string_array(env, fields)

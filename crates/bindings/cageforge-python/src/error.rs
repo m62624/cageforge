@@ -79,6 +79,10 @@ pub(super) fn initialization_error(error: impl ToString) -> PyErr {
 
 // Adapt both the structured report and the exception to the caller's API.
 pub(super) fn windows_advice(report: &mut cageforge::DiagnosticReport) {
+    if let Some(hint) = cageforge::BindingWindowsSetupStatus::stale_hint(report) {
+        report.hint = Some(hint.into());
+        return;
+    }
     let hint = match report.code.as_str() {
         "windows_setup_acl_missing" => {
             r#"Stop active sandboxes and call WindowsSetup.install(backend="acl")."#
@@ -105,7 +109,7 @@ fn checked_setup_report(mut report: cageforge::DiagnosticReport) -> cageforge::D
     }
     windows_advice(&mut report);
     match (report.operation.as_deref(), report.code.as_str()) {
-        (Some("verify_setup"), "windows_setup_missing" | "windows_setup_version_mismatch") => {}
+        (Some("verify_setup"), "windows_setup_missing") => {}
         (Some("verify_native_helpers"), "helper_checksum_mismatch") => {
             report.message = "Windows sandbox setup requires an update.".into();
         }
@@ -384,6 +388,36 @@ mod tests {
                 report.hint.unwrap(),
                 format!("Stop active sandboxes and call {expected}.")
             );
+        }
+    }
+
+    #[test]
+    fn stale_setup_advice_is_specific_and_does_not_reinstall_on_identity_errors() {
+        for (reason, action) in [
+            ("version", "WindowsSetup.install()"),
+            ("owner", "Sign in with the Windows account"),
+            ("account_identity", "administrator"),
+        ] {
+            let code = format!("windows_setup_{reason}_mismatch");
+            let mut report = DiagnosticReport::new(
+                DiagnosticCategory::Setup,
+                &code,
+                DiagnosticStage::Prepare,
+                "Stale.",
+            );
+            report.platform = Some("windows".into());
+            report.operation = Some("verify_setup".into());
+            let checked = checked_setup_report(report.clone());
+            let hint = checked.hint.as_deref().unwrap();
+            assert!(hint.contains(action));
+            assert_eq!(hint.contains("WindowsSetup.install"), reason == "version");
+            assert!(checked.render_human().contains(hint));
+            let json: serde_json::Value =
+                serde_json::from_str(&checked.to_json().unwrap()).unwrap();
+            assert_eq!(json["code"], code);
+            assert_eq!(json["hint"], hint);
+            report.operation = Some("install_setup".into());
+            assert_eq!(checked_setup_report(report.clone()), report);
         }
     }
 

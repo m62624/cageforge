@@ -47,7 +47,7 @@ object WindowsSetup {
     ): WindowsSetupStatus {
         requireWindows()
         val raw = NativeBridge.nativeWindowsSetupStatus(NativeLoader.load().toString(), backend.name.lowercase(), usesProxy)
-        if (raw.size !in 5..7) throw CageforgeWindowsSetupException("Invalid Windows setup status")
+        if (raw.size !in 6..8) throw CageforgeWindowsSetupException("Invalid Windows setup status")
         return try {
             WindowsSetupStatus(
                 state = WindowsSetupState.valueOf(raw[0].uppercase()),
@@ -55,7 +55,8 @@ object WindowsSetup {
                 selectedBackend = WindowsBackendMode.valueOf(raw[2].uppercase()),
                 requiresSetup = raw[3].toBooleanStrict(),
                 installTarget = raw[4].takeIf { it.isNotEmpty() }?.let { WindowsSetupTarget.valueOf(it.uppercase()) },
-                installedBackends = raw.drop(5).map { WindowsBackendMode.valueOf(it.uppercase()) }.toSet(),
+                hint = raw[5].ifEmpty { null },
+                installedBackends = raw.drop(6).map { WindowsBackendMode.valueOf(it.uppercase()) }.toSet(),
             )
         } catch (_: IllegalArgumentException) {
             throw CageforgeWindowsSetupException("Invalid Windows setup status")
@@ -133,12 +134,14 @@ enum class WindowsSetupStaleReason {
 
 /**
  * [selectedBackend] resolves AUTO. Only a ready setup lists [installedBackends].
+ * [hint] gives the next step for stale setup. It is null for missing and ready setup.
  * [requiresSetup] is true for ACL and MXC Proxy, even when setup is ready.
  * [installTarget] names a missing component. It is null for stale state or when no installation is needed.
  */
 data class WindowsSetupStatus(
     val state: WindowsSetupState,
     val staleReason: WindowsSetupStaleReason?,
+    val hint: String?,
     val installedBackends: Set<WindowsBackendMode>,
     val selectedBackend: WindowsBackendMode,
     val requiresSetup: Boolean,

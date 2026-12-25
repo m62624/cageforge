@@ -114,8 +114,12 @@ A stale installation reports `staleReason` as `VERSION`, `OWNER` or `ACCOUNT_IDE
 Proxy. ACL always sets `requiresSetup`. MXC sets it only for Proxy.
 `installTarget` is `ACL` or `MXC` when the required component is missing.
 It is `null` for stale state, an installed component or a mode that needs
-no setup. Check stale state before installation. Selection and verification
+no setup. Read `hint` for the next step if setup is stale. Selection and verification
 errors throw `CageforgeWindowsSetupException`.
+
+For stale state, `verify()` and initialization errors carry the same hint in
+the message and the JSON report. Only a version mismatch suggests an explicit
+update. For an owner or account mismatch, check the identities first.
 
 `SandboxProcess.warnings` exposes the ordered preparation warnings for a
 successful launch, each with a stable `code` and a human-readable `message`.

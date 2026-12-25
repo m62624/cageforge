@@ -775,6 +775,11 @@ class WindowsSetupStatus:
         A stale marker has a `version`, `owner` or `account_identity` mismatch.
         """
     @property
+    def hint(self) -> typing.Optional[builtins.str]:
+        r"""
+        Suggested action for stale setup. None for missing or ready setup.
+        """
+    @property
     def installed_backends(self) -> builtins.list[builtins.str]:
         r"""
         Verified components (`acl` and/or `mxc`). Empty unless the state is ready.

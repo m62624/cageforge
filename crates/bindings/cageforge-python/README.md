@@ -37,7 +37,7 @@ def ensure_setup(backend: str = "auto", *, uses_proxy: bool = False) -> None:
     if not status.requires_setup:
         return
     if status.state == "stale":
-        raise RuntimeError(f"Check Windows setup ({status.stale_reason})")
+        raise RuntimeError(status.hint)
     if status.install_target is not None:
         WindowsSetup.install(backend=status.install_target)
 ```

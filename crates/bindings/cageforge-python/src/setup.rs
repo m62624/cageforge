@@ -12,6 +12,8 @@ pub struct WindowsSetupStatus {
     pub state: String,
     /// A stale marker has a `version`, `owner` or `account_identity` mismatch.
     pub stale_reason: Option<String>,
+    /// Suggested action for stale setup. None for missing or ready setup.
+    pub hint: Option<String>,
     /// Verified components (`acl` and/or `mxc`). Empty unless the state is ready.
     pub installed_backends: Vec<String>,
     /// Native selection: `acl` or `mxc`.
@@ -83,6 +85,7 @@ impl WindowsSetup {
                 Ok(WindowsSetupStatus {
                     state: status.state.into(),
                     stale_reason: status.stale_reason.map(String::from),
+                    hint: status.hint.map(String::from),
                     installed_backends: status
                         .installed_backends
                         .iter()

@@ -51,7 +51,7 @@ public final class Main {
         var status = WindowsSetup.status();
         boolean acl = status.getSelectedBackend() == WindowsBackendMode.ACL;
         var proxy = WindowsSetup.status(WindowsBackendMode.AUTO, true);
-        if (!status.getInstalledBackends().isEmpty() || status.getStaleReason() != null
+        if (!status.getInstalledBackends().isEmpty() || status.getStaleReason() != null || status.getHint() != null
                 || status.getSelectedBackend() == WindowsBackendMode.AUTO
                 || status.getRequiresSetup() != acl
                 || status.getInstallTarget() != (acl ? WindowsSetupTarget.ACL : null)
@@ -319,14 +319,14 @@ public final class Main {
                     verifyMissingWindowsSetupReport();
                 }
                 if (initialSetup == WindowsSetupState.STALE) {
-                    throw new AssertionError("stale setup: " + initial.getStaleReason());
+                    throw new AssertionError(initial.getHint());
                 }
                 cleanupWindowsSetup = initialSetup == WindowsSetupState.MISSING;
                 if (initial.getInstallTarget() != null) {
                     WindowsSetup.install(initial.getInstallTarget());
                 }
                 var ready = WindowsSetup.status(WindowsBackendMode.ACL, true);
-                if (ready.getState() != WindowsSetupState.READY
+                if (ready.getState() != WindowsSetupState.READY || ready.getHint() != null
                         || !ready.getInstalledBackends().contains(WindowsBackendMode.ACL)
                         || ready.getSelectedBackend() != WindowsBackendMode.ACL
                         || !ready.getRequiresSetup() || ready.getInstallTarget() != null) {
