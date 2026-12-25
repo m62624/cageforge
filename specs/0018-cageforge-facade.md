@@ -18,7 +18,7 @@ without starting a child.
 | [`cageforge/session.rs`](../crates/cageforge/src/session.rs) | Session lifecycle and one-shot commands |
 | [`cageforge/runtime.rs`](../crates/cageforge/src/runtime.rs) | Host paths and composition |
 | [`cageforge/temp.rs`](../crates/cageforge/src/temp.rs) | Private storage and lease cleanup |
-| [Built-in TOML profiles](../crates/cageforge/assets/profiles/) | Static inputs for export and policy resolution |
+| [`CONFIG_TEMPLATES`](../crates/cageforge-config/src/lib.rs) | Names and TOML examples for profile export |
 | [`cageforge/profile.rs`](../crates/cageforge/src/profile.rs) | Profile context and ceiling |
 | [`cageforge/preflight.rs`](../crates/cageforge/src/preflight.rs) | Approval and relaunch |
 | [`cageforge/native.rs`](../crates/cageforge/src/native.rs) | Selection and packaged resources |
