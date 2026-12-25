@@ -1,4 +1,5 @@
-# A conventional development profile.
+# Replace the two enabled paths. Set the first one to the launch directory.
+# Create its project subdirectory before you run Cargo. A false entry grants no access.
 #
 # The profile can write in all declared workspace roots, but the policy crate
 # protects .git by default. The extra protected paths make generated metadata

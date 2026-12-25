@@ -56,6 +56,10 @@ Cageforge applies the selected system's settings after inheritance.
 Use the smallest scope that contains the required files.
 An omitted filesystem section gives an empty restricted policy.
 A declared workspace needs a rule before the command can read it.
+A path in a command argument grants no access.
+The default `standard` preset reads the launch directory and its subdirectories.
+Start the CLI in the project directory. Cageforge rejects a workspace-wide read
+or write at a filesystem root such as `/` or `C:\`.
 
 | Target | Use |
 | --- | --- |
@@ -99,7 +103,6 @@ The fixed Seatbelt rules for system commands and the loader also apply to `custo
 Windows Standard includes System32, SysWOW64, .NET, fonts, WinSxS, globalization, system resources and both Program Files trees.
 In `[profiles.NAME.platforms.windows]` set `backend = "auto"`, `"mxc"` or `"acl"`.
 Auto selects MXC on a supported host. Only ACL supports filesystem glob rules.
-For Proxy on MXC, run setup first. Start the network client directly. Its children cannot use the route.
 On Windows, include System32 in a custom runtime. Avoid broad grants to temporary directories.
 
 Use the [three-system example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/additional-runtime-paths.toml) to add a path.
@@ -135,6 +138,10 @@ For a client that needs selected servers, use a [restricted gateway](https://git
 A host name without a port permits all ports on that host.
 A gateway limit controls resources such as connection time. It does not grant access.
 Use [direct access](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/direct-network.toml) only if the program can contact any destination, including local services.
+
+On Windows, compare the profiles in [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml).
+Run `cageforge-cli setup install` before using ACL or the MXC proxy.
+Use `mxc-proxy` for a client you start directly. Use `acl-proxy` for a program that starts a network helper.
 
 ### First launch and local IPC
 

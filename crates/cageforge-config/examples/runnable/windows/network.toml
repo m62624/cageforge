@@ -1,0 +1,56 @@
+# Start a local HTTP service on 127.0.0.1:8080. Supply the client after --.
+# Run cageforge-cli setup install once before using Proxy or ACL.
+# Select a profile with --profile. Auto selects MXC when available, otherwise ACL.
+# An unsupported policy stops the launch. It never changes the selected backend.
+default_profile = "offline"
+
+[profiles.offline]
+workspace_roots = { "." = true }
+
+[profiles.offline.filesystem]
+mode = "restricted"
+rules = [
+  { target = "runtime", access = "read" },
+  { target = "workspace-root", access = "read" },
+]
+
+# IP access is off. For writes with Unix sockets blocked, select ACL.
+[profiles.offline.network]
+mode = "disabled"
+
+# Windows checks named pipes separately from IP and Unix sockets.
+[profiles.offline.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+
+# Both proxies allow only this address and port. Windows controls Unix sockets.
+[profiles.proxy]
+inherits = ["offline"]
+
+[profiles.proxy.network]
+mode = "enabled"
+domain_mode = "restricted"
+local_network_access = "deny"
+domains = [{ pattern = "127.0.0.1:8080", access = "allow" }]
+unix_socket_mode = "enabled"
+
+# Start curl.exe directly. Only the launched process can use the MXC proxy.
+[profiles.mxc-proxy]
+inherits = ["proxy"]
+[profiles.mxc-proxy.platforms.windows]
+backend = "mxc"
+
+# Use ACL if a child process needs the proxy, as with Git's HTTPS helper.
+[profiles.acl-proxy]
+inherits = ["proxy"]
+[profiles.acl-proxy.platforms.windows]
+backend = "acl"
+
+# Direct allows all IP destinations, including localhost.
+# MXC also allows incoming traffic on the private network.
+[profiles.direct]
+inherits = ["offline"]
+[profiles.direct.network]
+mode = "enabled"
+domain_mode = "enabled"
+local_network_access = "allow"
+unix_socket_mode = "enabled"

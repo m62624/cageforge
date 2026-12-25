@@ -15,6 +15,19 @@ pub(crate) fn bind_policy(
     roots: &[PathBuf],
     mode: PermissionMode,
 ) -> Result<(EffectiveSandbox, PolicyCeiling), RuntimeInputError> {
+    // A workspace can default to the caller's directory. Never expand a
+    // workspace-wide grant to a whole volume, even in a multi-root profile.
+    if roots.iter().any(|root| root.parent().is_none()) {
+        let workspace = crate::FilesystemTarget::Scope(crate::PathSelector::workspace_root());
+        if policy
+            .filesystem()
+            .entries()
+            .iter()
+            .any(|entry| entry.target() == &workspace && entry.access().can_read())
+        {
+            return Err(RuntimeInputError::WorkspaceAtRoot);
+        }
+    }
     let outer = if matches!(
         mode,
         PermissionMode::OnDemand | PermissionMode::PreflightAndOnDemand

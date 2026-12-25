@@ -116,21 +116,18 @@ The command can then open any pipe that allows its token.
 
 ### Windows builds for network access
 
-MXC checks the Windows build and the ProcessContainer APIs.
 Use `WindowsBackend::probe_mxc_support()` or `cageforge-cli doctor` to check the host.
-Direct allows incoming and outgoing private network traffic.
-For Proxy, start the network client directly. Only that process can use the MXC proxy.
-The receiver runs in a separate AppContainer under your account. Other local services stay blocked unless your policy allows them through the proxy.
+For [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml), pass the resolved preference to
+`WindowsBackendConfig::new().with_backend(profile.windows_backend())`.
 
-The ACL backend selects the [network mode](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#network-lowering) from your IP rules.
-Windows Firewall and Windows Filtering Platform (WFP) block direct connections from the Offline account.
-In Proxy mode, the program must use the HTTP or SOCKS5 proxy to reach allowed destinations.
-
-| IP access | Account | Windows requirement |
+| IP access | MXC | ACL |
 | --- | --- | --- |
-| Disabled | Offline | No process security environment (PSEC) required |
-| [Proxy](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml) for restricted destinations | Offline | PSEC and a verified route to the gateway |
-| [Direct](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/direct-network.toml) for unrestricted destinations | Online | PSEC 1.x (at least 1.1) with host loopback support |
+| Offline | No IP access. Writable paths require Windows control of Unix sockets. | Offline account. No process security environment (PSEC) required. |
+| Proxy | Start the client directly. Only that process can use the proxy. | The Offline account and PSEC support a verified route for the client and its children. |
+| Direct | All IP destinations. Private network traffic can flow in both directions. | Online account. Requires PSEC 1.x (at least 1.1) with host loopback support. |
+
+Proxy clients must use HTTP or SOCKS5. The MXC receiver runs in a separate AppContainer.
+Windows Firewall and Windows Filtering Platform block direct connections from the ACL Offline account.
 
 Proxy and Direct also require Windows to control [Unix domain sockets](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#first-launch-and-local-ipc) separately from named pipes.
 Set `unix_socket_mode = "enabled"` in the Windows network settings or call `windows_os_sockets()` on the Rust command.

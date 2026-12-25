@@ -5,6 +5,9 @@
 #[cfg(all(feature = "config", target_os = "windows"))]
 #[path = "launch/windows_mxc.rs"]
 mod windows_mxc;
+#[cfg(all(feature = "config", target_os = "windows"))]
+#[path = "launch/windows_network.rs"]
+mod windows_network;
 
 use cageforge::{
     Cageforge, EnvironmentBase, FilesystemDecision, LaunchPlan, NetworkDecision, RunError,
@@ -843,6 +846,76 @@ fn check_minimal_session(project: &Path) {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     session.shutdown().unwrap();
+}
+
+#[test]
+fn a_workspace_grant_cannot_cover_the_entire_filesystem() {
+    let current = std::env::current_dir().unwrap();
+    let root = current.ancestors().last().unwrap();
+    for builder in [
+        Cageforge::builder().workspace(root),
+        Cageforge::builder().workspace(root).write("."),
+    ] {
+        assert!(matches!(
+            builder.build(),
+            Err(RunError::Inputs(
+                cageforge::RuntimeInputError::WorkspaceAtRoot
+            ))
+        ));
+    }
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn workspace_grants_check_each_root_without_granting_the_launch_directory() {
+    use cageforge::{Config, PlatformId, Preset, Sandbox};
+    let dir = tempfile::tempdir().unwrap();
+    let launch = dir.path();
+    let root = launch.ancestors().last().unwrap();
+    let platform = PlatformId::current().unwrap();
+
+    for preset in Preset::ALL {
+        let result = Sandbox::from_profile(&preset.resolve().unwrap(), root, None);
+        if preset == Preset::Minimal {
+            let plan = result.unwrap().command("tool").plan().unwrap();
+            assert_eq!(access(&plan, launch), FilesystemDecision::Deny);
+        } else {
+            assert!(matches!(
+                result,
+                Err(RunError::Inputs(
+                    cageforge::RuntimeInputError::WorkspaceAtRoot
+                ))
+            ));
+        }
+    }
+
+    let source = Preset::Standard
+        .toml()
+        .replace(r#""." = true"#, r#""." = false, "project" = true"#);
+    let profile = Config::from_toml(&source)
+        .unwrap()
+        .resolve_default_for_platform(platform)
+        .unwrap();
+    let sandbox = Sandbox::from_profile(&profile, launch, None).unwrap();
+    let private = launch.join("private.txt");
+    let plan = sandbox.command("tool").arg(&private).plan().unwrap();
+    assert_eq!(access(&plan, &private), FilesystemDecision::Deny);
+    assert_eq!(
+        access(&plan, &launch.join("project/input")),
+        FilesystemDecision::Read
+    );
+
+    let source = source.replace(r#""." = false"#, r#""." = true"#);
+    let profile = Config::from_toml(&source)
+        .unwrap()
+        .resolve_default_for_platform(platform)
+        .unwrap();
+    assert!(matches!(
+        Sandbox::from_profile(&profile, root, None),
+        Err(RunError::Inputs(
+            cageforge::RuntimeInputError::WorkspaceAtRoot
+        ))
+    ));
 }
 
 #[cfg(feature = "config")]

@@ -106,6 +106,16 @@ def test_preset_export(name: str) -> None:
     Cageforge.check_toml(source)
 
 
+def test_workspace_grant_rejects_a_filesystem_root(tmp_path: Path) -> None:
+    context = RuntimeContext(Path(tmp_path.anchor))
+    Cageforge.check_toml(Cageforge.preset_toml("minimal"), context=context)
+    for preset in ("standard", "workspace"):
+        with pytest.raises(CageforgeConfigurationError) as caught:
+            Cageforge.check_toml(Cageforge.preset_toml(preset), context=context)
+        assert caught.value.code == "workspace_at_filesystem_root"
+        assert caught.value.field == "workspace_roots"
+
+
 def test_preset_rejects_unknown_names() -> None:
     with pytest.raises(CageforgeConfigurationError):
         Cageforge.preset_toml("read-only")

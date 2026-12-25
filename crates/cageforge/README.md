@@ -81,6 +81,23 @@ Add a read path with `.system_read(path)` in any mode.
 With the `config` feature, use `Preset::configured_toml` to export a preset with these settings.
 On Windows, `.windows_backend(WindowsBackendMode::Auto)` selects MXC when available.
 ACL and the MXC proxy require setup. Each engine rejects unsupported policies before launch.
+
+With `config`, load [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml) on Windows.
+Use `mxc-proxy` for a direct client or `acl-proxy` if a child needs the proxy.
+
+```rust,no_run
+# #[cfg(all(target_os = "windows", feature = "config"))]
+# fn run() -> Result<(), Box<dyn std::error::Error>> {
+let sandbox = cageforge::Cageforge::from_file("network.toml")?.profile("mxc-proxy")?;
+let session = sandbox.start()?;
+let curl = cageforge::windows_runtime_roots()[0].join("curl.exe");
+let result = session.command(curl).args(["-q", "-fsS", "http://127.0.0.1:8080/probe"]).output()?;
+session.shutdown()?;
+assert!(result.status.success());
+# Ok(())
+# }
+```
+
 For [log.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml), enable the `config` feature.
 Use `Cageforge::from_file("log.toml")?.profile("errors")?` to make the runtime.
 The [profile example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs) shows how to inspect the selected command.

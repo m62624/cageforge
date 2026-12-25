@@ -74,6 +74,7 @@ impl WindowsBackendConfig {
     }
 
     /// Choose an engine before validating the command policy.
+    /// Only the launched process can use the MXC proxy. Use ACL for child clients.
     pub fn with_backend(mut self, mode: cageforge_policy::WindowsBackendMode) -> Self {
         self.backend = mode;
         self

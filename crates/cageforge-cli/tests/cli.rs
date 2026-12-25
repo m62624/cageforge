@@ -60,6 +60,22 @@ fn parses_explicit_argv_without_shell_interpretation() {
     );
 }
 
+#[cfg(feature = "config")]
+#[test]
+fn explain_rejects_a_default_workspace_at_the_filesystem_root() {
+    let current = std::env::current_dir().unwrap();
+    let root = current.ancestors().last().unwrap();
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .current_dir(root)
+        .args(["--diagnostic-format", "json", "explain", "--", "tool"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(report["code"], "workspace_at_filesystem_root");
+    assert_eq!(report["field"], "workspace_roots");
+}
+
 #[test]
 fn requires_a_config_path_for_run() {
     assert!(Cli::try_parse_from(["cageforge-cli", "run", "true"]).is_err());

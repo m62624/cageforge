@@ -231,7 +231,7 @@ impl Command {
         self.adjust(SandboxBuilder::windows_os_pipes)
     }
 
-    /// Explicitly delegates pathname sockets to Windows for a networked command.
+    /// Lets Windows control pathname sockets. MXC also needs this for offline writes.
     #[cfg(target_os = "windows")]
     pub fn windows_os_sockets(self) -> Self {
         self.adjust(SandboxBuilder::windows_os_sockets)
@@ -641,7 +641,8 @@ impl SandboxBuilder {
         self
     }
 
-    /// Uses the given directory for workspace-relative rules and command startup.
+    /// Uses this directory for workspace rules. Defaults to the caller's directory.
+    /// A workspace-wide read or write requires a directory below the filesystem root.
     pub fn workspace(mut self, path: impl Into<PathBuf>) -> Self {
         self.workspace = Some(path.into());
         self
@@ -705,6 +706,7 @@ impl SandboxBuilder {
     /// Select the Windows backend before checking policy support.
     /// Auto never retries a rejected policy on another backend.
     /// ACL and the MXC proxy require Windows setup.
+    /// Select ACL when a child process needs the proxy.
     #[cfg(target_os = "windows")]
     pub fn windows_backend(mut self, mode: crate::WindowsBackendMode) -> Self {
         self.windows_backend = Some(mode);

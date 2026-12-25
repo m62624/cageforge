@@ -1153,7 +1153,10 @@ jobs:
         run: python ci/cli/config-examples.py target/debug/cageforge-cli.exe offline
       - name: Run network configuration examples on Windows with PSEC
         if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
-        run: python ci/cli/config-examples.py target/debug/cageforge-cli.exe network
+        run: |
+          set -euo pipefail
+          python ci/cli/config-examples.py target/debug/cageforge-cli.exe network
+          bash ci/checks/test-ignored-group.sh -p cageforge --features config --test launch windows_network::
       - name: Check removal of both Windows proxy receivers
         if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
         shell: pwsh

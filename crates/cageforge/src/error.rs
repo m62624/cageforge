@@ -71,6 +71,9 @@ pub enum RuntimeInputError {
     #[cfg(target_os = "windows")]
     #[error(transparent)]
     Windows(Box<crate::WindowsBackendError>),
+    /// A workspace-wide read or write would apply to a filesystem root.
+    #[error("Select a project directory below the filesystem root or use the minimal preset.")]
+    WorkspaceAtRoot,
     /// Lexical validation of a workspace root failed.
     #[error("workspace root: {0}")]
     WorkspaceRoot(#[from] cageforge_path::PathResolutionError),
@@ -173,6 +176,16 @@ impl RuntimeInputError {
         match self {
             #[cfg(target_os = "windows")]
             Self::Windows(source) => source.diagnostic_report(),
+            Self::WorkspaceAtRoot => {
+                let mut report = DiagnosticReport::new(
+                    DiagnosticCategory::Configuration,
+                    "workspace_at_filesystem_root",
+                    DiagnosticStage::ConfigResolve,
+                    self.to_string(),
+                );
+                report.field = Some("workspace_roots".to_owned());
+                report
+            }
             Self::WorkspaceRoot(source) => {
                 let mut report = source.diagnostic_report();
                 report.field = Some("workspace_roots".to_owned());

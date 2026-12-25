@@ -94,9 +94,15 @@ Get-Content out\list.txt
 
 The first run prints the original list. The second writes the sorted list under `out`.
 The second command lets Windows control pathname sockets. MXC requires this for writable paths.
-Both commands keep IP access off. ACL network access requires
-[Windows process isolation](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access)
-and an explicit choice to let Windows control local sockets (`--windows-os-sockets`).
+Both commands keep IP access off.
+
+For a local HTTP service on port 8080, save [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml).
+Use `mxc-proxy` for a direct client or `acl-proxy` if a child needs the proxy.
+Both require [setup and network support](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access).
+
+```powershell
+cageforge-cli run --config network.toml --profile mxc-proxy -- "$system\curl.exe" -q -fsS http://127.0.0.1:8080/probe
+```
 
 </details>
 

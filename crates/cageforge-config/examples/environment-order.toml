@@ -1,5 +1,5 @@
-# This file demonstrates command-environment processing. It is not a
-# filesystem permission order.
+# This example filters environment variables. Replace env-print with your program.
+# Use an absolute program path because this profile replaces PATH.
 #
 # 1. inherit selects the starting base map.
 # 2. exclude removes inherited matching variables.

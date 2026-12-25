@@ -1,5 +1,6 @@
 # Choose this profile only when the command may contact any IP destination,
 # including localhost and the local network. It has no destination allowlist.
+# MXC also permits incoming private network traffic. To limit hosts, use network-gateway.toml.
 default_profile = "direct"
 
 [profiles.direct]

@@ -60,6 +60,13 @@ For the argument tests, set `CAGEFORGE_WINDOWS_TEST_FIXTURE` to the built
 `cageforge-windows-test-fixture.exe`. The child reports its arguments
 directly to the test through stdout.
 
+Windows Server 2025 runs the offline [network profile](../crates/cageforge-config/examples/runnable/windows/network.toml)
+with ACL. After setup, Windows 11 ARM64 runs the same file through the CLI,
+the Rust facade and the Windows backend. A local HTTP server checks allowed requests.
+The CLI also checks offline denial and rejected proxy destinations.
+[The example suite](cli/config-examples.py) fails for an untested TOML file.
+Build, local IPC, on-demand approval and the macOS runtime use dedicated native tests.
+
 To inspect the log profile without running its command, use the Rust example.
 
 ```sh

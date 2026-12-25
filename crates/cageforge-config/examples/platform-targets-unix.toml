@@ -1,5 +1,5 @@
-# Unix/macOS version of the all-fields example. Paths are lexical examples;
-# policy resolution does not require them to exist on the test machine.
+# Reference only. The root rule allows broad reads outside the workspace.
+# Replace the sample paths before launch. Use a narrower profile for a project.
 default_profile = "all-targets"
 
 [profiles.all-targets]

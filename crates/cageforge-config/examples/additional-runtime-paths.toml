@@ -1,4 +1,5 @@
 # Replace the example paths with existing files or directories for your command.
+# Only the section for your OS applies. These paths add read access outside the workspace.
 default_profile = "tool"
 
 [profiles.tool]

@@ -20,5 +20,9 @@ unix_sockets = ["/run/tool/service.sock"]
 [profiles.tool.platforms.macos.local_ipc]
 unix_sockets = ["/var/run/tool/service.sock"]
 
+# ACL permits offline writes without delegating Unix sockets to Windows.
+[profiles.tool.platforms.windows]
+backend = "acl"
+
 [profiles.tool.platforms.windows.local_ipc]
 windows_named_pipe_mode = "os_policy"

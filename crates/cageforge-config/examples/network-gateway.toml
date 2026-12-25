@@ -1,4 +1,5 @@
-# A restricted outbound-network profile with explicit gateway runtime bounds.
+# Limit outbound requests by host and port. The gateway limits below control resources.
+# On Windows, start the client directly with MXC. Use ACL for a child client.
 #
 # The child inherits every limit from `gateway-base`, narrows the DNS deadline,
 # and explicitly removes the default combined relay byte ceiling. Applications

@@ -27,6 +27,7 @@ Replace sample paths and server names before you run it.
 | [Approval inheritance](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-inheritance.toml) | Check how the Windows section changes a child profile. |
 | [On demand](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml) | Request access for a [new sandbox](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#requesting-additional-access-for-a-new-sandbox) from a host application. |
 | [Gateway](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml) | Limit destinations and ports. The local example excludes port 9005. |
+| [Windows network profiles](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml) | Compare offline, Proxy and Direct. Use `acl-proxy` if a child process needs the proxy. |
 | [Direct network](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/direct-network.toml) | Permit unrestricted IP access, including localhost. |
 | [Local services](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/local-ipc-platforms.toml) | Select socket paths or Windows pipe permissions with IP disabled. |
 

@@ -1,6 +1,5 @@
 # One portable profile with platform-specific path additions.
-# The profile policy and approval settings are shared; only native paths are
-# selected by the resolver for the current PlatformId.
+# Each OS adds its own file. Windows also selects the ACL backend.
 # The host selects the persistent permissions.json path separately with
 # --permission-store; it is deliberately not part of the policy TOML.
 default_profile = "tool"
@@ -38,6 +37,10 @@ rules = [
 rules = [
   { target = "absolute", path = "C:/ProgramData/tool/config", access = "read" },
 ]
+
+# ACL permits offline writes without delegating Unix sockets to Windows.
+[profiles.tool.platforms.windows]
+backend = "acl"
 
 # The Windows sandbox token and each pipe ACL govern named-pipe access.
 [profiles.tool.platforms.windows.local_ipc]

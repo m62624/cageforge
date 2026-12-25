@@ -1,3 +1,4 @@
+# Run from the folder that contains job.log. Expect matching lines with their line numbers.
 default_profile = "errors"
 
 [profiles.errors]

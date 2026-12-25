@@ -21,6 +21,10 @@ rules = [
 [profiles.tool.network]
 mode = "disabled"
 
+# ACL permits offline writes without delegating Unix sockets to Windows.
+[profiles.tool.platforms.windows]
+backend = "acl"
+
 # The Windows sandbox token and each pipe ACL govern named-pipe access.
 [profiles.tool.platforms.windows.local_ipc]
 windows_named_pipe_mode = "os_policy"
