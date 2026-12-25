@@ -9,7 +9,7 @@ Run a program in a native sandbox from Rust with [Cageforge](https://github.com/
 
 Add [cageforge](https://crates.io/crates/cageforge) to your application with `cargo add cageforge`.
 The default features include the [native helpers](https://github.com/m62624/cageforge/blob/main/INSTALL.md#native-helpers).
-For the Windows ACL backend, [check setup](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-requirements-and-setup) first.
+On Windows, [check setup](#check-windows-setup) before you use ACL or MXC Proxy.
 
 Start in the directory with [job.log](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log).
 The command can read the directory. It cannot change the files or use the network.
@@ -144,6 +144,10 @@ fn project_sandbox() -> Result<cageforge::Sandbox, cageforge::RunError> {
 
 ### Paths on Windows
 
+MXC requires `.windows_os_sockets()` for writable paths, including private temp.
+Use ACL for [Proxy with private temp](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+An unsupported policy stops the launch.
+
 ```rust,no_run
 #[cfg(windows)]
 fn project_sandbox() -> Result<cageforge::Sandbox, cageforge::RunError> {
@@ -167,13 +171,54 @@ Private storage sets `TEMP`, `TMP` and `TMPDIR`. Each session or standalone comm
 If a tool always uses `/tmp`, you can grant `.path("/tmp", Access::ReadWrite)` instead.
 This exposes other files there. Prefer a dedicated directory.
 
-On Windows, `.windows_backend(WindowsBackendMode::Auto)` selects MXC when available.
-ACL and the MXC proxy require setup. Each engine rejects unsupported policies before launch.
-MXC requires `.windows_os_sockets()` for writable paths, including private temp.
-Select `WindowsBackendMode::Acl` for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
-Use `setup.install_for(WindowsSetupTarget::Acl)` to add ACL.
-ACL uses two local users and can start large projects more slowly than MXC.
-See [setup options](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection) and [how to disable CLI warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
+## Check Windows setup
+
+Pass the same backend mode to `ensure_setup` and `.windows_backend()`.
+Set `uses_proxy` to `true` only for Proxy. MXC Offline and Direct skip setup.
+ACL needs setup for all network modes. It uses two local users and can start
+large projects more slowly than MXC.
+
+Call this from your installer with the user's approval. `status()` is read-only.
+A ready installation may contain only the other backend. Add the missing
+component before you start a session. Stop on a stale installation or an error.
+
+```rust,no_run
+#[cfg(windows)]
+fn ensure_setup(
+    requested: cageforge::WindowsBackendMode,
+    uses_proxy: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use cageforge::{
+        WindowsBackend, WindowsBackendMode::{Acl, Auto, Mxc}, WindowsSetup,
+        WindowsSetupConfig, WindowsSetupStatus::{Missing, Ready, Stale}, WindowsSetupTarget,
+    };
+
+    let selected = WindowsBackend::select_mode(requested)?;
+    if selected == Mxc && !uses_proxy {
+        return Ok(());
+    }
+
+    let setup = WindowsSetup::new(WindowsSetupConfig::new());
+    match setup.status()? {
+        Ready(info) if selected == Acl && info.backends().includes_acl() => return Ok(()),
+        Ready(info) if selected == Mxc && info.backends().includes_mxc() => return Ok(()),
+        Stale { reason, .. } => return Err(format!("Check Windows setup ({reason:?})").into()),
+        Missing { .. } | Ready(_) => {}
+    }
+
+    match requested {
+        Auto => setup.install()?,
+        Acl => setup.install_for(WindowsSetupTarget::Acl)?,
+        Mxc => setup.install_for(WindowsSetupTarget::Mxc)?,
+    };
+    Ok(())
+}
+```
+
+For the offline examples, call `ensure_setup(WindowsBackendMode::Auto, false)?`.
+For the MXC proxy profile below, call `ensure_setup(WindowsBackendMode::Mxc, true)?`.
+See [setup options](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection)
+and [CLI warning settings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
 
 ### Windows proxy profile
 

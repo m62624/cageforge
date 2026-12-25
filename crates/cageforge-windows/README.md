@@ -16,7 +16,6 @@ Use `windows_os_pipes()` only if you accept Windows pipe permissions.
 With MXC, writable paths also require `windows_os_sockets()`. This includes `Temp::Private`.
 Use ACL for private temp with Unix sockets disabled. IP access stays separate.
 Use ACL for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
-Use `WindowsSetup::install_for(WindowsSetupTarget::Acl)` to add ACL.
 ACL uses two local users and can start large projects more slowly than MXC.
 See [setup options](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection) and [how to disable CLI warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
 
@@ -65,28 +64,50 @@ Use `stats()` to list projects. Stop active sessions before cleanup.
 Preview with `prune(Some(id), true)`. Pass `false` to restore permissions.
 Use `prune(None, false)` to release all projects and keep the installation.
 
-Use `status()` for a read-only report. Use `verify()` when you need a ready
-installation and want to allow recovery after an interrupted state update.
-If you used `status()` to restore a missing primary file from a protected
-backup, switch that call to `verify()`. A read-only check reports the missing
-primary as an error even when a valid backup exists.
+Use the mode you pass to `WindowsBackendConfig::with_backend`.
+Set `uses_proxy` to `true` only for Proxy. MXC Offline and Direct skip setup.
+ACL requires setup for every network mode.
+
+Run this check from your installer with the user's approval. `status()` reads
+the installation without elevation or recovery. `Ready` can refer to a different
+backend. Add only the missing component. Check the reason for `Stale` before
+you repair the installation.
 
 ```rust,no_run
-use cageforge_windows::{WindowsSetup, WindowsSetupConfig, WindowsSetupError};
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let setup = WindowsSetup::new(WindowsSetupConfig::new());
-    let details = match setup.verify() {
-        Err(WindowsSetupError::Missing { .. }) => setup.install()?,
-        result => result?,
+#[cfg(windows)]
+fn ensure_setup(
+    requested: cageforge_windows::WindowsBackendMode,
+    uses_proxy: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use cageforge_windows::{
+        WindowsBackend, WindowsBackendMode::{Acl, Auto, Mxc}, WindowsSetup,
+        WindowsSetupConfig, WindowsSetupStatus::{Missing, Ready, Stale}, WindowsSetupTarget,
     };
-    println!("Setup directory {}", details.state_directory().display());
+
+    let selected = WindowsBackend::select_mode(requested)?;
+    if selected == Mxc && !uses_proxy {
+        return Ok(());
+    }
+
+    let setup = WindowsSetup::new(WindowsSetupConfig::new());
+    match setup.status()? {
+        Ready(info) if selected == Acl && info.backends().includes_acl() => return Ok(()),
+        Ready(info) if selected == Mxc && info.backends().includes_mxc() => return Ok(()),
+        Stale { reason, .. } => return Err(format!("Check Windows setup ({reason:?})").into()),
+        Missing { .. } | Ready(_) => {}
+    }
+
+    match requested {
+        Auto => setup.install()?,
+        Acl => setup.install_for(WindowsSetupTarget::Acl)?,
+        Mxc => setup.install_for(WindowsSetupTarget::Mxc)?,
+    };
     Ok(())
 }
 ```
 
-`status()` returns `Missing`, `Stale` or `Ready` on success. If setup is stale,
-`verify()` returns an error.
+For the ACL runner below, call `ensure_setup(WindowsBackendMode::Acl, false)?`.
+Use `verify()` only when you want to allow recovery of interrupted state updates.
 Stop all commands and close the backends before you repeat `install`.
 Each user has one [setup directory](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#owner-setup). Use that directory again for repairs.
 Windows can ask for approval again.
