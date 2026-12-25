@@ -178,8 +178,10 @@ protected copies unchanged.
 
 To remove the sandbox resources, stop children and close applications that
 still hold a backend. Run `cageforge-cli setup uninstall` before removing the
-CLI. This removes the protected copies, accounts and rules. If the state
-directory is already absent, removal succeeds.
+CLI. This removes the protected copies, accounts and rules. It also removes
+the Windows profiles used by this ACL installation, including their local
+settings. MXC alone creates no ACL users. If the state directory is already
+absent, removal succeeds.
 
 For a full removal, run `setup uninstall` first. Next use
 `helpers remove --yes` for the current cache. Finally uninstall the MSI to
@@ -325,6 +327,13 @@ The unelevated owner restores filesystem state under the exclusive lease.
 It releases that lease for UAC. The helper must reacquire it without waiting
 before changing the installation. A launch during this handoff blocks
 teardown. Delete the lock by handle while still holding it.
+
+After filesystem recovery, remove ACL profiles before removing the accounts.
+Match each local account SID to the elevated owner's saved account grant.
+Check the registered profile path under the Windows profiles directory.
+Wait for the profile to unload. If the identity changes or the profile stays
+loaded, stop and keep the setup for retry. Use the Windows profile service
+by SID. Never scan for old profiles to delete by name.
 
 Under the mutation lock, pin the protected capability database and verify
 its owner, DACL, single link and final path. Verify the version, SID namespace,
@@ -677,6 +686,7 @@ review includes:
 | `windows-sandbox-rs/src/identity.rs`, `setup.rs`, and setup helper | Versioned users, protected credentials, ACL/firewall reconciliation | Upstream fixed account names become user-SID-scoped Cageforge identities; library does not silently launch weaker fallback |
 | `windows-sandbox-rs/src/acl.rs`, `acl_tests.rs`, `deny_read_*`, `allow.rs`, and `setup_provisioning.rs` | Capability ACEs, deny-read/write and persistent reconciliation | Handle-based reparse/TOCTOU validation; profile-scoped identities; protected-DACL writable boundaries preserve inheritable denies without deny/allow ordering or finite branch snapshots; no time-bounded best-effort security scan |
 | `windows-sandbox-rs/src/uninstall_windows.rs`, `deny_read_state.rs` and `acl.rs::revoke_ace` | Coordinate teardown, revoke managed grants and preserve recoverability | Require proof of deletion. For recreated files, limit revocation to verified copied read grants on a pinned handle. Never restore a deleted object's descriptor by name. |
+| `windows-sandbox-rs/src/uninstall_windows/principals.rs` and `elevated/runner_client.rs` | Remove the registered profile by SID before deleting the local user | ACL launches load a profile. Use the owner grant and the exclusive setup lease to identify and remove it. |
 | `windows-sandbox-rs/src/wfp.rs`, `wfp/loopback.rs` and setup firewall module | Offline-account firewall and WFP filters | WFP failure is fatal, all configured policy is read back, and every active firewall profile must itself be enabled. Cageforge permits only the verified IPv4 ingress and requires a block at the retired owner-scoped key. |
 | `network-proxy/src/windows_tcp_attribution.rs` and `windows_proxy_ingress.rs` | IPv4 four-tuple PID attribution | Cageforge binds the verified AppContainer package and Job to its gateway before resume. Descendants must satisfy both checks |
 | `windows-sandbox-rs/src/elevated/*` and command runner | Dedicated-user helper transport and lifecycle | Versioned minimal protocol with no Codex command/profile types |

@@ -5,9 +5,12 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shutil
+import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 
 ROOT = Path(os.environ["ProgramData"]) / "Cageforge/windows-sandbox"
 CLI = Path(sys.argv[1]).resolve(strict=True)
@@ -59,6 +62,70 @@ def installed(target):
     return accounts
 
 
+def profile_path(sid):
+    import winreg
+
+    key = rf"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid}"
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as profile:
+            return Path(os.path.expandvars(winreg.QueryValueEx(profile, "ProfileImagePath")[0]))
+    except FileNotFoundError:
+        return None
+
+
+def used_profiles(accounts, direct):
+    if not accounts:
+        return {}
+    if direct:
+        config = EXAMPLES["EXAMPLES"] / "runnable/windows/network.toml"
+        cmd = Path(os.environ["SystemRoot"]) / "System32/cmd.exe"
+        # Use the online account without sending any network traffic.
+        with TemporaryDirectory() as work:
+            result = subprocess.run([CLI, "run", "--approve", "--windows-backend", "acl",
+                                     "--config", config, "--profile", "direct", "--", cmd,
+                                     "/d", "/c", "echo", "verified"], cwd=work,
+                                    capture_output=True, text=True, timeout=120, check=True)
+            assert result.stdout.strip() == "verified", result
+    profiles = {}
+    for role in ("offline", "online"):
+        sid = accounts[f"{role}_sid"]
+        path = profile_path(sid)
+        if role == "offline" or direct:
+            assert path and path.is_dir(), f"Missing {role} profile before uninstall"
+        if path:
+            profiles[sid] = path
+    return profiles
+
+
+def profile_bytes(path):
+    """Count file lengths. Do not follow profile junctions."""
+    pending = [path]
+    total = 0
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    info = entry.stat(follow_symlinks=False)
+                    if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                        continue
+                    if stat.S_ISDIR(info.st_mode):
+                        pending.append(entry.path)
+                    elif stat.S_ISREG(info.st_mode):
+                        total += info.st_size
+        except OSError:
+            return None
+    return total
+
+
+def check_profiles_removed(profiles):
+    deadline = time.monotonic() + 5
+    for sid, path in profiles.items():
+        assert profile_path(sid) is None, "Uninstall retained the profile registration"
+        while os.path.lexists(path) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not os.path.lexists(path), "Uninstall retained the profile directory"
+
+
 def exercise(mode):
     if sys.argv[2] == "server":
         # Windows Server lacks PSEC. Exercise the offline account there.
@@ -74,6 +141,7 @@ def exercise(mode):
 
 
 def lifecycle(first, second=None, *, quiet=False):
+    free = shutil.disk_usage(os.environ["SystemRoot"]).free
     expected = first or ("mxc" if sys.argv[2] == "psec" else "acl")
     options = ["--windows-backend", first] if first else []
     result = command("setup", "install", *options, CAGEFORGE_ACL_WARNING="never" if quiet else "always")
@@ -97,10 +165,18 @@ def lifecycle(first, second=None, *, quiet=False):
         command("setup", "install", "--windows-backend", second)
         both = installed("both")
         assert not accounts or both == accounts
+        accounts = both
         exercise(second)
         command("setup", "install", "--windows-backend", "both")
         assert installed("both") == both
+    profiles = used_profiles(accounts, first == "both")
+    if sys.argv[2] == "server":
+        print("ACL profile sizes in bytes", [profile_bytes(p) for p in profiles.values()], flush=True)
+        print("System volume bytes used since install", free - shutil.disk_usage(os.environ["SystemRoot"]).free, flush=True)
     command("setup", "uninstall")
+    check_profiles_removed(profiles)
+    if sys.argv[2] == "server":
+        print("System volume net bytes after uninstall", free - shutil.disk_usage(os.environ["SystemRoot"]).free, flush=True)
     absent()
     command("setup", "uninstall")
     absent()

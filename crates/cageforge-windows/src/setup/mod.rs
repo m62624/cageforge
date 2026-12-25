@@ -540,6 +540,8 @@ impl WindowsSetup {
     /// lifetime, so Windows correctly refuses to remove those files while a
     /// backend remains alive.
     ///
+    /// Windows removes the local profiles of the verified ACL accounts,
+    /// including their settings. Stop active sandboxes before retrying a busy profile.
     /// A missing state directory succeeds. Removal leaves the application
     /// files and user cache in place. Keep a trusted source pair available
     /// until this operation finishes.

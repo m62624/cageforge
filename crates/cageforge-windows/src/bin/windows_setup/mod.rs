@@ -4,6 +4,7 @@ mod accounts;
 mod credentials;
 mod firewall;
 mod pinned;
+mod profiles;
 mod read_access;
 mod registry;
 mod resources;
@@ -549,6 +550,11 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
     let mutation = mutation_guard(&pinned_lock)?;
     require_completed_filesystem_cleanup(request)?;
     let backends = installed_backends(&owner_setup_lease, request)?;
+    if backends.is_some_and(WindowsSetupTarget::includes_acl) {
+        // Keep the account SIDs and network controls intact if Windows
+        // cannot unload a profile. The exclusive lease blocks new runners.
+        profiles::remove(&owner_setup_lease, &request.owner_sid)?;
+    }
     firewall::remove(&request.owner_sid)?;
     if backends.is_some_and(WindowsSetupTarget::includes_acl) {
         trace_service::remove(&request.owner_sid, &owner_setup_lease)?;

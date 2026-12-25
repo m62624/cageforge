@@ -3130,6 +3130,34 @@ fn uninstall_distinguishes_deleted_files_from_live_ids_and_replacements() {
     assert!(!file.exists());
 }
 
+#[allow(unsafe_code)]
+fn profile_registered(sid: &str) -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{
+        HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, RegCloseKey, RegOpenKeyExW,
+    };
+    let key: Vec<_> = format!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid}")
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let mut handle = std::ptr::null_mut();
+    let result = unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            0,
+            KEY_READ | KEY_WOW64_64KEY,
+            &mut handle,
+        )
+    };
+    if result == ERROR_FILE_NOT_FOUND {
+        return false;
+    }
+    assert_eq!(result, ERROR_SUCCESS);
+    unsafe { RegCloseKey(handle) };
+    true
+}
+
 #[test]
 fn uninstall_revokes_only_copied_reads_on_a_recreated_ntfs_file() {
     let workspace = tempfile::tempdir().unwrap();
@@ -3199,6 +3227,11 @@ fn uninstall_revokes_only_copied_reads_on_a_recreated_ntfs_file() {
         drop(child);
         drop(backend);
 
+        let WindowsSetupStatus::Ready(details) = setup.status().unwrap() else {
+            panic!("the setup should be ready after a successful launch");
+        };
+        let offline_sid = details.accounts().unwrap().offline_sid();
+        assert!(profile_registered(offline_sid));
         let managed = volume_dacl::Snapshot::read(&file);
         assert_ne!(managed, original);
         let backup = temp.join("backup");
@@ -3254,8 +3287,13 @@ fn uninstall_revokes_only_copied_reads_on_a_recreated_ntfs_file() {
         ));
         let expected = original.into_protected();
         assert_eq!(volume_dacl::Snapshot::read(&file), expected);
+        assert!(
+            profile_registered(offline_sid),
+            "blocked uninstall removed a live setup profile"
+        );
         fs::rename(&moved, &sibling).unwrap();
         setup.uninstall().expect("resume after verified revocation");
+        assert!(!profile_registered(offline_sid));
         assert_eq!(volume_dacl::Snapshot::read(&file), expected);
         assert_eq!(fs::read(sibling).unwrap(), b"keep");
         assert_eq!(volume_dacl::Snapshot::read(root), parent);

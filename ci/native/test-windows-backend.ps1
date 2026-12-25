@@ -6,6 +6,38 @@ function Write-VolumeSpace($stage) {
   }
 }
 
+function Write-SetupUsage {
+  if ($env:FEATURE_MODE -ne 'all-features') { return }
+  $os = Get-CimInstance Win32_OperatingSystem
+  Write-Host ("Free physical memory {0:F0} MiB" -f ($os.FreePhysicalMemory / 1024))
+  foreach ($page in Get-CimInstance Win32_PageFileUsage) {
+    Write-Host ("Page file {0} allocated {1} MiB, in use {2} MiB" -f $page.Name, $page.AllocatedBaseSize, $page.CurrentUsage)
+  }
+  $root = [Environment]::GetFolderPath('UserProfile') | Split-Path -Parent
+  $profiles = @(Get-ChildItem -LiteralPath $root -Directory -Force -Attributes !ReparsePoint |
+    Where-Object { $_.Name -match '^Cgf(Off|On)_[a-f0-9]{12}(\.|$)' })
+  Write-Host ("Sandbox profile directories {0}" -f $profiles.Count)
+  $areas = [ordered]@{
+    'Default profile' = Join-Path $root 'Default'
+    'Sandbox profiles' = $profiles.FullName
+    'Runner temp' = $env:TEMP
+    'Protected setup' = Join-Path $env:ProgramData 'Cageforge\windows-sandbox'
+  }
+  foreach ($entry in $areas.GetEnumerator()) {
+    $bytes = 0L
+    $database = 0L
+    # Only totals. Skip junctions and unreadable files on the disposable runner.
+    foreach ($path in $entry.Value) {
+      Get-ChildItem -LiteralPath $path -Recurse -Force -File -Attributes !ReparsePoint -ErrorAction SilentlyContinue |
+        ForEach-Object {
+          $bytes += $_.Length
+          if ($_.Name -like 'capabilities.db*') { $database += $_.Length }
+        }
+    }
+    Write-Host ("{0} readable files {1:F2} MiB, including ACL databases {2:F2} MiB" -f $entry.Key, ($bytes / 1MB), ($database / 1MB))
+  }
+}
+
 Write-VolumeSpace 'Before backend build'
 if ($env:GITHUB_ACTIONS -eq 'true' -and $env:FEATURE_MODE -eq 'all-features' -and $PWD.Drive.Free -lt 2GB) {
   # The helper pair is already staged outside the release build tree.
@@ -44,9 +76,24 @@ if ($env:WINDOWS_SUITE -eq 'psec') {
   $arguments += @('--', '--skip', 'psec::', '--skip', $negative)
 }
 Write-VolumeSpace 'Before backend tests'
-& cargo @arguments 2>&1 | Tee-Object -FilePath $logPath
+Write-SetupUsage
+# Report large changes between test results without changing Cargo's log.
+# A result marks a sampling point. Other tests can run at the same time.
+$systemVolume = [System.IO.DriveInfo]::new($env:SystemDrive)
+$lastFree = $systemVolume.AvailableFreeSpace
+& cargo @arguments 2>&1 | Tee-Object -FilePath $logPath | ForEach-Object {
+  $_
+  if ($env:FEATURE_MODE -eq 'all-features' -and $_ -match '^test .+ \.\.\. (ok|FAILED)$') {
+    $free = $systemVolume.AvailableFreeSpace
+    if ([Math]::Abs($free - $lastFree) -ge 256MB) {
+      Write-Host ("System volume {0:F0} MiB free, change {1:F0} MiB" -f ($free / 1MB), (($free - $lastFree) / 1MB))
+      $lastFree = $free
+    }
+  }
+}
 $exitCode = $LASTEXITCODE
 Write-VolumeSpace 'After backend tests'
+Write-SetupUsage
 $output = if (Test-Path -LiteralPath $logPath) {
   Get-Content -LiteralPath $logPath -Raw
 } else {
