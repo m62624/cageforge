@@ -242,6 +242,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+      - name: Keep Windows test builds small
+        if: runner.os == 'Windows'
+        run: |
+          echo "CARGO_PROFILE_DEV_DEBUG=0" >> "$GITHUB_ENV"
+          echo "CARGO_PROFILE_TEST_DEBUG=0" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
       - name: Install Bubblewrap package verification dependencies
         if: matrix.target == 'Linux'
@@ -1026,11 +1031,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-          targets: aarch64-pc-windows-msvc
-      - name: Install Windows ARM64 target
-        if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
-        run: rustup target add aarch64-pc-windows-msvc
+          targets: ${{ matrix.suite == 'server' && matrix.feature_mode == 'bundled-helpers' && 'aarch64-pc-windows-msvc' || '' }}
+      # Keep static release dependencies separate from the smaller test jobs.
+      # The two smaller jobs share one cache. Only the bundled job writes it.
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.feature_mode == 'all-features' && 'full' || 'backend' }}
+          save-if: ${{ matrix.feature_mode != 'no-default-features' }}
       - name: Check first run before Windows setup
         if: matrix.feature_mode == 'all-features'
         run: |
@@ -1077,6 +1084,9 @@ jobs:
           }
           & $cli helpers verify --directory $cache
           if ($LASTEXITCODE) { throw 'Cannot reopen the helper cache' }
+      - name: Verify Windows setup selection, upgrades and removal
+        if: matrix.feature_mode == 'all-features'
+        run: python ci/cli/windows-setup.py target/debug/cageforge-cli.exe ${{ matrix.suite }}
       - name: Verify native PSEC Direct on localhost
         if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
         shell: pwsh
@@ -1109,8 +1119,9 @@ jobs:
           WINDOWS_SUITE: ${{ matrix.suite }}
           FEATURE_MODE: ${{ matrix.feature_mode }}
         run: ./ci/native/test-windows-backend.ps1
+      # This cross-check needs no x64 helper bundle. Run it alongside the full suite.
       - name: Check Windows ARM64 target surfaces
-        if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
+        if: matrix.suite == 'server' && matrix.feature_mode == 'bundled-helpers'
         run: |
           set -euo pipefail
           cargo check -p cageforge-windows --target aarch64-pc-windows-msvc --lib --all-targets --no-default-features
@@ -1145,7 +1156,7 @@ jobs:
         if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
         run: |
           cargo build --locked -p cageforge-windows --bins -p cageforge-cli
-          target/debug/cageforge-cli.exe setup install
+          target/debug/cageforge-cli.exe setup install --windows-backend both
           bash ci/cli/check-profile-launch.sh
           python ci/cli/build-profile.py target/debug/cageforge-cli.exe
       - name: Run offline configuration examples on Windows Server
