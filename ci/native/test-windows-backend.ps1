@@ -1,5 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 $ErrorActionPreference = 'Continue'
+function Write-VolumeSpace($stage) {
+  foreach ($drive in Get-PSDrive -PSProvider FileSystem) {
+    Write-Host ("{0} - {1} has {2:F0} MiB free" -f $stage, $drive.Root, ($drive.Free / 1MB))
+  }
+}
+
+Write-VolumeSpace 'Before backend build'
+if ($env:GITHUB_ACTIONS -eq 'true' -and $env:FEATURE_MODE -eq 'all-features' -and $PWD.Drive.Free -lt 2GB) {
+  # The helper pair is already staged outside the release build tree.
+  # Cargo puts build scripts and cross-target binaries in separate trees.
+  $target = rustc --print host-tuple
+  if ($LASTEXITCODE -ne 0 -or !$target) { throw 'Cannot determine the Rust target' }
+  foreach ($buildRoot in 'target', "target/$target") {
+    cargo clean --locked --release --target-dir $buildRoot
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+  }
+  Write-VolumeSpace 'After releasing build space'
+}
+
 $reportDirectory = Join-Path $PWD 'test-reports'
 New-Item -ItemType Directory -Force -Path $reportDirectory | Out-Null
 $featureArgs = switch ($env:FEATURE_MODE) {
@@ -24,8 +43,10 @@ if ($env:WINDOWS_SUITE -eq 'psec') {
   $expected = $server.Count
   $arguments += @('--', '--skip', 'psec::', '--skip', $negative)
 }
+Write-VolumeSpace 'Before backend tests'
 & cargo @arguments 2>&1 | Tee-Object -FilePath $logPath
 $exitCode = $LASTEXITCODE
+Write-VolumeSpace 'After backend tests'
 $output = if (Test-Path -LiteralPath $logPath) {
   Get-Content -LiteralPath $logPath -Raw
 } else {

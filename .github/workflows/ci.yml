@@ -1032,6 +1032,12 @@ jobs:
         with:
           components: clippy, rustfmt
           targets: ${{ matrix.suite == 'server' && matrix.feature_mode == 'bundled-helpers' && 'aarch64-pc-windows-msvc' || '' }}
+      - name: Keep Cargo downloads off the Windows profile volume
+        if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
+        shell: pwsh
+        run: |
+          # Leave space for Windows to load the test accounts' profiles.
+          "CARGO_HOME=$(Join-Path $env:RUNNER_TEMP 'cargo-home')" >> $env:GITHUB_ENV
       # Keep static release dependencies separate from the smaller test jobs.
       # The two smaller jobs share one cache. Only the bundled job writes it.
       - uses: Swatinem/rust-cache@v2
