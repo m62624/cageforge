@@ -60,6 +60,10 @@ snapshots Bubblewrap and the helper into sealed files. No writable snapshot
 descriptor survives launch. Each launch receives its own helper read position.
 Bubblewrap copies the helper with mode `0500`. Only explicit descriptors cross
 exec. Keep mount sources close-on-exec in the application.
+In the child, use [close_range](https://man7.org/linux/man-pages/man2/close_range.2.html)
+with `CLOSE_RANGE_CLOEXEC` before mapping approved descriptors.
+Apply the same rule to probes. Stop if the kernel cannot set the flag
+(Linux 5.11 or later, or a kernel with this feature backported).
 
 Every launch uses `--cap-drop ALL` and `--disable-userns`, including launches
 from UID 0. Verify the effective, permitted, inheritable, bounding and ambient

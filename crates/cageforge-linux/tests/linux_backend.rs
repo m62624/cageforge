@@ -1386,6 +1386,8 @@ fn writable_child_remains_available_below_a_read_only_parent() {
 
 #[test]
 fn unrelated_inherited_file_descriptors_do_not_cross_the_sandbox_boundary() {
+    use std::os::unix::fs::MetadataExt;
+
     let workspace = TempDir::new().expect("temporary workspace");
     let outside = TempDir::new_in("/var/tmp").expect("outside directory");
     let secret_path = outside.path().join("secret.txt");
@@ -1406,7 +1408,21 @@ fn unrelated_inherited_file_descriptors_do_not_cross_the_sandbox_boundary() {
         ]),
         NetworkPolicy::disabled(),
     );
-    let script = format!("if IFS= read -r value <&{secret_fd}; then exit 17; else exit 0; fi");
+    // Use the file identity. A program can reuse a closed descriptor number,
+    // and /bin/sh does not accept a multi-digit redirection on all systems.
+    let metadata = secret.metadata().expect("secret fixture identity");
+    let script = format!(
+        "test -L /proc/self/fd/1 || exit 18; \
+         if test -L /proc/self/fd/{secret_fd}; then \
+           id=$(stat -Lc '%d:%i' /proc/self/fd/{secret_fd}) || exit 19; \
+           if test \"$id\" = '{}:{}'; then exit 17; fi; \
+         fi; exit 0",
+        metadata.dev(),
+        metadata.ino()
+    );
+    let mut control = Command::new("/bin/sh");
+    control.args(["-c", script.as_str()]);
+    assert_eq!(control.status().expect("initial control").code(), Some(17));
     let command = CommandSpec::new("/bin/sh")
         .expect("shell")
         .with_args(["-c", script.as_str()])
@@ -1419,6 +1435,7 @@ fn unrelated_inherited_file_descriptors_do_not_cross_the_sandbox_boundary() {
     let mut child = backend.spawn(prepared).expect("spawn");
 
     assert_eq!(child.wait().expect("wait").code(), Some(0));
+    assert_eq!(control.status().expect("parent control").code(), Some(17));
 }
 
 #[test]
@@ -2163,10 +2180,7 @@ default_profile = "metadata-writer"
 
 [profiles.metadata-writer.filesystem]
 additional_protected_paths = [".metadata"]
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "write" },
-]
+paths = [{ path = ".", access = "read-write" }]
 
 [profiles.metadata-writer.filesystem.security]
 dangerously_allow_git_write = true

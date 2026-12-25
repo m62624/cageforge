@@ -77,7 +77,7 @@ The Windows ACL backend requires setup through the CLI or the library.
 
 | System | What the helpers do |
 | --- | --- |
-| Linux | The launcher uses a compatible system Bubblewrap or the verified copy in the package. The kernel must allow user namespaces. |
+| Linux | The launcher uses a compatible system Bubblewrap or the verified copy in the package. The kernel must allow user namespaces and `close_range` with `CLOSE_RANGE_CLOEXEC`. |
 | macOS | A temporary `launchd` service starts the command under Seatbelt. |
 | Windows | MXC starts a ProcessContainer. ACL uses two local accounts and a protected runner. |
 
