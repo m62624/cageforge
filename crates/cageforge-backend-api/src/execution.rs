@@ -106,6 +106,20 @@ pub trait PreparedExecution: SandboxBackend {
     where
         Self: Sized;
 
+    /// Prepare the request for immediate consumption by the native spawn path.
+    /// Backends can defer checks that must run again just before creation.
+    /// The spawn path must finish all deferred checks before it starts a process.
+    fn prepare_for_launch<'a>(
+        &self,
+        request: BackendRequest<'a>,
+        context: &PathResolutionContext,
+    ) -> Result<PreparedBackendRequest<'a, Self>, Self::Error>
+    where
+        Self: Sized,
+    {
+        self.prepare(request, context)
+    }
+
     /// Launches one command in a new native sandbox boundary.
     fn spawn<'a>(
         &self,
@@ -324,9 +338,9 @@ where
 {
     let prepared = match trace.as_deref_mut() {
         Some(recorder) => recorder.observe(TraceOperation::PrepareBackend, || {
-            backend.prepare(request, context)
+            backend.prepare_for_launch(request, context)
         }),
-        None => backend.prepare(request, context),
+        None => backend.prepare_for_launch(request, context),
     }
     .map_err(|source| SandboxExecutionError::Prepare {
         source: Box::new(source),

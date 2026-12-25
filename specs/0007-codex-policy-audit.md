@@ -43,7 +43,7 @@ The policy and backend design must account for these upstream behaviors:
 - a policy can distinguish managed enforcement, no outer sandbox, and an
   externally owned sandbox;
 - filesystem entries can target absolute paths, workspace/project roots,
-  system roots, platform-minimal paths, the platform temporary directory, and
+  system roots, platform runtime paths, the platform temporary directory, and
   `/tmp`;
 - writable roots may carry read-only subpaths and protected metadata roots;
 - deny-read entries may be exact subtree roots or validated `globset`-compatible

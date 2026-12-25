@@ -6,6 +6,24 @@ import java.io.Closeable
 import java.nio.file.Files
 import java.nio.file.Path
 
+/** AUTO selects MXC when available. A rejected policy stops the launch. */
+enum class WindowsBackendMode {
+    AUTO,
+
+    /** Use exact paths. The proxy requires setup and serves only the command process. */
+    MXC,
+
+    /** Use the installed sandbox accounts. This engine also supports file globs. */
+    ACL,
+}
+
+/** Choose system files independently of workspace and IP permissions. */
+enum class SystemAccess {
+    STANDARD,
+    MINIMAL,
+    CUSTOM,
+}
+
 /** JVM facade over one reusable native Cageforge backend and resolved profile. */
 class Cageforge private constructor(
     handle: Long,
@@ -124,6 +142,45 @@ class Cageforge private constructor(
             NativeLoader.load()
             return NativeBridge.nativeTraceSupportJson()
         }
+
+        /** Export a built-in profile without opening a sandbox. */
+        @JvmStatic
+        @JvmOverloads
+        fun presetToml(
+            name: String = "standard",
+            windowsBackend: WindowsBackendMode = WindowsBackendMode.AUTO,
+            windowsOsPipes: Boolean = false,
+            windowsOsSockets: Boolean = false,
+            systemAccess: SystemAccess? = null,
+            systemPaths: List<Path> = emptyList(),
+        ): String {
+            NativeLoader.load()
+            return NativeBridge.nativeConfiguredPresetToml(
+                name,
+                windowsBackend.name.lowercase(),
+                windowsOsPipes,
+                windowsOsSockets,
+                systemAccess?.name?.lowercase(),
+                systemPaths.map { it.toString() }.toTypedArray(),
+            )
+        }
+
+        /** Open a built-in profile. The default is offline. */
+        @JvmStatic
+        @JvmOverloads
+        fun fromPreset(
+            name: String = "standard",
+            context: RuntimeContext = RuntimeContext(),
+            windowsBackend: WindowsBackendMode = WindowsBackendMode.AUTO,
+            windowsOsPipes: Boolean = false,
+            windowsOsSockets: Boolean = false,
+            systemAccess: SystemAccess? = null,
+            systemPaths: List<Path> = emptyList(),
+        ): Cageforge =
+            fromToml(
+                presetToml(name, windowsBackend, windowsOsPipes, windowsOsSockets, systemAccess, systemPaths),
+                context = context,
+            )
 
         /** Returns validated profile names in deterministic lexical order. */
         @JvmStatic

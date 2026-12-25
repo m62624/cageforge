@@ -18,7 +18,7 @@ rules = [
   { target = "workspace", path = ".", access = "write", read_only_subpaths = [{ target = "workspace", path = "src/secrets" }] },
   { target = "root", access = "read" },
   { target = "workspace-root", access = "read" },
-  { target = "minimal", access = "read" },
+  { target = "runtime", access = "read" },
   { target = "tmpdir", access = "write" },
   { target = "slash-tmp", access = "write" },
   { target = "absolute-glob", pattern = "/var/tmp/cageforge-example/**/*.json", access = "deny" },

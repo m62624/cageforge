@@ -7,7 +7,7 @@ Run a program in a sandbox with read-only workspace access and no network by def
 Usage: cageforge-cli [OPTIONS] <COMMAND>
 
 Commands:
-  run          Run a program under the selected policy
+  run          Run a program in a separate OneShot sandbox
   check        Check sandbox support for a policy without launching
   explain      Show where the rules come from and what they allow
   doctor       Check the native backend and host prerequisites

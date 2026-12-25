@@ -12,4 +12,5 @@ Options:
       --diagnostic-file <PATH>      Write reports to a new file instead of stderr
       --diagnostic-log <PATH>       Append live events as JSON Lines
       --color <COLOR>               Color (auto, always or never) [default: auto]
+      --acl-warning <MODE>          Legacy Windows ACL warning (auto, always or never) [default: auto]
   -h, --help                        Print help

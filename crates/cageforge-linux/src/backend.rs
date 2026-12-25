@@ -603,7 +603,7 @@ impl SandboxBackend for LinuxBackend {
             BackendCapability::FilesystemAbsoluteScopes,
             BackendCapability::FilesystemWorkspaceScopes,
             BackendCapability::FilesystemRootScopes,
-            BackendCapability::FilesystemMinimalScopes,
+            BackendCapability::FilesystemRuntimeScopes,
             BackendCapability::FilesystemTmpdirScopes,
             BackendCapability::FilesystemConventionalTemporaryScopes,
             BackendCapability::FilesystemReadOnlySubpaths,

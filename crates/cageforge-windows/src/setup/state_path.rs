@@ -33,16 +33,15 @@ pub(crate) fn default_state_directory(owner_sid: &str) -> Result<PathBuf, i32> {
         .join(crate::owner_identity::owner_key(owner_sid)))
 }
 
-#[allow(unsafe_code)]
 pub(crate) fn program_data_directory() -> Result<PathBuf, i32> {
+    known_directory(&FOLDERID_ProgramData)
+}
+
+#[allow(unsafe_code)]
+pub(crate) fn known_directory(id: &windows_sys::core::GUID) -> Result<PathBuf, i32> {
     let mut value = std::ptr::null_mut();
     let result = unsafe {
-        SHGetKnownFolderPath(
-            &FOLDERID_ProgramData,
-            KF_FLAG_DEFAULT as u32,
-            std::ptr::null_mut(),
-            &mut value,
-        )
+        SHGetKnownFolderPath(id, KF_FLAG_DEFAULT as u32, std::ptr::null_mut(), &mut value)
     };
     if result < 0 || value.is_null() {
         return Err(result);

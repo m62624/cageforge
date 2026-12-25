@@ -2,16 +2,52 @@
 
 # cageforge-windows
 
-Run commands under a dedicated Windows account with [Cageforge](https://github.com/m62624/cageforge).
+Run commands on Windows with [Cageforge](https://github.com/m62624/cageforge).
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to run a Windows system program.
 The [cageforge](https://crates.io/crates/cageforge) facade embeds the helpers by default.
 
-An offline `Session` can reuse its runner. Each command gets a new process
-tree and permissions check. Use `OneShot` for an independent launch.
+Use `cageforge-cli doctor` to see the selected backend.
+The default `Auto` selects MXC on supported hosts and ACL elsewhere.
+MXC starts a ProcessContainer for each command under the current account.
+It uses exact paths and leaves NTFS permissions in place. Only ACL supports filesystem globs.
+A policy error stops the launch. Cageforge never retries on another backend.
+
+Use `windows_os_pipes()` only if you accept Windows pipe permissions.
+With MXC, writable paths also require `windows_os_sockets()`. IP access stays separate.
+
+Use the `cageforge` crate for both examples. Start in a directory that contains `job.log`.
+
+1. Start a `Session` for repeated commands.
+
+```rust,ignore
+let sandbox = cageforge::Sandbox::builder().windows_os_pipes().build()?;
+let session = sandbox.start()?;
+for word in ["error", "stop"] {
+    session.command(r"C:\Windows\System32\findstr.exe").args([word, "job.log"]).status()?;
+}
+session.shutdown()?;
+```
+
+2. Use `OneShot` for a single command with the same settings.
+
+```rust,ignore
+sandbox.one_shot().command(r"C:\Windows\System32\findstr.exe").args(["error", "job.log"]).status()?;
+```
+
+Pass the full path of the program directly to `command`.
+With MXC, `cmd /c` can fail when it starts a program by its full path.
+
+Windows PowerShell 5.1 can start its file provider at the drive root.
+Use `[Environment]::CurrentDirectory` to resolve paths inside the workspace.
+Keep the drive root private.
+
+Some tools also list the parent directory. For a single file outside the
+workspace, `findstr` can fail even with read access. In PowerShell, use
+`[IO.File]::ReadAllText($path)` with the exact path.
 
 ## Windows requirements and setup
 
-If you use [cageforge-windows](https://crates.io/crates/cageforge-windows) directly, embedding is off by default.
+ACL and the MXC proxy require installation. If you use [cageforge-windows](https://crates.io/crates/cageforge-windows) directly, embedding is off by default.
 For these examples, run `cargo add cageforge-windows --features embedded-helpers`.
 The default `bundled-helpers` feature tells the backend where to find separate files.
 If you already use the facade, import the setup types from `cageforge` instead.
@@ -53,18 +89,20 @@ See [Windows setup and removal](https://github.com/m62624/cageforge/blob/main/IN
 Create a backend after setup. This step checks the protected installation without requesting elevation.
 
 ```rust,no_run
-use cageforge_windows::{WindowsBackend, WindowsBackendConfig};
+use cageforge_windows::{WindowsBackend, WindowsBackendConfig, WindowsBackendMode};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let backend = WindowsBackend::new(WindowsBackendConfig::new())?;
-    println!("Verified runner {}", backend.command_runner_path().display());
+    let backend = WindowsBackend::new(WindowsBackendConfig::new().with_backend(WindowsBackendMode::Acl))?;
+    if let Some(path) = backend.command_runner_path() {
+        println!("Verified runner {}", path.display());
+    }
     Ok(())
 }
 ```
 
 ## How it works
 
-The runner starts each command with a [restricted token](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#launch-and-process-ownership).
+The ACL runner starts each command with a [restricted token](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#launch-and-process-ownership).
 A [Job Object](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) controls the process tree.
 Cageforge records changes to [file permissions](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#filesystem-transaction) so it can restore them after use.
 
@@ -78,7 +116,13 @@ The command can then open any pipe that allows its token.
 
 ### Windows builds for network access
 
-The backend selects the [network mode](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#network-lowering) from your IP rules.
+MXC checks the Windows build and the ProcessContainer APIs.
+Use `WindowsBackend::probe_mxc_support()` or `cageforge-cli doctor` to check the host.
+Direct allows incoming and outgoing private network traffic.
+For Proxy, start the network client directly. Only that process can use the MXC proxy.
+The receiver runs in a separate AppContainer under your account. Other local services stay blocked unless your policy allows them through the proxy.
+
+The ACL backend selects the [network mode](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#network-lowering) from your IP rules.
 Windows Firewall and Windows Filtering Platform (WFP) block direct connections from the Offline account.
 In Proxy mode, the program must use the HTTP or SOCKS5 proxy to reach allowed destinations.
 
@@ -98,6 +142,6 @@ and [network requirements](https://github.com/microsoft/mxc/blob/main/docs/backe
 
 ## Windows diagnostic auditing
 
-Use `--diagnostic-trace=full` before `run` to see file paths and open results when Kernel-File is available.
+With ACL, use `--diagnostic-trace=full` before `run` to see file paths and open results when Kernel-File is available.
 For [file auditing](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing), check both File System and Handle Manipulation for denied opens.
 The Security log can also show reads and [blocked connections](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#outbound-connection-denials).

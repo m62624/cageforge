@@ -41,6 +41,7 @@ For rustup, use the actual compiler and Cargo paths.
 Keep build output and temporary files in the workspace.
 
 On Windows, use a dedicated directory such as `C:\build-work`.
+The profile selects ACL so the Git HTTPS helper can use the restricted proxy.
 Git can require access to parent directories. Check the Windows network requirements below.
 
 ## Linux
@@ -55,7 +56,8 @@ For a third-party executable, see [runtime roots](https://github.com/m62624/cage
 
 ## Windows
 
-The [Windows startup profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/smoke.toml) uses Windows pipe permissions.
+The [Windows startup profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/smoke.toml) uses ACL and Windows pipe permissions.
+It permits workspace writes and blocks Unix sockets.
 The [Windows path reference](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/platform-targets-windows.toml) keeps strict isolation.
 It can resolve, but the backend must refuse to launch it.
 Check [network requirements](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access)

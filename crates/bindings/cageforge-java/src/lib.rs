@@ -114,9 +114,12 @@ fn runtime_from_toml(
     .map_err(runtime_input_binding_error)?;
     let context = inputs.context().clone();
     if profile.approval().mode() == cageforge::PermissionMode::Disabled {
-        let backend =
-            cageforge::packaged_sandbox(&native_directory, profile.network_gateway().clone())
-                .map_err(BindingError::initialization)?;
+        let backend = cageforge::packaged_sandbox_with_backend(
+            &native_directory,
+            profile.network_gateway().clone(),
+            profile.windows_backend(),
+        )
+        .map_err(BindingError::initialization)?;
         let state = RuntimeState {
             backend: backend.into(),
             session: None,
@@ -161,8 +164,12 @@ fn runtime_from_toml(
     let approved_program = profile
         .command()
         .map(|command| command.command().program().to_string_lossy().into_owned());
-    let backend = cageforge::packaged_sandbox(&native_directory, profile.network_gateway().clone())
-        .map_err(BindingError::initialization)?;
+    let backend = cageforge::packaged_sandbox_with_backend(
+        &native_directory,
+        profile.network_gateway().clone(),
+        profile.windows_backend(),
+    )
+    .map_err(BindingError::initialization)?;
     let state = RuntimeState {
         backend: backend.into(),
         session: None,
@@ -258,6 +265,72 @@ fn java_string_array<'local>(
         array.set_element(env, index, &value)?;
     }
     Ok(array.into_raw())
+}
+
+/// Return a built-in profile without initializing a backend.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeConfiguredPresetToml<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    name: JString<'caller>,
+    backend: JString<'caller>,
+    os_pipes: jni::sys::jboolean,
+    os_sockets: jni::sys::jboolean,
+    system_access: JString<'caller>,
+    system_paths: JObjectArray<'caller, JString<'caller>>,
+) -> jstring {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Configuration, |env| {
+        let preset =
+            cageforge::Preset::named(&java_string(env, name, "preset")?).ok_or_else(|| {
+                BindingError::new(BindingErrorKind::Configuration, "Unknown Cageforge preset")
+            })?;
+        let mode =
+            cageforge::WindowsBackendMode::named(&java_string(env, backend, "Windows backend")?)
+                .ok_or_else(|| {
+                    BindingError::new(BindingErrorKind::Configuration, "Choose auto, mxc or acl")
+                })?;
+        let access = if system_access.is_null() {
+            None
+        } else {
+            let name = java_string(env, system_access, "system access")?;
+            Some(cageforge::SystemAccess::named(&name).ok_or_else(|| {
+                BindingError::new(
+                    BindingErrorKind::Configuration,
+                    "Choose standard, minimal or custom",
+                )
+            })?)
+        };
+        if system_paths.is_null() {
+            return Err(BindingError::new(
+                BindingErrorKind::Configuration,
+                "Missing system paths",
+            ));
+        }
+        let count = system_paths.len(env)?;
+        let mut paths = Vec::with_capacity(count);
+        for index in 0..count {
+            let path = system_paths.get_element(env, index)?;
+            if path.is_null() {
+                return Err(BindingError::new(
+                    BindingErrorKind::Configuration,
+                    "Missing system path",
+                ));
+            }
+            let value = path.try_to_string(env)?;
+            env.delete_local_ref(path);
+            paths.push(value);
+        }
+        let toml = preset
+            .configured_toml(
+                mode,
+                os_pipes == jni::sys::JNI_TRUE,
+                os_sockets == jni::sys::JNI_TRUE,
+                access,
+                &paths,
+            )
+            .map_err(BindingError::configuration)?;
+        Ok(env.new_string(toml)?.into_raw())
+    })
 }
 
 /// Returns validated profile names from an in-memory TOML document.

@@ -1,13 +1,23 @@
+The standard-online and workspace-online profiles delegate named pipes and
+Unix sockets to Windows. Both profiles allow direct IP access. MXC enables
+both directions of private network communication in Direct mode. On Windows,
+--windows-backend auto checks the host first. It selects MXC when supported
+and ACL otherwise. Use mxc or acl to require an engine. A policy error stops
+the launch. MXC requires exact paths for filesystem rules. Only ACL supports
+filesystem glob patterns. Use --acl-warning never to hide the automatic ACL
+performance warning.
+
 Installing the CLI with MSI, PowerShell or a ZIP puts the programs on disk.
-Run {cli} setup install once as the Windows user who will launch
-sandboxes. Check the administrator prompt before approving it. Setup creates
-or repairs local accounts, file permissions, firewall rules, protected
-resources and the installation marker for that user.
+For ACL or the MXC proxy, run {cli} setup install once as the
+Windows user who will launch sandboxes. Check the administrator prompt
+before approving it. Setup creates or repairs local accounts, file
+permissions, firewall rules, protected resources and the installation marker
+for that user.
 
 Both {cli} setup status and {cli} doctor inspect the
 installation without elevation or recovery. A successful status query can
 report missing or stale resources. Use check with your intended policy to
-test native preparation. Ordinary runs verify setup without prompting for
+test native preparation. ACL runs verify setup without prompting for
 administrator rights.
 
 After an upgrade or a stale setup report, stop all sandboxes and retry

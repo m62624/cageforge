@@ -504,12 +504,28 @@ pub fn native_sandbox_with(
 
 /// Constructs the native backend from a trusted package directory.
 /// Linux selects system Bubblewrap first and uses a 300-second default
-/// timeout. Windows verifies the installed setup without elevating.
+/// timeout. Windows selects its backend automatically.
 /// The directory must be absolute and contain no parent components.
 pub fn packaged_sandbox(
     native_directory: &std::path::Path,
     network_gateway: crate::GatewayConfig,
 ) -> Result<Box<dyn Backend>, NativeSandboxError> {
+    packaged_sandbox_with_backend(
+        native_directory,
+        network_gateway,
+        crate::WindowsBackendMode::Auto,
+    )
+}
+
+/// Uses the profile's Windows engine selection for packaged language bindings.
+/// On other platforms the Windows setting has no effect.
+pub fn packaged_sandbox_with_backend(
+    native_directory: &std::path::Path,
+    network_gateway: crate::GatewayConfig,
+    windows_backend: crate::WindowsBackendMode,
+) -> Result<Box<dyn Backend>, NativeSandboxError> {
+    #[cfg(not(target_os = "windows"))]
+    let _ = windows_backend;
     crate::PathSelector::absolute(native_directory).map_err(|source| {
         NativeSandboxError::Initialization {
             source: Box::new(source),
@@ -560,6 +576,7 @@ pub fn packaged_sandbox(
         native_sandbox_with(
             NativeSandboxConfig::new()
                 .with_setup(setup)
+                .with_backend(windows_backend)
                 .with_network_gateway(network_gateway),
         )
     }

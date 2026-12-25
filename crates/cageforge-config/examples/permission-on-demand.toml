@@ -14,7 +14,7 @@ persistence = "session"
 [profiles.tool.filesystem]
 mode = "restricted"
 rules = [
-  { target = "minimal", access = "read" },
+  { target = "runtime", access = "read" },
   { target = "workspace-root", access = "write" },
 ]
 

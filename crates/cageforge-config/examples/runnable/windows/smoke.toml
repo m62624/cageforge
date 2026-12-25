@@ -16,12 +16,16 @@ persistence = "session"
 [profiles.smoke.filesystem]
 mode = "restricted"
 rules = [
-  { target = "minimal", access = "read" },
+  { target = "runtime", access = "read" },
   { target = "workspace-root", access = "write" },
 ]
 
 [profiles.smoke.network]
 mode = "disabled"
+
+# Use ACL for workspace writes with Unix sockets disabled.
+[profiles.smoke.platforms.windows]
+backend = "acl"
 
 [profiles.smoke.platforms.windows.local_ipc]
 windows_named_pipe_mode = "os_policy"

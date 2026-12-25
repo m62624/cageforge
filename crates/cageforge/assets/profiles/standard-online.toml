@@ -1,0 +1,15 @@
+
+[profiles.standard-online]
+inherits = ["standard"]
+description = "Read the workspace with full IP access, including localhost and LAN"
+
+[profiles.standard-online.network]
+mode = "enabled"
+domain_mode = "enabled"
+local_network_access = "allow"
+
+[profiles.standard-online.platforms.windows.network]
+unix_socket_mode = "enabled"
+
+[profiles.standard-online.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

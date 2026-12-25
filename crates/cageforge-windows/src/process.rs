@@ -22,6 +22,7 @@ const BOUNDARY_RECOVERY_THREAD_NAME: &str = "cageforge-windows-boundary-recovery
 
 /// A child launched inside the complete Windows sandbox boundary.
 pub struct WindowsChild {
+    container: Option<crate::mxc::Child>,
     live: Option<audit::LiveAudit>,
     session: Option<RunnerSession>,
     network_route: Option<WindowsProxyRoute>,
@@ -55,6 +56,7 @@ impl WindowsChild {
         network_route: Option<WindowsProxyRoute>,
     ) -> Self {
         Self {
+            container: None,
             live: None,
             session: Some(session),
             network_route,
@@ -63,8 +65,22 @@ impl WindowsChild {
         }
     }
 
+    pub(crate) fn from_container(child: crate::mxc::Child) -> Self {
+        Self {
+            container: Some(child),
+            live: None,
+            session: None,
+            network_route: None,
+            filesystem_enforcement: None,
+            active_lease: None,
+        }
+    }
+
     /// Returns the sandboxed user-process identifier.
-    pub const fn id(&self) -> u32 {
+    pub fn id(&self) -> u32 {
+        if let Some(child) = &self.container {
+            return child.id();
+        }
         match &self.session {
             Some(session) => session.id(),
             None => 0,
@@ -73,6 +89,9 @@ impl WindowsChild {
 
     /// Returns the command's standard-input transport when pipe mode was requested.
     pub fn stdin(&mut self) -> Option<&mut dyn Write> {
+        if let Some(child) = &mut self.container {
+            return child.stdin.as_mut().map(|s| s.as_mut() as &mut dyn Write);
+        }
         self.session
             .as_mut()
             .and_then(RunnerSession::stdin)
@@ -81,6 +100,9 @@ impl WindowsChild {
 
     /// Returns the command's standard-output transport when pipe mode was requested.
     pub fn stdout(&mut self) -> Option<&mut dyn Read> {
+        if let Some(child) = &mut self.container {
+            return child.stdout.as_mut().map(|s| s.as_mut() as &mut dyn Read);
+        }
         self.session
             .as_mut()
             .and_then(RunnerSession::stdout)
@@ -89,6 +111,9 @@ impl WindowsChild {
 
     /// Returns the command's standard-error transport when pipe mode was requested.
     pub fn stderr(&mut self) -> Option<&mut dyn Read> {
+        if let Some(child) = &mut self.container {
+            return child.stderr.as_mut().map(|s| s.as_mut() as &mut dyn Read);
+        }
         self.session
             .as_mut()
             .and_then(RunnerSession::stderr)
@@ -96,28 +121,53 @@ impl WindowsChild {
     }
 
     /// Takes the command's standard-input transport when pipe mode was requested.
-    pub fn take_stdin(&mut self) -> Option<std::fs::File> {
-        self.session.as_mut().and_then(RunnerSession::take_stdin)
+    pub fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+        if let Some(child) = &mut self.container {
+            return child.stdin.take();
+        }
+        self.session
+            .as_mut()
+            .and_then(RunnerSession::take_stdin)
+            .map(|s| Box::new(s) as Box<dyn Write + Send>)
     }
 
     /// Takes the command's standard-output transport when pipe mode was requested.
-    pub fn take_stdout(&mut self) -> Option<std::fs::File> {
-        self.session.as_mut().and_then(RunnerSession::take_stdout)
+    pub fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+        if let Some(child) = &mut self.container {
+            return child.stdout.take();
+        }
+        self.session
+            .as_mut()
+            .and_then(RunnerSession::take_stdout)
+            .map(|s| Box::new(s) as Box<dyn Read + Send>)
     }
 
     /// Takes the command's standard-error transport when pipe mode was requested.
-    pub fn take_stderr(&mut self) -> Option<std::fs::File> {
-        self.session.as_mut().and_then(RunnerSession::take_stderr)
+    pub fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+        if let Some(child) = &mut self.container {
+            return child.stderr.take();
+        }
+        self.session
+            .as_mut()
+            .and_then(RunnerSession::take_stderr)
+            .map(|s| Box::new(s) as Box<dyn Read + Send>)
     }
 
     /// Closes piped standard input so the child observes end-of-file.
     pub fn close_stdin(&mut self) -> Result<(), WindowsBackendError> {
+        if self.container.is_some() {
+            drop(self.take_stdin());
+            return Ok(());
+        }
         self.session_mut()?.close_stdin();
         Ok(())
     }
 
     /// Checks whether the command has exited without blocking.
     pub fn try_wait(&mut self) -> Result<Option<ExitStatus>, WindowsBackendError> {
+        if let Some(child) = &mut self.container {
+            return child.try_wait();
+        }
         if let Err(error) = self.check_network_health() {
             if self
                 .session
@@ -160,6 +210,9 @@ impl WindowsChild {
 
     /// Waits for completion while enforcing the prepared timeout.
     pub fn wait(&mut self) -> Result<ExitStatus, WindowsBackendError> {
+        if let Some(child) = &mut self.container {
+            return child.wait();
+        }
         if self.network_route.is_some() {
             loop {
                 if let Some(status) = self.try_wait()? {
@@ -190,6 +243,9 @@ impl WindowsChild {
 
     /// Terminates the complete parent-owned Job Object and command runner.
     pub fn kill(&mut self) -> Result<(), WindowsBackendError> {
+        if let Some(child) = &mut self.container {
+            return child.kill();
+        }
         let result = self
             .session_mut()?
             .kill()
@@ -247,17 +303,14 @@ impl cageforge_backend_api::SandboxChild for WindowsChild {
 
     fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
         WindowsChild::take_stdin(self)
-            .map(|stream| Box::new(stream) as Box<dyn std::io::Write + Send>)
     }
 
     fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
         WindowsChild::take_stdout(self)
-            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
     }
 
     fn take_stderr(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
         WindowsChild::take_stderr(self)
-            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
     }
 
     fn collect_completed_trace(

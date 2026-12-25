@@ -6,6 +6,10 @@ profile with `Cageforge.checkToml`. For preflight, review
 `Cageforge.permissionRequest` before passing the request and its grant
 to `Cageforge.fromTomlFile`. Close the process before the sandbox.
 
+`fromPreset` and `presetToml` use the same preset and validation rules.
+Keep the preset defaults unless the caller sets `systemAccess` or adds
+absolute read paths with `systemPaths`.
+
 - Build the JNI adapter with profile support. Keep Linux Bubblewrap in the JAR resource directory, with no second copy in the adapter.
 - Validate handles and inputs at the JNI boundary. Map typed failures to stable exception categories.
 - Retain every handle until its last active JNI call finishes.
@@ -78,7 +82,7 @@ host:
   create one reusable native runtime;
 - `RuntimeContext` supplies the absolute current directory used to resolve
   relative workspace declarations and an optional absolute `minimalPath` used
-  to resolve the TOML `minimal` filesystem selector. When omitted, the
+  to resolve the TOML `runtime` filesystem selector. When omitted, the
   binding uses the platform default (`/usr` on Unix and the host Windows
   `System32` directory). This escape hatch is important for applications that
   provide a small self-contained runtime directory and for deterministic

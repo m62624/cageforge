@@ -15,4 +15,5 @@ Options:
       --dry-run                     Show the number of planned changes without changing permissions
       --diagnostic-log <PATH>       Append live events as JSON Lines
       --color <COLOR>               Color (auto, always or never) [default: auto]
+      --acl-warning <MODE>          Legacy Windows ACL warning (auto, always or never) [default: auto]
   -h, --help                        Print help

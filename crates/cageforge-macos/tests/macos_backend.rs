@@ -425,7 +425,7 @@ fn restricted_policy(workspace: &Path) -> SandboxPolicy {
                 PathSelector::absolute(workspace.to_path_buf()).expect("workspace selector"),
                 AccessMode::Read,
             ),
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
         ]),
         NetworkPolicy::disabled(),
     )
@@ -438,7 +438,7 @@ fn writable_policy(workspace: &Path) -> SandboxPolicy {
                 PathSelector::absolute(workspace.to_path_buf()).expect("workspace selector"),
                 AccessMode::Write,
             ),
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
         ]),
         NetworkPolicy::disabled(),
     )
@@ -1134,7 +1134,7 @@ if __name__ == "__main__":
                 PathSelector::absolute(workspace.path().to_path_buf()).expect("workspace selector"),
                 AccessMode::Read,
             ),
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
             FilesystemRule::new(
                 PathSelector::absolute(python_root.clone()).expect("Python root selector"),
                 AccessMode::Read,
@@ -1199,7 +1199,7 @@ fn backend_is_send_sync_and_reusable_for_independent_instances() {
         BackendCapability::FilesystemAbsoluteScopes,
         BackendCapability::FilesystemWorkspaceScopes,
         BackendCapability::FilesystemRootScopes,
-        BackendCapability::FilesystemMinimalScopes,
+        BackendCapability::FilesystemRuntimeScopes,
         BackendCapability::FilesystemTmpdirScopes,
         BackendCapability::FilesystemConventionalTemporaryScopes,
         BackendCapability::FilesystemReadOnlySubpaths,
@@ -1535,7 +1535,7 @@ fn writable_workspace_preserves_read_only_and_protected_descendants() {
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
             writable,
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
         ]),
         NetworkPolicy::disabled(),
     );
@@ -1609,7 +1609,7 @@ fn protected_descendant_cannot_be_moved_out_of_its_read_only_scope() {
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
             writable,
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
         ]),
         NetworkPolicy::disabled(),
     );
@@ -1657,7 +1657,7 @@ fn deny_glob_descendant_cannot_be_moved_out_of_its_matching_scope() {
             ),
             FilesystemRule::workspace_glob("secrets/**/*.env", AccessMode::Deny)
                 .expect("secret glob"),
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
         ]),
         NetworkPolicy::disabled(),
     );
@@ -1703,7 +1703,7 @@ fn deny_glob_blocks_writes_inside_a_writable_workspace() {
                 AccessMode::Write,
             ),
             glob,
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
         ]),
         NetworkPolicy::disabled(),
     );
@@ -1746,7 +1746,7 @@ fn deny_glob_blocks_a_symlinked_static_prefix() {
                 AccessMode::Write,
             ),
             glob,
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
         ]),
         NetworkPolicy::disabled(),
     );
@@ -1788,7 +1788,7 @@ fn brace_deny_glob_blocks_a_symlinked_static_prefix() {
                 AccessMode::Write,
             ),
             glob,
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
         ]),
         NetworkPolicy::disabled(),
     );

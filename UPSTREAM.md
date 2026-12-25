@@ -31,7 +31,7 @@ replacement and protected ancestor renames.
 | Windows [directory enumeration](https://github.com/openai/codex/pull/68448) and [ACL updates](https://github.com/openai/codex/pull/68439) | Test explicit directory grants, policy isolation and verified handle updates under a concurrent reader. No implicit user profile grant. |
 
 The comparison covers independently implemented behavior in the existing
-native backends. MXC, the Windows sandbox service, transparent TCP routing
+native backends. The Windows sandbox service, transparent TCP routing
 and TLS interception remain outside the adaptation.
 
 ## Tracked source areas
@@ -77,6 +77,7 @@ and TLS interception remain outside the adaptation.
 | `codex-rs/exec-server/src/local_process.rs` | `crates/cageforge-backend-api` | Local process lifecycle consumer audited; PTY, telemetry, and session state excluded |
 | `codex-rs/sandboxing`, `codex-rs/linux-sandbox`, `codex-rs/bwrap` | Native Linux backend and future native backend review | Behavior-tracked; independently implemented where present |
 | `codex-rs/windows-sandbox-rs` | `crates/cageforge-windows` | Elevated native behavior tracked for Specification 0016; independent implementation, not imported |
+| `codex-rs/mxc-sandbox/src` | `crates/cageforge-windows` | SDK discovery and policy projection reviewed. Cageforge retains its authenticated Windows runner. |
 | `codex-rs/network-proxy/src/windows_tcp_attribution.rs` | `crates/cageforge-windows` | Windows TCP owner and restricting-SID route behavior tracked; independent implementation, not imported |
 | `codex-rs/network-proxy/src/windows_proxy_ingress.rs` | `crates/cageforge-windows` | Per-execution Windows proxy route isolation tracked; independent implementation, not imported |
 | `codex-rs/sandboxing/src/seatbelt.rs` | `crates/cageforge-macos` | Seatbelt policy construction and per-command boundary behavior tracked for Specification 0017; independent implementation, not imported |

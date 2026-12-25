@@ -11,6 +11,7 @@ use cageforge_network_proxy::GatewayConfig;
 /// Immutable settings for one Windows backend instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowsBackendConfig {
+    backend: cageforge_policy::WindowsBackendMode,
     setup: WindowsSetupConfig,
     default_timeout: Duration,
     network_gateway: GatewayConfig,
@@ -72,6 +73,17 @@ impl WindowsBackendConfig {
         Self::default()
     }
 
+    /// Choose an engine before validating the command policy.
+    pub fn with_backend(mut self, mode: cageforge_policy::WindowsBackendMode) -> Self {
+        self.backend = mode;
+        self
+    }
+
+    /// Return the configured engine preference.
+    pub const fn backend(&self) -> cageforge_policy::WindowsBackendMode {
+        self.backend
+    }
+
     /// Replaces the setup and state-location configuration.
     pub fn with_setup(mut self, setup: WindowsSetupConfig) -> Self {
         self.setup = setup;
@@ -115,6 +127,7 @@ impl WindowsBackendConfig {
 impl Default for WindowsBackendConfig {
     fn default() -> Self {
         Self {
+            backend: cageforge_policy::WindowsBackendMode::Auto,
             setup: WindowsSetupConfig::default(),
             default_timeout: Duration::from_secs(300),
             network_gateway: GatewayConfig::new(),

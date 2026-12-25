@@ -1,5 +1,5 @@
 If you supply only a command, {cli} run -- PROGRAM uses the built-in
-read-only profile. Select another with --preset NAME. The CLI never searches
+standard profile. Select another with --preset NAME. The CLI never searches
 the project for configuration files.
 
 Point --config PATH at a trusted TOML file. You can set CAGEFORGE_CONFIG

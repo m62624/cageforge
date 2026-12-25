@@ -18,7 +18,7 @@ PLATFORM = {"linux": "linux", "darwin": "macos", "win32": "windows"}[sys.platfor
 
 
 def run_example(cli, root, workspace, name, posix, windows, *, replacements=(),
-                expected="verified", approve=True, profile=None, denied=False):
+                expected="verified", approve=True, profile=None, denied=False, backend=None):
     source = (EXAMPLES / (name + ".toml")).read_text(encoding="utf-8")
     for original, value in replacements:
         assert original in source, (name, original)
@@ -27,6 +27,9 @@ def run_example(cli, root, workspace, name, posix, windows, *, replacements=(),
     config.write_text(source, encoding="utf-8")
     store = root / (name + ".json")
     argv = [cli, "--diagnostic-format", "json", "run", "--config", config, "--permission-store", store]
+    if backend is not None:
+        assert WINDOWS
+        argv.extend(["--windows-backend", backend])
     if approve:
         argv.append("--approve")
     if profile:
@@ -135,6 +138,7 @@ def offline(cli, root, work):
 
 class Origin(BaseHTTPRequestHandler):
     def do_GET(self):
+        self.server.requests += 1
         if self.path != "/probe":
             self.send_error(404)
             return
@@ -143,8 +147,52 @@ class Origin(BaseHTTPRequestHandler):
         self.wfile.write(b"verified")
 
 
+def check_mxc_loopback(cli, work, curl, origin, url):
+    # Use the same client and live origin for the positive and negative cases.
+    for preset in ("standard-online", "standard"):
+        before = origin.requests
+        result = subprocess.run(
+            [cli, "run", "--windows-backend", "mxc", "--windows-os-pipes", "--preset", preset,
+             "--", curl, "-q", "--noproxy", "*", "-fsS", "--max-time", "5", url],
+            cwd=work, capture_output=True, text=True, errors="replace",
+            stdin=subprocess.DEVNULL, timeout=90,
+        )
+        if preset == "standard-online":
+            assert result.returncode == 0 and result.stdout == "verified", result
+            assert origin.requests == before + 1, (preset, before, origin.requests)
+        else:
+            # Require a connection failure or timeout from curl, not a CLI setup error.
+            assert result.returncode in (7, 28) and not result.stdout, result
+            assert origin.requests == before, (preset, before, origin.requests)
+        print(f"MXC localhost ({preset}): passed", flush=True)
+
+
+def check_windows_proxy(cli, work, curl, origin, url, backends):
+    # Opening the gateway alone does not prove that the client can reach it.
+    # Require an HTTP decision and an independent count at the real origin.
+    destination = f"127.0.0.1:{origin.server_port}"
+    for backend in backends:
+        for rule, status, hits in [(destination, "200", 1), ("example.invalid", "403", 0)]:
+            before = origin.requests
+            result = subprocess.run(
+                [cli, "run", "--windows-backend", backend, "--windows-os-pipes",
+                 "--windows-os-sockets", "--net", rule, "--", curl, "-q", "-sS",
+                 "--max-time", "10", "--output", "NUL", "--write-out", "%{http_code}", url],
+                cwd=work, capture_output=True, text=True, errors="replace",
+                stdin=subprocess.DEVNULL, timeout=90,
+            )
+            assert result.returncode == 0 and result.stdout.strip() == status, (backend, rule, result)
+            assert origin.requests == before + hits, (backend, rule, before, origin.requests)
+        print(f"Proxy allow and deny ({backend}): passed", flush=True)
+
+
 def network(cli, root, work):
+    if WINDOWS:
+        doctor = subprocess.run([cli, "--color", "never", "doctor"], cwd=work,
+                                capture_output=True, text=True, check=True, timeout=90)
+        mxc = "Selected backend: Mxc" in doctor.stdout.splitlines()
     with HTTPServer(("127.0.0.1", 0), Origin) as origin:
+        origin.requests = 0
         worker = Thread(target=origin.serve_forever, daemon=True)
         worker.start()
         try:
@@ -153,24 +201,33 @@ def network(cli, root, work):
                 curl = Path(os.environ["SystemRoot"]) / "System32/curl.exe"
                 arguments = ["-q", "--noproxy", "*", "-fsS", url]
                 failures = []
-                for label, command in [
-                    ("curl.exe", ["curl.exe", *arguments]),
-                    ("cmd.exe -> curl.exe", ["cmd.exe", "/d", "/c", curl, *arguments]),
+                # Keep the ACL absolute-path case. MXC can start an absolute
+                # executable directly and use shell lookup in this empty workspace.
+                for label, backend, command in [
+                    ("curl.exe", "auto", [curl, *arguments]),
+                    ("cmd.exe -> curl.exe", "auto", ["cmd.exe", "/d", "/c", "curl.exe", *arguments]),
+                    ("ACL cmd.exe -> absolute curl.exe", "acl", ["cmd.exe", "/d", "/c", curl, *arguments]),
                 ]:
                     try:
-                        run_example(cli, root, work, "direct-network", "", command)
+                        run_example(cli, root, work, "direct-network", "", command, backend=backend)
                         print(f"Direct localhost ({label}): passed", flush=True)
                     except (AssertionError, subprocess.TimeoutExpired) as error:
                         failures.append(f"Direct localhost ({label}): {error}")
                 if failures:
                     raise AssertionError("\n".join(failures))
+                if mxc:
+                    check_mxc_loopback(cli, work, curl, origin, url)
+                backends = ("auto", "mxc", "acl") if mxc else ("auto", "acl")
+                check_windows_proxy(cli, work, curl, origin, url, backends)
                 fixture = work / "nested-cmd.exe"
                 shutil.copyfile(cli.with_name("cageforge-windows-test-fixture.exe"), fixture)
                 (work / "approved.txt").write_bytes(b"permitted")
                 private = root / "ungranted.txt"
                 private.write_bytes(b"private fixture")
+                nested = [fixture, "--nested-cmd", "0", private, url]
                 run_example(cli, root, work, "direct-network", "",
-                            [fixture, "--nested-cmd", "0", private, url])
+                            [*nested, "--shell-names"], backend="auto")
+                run_example(cli, root, work, "direct-network", "", nested, backend="acl")
             else:
                 run_example(cli, root, work, "direct-network",
                             f"/usr/bin/curl -q --noproxy '*' -fsS {url}", "")
@@ -193,8 +250,15 @@ def network(cli, root, work):
     (work / "target").mkdir()
     target = "platform-targets-windows" if WINDOWS else "platform-targets-unix"
     if WINDOWS:
+        paths = [("C:/work/project", work), ("C:/cageforge-example", root / "site")]
+        # MXC rejects filesystem globs before evaluating the local IPC rules.
+        # Exercise the previous IPC failure independently on ACL.
+        if mxc:
+            glob = run_example(cli, root, work, target, "", "echo unexpected", denied=True,
+                               replacements=paths, backend="auto")
+            assert glob["code"] == "windows_mxc_glob_unsupported", glob
         report = run_example(cli, root, work, target, "", "echo unexpected", denied=True,
-                             replacements=[("C:/work/project", work), ("C:/cageforge-example", root / "site")])
+                             replacements=paths, backend="acl")
         assert report["category"] == "unsupported" and report["stage"] == "prepare", report
         assert report.get("resource", {}).get("value") in {
             "network_local_ipc_isolation", "network_windows_named_pipe_rules"

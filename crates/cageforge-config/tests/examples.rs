@@ -110,12 +110,69 @@ fn runnable_examples_allow_the_platform_minimal_runtime() {
                 .filesystem()
                 .entries()
                 .iter()
-                .any(|entry| entry.access() == cageforge_policy::AccessMode::Read && matches!(entry.target(), FilesystemTarget::Scope(selector) if selector.is_minimal_scope())),
+                .any(|entry| entry.access() == cageforge_policy::AccessMode::Read && matches!(entry.target(), FilesystemTarget::Scope(selector) if selector.is_runtime_scope())),
             "{} must explicitly allow the platform minimal runtime",
             path.display()
         );
     }
     assert!(checked_smoke, "the host smoke profile must be checked");
+}
+
+#[test]
+fn windows_smoke_uses_acl_for_workspace_writes_with_unix_sockets_disabled() {
+    use cageforge_policy::{
+        AccessMode, NetworkMode, PathSelector, UnixSocketMode, WindowsBackendMode,
+    };
+
+    let profile = Config::from_toml(include_str!("../examples/runnable/windows/smoke.toml"))
+        .unwrap()
+        .resolve_default_for_platform(PlatformId::Windows)
+        .unwrap();
+    assert_eq!(profile.windows_backend(), WindowsBackendMode::Acl);
+    let policy = profile.policy();
+    assert_eq!(policy.network().mode(), NetworkMode::Disabled);
+    assert_eq!(
+        policy.network().unix_socket_mode(),
+        UnixSocketMode::Disabled
+    );
+    let workspace = FilesystemTarget::Scope(PathSelector::workspace_root());
+    assert!(
+        policy
+            .filesystem()
+            .entries()
+            .iter()
+            .any(|entry| entry.target() == &workspace && entry.access() == AccessMode::Write)
+    );
+}
+
+#[test]
+fn cli_examples_with_closed_input_select_acl_only_on_windows() {
+    use cageforge_command::StdioMode;
+    use cageforge_policy::WindowsBackendMode;
+
+    for (name, source) in [
+        ("build", include_str!("../examples/build.toml")),
+        ("log", include_str!("../examples/log.toml")),
+        (
+            "workspace-dev",
+            include_str!("../examples/workspace-development.toml"),
+        ),
+    ] {
+        let config = Config::from_toml(source).unwrap();
+        for (platform, backend) in [
+            (PlatformId::Windows, WindowsBackendMode::Acl),
+            (PlatformId::Linux, WindowsBackendMode::Auto),
+            (PlatformId::Macos, WindowsBackendMode::Auto),
+        ] {
+            let profile = config.resolve_default_for_platform(platform).unwrap();
+            assert_eq!(
+                profile.configured_stdin(),
+                Some(StdioMode::Null),
+                "{name} on {platform:?}"
+            );
+            assert_eq!(profile.windows_backend(), backend, "{name} on {platform:?}");
+        }
+    }
 }
 
 #[test]

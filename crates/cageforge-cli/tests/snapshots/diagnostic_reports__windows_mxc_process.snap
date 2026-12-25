@@ -1,0 +1,29 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_mxc_process] The Windows MXC process operation failed.
+  stage: unknown
+  platform: windows
+  operation: manage_process
+  decision source: operating system
+  native: Win32 5
+
+JSON:
+{
+  "category": "runtime",
+  "code": "windows_mxc_process",
+  "decision_source": "os",
+  "message": "The Windows MXC process operation failed.",
+  "native": [
+    {
+      "code": 5,
+      "domain": "win32"
+    }
+  ],
+  "operation": "manage_process",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "unknown"
+}

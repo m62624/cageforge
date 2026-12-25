@@ -9,7 +9,7 @@ workspace_roots = { "." = true }
 [profiles.build.filesystem]
 mode = "restricted"
 rules = [
-  { target = "minimal", access = "read" },
+  { target = "runtime", access = "read" },
   { target = "workspace-root", access = "write" },
 ]
 
@@ -27,6 +27,10 @@ domains = [
   { pattern = "index.crates.io:443", access = "allow" },
   { pattern = "static.crates.io:443", access = "allow" },
 ]
+
+# Git uses a child process for HTTPS. Keep stdin closed during the build.
+[profiles.build.platforms.windows]
+backend = "acl"
 
 [profiles.build.platforms.windows.network]
 unix_socket_mode = "enabled"

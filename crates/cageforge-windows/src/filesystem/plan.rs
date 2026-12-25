@@ -3,11 +3,13 @@
 //! Complete Windows filesystem lowering before ACL mutation.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
 use std::num::NonZeroUsize;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 
 use cageforge_backend_api::{BackendContractError, PreparedBackendRequest, SandboxBackend};
 use cageforge_path::{NativePathKey, is_within, normalize_lexical_path, paths_equal};
@@ -23,6 +25,14 @@ use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 use crate::ValidatedPathError;
 use crate::filesystem::path::ValidatedPath;
 
+// The context owns an opaque composition identity as well as all resolved
+// roots. Cache exactly one policy per session. Never retain native handles,
+// path existence, ACLs, SDK probe results or user-provided file contents.
+#[derive(Default)]
+pub(crate) struct ContainerScopes(OnceLock<(EffectivePathContext, ScopeDecisions)>);
+
+type ScopeDecisions = BTreeMap<OsString, FilesystemDecision>;
+
 pub(crate) struct FilesystemPlan {
     profile_sha256: String,
     package_policy_sha256: String,
@@ -36,6 +46,9 @@ struct FilesystemPlanCollector<'scope, 'request, B: SandboxBackend> {
     prepared: &'scope PreparedBackendRequest<'request, B>,
     context: &'scope EffectivePathContext,
     glob_scan_max_depth: Option<NonZeroUsize>,
+    container: bool,
+    cached: Option<&'scope ScopeDecisions>,
+    opened: ScopeDecisions,
     pending: BTreeMap<NativePathKey, PendingFilesystemTarget>,
     missing: BTreeMap<(MissingFilesystemTargetKind, NativePathKey), MissingFilesystemTarget>,
     protected_relative_paths: BTreeMap<NativePathKey, PathBuf>,
@@ -95,7 +108,7 @@ pub(crate) enum FilesystemPlanError {
     #[error("Windows filesystem planning does not accept external ownership")]
     ExternalOwnership,
     #[error(
-        "Windows elevated filesystem enforcement requires a readable root or platform-minimal scope"
+        "Windows elevated filesystem enforcement requires a readable root or platform runtime scope"
     )]
     MissingReadablePlatformBase,
     #[error("Windows filesystem planning cannot enforce the conventional Unix /tmp selector")]
@@ -139,6 +152,23 @@ impl FilesystemPlan {
         backend: &B,
         prepared: &PreparedBackendRequest<'request, B>,
     ) -> Result<Self, FilesystemPlanError> {
+        Self::collect(backend, prepared, false, None)
+    }
+
+    pub(crate) fn for_container<'request, B: SandboxBackend>(
+        backend: &B,
+        prepared: &PreparedBackendRequest<'request, B>,
+        cache: Option<&ContainerScopes>,
+    ) -> Result<Self, FilesystemPlanError> {
+        Self::collect(backend, prepared, true, cache)
+    }
+
+    fn collect<'request, B: SandboxBackend>(
+        backend: &B,
+        prepared: &PreparedBackendRequest<'request, B>,
+        container: bool,
+        cache: Option<&ContainerScopes>,
+    ) -> Result<Self, FilesystemPlanError> {
         let sandbox = prepared.sandbox(backend)?;
         if sandbox.filesystem().requirements().mode() == FilesystemMode::External {
             return Err(FilesystemPlanError::ExternalOwnership);
@@ -150,14 +180,26 @@ impl FilesystemPlan {
             prepared,
             context,
             lowering.glob_scan_max_depth(),
+            container,
         );
+        collector.cached = cache
+            .and_then(|scopes| scopes.0.get())
+            .filter(|(bound, _)| bound == context)
+            .map(|(_, decisions)| decisions);
         for layer in lowering.layers() {
             collector.collect_layer(layer)?;
         }
         for scan in lowering.glob_scans(context) {
             collector.collect_glob(&scan)?;
         }
-        collector.finish()
+        let opened = std::mem::take(&mut collector.opened);
+        let plan = collector.finish()?;
+        if let Some(scopes) = cache
+            && scopes.0.get().is_none()
+        {
+            let _ = scopes.0.set((context.clone(), opened));
+        }
+        Ok(plan)
     }
 
     pub(crate) fn profile_sha256(&self) -> &str {
@@ -187,12 +229,16 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
         prepared: &'scope PreparedBackendRequest<'request, B>,
         context: &'scope EffectivePathContext,
         glob_scan_max_depth: Option<NonZeroUsize>,
+        container: bool,
     ) -> Self {
         Self {
             backend,
             prepared,
             context,
             glob_scan_max_depth,
+            container,
+            cached: None,
+            opened: BTreeMap::new(),
             pending: BTreeMap::new(),
             missing: BTreeMap::new(),
             protected_relative_paths: BTreeMap::new(),
@@ -219,29 +265,41 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
                         return Err(FilesystemPlanError::SlashTmpScope);
                     }
                     for path in self.context.resolve(selector) {
-                        let decision = self
-                            .prepared
-                            .filesystem_access_for_path(self.backend, &path)?;
+                        // Both layers often refer to the same literal scope.
+                        // Only a successful open in this command can stand in
+                        // for another open. Missing paths retain per-rule handling.
+                        let key = path.as_os_str();
+                        let opened = self.opened.get(key).copied();
+                        let decision = match opened.or_else(|| self.cached?.get(key).copied()) {
+                            Some(value) => value,
+                            None => self
+                                .prepared
+                                .filesystem_access_for_path(self.backend, &path)?,
+                        };
                         if matches!(
                             decision,
                             FilesystemDecision::Read | FilesystemDecision::Write
                         ) && (selector.is_root_scope()
-                            || selector.is_minimal_scope()
+                            || selector.is_runtime_scope()
                             || is_complete_volume_root(&path))
                         {
                             self.readable_platform_base = true;
                         }
-                        let exists = self.collect_scope(
-                            &path,
-                            rule.missing_path_behavior(),
-                            TargetOrigins {
-                                scope: true,
-                                platform_default: is_windows_platform_default_read_root(
-                                    selector, &path,
-                                ),
-                                ..TargetOrigins::default()
-                            },
-                        )?;
+                        let exists = opened.is_some()
+                            || self.collect_scope(
+                                &path,
+                                rule.missing_path_behavior(),
+                                decision,
+                                TargetOrigins {
+                                    scope: true,
+                                    platform_default: !self.container
+                                        && is_windows_platform_default_read_root(selector, &path),
+                                    ..TargetOrigins::default()
+                                },
+                            )?;
+                        if self.container && exists && opened.is_none() {
+                            self.opened.insert(key.to_owned(), decision);
+                        }
                         if exists && decision == FilesystemDecision::Write {
                             self.collect_read_only_subpaths(&path, rule.read_only_subpaths())?;
                         }
@@ -257,11 +315,12 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
         &mut self,
         path: &Path,
         missing: MissingPathBehavior,
+        decision: FilesystemDecision,
         origins: TargetOrigins,
     ) -> Result<bool, FilesystemPlanError> {
         match fs::symlink_metadata(path) {
             Ok(_) => {
-                self.insert_existing(path, origins)?;
+                self.insert_resolved(path, path, origins, decision)?;
                 Ok(true)
             }
             Err(source)
@@ -367,12 +426,24 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
         let decision = self
             .prepared
             .filesystem_access_for_path(self.backend, policy_path)?;
+        self.insert_resolved(path, policy_path, origins, decision)
+    }
+
+    fn insert_resolved(
+        &mut self,
+        path: &Path,
+        policy_path: &Path,
+        origins: TargetOrigins,
+        decision: FilesystemDecision,
+    ) -> Result<(), FilesystemPlanError> {
         if decision == FilesystemDecision::ExternallyEnforced {
             return Err(FilesystemPlanError::ExternalPath {
                 path: policy_path.to_path_buf(),
             });
         }
-        let validated = if origins.platform_default {
+        let validated = if self.container {
+            ValidatedPath::open_for_container(path)?
+        } else if origins.platform_default {
             ValidatedPath::open_file_for_readback(path)?
         } else {
             ValidatedPath::open_for_acl(path)?
@@ -404,9 +475,9 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
     ) -> Result<(), FilesystemPlanError> {
         let anchor = match kind {
             MissingFilesystemTargetKind::SkippedScope => None,
-            MissingFilesystemTargetKind::ReadOnly | MissingFilesystemTargetKind::Protected => {
-                Some(nearest_existing_ancestor(path, required_root)?)
-            }
+            MissingFilesystemTargetKind::ReadOnly | MissingFilesystemTargetKind::Protected => Some(
+                nearest_existing_ancestor(path, required_root, self.container)?,
+            ),
         };
         let key = (kind, NativePathKey::new(path));
         self.missing
@@ -510,7 +581,7 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
         })
     }
 
-    fn classify_pending(&self) -> Result<Vec<FilesystemPlanTarget>, FilesystemPlanError> {
+    fn classify_pending(&mut self) -> Result<Vec<FilesystemPlanTarget>, FilesystemPlanError> {
         self.validate_pending()?;
         let mut write_roots = Vec::new();
         for pending in self.pending.values() {
@@ -519,7 +590,7 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
             }
         }
         let mut targets = Vec::with_capacity(self.pending.len());
-        for pending in self.pending.values() {
+        for pending in std::mem::take(&mut self.pending).into_values() {
             let path = pending.path.final_path();
             let access = match pending.decision {
                 FilesystemDecision::Write => FilesystemPlanAccess::WriteRoot,
@@ -540,6 +611,7 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
                 }
             };
             let validated = match access {
+                _ if self.container => pending.path,
                 FilesystemPlanAccess::PlatformReadRoot => {
                     ValidatedPath::open_file_for_readback(path)?
                 }
@@ -628,7 +700,7 @@ fn combine_local_decisions(
     }
 }
 
-/// System directories for the opt-in standard runtime. The normal Windows
+/// System directories for the standard runtime. The normal Windows
 /// token and OS DACLs still apply. Never provision grants on these trees.
 #[allow(unsafe_code)]
 pub fn windows_runtime_roots() -> Vec<PathBuf> {
@@ -642,17 +714,40 @@ pub fn windows_runtime_roots() -> Vec<PathBuf> {
         return Vec::new();
     }
     let system = PathBuf::from(std::ffi::OsString::from_wide(&buf[..len]));
-    let mut paths = ["System32", "SysWOW64", "Microsoft.NET", "Fonts", "WinSxS"]
-        .map(|name| system.join(name))
-        .to_vec();
-    if let Some(root) = system.parent() {
-        paths.extend(["Program Files", "Program Files (x86)"].map(|name| root.join(name)));
+    use windows_sys::Win32::UI::Shell::{
+        FOLDERID_ProgramFiles, FOLDERID_ProgramFilesCommon, FOLDERID_ProgramFilesCommonX86,
+        FOLDERID_ProgramFilesX86,
+    };
+    let mut paths = [
+        "System32",
+        "SysWOW64",
+        "Microsoft.NET",
+        "Fonts",
+        "WinSxS",
+        "Globalization",
+        "SystemResources",
+    ]
+    .map(|name| system.join(name))
+    .to_vec();
+    for id in [
+        &FOLDERID_ProgramFiles,
+        &FOLDERID_ProgramFilesX86,
+        &FOLDERID_ProgramFilesCommon,
+        &FOLDERID_ProgramFilesCommonX86,
+    ] {
+        if let Ok(path) = crate::setup::state_path::known_directory(id)
+            && path.is_absolute()
+            && path.parent().is_some()
+            && !paths.iter().any(|p| paths_equal(p, &path))
+        {
+            paths.push(path);
+        }
     }
     paths
 }
 
 fn is_windows_platform_default_read_root(selector: &PathSelector, path: &Path) -> bool {
-    if !selector.is_minimal_scope() {
+    if !selector.is_runtime_scope() {
         return false;
     }
     windows_runtime_roots()
@@ -663,6 +758,7 @@ fn is_windows_platform_default_read_root(selector: &PathSelector, path: &Path) -
 fn nearest_existing_ancestor(
     path: &Path,
     required_root: Option<&Path>,
+    container: bool,
 ) -> Result<ValidatedPath, FilesystemPlanError> {
     let mut candidate = path.parent();
     while let Some(parent) = candidate {
@@ -670,6 +766,9 @@ fn nearest_existing_ancestor(
             break;
         }
         match fs::symlink_metadata(parent) {
+            Ok(_) if container => {
+                return ValidatedPath::open_for_container(parent).map_err(Into::into);
+            }
             Ok(_) => return ValidatedPath::open_for_acl(parent).map_err(Into::into),
             Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
                 candidate = parent.parent();
@@ -885,7 +984,8 @@ mod tests {
     use pretty_assertions::{assert_eq, assert_ne};
 
     use super::{
-        FilesystemPlan, FilesystemPlanAccess, FilesystemPlanError, combine_local_decisions,
+        ContainerScopes, FilesystemPlan, FilesystemPlanAccess, FilesystemPlanError,
+        combine_local_decisions,
     };
 
     struct TestBackend {
@@ -908,7 +1008,7 @@ mod tests {
                     BackendCapability::FilesystemScopes,
                     BackendCapability::FilesystemAbsoluteScopes,
                     BackendCapability::FilesystemWorkspaceScopes,
-                    BackendCapability::FilesystemMinimalScopes,
+                    BackendCapability::FilesystemRuntimeScopes,
                     BackendCapability::FilesystemGlobs,
                     BackendCapability::FilesystemGlobScanDepth,
                     BackendCapability::FilesystemReadOnlySubpaths,
@@ -966,11 +1066,11 @@ mod tests {
         std::fs::create_dir_all(&workspace).expect("workspace directory");
         std::fs::write(&secret, b"secret").expect("secret fixture");
         let requested = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
             FilesystemRule::new(absolute(&workspace), AccessMode::Write),
         ]);
         let ceiling = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
             FilesystemRule::new(absolute(&workspace), AccessMode::Write),
             FilesystemRule::new(absolute(&secret), AccessMode::Deny),
         ]);
@@ -991,12 +1091,12 @@ mod tests {
         std::fs::create_dir_all(&minimal).expect("minimal directory");
         std::fs::create_dir_all(&workspace).expect("workspace directory");
         let first = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
             FilesystemRule::new(absolute(&workspace), AccessMode::Write),
         ]);
         let second = FilesystemPolicy::restricted([
             FilesystemRule::new(absolute(&workspace), AccessMode::Write),
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
         ]);
 
         let first = plan(&workspace, &minimal, first.clone(), first);
@@ -1014,7 +1114,7 @@ mod tests {
         std::fs::create_dir(&minimal).unwrap();
         std::fs::create_dir(&workspace).unwrap();
         let rules = [
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
             FilesystemRule::new(absolute(&workspace), AccessMode::Write),
         ];
         let base = FilesystemPolicy::restricted(rules.clone());
@@ -1057,7 +1157,7 @@ mod tests {
         std::fs::create_dir_all(&minimal).expect("minimal directory");
         std::fs::create_dir_all(&workspace).expect("workspace directory");
         let base = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
             FilesystemRule::new(absolute(&workspace), AccessMode::Write),
         ]);
         let extended = base
@@ -1084,7 +1184,7 @@ mod tests {
             .with_read_only_subpath(absolute(&read_only))
             .expect("read-only carve-out");
         let policy = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
             workspace_rule,
             FilesystemRule::new(absolute(&writable), AccessMode::Write),
         ]);
@@ -1118,7 +1218,7 @@ mod tests {
         std::fs::write(&denied, b"denied").expect("denied fixture");
         std::fs::write(&allowed, b"allowed").expect("allowed fixture");
         let policy = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
             FilesystemRule::new(absolute(&workspace), AccessMode::Write),
             FilesystemRule::workspace_glob(
                 "Artifacts/**/{private,{secret,内部}}/[a-c][0-9].{json,toml}",
@@ -1146,6 +1246,62 @@ mod tests {
         requested_filesystem: FilesystemPolicy,
         ceiling_filesystem: FilesystemPolicy,
     ) -> FilesystemPlan {
+        lower(
+            workspace,
+            minimal,
+            requested_filesystem,
+            ceiling_filesystem,
+            None,
+        )
+    }
+
+    #[test]
+    fn container_scope_cache_is_bound_to_one_composed_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("workspace");
+        let runtime = dir.path().join("runtime");
+        let shared = workspace.join("input.txt");
+        std::fs::create_dir(&workspace).unwrap();
+        std::fs::create_dir(&runtime).unwrap();
+        std::fs::write(&shared, "input").unwrap();
+        let policy = |access| {
+            FilesystemPolicy::restricted([
+                FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
+                FilesystemRule::new(absolute(&workspace), AccessMode::Read),
+                FilesystemRule::new(absolute(&shared), access),
+            ])
+        };
+        let cache = ContainerScopes::default();
+        let prepare = |access| {
+            lower(
+                &workspace,
+                &runtime,
+                policy(AccessMode::Read),
+                policy(access),
+                Some(&cache),
+            )
+        };
+        let first = prepare(AccessMode::Read);
+        assert!(cache.0.get().unwrap().1.contains_key(shared.as_os_str()));
+        assert_eq!(
+            target_access(&first, &shared),
+            Some(FilesystemPlanAccess::ReadRoot)
+        );
+        drop(first);
+        let second = prepare(AccessMode::Deny);
+        assert_eq!(
+            target_access(&second, &shared),
+            Some(FilesystemPlanAccess::Deny)
+        );
+    }
+
+    fn lower(
+        workspace: &Path,
+        minimal: &Path,
+        requested_filesystem: FilesystemPolicy,
+        ceiling_filesystem: FilesystemPolicy,
+        cache: Option<&ContainerScopes>,
+    ) -> FilesystemPlan {
         let environment = EnvironmentSpec::inherit_all();
         let requested = SandboxPolicy::new(requested_filesystem, NetworkPolicy::disabled());
         let ceiling = PolicyCeiling::new(
@@ -1169,7 +1325,11 @@ mod tests {
         let prepared = BackendRequest::new(&command, &effective)
             .prepare_for(&backend, &context)
             .expect("prepare backend request");
-        FilesystemPlan::lower(&backend, &prepared).expect("lower filesystem plan")
+        match cache {
+            Some(cache) => FilesystemPlan::for_container(&backend, &prepared, Some(cache)),
+            None => FilesystemPlan::lower(&backend, &prepared),
+        }
+        .expect("lower filesystem plan")
     }
 
     fn target_access(plan: &FilesystemPlan, path: &Path) -> Option<FilesystemPlanAccess> {

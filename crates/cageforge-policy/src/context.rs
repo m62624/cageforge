@@ -18,12 +18,49 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SystemAccess {
     /// Keep the platform's minimum runtime roots.
-    #[default]
     Minimal,
     /// Include additional system tools and libraries for this host.
+    #[default]
     Standard,
     /// Start with no implicit system paths. Supply explicit read rules.
     Custom,
+}
+
+/// Windows execution engine chosen before validating the request.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WindowsBackendMode {
+    /// Prefer MXC when the system supports it. Never retry an incompatible request.
+    #[default]
+    Auto,
+    /// Require Microsoft ProcessContainer support. Use exact paths.
+    /// Proxy needs Windows setup. Only the launched process can use its route.
+    Mxc,
+    /// Use the installed Windows sandbox accounts and ACL journal.
+    Acl,
+}
+
+impl SystemAccess {
+    /// Parse the system path set used in TOML, the CLI and bindings.
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "standard" => Some(Self::Standard),
+            "minimal" => Some(Self::Minimal),
+            "custom" => Some(Self::Custom),
+            _ => None,
+        }
+    }
+}
+
+impl WindowsBackendMode {
+    /// Parse a Windows backend name from a CLI or binding.
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "auto" => Some(Self::Auto),
+            "acl" => Some(Self::Acl),
+            "mxc" => Some(Self::Mxc),
+            _ => None,
+        }
+    }
 }
 
 /// Runtime paths needed to resolve platform-independent policy selectors.

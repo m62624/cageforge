@@ -52,6 +52,14 @@ lists the ignored tests with the same Cargo features and filter used for the
 run. The selection must be nonempty and every selected test must pass.
 New tests matching `helpers::` join their group automatically on supported targets.
 
+The Windows 11 ARM64 job requires MXC in the all-features run. Before ACL
+setup, it checks the selected backend and runs every ignored `windows_mxc::`
+test in the [launch suite](../crates/cageforge/tests/launch/windows_mxc.rs).
+An unavailable MXC backend or an empty test group fails this step.
+For the argument tests, set `CAGEFORGE_WINDOWS_TEST_FIXTURE` to the built
+`cageforge-windows-test-fixture.exe`. The child reports its arguments
+directly to the test through stdout.
+
 To inspect the log profile without running its command, use the Rust example.
 
 ```sh

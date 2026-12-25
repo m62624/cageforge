@@ -2,6 +2,10 @@
 
 //! Portable checks for policy and command selection before native preparation.
 
+#[cfg(all(feature = "config", target_os = "windows"))]
+#[path = "launch/windows_mxc.rs"]
+mod windows_mxc;
+
 use cageforge::{
     Cageforge, EnvironmentBase, FilesystemDecision, LaunchPlan, NetworkDecision, RunError,
     WindowsNamedPipeMode,
@@ -151,7 +155,7 @@ fn builtins_only_grant_the_selected_paths() {
     let root = dir.path();
     for (preset, workspace, dist, target) in [
         (Preset::Minimal, Deny, Deny, Deny),
-        (Preset::ReadOnly, Read, Read, Read),
+        (Preset::Standard, Read, Read, Read),
         (Preset::Workspace, Write, Write, Write),
         (Preset::Build, Read, Write, Read),
     ] {
@@ -255,7 +259,7 @@ fn file_launch_rechecks_the_selected_program_and_never_skips_preflight() {
 }
 
 #[test]
-fn system_roots_are_opt_in_and_custom_respects_explicit_rules() {
+fn standard_runtime_and_custom_paths_respect_explicit_rules() {
     use cageforge::{Sandbox, SystemAccess};
     let temp = tempfile::tempdir().unwrap();
     let plan = |selection| {
@@ -298,7 +302,7 @@ fn runtime_selection_cannot_inherit_a_system_write_rule() {
         r#"
         [profiles.base.filesystem]
         mode = "restricted"
-        rules = [{target="minimal",access="write"}]
+        rules = [{target="runtime",access="write"}]
         [profiles.child]
         inherits = ["base"]
         [profiles.child.runtime]
@@ -319,7 +323,7 @@ fn profile_inherits_system_access_and_can_reset_it() {
         system_access = "standard"
         [profiles.base.filesystem]
         mode = "restricted"
-        rules = [{target="minimal",access="read"}]
+        rules = [{target="runtime",access="read"}]
         [profiles.child]
         inherits = ["base"]
         [profiles.empty]
@@ -497,6 +501,7 @@ fn linux_session_lifetime() {
     let temporary = tempfile::tempdir().unwrap();
     let project = temporary.path().join("work");
     fs::create_dir(&project).unwrap();
+    check_minimal_session(&project);
     let input = temporary.path().join("shared");
     fs::write(&input, "first").unwrap();
     let config = Config::from_toml(include_str!(
@@ -608,6 +613,7 @@ fn linux_session_lifetime() {
 #[cfg(all(
     feature = "config",
     any(
+        target_os = "windows",
         target_os = "macos",
         all(target_os = "linux", feature = "embedded-helpers")
     )
@@ -689,6 +695,9 @@ fn macos_runtime_reads_are_separate_from_executable_mapping() {
         "/Applications",
         "/Users",
         "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/usr/local/etc",
+        "/usr/local/share",
     ] {
         assert_eq!(
             access(&launch, Path::new(path)),
@@ -710,6 +719,7 @@ fn macos_session_lifetime() {
     let project = root.join("project");
     let input = root.join("shared");
     fs::create_dir(&project).unwrap();
+    check_minimal_session(&project);
     fs::write(&input, "approved").unwrap();
     let config = Config::from_toml(include_str!(
         "../../cageforge-config/examples/permission-on-demand.toml"
@@ -794,4 +804,225 @@ fn macos_session_lifetime() {
     sibling.shutdown().unwrap();
     assert!(free.wait().is_err());
     reader.shutdown().unwrap();
+}
+
+// Exercise the exported form used by Python and JVM in each native suite.
+// A denied project must not prevent startup or become readable as a workaround.
+#[cfg(all(
+    feature = "config",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+fn check_minimal_session(project: &Path) {
+    use cageforge::{Config, PlatformId, Preset, Sandbox, WindowsBackendMode};
+    let source = Preset::Minimal.for_windows(WindowsBackendMode::Auto, true, false);
+    let profile = Config::from_toml(&source)
+        .unwrap()
+        .resolve_default_for_platform(PlatformId::current().unwrap())
+        .unwrap();
+    let sandbox = Sandbox::from_profile(&profile, project, None).unwrap();
+    let input = project.join("minimal-private.txt");
+    std::fs::write(&input, "private\n").unwrap();
+    let session = sandbox.start().unwrap();
+    #[cfg(target_os = "windows")]
+    let (ready, read) = {
+        let system = &cageforge::windows_runtime_roots()[0];
+        (
+            session
+                .command(system.join("cmd.exe"))
+                .args(["/d", "/c", "cd"]),
+            session.command(system.join("findstr.exe")).arg("private"),
+        )
+    };
+    #[cfg(not(target_os = "windows"))]
+    let (ready, read) = (
+        session.command("/usr/bin/true"),
+        session.command("/usr/bin/wc").arg("-c"),
+    );
+    assert!(ready.output().unwrap().status.success());
+    let output = read.arg(&input).output().unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    session.shutdown().unwrap();
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn exported_profiles_keep_the_builder_start_directory_and_workspace_access() {
+    use cageforge::{Preset, Sandbox};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for preset in Preset::ALL {
+        let inline = Sandbox::builder()
+            .workspace(root)
+            .preset(preset)
+            .build()
+            .unwrap();
+        let exported = Sandbox::from_profile(&preset.resolve().unwrap(), root, None).unwrap();
+        let a = inline.command("tool").plan().unwrap();
+        let b = exported.command("tool").plan().unwrap();
+        assert_eq!(
+            a.context().current_directory(),
+            b.context().current_directory()
+        );
+        assert_eq!(access(&a, root), access(&b, root));
+        if preset == Preset::Minimal {
+            assert_ne!(b.context().current_directory().unwrap(), root);
+            assert_eq!(access(&b, &root.join("job.log")), FilesystemDecision::Deny);
+            assert_eq!(
+                access(&b, b.context().current_directory().unwrap()),
+                FilesystemDecision::Read
+            );
+        }
+    }
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn runtime_only_profile_uses_runtime_for_a_command_without_a_directory() {
+    use cageforge::{Config, PlatformId, Preset, Sandbox};
+    let dir = tempfile::tempdir().unwrap();
+    let source = format!(
+        "{}\n[profiles.minimal.command]\nprogram = 'tool'\n",
+        Preset::Minimal.toml()
+    );
+    let profile = Config::from_toml(&source)
+        .unwrap()
+        .resolve_default_for_platform(PlatformId::current().unwrap())
+        .unwrap();
+    let runtime = Sandbox::from_profile(&profile, dir.path(), None).unwrap();
+    let plan = runtime.plan(Vec::new()).unwrap();
+    let cwd = plan.context().current_directory().unwrap();
+    assert_ne!(cwd, dir.path());
+    assert_eq!(access(&plan, cwd), FilesystemDecision::Read);
+    assert_eq!(access(&plan, dir.path()), FilesystemDecision::Deny);
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn runtime_only_profile_preserves_explicit_command_directories() {
+    use cageforge::{Config, PlatformId, Preset, Sandbox};
+    let root = tempfile::tempdir().unwrap();
+    let source = format!(
+        "{}\n[profiles.minimal.command]\nprogram = 'tool'\nworking_directory = '.'\n",
+        Preset::Minimal.toml()
+    );
+    let profile = Config::from_toml(&source)
+        .unwrap()
+        .resolve_default_for_platform(PlatformId::current().unwrap())
+        .unwrap();
+    let sandbox = Sandbox::from_profile(&profile, root.path(), None).unwrap();
+    let plan = sandbox.plan(Vec::new()).unwrap();
+    assert_eq!(plan.context().current_directory(), Some(root.path()));
+    assert_eq!(plan.command().working_directory(), Some(Path::new(".")));
+    assert_eq!(access(&plan, root.path()), FilesystemDecision::Deny);
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn exported_system_paths_are_data_and_preserve_the_selected_preset() {
+    use cageforge::{Config, PlatformId, Preset, SystemAccess, WindowsBackendMode};
+    let platform = PlatformId::current().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tools [2] # '用'");
+    let paths = [path.to_str().unwrap().to_owned()];
+    for preset in Preset::ALL {
+        let base = preset.resolve().unwrap();
+        for mode in [
+            None,
+            Some(SystemAccess::Standard),
+            Some(SystemAccess::Minimal),
+            Some(SystemAccess::Custom),
+        ] {
+            let source = preset
+                .configured_toml(WindowsBackendMode::Mxc, false, false, mode, &paths)
+                .unwrap();
+            let profile = Config::from_toml(&source)
+                .unwrap()
+                .resolve_default_for_platform(platform)
+                .unwrap();
+            assert_eq!(
+                profile.system_access(),
+                mode.unwrap_or(base.system_access())
+            );
+            assert_eq!(profile.system_paths(), std::slice::from_ref(&path));
+            assert_eq!(profile.policy(), base.policy());
+            if platform == PlatformId::Windows {
+                assert_eq!(profile.windows_backend(), WindowsBackendMode::Mxc);
+            }
+        }
+    }
+    for paths in [
+        vec!["relative".to_owned()],
+        vec![format!("{}/../outside", paths[0])],
+        vec![paths[0].clone(); 2],
+        vec![format!("{}\0foo", paths[0])],
+    ] {
+        assert!(
+            Preset::Standard
+                .configured_toml(WindowsBackendMode::Auto, false, false, None, &paths)
+                .is_err()
+        );
+    }
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn exported_profiles_preserve_engine_network_and_git_boundaries() {
+    use cageforge::{
+        Config, LocalNetworkAccess, NetworkMode, PlatformId, Preset, SystemAccess,
+        WindowsBackendMode,
+    };
+    for preset in Preset::ALL {
+        let online = matches!(preset, Preset::StandardOnline | Preset::WorkspaceOnline);
+        let expected_access = if preset == Preset::Minimal {
+            SystemAccess::Minimal
+        } else {
+            SystemAccess::Standard
+        };
+        for mode in [
+            WindowsBackendMode::Auto,
+            WindowsBackendMode::Acl,
+            WindowsBackendMode::Mxc,
+        ] {
+            let config = Config::from_toml(&preset.for_windows(mode, true, true)).unwrap();
+            for platform in [PlatformId::Windows, PlatformId::Linux, PlatformId::Macos] {
+                let resolved = config.resolve_default_for_platform(platform).unwrap();
+                assert_eq!(
+                    resolved.windows_backend(),
+                    if platform == PlatformId::Windows {
+                        mode
+                    } else {
+                        WindowsBackendMode::Auto
+                    }
+                );
+                assert_eq!(resolved.system_access(), expected_access);
+                let net = resolved.policy().network();
+                if platform == PlatformId::Windows {
+                    assert_eq!(net.unix_socket_mode(), cageforge::UnixSocketMode::Enabled);
+                }
+                assert_eq!(net.mode() == NetworkMode::Enabled, online);
+                if online {
+                    assert_eq!(net.local_network_access(), LocalNetworkAccess::Allow);
+                }
+            }
+        }
+        let project = tempfile::tempdir().unwrap();
+        let plan = Cageforge::builder()
+            .preset(preset)
+            .workspace(project.path())
+            .build()
+            .unwrap()
+            .command("test")
+            .plan()
+            .unwrap();
+        assert_ne!(
+            access(&plan, &project.path().join(".git/config")),
+            FilesystemDecision::Write
+        );
+        assert_eq!(plan.system_access(), expected_access);
+        assert_eq!(
+            plan.policy().network().mode() == NetworkMode::Enabled,
+            online
+        );
+    }
 }

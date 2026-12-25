@@ -20,7 +20,7 @@
 ## User contract
 
 Without a configuration source, `cageforge-cli run -- PROGRAM [ARGS]` uses
-the built-in `read-only` profile. Never search the workspace for a profile.
+the built-in `standard` profile. Never search the workspace for a profile.
 Use `--preset` or select a trusted file with `--config`, `--saved` or
 `CAGEFORGE_CONFIG`.
 A named `--profile` requires a file. Reject preset overrides together with a
@@ -39,18 +39,24 @@ affect unrelated processes.
 
 ### Built-in profiles
 
-All four built-ins start offline. Pass the program and arguments after
-`--`. The default `read-only` profile reads the workspace and platform
-runtime. Use `minimal` to read only the runtime and start in its system
-directory.
+Each `run` uses OneShot. Use the library API for a Session.
+Pass the program and arguments after `--`.
 
-Use `workspace` to edit files while protecting Git metadata. For builds
-that only need to write to `dist`, create that directory first and
-select `build`.
+The default `standard` profile reads the workspace and system files.
+Use `minimal` for the runtime alone. Use `workspace` to edit files.
+Use `build` to write in an existing `dist` directory.
+These four profiles keep IP networking off. Git metadata stays protected.
+
+Use `standard-online` or `workspace-online` only when the command needs
+direct IP access, including localhost and the local network.
+
+Use `--system-access` with `standard`, `minimal` or `custom` to select system files.
+Repeat `--system-path PATH` to add absolute read paths to a preset.
+For a configuration file, set `runtime.system_paths` in the file.
 
 Run `profile list` to see the names and `profile show build` to inspect a
 policy. To make a profile for your own tools, save the output of
-`cageforge-cli profile export read-only` to a trusted TOML file. Set the
+`cageforge-cli profile export standard` to a trusted TOML file. Set the
 program, environment and paths for your system in that file. Select it
 with `--config PATH` or `--saved NAME`. Select a profile inside that file
 with `--profile NAME`.
@@ -126,6 +132,8 @@ when the caller selects a profile for a launch.
 Report storage and naming failures through `CliError::SavedConfig`.
 
 ### Inspecting a launch
+
+Use `doctor --preset NAME` or `doctor --config PATH` to check the runtime. On Windows, the report includes the requested and selected backend.
 
 Start with `cageforge-cli explain` to preview the default policy. If
 `CAGEFORGE_CONFIG` is set, this previews the selected file instead.

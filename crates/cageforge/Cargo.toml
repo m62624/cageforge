@@ -27,7 +27,7 @@ targets = [
 embedded-helpers = ["cageforge-linux/embedded-helpers", "cageforge-macos/embedded-helpers", "cageforge-windows/embedded-helpers"]
 download-helpers = ["cageforge-linux/download-helpers", "cageforge-macos/download-helpers", "cageforge-windows/download-helpers"]
 default = ["embedded-helpers"]
-config = ["dep:cageforge-config"]
+config = ["dep:cageforge-config", "dep:toml"]
 network-runtime = ["cageforge-network-proxy/runtime"]
 linux-bundled-bubblewrap = ["cageforge-linux/bundled-bubblewrap"]
 
@@ -45,6 +45,7 @@ cageforge-policy-compose.workspace = true
 cageforge-permissions.workspace = true
 sha2.workspace = true
 cageforge-config = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 cageforge-linux.workspace = true
@@ -54,6 +55,9 @@ cageforge-windows.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 cageforge-macos.workspace = true
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+proptest.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

@@ -44,6 +44,7 @@ pub(crate) enum FilesystemRuleKey {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MergedProfile {
+    pub(crate) windows_backend: cageforge_policy::WindowsBackendMode,
     pub(crate) description: Option<String>,
     pub(crate) workspace_roots: BTreeMap<String, bool>,
     pub(crate) filesystem: Option<RawFilesystem>,
@@ -122,6 +123,15 @@ impl ProfileMerger {
     }
 
     fn apply_platform_overlay(&mut self, overlay: &RawPlatformProfile) {
+        if let Some(mode) = overlay.backend {
+            use crate::model::RawWindowsBackend;
+            use cageforge_policy::WindowsBackendMode;
+            self.merged.windows_backend = match mode {
+                RawWindowsBackend::Auto => WindowsBackendMode::Auto,
+                RawWindowsBackend::Mxc => WindowsBackendMode::Mxc,
+                RawWindowsBackend::Acl => WindowsBackendMode::Acl,
+            };
+        }
         if overlay.description.is_some() {
             self.merged.description = overlay.description.clone();
         }
@@ -400,7 +410,7 @@ pub(crate) fn filesystem_rule_key(
         ),
         RawFilesystemTarget::WorkspaceRoot
         | RawFilesystemTarget::Root
-        | RawFilesystemTarget::Minimal
+        | RawFilesystemTarget::Runtime
         | RawFilesystemTarget::Tmpdir
         | RawFilesystemTarget::SlashTmp => {
             FilesystemRuleKey::Selector(rule.target, SelectorKey::Missing)

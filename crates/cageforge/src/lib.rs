@@ -3,7 +3,8 @@
 //! Unified ergonomic facade for Cageforge sandbox execution.
 //!
 //! [`Sandbox`] holds a policy. Use [`Session`] for a series of commands on
-//! Linux, Windows, and macOS. The portable command, policy,
+//! Linux, Windows, and macOS. Use [`OneShot`] for one command.
+//! The portable command, policy,
 //! composition, path, and backend-contract types are re-exported here so an
 //! application can depend on one crate. The native backend is selected
 //! automatically from Rust's `target_os`.
@@ -47,7 +48,7 @@ pub use launch::{
 };
 pub use native::{
     NativeDiagnosticMetadata, PackagedNativeResource, native_diagnostic_metadata,
-    native_diagnostic_report, native_sandbox, packaged_sandbox,
+    native_diagnostic_report, native_sandbox, packaged_sandbox, packaged_sandbox_with_backend,
 };
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub use native::{NativeSandboxConfig, native_sandbox_with};

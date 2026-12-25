@@ -88,7 +88,7 @@ pub(crate) fn execute_inner(
         | Command::Profile { .. }
         | Command::Check(_)
         | Command::Explain(_)
-        | Command::Doctor => None,
+        | Command::Doctor(_) => None,
     };
     if let (Some(recorder), Some(operation)) = (trace.as_deref_mut(), &operation) {
         recorder.record(operation.clone(), TraceOutcome::Started);
@@ -105,7 +105,7 @@ pub(crate) fn execute_inner(
             execute_run(args, Action::Check, trace.as_deref_mut(), presentation)
         }
         #[cfg(feature = "config")]
-        Command::Doctor => crate::inspection::doctor(presentation),
+        Command::Doctor(args) => crate::inspection::doctor(presentation, &args),
         #[cfg(feature = "config")]
         Command::Profile { command } => crate::inspection::profile(command, presentation),
         #[cfg(not(feature = "config"))]
@@ -113,7 +113,7 @@ pub(crate) fn execute_inner(
         | Command::Check(_)
         | Command::Explain(_)
         | Command::Profile { .. }
-        | Command::Doctor => Err(CliError::ConfigFeatureRequired),
+        | Command::Doctor(_) => Err(CliError::ConfigFeatureRequired),
         Command::Helpers {
             command,
             directory,
@@ -305,10 +305,14 @@ fn execute_run(
             }
         })
         .map_err(|error| config.report_error(error))?;
+        #[cfg(target_os = "windows")]
+        let profile = match args.windows_backend.as_deref() {
+            Some(value) => profile.with_windows_backend(crate::inspection::backend_mode(value)?),
+            None => profile,
+        };
         let cwd = std::env::current_dir()?;
-        let minimal = platform_minimal_root(&cwd)?;
         let runtime = observe(&mut trace, TraceOperation::ComposePolicy, || {
-            Sandbox::from_profile(&profile, &cwd, Some(&minimal))
+            Sandbox::from_profile(&profile, &cwd, None)
         })?;
         let digest = (profile.approval().mode() == PermissionMode::Preflight)
             .then(|| config.source_fingerprint(cageforge::sha256_digest));
@@ -331,6 +335,18 @@ fn execute_run(
         argv.push(crate::inspection::probe_program()?);
     }
     let launch = runtime.one_shot().plan(argv)?.terminal();
+    #[cfg(target_os = "windows")]
+    if launch
+        .policy()
+        .filesystem()
+        .entries()
+        .iter()
+        .any(|rule| matches!(rule.target(), cageforge::FilesystemTarget::Glob(_)))
+        && cageforge::WindowsBackend::select_mode(launch.windows_backend())?
+            == cageforge::WindowsBackendMode::Mxc
+    {
+        return Err(cageforge::WindowsBackendError::MxcGlobUnsupported.into());
+    }
     if action == Action::Explain {
         return crate::inspection::explain(
             &launch,
@@ -668,30 +684,6 @@ fn report_uninstall_success(out: &mut impl std::io::Write) -> std::io::Result<()
     }
 }
 
-#[cfg(feature = "config")]
-pub(crate) fn platform_minimal_root(current_directory: &Path) -> Result<PathBuf, CliError> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        let _ = current_directory;
-        Ok(PathBuf::from("/usr"))
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let _ = current_directory;
-        let system_root = std::env::var_os("SystemRoot")
-            .ok_or(CliError::WindowsSystemRootUnavailable)
-            .map(PathBuf::from)?;
-        if !system_root.is_absolute() {
-            return Err(CliError::WindowsSystemRootNotAbsolute { path: system_root });
-        }
-        Ok(system_root.join("System32"))
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    {
-        Ok(current_directory.to_path_buf())
-    }
-}
-
 #[cfg(all(
     feature = "config",
     any(target_os = "linux", target_os = "windows", target_os = "macos",)
@@ -721,6 +713,8 @@ fn execute_native_inner(
         recorder.set_backend(backend);
     }
     let config = crate::inspection::native_config(invocation.launch.gateway().clone())?;
+    #[cfg(target_os = "windows")]
+    let config = config.with_backend(invocation.launch.windows_backend());
     let backend = observe(&mut trace, TraceOperation::InitializeBackend, || {
         cageforge::native_sandbox_with(config)
     })?;

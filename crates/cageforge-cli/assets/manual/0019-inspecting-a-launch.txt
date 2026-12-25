@@ -1,3 +1,6 @@
+Use doctor --preset NAME or doctor --config PATH to check the runtime. On
+Windows, the report includes the requested and selected backend.
+
 Start with {cli} explain to preview the default policy. If
 CAGEFORGE_CONFIG is set, this previews the selected file instead. Use
 explain --config sandbox.toml for a trusted file. Use --preset build for a

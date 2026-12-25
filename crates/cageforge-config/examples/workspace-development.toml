@@ -19,7 +19,7 @@ mode = "restricted"
 glob_scan_max_depth = 8
 additional_protected_paths = [".cargo", ".env"]
 rules = [
-  { target = "minimal", access = "read" },
+  { target = "runtime", access = "read" },
   { target = "workspace-root", access = "write" },
 ]
 
@@ -45,6 +45,10 @@ stderr = "pipe"
 [profiles.workspace-dev.command.timeout]
 mode = "limit"
 milliseconds = 60000
+
+# ACL lets the CLI close stdin and keep terminal output.
+[profiles.workspace-dev.platforms.windows]
+backend = "acl"
 
 # The Windows sandbox token and each pipe ACL govern named-pipe access.
 [profiles.workspace-dev.platforms.windows.local_ipc]

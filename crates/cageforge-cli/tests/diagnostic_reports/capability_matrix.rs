@@ -40,7 +40,7 @@ matrix! {
     FilesystemAbsoluteScopes => "Filesystem policy",
     FilesystemWorkspaceScopes => "Filesystem policy",
     FilesystemRootScopes => "Filesystem policy",
-    FilesystemMinimalScopes => "Filesystem policy",
+    FilesystemRuntimeScopes => "Filesystem policy",
     FilesystemTmpdirScopes => "Filesystem policy",
     FilesystemConventionalTemporaryScopes => "Filesystem policy",
     FilesystemGlobs => "Filesystem policy",

@@ -67,6 +67,10 @@ pub enum RunError {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RuntimeInputError {
+    /// The selected Windows engine cannot enforce the resolved profile.
+    #[cfg(target_os = "windows")]
+    #[error(transparent)]
+    Windows(Box<crate::WindowsBackendError>),
     /// Lexical validation of a workspace root failed.
     #[error("workspace root: {0}")]
     WorkspaceRoot(#[from] cageforge_path::PathResolutionError),
@@ -167,6 +171,8 @@ impl RuntimeInputError {
     /// attached only when that operation actually identified it.
     pub fn diagnostic_report(&self) -> DiagnosticReport {
         match self {
+            #[cfg(target_os = "windows")]
+            Self::Windows(source) => source.diagnostic_report(),
             Self::WorkspaceRoot(source) => {
                 let mut report = source.diagnostic_report();
                 report.field = Some("workspace_roots".to_owned());

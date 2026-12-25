@@ -17,14 +17,20 @@ pub(super) fn run() -> Result<(), String> {
         .ok_or("invalid nesting level")?;
     let private = args.next().ok_or("missing private file")?;
     let url = args.next().ok_or("missing test URL")?;
-    check(level, &private, &url).map_err(|error| format!("nested cmd level {level}: {error}"))?;
+    let names = match args.next().as_deref() {
+        None => false,
+        Some(arg) if arg == "--shell-names" => true,
+        _ => return Err("invalid shell lookup mode".into()),
+    };
+    check(level, &private, &url, names)
+        .map_err(|error| format!("nested cmd level {level}: {error}"))?;
     if level == 0 {
         println!("verified");
     }
     Ok(())
 }
 
-fn check(level: u8, private: &OsStr, url: &OsStr) -> io::Result<()> {
+fn check(level: u8, private: &OsStr, url: &OsStr, names: bool) -> io::Result<()> {
     let windows =
         std::env::var_os("SystemRoot").ok_or_else(|| io::Error::other("missing SystemRoot"))?;
     let root = Path::new(&windows)
@@ -40,9 +46,12 @@ fn check(level: u8, private: &OsStr, url: &OsStr) -> io::Result<()> {
     }
     let system = Path::new(&windows).join("System32");
     let cmd = system.join("cmd.exe");
+    // Only the disposable test workspace contains the staged executable.
+    // MXC supports shell lookup by name. Keep absolute shell paths for ACL.
+    let curl = system.join("curl.exe");
     let response = Command::new(&cmd)
         .args(["/d", "/c"])
-        .arg(system.join("curl.exe"))
+        .arg(if names { Path::new("curl.exe") } else { &curl })
         .args(["-q", "--noproxy", "*", "-fsS", "--max-time", "5"])
         .arg(url)
         .output()?;
@@ -57,17 +66,26 @@ fn check(level: u8, private: &OsStr, url: &OsStr) -> io::Result<()> {
     let exe = std::env::current_exe()?;
     let mut child = if level.is_multiple_of(2) {
         let mut shell = Command::new(cmd);
-        shell.args(["/d", "/c"]).arg(exe);
+        let target = if names {
+            exe.file_name()
+                .ok_or_else(|| io::Error::other("no fixture name"))?
+        } else {
+            exe.as_os_str()
+        };
+        shell.args(["/d", "/c"]).arg(target);
         shell
     } else {
         Command::new(exe)
     };
-    let status = child
+    child
         .arg("--nested-cmd")
         .arg((level + 1).to_string())
         .arg(private)
-        .arg(url)
-        .status()?;
+        .arg(url);
+    if names {
+        child.arg("--shell-names");
+    }
+    let status = child.status()?;
     if !status.success() {
         return Err(io::Error::other(format!("nested child exited {status}")));
     }

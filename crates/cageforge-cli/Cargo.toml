@@ -23,6 +23,7 @@ license = false
 eula = false
 
 [package.metadata.dist]
+include = ["../../THIRD_PARTY_NOTICES.md"]
 dist = true
 all-features = true
 

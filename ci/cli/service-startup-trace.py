@@ -323,9 +323,13 @@ def check_stream_presentation(workspace, service, profile):
         ]:
             path = Path(output_dir) / f"{fmt}-{separate}.trace"
             options = ["--diagnostic-file", path] if separate else []
+            # Windows Server selects ACL in Auto. Exercise its JSON warning
+            # separately from the single-report checks with the explicit ACL profile.
+            auto_acl = fmt == "json" and OS == "windows" and sys.getwindowsversion().product_type == 3
+            backend = ["--windows-backend", "auto"] if auto_acl else []
             result = subprocess.run(
                 [CLI, flag, "--diagnostic-format", fmt, "--color", color,
-                 *options, "run", "--config", profile, "--approve", "--", service, "--stdio"],
+                 *options, "run", *backend, "--config", profile, "--approve", "--", service, "--stdio"],
                 cwd=workspace, input=b"stdio fixture\n", capture_output=True, timeout=60,
             )
             assert result.returncode == 7, (fmt, result.returncode, result.stderr)
@@ -346,7 +350,12 @@ def check_stream_presentation(workspace, service, profile):
                 # A nonzero child status is a result, not a Cageforge failure.
                 assert b"\x1b[38;5;214mcompleted\x1b[0m" in trace, trace
             if fmt == "json":
-                record = json.loads(trace)
+                if auto_acl:
+                    warning, record = map(json.loads, trace.splitlines())
+                    assert warning["severity"] == "warning" and warning["code"] == "windows_legacy_acl"
+                    assert warning["message"]
+                else:
+                    record = json.loads(trace)
                 assert record["kind"] == "diagnostic_trace"
                 exits = [e for e in record["events"] if e["operation"] == "workload_exit"]
                 assert len(exits) == 1 and exits[0]["exit_code"] == 7

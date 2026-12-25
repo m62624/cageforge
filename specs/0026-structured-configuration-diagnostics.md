@@ -24,7 +24,8 @@ access.
 
 Use `--diagnostic-file PATH` if you need to separate reports from the
 program's own stderr. A program can print text that looks like a report.
-Read the code and stage from the separate JSON report in automation.
+With `--diagnostic-format json`, read one JSON object per line. A launch
+warning can precede the report or trace. Check the report's code and stage.
 
 ## Recording a live trace
 

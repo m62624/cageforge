@@ -18,7 +18,7 @@ args = ["cageforge-runtime-root-smoke"]
 
 [profiles.runtime.platforms.macos.filesystem]
 rules = [
-  { target = "minimal", access = "read" },
+  { target = "runtime", access = "read" },
   { target = "absolute", path = "/tmp/cageforge-runtime-executable-root", access = "read" },
 ]
 

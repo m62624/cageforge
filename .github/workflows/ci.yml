@@ -1039,7 +1039,7 @@ jobs:
           cargo build --locked -p cageforge-windows --bins -p cageforge-cli
           cli=target/debug/cageforge-cli.exe
           profile=crates/cageforge-config/examples/runnable/windows/smoke.toml
-          if "$cli" --color never run --approve --config "$profile" > first-run.out 2> first-run.err; then
+          if "$cli" --color never run --windows-backend acl --approve --config "$profile" > first-run.out 2> first-run.err; then
             echo "A sandbox run succeeded before setup"
             exit 1
           fi
@@ -1047,6 +1047,18 @@ jobs:
           grep -Fq 'cageforge-cli setup install' first-run.err
           grep -Fq 'windows_setup_missing' first-run.err
           test ! -s first-run.out
+      - name: Run native MXC tests before ACL setup
+        if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
+        timeout-minutes: 10
+        env:
+          RUST_TEST_THREADS: '1'
+          CAGEFORGE_WINDOWS_TEST_FIXTURE: ${{ github.workspace }}\target\debug\cageforge-windows-test-fixture.exe
+        run: |
+          set -euo pipefail
+          target/debug/cageforge-cli.exe --color never doctor | tr -d '\r' | tee mxc-doctor.txt
+          grep -Fxq 'MXC: available' mxc-doctor.txt
+          grep -Fxq 'Selected backend: Mxc' mxc-doctor.txt
+          bash ci/checks/test-ignored-group.sh -p cageforge --features config --test launch windows_mxc::
       - name: Check helper cache ownership from PowerShell before setup
         if: matrix.feature_mode == 'all-features'
         shell: pwsh
@@ -1142,6 +1154,21 @@ jobs:
       - name: Run network configuration examples on Windows with PSEC
         if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
         run: python ci/cli/config-examples.py target/debug/cageforge-cli.exe network
+      - name: Check removal of both Windows proxy receivers
+        if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
+        shell: pwsh
+        run: |
+          $cli = 'target/debug/cageforge-cli.exe'
+          $names = @(Get-NetFirewallRule -ErrorAction Stop | Where-Object {
+            $_.DisplayName -match '^Cageforge\.[a-f0-9]{16}\.(mxc-peer|proxy-peer)$'
+          } | Select-Object -ExpandProperty DisplayName)
+          if ($names.Count -ne 2 -or !($names -match '\.mxc-peer$') -or !($names -match '\.proxy-peer$')) {
+            throw 'Expected one ACL receiver rule and one MXC receiver rule'
+          }
+          & $cli setup uninstall
+          if ($LASTEXITCODE) { throw 'Windows setup cleanup failed' }
+          $remaining = Get-NetFirewallRule -ErrorAction Stop | Where-Object { $_.DisplayName -in $names }
+          if ($remaining) { throw 'A receiver rule remains after uninstall' }
       - name: Upload Windows native test report
         if: ${{ failure() && hashFiles('test-reports/**') != '' }}
         uses: actions/upload-artifact@v7

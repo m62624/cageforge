@@ -25,6 +25,7 @@ mod firewall_contract;
 mod helpers;
 mod kernel_file;
 mod local_ipc;
+mod mxc;
 mod named_capability;
 mod native_strings;
 mod net_api_strings;
@@ -44,6 +45,7 @@ pub use backend::WindowsBackend;
 pub use cageforge_backend_api::{
     HelperError, HelperFile, HelperManager, HelperSource, HelperStatus, NativeHelpers,
 };
+pub use cageforge_policy::WindowsBackendMode;
 pub use config::{
     CommandRunnerSource, SetupHelperSource, WindowsBackendConfig, WindowsSetupConfig,
     WindowsStateDirectorySource,
@@ -59,6 +61,7 @@ pub use error::{
 pub use filesystem::plan::windows_runtime_roots;
 pub use helpers::helpers;
 
+pub use mxc::WindowsMxcSupport;
 pub use process::WindowsChild;
 pub use runner::protocol::{
     WindowsRunnerFailure, WindowsRunnerFailureCode, WindowsRunnerFailureStage,

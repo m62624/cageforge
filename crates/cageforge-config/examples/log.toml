@@ -6,7 +6,7 @@ workspace_roots = { "." = true }
 [profiles.errors.filesystem]
 mode = "restricted"
 rules = [
-  { target = "minimal", access = "read" },
+  { target = "runtime", access = "read" },
   { target = "workspace-root", access = "read" },
 ]
 
@@ -17,6 +17,10 @@ mode = "disabled"
 program = "/usr/bin/grep"
 args = ["-n", "error", "job.log"]
 stdio.stdin = "null"
+
+# ACL lets the CLI close stdin and keep terminal output.
+[profiles.errors.platforms.windows]
+backend = "acl"
 
 # On Windows, use the system search tool and Windows pipe permissions.
 [profiles.errors.platforms.windows.command]

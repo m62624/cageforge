@@ -56,10 +56,17 @@ fn platform_root(current_directory: &Path) -> PathBuf {
 }
 
 pub(crate) fn platform_minimal_root(current_directory: &Path) -> PathBuf {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
         let _ = current_directory;
         PathBuf::from("/usr")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = current_directory;
+        // The loader has separate Seatbelt rules. Granting the parent
+        // here would include unrelated user installations under /usr/local.
+        PathBuf::from("/usr/bin")
     }
     #[cfg(target_os = "windows")]
     {
@@ -85,6 +92,11 @@ fn standard_paths() -> Vec<PathBuf> {
         [
             "/sbin",
             "/etc/ssl/certs",
+            "/etc/ld.so.cache",
+            "/etc/ld.so.conf",
+            "/etc/ld.so.conf.d",
+            "/etc/localtime",
+            "/etc/os-release",
             "/nix/store",
             "/run/current-system/sw",
         ]
@@ -96,7 +108,12 @@ fn standard_paths() -> Vec<PathBuf> {
             path.canonicalize().is_ok_and(|target| {
                 target == *path
                     || (path == Path::new("/sbin") && target == Path::new("/usr/sbin"))
-                    || target.starts_with("/nix/store")
+                    || (path == Path::new("/etc/os-release")
+                        && target == Path::new("/usr/lib/os-release"))
+                    || (path == Path::new("/etc/localtime")
+                        && target.starts_with("/usr/share/zoneinfo"))
+                    || (path == Path::new("/run/current-system/sw")
+                        && target.starts_with("/nix/store"))
             })
         })
         .collect()
@@ -113,6 +130,11 @@ fn standard_paths() -> Vec<PathBuf> {
             "/usr/share",
             "/System/Library/Frameworks",
             "/System/Library/PrivateFrameworks",
+            "/System/Library/SubFrameworks",
+            "/System/Library/CoreServices",
+            "/System/Library/Extensions",
+            "/Library/Apple",
+            "/Library/Filesystems/NetFSPlugins",
             "/opt/homebrew/lib",
             "/usr/local/lib",
             "/private/etc/ssl/certs",
@@ -151,7 +173,7 @@ pub(crate) fn runtime_context(
     }
     if access == crate::SystemAccess::Standard {
         for path in standard_paths() {
-            if path.is_dir() {
+            if path.is_dir() || path.is_file() {
                 context = context.with_minimal_path(path)?;
             }
         }

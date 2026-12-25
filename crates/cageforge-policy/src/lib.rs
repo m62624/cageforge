@@ -33,7 +33,7 @@ mod policy;
 
 pub use access::AccessMode;
 pub use access::FilesystemDecision;
-pub use context::{PathResolutionContext, SystemAccess};
+pub use context::{PathResolutionContext, SystemAccess, WindowsBackendMode};
 pub use error::{PolicyDiagnosticMetadata, PolicyError};
 pub use filesystem::FilesystemMode;
 pub use filesystem::FilesystemPolicy;

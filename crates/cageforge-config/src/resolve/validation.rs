@@ -37,6 +37,13 @@ pub(super) fn validate_raw_config(config: &RawConfig) -> Result<(), ConfigError>
         validate_runtime(name, profile.runtime.as_ref(), None)?;
         validate_workspace_roots(name, &profile.workspace_roots, native_dialect)?;
         for (platform, overlay) in &profile.platforms {
+            if overlay.backend.is_some() && *platform != PlatformId::Windows {
+                return Err(invalid_value(
+                    name,
+                    "backend",
+                    "backend is only valid under platforms.windows",
+                ));
+            }
             let dialect = path_dialect(Some(*platform));
             validate_policy_duplicates(
                 name,

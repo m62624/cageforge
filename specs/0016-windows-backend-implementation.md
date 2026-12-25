@@ -1,6 +1,37 @@
 # Specification 0016: Windows Backend Implementation
 
-On Windows, `WindowsBackend` requires administrator-provisioned sandbox accounts. It accepts only a prepared request bound to the same backend.
+A backend accepts only a prepared request bound to that instance.
+Select the engine once, before checking the policy.
+
+## Engine selection
+
+The default `auto` selects MXC on a supported Windows host with the required
+ProcessContainer APIs and path denials. An unsupported host selects ACL.
+An explicit choice requires that engine. A failed probe or policy check
+stops the launch. Never retry a command on another engine.
+
+[MXC](../crates/cageforge-windows/src/mxc.rs) uses the Microsoft SDK and
+the current user. Each command gets its own ProcessContainer. Check the
+effective paths, volume restrictions, environment and network policy before
+creation. Reject filesystem globs before scanning. Require a successful
+SDK check without DACL augmentation. Ordinary MXC commands do not open the
+ACL journal. A local path grant never overrides a Windows access denial.
+
+A session may reuse exact path decisions from the same composed policy and
+resolved roots. Reopen paths on every command. Check missing and protected
+paths again. Never cache file handles or file contents between commands.
+A temporary grant uses a separate context.
+
+For Proxy, run the pinned receiver in a separate AppContainer under the same
+account as the MXC client. Check its Job and package SID before resume.
+Set `allowedProxyPeer` to that profile. Keep host loopback and general egress disabled.
+Bind the gateway to the receiver port. Admit only the live SDK process
+after TCP owner, creation time, package and process handle checks.
+The SDK does not expose the Job. Descendants cannot use this route.
+An unregistered client has no route.
+
+The following installation and recovery rules apply to ACL. This engine
+requires administrator-provisioned sandbox accounts.
 
 - Verify installation, identity and effective firewall state before launch. Never fall back to the caller's token.
 - Use a restricted filesystem policy and an explicit Windows pipe decision.
@@ -21,9 +52,18 @@ On Windows, `WindowsBackend` requires administrator-provisioned sandbox accounts
 
 ## First run
 
+The standard-online and workspace-online profiles delegate named pipes
+and Unix sockets to Windows. Both profiles allow direct IP access.
+MXC enables both directions of private network communication in Direct mode.
+On Windows, `--windows-backend auto` checks the host first. It selects MXC
+when supported and ACL otherwise. Use `mxc` or `acl` to require an engine.
+A policy error stops the launch. MXC requires exact paths for filesystem rules.
+Only ACL supports filesystem glob patterns. Use `--acl-warning never` to
+hide the automatic ACL performance warning.
+
 Installing the CLI with MSI, PowerShell or a ZIP puts the programs on disk.
-Run `cageforge-cli setup install` once as the Windows user who will launch
-sandboxes. Check the administrator prompt before approving it. Setup creates
+For ACL or the MXC proxy, run `cageforge-cli setup install` once
+as the Windows user who will launch sandboxes. Check the administrator prompt before approving it. Setup creates
 or repairs local accounts, file permissions, firewall rules, protected
 resources and the installation marker for that user.
 
@@ -31,7 +71,7 @@ Both `cageforge-cli setup status` and `cageforge-cli doctor` inspect the
 installation without elevation or recovery. A successful status query can
 report missing or stale resources. Use `check` with your intended policy
 to test native preparation.
-Ordinary runs verify setup without prompting for administrator rights.
+ACL runs verify setup without prompting for administrator rights.
 
 After an upgrade or a stale setup report, stop all sandboxes and retry
 `setup install`. The same user and state directory reuse one installation.
@@ -314,13 +354,12 @@ Offline setup must prove all of the following:
 - local policy is effective rather than overridden or partially applied by
   Group Policy.
 
-Proxy routing uses one process-wide listener on `127.0.0.1` for HTTP and SOCKS5.
-The HTTP and SOCKS5 proxy URLs use different schemes and the same setup port.
-Commands launched for the same offline account and port name the same receiver
-AppContainer. Its inbound firewall rule requires that package SID, the offline
-account, the installed runner executable, and the exact IPv4 loopback address
+Each engine shares one process-wide HTTP and SOCKS5 listener on `127.0.0.1`.
+ACL uses the offline account and MXC uses the setup owner.
+Each inbound rule requires the matching package SID, account, port,
+installed runner executable and exact IPv4 loopback address
 at both ends. The executable filter uses the verified long path, including
-when Windows supplies a short temporary-directory alias. Setup verifies those scopes and removes the rule on uninstall.
+when Windows supplies a short temporary-directory alias. Setup verifies those scopes and removes both rules on uninstall.
 The offline-account runner launches the receiver suspended in a dedicated
 owner-controlled Job. The owner checks Job membership and the runner checks
 the receiver's package SID before it resumes. The receiver binds the setup
@@ -373,8 +412,9 @@ setup cannot reuse that port while the old ingress may still accept traffic.
 The registry retains only a weak reference, so a dropped backend cannot keep a
 confirmed-stopped ingress runtime alive across uninstall or reinstall.
 
-Setup derives the owner's single ingress port from its state root and persists it
-in the registered user-port range below
+Setup derives a port pair from the state root. It stores the even ACL port.
+MXC uses the next port. The offline account remains blocked on that port.
+Both ports are in the registered user-port range below
 Windows' default dynamic client-port range (`49152..=65535`). This avoids
 collisions with OS-reserved ephemeral ports. If an exact selected port is
 already unavailable, ingress startup returns a typed bind error; it does not

@@ -123,7 +123,7 @@ fn build_filesystem_rule(
         RawFilesystemTarget::Workspace
         | RawFilesystemTarget::WorkspaceRoot
         | RawFilesystemTarget::Root
-        | RawFilesystemTarget::Minimal
+        | RawFilesystemTarget::Runtime
         | RawFilesystemTarget::Tmpdir
         | RawFilesystemTarget::SlashTmp => {
             if raw.pattern.is_some() {
@@ -250,9 +250,9 @@ fn build_selector(
             reject_path()?;
             Ok(PathSelector::root())
         }
-        RawFilesystemTarget::Minimal => {
+        RawFilesystemTarget::Runtime => {
             reject_path()?;
-            Ok(PathSelector::minimal())
+            Ok(PathSelector::runtime())
         }
         RawFilesystemTarget::Tmpdir => {
             reject_path()?;

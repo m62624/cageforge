@@ -1,12 +1,12 @@
 # Specification 0018: Cageforge Facade Crate
 
-Use `cageforge` to embed the native sandbox in Rust. Start with
-`Cageforge::command` for a single command or `Cageforge::builder` for a reusable policy. Enable
-`config` and use [profile resolution](#resolve-a-profile) to load TOML.
+Use `cageforge` to embed the native sandbox in Rust. Build a policy with
+`Sandbox::builder()`. Call `start()` for a session or `one_shot()` for one command.
+Enable `config` and use [profile resolution](#resolve-a-profile) to load TOML.
 The [example](../crates/cageforge/examples/profile.rs) builds a request
 without starting a child.
 
-- Cargo selects one backend from the compilation target. There is no OS feature switch.
+- Cargo selects the platform at compile time. Windows selects MXC or ACL before launch.
 - `native_sandbox` uses host defaults. `native_sandbox_with` takes the native configuration.
 - `packaged_sandbox` accepts an absolute resource directory and gateway configuration.
 - Each launch creates a separate boundary. Sharing a backend shares no grants.
@@ -15,6 +15,7 @@ without starting a child.
 | --- | --- |
 | [`cageforge/lib.rs`](../crates/cageforge/src/lib.rs) | Public exports |
 | [`cageforge/launch.rs`](../crates/cageforge/src/launch.rs) | Commands, plans and synchronous launches |
+| [`cageforge/session.rs`](../crates/cageforge/src/session.rs) | Session lifecycle and one-shot commands |
 | [`cageforge/runtime.rs`](../crates/cageforge/src/runtime.rs) | Host paths and composition |
 | [`cageforge/preset.rs`](../crates/cageforge/src/preset.rs) | Built-in policies and file selection |
 | [Built-in TOML profiles](../crates/cageforge/assets/profiles/) | Static inputs for export and policy resolution |
@@ -38,13 +39,17 @@ Use `sandbox.one_shot()` for a single independent command. Its launch consumes
 the selection. `Command::spawn` returns `Child`. `Command::output` returns `Output`.
 `NativeBackend` selects the implementation for this OS.
 
-`SystemAccess::Minimal` selects the existing runtime roots. `Standard` adds
-system tools. `Custom` starts with no implicit system paths. Add absolute
+The default `SystemAccess::Standard` includes system tools. `Minimal` keeps only the basic runtime roots. `Custom` starts with no implicit system paths. Add absolute
 paths with `system_read`. Profiles select the same set through
 `runtime.system_access` and `runtime.system_paths`. A new mode or a new list
 resets inherited additions. The runtime selector must grant read access.
 Keep workspace rules, executable mapping, network access and explicit denials
 separate. Never infer more access from program arguments.
+Use `Preset::configured_toml` to apply runtime options to the selected
+preset. Preserve the base profiles and validate the result before export.
+If a profile grants only runtime reads and sets no working directory,
+start in the runtime directory. Keep the original workspace roots. An explicit
+command directory must pass the usual access check.
 
 `Cageforge::command` starts with core environment variables, read access to
 the platform runtime and current workspace, no writes and no network access.
@@ -52,10 +57,12 @@ Relative rules resolve against the selected workspace. A builder creates an
 immutable sandbox. Commands on that sandbox can replace argv but cannot add
 permissions. Keep policy, context, command and gateway together for launch.
 
-With the `config` feature, `Preset` selects a general access policy
-(`Minimal`, `ReadOnly`, `Workspace` or `Build`). Built-ins supply no command
-template. To define a program and environment for a toolchain, use a trusted
-TOML file and select it with `Cageforge::from_file(path)?.profile(name)?`.
+With the `config` feature, `Preset` selects a built-in policy. The CLI defaults
+to `Standard`. It disables IP access, as do `Minimal`, `Workspace` and `Build`.
+`StandardOnline` and `WorkspaceOnline` allow IP access, including localhost
+and the local network. Built-ins supply no command template. To specify a
+program and its environment, use a trusted TOML file and select a profile
+with `Cageforge::from_file(path)?.profile(name)?`.
 
 `output` closes stdin, drains both pipes concurrently and retains at most
 1 MiB per stream. Report truncation separately for each stream. `status` uses
@@ -69,8 +76,8 @@ profiles requiring host approval. Hosts issuing grants use the explicit
 preflight API below. Grant identity must cover the actual selected executable
 and the same document bytes that were parsed.
 
-`Command::plan` and `Sandbox::plan` bind the selected command
-to its original paths and host ceiling. `LaunchPlan::preflight` requests the
+Use `Session::plan` or `OneShot::plan` to bind a command to its original
+paths and host ceiling. `LaunchPlan::preflight` requests the
 actual program, including replacements. `into_authorized` validates a grant
 against a freshly derived request and returns `AuthorizedLaunch`. The
 authorized object owns the command, effective policy and context. The host
@@ -79,9 +86,12 @@ The program grant covers an executable. Hosts that restrict arguments must
 review the complete command separately.
 
 `SandboxBuilder::build_with` accepts native helper settings from a trusted
-host. The runtime retains its gateway settings. On Windows, explicit
-`windows_os_pipes` and, for networked commands, `windows_os_sockets` opt
-into operating-system enforcement. Inline flags never relax a bound runtime.
+host. The runtime retains its gateway settings. On Windows, `Auto` selects
+MXC when available. MXC rejects filesystem globs before launch. Only ACL
+supports them. Use `windows_os_pipes` to accept Windows pipe permissions.
+For IP access or writable MXC paths, use `windows_os_sockets` to accept
+Windows socket permissions. This option alone does not enable IP access.
+Inline flags never relax a bound runtime.
 
 ## Cargo features and dependency boundaries
 

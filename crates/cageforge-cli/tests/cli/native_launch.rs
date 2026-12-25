@@ -110,7 +110,18 @@ fn command_and_facade() {
             );
         }
     }
+    #[cfg(not(windows))]
     let colored = cli("doctor").args(["--color", "always"]).output().unwrap();
+    // A healthy MXC host can have no ACL installation. Check the color of
+    // the selected command's success, independent of optional setup status.
+    #[cfg(windows)]
+    let colored = cli("check")
+        .args(["--color", "always"])
+        .args(OPTIONS)
+        .args(["--", PROGRAM])
+        .args(OUTPUT)
+        .output()
+        .unwrap();
     assert!(colored.status.success(), "{colored:?}");
     assert!(String::from_utf8_lossy(&colored.stdout).contains("\x1b[32mOK\x1b[0m"));
     let child = cli("run")
@@ -135,10 +146,10 @@ fn command_and_facade() {
         command.current_dir(path);
         command
     };
-    let policy = cageforge::Preset::ReadOnly.toml();
+    let policy = cageforge::Preset::Standard.toml();
     #[cfg(windows)]
     let policy = format!(
-        "{policy}\n[profiles.read-only.platforms.windows.local_ipc]\nwindows_named_pipe_mode = \"os_policy\"\n"
+        "{policy}\n[profiles.standard.platforms.windows.local_ipc]\nwindows_named_pipe_mode = \"os_policy\"\n"
     );
     fs::write(path.join("trusted.toml"), policy).unwrap();
     let save = saved_cli()
@@ -166,9 +177,29 @@ fn command_and_facade() {
     assert!(!denied_write.status.success(), "{denied_write:?}");
     assert!(!marker.exists());
 
-    for action in ["check", "explain", "run"] {
-        let result = cli(action)
+    #[cfg(windows)]
+    if cageforge::WindowsBackend::select_mode(cageforge::WindowsBackendMode::Auto).unwrap()
+        == cageforge::WindowsBackendMode::Mxc
+    {
+        let strict = cli("check")
             .args(OPTIONS)
+            .args(["--write", "dist", "--", PROGRAM])
+            .args(COPY)
+            .output()
+            .unwrap();
+        assert!(!strict.status.success());
+        assert!(
+            String::from_utf8_lossy(&strict.stderr).contains("MXC cannot isolate Unix sockets"),
+            "{strict:?}"
+        );
+        assert!(!marker.exists());
+    }
+    for action in ["check", "explain", "run"] {
+        let mut write = cli(action);
+        write.args(OPTIONS);
+        #[cfg(windows)]
+        write.arg("--windows-os-sockets");
+        let result = write
             .args(["--write", "dist", "--", PROGRAM])
             .args(COPY)
             .output()
