@@ -66,8 +66,8 @@ pub use process::{
 pub use setup::{
     Java_ai_cageforge_NativeBridge_nativeWindowsInstall,
     Java_ai_cageforge_NativeBridge_nativeWindowsPrune,
+    Java_ai_cageforge_NativeBridge_nativeWindowsSetupStatus,
     Java_ai_cageforge_NativeBridge_nativeWindowsStats,
-    Java_ai_cageforge_NativeBridge_nativeWindowsStatus,
     Java_ai_cageforge_NativeBridge_nativeWindowsUninstall,
     Java_ai_cageforge_NativeBridge_nativeWindowsVerify,
 };
@@ -313,68 +313,114 @@ fn java_string_array<'local>(
     Ok(array.into_raw())
 }
 
-/// Return a built-in profile without initializing a backend.
+fn string_values<'local>(
+    env: &mut Env<'local>,
+    values: JObjectArray<'local, JString<'local>>,
+) -> Result<Vec<String>, BindingError> {
+    let count = values.len(env)?;
+    let mut result = Vec::with_capacity(count);
+    for index in 0..count {
+        let value = values.get_element(env, index)?;
+        if value.is_null() {
+            return Err(BindingError::new(
+                BindingErrorKind::Configuration,
+                "Missing path or access",
+            ));
+        }
+        let text = value.try_to_string(env)?;
+        env.delete_local_ref(value);
+        result.push(text);
+    }
+    Ok(result)
+}
+
+/// Return one published configuration template without starting a backend.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeConfiguredPresetToml<'caller>(
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeTemplateToml<'caller>(
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     name: JString<'caller>,
+) -> jstring {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Configuration, |env| {
+        let name = java_string(env, name, "template")?;
+        let (_, source) = cageforge::CONFIG_TEMPLATES
+            .iter()
+            .find(|(key, _)| *key == name)
+            .ok_or_else(|| {
+                BindingError::new(
+                    BindingErrorKind::Configuration,
+                    "Unknown configuration template",
+                )
+            })?;
+        Ok(env.new_string(*source)?.into_raw())
+    })
+}
+
+/// Return the optional description of a named or default profile.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeProfileDescription<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    toml: JString<'caller>,
+    profile: JString<'caller>,
+) -> jstring {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Configuration, |env| {
+        let config = config_from_toml(&java_string(env, toml, "TOML")?)?;
+        let profile = resolve_profile(&config, optional_profile(env, profile)?.as_deref())?;
+        match profile.description() {
+            Some(text) => Ok(env.new_string(text)?.into_raw()),
+            None => Ok(std::ptr::null_mut()),
+        }
+    })
+}
+
+/// Serialize one path per rule. Reject missing access values.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeConfigToml<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    paths: JObjectArray<'caller, JString<'caller>>,
+    accesses: JObjectArray<'caller, JString<'caller>>,
+    system: JString<'caller>,
+    system_paths: JObjectArray<'caller, JString<'caller>>,
+    temp: JString<'caller>,
+    description: JString<'caller>,
     backend: JString<'caller>,
     os_pipes: jni::sys::jboolean,
     os_sockets: jni::sys::jboolean,
-    system_access: JString<'caller>,
-    system_paths: JObjectArray<'caller, JString<'caller>>,
 ) -> jstring {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Configuration, |env| {
-        let preset =
-            cageforge::Preset::named(&java_string(env, name, "preset")?).ok_or_else(|| {
-                BindingError::new(BindingErrorKind::Configuration, "Unknown Cageforge preset")
-            })?;
-        let mode =
-            cageforge::WindowsBackendMode::named(&java_string(env, backend, "Windows backend")?)
-                .ok_or_else(|| {
-                    BindingError::new(BindingErrorKind::Configuration, "Choose auto, mxc or acl")
-                })?;
-        let access = if system_access.is_null() {
-            None
-        } else {
-            let name = java_string(env, system_access, "system access")?;
-            Some(cageforge::SystemAccess::named(&name).ok_or_else(|| {
-                BindingError::new(
-                    BindingErrorKind::Configuration,
-                    "Choose standard, minimal or custom",
-                )
-            })?)
-        };
-        if system_paths.is_null() {
+        let paths = string_values(env, paths)?;
+        let accesses = string_values(env, accesses)?;
+        if paths.len() != accesses.len() {
             return Err(BindingError::new(
                 BindingErrorKind::Configuration,
-                "Missing system paths",
+                "Each path requires one access mode.",
             ));
         }
-        let count = system_paths.len(env)?;
-        let mut paths = Vec::with_capacity(count);
-        for index in 0..count {
-            let path = system_paths.get_element(env, index)?;
-            if path.is_null() {
-                return Err(BindingError::new(
-                    BindingErrorKind::Configuration,
-                    "Missing system path",
-                ));
-            }
-            let value = path.try_to_string(env)?;
-            env.delete_local_ref(path);
-            paths.push(value);
-        }
-        let toml = preset
-            .configured_toml(
-                mode,
-                os_pipes == jni::sys::JNI_TRUE,
-                os_sockets == jni::sys::JNI_TRUE,
-                access,
-                &paths,
-            )
-            .map_err(BindingError::configuration)?;
+        let profile = cageforge::BindingProfile {
+            paths: paths.into_iter().zip(accesses).collect(),
+            system: if system.is_null() {
+                None
+            } else {
+                Some(java_string(env, system, "system")?)
+            },
+            system_paths: if system_paths.is_null() {
+                None
+            } else {
+                Some(string_values(env, system_paths)?)
+            },
+            temp: java_string(env, temp, "temporary storage")?,
+            description: if description.is_null() {
+                None
+            } else {
+                Some(java_string(env, description, "description")?)
+            },
+            windows_backend: java_string(env, backend, "Windows backend")?,
+            windows_os_pipes: os_pipes == jni::sys::JNI_TRUE,
+            windows_os_sockets: os_sockets == jni::sys::JNI_TRUE,
+        };
+        let toml = profile.into_toml().map_err(BindingError::configuration)?;
         Ok(env.new_string(toml)?.into_raw())
     })
 }

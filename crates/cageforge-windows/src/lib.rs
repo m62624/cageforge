@@ -71,6 +71,7 @@ pub use runner::protocol::{
 pub use setup::protocol::{
     SetupFailureCode as WindowsSetupFailureCode, SetupStage as WindowsSetupStage,
 };
+pub use setup::state::WindowsSetupTarget;
 pub use setup::{
     WindowsProject, WindowsPruneReport, WindowsSandboxAccounts, WindowsSetup, WindowsSetupDetails,
     WindowsSetupStaleReason, WindowsSetupStats, WindowsSetupStatus,

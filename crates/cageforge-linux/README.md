@@ -11,10 +11,12 @@ Each command gets separate mounts and streams. A session reuses verified helpers
 
 Use the `cageforge` crate for both examples. Start in a directory that contains `job.log`.
 
-1. Start a `Session` for repeated commands.
+1. Start a `Session` for repeated commands. The path rule grants access to this directory.
 
 ```rust,ignore
-let sandbox = cageforge::Sandbox::builder().build()?;
+let sandbox = cageforge::Sandbox::builder()
+    .path(".", cageforge::Access::Read)
+    .build()?;
 let session = sandbox.start()?;
 for word in ["error", "stop"] {
     session.command("/usr/bin/grep").args([word, "job.log"]).status()?;
@@ -23,6 +25,7 @@ session.shutdown()?;
 ```
 
 2. Use `OneShot` for a single command with the same settings.
+   Add `.temp(cageforge::Temp::Private)` before `build()` if the program needs temporary files.
 
 ```rust,ignore
 sandbox.one_shot().command("/usr/bin/grep").args(["error", "job.log"]).status()?;
@@ -75,6 +78,7 @@ When you restrict destinations, a [gateway](https://github.com/m62624/cageforge/
 
 Run `cageforge-cli doctor` as the user who will run the command.
 Check [host permissions](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#host-requirements) if the kernel blocks user namespaces or procfs mounts.
+The kernel must support [close_range](https://man7.org/linux/man-pages/man2/close_range.2.html) with `CLOSE_RANGE_CLOEXEC` (Linux 5.11 or a backport).
 The packaged executable still needs compatible system libraries, including glibc and libcap.
 
 - For HTTPS, allow the server and the CA file. See the [curl example](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file).

@@ -27,11 +27,11 @@ mod launch;
 mod native;
 mod preflight;
 #[cfg(feature = "config")]
-mod preset;
-#[cfg(feature = "config")]
 mod profile;
 mod runtime;
 mod session;
+mod temp;
+mod windows_setup;
 
 pub use diagnostic::{
     diagnostic_log_open_report, gateway_config_diagnostic_report,
@@ -54,8 +54,6 @@ pub use native::{
 pub use native::{NativeSandboxConfig, native_sandbox_with};
 #[cfg(feature = "config")]
 pub use native::{config_diagnostic_for_runtime_failure, native_diagnostic_report_with_source};
-#[cfg(feature = "config")]
-pub use preset::{Preset, ProfileFile};
 
 pub use cageforge_backend_api::{
     Backend, BackendCapabilities, BackendCapability, BackendContractError, BackendDiagnostic,
@@ -106,11 +104,11 @@ pub use cageforge_permissions::{
 #[cfg(windows)]
 pub use cageforge_permissions::{create_owner_directory, create_owner_file, verify_owner_file};
 pub use cageforge_policy::{
-    AbsolutePath, AccessMode, AuthorizedSocketAddr, ConnectionAuthorization, DomainAccess,
-    DomainMode, DomainRule, FilesystemDecision, FilesystemMode, FilesystemPolicy, FilesystemRule,
+    AbsolutePath, Access, AuthorizedSocketAddr, ConnectionAuthorization, DomainAccess, DomainMode,
+    DomainRule, FilesystemDecision, FilesystemMode, FilesystemPolicy, FilesystemRule,
     FilesystemTarget, LocalIpcEndpoint, LocalIpcRule, LocalNetworkAccess, MissingPathBehavior,
     NetworkDecision, NetworkMode, NetworkPolicy, PathPattern, PathResolutionContext, PathSelector,
-    PolicyDiagnosticMetadata, PolicyError, ResolvedNetworkTarget, SandboxPolicy, SystemAccess,
+    PolicyDiagnosticMetadata, PolicyError, ResolvedNetworkTarget, SandboxPolicy, SystemPaths, Temp,
     UnixSocketMode, UnixSocketRule, WindowsBackendMode, WindowsNamedPipeMode,
 };
 pub use cageforge_policy_compose::{
@@ -127,13 +125,16 @@ pub use preflight::{
     AuthorizedPlan, PermissionEscalationPlan, PreflightIdentity, PreflightPlan, sha256_digest,
 };
 #[cfg(feature = "config")]
-pub use profile::ProfileInputs;
+pub use profile::{BindingProfile, ProfileFile, ProfileInputs};
 pub use session::{BackendSession, OneShot, Session};
+#[doc(hidden)]
+pub use windows_setup::BindingWindowsSetupStatus;
 
 #[cfg(feature = "config")]
 pub use cageforge_config::{
-    Config, ConfigDiagnostic, ConfigError, ConfigErrorContext, DiagnosticSeverity,
-    ProfileSourceContext, ReportedConfigError, ResolvedProfile, SourceLocation, config_schema_json,
+    CONFIG_TEMPLATES, Config, ConfigDiagnostic, ConfigError, ConfigErrorContext,
+    DiagnosticSeverity, MAX_DESCRIPTION_CHARS, ProfileSourceContext, ReportedConfigError,
+    ResolvedProfile, SourceLocation, config_schema_json,
 };
 
 #[cfg(target_os = "linux")]
@@ -162,8 +163,9 @@ pub use cageforge_windows::{
     WindowsRunnerFailure, WindowsRunnerFailureCode, WindowsRunnerFailureStage,
     WindowsRunnerProtocolError, WindowsSandboxAccounts, WindowsSetup, WindowsSetupConfig,
     WindowsSetupDetails, WindowsSetupError, WindowsSetupFailureCode, WindowsSetupStage,
-    WindowsSetupStaleReason, WindowsSetupStats, WindowsSetupStatus, WindowsSetupVerificationError,
-    WindowsStandardStreamError, WindowsStateDirectorySource, helpers, windows_runtime_roots,
+    WindowsSetupStaleReason, WindowsSetupStats, WindowsSetupStatus, WindowsSetupTarget,
+    WindowsSetupVerificationError, WindowsStandardStreamError, WindowsStateDirectorySource,
+    helpers, windows_runtime_roots,
 };
 
 #[cfg(target_os = "macos")]

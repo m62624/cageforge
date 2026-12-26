@@ -10,8 +10,8 @@ use cageforge_backend_api::{
 };
 use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec, StdioMode, StdioSpec};
 use cageforge_policy::{
-    AccessMode, ConnectionAuthorization, DomainAccess, DomainMode, FilesystemDecision,
-    FilesystemMode, FilesystemPolicy, FilesystemRule, NetworkDecision, NetworkMode, NetworkPolicy,
+    Access, ConnectionAuthorization, DomainAccess, DomainMode, FilesystemDecision, FilesystemMode,
+    FilesystemPolicy, FilesystemRule, NetworkDecision, NetworkMode, NetworkPolicy,
     PathResolutionContext, PathSelector, ResolvedNetworkTarget, UnixSocketMode,
 };
 use cageforge_policy_compose::{
@@ -100,10 +100,10 @@ fn native_path_string(path: &str) -> String {
 
 fn effective_request() -> (CommandRequest, cageforge_policy_compose::EffectiveSandbox) {
     let filesystem = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write)
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite)
             .with_read_only_subpath(PathSelector::workspace("secrets").unwrap())
             .unwrap(),
-        FilesystemRule::workspace_glob("**/*.secret", AccessMode::Deny).unwrap(),
+        FilesystemRule::workspace_glob("**/*.secret", Access::Deny).unwrap(),
     ])
     .with_glob_scan_max_depth(std::num::NonZeroUsize::new(8).unwrap())
     .unwrap();
@@ -226,7 +226,7 @@ fn prepared_request_exposes_complete_native_lowering_inputs() {
         layer
             .entries()
             .iter()
-            .any(|rule| rule.access() == AccessMode::Write)
+            .any(|rule| rule.access() == Access::ReadWrite)
     }));
     assert!(filesystem_layers.iter().any(|layer| {
         layer
@@ -649,11 +649,10 @@ fn required_capabilities_cover_external_enforcement_modes() {
 
 #[test]
 fn workspace_globs_require_workspace_scope_support() {
-    let filesystem = FilesystemPolicy::restricted([FilesystemRule::workspace_glob(
-        "secrets/**",
-        AccessMode::Deny,
-    )
-    .unwrap()]);
+    let filesystem =
+        FilesystemPolicy::restricted([
+            FilesystemRule::workspace_glob("secrets/**", Access::Deny).unwrap()
+        ]);
     let requested = cageforge_policy::SandboxPolicy::new(
         filesystem,
         cageforge_policy::NetworkPolicy::disabled(),
@@ -693,17 +692,17 @@ fn every_filesystem_scope_kind_requires_its_own_capability() {
     let filesystem = FilesystemPolicy::restricted([
         FilesystemRule::new(
             PathSelector::absolute(native_path("/workspace")).unwrap(),
-            AccessMode::Write,
+            Access::ReadWrite,
         )
         .with_read_only_subpath(PathSelector::root())
         .unwrap(),
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write)
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite)
             .with_read_only_subpath(PathSelector::runtime())
             .unwrap(),
-        FilesystemRule::new(PathSelector::tmpdir(), AccessMode::Write)
+        FilesystemRule::new(PathSelector::tmpdir(), Access::ReadWrite)
             .with_read_only_subpath(PathSelector::slash_tmp())
             .unwrap(),
-        FilesystemRule::absolute_glob(native_path_string("/outside/*.secret"), AccessMode::Deny)
+        FilesystemRule::absolute_glob(native_path_string("/outside/*.secret"), Access::Deny)
             .unwrap(),
     ]);
     let requested = cageforge_policy::SandboxPolicy::new(
@@ -1378,4 +1377,74 @@ fn native_fact_namespaces_and_unsigned_statuses_are_distinct() {
     assert!(human.contains("native: NetAPI 5"));
     assert!(human.contains("native: status (unknown namespace) 0x00000005"));
     assert!(human.contains("native: process exit code 0xC0000005"));
+}
+
+#[test]
+fn private_temp_requires_a_bound_writable_selector_and_overrides_host_values() {
+    use cageforge_policy::{SandboxPolicy, Temp};
+    let directory = native_path("/scratch/one");
+    let backend = TestBackend {
+        capabilities: all_capabilities()
+            .with(BackendCapability::NetworkDisabled)
+            .with(BackendCapability::TimeoutBackendDefault),
+    };
+    let context = PathResolutionContext::new()
+        .with_temp(Temp::Private)
+        .with_current_directory(native_path("/work"))
+        .unwrap();
+    let env = EnvironmentSpec::inherit_core()
+        .with_var("TEMP", "host-value")
+        .unwrap();
+    let command =
+        CommandRequest::new(CommandSpec::new("tool").unwrap()).with_environment(env.clone());
+    for access in [Access::ReadWrite, Access::Read, Access::Deny] {
+        let policy = SandboxPolicy::new(
+            FilesystemPolicy::restricted([
+                FilesystemRule::new(
+                    PathSelector::absolute(native_path("/work")).unwrap(),
+                    Access::Read,
+                ),
+                FilesystemRule::new(PathSelector::tmpdir(), access),
+            ]),
+            NetworkPolicy::disabled(),
+        );
+        let ceiling = PolicyCeiling::new(policy.clone(), env.clone());
+        let effective = compose(CompositionRequest::new(&policy, &env, &ceiling)).unwrap();
+        let request = BackendRequest::new(&command, &effective);
+        for capability in request.required_capabilities().iter() {
+            assert!(backend.capabilities.supports(*capability), "{capability:?}");
+        }
+        assert!(matches!(
+            request.prepare_for(&backend, &context),
+            Err(BackendContractError::InvalidRuntimeContext { .. })
+        ));
+        let bound = context.clone().with_tmpdir(directory.clone()).unwrap();
+        let result = request.prepare_for(&backend, &bound);
+        if access != Access::ReadWrite {
+            assert!(matches!(
+                result,
+                Err(BackendContractError::InvalidRuntimeContext { .. })
+            ));
+            continue;
+        }
+        let prepared = result.unwrap();
+        let input = CoreEnvironment::from_selected([("TMP".into(), "host-value".into())]).unwrap();
+        let vars = prepared
+            .apply_environment(&backend, EnvironmentInput::core(input))
+            .unwrap();
+        for name in ["TEMP", "TMP", "TMPDIR"] {
+            assert_eq!(
+                vars[std::ffi::OsStr::new(name)].as_os_str(),
+                directory.as_os_str()
+            );
+        }
+        for other in [native_path("/scratch"), native_path("/scratch/two")] {
+            assert_eq!(
+                prepared
+                    .filesystem_access_for_path(&backend, &other)
+                    .unwrap(),
+                FilesystemDecision::Deny
+            );
+        }
+    }
 }

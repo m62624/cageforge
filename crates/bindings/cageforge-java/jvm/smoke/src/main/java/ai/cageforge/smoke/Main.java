@@ -4,7 +4,9 @@ package ai.cageforge.smoke;
 
 import ai.cageforge.Cageforge;
 import ai.cageforge.WindowsBackendMode;
-import ai.cageforge.SystemAccess;
+import ai.cageforge.SystemPaths;
+import ai.cageforge.Temp;
+import ai.cageforge.Access;
 import ai.cageforge.CageforgeConfigurationException;
 import ai.cageforge.CageforgeEscalationException;
 import ai.cageforge.CageforgeException;
@@ -27,6 +29,8 @@ import ai.cageforge.RuntimeContext;
 import ai.cageforge.SandboxProcess;
 import ai.cageforge.WindowsSetup;
 import ai.cageforge.WindowsSetupState;
+import ai.cageforge.WindowsSetupStatus;
+import ai.cageforge.WindowsSetupTarget;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,8 +40,6 @@ import java.util.concurrent.TimeUnit;
 /** Minimal Java consumer used by CI to exercise the locally assembled JAR. */
 public final class Main {
     private static final String SMOKE_OUTPUT = "cageforge-java-local-consumer";
-    private static final String MINIMAL_DIRECTORY = ".cageforge-test-runtime";
-    private static final String WORKSPACE_ROOT = "workspace-root";
     private static final String WINDOWS_SYSTEM_ROOT = "SystemRoot";
     private static final String WINDOWS_SYSTEM32 = "System32";
     private static final String WINDOWS_CMD = "cmd.exe";
@@ -46,18 +48,38 @@ public final class Main {
     private Main() {}
 
     private static void verifyMissingWindowsSetupReport() {
+        var status = WindowsSetup.status();
+        boolean acl = status.getSelectedBackend() == WindowsBackendMode.ACL;
+        var proxy = WindowsSetup.status(WindowsBackendMode.AUTO, true);
+        if (!status.getInstalledBackends().isEmpty() || status.getStaleReason() != null || status.getHint() != null
+                || status.getSelectedBackend() == WindowsBackendMode.AUTO
+                || status.getRequiresSetup() != acl
+                || status.getInstallTarget() != (acl ? WindowsSetupTarget.ACL : null)
+                || !proxy.getRequiresSetup()
+                || proxy.getInstallTarget() != (acl ? WindowsSetupTarget.ACL : WindowsSetupTarget.MXC)) {
+            throw new AssertionError("incorrect setup plan on a clean host");
+        }
+        if (acl) {
+            try {
+                WindowsSetup.status(WindowsBackendMode.MXC);
+                throw new AssertionError("explicit MXC request fell back to ACL");
+            } catch (CageforgeWindowsSetupException expected) {
+                if (!expected.getMessage().contains("windows_mxc_unavailable")) throw expected;
+            }
+        }
         try {
             WindowsSetup.verify();
             throw new AssertionError("verification accepted missing Windows setup");
         } catch (CageforgeWindowsSetupException expected) {
             assertMissingSetupHint(expected);
         }
-        try (Cageforge ignored = Cageforge.fromToml("default_profile = \"smoke\"\n[profiles.smoke]\n")) {
+        try (Cageforge ignored = Cageforge.fromToml(
+                "default_profile = \"smoke\"\n[profiles.smoke.platforms.windows]\nbackend = \"acl\"\n")) {
             throw new AssertionError("initialization accepted missing Windows setup");
         } catch (CageforgeInitializationException expected) {
             assertMissingSetupHint(expected);
         }
-        if (WindowsSetup.status() != WindowsSetupState.MISSING) {
+        if (WindowsSetup.status().getState() != WindowsSetupState.MISSING) {
             throw new AssertionError("a setup check changed the missing installation");
         }
         System.out.println("windows-missing-setup-report=ok");
@@ -121,8 +143,7 @@ public final class Main {
     public static void main(String[] args) throws Exception {
         Path currentDirectory = Files.createTempDirectory("cageforge-java-smoke-")
                 .toAbsolutePath().normalize();
-        Path minimalPath = Files.createDirectory(currentDirectory.resolve(MINIMAL_DIRECTORY));
-        RuntimeContext context = new RuntimeContext(currentDirectory, minimalPath);
+        RuntimeContext context = new RuntimeContext(currentDirectory);
         boolean windows = WindowsSetup.isSupported();
         Path ordinary = Files.createTempFile(currentDirectory, "owner-check-", ".txt");
         try {
@@ -146,7 +167,6 @@ public final class Main {
         Path command = windows
                 ? windowsSystemPath(WINDOWS_CMD)
                 : Path.of("/bin/echo");
-        String filesystemRule = "{ target = \"runtime\", access = \"read\" }";
         String toml = """
                 default_profile = "smoke"
 
@@ -160,21 +180,21 @@ public final class Main {
 
                 [profiles.smoke]
                 inherits = ["base"]
-                workspace_roots = { "%s" = true }
+                description = "Native smoke"
 
                 [profiles.smoke.filesystem]
                 mode = "restricted"
-                rules = [
-                %s,
-                  { target = "%s", access = "write" },
-                ]
+                paths = [{ path = ".", access = "read-write" }]
+
+                [profiles.smoke.platforms.windows]
+                backend = "acl"
 
                 [profiles.smoke.network]
                 mode = "disabled"
 
                 [profiles.smoke.platforms.windows.local_ipc]
                 windows_named_pipe_mode = "os_policy"
-                """.formatted(tomlString(currentDirectory), filesystemRule, WORKSPACE_ROOT);
+                """;
 
         List<String> profileNames = Cageforge.profileNames(toml);
         if (!List.of("base", "smoke").equals(profileNames)) {
@@ -194,12 +214,12 @@ public final class Main {
             System.out.println("typed-errors=ok");
         }
         try {
-            Cageforge.profileNames("[profiles.demo]\nworkspce_roots = { \"private-path\" = true }");
+            Cageforge.profileNames("[profiles.demo.filesystem]\npahts = { \"private-path\" = true }");
             throw new AssertionError("unknown TOML field was accepted");
         } catch (CageforgeConfigurationException expected) {
             String report = expected.getDiagnosticJson();
-            if (report == null || !report.contains("\"suggestion\":\"workspace_roots\"")
-                    || report.contains("workspce_roots") || report.contains("private-path")) {
+            if (report == null || !report.contains("\"suggestion\":\"paths\"")
+                    || report.contains("pahts") || report.contains("private-path")) {
                 throw new CageforgeException("configuration suggestion missing or not redacted");
             }
         }
@@ -215,28 +235,39 @@ public final class Main {
                 }
             }
         }
-        for (String preset : List.of("standard", "standard-online", "workspace", "workspace-online", "minimal", "build")) {
-            String source = Cageforge.presetToml(preset, WindowsBackendMode.MXC, true);
-            if (!Cageforge.profileNames(source).contains(preset)) {
-                throw new AssertionError("missing built-in profile " + preset);
+        for (String name : List.of("read-only", "development", "direct", "proxy", "build")) {
+            String source = Cageforge.templateToml(name);
+            if (Cageforge.profileDescription(source) == null) {
+                throw new AssertionError("missing template description " + name);
             }
-            Cageforge.checkToml(source, preset, context);
+            Cageforge.checkToml(source, null, context);
         }
-        for (SystemAccess access : SystemAccess.values()) {
-            String source = Cageforge.presetToml("minimal", WindowsBackendMode.AUTO, true, false,
-                    access, List.of(currentDirectory.resolve("tools #1"), currentDirectory.resolve("tools [2]")));
-            if (!source.contains("system_access = \"" + access.name().toLowerCase(java.util.Locale.ROOT) + "\"")
-                    || !source.contains("tools #1") || !source.contains("tools [2]")) {
-                throw new AssertionError("runtime preset export " + access);
+        if (!"Native smoke".equals(Cageforge.profileDescription(toml))
+                || Cageforge.profileDescription(toml, "base") != null) {
+            throw new AssertionError("profile selection ignored default_profile");
+        }
+        for (SystemPaths set : SystemPaths.values()) {
+            String source = Cageforge.builder().system(set).windowsBackend(WindowsBackendMode.ACL)
+                    .windowsOsPipes().temp(Temp.PRIVATE).path(Path.of("."), Access.READ_WRITE)
+                    .path(Path.of("private"), Access.DENY)
+                    .paths(List.of(Path.of("a"), Path.of("b")), Access.READ).toToml();
+            if (!source.contains("temp = \"private\"") || !source.contains("read-write")
+                    || !source.contains("deny")) {
+                throw new AssertionError("incomplete configuration");
             }
-            Cageforge.checkToml(source, "minimal", context);
+            Cageforge.checkToml(source, null, context);
         }
+        String source = Cageforge.builder().system(List.of(currentDirectory.resolve("tools #1"),
+                currentDirectory.resolve("tools [2]"))).toToml();
+        if (!source.contains("tools #1") || !source.contains("tools [2]")) {
+            throw new AssertionError("custom runtime export");
+        }
+        Cageforge.checkToml(source, null, context);
         try {
-            Cageforge.presetToml("standard", WindowsBackendMode.AUTO, false, false,
-                    SystemAccess.CUSTOM, List.of(Path.of("relative")));
+            Cageforge.builder().system(List.of(Path.of("relative"))).toToml();
             throw new AssertionError("relative system path was accepted");
         } catch (CageforgeConfigurationException expected) {
-            if (expected.getDiagnosticJson() == null || !expected.getDiagnosticJson().contains("system_paths")) {
+            if (expected.getDiagnosticJson() == null || !expected.getDiagnosticJson().contains("filesystem.system")) {
                 throw new AssertionError("missing system path diagnostic");
             }
         }
@@ -278,7 +309,8 @@ public final class Main {
         Path processFixture = currentDirectory.resolve("binding-process.exe");
         try {
             if (windows) {
-                WindowsSetupState initialSetup = WindowsSetup.status();
+                WindowsSetupStatus initial = WindowsSetup.status(WindowsBackendMode.ACL);
+                WindowsSetupState initialSetup = initial.getState();
                 if ("1".equals(System.getenv("CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP"))
                         && initialSetup != WindowsSetupState.MISSING) {
                     throw new AssertionError("the fresh CI runner must start without Cageforge setup");
@@ -286,10 +318,26 @@ public final class Main {
                 if (initialSetup == WindowsSetupState.MISSING) {
                     verifyMissingWindowsSetupReport();
                 }
-                cleanupWindowsSetup = initialSetup != WindowsSetupState.READY;
-                WindowsSetup.install();
-                if (WindowsSetup.status() != WindowsSetupState.READY) {
-                    throw new CageforgeException("Windows setup did not become ready");
+                if (initialSetup == WindowsSetupState.STALE) {
+                    throw new AssertionError(initial.getHint());
+                }
+                cleanupWindowsSetup = initialSetup == WindowsSetupState.MISSING;
+                if (initial.getInstallTarget() != null) {
+                    WindowsSetup.install(initial.getInstallTarget());
+                }
+                var ready = WindowsSetup.status(WindowsBackendMode.ACL, true);
+                if (ready.getState() != WindowsSetupState.READY || ready.getHint() != null
+                        || !ready.getInstalledBackends().contains(WindowsBackendMode.ACL)
+                        || ready.getSelectedBackend() != WindowsBackendMode.ACL
+                        || !ready.getRequiresSetup() || ready.getInstallTarget() != null) {
+                    throw new CageforgeException("ACL setup did not become ready");
+                }
+                if (WindowsSetup.status().getSelectedBackend() == WindowsBackendMode.MXC) {
+                    var proxy = WindowsSetup.status(WindowsBackendMode.MXC, true);
+                    boolean installed = ready.getInstalledBackends().contains(WindowsBackendMode.MXC);
+                    if (proxy.getInstallTarget() != (installed ? null : WindowsSetupTarget.MXC)) {
+                        throw new AssertionError("incorrect MXC Proxy setup plan");
+                    }
                 }
                 WindowsSetup.verify();
             }
@@ -299,6 +347,7 @@ public final class Main {
             } else if (nativeTarget.startsWith("macos-")) {
                 verifyMissingRuntimeRootReport(toml, context, currentDirectory.resolve("missing-runtime"));
             }
+            verifyExplicitPaths(context, currentDirectory, windows);
             System.out.println("stage=concurrent-instances");
             List<String> argv = windows
                     ? List.of(command.toString(), "/d", "/c", "echo", SMOKE_OUTPUT)
@@ -683,7 +732,7 @@ public final class Main {
             try {
                 if (windows && cleanupWindowsSetup) {
                     WindowsSetup.uninstall();
-                    if (WindowsSetup.status() != WindowsSetupState.MISSING) {
+                    if (WindowsSetup.status().getState() != WindowsSetupState.MISSING) {
                         throw new CageforgeException("Windows setup was not removed");
                     }
                 }
@@ -697,6 +746,32 @@ public final class Main {
                 }
             }
         }
+    }
+
+    private static void verifyExplicitPaths(RuntimeContext context, Path base, boolean windows) throws Exception {
+        Path input = Files.writeString(base.resolve("input.txt"), "verified\n");
+        List<String> read = windows
+                ? List.of(windowsSystemPath("findstr.exe").toString(), "verified", input.toString())
+                : List.of("/bin/cat", input.toString());
+        try {
+            for (boolean allow : List.of(false, true)) {
+                var builder = Cageforge.builder().temp(Temp.PRIVATE);
+                if (windows) builder.windowsBackend(WindowsBackendMode.ACL).windowsOsPipes();
+                if (allow) builder.path(Path.of("."), Access.READ);
+                try (var runtime = builder.build(context);
+                     var session = runtime.start();
+                     var child = session.launchProcess(read)) {
+                    int code = child.waitFor();
+                    String output = new String(child.getInputStream().readAllBytes()).trim();
+                    if ((code == 0) != allow || !output.equals(allow ? "verified" : "")) {
+                        throw new AssertionError("the argument or working directory changed access");
+                    }
+                }
+            }
+        } finally {
+            Files.deleteIfExists(input);
+        }
+        System.out.println("explicit-paths=ok");
     }
 
     private static String withProgram(String toml, String program) {

@@ -1,5 +1,5 @@
-# This file demonstrates command-environment processing. It is not a
-# filesystem permission order.
+# This example filters environment variables. Replace env-print with your program.
+# Use an absolute program path because this profile replaces PATH.
 #
 # 1. inherit selects the starting base map.
 # 2. exclude removes inherited matching variables.
@@ -11,14 +11,10 @@ default_profile = "ordered-environment"
 [profiles.ordered-environment.command]
 program = "env-print"
 
-[profiles.ordered-environment.workspace_roots]
-"." = true
-
 [profiles.ordered-environment.filesystem]
-mode = "restricted"
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "read" },
+system = "standard"
+paths = [
+  { path = ".", access = "read" },
 ]
 
 [profiles.ordered-environment.network]

@@ -4,9 +4,6 @@
 #   run --config crates/cageforge-config/examples/runnable/windows/smoke.toml
 default_profile = "smoke"
 
-[profiles.smoke]
-workspace_roots = { "." = true }
-
 [profiles.smoke.approval]
 mode = "preflight"
 timeout_ms = 10000
@@ -14,10 +11,9 @@ on_timeout = "deny"
 persistence = "session"
 
 [profiles.smoke.filesystem]
-mode = "restricted"
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "write" },
+system = "standard"
+paths = [
+  { path = ".", access = "read-write" },
 ]
 
 [profiles.smoke.network]

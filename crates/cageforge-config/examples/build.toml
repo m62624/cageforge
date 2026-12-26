@@ -4,13 +4,12 @@
 default_profile = "build"
 
 [profiles.build]
-workspace_roots = { "." = true }
+description = "Build in a writable directory. Restrict HTTPS destinations."
 
 [profiles.build.filesystem]
-mode = "restricted"
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "write" },
+system = "standard"
+paths = [
+  { path = ".", access = "read-write" },
 ]
 
 [profiles.build.filesystem.security]

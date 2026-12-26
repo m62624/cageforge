@@ -2,16 +2,16 @@
 source: crates/cageforge-cli/tests/cli.rs
 expression: help
 ---
-Run a program in a sandbox with read-only workspace access and no network by default
+Run a program with system files only and no network by default
 
 Usage: cageforge-cli [OPTIONS] <COMMAND>
 
 Commands:
   run          Run a program in a separate OneShot sandbox
   check        Check sandbox support for a policy without launching
-  explain      Show where the rules come from and what they allow
+  explain      Show the selected policy. Omit --profile to also list profiles in the file
   doctor       Check the native backend and host prerequisites
-  profile      Show the profile directory, manage saved files or inspect built-ins
+  profile      List, inspect or export TOML templates
   schema       Print the JSON schema for Cageforge TOML profiles
   manual       Read the offline manual for this operating system
   permissions  Inspect and revoke host-owned persistent permission grants

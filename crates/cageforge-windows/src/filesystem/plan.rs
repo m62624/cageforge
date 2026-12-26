@@ -977,7 +977,7 @@ mod tests {
     use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec};
     use cageforge_path::paths_equal;
     use cageforge_policy::{
-        AccessMode, FilesystemDecision, FilesystemPolicy, FilesystemRule, NetworkPolicy,
+        Access, FilesystemDecision, FilesystemPolicy, FilesystemRule, NetworkPolicy,
         PathResolutionContext, PathSelector, SandboxPolicy,
     };
     use cageforge_policy_compose::{CompositionRequest, PolicyCeiling, compose};
@@ -1066,13 +1066,13 @@ mod tests {
         std::fs::create_dir_all(&workspace).expect("workspace directory");
         std::fs::write(&secret, b"secret").expect("secret fixture");
         let requested = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(absolute(&workspace), AccessMode::Write),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(absolute(&workspace), Access::ReadWrite),
         ]);
         let ceiling = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(absolute(&workspace), AccessMode::Write),
-            FilesystemRule::new(absolute(&secret), AccessMode::Deny),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(absolute(&workspace), Access::ReadWrite),
+            FilesystemRule::new(absolute(&secret), Access::Deny),
         ]);
 
         let plan = plan(&workspace, &minimal, requested, ceiling);
@@ -1091,12 +1091,12 @@ mod tests {
         std::fs::create_dir_all(&minimal).expect("minimal directory");
         std::fs::create_dir_all(&workspace).expect("workspace directory");
         let first = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(absolute(&workspace), AccessMode::Write),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(absolute(&workspace), Access::ReadWrite),
         ]);
         let second = FilesystemPolicy::restricted([
-            FilesystemRule::new(absolute(&workspace), AccessMode::Write),
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
+            FilesystemRule::new(absolute(&workspace), Access::ReadWrite),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
         ]);
 
         let first = plan(&workspace, &minimal, first.clone(), first);
@@ -1114,8 +1114,8 @@ mod tests {
         std::fs::create_dir(&minimal).unwrap();
         std::fs::create_dir(&workspace).unwrap();
         let rules = [
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(absolute(&workspace), AccessMode::Write),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(absolute(&workspace), Access::ReadWrite),
         ];
         let base = FilesystemPolicy::restricted(rules.clone());
         let protected = base
@@ -1139,7 +1139,7 @@ mod tests {
         let denied = FilesystemPolicy::restricted(
             rules
                 .into_iter()
-                .chain([FilesystemRule::new(absolute(&path), AccessMode::Deny)]),
+                .chain([FilesystemRule::new(absolute(&path), Access::Deny)]),
         )
         .with_additional_protected_relative_path(".profile-guard")
         .unwrap();
@@ -1157,8 +1157,8 @@ mod tests {
         std::fs::create_dir_all(&minimal).expect("minimal directory");
         std::fs::create_dir_all(&workspace).expect("workspace directory");
         let base = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(absolute(&workspace), AccessMode::Write),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(absolute(&workspace), Access::ReadWrite),
         ]);
         let extended = base
             .clone()
@@ -1180,13 +1180,13 @@ mod tests {
         let writable = read_only.join("writable");
         std::fs::create_dir_all(&minimal).expect("minimal directory");
         std::fs::create_dir_all(&writable).expect("nested writable directory");
-        let workspace_rule = FilesystemRule::new(absolute(&workspace), AccessMode::Write)
+        let workspace_rule = FilesystemRule::new(absolute(&workspace), Access::ReadWrite)
             .with_read_only_subpath(absolute(&read_only))
             .expect("read-only carve-out");
         let policy = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
             workspace_rule,
-            FilesystemRule::new(absolute(&writable), AccessMode::Write),
+            FilesystemRule::new(absolute(&writable), Access::ReadWrite),
         ]);
 
         let plan = plan(&workspace, &minimal, policy.clone(), policy);
@@ -1218,11 +1218,11 @@ mod tests {
         std::fs::write(&denied, b"denied").expect("denied fixture");
         std::fs::write(&allowed, b"allowed").expect("allowed fixture");
         let policy = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(absolute(&workspace), AccessMode::Write),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(absolute(&workspace), Access::ReadWrite),
             FilesystemRule::workspace_glob(
                 "Artifacts/**/{private,{secret,内部}}/[a-c][0-9].{json,toml}",
-                AccessMode::Deny,
+                Access::Deny,
             )
             .expect("nested alternate glob"),
         ]);
@@ -1266,8 +1266,8 @@ mod tests {
         std::fs::write(&shared, "input").unwrap();
         let policy = |access| {
             FilesystemPolicy::restricted([
-                FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-                FilesystemRule::new(absolute(&workspace), AccessMode::Read),
+                FilesystemRule::new(PathSelector::runtime(), Access::Read),
+                FilesystemRule::new(absolute(&workspace), Access::Read),
                 FilesystemRule::new(absolute(&shared), access),
             ])
         };
@@ -1276,19 +1276,19 @@ mod tests {
             lower(
                 &workspace,
                 &runtime,
-                policy(AccessMode::Read),
+                policy(Access::Read),
                 policy(access),
                 Some(&cache),
             )
         };
-        let first = prepare(AccessMode::Read);
+        let first = prepare(Access::Read);
         assert!(cache.0.get().unwrap().1.contains_key(shared.as_os_str()));
         assert_eq!(
             target_access(&first, &shared),
             Some(FilesystemPlanAccess::ReadRoot)
         );
         drop(first);
-        let second = prepare(AccessMode::Deny);
+        let second = prepare(Access::Deny);
         assert_eq!(
             target_access(&second, &shared),
             Some(FilesystemPlanAccess::Deny)

@@ -449,6 +449,9 @@ impl LinuxBackend {
             cageforge_command::TimeoutPolicy::Limit(limit) => Some(limit),
             cageforge_command::TimeoutPolicy::Disabled => None,
         };
+        // pre_exec hooks run in registration order. Only our mappings may
+        // clear close-on-exec after the child has restricted inheritance.
+        crate::bwrap::restrict_inheritance(&mut process);
         process
             .fd_mappings(descriptors.into_mappings())
             .map_err(|_| LinuxBackendError::ProcessDescriptorMappingCollision)?;

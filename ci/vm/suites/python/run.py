@@ -11,26 +11,22 @@ import threading
 import time
 from pathlib import Path
 
-from cageforge import Cageforge, CageforgeLaunchError, CageforgeProcessError, PermissionApprover, RuntimeContext
+from cageforge import Cageforge, CageforgeLaunchError, CageforgeProcessError, PermissionApprover, RuntimeContext, Temp
 
 
 smoke_directory = Path(tempfile.mkdtemp(prefix="cageforge-python-smoke-")).resolve()
 atexit.register(shutil.rmtree, smoke_directory, ignore_errors=True)
-minimal_path = smoke_directory / ".cageforge-test-runtime"
-minimal_path.mkdir()
 workspace_root = json.dumps(str(smoke_directory))
 
 config = f"""
 default_profile = "smoke"
 
 [profiles.smoke]
-workspace_roots = {{{workspace_root} = true}}
 
 [profiles.smoke.filesystem]
 mode = "restricted"
-rules = [
-  {{ target = "runtime", access = "read" }},
-  {{ target = "workspace-root", access = "write" }},
+paths = [
+  {{ path = {workspace_root}, access = "read-write" }},
 ]
 
 [profiles.smoke.network]
@@ -38,14 +34,14 @@ mode = "disabled"
 """
 
 Cageforge.check_toml(
-    config, context=RuntimeContext(smoke_directory, minimal_path)
+    config, context=RuntimeContext(smoke_directory)
 )
 # Ordinary missing executable in the existing test workspace. The profile
 # and all permissions are unchanged; no workload is created.
 missing_program = smoke_directory / "missing-command"
 assert not missing_program.exists()
 runtime = Cageforge.from_toml(
-    config, context=RuntimeContext(smoke_directory, minimal_path)
+    config, context=RuntimeContext(smoke_directory)
 )
 try:
     try:
@@ -72,7 +68,7 @@ finally:
     runtime.close()
 
 runtime = Cageforge.from_toml(
-    config, context=RuntimeContext(smoke_directory, minimal_path)
+    config, context=RuntimeContext(smoke_directory)
 )
 try:
     process = runtime.launch(["/bin/echo", "cageforge-python-smoke"])
@@ -101,7 +97,7 @@ finally:
     runtime.close()
 
 runtime = Cageforge.from_toml(
-    config, context=RuntimeContext(smoke_directory, minimal_path)
+    config, context=RuntimeContext(smoke_directory)
 )
 try:
     process = runtime.launch(["/bin/sh", "-c", "sleep 1"])
@@ -125,6 +121,21 @@ try:
 finally:
     runtime.close()
 
+# A working directory and an argv entry never grant access. Private temp
+# is writable for this session only, including when the project is closed.
+probe = smoke_directory / "input"
+probe.write_text("closed", encoding="ascii")
+private = Cageforge.config_toml(temp=Temp.PRIVATE)
+with Cageforge.from_toml(private, context=RuntimeContext(smoke_directory)) as sandbox:
+    with sandbox.start() as session:
+        with session.launch(["/bin/cat", str(probe)]) as process:
+            assert process.wait().exit_code != 0 and not process.read_stdout(128)
+        with session.launch(["/bin/sh", "-c", 'echo ok >"$TMPDIR/marker" && echo "$TMPDIR"']) as process:
+            assert process.wait().exit_code == 0
+            directory = Path(process.read_stdout(4096).decode().strip())
+            assert directory.is_absolute() and (directory / "marker").read_text() == "ok\n"
+    assert not directory.exists()
+
 # The Linux guest exercises the installed wheel without the host pytest suite.
 null_input = config + """
 [profiles.smoke.command]
@@ -135,7 +146,7 @@ stdin = "null"
 stdout = "pipe"
 stderr = "pipe"
 """
-with Cageforge.from_toml(null_input, context=RuntimeContext(smoke_directory, minimal_path)) as runtime:
+with Cageforge.from_toml(null_input, context=RuntimeContext(smoke_directory)) as runtime:
     probe = ["/bin/sh", "-c", "if read -r line; then exit 8; fi; echo eof; echo probe-error >&2"]
     with runtime.launch(probe) as process:
         assert not process.has_stdin()

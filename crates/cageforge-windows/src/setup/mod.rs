@@ -31,7 +31,7 @@ use crate::setup::protocol::{
     MAX_SETUP_MESSAGE_BYTES, SETUP_HELPER_NAME, SETUP_PROTOCOL_VERSION, SetupMessageReadError,
     SetupOperation, SetupOutcome, SetupRequest, SetupResponse, read_bounded_message,
 };
-use crate::setup::state::{SETUP_STATE_VERSION, SetupMarker};
+use crate::setup::state::{SETUP_STATE_VERSION, SetupMarker, WindowsSetupTarget};
 use crate::setup::verification::Verification;
 
 /// Current on-disk Windows setup contract version.
@@ -77,7 +77,9 @@ pub struct WindowsSetupDetails {
     version: u32,
     owner_sid: String,
     state_directory: PathBuf,
-    accounts: WindowsSandboxAccounts,
+    backends: WindowsSetupTarget,
+    accounts: Option<WindowsSandboxAccounts>,
+    runner_reader: String,
     proxy_ports: Vec<u16>,
     firewall_policy_id: String,
     wfp_provider_id: String,
@@ -161,9 +163,30 @@ impl WindowsSetupDetails {
         &self.state_directory
     }
 
-    /// Returns the dedicated sandbox identities.
-    pub const fn accounts(&self) -> &WindowsSandboxAccounts {
-        &self.accounts
+    /// Returns the installed components. An MXC-only setup has no ACL accounts.
+    pub const fn backends(&self) -> WindowsSetupTarget {
+        self.backends
+    }
+
+    /// Returns the two local users and group only when ACL is installed.
+    pub const fn accounts(&self) -> Option<&WindowsSandboxAccounts> {
+        self.accounts.as_ref()
+    }
+
+    pub(crate) fn runner_reader(&self) -> &str {
+        &self.runner_reader
+    }
+
+    pub(crate) fn acl_accounts(
+        &self,
+    ) -> Result<&WindowsSandboxAccounts, crate::WindowsSetupVerificationError> {
+        self.accounts().ok_or_else(|| {
+            crate::WindowsSetupVerificationError::RunnerManifestFieldMismatch {
+                field: "backend",
+                expected: "acl".into(),
+                actual: "mxc".into(),
+            }
+        })
     }
 
     /// Returns the fixed IPv4 loopback ingress ports opened for this owner.
@@ -196,7 +219,7 @@ impl WindowsSetupDetails {
         &self.runner_manifest_sha256
     }
 
-    /// Returns the SHA-256 digest of the protected credential record.
+    /// Returns the digest of the ACL credential record, or an empty string for MXC alone.
     pub fn credential_sha256(&self) -> &str {
         &self.credential_sha256
     }
@@ -330,16 +353,14 @@ impl WindowsSetup {
                 },
             })?;
         let (details, image, _) = self.inventory()?;
-        let (restored, shared) = FilesystemAclEnforcement::prune(
-            &store,
-            image,
-            details.accounts().group_sid(),
-            project,
-            dry_run,
-        )
-        .map_err(|source| WindowsSetupError::ProjectCleanup {
-            source: Box::new(source),
-        })?;
+        let accounts = details
+            .accounts()
+            .ok_or(WindowsSetupError::BackendMissing { backend: "acl" })?;
+        let (restored, shared) =
+            FilesystemAclEnforcement::prune(&store, image, accounts.group_sid(), project, dry_run)
+                .map_err(|source| WindowsSetupError::ProjectCleanup {
+                    source: Box::new(source),
+                })?;
         Ok(WindowsPruneReport { restored, shared })
     }
 
@@ -400,17 +421,24 @@ impl WindowsSetup {
             });
         }
         let expected = account_names(&owner_sid);
-        if marker.accounts.offline_name != expected.offline_name
-            || marker.accounts.online_name != expected.online_name
-            || marker.accounts.group_name != expected.group_name
+        if marker.accounts.is_some() != marker.backends.includes_acl()
+            || marker.accounts.as_ref().is_some_and(|a| {
+                a.offline_name != expected.offline_name
+                    || a.online_name != expected.online_name
+                    || a.group_name != expected.group_name
+            })
+            || (!marker.backends.includes_acl()
+                && (!marker.credential_sha256.is_empty() || !marker.wfp_provider_id.is_empty()))
         {
             return Ok(WindowsSetupStatus::Stale {
                 marker_path,
                 reason: WindowsSetupStaleReason::AccountIdentity,
             });
         }
-        let details = marker.into_details(state_directory);
-        verify_accounts(&details)?;
+        let details = marker.into_details(state_directory)?;
+        if let Some(accounts) = details.accounts() {
+            verify_accounts(accounts)?;
+        }
         // Report an outdated helper pair before probing the current WFP layout.
         self.check_pair(
             details.setup_helper_sha256(),
@@ -433,10 +461,36 @@ impl WindowsSetup {
         &self,
         mode: Verification<'_>,
     ) -> Result<WindowsSetupDetails, WindowsSetupError> {
-        self.status_inner(mode)?.try_into()
+        let needs_acl = matches!(mode, Verification::Backend(_));
+        let details = WindowsSetupDetails::try_from(self.status_inner(mode)?)?;
+        if needs_acl && !details.backends().includes_acl() {
+            return Err(WindowsSetupError::BackendMissing { backend: "acl" });
+        }
+        Ok(details)
     }
 
-    /// Runs the administrator-approved helper and verifies the completed setup.
+    /// Select MXC on supported hosts. Only a known lack of support selects ACL.
+    pub fn automatic_target() -> Result<WindowsSetupTarget, WindowsSetupError> {
+        match crate::WindowsBackend::select_mode(crate::WindowsBackendMode::Auto)
+            .map_err(|_| WindowsSetupError::MxcUnavailable)?
+        {
+            crate::WindowsBackendMode::Mxc => Ok(WindowsSetupTarget::Mxc),
+            crate::WindowsBackendMode::Acl => Ok(WindowsSetupTarget::Acl),
+            _ => Err(WindowsSetupError::MxcUnavailable),
+        }
+    }
+
+    /// Returns the two Cageforge user names for this owner without creating them.
+    pub fn acl_account_names() -> Result<[String; 2], WindowsSetupError> {
+        let owner = crate::win::current_user_sid()
+            .map_err(|source| WindowsSetupError::CurrentUserSid { source })?;
+        let names = crate::account_identity::ManagedAccountNames::for_owner(&owner);
+        Ok([names.offline, names.online])
+    }
+
+    /// Install the default backend. MXC creates no users. ACL creates two.
+    /// [Windows setup](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection)
+    /// explains the components and the ACL startup cost.
     ///
     /// Stop active sandboxes before changing the source pair. No prior
     /// uninstall is required. A repeat can prompt again even if the desired
@@ -451,8 +505,32 @@ impl WindowsSetup {
     /// [`WindowsBackend`](crate::WindowsBackend) and its children, not to
     /// creating another setup root.
     pub fn install(&self) -> Result<WindowsSetupDetails, WindowsSetupError> {
-        self.run_helper(SetupOperation::Install)?;
-        self.verify()
+        self.install_for(Self::automatic_target()?)
+    }
+
+    /// Install or repair the selected components. Preserve previously installed backends.
+    /// MXC and Both require MXC support. There is no fallback on failure.
+    pub fn install_for(
+        &self,
+        target: WindowsSetupTarget,
+    ) -> Result<WindowsSetupDetails, WindowsSetupError> {
+        if target.includes_mxc() {
+            crate::WindowsBackend::select_mode(crate::WindowsBackendMode::Mxc)
+                .map_err(|_| WindowsSetupError::MxcUnavailable)?;
+        }
+        self.run_helper(match target {
+            WindowsSetupTarget::Mxc => SetupOperation::InstallMxc,
+            WindowsSetupTarget::Acl => SetupOperation::InstallAcl,
+            WindowsSetupTarget::Both => SetupOperation::Install,
+        })?;
+        let details = self.verify()?;
+        if target.includes_acl() && !details.backends.includes_acl() {
+            return Err(WindowsSetupError::BackendMissing { backend: "acl" });
+        }
+        if target.includes_mxc() && !details.backends.includes_mxc() {
+            return Err(WindowsSetupError::BackendMissing { backend: "mxc" });
+        }
+        Ok(details)
     }
 
     /// Explicitly removes only the owner-scoped Cageforge setup objects.
@@ -463,6 +541,8 @@ impl WindowsSetup {
     /// lifetime, so Windows correctly refuses to remove those files while a
     /// backend remains alive.
     ///
+    /// Windows removes the local profiles of the verified ACL accounts,
+    /// including their settings. Stop active sandboxes before retrying a busy profile.
     /// A missing state directory succeeds. Removal leaves the application
     /// files and user cache in place. Keep a trusted source pair available
     /// until this operation finishes.
@@ -728,19 +808,33 @@ impl WindowsSetup {
 }
 
 impl SetupMarker {
-    fn into_details(self, state_directory: PathBuf) -> WindowsSetupDetails {
-        WindowsSetupDetails {
+    fn into_details(
+        self,
+        state_directory: PathBuf,
+    ) -> Result<WindowsSetupDetails, WindowsSetupError> {
+        let runner_reader = match &self.accounts {
+            Some(accounts) => accounts.group_sid.clone(),
+            None => crate::peer_firewall::mxc_receiver_sid(&self.owner_sid, &self.proxy_ports)
+                .map_err(
+                    |_| crate::WindowsSetupVerificationError::InvalidProxyPorts {
+                        ports: self.proxy_ports.clone(),
+                    },
+                )?,
+        };
+        Ok(WindowsSetupDetails {
             version: self.version,
             owner_sid: self.owner_sid,
             state_directory,
-            accounts: WindowsSandboxAccounts {
-                offline_name: self.accounts.offline_name,
-                offline_sid: self.accounts.offline_sid,
-                online_name: self.accounts.online_name,
-                online_sid: self.accounts.online_sid,
-                group_name: self.accounts.group_name,
-                group_sid: self.accounts.group_sid,
-            },
+            runner_reader,
+            backends: self.backends,
+            accounts: self.accounts.map(|accounts| WindowsSandboxAccounts {
+                offline_name: accounts.offline_name,
+                offline_sid: accounts.offline_sid,
+                online_name: accounts.online_name,
+                online_sid: accounts.online_sid,
+                group_name: accounts.group_name,
+                group_sid: accounts.group_sid,
+            }),
             proxy_ports: self.proxy_ports,
             firewall_policy_id: self.firewall_policy_id,
             wfp_provider_id: self.wfp_provider_id,
@@ -748,7 +842,7 @@ impl SetupMarker {
             command_runner_sha256: self.command_runner_sha256,
             runner_manifest_sha256: self.runner_manifest_sha256,
             credential_sha256: self.credential_sha256,
-        }
+        })
     }
 }
 
@@ -764,8 +858,7 @@ fn account_names(owner_sid: &str) -> WindowsSandboxAccounts {
     }
 }
 
-fn verify_accounts(details: &WindowsSetupDetails) -> Result<(), WindowsSetupError> {
-    let accounts = details.accounts();
+fn verify_accounts(accounts: &WindowsSandboxAccounts) -> Result<(), WindowsSetupError> {
     for (label, name, expected_sid) in [
         (
             "offline account",

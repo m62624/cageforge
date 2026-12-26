@@ -6,15 +6,11 @@ default_profile = "ci"
 [profiles.base]
 description = "Shared CI baseline"
 
-[profiles.base.workspace_roots]
-"/work/project" = true
-"/work/cache" = true
-
 [profiles.base.filesystem]
-mode = "restricted"
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "read" },
+system = "standard"
+paths = [
+  { path = ".", access = "read" },
+  { path = "cache", access = "read" },
 ]
 
 [profiles.base.network]
@@ -42,15 +38,18 @@ milliseconds = 120000
 inherits = ["base"]
 description = "CI profile with a writable workspace"
 
-[profiles.ci.workspace_roots]
-"/work/cache" = false
-"/work/artifacts" = true
-
 [profiles.ci.filesystem]
-rules = [
-  { target = "workspace-root", access = "write" },
-  { target = "tmpdir", access = "write" },
+# Keep temporary files private to this execution.
+temp = "private"
+paths = [
+  { path = ".", access = "read-write" },
+  { path = "cache", access = "deny" },
+  { path = "artifacts", access = "read-write" },
 ]
+
+# Only the first MXC process has the proxy route. Use ACL for Proxy with private temp.
+[profiles.ci.platforms.windows]
+backend = "acl"
 
 [profiles.ci.network]
 domains = [

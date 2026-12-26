@@ -50,22 +50,119 @@ requires administrator-provisioned sandbox accounts.
 | [`cageforge-windows/psec.rs`](../crates/cageforge-windows/src/psec.rs) | Process security environment |
 | [`cageforge-windows/error.rs`](../crates/cageforge-windows/src/error.rs) | Setup, verification, runner and network failures |
 
+## Windows backend compatibility
+
+Start with `auto`. Run `cageforge-cli doctor` to see the selected engine.
+Auto checks the host. It does not switch engines when a policy fails.
+Select ACL explicitly before launch if the policy needs it.
+ACL can take longer to start because it checks permissions on project files.
+
+### Network, storage and local sockets
+
+✅ means the engine supports the combination on a compatible host.
+❌ means the command must stop before launch. Setup, named pipes and the
+other requirements below still apply. Each row describes the effective
+policy after inheritance and any approved grants.
+
+- **Offline** disables IP traffic. This is the default.
+- **Proxy** applies destination or local address rules. The client must use HTTP or SOCKS5.
+- **Direct** allows all IP destinations, including localhost. It removes the proxy restrictions.
+- **OS sockets** lets Windows control Unix domain sockets. This setting does not enable IP traffic.
+- **Read only** means no writable path. **Write** means one or more writable paths.
+  Private Temp adds a writable directory even when the project is read only.
+
+| IP mode | Project and other paths | Private Temp | OS sockets | MXC | ACL |
+| --- | --- | --- | --- | --- | --- |
+| Offline | Read only | Off | Off | ✅ | ✅ |
+| Offline | Read only | Off | On | ✅ | ✅ |
+| Offline | Write | Off | Off | ❌ | ✅ |
+| Offline | Write | Off | On | ✅ | ✅ |
+| Offline | Any | On | Off | ❌ | ✅ |
+| Offline | Any | On | On | ✅ | ✅ |
+| Proxy | Any | Off | Off | ❌ | ❌ |
+| Proxy | Any | Off | On | ✅ First process only | ✅ Client and children |
+| Proxy | Any | On | Off | ❌ | ❌ |
+| Proxy | Any | On | On | ❌ | ✅ |
+| Direct | Any | Off | Off | ❌ | ❌ |
+| Direct | Any | Off | On | ✅ | ✅ |
+| Direct | Any | On | Off | ❌ | ❌ |
+| Direct | Any | On | On | ✅ | ✅ |
+
+On MXC, Direct also permits incoming private network traffic.
+Do not use Direct to solve a Proxy conflict. It removes the destination limits.
+If Windows must block Unix sockets, use Offline. For writes, select ACL.
+
+### Other requirements
+
+| Request | MXC | ACL |
+| --- | --- | --- |
+| Start without Windows setup | ✅ Offline and Direct | ❌ |
+| Use Proxy without setup | ❌ | ❌ |
+| Use exact files, directories and nested denials | ✅ Subject to existing NTFS rights | ✅ Subject to ACL preparation |
+| Use filesystem glob rules | ❌ Use exact paths | ✅ |
+| Let Windows check named pipes | ✅ | ✅ |
+| Require strict pipe isolation or select individual pipes | ❌ | ❌ |
+| Allow only selected Unix socket paths | ❌ | ❌ |
+| Inherit all standard streams or capture all streams | ✅ | ✅ |
+| Close stdin and inherit terminal output | ❌ | ✅ |
+| Use a Session or OneShot | ✅ | ✅ |
+| Give a child process the same restricted proxy route | ❌ | ✅ |
+
+Both engines require `windows_named_pipe_mode = "os_policy"` for Windows launches.
+The sandbox token and each pipe's permissions control access. This is separate
+from Unix sockets and from the standard streams. See [requirements](#requirements)
+for the Windows APIs and versions that each mode needs.
+
+### Resolve a conflict
+
+| Condition | Keep the requested feature | Alternative |
+| --- | --- | --- |
+| `windows_mxc_private_temp_proxy` | Select ACL to keep Proxy and private Temp. Keep OS sockets on. | Disable private Temp and start the proxy client directly. Or disable networking and keep OS sockets on. |
+| `windows_mxc_private_temp_sockets` | Use Offline with ACL to keep private Temp and block sockets. | Let Windows control sockets. Or disable private Temp and remove all other write grants. |
+| MXC write access with OS sockets off | Select ACL for offline writes. | Let Windows control sockets or make all paths read only. |
+| Proxy or Direct with OS sockets off | Let Windows control sockets if the policy permits it. | Disable IP access. Changing the backend alone does not help. |
+| A child needs Proxy on MXC | Select ACL to keep the process tree and destination limits. | Start the client directly without private Temp. |
+| MXC rejects a glob | Select ACL to keep the pattern. | Use exact paths only if they express the full rule. |
+| MXC rejects mixed standard streams | Select ACL to keep the stream settings. | Inherit all three streams or capture them together. |
+
+Use these settings for the selected profile. Replace `NAME` with its name.
+For a TOML launch, edit the file. The CLI also accepts a backend override.
+
+| Change | TOML | CLI without a file |
+| --- | --- | --- |
+| Select ACL | `backend = "acl"` under `profiles.NAME.platforms.windows` | `--windows-backend acl` |
+| Select MXC | `backend = "mxc"` in the same section | `--windows-backend mxc` |
+| Let Windows control named pipes | `windows_named_pipe_mode = "os_policy"` under `profiles.NAME.platforms.windows.local_ipc` | `--windows-os-pipes` |
+| Let Windows control Unix sockets | `unix_socket_mode = "enabled"` under `profiles.NAME.platforms.windows.network` | `--windows-os-sockets` |
+| Block Unix sockets offline | `unix_socket_mode = "disabled"` in that network section | Omit `--windows-os-sockets` |
+| Turn private Temp on or off | `temp = "private"` or `temp = "disabled"` under `profiles.NAME.filesystem` | `--temp private` or `--temp disabled` |
+| Disable IP access | Set `mode = "disabled"` under `profiles.NAME.network`. Remove conflicting inherited network rules. | Omit all `--net` options |
+
+Disabling private Temp removes the extra grant. It does not grant access to the
+host's shared Temp. A program that ignores the environment needs an explicit
+path rule. This can expose files from other applications.
+See the [Windows profiles](../crates/cageforge-config/examples/runnable/windows/network.toml)
+and the [offline Temp profile](../crates/cageforge-config/examples/private-temp.toml).
+
 ## First run
 
-The standard-online and workspace-online profiles delegate named pipes
-and Unix sockets to Windows. Both profiles allow direct IP access.
+The direct network template delegates named pipes and Unix sockets to Windows.
+Use it only when you need direct IP access.
 MXC enables both directions of private network communication in Direct mode.
 On Windows, `--windows-backend auto` checks the host first. It selects MXC
 when supported and ACL otherwise. Use `mxc` or `acl` to require an engine.
-A policy error stops the launch. MXC requires exact paths for filesystem rules.
-Only ACL supports filesystem glob patterns. Use `--acl-warning never` to
-hide the automatic ACL performance warning.
+A policy error stops the launch.
+Use ACL for Proxy with private temp. MXC requires OS control of Unix sockets
+for writable paths, including private temp. See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility
+MXC requires exact paths for filesystem rules.
+Only ACL supports filesystem glob patterns.
 
-Installing the CLI with MSI, PowerShell or a ZIP puts the programs on disk.
-For ACL or the MXC proxy, run `cageforge-cli setup install` once
-as the Windows user who will launch sandboxes. Check the administrator prompt before approving it. Setup creates
-or repairs local accounts, file permissions, firewall rules, protected
-resources and the installation marker for that user.
+Run `cageforge-cli setup install` for MXC Proxy or ACL. Setup selects MXC
+when supported. To choose, add `--windows-backend mxc`, `acl` or `both`.
+A repeat keeps the first backend. MXC uses your account. ACL can start
+large projects more slowly. It creates two local users. Check their names
+before you approve setup. Set `CAGEFORGE_ACL_WARNING=never` to hide the
+performance warning. Use `auto` to restore it.
 
 Both `cageforge-cli setup status` and `cageforge-cli doctor` inspect the
 installation without elevation or recovery. A successful status query can
@@ -81,8 +178,10 @@ protected copies unchanged.
 
 To remove the sandbox resources, stop children and close applications that
 still hold a backend. Run `cageforge-cli setup uninstall` before removing the
-CLI. This removes the protected copies, accounts and rules. If the state
-directory is already absent, removal succeeds.
+CLI. This removes the protected copies, accounts and rules. It also removes
+the Windows profiles used by this ACL installation, including their local
+settings. MXC alone creates no ACL users. If the state directory is already
+absent, removal succeeds.
 
 For a full removal, run `setup uninstall` first. Next use
 `helpers remove --yes` for the current cache. Finally uninstall the MSI to
@@ -93,6 +192,55 @@ Removing the program files alone leaves the protected installation intact.
 Direct and proxy networking require a compatible process security environment
 (PSEC). If the host reports `windows_psec_unavailable`, choose a compatible
 host or an offline profile if the task needs no network.
+
+## Windows setup selection
+
+Run `setup install` as the user who will run sandboxes. Check the administrator
+prompt. No TOML file is required. The table describes a new installation.
+
+| `cageforge-cli setup install` option | Components | New local users |
+| --- | --- | --- |
+| No option | MXC if supported. ACL only if the host lacks MXC support. | 0 or 2 |
+| `--windows-backend mxc` | Protected MXC proxy receiver and its firewall rule | 0 |
+| `--windows-backend acl` | ACL accounts, group, protected runner, proxy receiver and network controls | 2 |
+| `--windows-backend both` | Both sets of components | 2 |
+
+MXC Offline and Direct need no installation. A failed capability check stops
+automatic selection. Explicit `mxc` and `both` require MXC support.
+A rejected policy never triggers a second launch with a different backend.
+
+Install the other backend to add it. A repeat keeps installed components and
+reuses both ACL users. Each receiver has one owner-specific firewall rule.
+Use `setup status` to see the installed set. Use `doctor` to see the selected
+execution backend. Only setup accepts `both`. A command uses one backend.
+
+In Rust use `WindowsSetup::install()` or `install_for(WindowsSetupTarget::Both)`.
+In Python use `WindowsSetup.install(backend="both")`. In Java and Kotlin use
+`WindowsSetup.install(WindowsSetupTarget.BOTH)`. Omit the argument for Auto.
+
+## Windows ACL warnings
+
+ACL can start large projects more slowly than MXC because it checks file
+permissions. Before elevation, the CLI lists the ACL users for this owner.
+`CgfOff_` is for Offline and Proxy. `CgfOn_` is for Direct. The suffix comes
+from the Windows owner ID. Stop all sandboxes and run
+`cageforge-cli setup uninstall` to remove the installation and its users.
+
+Use `--acl-warning never` for one command. Use `CAGEFORGE_ACL_WARNING` for
+all CLI commands. The flag overrides the environment variable. `auto` shows
+the performance warning once on an interactive terminal or in JSON diagnostics.
+`always` also shows it in redirected text. `never` hides the warning. Setup
+still lists the accounts and the removal command. Errors remain visible.
+
+| Shell | Current shell | Future shells |
+| --- | --- | --- |
+| PowerShell | `$env:CAGEFORGE_ACL_WARNING = 'never'` | `[Environment]::SetEnvironmentVariable('CAGEFORGE_ACL_WARNING','never','User')` |
+| Windows Command Prompt | `set "CAGEFORGE_ACL_WARNING=never"` | `setx CAGEFORGE_ACL_WARNING never` |
+| Bash or Zsh | `export CAGEFORGE_ACL_WARNING=never` | Add the export to `~/.bashrc` or `~/.zshrc`. |
+
+Replace `never` with `auto` to restore the default. Only the Windows CLI emits
+this warning. The Rust API reports `windows_legacy_acl` when Auto selects ACL.
+The application controls how it presents that warning.
 
 ## Requirements
 
@@ -109,6 +257,8 @@ produces `windows_filesystem_base_unavailable`. Common preflight rejects
 `FilesystemUnrestricted`. The default strict pipe policy is unsupported.
 Only the owner can select [OS-managed pipe access](0023-local-ipc-capability.md).
 
+For ACL, use these accounts and controls.
+
 | Network | Account | File authority | Prerequisite |
 | --- | --- | --- | --- |
 | Disabled | Offline | Policy-specific AppContainer SID | Verified offline controls |
@@ -122,7 +272,7 @@ The runner checks the API again. Disabled mode has no PSEC dependency.
 
 ## Owner setup
 
-Scope the group, offline and online accounts to the real user's SID. One
+For ACL, scope the group, offline and online accounts to the real user's SID. One
 persistent binding selects that owner's state root. A missing root can be
 reconciled. A malformed or redirected root cannot. The helper verifies the
 default ProgramData path independently. Its default state directory is
@@ -132,7 +282,8 @@ manifest under its protected `bin` directory. Create protected directories with
 their final descriptors. Reject unexpected owners, hard links, reparse points
 and final-path changes. Pin resources without write or delete sharing.
 
-`runner-manifest.json` records version 1, the owner, account and group
+For MXC alone, record the receiver SID in the runner manifest. Do not create an ACL credential record.
+For ACL, `runner-manifest.json` records version 1, the owner, account and group
 identities and runner SHA-256. Only the separate version 1 credential record
 stores [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) ciphertext. Keep plaintext in zeroizing memory.
 Replace protected records without following an existing path for writes.
@@ -176,6 +327,13 @@ The unelevated owner restores filesystem state under the exclusive lease.
 It releases that lease for UAC. The helper must reacquire it without waiting
 before changing the installation. A launch during this handoff blocks
 teardown. Delete the lock by handle while still holding it.
+
+After filesystem recovery, remove ACL profiles before removing the accounts.
+Match each local account SID to the elevated owner's saved account grant.
+Check the registered profile path under the Windows profiles directory.
+Wait for the profile to unload. If the identity changes or the profile stays
+loaded, stop and keep the setup for retry. Use the Windows profile service
+by SID. Never scan for old profiles to delete by name.
 
 Under the mutation lock, pin the protected capability database and verify
 its owner, DACL, single link and final path. Verify the version, SID namespace,
@@ -304,9 +462,8 @@ A lower occupied slot or a different live sequence at the same slot
 establishes absence. No file is modified in this case. An unavailable
 volume, insufficient rights, ambiguous metadata, a renamed file, or
 another live link must leave cleanup incomplete. Interrupted cleanup repeats
-the proof. This rule does not resolve pending mutations or missing
-materialization markers. A volume query may require an elevated shell under
-the same owner.
+the proof. This rule does not resolve pending mutations. A volume query
+may require an elevated shell under the same owner.
 
 A replacement never receives the deleted object's descriptor. Under the
 uninstall lease, allow revocation of copied read grants only after the same
@@ -325,6 +482,10 @@ before creating each component. Verify marker contents and pin marker and
 directory identities through the child lifetime. Record removal separately.
 On uninstall, work deepest first. Recheck identity, marker and directory
 emptiness before deleting by handle. Preserve changed or nonempty objects.
+If a directory is missing, require NTFS proof that both the original
+directory and its marker are gone. Retire only the settled record at
+checkpoint. Do not delete anything at the path. A missing marker in a
+live directory still blocks removal.
 
 ## Network lowering
 
@@ -359,7 +520,7 @@ ACL uses the offline account and MXC uses the setup owner.
 Each inbound rule requires the matching package SID, account, port,
 installed runner executable and exact IPv4 loopback address
 at both ends. The executable filter uses the verified long path, including
-when Windows supplies a short temporary-directory alias. Setup verifies those scopes and removes both rules on uninstall.
+when Windows supplies a short temporary-directory alias. Setup verifies each installed receiver. Uninstall removes all copies of the owner’s receiver rules.
 The offline-account runner launches the receiver suspended in a dedicated
 owner-controlled Job. The owner checks Job membership and the runner checks
 the receiver's package SID before it resumes. The receiver binds the setup
@@ -439,6 +600,18 @@ runner channels and standard streams retain their transport-specific controls.
 
 ## Environment and standard streams
 
+Windows can set TEMP and TMP to the AppContainer directory on entry.
+For private Temp, the facade creates a directory for each Session or OneShot.
+It pins the embedded `cageforge-temp.exe` in that directory until cleanup.
+The adapter runs inside the same sandbox. It sets TEMP and TMP from the
+private TMPDIR and starts the command without an implicit shell.
+Use an explicit command interpreter for batch files. The adapter forwards
+the exit code. It returns 126 if it cannot start the command.
+Only the first MXC process can use Proxy. The adapter would own that route.
+Reject this combination before starting either process.
+The library reports the affected `filesystem.temp` field. The CLI and bindings
+keep the same diagnostic code and supply guidance for their own interface.
+
 The backend selects a conservative Windows core environment containing only
 the platform variables required for executable lookup, user profile, locale,
 system directories, and temporary paths. The complete host environment is
@@ -481,7 +654,7 @@ backup if the primary is absent. It rejects invalid backups.
 The optional proxy check probes the system PSEC module and exports without
 constructing a launch-capable backend.
 
-Setup installs an on-demand Kernel-File service for the owner. Ordinary
+ACL setup installs an on-demand Kernel-File service for the owner. Ordinary
 launches leave it idle. Uninstall removes the service and executable. Traced
 runs can record verified file opens and completion NTSTATUS. Short-lived
 descendants can exit before attribution. Keep native paths when there is no
@@ -491,6 +664,13 @@ An optional lookup uses the pinned process ID, token authentication ID and
 creation and exit times. Count Security [4656](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4656) file handle denials and
 [4663](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4663) uses of ReadData/ListDirectory within one shared time and event
 budget. Never change the workload result, audit configuration or token rights.
+Before a traced ACL launch, bookmark the last record in the Security log.
+Each stream reads from this position until it has a match of its own.
+If a subscription becomes stale, retry the same filter once from its last
+confirmed position. Report a gap if Windows cannot confirm the bookmark.
+Keep the other streams active and preserve the process exit status.
+The frozen Windows runner passes process handles to its caller.
+Cageforge uses these handles for read-only diagnostics.
 See [Windows diagnostic auditing](0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing) for the file and connection settings.
 
 The Windows Server job exercises setup, offline behavior and refusal without
@@ -513,6 +693,7 @@ review includes:
 | `windows-sandbox-rs/src/identity.rs`, `setup.rs`, and setup helper | Versioned users, protected credentials, ACL/firewall reconciliation | Upstream fixed account names become user-SID-scoped Cageforge identities; library does not silently launch weaker fallback |
 | `windows-sandbox-rs/src/acl.rs`, `acl_tests.rs`, `deny_read_*`, `allow.rs`, and `setup_provisioning.rs` | Capability ACEs, deny-read/write and persistent reconciliation | Handle-based reparse/TOCTOU validation; profile-scoped identities; protected-DACL writable boundaries preserve inheritable denies without deny/allow ordering or finite branch snapshots; no time-bounded best-effort security scan |
 | `windows-sandbox-rs/src/uninstall_windows.rs`, `deny_read_state.rs` and `acl.rs::revoke_ace` | Coordinate teardown, revoke managed grants and preserve recoverability | Require proof of deletion. For recreated files, limit revocation to verified copied read grants on a pinned handle. Never restore a deleted object's descriptor by name. |
+| `windows-sandbox-rs/src/uninstall_windows/principals.rs` and `elevated/runner_client.rs` | Remove the registered profile by SID before deleting the local user | ACL launches load a profile. Use the owner grant and the exclusive setup lease to identify and remove it. |
 | `windows-sandbox-rs/src/wfp.rs`, `wfp/loopback.rs` and setup firewall module | Offline-account firewall and WFP filters | WFP failure is fatal, all configured policy is read back, and every active firewall profile must itself be enabled. Cageforge permits only the verified IPv4 ingress and requires a block at the retired owner-scoped key. |
 | `network-proxy/src/windows_tcp_attribution.rs` and `windows_proxy_ingress.rs` | IPv4 four-tuple PID attribution | Cageforge binds the verified AppContainer package and Job to its gateway before resume. Descendants must satisfy both checks |
 | `windows-sandbox-rs/src/elevated/*` and command runner | Dedicated-user helper transport and lifecycle | Versioned minimal protocol with no Codex command/profile types |

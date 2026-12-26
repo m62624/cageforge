@@ -6,7 +6,7 @@
 //! This module provides convenient presets and validation; detailed decisions
 //! remain in [`crate::FilesystemPolicy`] and [`crate::NetworkPolicy`].
 
-use crate::AccessMode;
+use crate::Access;
 use crate::FilesystemPolicy;
 use crate::FilesystemRule;
 use crate::NetworkPolicy;
@@ -33,11 +33,11 @@ impl SandboxPolicy {
     pub fn read_only() -> Self {
         Self::new(
             FilesystemPolicy::restricted([
-                FilesystemRule::new(PathSelector::root(), AccessMode::Read),
-                FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-                FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Read),
-                FilesystemRule::new(PathSelector::tmpdir(), AccessMode::Read),
-                FilesystemRule::new(PathSelector::slash_tmp(), AccessMode::Read),
+                FilesystemRule::new(PathSelector::root(), Access::Read),
+                FilesystemRule::new(PathSelector::runtime(), Access::Read),
+                FilesystemRule::new(PathSelector::workspace_root(), Access::Read),
+                FilesystemRule::new(PathSelector::tmpdir(), Access::Read),
+                FilesystemRule::new(PathSelector::slash_tmp(), Access::Read),
             ]),
             NetworkPolicy::disabled(),
         )
@@ -47,11 +47,11 @@ impl SandboxPolicy {
     pub fn workspace() -> Self {
         Self::new(
             FilesystemPolicy::restricted([
-                FilesystemRule::new(PathSelector::root(), AccessMode::Read),
-                FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-                FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
-                FilesystemRule::new(PathSelector::tmpdir(), AccessMode::Write),
-                FilesystemRule::new(PathSelector::slash_tmp(), AccessMode::Write),
+                FilesystemRule::new(PathSelector::root(), Access::Read),
+                FilesystemRule::new(PathSelector::runtime(), Access::Read),
+                FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
+                FilesystemRule::new(PathSelector::tmpdir(), Access::ReadWrite),
+                FilesystemRule::new(PathSelector::slash_tmp(), Access::ReadWrite),
             ]),
             NetworkPolicy::disabled(),
         )

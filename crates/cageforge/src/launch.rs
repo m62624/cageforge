@@ -17,17 +17,17 @@ use std::process::ExitStatus;
 use std::sync::{Arc, Weak};
 use std::thread;
 
-use crate::runtime::{bind_policy, runtime_context};
+use crate::runtime::{bind_policy, checked_context, runtime_context};
 use crate::{
-    AccessMode, ApprovalConfig, Backend, BackendRequest, CommandRequest, DomainAccess, DomainMode,
+    Access, ApprovalConfig, Backend, BackendRequest, CommandRequest, DomainAccess, DomainMode,
     EffectiveSandbox, EnvironmentSpec, FilesystemPolicy, FilesystemRule, GatewayConfig,
     NetworkPolicy, PathResolutionContext, PathSelector, PermissionGrant, PermissionMode,
     PolicyCeiling, PreflightAccessError, PreflightIdentity, PreflightPlan, RunError,
-    RuntimeInputError, SandboxChild, SandboxExecutionError, SandboxPolicy, StdioSpec,
-    resolve_lexical_path,
+    RuntimeInputError, SandboxChild, SandboxExecutionError, SandboxPolicy, StdioSpec, SystemPaths,
+    Temp, resolve_lexical_path,
 };
 #[cfg(feature = "config")]
-use crate::{Config, Preset, ProfileFile, ProfileInputs, ResolvedProfile, StdioMode};
+use crate::{Config, ProfileFile, ProfileInputs, ResolvedProfile, StdioMode};
 
 const STREAM_LIMIT: usize = 1024 * 1024;
 
@@ -69,7 +69,8 @@ struct RuntimeState {
     ceiling: PolicyCeiling,
     context: PathResolutionContext,
     template: Option<CommandRequest>,
-    system_access: crate::SystemAccess,
+    system: SystemPaths,
+    temp: Temp,
     closed_input: bool,
     gateway: GatewayConfig,
     approval: ApprovalConfig,
@@ -92,22 +93,18 @@ enum LauncherCache {
 #[derive(Default)]
 pub struct SandboxBuilder {
     helpers: Option<Box<crate::NativeHelpers>>,
-    workspace: Option<PathBuf>,
-    system_access: Option<crate::SystemAccess>,
+    current_dir: Option<PathBuf>,
+    system: SystemPaths,
+    temp: Temp,
     #[cfg(target_os = "windows")]
     windows_backend: Option<crate::WindowsBackendMode>,
-    #[cfg(feature = "config")]
-    offline: bool,
-    system_paths: Vec<PathBuf>,
-    paths: Vec<(PathBuf, AccessMode)>,
+    paths: Vec<(PathBuf, Access)>,
     domains: Vec<String>,
     variables: Vec<(OsString, OsString)>,
     #[cfg(target_os = "windows")]
     pipes: bool,
     #[cfg(target_os = "windows")]
     sockets: bool,
-    #[cfg(feature = "config")]
-    preset: Option<Preset>,
 }
 
 /// Entry points for one command, a reusable sandbox, or a trusted TOML file.
@@ -167,14 +164,24 @@ impl Command {
         self
     }
 
-    /// Adds a read rule to a one-shot command. Bound runtimes reject new grants.
-    pub fn read(self, path: impl Into<PathBuf>) -> Self {
-        self.adjust(|b| b.read(path))
+    /// Add one explicit file or directory rule. Bound commands reject new rules.
+    pub fn path(self, path: impl AsRef<Path>, access: Access) -> Self {
+        self.adjust(|builder| builder.path(path, access))
     }
 
-    /// Adds a write rule to a one-shot command. Bound runtimes reject new grants.
-    pub fn write(self, path: impl Into<PathBuf>) -> Self {
-        self.adjust(|b| b.write(path))
+    /// Add one rule for each path. A string always represents one path.
+    pub fn paths(self, paths: impl IntoIterator<Item = impl AsRef<Path>>, access: Access) -> Self {
+        self.adjust(|builder| builder.paths(paths, access))
+    }
+
+    /// Select the read-only runtime for this inline command.
+    pub fn system(self, system: SystemPaths) -> Self {
+        self.adjust(|builder| builder.system(system))
+    }
+
+    /// Request a private scratch directory for this inline command.
+    pub fn temp(self, temp: Temp) -> Self {
+        self.adjust(|builder| builder.temp(temp))
     }
 
     /// Allows one outbound destination pattern through the restricted gateway.
@@ -193,7 +200,7 @@ impl Command {
         self.adjust(SandboxBuilder::windows_os_pipes)
     }
 
-    /// Explicitly delegates pathname sockets to Windows for a networked command.
+    /// Lets Windows control pathname sockets. MXC also needs this for offline writes.
     #[cfg(target_os = "windows")]
     pub fn windows_os_sockets(self) -> Self {
         self.adjust(SandboxBuilder::windows_os_sockets)
@@ -275,6 +282,29 @@ impl AuthorizedLaunch {
         self.plan.windows_backend()
     }
 
+    /// Runs a standalone command with native warnings and a diagnostic recorder.
+    #[doc(hidden)]
+    pub fn launch_observed(
+        &self,
+        backend: &dyn Backend,
+        trace: Option<&mut crate::DiagnosticTraceRecorder>,
+        observer: &mut dyn FnMut(&crate::LaunchWarning),
+    ) -> Result<Child, SandboxExecutionError> {
+        if self.plan.session.is_some() {
+            return Err(SandboxExecutionError::Prepare {
+                source: Box::new(RunError::LockedProfile),
+            });
+        }
+        let bound = crate::temp::TempStorage::default().bind(self.request(), self.context())?;
+        let child = backend.launch_with_warnings(
+            bound.request(self.request()),
+            &bound.context,
+            trace,
+            observer,
+        )?;
+        Ok(crate::journal_launch::retain_temp(child, bound.lease))
+    }
+
     /// Starts the authorized command on its runtime's native backend.
     pub fn launch(self) -> Result<Child, RunError> {
         if let Some(scope) = &self.plan.session {
@@ -290,17 +320,32 @@ impl AuthorizedLaunch {
                 .plan
                 .runtime
                 .shared_backend(LauncherLifetime::Configuration)?;
-            return Ok(backend.launch(self.request(), self.context())?);
+            return Ok(crate::launch_with_journal(
+                backend.as_ref(),
+                self.request(),
+                self.context(),
+                None,
+            )?);
         }
         let backend = self.plan.runtime.backend()?;
-        Ok(backend.launch(self.request(), self.context())?)
+        Ok(crate::launch_with_journal(
+            backend.as_ref(),
+            self.request(),
+            self.context(),
+            None,
+        )?)
     }
 }
 
 impl LaunchPlan {
     /// Selected platform runtime paths.
-    pub fn system_access(&self) -> crate::SystemAccess {
-        self.runtime.0.system_access
+    pub fn system(&self) -> &SystemPaths {
+        &self.runtime.0.system
+    }
+
+    /// Scratch space selected for this launch.
+    pub fn temp(&self) -> Temp {
+        self.runtime.0.temp
     }
 
     /// Selected engine preference for this plan.
@@ -348,8 +393,9 @@ impl LaunchPlan {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub fn check(&self, backend: &HostBackend) -> Result<(), SandboxExecutionError> {
         let request = BackendRequest::new(&self.command, &self.runtime.0.effective);
+        let bound = crate::temp::TempStorage::default().bind(request, self.context())?;
         backend
-            .prepare(request, self.context())
+            .prepare(bound.request(request), &bound.context)
             .map(|_| ())
             .map_err(|e| SandboxExecutionError::Prepare {
                 source: Box::new(e),
@@ -400,7 +446,34 @@ impl LaunchPlan {
 
     /// Use a host-approved expansion for this command only.
     /// Rebuild the request against this exact policy, ceiling and program.
-    /// The approved process has its own backend and outlives the base session.
+    /// The approved process has its own backend. It can outlive the base session.
+    ///
+    /// Use an on-demand profile. The host must review the exact request before approval.
+    ///
+    /// ```no_run
+    /// use cageforge::{Child, FilesystemCapability, FilesystemOperation, GrantAuthority,
+    ///     LaunchPlan, PermissionEscalationRequest, PermissionScope, PermissionSet, PreflightIdentity};
+    ///
+    /// fn read_extra_input(
+    ///     command: LaunchPlan,
+    ///     identity: PreflightIdentity,
+    ///     input: &str,
+    ///     approve: impl FnOnce(&PermissionEscalationRequest) -> bool,
+    /// ) -> Result<Child, Box<dyn std::error::Error>> {
+    ///     let extra = PermissionSet::new().with_filesystem(
+    ///         FilesystemCapability::new(FilesystemOperation::Read, input)?,
+    ///     );
+    ///     let plan = command.preflight(identity.clone())?;
+    ///     let expansion = plan.request_escalation(extra.clone(), "Read the selected input")?;
+    ///     if !approve(expansion.request()) {
+    ///         return Err("The host denied access.".into());
+    ///     }
+    ///     let grant = GrantAuthority::new().approve_escalation(
+    ///         expansion.request(), extra, PermissionScope::Launch, None,
+    ///     )?;
+    ///     Ok(command.into_escalated(identity, &expansion, grant)?.launch()?)
+    /// }
+    /// ```
     pub fn into_escalated(
         mut self,
         identity: PreflightIdentity,
@@ -499,7 +572,8 @@ impl Sandbox {
             ceiling,
             context,
             template: profile.command().cloned(),
-            system_access: profile.system_access(),
+            system: profile.system().clone(),
+            temp: profile.temp(),
             closed_input: profile.configured_stdin() == Some(StdioMode::Null),
             gateway: profile.network_gateway().clone(),
             approval: profile.approval(),
@@ -591,43 +665,48 @@ impl SandboxBuilder {
         self
     }
 
-    /// Select the set of read-only system roots. Add explicit paths with read.
-    pub fn system_access(mut self, access: crate::SystemAccess) -> Self {
-        self.system_access = Some(access);
+    /// Select the read-only runtime. A custom list replaces the default set.
+    pub fn system(mut self, system: SystemPaths) -> Self {
+        self.system = system;
         self
     }
 
-    /// Include one absolute runtime path even when using Custom.
-    pub fn system_read(mut self, path: impl Into<PathBuf>) -> Self {
-        self.system_paths.push(path.into());
+    /// Set TEMP, TMP and TMPDIR to private storage for each session or standalone command.
+    /// On MXC, any writable path requires explicit OS socket access.
+    /// Use ACL for Proxy with private storage. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+    /// For a program that uses a fixed shared folder, grant that path instead.
+    /// A shared grant exposes other files there.
+    pub fn temp(mut self, temp: Temp) -> Self {
+        self.temp = temp;
         self
     }
 
-    /// Uses the given directory for workspace-relative rules and command startup.
-    pub fn workspace(mut self, path: impl Into<PathBuf>) -> Self {
-        self.workspace = Some(path.into());
+    /// Select a child directory without granting access or rebasing file rules.
+    pub fn current_dir(mut self, directory: impl AsRef<Path>) -> Self {
+        self.current_dir = Some(directory.as_ref().to_owned());
         self
     }
 
-    /// Grants read access to the specified path.
-    pub fn read(mut self, path: impl Into<PathBuf>) -> Self {
-        self.paths.push((path.into(), AccessMode::Read));
+    /// Apply one rule to a file or directory. A deny also covers its descendants.
+    pub fn path(mut self, path: impl AsRef<Path>, access: Access) -> Self {
+        self.paths.push((path.as_ref().to_owned(), access));
         self
     }
 
-    /// Grants write access to the specified path. Protected metadata stays protected.
-    pub fn write(mut self, path: impl Into<PathBuf>) -> Self {
-        self.paths.push((path.into(), AccessMode::Write));
+    /// Apply the same access to each path in a collection.
+    pub fn paths(
+        mut self,
+        paths: impl IntoIterator<Item = impl AsRef<Path>>,
+        access: Access,
+    ) -> Self {
+        self.paths
+            .extend(paths.into_iter().map(|p| (p.as_ref().to_owned(), access)));
         self
     }
 
     /// Disables outbound network access, clearing earlier destinations.
     pub fn offline(mut self) -> Self {
         self.domains.clear();
-        #[cfg(feature = "config")]
-        {
-            self.offline = true;
-        }
         self
     }
 
@@ -657,16 +736,12 @@ impl SandboxBuilder {
         self
     }
 
-    /// Selects an embedded profile. No workspace configuration file is read.
-    #[cfg(feature = "config")]
-    pub fn preset(mut self, preset: Preset) -> Self {
-        self.preset = Some(preset);
-        self
-    }
-
     /// Select the Windows backend before checking policy support.
     /// Auto never retries a rejected policy on another backend.
     /// ACL and the MXC proxy require Windows setup.
+    /// Select ACL when a child process needs the proxy.
+    /// **Warning:** ACL can start large projects more slowly than MXC.
+    /// See [Windows backends](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) and [ACL warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
     #[cfg(target_os = "windows")]
     pub fn windows_backend(mut self, mode: crate::WindowsBackendMode) -> Self {
         self.windows_backend = Some(mode);
@@ -698,69 +773,48 @@ impl SandboxBuilder {
     }
 
     /// Composes the host-owned restrictions without starting a command.
-    pub fn build(mut self) -> Result<Sandbox, RunError> {
+    pub fn build(self) -> Result<Sandbox, RunError> {
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if self.helpers.is_some() {
             return self.build_with(crate::NativeSandboxConfig::new());
         }
         let cwd = std::env::current_dir()?;
-        let root = resolve_lexical_path(&cwd, self.workspace.as_deref().unwrap_or(Path::new(".")))
+        let roots = [cwd.clone()];
+        let directory = self
+            .current_dir
+            .as_deref()
+            .map(|dir| resolve_lexical_path(&cwd, dir))
+            .transpose()
             .map_err(RuntimeInputError::from)?;
-        let roots = [root.clone()];
-        // A system-only policy cannot start the child in the project.
-        #[cfg(feature = "config")]
-        let cwd = (self.preset == Some(Preset::Minimal))
-            .then(|| crate::runtime::platform_minimal_root(&root));
-        #[cfg(not(feature = "config"))]
-        let cwd: Option<PathBuf> = None;
-        #[cfg(feature = "config")]
-        let embedded = self.preset.map(Preset::resolve).transpose()?;
-        #[cfg(feature = "config")]
-        let access = self
-            .system_access
-            .or_else(|| embedded.as_ref().map(ResolvedProfile::system_access));
-        #[cfg(not(feature = "config"))]
-        let access = self.system_access;
         let context = runtime_context(
-            cwd.as_deref().unwrap_or(&root),
+            directory.as_deref().unwrap_or(&cwd),
             &roots,
             None,
             &[],
-            access.unwrap_or_default(),
-            &self.system_paths,
-        )?;
-        // An explicit write to the workspace replaces the implicit read
-        // rule. Keep explicit reads, which still win equal-specificity ties.
-        for (path, _) in &mut self.paths {
-            *path = resolve_lexical_path(&root, path).map_err(RuntimeInputError::from)?;
-        }
-        let write_workspace = self
-            .paths
-            .iter()
-            .any(|(path, access)| *access == AccessMode::Write && crate::paths_equal(path, &root));
-        let mut fs = self.base(
-            write_workspace,
-            #[cfg(feature = "config")]
-            embedded.as_ref(),
+            &self.system,
         )?;
         let mut env = EnvironmentSpec::inherit_core();
         for (key, value) in self.variables {
             env = env.with_var(key, value)?;
         }
+        let mut entries = Vec::with_capacity(self.paths.len() + 1);
+        entries.push(FilesystemRule::new(PathSelector::runtime(), Access::Read));
+        if self.temp == Temp::Private {
+            entries.push(FilesystemRule::new(
+                PathSelector::tmpdir(),
+                Access::ReadWrite,
+            ));
+        }
         for (path, access) in self.paths {
-            if access == AccessMode::Write && crate::paths_equal(&path, &root) {
-                continue;
-            }
-            fs = fs.with_rule(FilesystemRule::new(PathSelector::absolute(path)?, access))?;
+            let selector = if path.is_absolute() {
+                PathSelector::absolute(path)?
+            } else {
+                PathSelector::workspace(path)?
+            };
+            entries.push(FilesystemRule::new(selector, access));
         }
+        let fs = FilesystemPolicy::restricted(entries);
         let mut net = NetworkPolicy::disabled();
-        #[cfg(feature = "config")]
-        if let Some(profile) = embedded
-            .as_ref()
-            .filter(|_| !self.offline && self.domains.is_empty())
-        {
-            net = profile.policy().network().clone();
-        }
         if !self.domains.is_empty() {
             net = NetworkPolicy::enabled().with_domain_mode(DomainMode::Restricted);
             for domain in self.domains {
@@ -777,6 +831,7 @@ impl SandboxBuilder {
             }
         }
         let policy = SandboxPolicy::new(fs, net);
+        let context = checked_context(&policy, context.with_temp(self.temp), directory.is_some())?;
         let (effective, ceiling) = bind_policy(&policy, &env, &roots, PermissionMode::Disabled)?;
         Ok(Sandbox(Arc::new(RuntimeState {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -786,7 +841,8 @@ impl SandboxBuilder {
             ceiling,
             context,
             template: None,
-            system_access: access.unwrap_or_default(),
+            system: self.system,
+            temp: self.temp,
             closed_input: false,
             gateway: GatewayConfig::default(),
             approval: ApprovalConfig::default(),
@@ -798,28 +854,6 @@ impl SandboxBuilder {
                 config
             },
         })))
-    }
-
-    fn base(
-        &self,
-        write_workspace: bool,
-        #[cfg(feature = "config")] embedded: Option<&ResolvedProfile>,
-    ) -> Result<FilesystemPolicy, RunError> {
-        #[cfg(feature = "config")]
-        if let (Some(preset), Some(profile)) = (self.preset, embedded) {
-            return preset.inline_policy(profile, write_workspace);
-        }
-        Ok(FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(
-                PathSelector::workspace_root(),
-                if write_workspace {
-                    AccessMode::Write
-                } else {
-                    AccessMode::Read
-                },
-            ),
-        ]))
     }
 }
 
@@ -896,21 +930,6 @@ mod tests {
             assert_eq!(input.position(), len as u64);
             assert_eq!(bytes, vec![b'x'; len.min(STREAM_LIMIT)]);
             assert_eq!(overflow, len > STREAM_LIMIT);
-        }
-    }
-
-    #[cfg(feature = "config")]
-    #[test]
-    fn embedded_profiles_use_the_exported_permissions_and_environment() {
-        for preset in Preset::ALL {
-            let resolved = preset.resolve().unwrap();
-            let runtime = Cageforge::builder().preset(preset).build().unwrap();
-            let plan = runtime.command("program").plan().unwrap();
-            assert_eq!(resolved.description(), Some(preset.description()));
-            assert_eq!(plan.policy(), resolved.policy());
-            assert!(resolved.command().is_none());
-            assert_eq!(runtime.template(), resolved.command());
-            assert_eq!(plan.approval().mode(), PermissionMode::Disabled);
         }
     }
 }

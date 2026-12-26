@@ -135,7 +135,10 @@ fn permission_inheritance_example_merges_approval_fields_before_platform_overlay
         windows.approval().persistence(),
         ApprovalPersistence::Session
     );
-    assert_eq!(windows.workspace_roots().len(), 1);
+    assert_eq!(
+        windows.policy().filesystem().entries()[1].access(),
+        cageforge_policy::Access::ReadWrite
+    );
 }
 
 #[test]

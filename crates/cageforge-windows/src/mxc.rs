@@ -86,7 +86,7 @@ impl WindowsBackend {
     /// Performance advisory for launches that use the legacy Windows ACL path.
     pub const LEGACY_ACL_WARNING: LaunchWarning = LaunchWarning {
         code: "windows_legacy_acl",
-        message: "Cageforge is using the legacy Windows ACL backend.\nLarge projects can take longer to start.",
+        message: "The Cageforge ACL backend can start large projects more slowly than MXC.",
     };
 
     /// Checks the host only. This does not load the permissions journal,

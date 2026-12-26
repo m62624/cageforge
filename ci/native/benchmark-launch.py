@@ -72,16 +72,14 @@ def launch(cli, root, config, timeout):
 def profile(root, rules):
     config = root / f"p{rules}.toml"
     globs = "".join(
-        f'  {{ target = "workspace-glob", pattern = "tree/**/*.secret{i}", access = "deny" }},\n'
+        f'  {{ glob = "tree/**/*.secret{i}", access = "deny" }},\n'
         for i in range(rules))
     config.write_text('''default_profile = "p"
 [profiles.p]
-workspace_roots = { "." = true }
 [profiles.p.filesystem]
 mode = "restricted"
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "read" },
+paths = [
+  { path = ".", access = "read" },
 ''' + globs + ''']
 [profiles.p.network]
 mode = "disabled"

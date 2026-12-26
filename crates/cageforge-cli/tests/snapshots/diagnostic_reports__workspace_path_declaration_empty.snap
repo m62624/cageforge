@@ -4,14 +4,14 @@ expression: rendered
 ---
 [path_declaration_empty] The path declaration is empty.
   stage: resolve profile
-  field: workspace_roots
+  field: filesystem.paths
   operation: resolve_path
 
 JSON:
 {
   "category": "configuration",
   "code": "path_declaration_empty",
-  "field": "workspace_roots",
+  "field": "filesystem.paths",
   "message": "The path declaration is empty.",
   "operation": "resolve_path",
   "schema_version": 1,

@@ -3,7 +3,7 @@
 use cageforge_command::{EnvironmentBase, StdioMode, StdioSpec, TimeoutPolicy};
 use cageforge_config::Config;
 use cageforge_policy::{
-    AccessMode, FilesystemDecision, NetworkDecision, NetworkMode, PathResolutionContext,
+    Access, FilesystemDecision, NetworkDecision, NetworkMode, PathResolutionContext,
 };
 use proptest::prelude::*;
 use std::ffi::OsString;
@@ -15,7 +15,7 @@ fn filesystem_mode() -> impl Strategy<Value = &'static str> {
 }
 
 fn access_mode() -> impl Strategy<Value = &'static str> {
-    prop_oneof![Just("read"), Just("write"), Just("deny")]
+    prop_oneof![Just("read"), Just("read-write"), Just("deny")]
 }
 
 fn network_mode() -> impl Strategy<Value = &'static str> {
@@ -42,11 +42,11 @@ fn timeout_mode() -> impl Strategy<Value = &'static str> {
     prop_oneof![Just("backend-default"), Just("limit"), Just("disabled")]
 }
 
-fn access_value(value: &str) -> AccessMode {
+fn access_value(value: &str) -> Access {
     match value {
-        "read" => AccessMode::Read,
-        "write" => AccessMode::Write,
-        "deny" => AccessMode::Deny,
+        "read" => Access::Read,
+        "read-write" => Access::ReadWrite,
+        "deny" => Access::Deny,
         _ => unreachable!("strategy only produces known access modes"),
     }
 }
@@ -75,8 +75,8 @@ fn socket_path(name: &str) -> String {
 
 fn render_filesystem_config(mode: &str, access: &str, git_opt_out: bool, carveout: bool) -> String {
     if mode == "restricted" {
-        let carveout = if access == "write" && carveout {
-            ", read_only_subpaths = [{ target = \"workspace\", path = \"readonly\" }]"
+        let carveout = if access == "read-write" && carveout {
+            ", read_only_subpaths = [\"readonly\"]"
         } else {
             ""
         };
@@ -93,9 +93,9 @@ default_profile = "fs"
 mode = "restricted"
 glob_scan_max_depth = 4
 additional_protected_paths = ["metadata"]
-rules = [
-  {{ target = "workspace-root", access = "{access}"{carveout} }},
-  {{ target = "workspace-glob", pattern = "blocked/*.secret", access = "deny" }},
+paths = [
+  {{ path = ".", access = "{access}"{carveout} }},
+  {{ glob = "blocked/*.secret", access = "deny" }},
 ]
 {security}"#
         )
@@ -226,19 +226,19 @@ proptest! {
                 prop_assert_eq!(policy.filesystem().access_for_path(&normal, &context).unwrap(), expected.into());
                 prop_assert_eq!(policy.filesystem().access_for_path(&blocked, &context).unwrap(), FilesystemDecision::Deny);
 
-                let expected_git = if expected == AccessMode::Write && !git_opt_out {
+                let expected_git = if expected == Access::ReadWrite && !git_opt_out {
                     FilesystemDecision::Read
                 } else {
                     expected.into()
                 };
                 prop_assert_eq!(policy.filesystem().access_for_path(&git, &context).unwrap(), expected_git);
-                prop_assert_eq!(policy.filesystem().access_for_path(&metadata, &context).unwrap(), if expected == AccessMode::Write {
+                prop_assert_eq!(policy.filesystem().access_for_path(&metadata, &context).unwrap(), if expected == Access::ReadWrite {
                     FilesystemDecision::Read
                 } else {
                     expected.into()
                 });
 
-                let expected_readonly = if expected == AccessMode::Write && carveout {
+                let expected_readonly = if expected == Access::ReadWrite && carveout {
                     FilesystemDecision::Read
                 } else {
                     expected.into()

@@ -68,6 +68,13 @@ pub enum TraceOperation {
     },
     /// The unprivileged sandbox log stream could not be read.
     MacosSandboxLogUnavailable,
+    /// A live Security log subscription could not start or continue.
+    WindowsAuditUnavailable {
+        /// Security event ID for the affected stream.
+        event_id: u16,
+        /// Error from opening, reading or resuming the subscription.
+        win32_error: u32,
+    },
     /// Registration of a suspended workload with the Windows Kernel-File collector.
     WindowsFileTraceAttach {
         /// Verified workload process ID.
@@ -305,6 +312,12 @@ impl std::fmt::Display for DiagnosticTraceEvent {
                 }
                 Ok(())
             }
+            TraceOperation::WindowsAuditUnavailable {
+                event_id,
+                win32_error,
+            } => {
+                write!(f, ", event {event_id}, Win32 error {win32_error}")
+            }
             TraceOperation::WindowsFileTraceAttach { pid, step, error } => {
                 write!(f, ", pid {pid}, {step}")?;
                 if let Some(error) = error {
@@ -369,6 +382,7 @@ impl TraceOperation {
             | Self::LinuxNetworkAccess { .. }
             | Self::WindowsOutboundConnection { .. } => TraceEventKind::Network,
             Self::MacosSandboxLogUnavailable
+            | Self::WindowsAuditUnavailable { .. }
             | Self::WindowsFileTraceAttach { .. }
             | Self::ParseArguments
             | Self::RunCommand
@@ -400,6 +414,7 @@ impl TraceOperation {
                 LinuxNetworkSyscall::Sendto => "network/sendto",
                 LinuxNetworkSyscall::Socket => "network/socket",
             },
+            Self::WindowsAuditUnavailable { .. } => "Windows Security log stream unavailable",
             Self::WindowsFileTraceAttach { .. } => "attach Windows Kernel-File collector",
             Self::MacosSandboxDenial { .. } => "Seatbelt denial",
             Self::MacosSandboxLogUnavailable => "Seatbelt denial log unavailable",

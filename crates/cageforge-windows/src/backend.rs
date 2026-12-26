@@ -28,7 +28,7 @@ use crate::filesystem::acl::FilesystemAclEnforcement;
 use crate::filesystem::plan::{ContainerScopes, FilesystemPlan, FilesystemPlanError};
 use crate::local_ipc::recover_named_pipe_acls;
 use crate::network::{WindowsProxyIngress, WindowsProxyRoute};
-use crate::process::{WindowsChild, recover_failed_session_start};
+use crate::process::{AuditStart, WindowsChild, recover_failed_session_start};
 use crate::runner::launch::{RunnerLaunch, SessionRunner};
 use crate::runner::protocol::RunnerAccount;
 use crate::runner::session::{PendingRunnerSpawnRequest, RunnerSession};
@@ -99,7 +99,7 @@ impl WindowsBackend {
         let runner_resources = match checked.runner {
             Some(pinned) => {
                 pinned
-                    .verify_launch_security(setup.owner_sid(), setup.accounts().group_sid())
+                    .verify_launch_security(setup.owner_sid(), setup.runner_reader())
                     .map_err(crate::error::WindowsSetupError::from)?;
                 pinned
             }
@@ -176,6 +176,18 @@ impl WindowsBackend {
             })?;
         let mode = execution_mode(&prepared, self)?;
         if self.acl.is_none() {
+            // Check the effective policy before opening paths or preparing a proxy.
+            // The temp adapter is the initial process. Its child cannot own the MXC route.
+            if context.temp() == cageforge_policy::Temp::Private {
+                if mode == WindowsExecutionMode::ProxyRouted {
+                    return Err(WindowsBackendError::MxcPrivateTempProxy);
+                }
+                if prepared.network_lowering(self)?.layers().any(|layer| {
+                    layer.unix_socket_mode() != cageforge_policy::UnixSocketMode::Enabled
+                }) {
+                    return Err(WindowsBackendError::MxcPrivateTempSockets);
+                }
+            }
             // A standalone check needs the native result now. During launch,
             // spawn_inner builds and pins the same plan just before creation.
             if inspect {
@@ -259,7 +271,7 @@ impl WindowsBackend {
                 &filesystem,
                 directory,
                 state,
-                acl.setup.accounts().group_sid(),
+                acl.setup.runner_reader(),
                 mode != WindowsExecutionMode::Disabled,
                 scope.map(|scope| &scope.tree),
             )
@@ -308,6 +320,13 @@ impl WindowsBackend {
             &request.package_tag,
         )
         .map_err(WindowsBackendError::runner_launch)?;
+        // Capture the log tail before the runner can create the workload.
+        // Untraced launches never open the Security channel.
+        let audit_start = if trace.is_some() {
+            AuditStart::capture()
+        } else {
+            AuditStart::EMPTY
+        };
         let session = match RunnerSession::start(
             launch,
             request,
@@ -330,6 +349,7 @@ impl WindowsBackend {
         };
         Ok(WindowsChild::new(
             session,
+            audit_start,
             active_lease,
             enforcement,
             network_route,

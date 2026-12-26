@@ -13,8 +13,8 @@ mod helpers;
 mod native_launch;
 
 #[cfg(feature = "config")]
-#[path = "cli/saved.rs"]
-mod saved;
+#[path = "cli/profiles.rs"]
+mod profiles;
 
 use std::ffi::OsString;
 use std::process::Command as ProcessCommand;
@@ -60,10 +60,35 @@ fn parses_explicit_argv_without_shell_interpretation() {
     );
 }
 
+#[cfg(feature = "config")]
+#[test]
+fn root_is_not_an_implicit_grant_and_cannot_be_enabled_with_dot() {
+    let current = std::env::current_dir().unwrap();
+    let root = current.ancestors().last().unwrap();
+    let preview = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .current_dir(root)
+        .env_remove("CAGEFORGE_CONFIG")
+        .args(["explain", "--", "tool"])
+        .output()
+        .unwrap();
+    assert!(preview.status.success(), "{preview:?}");
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .current_dir(root)
+        .env_remove("CAGEFORGE_CONFIG")
+        .args(["explain", "--read", "."])
+        .args(["--diagnostic-format", "json", "--", "tool"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(report["code"], "filesystem_root_grant");
+    assert_eq!(report["field"], "filesystem.paths");
+}
+
 #[test]
 fn requires_a_config_path_for_run() {
     assert!(Cli::try_parse_from(["cageforge-cli", "run", "true"]).is_err());
-    // A profile within a file still requires --config or --saved.
+    // A profile name selects a section within a file.
     let result = Cli::try_parse_from([
         "cageforge-cli",
         "run",
@@ -78,7 +103,7 @@ fn requires_a_config_path_for_run() {
         cli.command,
         Command::Run(RunArgs {
             config: None,
-            preset: None,
+            system: None,
             ..
         })
     ));
@@ -166,13 +191,25 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(!text.contains("never-echo-this-missing-profile"));
     assert!(!text.contains("{cli}"));
-    assert!(text.contains("--saved") && text.contains("--replace"));
-    assert!(!text.contains("github.com"));
+    assert!(!text.contains("--saved") && !text.contains("profile save"));
+    // Only the Windows manual links to the optional compatibility matrix.
+    let links = text
+        .lines()
+        .filter(|line| line.contains("github.com"))
+        .collect::<Vec<_>>();
+    if cfg!(windows) {
+        assert_eq!(
+            links,
+            [
+                "https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility"
+            ]
+        );
+    } else {
+        assert!(links.is_empty());
+    }
     for section in [
         "PROFILES",
         "BUILT-IN PROFILES",
-        "SAVED CONFIGURATIONS",
-        "CONFIGURATION DIRECTORY",
         "NATIVE HELPERS",
         "CUSTOM HELPERS",
         "SOURCE BUILDS",
@@ -474,7 +511,7 @@ fn configuration_error_is_rendered_with_source_context() {
     let config = workspace.path().join("config.toml");
     std::fs::write(
         &config,
-        "default_profile = \"broken\"\n\n[profiles.broken]\nworkspace_roots = { \"../outside\" = true }\n",
+        "default_profile = \"broken\"\n\n[profiles.broken.filesystem]\npaths = [{ path = \"../outside\", access = \"read\" }]\n",
     )
     .expect("write invalid configuration");
 
@@ -492,6 +529,9 @@ fn configuration_error_is_rendered_with_source_context() {
     let stderr = String::from_utf8_lossy(&output.stderr)
         .replace(&config.display().to_string(), "<config.toml>");
     if cfg!(feature = "config") {
+        let platform = format!("  platform: {}", std::env::consts::OS);
+        assert!(stderr.lines().any(|line| line == platform), "{stderr}");
+        let stderr = stderr.replace(&platform, "  platform: <host>");
         insta::assert_snapshot!(stderr);
     } else {
         assert_config_required(&output);
@@ -708,7 +748,10 @@ fn parses_windows_setup_commands() {
     for (arguments, expected) in [
         (
             ["cageforge-cli", "setup", "install"],
-            SetupCommand::Install { helpers_dir: None },
+            SetupCommand::Install {
+                helpers_dir: None,
+                windows_backend: None,
+            },
         ),
         (["cageforge-cli", "setup", "stats"], SetupCommand::Stats),
         (["cageforge-cli", "setup", "status"], SetupCommand::Status),
@@ -724,11 +767,48 @@ fn parses_windows_setup_commands() {
         assert_eq!(actual, expected);
     }
 
+    for backend in ["acl", "mxc", "both"] {
+        let cli = Cli::try_parse_from([
+            "cageforge-cli",
+            "setup",
+            "install",
+            "--windows-backend",
+            backend,
+        ])
+        .unwrap();
+        assert!(matches!(cli.command, Command::Setup(SetupCommand::Install {
+            windows_backend: Some(name), helpers_dir: None
+        }) if name == backend));
+    }
+    for mode in ["auto", "unknown"] {
+        assert!(
+            Cli::try_parse_from([
+                "cageforge-cli",
+                "setup",
+                "install",
+                "--windows-backend",
+                mode
+            ])
+            .is_err()
+        );
+    }
+    assert!(
+        Cli::try_parse_from([
+            "cageforge-cli",
+            "setup",
+            "uninstall",
+            "--windows-backend",
+            "acl"
+        ])
+        .is_err()
+    );
+
     let directory = r"C:\Program Files\Cageforge\bin";
     for (operation, expected) in [
         (
             "install",
             SetupCommand::Install {
+                windows_backend: None,
                 helpers_dir: Some(directory.into()),
             },
         ),
@@ -800,7 +880,7 @@ fn linux_cli_starts_a_sandbox_with_its_embedded_native_helper() {
     std::fs::write(
         &config,
         format!(
-            "default_profile = \"test\"\n\n[profiles.test]\nworkspace_roots = {{ \"{workspace_path}\" = true }}\n\n[profiles.test.approval]\nmode = \"preflight\"\npersistence = \"session\"\n\n[profiles.test.filesystem]\nmode = \"restricted\"\nrules = [\n  {{ target = \"runtime\", access = \"read\" }},\n  {{ target = \"workspace-root\", access = \"write\" }},\n]\n\n[profiles.test.network]\nmode = \"disabled\"\n"
+            "default_profile = \"test\"\n\n[profiles.test]\n\n[profiles.test.approval]\nmode = \"preflight\"\npersistence = \"session\"\n\n[profiles.test.filesystem]\nmode = \"restricted\"\npaths = [\n  {{ path = '{workspace_path}', access = \"read-write\" }},\n]\n\n[profiles.test.network]\nmode = \"disabled\"\n"
         ),
     )
     .expect("sandbox configuration");
@@ -934,7 +1014,7 @@ fn unknown_toml_field_suggestion_matches_in_human_and_json() {
     let file = directory.path().join("invalid.toml");
     std::fs::write(
         &file,
-        "[profiles.demo]\nworkspce_roots = { \"private-path\" = true }",
+        "[profiles.demo.filesystem]\npahts = [{ path = \"private-path\" }]",
     )
     .expect("fixture with a typo");
     let error = Config::from_file_reported(&file).expect_err("configuration must fail");
@@ -948,15 +1028,15 @@ fn unknown_toml_field_suggestion_matches_in_human_and_json() {
         assert!(output.stdout.is_empty());
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(!stderr.contains("private-path"));
-        assert!(!stderr.contains("workspce_roots"));
+        assert!(!stderr.contains("pahts"));
         if format == "json" {
             let actual: serde_json::Value = serde_json::from_str(&stderr).unwrap();
             let expected: serde_json::Value =
                 serde_json::from_str(&error.report().to_json().unwrap()).unwrap();
             assert_eq!(actual, expected);
-            assert_eq!(actual["suggestion"], "workspace_roots");
+            assert_eq!(actual["suggestion"], "paths");
         } else {
-            assert!(stderr.contains("Did you mean `workspace_roots`?"));
+            assert!(stderr.contains("Did you mean `paths`?"));
         }
     }
 }
@@ -1074,7 +1154,6 @@ fn noninteractive_preflight_reports_missing_approval_not_owner_denial() {
         r#"default_profile = "test"
 
 [profiles.test]
-workspace_roots = { "." = true }
 
 [profiles.test.approval]
 mode = "preflight"
@@ -1082,7 +1161,7 @@ persistence = "session"
 
 [profiles.test.filesystem]
 mode = "restricted"
-rules = [ { target = "runtime", access = "read" } ]
+system = "standard"
 
 [profiles.test.network]
 mode = "disabled"
@@ -1635,19 +1714,25 @@ fn profiles_export_the_exact_document_used_by_the_resolver() {
     };
     let list = profile(&["list"]);
     insta::assert_snapshot!("builtin_profiles", list);
-    for item in cageforge::Preset::ALL {
-        let name = item.name();
+    for &(name, source) in cageforge::CONFIG_TEMPLATES {
         let exported = profile(&["export", name]);
-        assert_eq!(exported, item.toml());
+        assert_eq!(exported, source);
         let parsed = Config::from_toml(&exported)
             .unwrap()
             .resolve_default_for_platform(PlatformId::current().unwrap())
             .unwrap();
-        assert_eq!(parsed.policy(), item.resolve().unwrap().policy());
+        assert_eq!(
+            parsed.policy(),
+            Config::from_toml(source)
+                .unwrap()
+                .resolve_default_for_platform(PlatformId::current().unwrap())
+                .unwrap()
+                .policy()
+        );
         let shown = profile(&["show", name]);
-        assert!(shown.contains(item.description()));
+        assert!(shown.contains(parsed.description().unwrap()));
         assert!(shown.contains(&exported));
-        if item == cageforge::Preset::Build {
+        if name == "build" {
             insta::assert_snapshot!("export_build", exported);
         }
     }
@@ -1666,7 +1751,7 @@ fn inspection_ignores_project_files_and_hides_arguments_and_values() {
             "explain",
             "--read",
             "assets",
-            "--write",
+            "--read-write",
             "dist",
             "--net",
             "example.org",
@@ -1712,14 +1797,7 @@ fn explain_adds_read_only_system_paths_and_rejects_relative_ones() {
     let explain = |path: &std::path::Path| {
         ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
             .env_remove("CAGEFORGE_CONFIG")
-            .args([
-                "--color",
-                "never",
-                "explain",
-                "--system-access",
-                "custom",
-                "--system-path",
-            ])
+            .args(["--color", "never", "explain", "--system-path"])
             .arg(path)
             .arg("--system-path")
             .arg(&second)
@@ -1742,11 +1820,11 @@ fn explicit_and_environment_selected_files_reject_inline_permissions() {
     for operation in ["check", "run", "explain"] {
         for pair in [
             ["--read", "."],
-            ["--write", "out"],
+            ["--read-write", "out"],
             ["--net", "example.org"],
             ["--env", "TOKEN=private-value"],
-            ["--preset", "workspace"],
-            ["--system-access", "custom"],
+            ["--system", "minimal"],
+            ["--temp", "private"],
             ["--system-path", "tools"],
         ] {
             for environment in [true, false] {
@@ -1773,8 +1851,11 @@ fn explicit_and_environment_selected_files_reject_inline_permissions() {
 
 #[cfg(feature = "config")]
 #[test]
-fn malformed_presets_and_environment_inputs_return_safe_diagnostics() {
-    for pair in [["--preset", "private-value"], ["--env", "private-value"]] {
+fn malformed_system_paths_and_environment_inputs_return_safe_diagnostics() {
+    for (pair, code) in [
+        (["--system", "private-value"], "cli_usage_error"),
+        (["--env", "private-value"], "cli_invalid_options"),
+    ] {
         let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
             .env_remove("CAGEFORGE_CONFIG")
             .args(["--diagnostic-format=json", "explain"])
@@ -1784,7 +1865,7 @@ fn malformed_presets_and_environment_inputs_return_safe_diagnostics() {
             .unwrap();
         assert!(!output.status.success());
         let report: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
-        assert_eq!(report["code"], "cli_invalid_options");
+        assert_eq!(report["code"], code);
         assert!(!report.to_string().contains("private-value"));
     }
 }

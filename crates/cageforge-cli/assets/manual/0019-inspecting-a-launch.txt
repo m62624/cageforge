@@ -1,11 +1,11 @@
-Use doctor --preset NAME or doctor --config PATH to check the runtime. On
-Windows, the report includes the requested and selected backend.
+Use doctor or doctor --config PATH to check the runtime. On Windows, the
+report includes the requested and selected backend.
 
 Start with {cli} explain to preview the default policy. If
 CAGEFORGE_CONFIG is set, this previews the selected file instead. Use
-explain --config sandbox.toml for a trusted file. Use --preset build for a
-built-in when no file is selected. The source line identifies which policy
-supplied the rules, even if the two profiles share a name.
+explain --config sandbox.toml to see profile descriptions and the default
+policy. Without a default, select a name with --profile NAME to inspect its
+rules. Run and check require a selection or a declared default_profile.
 
 Pass -- PROGRAM ARGS to preview a command. Check the program, directories,
 environment mode, stdin, approval and access rules. Argument and environment
@@ -16,7 +16,9 @@ Use check to resolve the inputs and attempt native preparation. A policy
 without a program uses a system program as a probe. Neither command runs the
 requested workload, opens the grant store or asks for approval. Omit
 --approve and --permission-store. A successful check cannot guarantee that a
-later launch will succeed.
+later launch will succeed. On Windows, check and run must report the same
+private Temp conflict. Preserve the profile, field and source location. Use
+switches for inline requests and profile settings for TOML inputs.
 
 Run doctor to inspect the current helper set and host prerequisites. It
 never prepares, replaces or downloads helpers, repairs Windows setup or

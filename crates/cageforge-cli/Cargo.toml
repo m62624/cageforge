@@ -30,7 +30,7 @@ all-features = true
 [features]
 default = ["config", "download-helpers"]
 download-helpers = ["cageforge/download-helpers"]
-config = ["cageforge/config", "dep:tempfile"]
+config = ["cageforge/config"]
 linux-bundled-bubblewrap = ["config", "cageforge/linux-bundled-bubblewrap"]
 
 [dependencies]
@@ -38,7 +38,6 @@ anstream.workspace = true
 cageforge = { workspace = true, features = ["embedded-helpers"] }
 clap.workspace = true
 serde_json.workspace = true
-tempfile = { workspace = true, optional = true }
 terminal_size.workspace = true
 thiserror.workspace = true
 

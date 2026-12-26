@@ -49,6 +49,7 @@ __all__ = [
     "Session",
     "UnsupportedPlatformError",
     "WindowsSetup",
+    "WindowsSetupStatus",
     "native_target",
     "verify_owner_directory",
 ]
@@ -82,14 +83,23 @@ class Cageforge:
         Checks TOML parsing, profile resolution, and policy composition.
         """
     @staticmethod
-    def preset_toml(name: builtins.str = ..., *, windows_backend: builtins.str = ..., windows_os_pipes: builtins.bool = ..., windows_os_sockets: builtins.bool = ..., system_access: typing.Optional[builtins.str] = None, system_paths: typing.Optional[typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path]] = None) -> builtins.str:
+    def profile_description(toml: builtins.str, profile_name: typing.Optional[builtins.str] = None) -> typing.Optional[builtins.str]:
         r"""
-        Returns a built-in profile as TOML. This does not open a sandbox.
+        Get the selected description. Omit the name to use default_profile.
         """
     @staticmethod
-    def from_preset(name: builtins.str = ..., *, context: typing.Optional[RuntimeContext] = None, windows_backend: builtins.str = ..., windows_os_pipes: builtins.bool = ..., windows_os_sockets: builtins.bool = ..., system_access: typing.Optional[builtins.str] = None, system_paths: typing.Optional[typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path]] = None) -> Cageforge:
+    def template_toml(name: builtins.str) -> builtins.str:
         r"""
-        Creates a runtime from a built-in profile. The default is offline.
+        Return one published TOML template without opening a sandbox.
+        """
+    @staticmethod
+    def config_toml(*, paths: typing.Optional[typing.Sequence[tuple[builtins.str | os.PathLike[str] | pathlib.Path, builtins.str]]] = None, system: typing.Optional[builtins.str] = None, system_paths: typing.Optional[typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path]] = None, temp: builtins.str = ..., description: typing.Optional[builtins.str] = None, windows_backend: builtins.str = ..., windows_os_pipes: builtins.bool = ..., windows_os_sockets: builtins.bool = ...) -> builtins.str:
+        r"""
+        Build an offline profile. Pass one (path, access) pair per rule.
+        On Windows, auto prefers MXC. ACL supports globs and can start large projects more slowly.
+        See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility
+        Use temp="private" for a directory per session or standalone command.
+        A read-write rule for a shared temp path also exposes other files there.
         """
     @staticmethod
     def from_toml(toml: builtins.str, profile_name: typing.Optional[builtins.str] = None, context: typing.Optional[RuntimeContext] = None, grant: typing.Optional[PermissionGrant] = None, request: typing.Optional[PermissionRequest] = None) -> Cageforge:
@@ -716,14 +726,17 @@ class WindowsSetup:
         Returns whether this interpreter runs on Windows.
         """
     @staticmethod
-    def install() -> None:
+    def install(*, backend: builtins.str = ...) -> None:
         r"""
-        Installs or reconciles the owner-scoped Windows boundary.
+        Install Windows components. Auto prefers MXC.
+        ACL can start large projects more slowly than MXC. ACL and both create two accounts.
+        See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection
         """
     @staticmethod
-    def status() -> builtins.str:
+    def status(*, backend: builtins.str = ..., uses_proxy: builtins.bool = ...) -> WindowsSetupStatus:
         r"""
-        Returns `"missing"`, `"stale"`, or `"ready"` without changing setup state.
+        Check setup without installing or repairing it. Select auto, acl or mxc.
+        Set uses_proxy=True for Proxy. Offline and Direct use the default.
         """
     @staticmethod
     def verify() -> None:
@@ -744,6 +757,47 @@ class WindowsSetup:
     def uninstall() -> None:
         r"""
         Removes the owner-scoped Windows boundary.
+        """
+
+@typing.final
+class WindowsSetupStatus:
+    r"""
+    Read-only snapshot for the requested Windows backend and network mode.
+    """
+    @property
+    def state(self) -> builtins.str:
+        r"""
+        Installation state: `missing`, `stale` or `ready`.
+        """
+    @property
+    def stale_reason(self) -> typing.Optional[builtins.str]:
+        r"""
+        A stale marker has a `version`, `owner` or `account_identity` mismatch.
+        """
+    @property
+    def hint(self) -> typing.Optional[builtins.str]:
+        r"""
+        Suggested action for stale setup. None for missing or ready setup.
+        """
+    @property
+    def installed_backends(self) -> builtins.list[builtins.str]:
+        r"""
+        Verified components (`acl` and/or `mxc`). Empty unless the state is ready.
+        """
+    @property
+    def selected_backend(self) -> builtins.str:
+        r"""
+        Native selection: `acl` or `mxc`.
+        """
+    @property
+    def requires_setup(self) -> builtins.bool:
+        r"""
+        True for ACL and for MXC Proxy, even when setup is ready.
+        """
+    @property
+    def install_target(self) -> typing.Optional[builtins.str]:
+        r"""
+        Missing component to install. None for stale state or when no installation is needed.
         """
 
 @typing.final

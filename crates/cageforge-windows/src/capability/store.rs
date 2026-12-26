@@ -505,6 +505,28 @@ impl CapabilityStateSession<'_> {
         self.state.pending_materialization_removal()
     }
 
+    /// Both identities are already gone. Keep this change in memory until
+    /// checkpoint. A retry must prove deletion again, without replaying a
+    /// marker or directory delete against a later occupant of the path.
+    pub(crate) fn retire_deleted_materialization(
+        &mut self,
+        object: &MaterializedObject,
+    ) -> Result<(), CapabilityStateStoreError> {
+        if self.materialized_object(object.path()) != Some(object)
+            || self.managed_identity(object.identity()).is_some()
+            || self.managed_identity(object.marker_identity()).is_some()
+        {
+            return Err(CapabilityStateError::InvalidMaterializationRemoval.into());
+        }
+        self.ensure_journal()?;
+        self.state.begin_materialization_removal(object.path())?;
+        self.state
+            .arm_materialized_directory_removal(object.identity())?;
+        self.state
+            .resolve_materialization_removal(object.identity())?;
+        Ok(())
+    }
+
     pub(crate) fn begin_materialization_removal(
         &mut self,
         path: &Path,

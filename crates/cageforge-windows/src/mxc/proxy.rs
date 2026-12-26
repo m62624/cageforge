@@ -28,6 +28,9 @@ impl Peer {
     pub(super) fn inspect(backend: &WindowsBackend) -> Result<Self, Error> {
         let setup = WindowsSetup::new(backend.config().setup().clone())
             .verify_inner(Verification::ReadOnly)?;
+        if !setup.backends().includes_mxc() {
+            return Err(WindowsSetupError::BackendMissing { backend: "mxc" }.into());
+        }
         let port = crate::peer_firewall::mxc_port(setup.proxy_ports()).ok_or(Error::MxcPolicy(
             "The proxy requires a verified receiver port.",
         ))?;
@@ -56,7 +59,7 @@ impl Peer {
         let resources =
             PinnedRunnerResources::open(&self.setup).map_err(WindowsSetupError::from)?;
         resources
-            .verify_launch_security(self.setup.owner_sid(), self.setup.accounts().group_sid())
+            .verify_launch_security(self.setup.owner_sid(), self.setup.runner_reader())
             .map_err(WindowsSetupError::from)?;
         let ingress = WindowsProxyIngress::for_mxc(&self.setup, &resources, self.address.port())?;
         if ingress.address() != self.address {

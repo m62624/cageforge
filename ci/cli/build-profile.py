@@ -133,8 +133,8 @@ def profile(root, work, address, cert):
     end = template.index("]", start)
     template = (template[:start] + 'domains = [{ pattern = ' + json.dumps(address)
                 + ', access = "allow" }' + template[end:])
-    rules = [f'{{ target = "absolute", path = {json.dumps(str(p))}, access = "read" }}' for p in reads]
-    template += f'\n[profiles.build.platforms.{OS}.filesystem]\nrules = [{", ".join(rules)}]\n'
+    rules = [f'{{ path = {json.dumps(str(p))}, access = "read" }}' for p in reads]
+    template += f'\n[profiles.build.platforms.{OS}.filesystem]\npaths = [{", ".join(rules)}]\n'
     if OS == "macos":
         template += '\n[profiles.build.platforms.macos.runtime]\nexecutable_roots = ' + json.dumps(list(map(str, reads))) + '\n'
     scratch = work / "tmp"

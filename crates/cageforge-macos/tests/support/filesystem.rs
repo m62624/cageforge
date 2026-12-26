@@ -11,7 +11,7 @@ use std::path::Path;
 use cageforge_backend_api::BackendRequest;
 use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec, StdioSpec};
 use cageforge_policy::{
-    AccessMode, FilesystemPolicy, FilesystemRule, NetworkPolicy, PathSelector, SandboxPolicy,
+    Access, FilesystemPolicy, FilesystemRule, NetworkPolicy, PathSelector, SandboxPolicy,
 };
 use cageforge_policy_compose::{CompositionRequest, PolicyCeiling, compose};
 use tempfile::TempDir;
@@ -39,13 +39,13 @@ fn overlapping_temp_and_workspace_grants_preserve_both_sets_of_exclusions() {
             (&outer, &inner)
         };
         let grant = |selector, root: &Path| {
-            FilesystemRule::new(selector, AccessMode::Write)
+            FilesystemRule::new(selector, Access::ReadWrite)
                 .with_read_only_subpath(PathSelector::absolute(root.join("readonly")).unwrap())
                 .unwrap()
         };
         let policy = SandboxPolicy::new(
             FilesystemPolicy::restricted([
-                FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
+                FilesystemRule::new(PathSelector::runtime(), Access::Read),
                 grant(PathSelector::workspace_root(), workspace),
                 grant(PathSelector::tmpdir(), scratch),
             ]),
@@ -111,16 +111,16 @@ fn descriptor_mutations_are_restricted_even_with_a_writable_workspace() {
         let fs_policy = match mode {
             "unrestricted" => FilesystemPolicy::unrestricted(),
             _ => FilesystemPolicy::restricted([
-                FilesystemRule::new(PathSelector::absolute(&root).unwrap(), AccessMode::Read),
+                FilesystemRule::new(PathSelector::absolute(&root).unwrap(), Access::Read),
                 FilesystemRule::new(
                     PathSelector::workspace_root(),
                     if mode == "workspace" {
-                        AccessMode::Write
+                        Access::ReadWrite
                     } else {
-                        AccessMode::Read
+                        Access::Read
                     },
                 ),
-                FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
+                FilesystemRule::new(PathSelector::runtime(), Access::Read),
             ]),
         };
         let exe = std::env::current_exe().unwrap();

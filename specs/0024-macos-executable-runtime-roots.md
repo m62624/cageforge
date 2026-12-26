@@ -27,9 +27,9 @@ The selected profile may declare validated runtime roots in a platform overlay:
 
 ```toml
 [profiles.tool.platforms.macos.filesystem]
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "absolute", path = "/opt/example-runtime", access = "read" },
+system = "standard"
+paths = [
+  { path = "/opt/example-runtime", access = "read" },
 ]
 
 [profiles.tool.platforms.macos.runtime]

@@ -1,6 +1,7 @@
 """Python facade for the Cageforge cross-platform sandbox."""
 
 import asyncio
+from enum import Enum
 
 from ._cageforge import (
     Cageforge,
@@ -45,11 +46,36 @@ from ._cageforge import (
     Session,
     UnsupportedPlatformError,
     WindowsSetup,
+    WindowsSetupStatus,
     native_target,
     verify_owner_directory,
 )
 
+
+class Access(str, Enum):
+    """Access for one file or directory."""
+
+    READ = "read"
+    READ_WRITE = "read-write"
+    DENY = "deny"
+
+
+class SystemPaths(str, Enum):
+    """Read-only system sets. Pass system_paths for a custom set."""
+
+    STANDARD = "standard"
+    MINIMAL = "minimal"
+
+
+class Temp(str, Enum):
+    """Private storage lasts for one session or one standalone command."""
+
+    DISABLED = "disabled"
+    PRIVATE = "private"
+
+
 __all__ = [
+    "Access",
     "Cageforge",
     "CageforgeConfigurationError",
     "CageforgeError",
@@ -90,8 +116,11 @@ __all__ = [
     "RuntimeContext",
     "SandboxProcess",
     "Session",
+    "SystemPaths",
+    "Temp",
     "UnsupportedPlatformError",
     "WindowsSetup",
+    "WindowsSetupStatus",
     "native_target",
     "verify_owner_directory",
     "wait_for_async",

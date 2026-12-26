@@ -5,6 +5,7 @@
 use std::io::{Read, Write};
 use std::process::ExitStatus;
 
+use crate::temp::{PrivateTemp, TempStorage};
 use crate::{
     Backend, BackendRequest, DiagnosticTraceOptions, DiagnosticTraceRecorder, LaunchWarning,
     PathResolutionContext, SandboxChild, SandboxExecutionError, TraceJournal,
@@ -14,12 +15,14 @@ use crate::{
 struct LoggedChild {
     child: Child,
     trace: Option<(DiagnosticTraceRecorder, TraceJournal)>,
+    lease: Option<std::sync::Arc<PrivateTemp>>,
 }
 
 type Child = Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>;
 
 impl LoggedChild {
     fn completed(&mut self, status: ExitStatus) {
+        self.lease.take();
         if let Some((mut recorder, _journal)) = self.trace.take() {
             self.child.collect_completed_trace(&mut recorder);
             recorder.record_workload_exit(status);
@@ -107,19 +110,50 @@ pub fn launch_with_journal(
     context: &PathResolutionContext,
     journal: Option<TraceJournal>,
 ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError> {
+    launch_managed(backend, request, context, journal, None)
+}
+
+pub(crate) fn launch_managed(
+    backend: &dyn Backend,
+    request: BackendRequest<'_>,
+    context: &PathResolutionContext,
+    journal: Option<TraceJournal>,
+    session: Option<&TempStorage>,
+) -> Result<Child, SandboxExecutionError> {
+    let local = TempStorage::default();
+    let bound = session.unwrap_or(&local).bind(request, context)?;
+    let request = bound.request(request);
+    let lease = if session.is_none() {
+        bound.lease.clone()
+    } else {
+        None
+    };
     let Some(journal) = journal else {
-        return backend.launch(request, context);
+        let child = backend.launch(request, &bound.context)?;
+        return Ok(retain_temp(child, lease));
     };
     let mut recorder =
         DiagnosticTraceRecorder::new(DiagnosticTraceOptions::new(0, 0)).with_sink(journal.sink());
-    match backend.launch_with_trace(request, context, &mut recorder) {
+    match backend.launch_with_trace(request, &bound.context, &mut recorder) {
         Ok(child) => Ok(Box::new(LoggedChild {
             child,
             trace: Some((recorder, journal)),
+            lease,
         })),
         Err(error) => {
             recorder.record_failure(&native_diagnostic_report(&error));
             Err(error)
         }
     }
+}
+
+pub(crate) fn retain_temp(child: Child, lease: Option<std::sync::Arc<PrivateTemp>>) -> Child {
+    if lease.is_none() {
+        return child;
+    }
+    Box::new(LoggedChild {
+        child,
+        trace: None,
+        lease,
+    })
 }
