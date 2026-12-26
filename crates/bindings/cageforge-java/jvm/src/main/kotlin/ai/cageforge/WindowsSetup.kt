@@ -125,11 +125,14 @@ enum class WindowsSetupState {
     READY,
 }
 
-/** A mismatch in the verified setup marker. */
+/** Why this installation is not ready. */
 enum class WindowsSetupStaleReason {
     VERSION,
     OWNER,
     ACCOUNT_IDENTITY,
+
+    /** Install keeps ACL. Check [WindowsSetupStatus.hint] before switching to MXC. */
+    LEGACY_ACL,
 }
 
 /**

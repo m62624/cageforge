@@ -214,6 +214,23 @@ reuses both ACL users. Each receiver has one owner-specific firewall rule.
 Use `setup status` to see the installed set. Use `doctor` to see the selected
 execution backend. Only setup accepts `both`. A command uses one backend.
 
+### Upgrade an older ACL installation
+
+An owner-verified setup marker without `backends` predates backend selection.
+Report `Stale(LegacyAcl)` after checking the accounts and protected journal,
+before comparing the old helpers with the new build. An invalid marker,
+explicit null or unknown target is not a legacy marker. The journal can
+already be in SQLite. Its format alone cannot identify the installation.
+
+`doctor` and `status()` only inspect the installation. Stop all sandboxes.
+Run `setup install` to keep ACL and migrate the journal. On an MXC host
+this also prepares MXC. Keep ACL if a policy requires it, for example for
+glob rules. To switch to MXC alone, run `setup uninstall`. Only after it
+succeeds, run `setup install --windows-backend mxc`. Use the same Windows
+account and the updated tools for both steps. On failure keep the journal.
+The reference Windows cleanup retains user ACLs. Cageforge must restore
+managed permissions before it removes the verified accounts and profiles.
+
 In Rust use `WindowsSetup::install()` or `install_for(WindowsSetupTarget::Both)`.
 In Python use `WindowsSetup.install(backend="both")`. In Java and Kotlin use
 `WindowsSetup.install(WindowsSetupTarget.BOTH)`. Omit the argument for Auto.
@@ -469,8 +486,12 @@ A replacement never receives the deleted object's descriptor. Under the
 uninstall lease, allow revocation of copied read grants only after the same
 NTFS deletion proof. Require an unmanaged, single-link regular file owned
 by the setup user at the exact path and a pinned, unchanged managed parent.
-Both records must show just the same three additional read grants for the
-setup group, installation read SID and one AppContainer package. Require the
+Both records must show the same additional read grants for the setup group,
+installation read SID and one file policy. Offline adds a package SID.
+Direct and Proxy add a named capability SID. A file can have both. For a
+named capability, derive its exact SID and any paired package SID from the
+recorded policy. For an imported journal, require the recorded digest of
+the read-only project and System32 policy. Reject any other delta. Require the
 exact protected file DACL and preserve protection, ordering and every other
 ACE. Journal both identities and the expected change before writing by
 handle. Retire the old record only after verified readback. An interrupted

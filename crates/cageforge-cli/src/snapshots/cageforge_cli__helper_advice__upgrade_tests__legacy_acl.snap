@@ -1,0 +1,6 @@
+---
+source: crates/cageforge-cli/src/helper_advice.rs
+expression: "super::legacy_setup_hint(false)"
+---
+Stop active sandboxes. To keep ACL and migrate the permissions journal, run
+  cageforge-cli setup install

@@ -114,6 +114,10 @@ pub struct WindowsSandboxAccounts {
 /// Why an existing Windows setup marker is stale.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowsSetupStaleReason {
+    /// An ACL setup predates backend selection. Call [`WindowsSetup::install`] to keep ACL.
+    /// For MXC alone, check [`WindowsSetup::automatic_target`] first. Only after
+    /// [`WindowsSetup::uninstall`] succeeds, call [`WindowsSetup::install_for`] with MXC.
+    LegacyAcl,
     /// The helper/state schema changed.
     Version {
         /// Required version.
@@ -372,36 +376,9 @@ impl WindowsSetup {
             .map_err(|source| WindowsSetupError::CurrentUserSid { source })?;
         let state_directory = self.state_directory_for(&owner_sid)?;
         let marker_path = state_directory.join(protocol::SETUP_MARKER_FILE);
-        match fs::symlink_metadata(&marker_path) {
-            Err(source) if source.kind() == io::ErrorKind::NotFound => {
-                return Ok(WindowsSetupStatus::Missing { marker_path });
-            }
-            Err(source) => {
-                return Err(WindowsSetupError::StateRead {
-                    path: marker_path,
-                    source,
-                });
-            }
-            Ok(_) => {}
-        }
-        let mut marker_file = crate::setup::pinned::file::open_for_readback(&marker_path, true)
-            .map_err(|source| WindowsSetupError::StatePathUnsafe {
-                path: marker_path.clone(),
-                source,
-            })?;
-        let mut marker_bytes = Vec::new();
-        marker_file
-            .read_to_end(&mut marker_bytes)
-            .map_err(|source| WindowsSetupError::StateRead {
-                path: marker_path.clone(),
-                source,
-            })?;
-        let marker: SetupMarker = serde_json::from_slice(&marker_bytes).map_err(|source| {
-            WindowsSetupError::StateDecode {
-                path: marker_path.clone(),
-                source,
-            }
-        })?;
+        let Some((marker, marker_file)) = SetupMarker::read(&marker_path)? else {
+            return Ok(WindowsSetupStatus::Missing { marker_path });
+        };
         if marker.version != WINDOWS_SETUP_VERSION {
             return Ok(WindowsSetupStatus::Stale {
                 marker_path,
@@ -421,13 +398,14 @@ impl WindowsSetup {
             });
         }
         let expected = account_names(&owner_sid);
-        if marker.accounts.is_some() != marker.backends.includes_acl()
+        let has_acl = marker.backends.is_none_or(WindowsSetupTarget::includes_acl);
+        if marker.accounts.is_some() != has_acl
             || marker.accounts.as_ref().is_some_and(|a| {
                 a.offline_name != expected.offline_name
                     || a.online_name != expected.online_name
                     || a.group_name != expected.group_name
             })
-            || (!marker.backends.includes_acl()
+            || (!has_acl
                 && (!marker.credential_sha256.is_empty() || !marker.wfp_provider_id.is_empty()))
         {
             return Ok(WindowsSetupStatus::Stale {
@@ -435,9 +413,19 @@ impl WindowsSetup {
                 reason: WindowsSetupStaleReason::AccountIdentity,
             });
         }
+        let legacy = marker.backends.is_none();
         let details = marker.into_details(state_directory)?;
         if let Some(accounts) = details.accounts() {
             verify_accounts(accounts)?;
+        }
+        if legacy {
+            // Old helper hashes cannot establish readiness for a new build.
+            // Check the recovery evidence without migrating or launching anything.
+            verification::inspect_legacy(&details, marker_file)?;
+            return Ok(WindowsSetupStatus::Stale {
+                marker_path,
+                reason: WindowsSetupStaleReason::LegacyAcl,
+            });
         }
         // Report an outdated helper pair before probing the current WFP layout.
         self.check_pair(
@@ -517,6 +505,29 @@ impl WindowsSetup {
         if target.includes_mxc() {
             crate::WindowsBackend::select_mode(crate::WindowsBackendMode::Mxc)
                 .map_err(|_| WindowsSetupError::MxcUnavailable)?;
+        }
+        // Do not overwrite an unrecognized marker. Let an explicit repair
+        // replace old helpers without trusting them or opening them first.
+        let owner = crate::win::current_user_sid()
+            .map_err(|source| WindowsSetupError::CurrentUserSid { source })?;
+        let path = self
+            .state_directory_for(&owner)?
+            .join(protocol::SETUP_MARKER_FILE);
+        if let Some((marker, _)) = SetupMarker::read(&path)? {
+            if !marker.owner_sid.eq_ignore_ascii_case(&owner) {
+                return Err(WindowsSetupError::OwnerMismatch {
+                    expected: owner,
+                    actual: marker.owner_sid,
+                });
+            }
+            // Check the legacy accounts and journal before asking for elevation.
+            // The helper still obtains the exclusive lease before migrating.
+            if marker.backends.is_none()
+                && let WindowsSetupStatus::Stale { reason, .. } = self.status()?
+                && reason != WindowsSetupStaleReason::LegacyAcl
+            {
+                return Err(stale_error(reason));
+            }
         }
         self.run_helper(match target {
             WindowsSetupTarget::Mxc => SetupOperation::InstallMxc,
@@ -808,6 +819,40 @@ impl WindowsSetup {
 }
 
 impl SetupMarker {
+    fn read(marker_path: &Path) -> Result<Option<(Self, fs::File)>, WindowsSetupError> {
+        match fs::symlink_metadata(marker_path) {
+            Err(source) if source.kind() == io::ErrorKind::NotFound => {
+                return Ok(None);
+            }
+            Err(source) => {
+                return Err(WindowsSetupError::StateRead {
+                    path: marker_path.to_owned(),
+                    source,
+                });
+            }
+            Ok(_) => {}
+        }
+        let mut marker_file = crate::setup::pinned::file::open_for_readback(marker_path, true)
+            .map_err(|source| WindowsSetupError::StatePathUnsafe {
+                path: marker_path.to_owned(),
+                source,
+            })?;
+        let mut marker_bytes = Vec::new();
+        marker_file
+            .read_to_end(&mut marker_bytes)
+            .map_err(|source| WindowsSetupError::StateRead {
+                path: marker_path.to_owned(),
+                source,
+            })?;
+        let marker: SetupMarker = serde_json::from_slice(&marker_bytes).map_err(|source| {
+            WindowsSetupError::StateDecode {
+                path: marker_path.to_owned(),
+                source,
+            }
+        })?;
+        Ok(Some((marker, marker_file)))
+    }
+
     fn into_details(
         self,
         state_directory: PathBuf,
@@ -826,7 +871,7 @@ impl SetupMarker {
             owner_sid: self.owner_sid,
             state_directory,
             runner_reader,
-            backends: self.backends,
+            backends: self.backends.unwrap_or(WindowsSetupTarget::Acl),
             accounts: self.accounts.map(|accounts| WindowsSandboxAccounts {
                 offline_name: accounts.offline_name,
                 offline_sid: accounts.offline_sid,
@@ -896,6 +941,7 @@ fn verify_accounts(accounts: &WindowsSandboxAccounts) -> Result<(), WindowsSetup
 
 fn stale_error(reason: WindowsSetupStaleReason) -> WindowsSetupError {
     match reason {
+        WindowsSetupStaleReason::LegacyAcl => WindowsSetupError::LegacyAcl,
         WindowsSetupStaleReason::Version { expected, actual } => {
             WindowsSetupError::VersionMismatch { expected, actual }
         }

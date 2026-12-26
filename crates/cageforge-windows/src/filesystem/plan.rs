@@ -961,6 +961,35 @@ fn profile_digest(
                 .unwrap_or_default(),
         ));
     }
+    digest_records(records, for_package)
+}
+
+/// JSON journals recorded the profile digest but not the package digest.
+/// Reconstruct only the old read-only project plus System32 policy. The
+/// caller must match the profile in the journal before using the package.
+pub(super) fn legacy_read_digests(root: &Path) -> Option<(String, String)> {
+    let system = windows_runtime_roots()
+        .into_iter()
+        .find(|p| p.ends_with("System32"))?;
+    let records = vec![
+        (
+            access_digest_tag(FilesystemPlanAccess::ReadRoot),
+            canonical_path_units(root),
+            vec![],
+        ),
+        (
+            access_digest_tag(FilesystemPlanAccess::PlatformReadRoot),
+            canonical_path_units(&system),
+            vec![],
+        ),
+    ];
+    Some((
+        digest_records(records.clone(), false),
+        digest_records(records, true),
+    ))
+}
+
+fn digest_records(mut records: Vec<(u8, Vec<u16>, Vec<u16>)>, for_package: bool) -> String {
     records.sort();
     records.dedup();
     let mut digest = Sha256::new();

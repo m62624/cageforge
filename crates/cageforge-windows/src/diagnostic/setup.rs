@@ -127,6 +127,13 @@ impl BackendDiagnostic for WindowsSetupError {
                 VERIFY_SETUP,
                 "The Windows setup belongs to a different owner.",
             ),
+            Self::LegacyAcl => windows_report(
+                "windows_setup_legacy_acl",
+                Category::Setup,
+                Stage::Prepare,
+                VERIFY_SETUP,
+                "The Windows ACL installation predates backend selection.",
+            ),
             Self::AccountIdentityMismatch { .. } => windows_report(
                 "windows_setup_account_identity_mismatch",
                 Category::Setup,

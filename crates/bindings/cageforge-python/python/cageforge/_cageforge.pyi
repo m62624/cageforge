@@ -822,7 +822,8 @@ class WindowsSetupStatus:
     @property
     def stale_reason(self) -> typing.Optional[builtins.str]:
         r"""
-        A stale marker has a `version`, `owner` or `account_identity` mismatch.
+        `legacy_acl`, `version`, `owner` or `account_identity` for a stale installation.
+        For `legacy_acl`, install keeps ACL. Check the hint before switching to MXC.
         """
     @property
     def hint(self) -> typing.Optional[builtins.str]:

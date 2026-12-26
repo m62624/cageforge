@@ -378,15 +378,27 @@ mod tests {
 
     #[test]
     fn stale_setup_advice_is_specific_and_does_not_reinstall_on_identity_errors() {
-        for (reason, action) in [
-            ("version", "WindowsSetup.install()"),
-            ("owner", "Sign in with the Windows account"),
-            ("account_identity", "administrator"),
+        for (code, action, reinstall) in [
+            ("windows_setup_legacy_acl", "WindowsSetup.install()", true),
+            (
+                "windows_setup_version_mismatch",
+                "WindowsSetup.install()",
+                true,
+            ),
+            (
+                "windows_setup_owner_mismatch",
+                "Sign in with the Windows account",
+                false,
+            ),
+            (
+                "windows_setup_account_identity_mismatch",
+                "administrator",
+                false,
+            ),
         ] {
-            let code = format!("windows_setup_{reason}_mismatch");
             let mut report = DiagnosticReport::new(
                 DiagnosticCategory::Setup,
-                &code,
+                code,
                 DiagnosticStage::Prepare,
                 "Stale.",
             );
@@ -395,7 +407,8 @@ mod tests {
             let checked = checked_setup_report(report.clone());
             let hint = checked.hint.as_deref().unwrap();
             assert!(hint.contains(action));
-            assert_eq!(hint.contains("WindowsSetup.install"), reason == "version");
+            assert_eq!(hint.contains("WindowsSetup.install"), reinstall);
+            assert!(!hint.contains("WindowsSetup.uninstall"));
             assert!(checked.render_human().contains(hint));
             let json: serde_json::Value =
                 serde_json::from_str(&checked.to_json().unwrap()).unwrap();

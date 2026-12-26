@@ -64,6 +64,21 @@ update, stop all sandboxed commands and run `cageforge-cli setup install`.
 Windows can ask for approval again. Updating the cache alone leaves the
 installed copies unchanged.
 
+### Upgrade from 0.15.1 on Windows
+
+Run `cageforge-cli doctor` with the new CLI. If it reports a legacy ACL
+installation, stop all sandboxes. Run `cageforge-cli setup install` to
+keep ACL and its two accounts. This also installs MXC if available.
+
+For MXC alone, first check that `doctor` selects MXC and that your policies
+do not need ACL. For example, glob rules require ACL. Use the new CLI under
+the same Windows account for both steps.
+
+1. Run `cageforge-cli setup uninstall` to restore permissions and remove
+   the managed accounts and their profiles. Stop if this fails.
+2. Run `cageforge-cli setup install --windows-backend mxc` for MXC Proxy.
+   MXC Offline and Direct need no setup.
+
 Cageforge automatically imports the existing Windows permissions journal
 into `capabilities.db` during setup or the first operation that needs to
 update or recover state. It verifies the transfer before removing the

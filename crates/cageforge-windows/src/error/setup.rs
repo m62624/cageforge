@@ -87,6 +87,9 @@ pub enum WindowsSetupError {
         /// Stored owner SID.
         actual: String,
     },
+    /// The old ACL installation needs an explicit upgrade.
+    #[error("The Windows ACL installation predates backend selection")]
+    LegacyAcl,
     /// Deterministic account names do not match the marker.
     #[error("Windows setup account identity does not match its owner SID")]
     AccountIdentityMismatch,

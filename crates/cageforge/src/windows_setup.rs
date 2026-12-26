@@ -21,6 +21,9 @@ pub struct BindingWindowsSetupStatus {
 }
 
 impl BindingWindowsSetupStatus {
+    const LEGACY_HINT: &str = "Stop active sandboxes. Call WindowsSetup.install() to keep ACL and migrate the permissions journal.";
+    #[cfg(target_os = "windows")]
+    const SWITCH_HINT: &str = "Stop active sandboxes. Call WindowsSetup.install() to keep ACL and migrate the journal. For MXC alone, call WindowsSetup.uninstall() first. Only after it succeeds, install the MXC target. Keep ACL for glob rules.";
     const VERSION_HINT: &str = "Stop active sandboxes. With approval, call WindowsSetup.install() for Auto or pass the original setup target.";
     const OWNER_HINT: &str = "Sign in with the Windows account that installed Cageforge. Check WindowsSetup.status() again.";
     const ACCOUNT_HINT: &str = "Stop active sandboxes. Ask an administrator to check the Cageforge accounts. Keep the setup files and permissions journal.";
@@ -33,6 +36,7 @@ impl BindingWindowsSetupStatus {
             return None;
         }
         match report.code.as_str() {
+            "windows_setup_legacy_acl" => Some(Self::LEGACY_HINT),
             "windows_setup_version_mismatch" => Some(Self::VERSION_HINT),
             "windows_setup_owner_mismatch" => Some(Self::OWNER_HINT),
             "windows_setup_account_identity_mismatch" => Some(Self::ACCOUNT_HINT),
@@ -52,6 +56,14 @@ impl BindingWindowsSetupStatus {
             WindowsSetupStatus::Missing { .. } => ("missing", None, None),
             WindowsSetupStatus::Stale { reason, .. } => {
                 let advice = match reason {
+                    WindowsSetupStaleReason::LegacyAcl => (
+                        "legacy_acl",
+                        if selected == WindowsBackendMode::Mxc {
+                            Self::SWITCH_HINT
+                        } else {
+                            Self::LEGACY_HINT
+                        },
+                    ),
                     WindowsSetupStaleReason::Version { .. } => ("version", Self::VERSION_HINT),
                     WindowsSetupStaleReason::Owner { .. } => ("owner", Self::OWNER_HINT),
                     WindowsSetupStaleReason::AccountIdentity => {

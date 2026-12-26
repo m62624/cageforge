@@ -12,6 +12,7 @@ Use `--windows-backend mxc` or `--windows-backend acl` to require an engine.
 A policy error stops the command. Use `--acl-warning never` to hide the performance warning.
 Use `--windows-backend acl` for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
 Use `setup install --windows-backend both` to install both backends.
+For a [legacy ACL installation](https://github.com/m62624/cageforge/blob/main/INSTALL.md#upgrade-from-0151-on-windows), `doctor` shows how to keep ACL or switch to MXC alone.
 ACL creates two users and can start large projects more slowly than MXC.
 Set `CAGEFORGE_ACL_WARNING=never` to [hide ACL warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
 

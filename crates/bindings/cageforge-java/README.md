@@ -42,6 +42,7 @@ Call this example from an installer after the user approves installation.
 ```java
 import ai.cageforge.WindowsBackendMode;
 import ai.cageforge.WindowsSetup;
+import ai.cageforge.WindowsSetupStaleReason;
 import ai.cageforge.WindowsSetupState;
 
 class Installer {
@@ -49,6 +50,9 @@ class Installer {
         var status = WindowsSetup.status(backend, usesProxy);
         System.out.println(status.getSelectedBackend());
         System.out.println(status.getInstalledBackends());
+        if (status.getStaleReason() == WindowsSetupStaleReason.LEGACY_ACL) {
+            System.out.println(status.getHint());
+        }
         if (!status.getRequiresSetup()) return;
         if (status.getState() == WindowsSetupState.STALE) {
             throw new IllegalStateException(status.getHint());
@@ -71,8 +75,13 @@ fun showSetup() {
     val status = WindowsSetup.status(WindowsBackendMode.AUTO, usesProxy = true)
     println(status.selectedBackend)
     println(status.installedBackends)
+    status.hint?.let { println(it) }
 }
 ```
+
+For [older ACL installations](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#upgrade-an-older-acl-installation),
+`WindowsSetup.install()` keeps ACL. For MXC alone, wait for `WindowsSetup.uninstall()`
+to succeed before you call `WindowsSetup.install(WindowsSetupTarget.MXC)`.
 
 A ready installation can lack the selected backend. To prepare both, call
 [`WindowsSetup.install(WindowsSetupTarget.BOTH)`](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection).

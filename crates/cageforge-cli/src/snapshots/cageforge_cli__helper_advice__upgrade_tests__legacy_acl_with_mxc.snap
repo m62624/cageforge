@@ -1,0 +1,11 @@
+---
+source: crates/cageforge-cli/src/helper_advice.rs
+expression: "super::legacy_setup_hint(true)"
+---
+Stop active sandboxes. Use the same Windows account. Choose one option.
+1. Keep ACL and add MXC. Use this option for glob rules.
+  cageforge-cli setup install
+2. Use only MXC. First remove the old installation and its two ACL accounts.
+  cageforge-cli setup uninstall
+Only after uninstall succeeds, run
+  cageforge-cli setup install --windows-backend mxc

@@ -35,6 +35,8 @@ from cageforge import WindowsSetup
 def ensure_setup(backend: str = "auto", *, uses_proxy: bool = False) -> None:
     status = WindowsSetup.status(backend=backend, uses_proxy=uses_proxy)
     print(status.selected_backend, status.installed_backends)
+    if status.stale_reason == "legacy_acl":
+        print(status.hint)
     if not status.requires_setup:
         return
     if status.state == "stale":
@@ -42,6 +44,10 @@ def ensure_setup(backend: str = "auto", *, uses_proxy: bool = False) -> None:
     if status.install_target is not None:
         WindowsSetup.install(backend=status.install_target)
 ```
+
+For [older ACL installations](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#upgrade-an-older-acl-installation),
+`WindowsSetup.install()` keeps ACL. For MXC alone, wait for `WindowsSetup.uninstall()`
+to succeed before you call `WindowsSetup.install(backend="mxc")`.
 
 Use `ensure_setup()` for Auto with Offline or Direct. Use
 `ensure_setup("mxc", uses_proxy=True)` for MXC Proxy.

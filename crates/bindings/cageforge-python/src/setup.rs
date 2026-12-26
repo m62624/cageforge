@@ -19,7 +19,8 @@ use crate::error::{setup_check_error, setup_error};
 pub struct WindowsSetupStatus {
     /// Installation state: `missing`, `stale` or `ready`.
     pub state: String,
-    /// A stale marker has a `version`, `owner` or `account_identity` mismatch.
+    /// `legacy_acl`, `version`, `owner` or `account_identity` for a stale installation.
+    /// For `legacy_acl`, install keeps ACL. Check the hint before switching to MXC.
     pub stale_reason: Option<String>,
     /// Suggested action for stale setup. None for missing or ready setup.
     pub hint: Option<String>,

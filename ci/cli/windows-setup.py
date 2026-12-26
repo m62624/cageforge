@@ -140,6 +140,60 @@ def exercise(mode):
         EXAMPLES["check_windows_proxy"](CLI, Path(work), curl, origin, url, [mode])
 
 
+def check_legacy_upgrade(accounts):
+    """Exercise an old marker after journal migration on both Windows runners."""
+    marker, = ROOT.glob("*/setup.json")
+    database = marker.with_name("capabilities.db")
+    original = marker.read_bytes()
+    before = database.read_bytes()
+    legacy = json.loads(original)
+    assert legacy.pop("backends") == "acl"
+    # Older releases have different helper hashes. Report the upgrade first.
+    legacy["setup_helper_sha256"] = "0" * 64
+    old = json.dumps(legacy).encode()
+    mxc = sys.argv[2] == "psec"
+    try:
+        # An unknown backend must not be mistaken for a missing field.
+        malformed = json.dumps({**legacy, "backends": None}).encode()
+        marker.write_bytes(malformed)
+        for args in [("doctor",), ("setup", "install")]:
+            refused = command(*args, success=False)
+            assert "windows_setup_state_decode" in refused.stderr, refused
+            assert "Keep the setup files" in refused.stderr, refused
+            assert "legacy ACL installation" not in refused.stdout
+            assert marker.read_bytes() == malformed and database.read_bytes() == before
+        marker.write_bytes(old)
+        try:
+            database.write_bytes(b"invalid test journal")
+            for args in [("doctor",), ("setup", "install")]:
+                refused = command(*args, success=False)
+                assert "Keep the setup files" in refused.stderr, refused
+                assert "setup uninstall" not in refused.stdout + refused.stderr
+                assert database.read_bytes() == b"invalid test journal" and marker.read_bytes() == old
+        finally:
+            database.write_bytes(before)
+        status = command("setup", "status")
+        assert "LegacyAcl" in status.stdout, status
+        result = command("doctor", success=mxc)
+        assert "legacy ACL installation" in result.stdout, result
+        assert "cageforge-cli setup install" in result.stdout, result
+        assert ("setup install --windows-backend mxc" in result.stdout) == mxc, result
+        if mxc:
+            assert result.stdout.index("setup uninstall") < result.stdout.index("setup install --windows-backend mxc")
+        explicit = command("doctor", "--windows-backend", "acl", success=False)
+        assert "windows_setup_legacy_acl" in explicit.stderr, explicit
+        assert "setup uninstall" not in explicit.stdout + explicit.stderr
+        assert marker.read_bytes() == old and database.read_bytes() == before
+    except BaseException:
+        marker.write_bytes(original)
+        raise
+    result = command("setup", "install")
+    assert "keeps its accounts" in result.stdout, result
+    assert "cageforge-cli setup install" not in result.stdout, result
+    assert installed("both" if mxc else "acl") == accounts
+    assert "legacy ACL installation" not in command("doctor").stdout
+
+
 def lifecycle(first, second=None, *, quiet=False):
     free = shutil.disk_usage(os.environ["SystemRoot"]).free
     expected = first or ("mxc" if sys.argv[2] == "psec" else "acl")
@@ -170,6 +224,8 @@ def lifecycle(first, second=None, *, quiet=False):
         command("setup", "install", "--windows-backend", "both")
         assert installed("both") == both
     profiles = used_profiles(accounts, first == "both")
+    if expected == "acl" and not second:
+        check_legacy_upgrade(accounts)
     if sys.argv[2] == "server":
         print("ACL profile sizes in bytes", [profile_bytes(p) for p in profiles.values()], flush=True)
         print("System volume bytes used since install", free - shutil.disk_usage(os.environ["SystemRoot"]).free, flush=True)

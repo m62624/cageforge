@@ -23,7 +23,8 @@ switches for inline requests and profile settings for TOML inputs.
 Run doctor to inspect the current helper set and host prerequisites. It
 never prepares, replaces or downloads helpers, repairs Windows setup or
 recovers a journal. On Windows, setup status uses the same read-only check.
-It reports missing or stale setup as a status, while doctor requires a ready
-installation. Use helpers embedded to populate an empty cache. Optional
-capabilities are reported separately. Review them for the profile you intend
-to run.
+It reports missing or stale setup as a status. For an older ACL
+installation, doctor shows the upgrade options before a helper failure. ACL
+requires a ready installation. MXC Offline and Direct need no setup. Use
+helpers embedded to populate an empty cache. Optional capabilities are
+reported separately. Review them for the profile you intend to run.

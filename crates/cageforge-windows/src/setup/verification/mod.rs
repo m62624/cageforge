@@ -199,6 +199,29 @@ pub(super) fn verify(
     Ok(())
 }
 
+/// Inspect recovery inputs without requiring a current helper or firewall layout.
+pub(super) fn inspect_legacy(
+    details: &WindowsSetupDetails,
+    marker: fs::File,
+) -> Result<(), WindowsSetupVerificationError> {
+    let state = details.state_directory();
+    let owner = details.owner_sid();
+    let _directory = paths::verify_protected_dacl(state, owner, true)?;
+    let _marker = paths::verify_open_protected_dacl(
+        marker,
+        &state.join(crate::setup::protocol::SETUP_MARKER_FILE),
+        owner,
+        false,
+    )?;
+    let _lock = paths::verify_protected_dacl(
+        &state.join(crate::capability::state::CAPABILITY_LOCK_NAME),
+        owner,
+        false,
+    )?;
+    let _credentials = open_verified_credentials(details)?;
+    verify_capability_state(state, owner, &mut Verification::ReadOnly)
+}
+
 fn verify_capability_state(
     state_directory: &Path,
     owner_sid: &str,

@@ -99,8 +99,8 @@ fn installed_backends(
         Some("acl") => Ok(Some(Acl)),
         Some("mxc") => Ok(Some(Mxc)),
         Some("both") => Ok(Some(Both)),
-        // Existing installations predate backend selection. Preserve both
-        // receivers on repair, including an interrupted marker replacement.
+        // The last release before backend selection installed only ACL.
+        // Add the MXC receiver only when the new request includes it.
         None if lease.read_grant("OfflineAccountView")?.is_some()
             || lease.read_grant("OnlineAccountView")?.is_some()
             || setup_path_exists(
@@ -109,7 +109,7 @@ fn installed_backends(
                     .join(crate::setup_protocol::CREDENTIALS_FILE),
             )? =>
         {
-            Ok(Some(Both))
+            Ok(Some(Acl))
         }
         None => Ok(None),
         _ => Err(NativeSetupFailure::new(
@@ -285,7 +285,7 @@ fn write_marker(
     let marker = SetupMarker {
         version: SETUP_STATE_VERSION,
         owner_sid: request.owner_sid.clone(),
-        backends,
+        backends: Some(backends),
         accounts: accounts.map(|accounts| SetupMarkerAccounts {
             offline_name: accounts.offline_name,
             offline_sid: accounts.offline_sid,

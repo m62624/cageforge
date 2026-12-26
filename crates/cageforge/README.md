@@ -237,6 +237,9 @@ large projects more slowly than MXC.
 Call this from your installer with the user's approval. `status()` is read-only.
 A ready installation may contain only the other backend. Add the missing
 component before you start a session. Stop on a stale installation or an error.
+On upgrade, check `status()` even if MXC needs no setup. For
+[`WindowsSetupStaleReason::LegacyAcl`](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#upgrade-an-older-acl-installation),
+`install()` keeps ACL. Only call `uninstall()` if the user requests removal.
 
 ```rust,no_run
 #[cfg(windows)]

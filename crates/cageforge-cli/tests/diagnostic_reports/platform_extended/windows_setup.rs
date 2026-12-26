@@ -34,6 +34,8 @@ fn windows_setup_reports_have_named_snapshots_and_typed_parity() {
         S::VersionMismatch { expected: 1, actual: 2 }, E::Setup, CliError::Windows, CliError::WindowsSetup);
     report_case!("windows", "windows_setup_owner_mismatch", "windows_setup_owner_mismatch", (Category::Setup, Stage::Prepare), "verify_setup", "The Windows setup belongs to a different owner.", "";
         S::OwnerMismatch { expected: secret.to_owned(), actual: secret.to_owned() }, E::Setup, CliError::Windows, CliError::WindowsSetup);
+    report_case!("windows", "windows_setup_legacy_acl", "windows_setup_legacy_acl", (Category::Setup, Stage::Prepare), "verify_setup", "The Windows ACL installation predates backend selection.", "";
+        S::LegacyAcl, E::Setup, CliError::Windows, CliError::WindowsSetup);
     report_case!("windows", "windows_setup_account_identity_mismatch", "windows_setup_account_identity_mismatch", (Category::Setup, Stage::Prepare), "verify_setup", "The Windows setup account identity could not be verified.", "";
         S::AccountIdentityMismatch, E::Setup, CliError::Windows, CliError::WindowsSetup);
     report_case!("windows", "windows_setup_verification", "windows_setup_verification", (Category::Setup, Stage::Prepare), "verify_setup", "A mandatory Windows setup verification failed.", "io";

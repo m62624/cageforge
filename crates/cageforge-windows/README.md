@@ -76,6 +76,10 @@ Run this check from your installer with the user's approval. `status()` reads
 the installation without elevation or recovery. `Ready` can refer to a different
 backend. Add only the missing component. Check the reason for `Stale` before
 you repair the installation.
+On upgrade, check `status()` even if MXC needs no setup. For
+[`WindowsSetupStaleReason::LegacyAcl`](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#upgrade-an-older-acl-installation),
+`install()` keeps ACL. For MXC alone, wait for `uninstall()` to succeed before
+you call `install_for(WindowsSetupTarget::Mxc)`.
 
 ```rust,no_run
 #[cfg(windows)]

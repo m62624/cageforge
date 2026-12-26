@@ -463,6 +463,23 @@ fn stale_binding_snapshots_match_verification_without_repair() {
                 marker["owner_sid"] = expected.into()
             }
             WindowsSetupStaleReason::AccountIdentity => {}
+            WindowsSetupStaleReason::LegacyAcl => panic!("explicit ACL is not a legacy marker"),
         }
+    }
+    for invalid in [serde_json::Value::Null, serde_json::json!("unknown")] {
+        marker["backends"] = invalid;
+        fs::write(&path, serde_json::to_vec(&marker).unwrap()).unwrap();
+        assert!(matches!(
+            setup.status(),
+            Err(cageforge::WindowsSetupError::StateDecode { .. })
+        ));
+        assert!(matches!(
+            setup.install_for(cageforge::WindowsSetupTarget::Acl),
+            Err(cageforge::WindowsSetupError::StateDecode { .. })
+        ));
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            serde_json::to_vec(&marker).unwrap()
+        );
     }
 }

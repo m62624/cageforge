@@ -10,9 +10,9 @@ pub(crate) const SETUP_STATE_VERSION: u32 = 1;
 pub(crate) struct SetupMarker {
     pub(crate) version: u32,
     pub(crate) owner_sid: String,
-    // Versions before selective installation always staged both receivers.
-    #[serde(default = "legacy_installation")]
-    pub(crate) backends: WindowsSetupTarget,
+    // Only an absent field identifies a pre-selection marker. Reject explicit null.
+    #[serde(default, deserialize_with = "installed_target")]
+    pub(crate) backends: Option<WindowsSetupTarget>,
     pub(crate) accounts: Option<SetupMarkerAccounts>,
     pub(crate) proxy_ports: Vec<u16>,
     pub(crate) firewall_policy_id: String,
@@ -68,6 +68,8 @@ impl WindowsSetupTarget {
     }
 }
 
-fn legacy_installation() -> WindowsSetupTarget {
-    WindowsSetupTarget::Both
+fn installed_target<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<WindowsSetupTarget>, D::Error> {
+    WindowsSetupTarget::deserialize(deserializer).map(Some)
 }

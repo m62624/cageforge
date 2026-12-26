@@ -651,7 +651,10 @@ fn execute_setup(
         SetupCommand::Install {
             windows_backend, ..
         } => {
-            use cageforge::WindowsSetupTarget;
+            use cageforge::{
+                WindowsSetupError, WindowsSetupStaleReason, WindowsSetupStatus, WindowsSetupTarget,
+                WindowsSetupVerificationError,
+            };
             let target = match windows_backend.as_deref() {
                 Some("mxc") => WindowsSetupTarget::Mxc,
                 Some("acl") => WindowsSetupTarget::Acl,
@@ -659,7 +662,26 @@ fn execute_setup(
                 Some(_) => return Err(CliError::InvalidOptions),
                 None => cageforge::WindowsSetup::automatic_target()?,
             };
-            let names = target
+            let legacy = match setup.status() {
+                Ok(WindowsSetupStatus::Stale {
+                    reason: WindowsSetupStaleReason::LegacyAcl,
+                    ..
+                }) => true,
+                Err(
+                    e @ (WindowsSetupError::StateDecode { .. }
+                    | WindowsSetupError::Verification(
+                        WindowsSetupVerificationError::CapabilityStateInvalid { .. },
+                    )),
+                ) => return Err(e.into()),
+                // An outdated helper pair can be repaired by installation.
+                _ => false,
+            };
+            let planned = if legacy && target.includes_mxc() {
+                WindowsSetupTarget::Both
+            } else {
+                target
+            };
+            let names = planned
                 .includes_acl()
                 .then(cageforge::WindowsSetup::acl_account_names)
                 .transpose()?;
@@ -667,13 +689,21 @@ fn execute_setup(
                 stdout,
                 "{}",
                 setup_plan(
-                    target,
-                    windows_backend.is_none() && !presentation.acl_warnings_disabled(),
+                    planned,
+                    planned == WindowsSetupTarget::Acl
+                        && windows_backend.is_none()
+                        && !presentation.acl_warnings_disabled(),
                     names
                 )
             )?;
+            if legacy && presentation.is_human() {
+                writeln!(
+                    stdout,
+                    "Upgrading the existing ACL installation. This keeps its accounts and migrates the permissions journal."
+                )?;
+            }
             stdout.flush()?;
-            if target.includes_acl() {
+            if planned.includes_acl() {
                 presentation.launch_warning(&cageforge::WindowsBackend::LEGACY_ACL_WARNING);
             }
             let details = setup.install_for(target)?;
@@ -746,7 +776,15 @@ fn execute_setup(
                     MessageStyle::Warning.paint("Windows Cageforge setup is stale")
                 )?;
                 if presentation.is_human() {
-                    writeln!(stdout, "{}", crate::helper_advice::setup_hint())?;
+                    let hint = if reason == cageforge::WindowsSetupStaleReason::LegacyAcl {
+                        crate::helper_advice::legacy_setup_hint(matches!(
+                            cageforge::WindowsSetup::automatic_target(),
+                            Ok(cageforge::WindowsSetupTarget::Mxc)
+                        ))
+                    } else {
+                        crate::helper_advice::setup_hint()
+                    };
+                    writeln!(stdout, "{hint}")?;
                 }
             }
             cageforge::WindowsSetupStatus::Ready(details) => {

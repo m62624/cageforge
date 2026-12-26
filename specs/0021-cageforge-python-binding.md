@@ -92,7 +92,9 @@ inputs; it does not depend on a development checkout's resource path.
 `WindowsSetup.status(backend="auto", uses_proxy=False)` returns a read-only
 `WindowsSetupStatus`. Use `state` for `missing`, `stale` or `ready`. Only a
 ready installation lists verified `installed_backends`. A stale installation
-reports `stale_reason` as `version`, `owner` or `account_identity`.
+reports `stale_reason` as `version`, `owner`, `account_identity` or
+[`legacy_acl`](0016-windows-backend-implementation.md#upgrade-an-older-acl-installation).
+Read `hint` before deciding to keep ACL or switch to MXC.
 
 `selected_backend` is the result of native selection. Set `uses_proxy=True`
 only for Proxy. ACL always sets `requires_setup`. MXC sets it only for Proxy.

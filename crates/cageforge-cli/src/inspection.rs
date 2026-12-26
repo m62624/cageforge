@@ -244,10 +244,21 @@ mod host {
         }
         // An installed pair can work without a local cache. Inspect both,
         // without opening a launch backend or running journal recovery.
-        let cache = Cageforge::helpers().status();
         let setup = WindowsSetup::new(WindowsSetupConfig::new())
             .status()
             .and_then(WindowsSetupDetails::try_from);
+        let offer_mxc = matches!(selected, Ok(cageforge::WindowsBackendMode::Mxc)) && !has_globs;
+        if let Err(cageforge::WindowsSetupError::LegacyAcl) = &setup {
+            writeln!(out, "Windows setup: legacy ACL installation")?;
+            if human {
+                writeln!(
+                    out,
+                    "{}",
+                    crate::helper_advice::legacy_setup_hint(offer_mxc)
+                )?;
+            }
+        }
+        let cache = Cageforge::helpers().status();
         match &cache {
             Ok(HelperStatus::Verified(set)) => crate::helpers::show_verified(out, set)?,
             Ok(HelperStatus::Missing(_)) => {
@@ -265,25 +276,39 @@ mod host {
             }
             Err(_) => writeln!(out, "Helper cache: verification failed")?,
         }
-        if let Ok(details) = &setup {
-            writeln!(out, "Installed backends: {:?}", details.backends())?;
-            writeln!(
-                out,
-                "Windows setup and pinned runner resources: {}",
-                MessageStyle::Success.paint("OK")
-            )?;
-        } else if matches!(setup, Err(cageforge::WindowsSetupError::Missing { .. })) {
-            writeln!(out, "Windows setup: missing")?;
-        } else {
-            writeln!(out, "Windows setup: verification failed")?;
-        }
-        if selected? == cageforge::WindowsBackendMode::Acl {
-            cache?;
-            if !setup?.backends().includes_acl() {
-                return Err(cageforge::WindowsSetupError::BackendMissing { backend: "acl" }.into());
+        use cageforge::WindowsSetupError;
+        match &setup {
+            Ok(details) => {
+                writeln!(out, "Installed backends: {:?}", details.backends())?;
+                writeln!(
+                    out,
+                    "Windows setup and pinned runner resources: {}",
+                    MessageStyle::Success.paint("OK")
+                )?;
             }
-        } else if has_globs {
-            return Err(cageforge::WindowsBackendError::MxcGlobUnsupported.into());
+            Err(WindowsSetupError::LegacyAcl) => {} // Already explained above.
+            Err(WindowsSetupError::Missing { .. }) => writeln!(out, "Windows setup: missing")?,
+            Err(_) => writeln!(out, "Windows setup: verification failed")?,
+        }
+        // Finish the report before propagating a helper or installation error.
+        out.flush()?;
+        cache?;
+        if selected? == cageforge::WindowsBackendMode::Acl {
+            if !setup?.backends().includes_acl() {
+                return Err(WindowsSetupError::BackendMissing { backend: "acl" }.into());
+            }
+        } else {
+            if let Err(error) = setup
+                && !matches!(
+                    error,
+                    WindowsSetupError::Missing { .. } | WindowsSetupError::LegacyAcl
+                )
+            {
+                return Err(error.into());
+            }
+            if has_globs {
+                return Err(cageforge::WindowsBackendError::MxcGlobUnsupported.into());
+            }
         }
         match WindowsBackend::probe_proxy_support() {
             Ok(()) => writeln!(

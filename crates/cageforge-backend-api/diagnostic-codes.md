@@ -236,6 +236,7 @@ may have a known file path without a source excerpt or native error number.
 | windows_setup_version_mismatch | setup | prepare |
 | windows_setup_owner_mismatch | setup | prepare |
 | windows_setup_account_identity_mismatch | setup | prepare |
+| windows_setup_legacy_acl | setup | prepare |
 | windows_setup_verification | setup | prepare |
 | windows_setup_account_lookup | setup | prepare |
 | windows_setup_account_verification | setup | prepare |
