@@ -1,8 +1,8 @@
 # Specification 0001: Cageforge Project Charter and Licensing
 
 Cageforge runs a command and its descendants under a native policy on
-Linux, macOS or Windows. Start with the [CLI](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md)
-to run a profile or the [Rust facade](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md) to embed it.
+Linux, macOS or Windows. Start with the [CLI](0019-cageforge-cli.md)
+to run a profile or the [Rust facade](0018-cageforge-facade.md) to embed it.
 This charter defines the rights and responsibilities that apply when
 changing or distributing Cageforge.
 
@@ -37,7 +37,7 @@ Cageforge is not a fork of the Codex product and must not expose Codex as a
 runtime dependency or as part of its public API. The current crates are
 independent reimplementations with their own APIs and boundaries; they do not
 contain copied Codex source. If a future crate copies or substantially adapts
-an upstream file, the provenance and license rules in the [file header policy](https://github.com/m62624/cageforge/blob/main/specs/0002-source-provenance-and-file-headers.md) become
+an upstream file, the provenance and license rules in the [file header policy](0002-source-provenance-and-file-headers.md) become
 mandatory for that file.
 
 Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
@@ -151,9 +151,9 @@ never represent bundled bubblewrap as wholly Apache-2.0 code.
 
 ## Architecture
 
-The [Rust facade](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md), [CLI](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md), [JVM](https://github.com/m62624/cageforge/blob/main/specs/0020-cageforge-java-binding.md) and [Python](https://github.com/m62624/cageforge/blob/main/specs/0021-cageforge-python-binding.md) adapters use one
-[policy model](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md) and [command model](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md). The [composer](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md) applies the host
-ceiling. The [backend API](https://github.com/m62624/cageforge/blob/main/specs/0011-backend-api-contract.md) binds preparation to one backend. Only a
+The [Rust facade](0018-cageforge-facade.md), [CLI](0019-cageforge-cli.md), [JVM](0020-cageforge-java-binding.md) and [Python](0021-cageforge-python-binding.md) adapters use one
+[policy model](0006-policy-model.md) and [command model](0008-command-model.md). The [composer](0010-policy-composition.md) applies the host
+ceiling. The [backend API](0011-backend-api-contract.md) binds preparation to one backend. Only a
 native backend can install and confirm the OS boundary.
 
 A policy can request restricted, unrestricted or externally owned access.

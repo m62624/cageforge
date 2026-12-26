@@ -19,7 +19,7 @@
 | [`cageforge-config/schema.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/schema.rs) | JSON Schema |
 | [`cageforge-config/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/error.rs) | Typed failures and source context |
 
-See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
+See [Windows backend compatibility](0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
 
 ## Choosing a profile
 
@@ -72,7 +72,7 @@ Use `temp = "private"` for private temporary storage. The default is `disabled`.
 A profile can have a one-line `description` with at most 160 Unicode scalar values. Control characters are invalid.
 
 macOS runtime mapping is an additional explicit `runtime.executable_roots`
-declaration described in [Specification 0024](https://github.com/m62624/cageforge/blob/main/specs/0024-macos-executable-runtime-roots.md);
+declaration described in [Specification 0024](0024-macos-executable-runtime-roots.md);
 it is not implied by a readable filesystem rule.
 
 Network modes are `disabled`, `enabled`, and `external`. Domain and Unix
@@ -81,7 +81,7 @@ socket defaults are `disabled`, `enabled`, or `restricted`.
 `allow` for resolved non-public destinations. Command stdio
 modes are `inherit`, `null`, and `pipe`. `ResolvedProfile::configured_stdin()`
 distinguishes an omitted setting from an explicit mode after all merges.
-See [CLI input](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#program-and-arguments) for the
+See [CLI input](0008-command-model.md#program-and-arguments) for the
 interactive default. Timeout modes are `backend-default`, `limit`, and `disabled`.
 
 Domain patterns are passed through `cageforge-policy` host normalization:
@@ -95,7 +95,7 @@ empty, NUL-containing, and parent-traversing paths before backend resolution.
 ## Approval
 
 Set `approval.mode` to `disabled`, `preflight`, `on-demand` or
-`preflight-and-on-demand`. See [when to ask](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md).
+`preflight-and-on-demand`. See [when to ask](0025-dynamic-permission-escalation.md).
 `persistence` limits each decision to `launch`, `session` or `persistent`.
 A profile cannot approve a request. Keep the optional profile description
 separate from the optional reason supplied by the application.

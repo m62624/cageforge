@@ -110,7 +110,7 @@ If Windows must block Unix sockets, use Offline. For writes, select ACL.
 
 Both engines require `windows_named_pipe_mode = "os_policy"` for Windows launches.
 The sandbox token and each pipe's permissions control access. This is separate
-from Unix sockets and from the standard streams. See [requirements](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#requirements)
+from Unix sockets and from the standard streams. See [requirements](#requirements)
 for the Windows APIs and versions that each mode needs.
 
 ### Resolve a conflict
@@ -153,7 +153,7 @@ On Windows, `--windows-backend auto` checks the host first. It selects MXC
 when supported and ACL otherwise. Use `mxc` or `acl` to require an engine.
 A policy error stops the launch.
 Use ACL for Proxy with private temp. MXC requires OS control of Unix sockets
-for writable paths, including private temp. See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility
+for writable paths, including private temp. See [Windows backend compatibility](#windows-backend-compatibility)
 MXC requires exact paths for filesystem rules.
 Only ACL supports filesystem glob patterns.
 
@@ -255,7 +255,7 @@ or stale setup. Use `install` to provision or reconcile the installation and
 The filesystem must have a readable platform or root scope. A missing base
 produces `windows_filesystem_base_unavailable`. Common preflight rejects
 `FilesystemUnrestricted`. The default strict pipe policy is unsupported.
-Only the owner can select [OS-managed pipe access](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md).
+Only the owner can select [OS-managed pipe access](0023-local-ipc-capability.md).
 
 For ACL, use these accounts and controls.
 
@@ -585,13 +585,13 @@ firewall/WFP allowlist.
 A destination rule such as `localhost:8080` is enforced by the gateway at the
 requested destination port for both HTTP and SOCKS5. This destination port is
 independent of the shared proxy listener port. See the
-[domain rule semantics](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md) for lists and inclusive ranges.
+[domain rule semantics](0006-policy-model.md) for lists and inclusive ranges.
 
 The gateway still performs one DNS snapshot and exact `SocketAddr`
 authorization immediately before connect. Firewall and route attribution are
 native ingress boundaries, not replacements for portable policy checks.
 
-Windows native commands follow [the Windows command policy](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#windows-command-policy).
+Windows native commands follow [the Windows command policy](0023-local-ipc-capability.md#windows-command-policy).
 The backend rejects strict pipe isolation before spawn with
 `UnsupportedCapability(NetworkWindowsNamedPipeRules)`. An owner may select
 `os_policy` to use the sandbox token and each pipe's existing permissions.
@@ -671,7 +671,7 @@ confirmed position. Report a gap if Windows cannot confirm the bookmark.
 Keep the other streams active and preserve the process exit status.
 The frozen Windows runner passes process handles to its caller.
 Cageforge uses these handles for read-only diagnostics.
-See [Windows diagnostic auditing](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing) for the file and connection settings.
+See [Windows diagnostic auditing](0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing) for the file and connection settings.
 
 The Windows Server job exercises setup, offline behavior and refusal without
 PSEC. Windows 11 ARM64 exercises Direct and proxy access. Require a working
@@ -716,7 +716,7 @@ The elevated process rechecks both files. Verify protected installed digests
 against the expected pair before accepting a ready installation. A different
 pair requires an explicit `setup install` after stopping active sandboxes.
 Cache removal and MSI uninstall do not remove protected setup state.
-See the [resource lifecycle](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).
+See the [resource lifecycle](0027-native-helper-distribution.md).
 
 ## Launch and recovery costs
 
@@ -910,7 +910,7 @@ of the old data. The new child opens the file with current Windows permissions.
 
 On MXC, prepare a new native policy for the new command. Never change the
 policy of a running container. Keep the selected backend when validation
-fails. See [session lifetime](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime).
+fails. See [session lifetime](0018-cageforge-facade.md#session-lifetime).
 
 ### ACL journal
 

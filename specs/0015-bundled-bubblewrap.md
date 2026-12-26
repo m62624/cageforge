@@ -151,4 +151,4 @@ Keep one copy of each pinned Bubblewrap asset in `cageforge-bwrap`.
 The managed set includes the executable and digest file. Probe a managed
 fallback only after authenticating the sealed executable. Preserve the
 system-first policy and explicit Bubblewrap selection.
-See the [resource lifecycle](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).
+See the [resource lifecycle](0027-native-helper-distribution.md).

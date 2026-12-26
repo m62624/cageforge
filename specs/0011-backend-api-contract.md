@@ -157,7 +157,7 @@ code.
 and its descendants. The native Windows backend advertises
 `NetworkWindowsNamedPipeOsPolicy` for explicit delegation to Windows access
 checks. Strict requests fail preparation. An explicit pipe list, including an empty
-list, fails earlier during Windows profile resolution. A POSIX socket request on Windows also fails preparation. See the [Windows command policy](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#windows-command-policy).
+list, fails earlier during Windows profile resolution. A POSIX socket request on Windows also fails preparation. See the [Windows command policy](0023-local-ipc-capability.md#windows-command-policy).
 
 Preparation must not perform filesystem, DNS, or socket I/O. Native backends
 perform those operations only after successful preparation and must follow
@@ -230,7 +230,7 @@ This adapter does not change native enforcement, setup, or cleanup behavior.
 The host prepares resources through `HelperManager` before backend construction.
 `NativeHelpers` carries the selected directory and immutable expected digests.
 Neither type is part of a workload request or a policy capability.
-See the [resource lifecycle](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).
+See the [resource lifecycle](0027-native-helper-distribution.md).
 
 ## Session lifecycle
 

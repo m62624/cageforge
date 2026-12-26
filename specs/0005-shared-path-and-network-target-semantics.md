@@ -2,7 +2,7 @@
 
 Use a lexical path key to compare declarations without touching the
 filesystem. Use a resolved target to carry one DNS result set to the
-connection. The [native backend](https://github.com/m62624/cageforge/blob/main/specs/0012-native-backend-safety-contract.md)
+connection. The [native backend](0012-native-backend-safety-contract.md)
 must still check the object or address it actually uses.
 
 - Validate paths before normalization. Preserve native encodings.

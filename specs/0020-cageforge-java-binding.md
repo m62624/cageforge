@@ -4,7 +4,7 @@ Use the [JVM binding](https://github.com/m62624/cageforge/blob/main/crates/bindi
 Java 17 or Kotlin/JVM on desktop Linux, macOS and Windows. Check the
 profile with `Cageforge.checkToml`. For preflight, build the final
 `session.command(argv).request().build()` and review it before launch.
-Use [typed approvals](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#binding-contract)
+Use [typed approvals](0025-dynamic-permission-escalation.md#binding-contract)
 with `PermissionApprover` and `PermissionScope`. A profile inspection alone
 cannot approve an invocation. Close the child before closing the sandbox.
 
@@ -29,7 +29,7 @@ Resolve file, profile and inline policies through the same Rust validation.
 | [`cageforge-java/process.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/src/process.rs) | Child and stream calls |
 | [`cageforge-java/setup.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/src/setup.rs) | Windows setup |
 
-See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
+See [Windows backend compatibility](0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
 
 ## Native bridge and distribution
 
@@ -91,7 +91,7 @@ host:
 - `RuntimeContext.currentDirectory` sets the base for relative paths.
   By default, `fromTomlFile` uses the file's parent and `fromToml` uses
   the process directory. Neither directory receives an implicit grant.
-  See [system paths](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#resolve-a-profile) for `minimalPath`.
+  See [system paths](0018-cageforge-facade.md#resolve-a-profile) for `minimalPath`.
 - Use `sandbox.start().use { session -> ... }` in Kotlin or try-with-resources
   in Java. Call `session.launch(argv)` for each command. Omit the arguments
   to run the profile command. Use `sandbox.oneShot()` for one independent launch.
@@ -155,10 +155,10 @@ The binding must keep these invariants from the Rust facade:
    human-readable report and optional versioned JSON from the Rust owner.
    `CageforgeException.getDiagnosticJson()` exposes the complete report when
    supplied. Legacy exception fields and categories remain stable. The report
-   contract follows [Specification 0026](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md);
+   contract follows [Specification 0026](0026-structured-configuration-diagnostics.md);
    Rust model types and native backend internals do not cross the ABI.
 
-For an unsupported [Windows pipe policy](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#windows-command-policy), `CageforgeLaunchException` carries the diagnostic code, category and hint.
+For an unsupported [Windows pipe policy](0023-local-ipc-capability.md#windows-command-policy), `CageforgeLaunchException` carries the diagnostic code, category and hint.
 
 Local IPC follows Specification 0023 without a Java-specific transport string:
 the TOML profile carries platform overlays, and the binding exposes the same
@@ -190,7 +190,7 @@ the entire call. Closing a process excludes new calls, terminates its boundary
 and drains outstanding calls before releasing the native handle. Independent
 handles can progress concurrently.
 
-[SharedChild and ChildStreams](https://github.com/m62624/cageforge/blob/main/specs/0011-backend-api-contract.md) own polling, termination and detached pipes.
+[SharedChild and ChildStreams](0011-backend-api-contract.md) own polling, termination and detached pipes.
 After a successful explicit kill, `ProcessResult.exitCode` can be null.
 Closing stdin sends EOF after any active write. Use `waitForAsync(Executor)`
 and worker threads for blocking I/O on UI applications. Cancelling that
@@ -234,7 +234,7 @@ publication path.
 Ship the same verified per-target executables as the release bundles.
 Keep native resources inside the JAR and preserve the existing host resource
 selection. The binding does not enable a second embedded payload.
-See the [resource lifecycle](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).
+See the [resource lifecycle](0027-native-helper-distribution.md).
 
 ## Session lifecycle
 

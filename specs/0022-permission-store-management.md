@@ -42,7 +42,7 @@ Only a profile with `persistence = "persistent"` can save a command decision.
 Check the executable, effective policy, host, platform, arguments, environment
 and expiry before reuse. Never store raw arguments or environment values.
 The explanation and live request ID do not affect a persistent lookup.
-Revocation stops future lookups. See [approval scopes](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md).
+Revocation stops future lookups. See [approval scopes](0025-dynamic-permission-escalation.md).
 
 ## Storage
 

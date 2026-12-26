@@ -2,7 +2,7 @@
 
 Use `cageforge` to embed the native sandbox in Rust. Build a policy with
 `Sandbox::builder()`. Call `start()` for a session or `one_shot()` for one command.
-Enable `config` and use [profile resolution](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#resolve-a-profile) to load TOML.
+Enable `config` and use [profile resolution](#resolve-a-profile) to load TOML.
 The [example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs) builds a request
 without starting a child.
 
@@ -27,7 +27,7 @@ without starting a child.
 | [`cageforge/journal_launch.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/journal_launch.rs) | Launch with diagnostics |
 | [`cageforge/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/error.rs) | Profile, preflight and initialization failures |
 
-See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
+See [Windows backend compatibility](0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
 
 ## One command or a reusable policy
 
@@ -70,7 +70,7 @@ uses the selected native backend and creates a new boundary.
 
 Use `Session::plan` or `OneShot::plan` for an argv override. The plan keeps
 the original policy and ceiling. Use `plan.request().build()?` for a fresh
-[approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md). A saved plan does not
+[approval](0025-dynamic-permission-escalation.md). A saved plan does not
 acquire rights from a later session change. Only the trusted host can
 approve a command. Review the final executable and arguments.
 
@@ -142,17 +142,17 @@ and Standard.
   `GrantRequired`.
 - `preflight` binds the host identity and configured program to the original
   composition. Check any program override against the authorized request.
-- Only on-demand modes permit [additional access](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md).
+- Only on-demand modes permit [additional access](0025-dynamic-permission-escalation.md).
   Approve a single launch or the future commands of one session.
 
 See the [profile example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs). For a
-separate host ceiling use the [composition API](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md) directly.
+separate host ceiling use the [composition API](0010-policy-composition.md) directly.
 
 ## Execution
 
 `Backend::launch` combines backend-bound preparation and spawn. The
 concrete `PreparedExecution` API exposes the two steps separately. A shared backend can
-serve independent requests concurrently. Use [SharedChild](https://github.com/m62624/cageforge/blob/main/specs/0011-backend-api-contract.md) when control
+serve independent requests concurrently. Use [SharedChild](0011-backend-api-contract.md) when control
 and pipe operations run on separate threads. The public API is synchronous.
 
 The packaged constructor checks the resource directory before joining

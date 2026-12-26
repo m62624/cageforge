@@ -36,13 +36,14 @@ For published packages, follow the [installation guide](https://github.com/m6262
 ## Check a change locally
 
 Run these commands from the repository root.
-The first two check links and the offline manual. Use absolute URLs.
-Link crate names to crates.io, Rust API examples to docs.rs and project
-files to GitHub on `main`. The link check reads the local files and headings.
-The other commands test CI decisions in temporary repositories.
+Use relative links between Markdown files in `specs/`. Use `#heading` for
+a section in the same file. The link check verifies the files and headings.
+Use absolute URLs elsewhere. Link crate names to crates.io, Rust API
+examples to docs.rs and project files to GitHub on `main`.
 
 ```sh
 python3 ci/checks/check-links.py
+python3 ci/checks/test-check-links.py
 python3 ci/cli/cli-manual.py
 python3 ci/routing/test-ci-routing.py
 python3 ci/routing/test-reuse.py

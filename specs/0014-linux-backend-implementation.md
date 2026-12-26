@@ -39,7 +39,7 @@ A system installation of Bubblewrap remains available to other applications.
 ## Host requirements
 
 [Bubblewrap](https://github.com/containers/bubblewrap) creates the requested [Linux namespaces](https://man7.org/linux/man-pages/man7/namespaces.7.html). The
-[resource contract](https://github.com/m62624/cageforge/blob/main/specs/0015-bundled-bubblewrap.md) covers system and embedded executables. A supported
+[resource contract](0015-bundled-bubblewrap.md) covers system and embedded executables. A supported
 binary alone cannot prove that the host permits user namespaces, PID and IPC
 isolation, a private network or procfs mounts. WSL1 lacks the required boundary.
 The backend checks flags and operations separately.
@@ -94,7 +94,7 @@ Custom starts with no system paths. Explicit grants and denials still apply.
 
 ## Filesystem
 
-Apply [both immutable layers](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md) to the resolved working directory and every
+Apply [both immutable layers](0010-policy-composition.md) to the resolved working directory and every
 mount. Reject unverified external ownership. Start a restricted view with
 tmpfs. Bind roots in specificity order. Apply narrower read-only mounts and
 masks after writable parents. Remount `/` read-only last. Explicit writable
@@ -179,10 +179,10 @@ the error once. The helper writes its own error to stderr if delivery fails.
   bind an offline grant to the socket the kernel resolves. Never use it
   as a fallback for an offline grant. Reject malformed, relative and abstract addresses.
   Deny standalone datagram and sequenced-packet endpoints. Mask socket flags
-  before comparing types. See the [local IPC contract](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md).
+  before comparing types. See the [local IPC contract](0023-local-ipc-capability.md).
 - Direct access retains host networking only when the effective IP policy
   permits it. For routed traffic, use a private namespace, an authenticated
-  Unix/TCP bridge and the [gateway](https://github.com/m62624/cageforge/blob/main/specs/0013-network-proxy.md). Direct child traffic cannot reach
+  Unix/TCP bridge and the [gateway](0013-network-proxy.md). Direct child traffic cannot reach
   host destinations outside the gateway.
 
 Mount only the pinned gateway socket inode read-only. Unlink its host name
@@ -205,7 +205,7 @@ current policy on each launch. Keep the previous namespace and temporary
 directory until the last command admitted under that policy has finished.
 
 A shell waiting for input still owns its namespace. Its next child inherits
-the same mounts. After [session approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md),
+the same mounts. After [session approval](0025-dynamic-permission-escalation.md),
 only commands admitted by the host under the new policy get the new mounts.
 Use a separate session command for a long-running service.
 
@@ -252,7 +252,7 @@ Cageforge owns the implementation and uses the official Bubblewrap source.
 | `sandboxing/src/bwrap.rs`, `linux-sandbox/src/linux_run_main.rs` | Mounts, masks and namespace setup use pinned executables, isolated IPC, explicit capability drop and no nested user namespaces. |
 | `linux-sandbox/src/seccomp.rs`, `process-hardening/src/lib.rs` | Preserve ABI and key-request restrictions. Cageforge also covers IPC tracing, offline socket grants, lifetime tracing and a private keyring. |
 | `linux-sandbox/src/proxy_routing.rs` | Ingress uses a per-launch key, an unlinked socket and bounded relay cleanup. |
-| `bwrap` | The separately licensed source and staging process follow [the build contract](https://github.com/m62624/cageforge/blob/main/specs/0015-bundled-bubblewrap.md). |
+| `bwrap` | The separately licensed source and staging process follow [the build contract](0015-bundled-bubblewrap.md). |
 
 ## Native helper distribution
 
@@ -260,7 +260,7 @@ Codex's Linux launcher can dispatch through its current executable. Cageforge
 uses the separate `cageforge-linux-helper` executable for the CLI and facade.
 Keep the authenticated handoff, sealed snapshots, seccomp and namespace checks.
 Verify managed snapshots against the selected digests before use.
-See the [resource lifecycle](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).
+See the [resource lifecycle](0027-native-helper-distribution.md).
 
 ### Shared deny scans
 

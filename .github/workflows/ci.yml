@@ -77,6 +77,7 @@ jobs:
       - name: Check local links and the embedded CLI manual
         run: |
           python3 ci/checks/check-links.py
+          python3 ci/checks/test-check-links.py
           python3 ci/cli/cli-manual.py
       - id: classify
         name: Classify changed paths

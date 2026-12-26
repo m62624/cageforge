@@ -30,7 +30,7 @@ and descriptors independent.
 
 As in the baseline `sandboxing/src/seatbelt_base_policy.sbpl`, a shell and
 its children inherit the same profile. This includes children the shell
-starts after it waits for input. A [session grant](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md)
+starts after it waits for input. A [session grant](0025-dynamic-permission-escalation.md)
 changes the profile for future host commands only. Read access does not
 add an executable root. A launch grant applies to one command tree.
 
@@ -140,13 +140,13 @@ An external filesystem owner is never treated as unrestricted local access.
 
 Disabled IP networking permits only explicitly authorized local endpoints.
 An offline pathname grant allows outbound connection to that exact socket.
-It confers no bind or listen right. See [local IPC](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md).
+It confers no bind or listen right. See [local IPC](0023-local-ipc-capability.md).
 
 Allow direct networking only when neither layer narrows domains, local
 addresses or Unix sockets. Otherwise use a separate authenticated ingress
 per launch. Seatbelt allows that ingress port and the exact authorized Unix
 paths. Inject the proof inside ingress. Keep it out of argv and environment.
-The [gateway](https://github.com/m62624/cageforge/blob/main/specs/0013-network-proxy.md) checks the selected address before connect.
+The [gateway](0013-network-proxy.md) checks the selected address before connect.
 
 Each proxy ingress and gateway owns its policy, key, listener, and limits.
 Dropping one child closes and joins only its own runtime. A second instance
@@ -247,7 +247,7 @@ Retain the trusted `/usr/bin/sandbox-exec` boundary used by Codex.
 Cageforge registers a separate helper with launchd. For a managed set,
 copy authenticated Mach-O bytes to a private executable for the initial
 handshake. Preserve code signatures, coalition checks and Seatbelt policy.
-See the [resource lifecycle](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).
+See the [resource lifecycle](0027-native-helper-distribution.md).
 
 ### Profile-local expressions
 

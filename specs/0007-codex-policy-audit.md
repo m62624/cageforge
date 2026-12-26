@@ -1,8 +1,8 @@
 # Specification 0007: Portable Sandbox Policy Boundary
 
 Use this comparison when reviewing a change to the portable policy model.
-For the rules an application can request, see the [policy model](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md).
-For the guarantees a host must enforce, see the [native contract](https://github.com/m62624/cageforge/blob/main/specs/0012-native-backend-safety-contract.md).
+For the rules an application can request, see the [policy model](0006-policy-model.md).
+For the guarantees a host must enforce, see the [native contract](0012-native-backend-safety-contract.md).
 
 - Retain access constraints across platforms.
 - Keep product protocols, session state and telemetry outside the API.

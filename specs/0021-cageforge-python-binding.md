@@ -3,7 +3,7 @@
 Use the [Python binding](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/README.md)
 to check a TOML profile with `Cageforge.check_toml`. For preflight, build the final
 `session.command(argv).request().build()` and review it before launch.
-Use [typed approvals](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#binding-contract)
+Use [typed approvals](0025-dynamic-permission-escalation.md#binding-contract)
 with `PermissionApprover` and `PermissionScope`. A profile inspection alone
 cannot approve an invocation. Close the child before closing the sandbox.
 
@@ -28,7 +28,7 @@ Resolve file, profile and inline policies through the same Rust validation.
 | [`cageforge-python/setup.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/setup.rs) | Windows setup |
 | [`cageforge-python/bin/stub_gen.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/bin/stub_gen.rs) | Type stub generation |
 
-See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
+See [Windows backend compatibility](0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
 
 ## Interpreter and ABI contract
 
@@ -119,7 +119,7 @@ exception categories. A Rust panic must never cross the PyO3 boundary.
 The optional `CageforgeError.diagnostic_json` attribute exposes the complete
 versioned Rust report when supplied, while retaining existing exception
 classes and legacy fields. Its schema and safe human rendering follow
-[Specification 0026](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md).
+[Specification 0026](0026-structured-configuration-diagnostics.md).
 
 `PermissionRequest`, `PermissionGrant`, and `PermissionStore` preserve the
 same identity, grant, persistence, and closed-handle semantics as the Rust
@@ -135,7 +135,7 @@ modes. With `stdin = "null"`, the child reads EOF and `has_stdin()` returns
 `SandboxProcess.warnings` exposes the ordered preparation warnings for a
 successful launch, each with a stable `code` and a human-readable `message`.
 
-For an unsupported [Windows pipe policy](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#windows-command-policy), `CageforgeLaunchError` exposes `code`, `category` and `hint`.
+For an unsupported [Windows pipe policy](0023-local-ipc-capability.md#windows-command-policy), `CageforgeLaunchError` exposes `code`, `category` and `hint`.
 
 Local IPC follows the shared contract in Specification 0023. Python receives
 validated endpoint objects and the same platform-overlay behavior as Rust:
@@ -148,7 +148,7 @@ unvalidated string or widen a denied network policy.
 ## Close ordering
 
 Reject new operations when close starts. Terminate through
-[SharedChild](https://github.com/m62624/cageforge/blob/main/specs/0011-backend-api-contract.md), wait for active operations and release detached pipes
+[SharedChild](0011-backend-api-contract.md), wait for active operations and release detached pipes
 before notifying other callers. A write that finishes after `close_stdin`
 cannot restore its pipe. Preserve the primary error and attach any separate
 close error as a related report.
@@ -175,14 +175,14 @@ Check that the package exports all public extension names.
 Stage the verified native set for the wheel target and keep executable
 permissions on Unix. The Python extension uses its packaged resources.
 No external CLI or runtime download is required.
-See the [resource lifecycle](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).
+See the [resource lifecycle](0027-native-helper-distribution.md).
 
 ## Session lifecycle
 
 Use `with sandbox.start() as session` for repeated calls to `session.launch()`.
 Use `sandbox.one_shot()` for one independent launch. A file profile uses
 its parent as the path base unless you supply `RuntimeContext`. Inline TOML
-uses the process directory. [System paths](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#resolve-a-profile)
+uses the process directory. [System paths](0018-cageforge-facade.md#resolve-a-profile)
 and project grants are separate.
 
 Use `session.request().path(path, Access.READ).build()` for a session change.

@@ -35,11 +35,21 @@ def headings(path):
     }
 
 
-def problem(link):
+def problem(source, link):
     url = urlsplit(link)
     if not url.scheme or not url.netloc:
-        return "use an absolute URL"
-    if url.netloc == "github.com" and url.path.rstrip("/") == REPO:
+        specs = ROOT / "specs"
+        target = unquote(url.path)
+        if (url.scheme or url.netloc or url.query or not source.is_relative_to(specs)
+                or target.startswith("/") or "\\" in target or "\0" in target):
+            return "use an absolute URL"
+        # A fragment alone refers to a heading in this specification.
+        path = (source.parent / target).resolve() if target else source.resolve()
+        if not path.is_relative_to(specs) or path.suffix != ".md":
+            return "relative links must point to Markdown files inside specs/"
+        if not path.is_file():
+            return "missing target"
+    elif url.netloc == "github.com" and url.path.rstrip("/") == REPO:
         path = ROOT / "README.md"
     elif url.netloc == "github.com" and url.path.startswith((REPO + "/blob/", REPO + "/tree/")):
         parts = url.path[len(REPO):].split("/", 3)
@@ -70,10 +80,11 @@ def main():
     ).decode().split("\0")
     errors = []
     for name in filter(None, files):
-        for number, line in markdown(ROOT / name):
+        source = ROOT / name
+        for number, line in markdown(source):
             for match in LINK.finditer(line):
                 link = match[1] or match[2]
-                if message := problem(link):
+                if message := problem(source, link):
                     errors.append(f"{name}:{number}: {message}: {link}")
     if errors:
         raise SystemExit("\n".join(errors))

@@ -35,7 +35,7 @@ They must preserve the target, available scopes, denial and grant lifetime.
 | `command.request()` with additions | Launch | Use a `LaunchGrant` with `request.run(grant)` or `request.spawn(grant)`. |
 | Command without additions | Launch | Approve this exact preflight once. |
 | Session command without additions | Session | Remember this exact preflight in this session. Return a launch grant for the first command. |
-| Exact command with or without additions | Persistent | Return a launch grant. The host can [save the decision](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application) before launch. |
+| Exact command with or without additions | Persistent | Return a launch grant. The host can [save the decision](0022-permission-store-management.md#using-grants-in-an-application) before launch. |
 
 The profile limits the available scopes. Session and persistent preflight
 decisions require a verified executable path. A different argument requires
@@ -108,5 +108,5 @@ and start a new command from the session. Cageforge does not restart a service,
 repeat an operation or undo a previous write. Data copied to shared paths
 is visible to other processes that can read those paths.
 
-See [session lifetime](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime) and
-[CLI approval](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#approval).
+See [session lifetime](0018-cageforge-facade.md#session-lifetime) and
+[CLI approval](0019-cageforge-cli.md#approval).

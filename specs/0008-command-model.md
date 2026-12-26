@@ -145,7 +145,7 @@ telemetry, PTY handles, or Codex process/session identifiers.
 
 ## Integration
 
-[Profile resolution](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md) creates the request. [Composition](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md) limits the
-environment. [Preparation](https://github.com/m62624/cageforge/blob/main/specs/0011-backend-api-contract.md) checks what the backend can enforce. The portable
+[Profile resolution](0009-config-model.md) creates the request. [Composition](0010-policy-composition.md) limits the
+environment. [Preparation](0011-backend-api-contract.md) checks what the backend can enforce. The portable
 command suite has a 90% coverage target. Native CI exercises
 process behavior.
