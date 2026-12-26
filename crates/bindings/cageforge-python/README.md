@@ -97,6 +97,27 @@ In an async application, `wait_for_async` keeps the event loop free.
 Keep any [approval decision](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application)
 in the host. Catch `CageforgeConfigurationError` for invalid input.
 
+## Approve access
+
+Use an `on-demand` profile. The application supplies `confirm` and shows the exact request.
+
+```python
+from cageforge import Access, PermissionApprover, PermissionScope
+
+host = PermissionApprover()
+request = session.request().path(reports, Access.READ).build()
+if confirm(request, PermissionScope.SESSION):
+    session.extend(host.approve(request, PermissionScope.SESSION))
+```
+
+Use `request.review_json()` to show the current and proposed rights.
+For a command, check `request.argv()` separately. Keep both views out of logs.
+
+Only future commands receive the new access. If a service reports access denied,
+retries in that service still fail. Restart it from the updated session when safe.
+Its children also keep the original rights. For one invocation, use
+`session.command(argv).request()`, `PermissionScope.LAUNCH` and `request.run(grant)`.
+
 ## Select paths
 
 ```python

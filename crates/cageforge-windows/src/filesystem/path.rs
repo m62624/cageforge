@@ -337,6 +337,16 @@ impl ValidatedPath {
     }
 }
 
+/// Read a path identity for host approval. Never request permission to change its ACL.
+#[doc(hidden)]
+pub fn approval_identity(path: &Path) -> Result<(u64, [u8; 16]), ValidatedPathError> {
+    let opened = ValidatedPath::open_for_container(path)?;
+    Ok((
+        opened.identity.volume_serial_number,
+        opened.identity.file_id,
+    ))
+}
+
 impl FilesystemObjectIdentity {
     pub(crate) const fn volume_serial_number(&self) -> u64 {
         self.volume_serial_number

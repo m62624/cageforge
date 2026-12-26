@@ -34,6 +34,7 @@ pub struct Config {
 /// A fully resolved profile ready for a backend or harness adapter.
 #[derive(Debug, Clone)]
 pub struct ResolvedProfile {
+    document_digest: [u8; 32],
     description: Option<Box<str>>,
     executable_roots: Vec<PathBuf>,
     windows_backend: cageforge_policy::WindowsBackendMode,
@@ -49,6 +50,7 @@ pub struct ResolvedProfile {
 
 #[derive(Debug, Clone)]
 struct SourceDocument {
+    digest: [u8; 32],
     text: Box<str>,
     path: Option<PathBuf>,
 }
@@ -131,9 +133,11 @@ impl Config {
                 &source,
             )
         })?;
+        use sha2::Digest;
         let config = Self {
             raw,
             source: SourceDocument {
+                digest: sha2::Sha256::digest(source.as_bytes()).into(),
                 text: source.into_boxed_str(),
                 path,
             },
@@ -259,6 +263,7 @@ impl Config {
         let approval = build_approval(merged.approval.as_ref(), name)?;
         let source_context = self.source_context(name, platform, command.as_ref());
         Ok(ResolvedProfile {
+            document_digest: self.source.digest,
             description: merged.description.map(String::into_boxed_str),
             executable_roots,
             system: merged
@@ -432,6 +437,13 @@ impl Config {
 }
 
 impl ResolvedProfile {
+    /// Return the SHA-256 digest of the TOML bytes used for this resolution.
+    /// Combine this with the profile name, platform and effective policy when
+    /// matching an approval. This value does not cover runtime inputs.
+    pub fn document_digest(&self) -> &[u8; 32] {
+        &self.document_digest
+    }
+
     /// Read-only runtime paths. The default is Standard.
     pub fn system(&self) -> &cageforge_policy::SystemPaths {
         &self.system

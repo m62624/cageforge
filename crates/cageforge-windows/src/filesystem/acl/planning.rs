@@ -19,9 +19,9 @@ use super::{
     visit_subtree,
 };
 use crate::capability::state_runtime::CapabilityStateTransitionError;
-use crate::capability::store::CapabilityStateSession;
+use crate::capability::store::{CapabilityStateSession, DatabaseProof};
 use crate::filesystem::path::{PathBuffers, ValidatedPath};
-use crate::filesystem::plan::{FilesystemPlan, FilesystemPlanAccess};
+use crate::filesystem::plan::FilesystemPlan;
 
 #[derive(Default)]
 struct Descendants {
@@ -88,7 +88,7 @@ impl PreparedAclPlan {
         authorities: &FilesystemAuthorities,
         group_sid: &str,
         state: &CapabilityStateSession<'_>,
-        cache: Option<&TreeCache>,
+        cache: Option<(&TreeCache, DatabaseProof)>,
     ) -> Result<Self, FilesystemAclError> {
         let mut builder = AclPlanBuilder::new(filesystem, authorities, group_sid);
         builder.collect()?;
@@ -118,38 +118,27 @@ impl PreparedAclPlan {
             ));
         }
 
-        // Only a single current, read-only directory can omit discovery.
-        // Every boundary and the current root DACL still run on every launch.
-        let single_read = cache.is_some()
-            && filesystem.missing_targets().is_empty()
-            && builder.denies.is_empty()
-            && roots.len() == 1
-            && filesystem.targets().iter().all(|t| {
-                matches!(
-                    t.access(),
-                    FilesystemPlanAccess::ReadRoot | FilesystemPlanAccess::PlatformReadRoot
-                )
-            });
-        let observation = if single_read
-            && let Some(cache) = cache
-            && roots[0].1.reuse
-            && let AclOperationPath::Pinned(path) = &roots[0].1.path
-        {
-            cache.check(path, filesystem, state)
-        } else {
-            None
-        };
-        let readers = readers::ReaderBudget::new();
-        if let Some((watch, true)) = observation {
-            return Ok(Self {
-                large_read_root: false,
-                watch: Some(watch),
-                operations: roots.into_iter().map(|(_, op)| op).collect(),
-                readers,
-            });
+        // Every root is still opened, pinned and checked at every admission.
+        // Only disjoint plain reads have a dedicated capability and observation.
+        let mut watch = super::watch::Watch::default();
+        let mut skip = BTreeSet::new();
+        if let Some((cache, proof)) = cache {
+            for (key, op) in &roots {
+                if op.reuse
+                    && let Some(owner) = authorities.read_roots.get(key)
+                    && let AclOperationPath::Pinned(path) = &op.path
+                    && watch.check(cache, path, &owner.tag, proof)
+                {
+                    skip.insert(key);
+                }
+            }
         }
+        let readers = readers::ReaderBudget::new();
         let mut discovered = Descendants::default();
-        for root in builder.foundation.values() {
+        for (key, root) in &builder.foundation {
+            if skip.contains(key) {
+                continue;
+            }
             let excluded = nested_acl_boundaries(&root.path, &builder.foundation, &builder.denies);
             discovered.scan(root, &excluded)?;
         }
@@ -173,11 +162,11 @@ impl PreparedAclPlan {
         discovered.coalesce();
         // A checkpoint changes our own journal and directory notifications.
         // An incomplete scan cannot authorize reuse, even on a quiet volume.
-        let observation = observation.filter(|_| !discovered.incomplete);
-        let large_read_root = single_read
+        let observation = watch.observed().filter(|_| !discovered.incomplete);
+        let large_read_root = cache.is_some()
+            && !authorities.read_roots.is_empty()
             && !discovered.incomplete
-            && discovered.paths.len() >= 4096
-            && matches!(&roots[0].1.path, AclOperationPath::Pinned(root) if root.is_fixed_directory());
+            && discovered.paths.len() >= 4096;
         let rules = discovered
             .rules
             .into_iter()
@@ -215,7 +204,7 @@ impl PreparedAclPlan {
         }
         Ok(Self {
             large_read_root,
-            watch: observation.map(|(watch, _)| watch),
+            watch: observation,
             operations: levels.into_values().flatten().collect(),
             readers,
         })

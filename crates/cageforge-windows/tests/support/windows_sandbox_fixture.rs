@@ -91,6 +91,8 @@ fn main() -> ExitCode {
         }
         #[cfg(target_os = "windows")]
         Some(argument) if argument == "--nested-cmd" => nested_cmd::run(),
+        Some(argument) if argument == "--tree-reader" => tree_reader(),
+        Some(argument) if argument == "--tree-child" => check_trees(),
         Some(argument) if argument == "--parallel-file-grants" => parallel_file_grants(),
         Some(argument) if argument == "--project-access" => project_access(),
         Some(argument) if argument == "--file-root-probe" => file_root_probe(),
@@ -105,6 +107,61 @@ fn main() -> ExitCode {
             eprintln!("cageforge-windows-test-fixture: {error}");
             ExitCode::from(1)
         }
+    }
+}
+
+fn check_trees() -> Result<(), String> {
+    let mut args = std::env::args_os().skip(2);
+    let count = args
+        .next()
+        .and_then(|arg| arg.to_str()?.parse::<usize>().ok())
+        .ok_or("missing tree count")?;
+    let files = args.map(PathBuf::from).collect::<Vec<_>>();
+    if files.len() != 3 || !matches!(count, 1 | 2) {
+        return Err("invalid tree fixture".into());
+    }
+    for (index, file) in files.iter().enumerate() {
+        match std::fs::read_to_string(file) {
+            Ok(text) if index < count && text == index.to_string() => {}
+            Err(err) if index >= count && err.kind() == std::io::ErrorKind::PermissionDenied => {}
+            other => return Err(format!("trees {count}, read {index}: {other:?}")),
+        }
+        match std::fs::OpenOptions::new().write(true).open(file) {
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {}
+            other => return Err(format!("trees {count}, write {index}: {other:?}")),
+        }
+    }
+    Ok(())
+}
+
+// A waiting parent must retain its original rights for children started later.
+fn tree_reader() -> Result<(), String> {
+    let mut signal = [0];
+    let mut input = std::io::stdin().lock();
+    loop {
+        input.read_exact(&mut signal).map_err(|e| e.to_string())?;
+        match signal[0] {
+            0 => return Ok(()),
+            1 => check_trees()?,
+            2 => {
+                let result =
+                    std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+                        .arg("--tree-child")
+                        .args(std::env::args_os().skip(2))
+                        .stdin(std::process::Stdio::null())
+                        .status()
+                        .map_err(|e| e.to_string())?;
+                if !result.success() {
+                    return Err(format!("tree child: {result}"));
+                }
+            }
+            _ => return Err("invalid tree signal".into()),
+        }
+        let mut output = std::io::stdout().lock();
+        output
+            .write_all(&signal)
+            .and_then(|()| output.flush())
+            .map_err(|e| e.to_string())?;
     }
 }
 

@@ -1,0 +1,655 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The host approves an immutable target. A grant carries the original
+//! request identity. Its lifetime never comes from caller-supplied text.
+
+mod identity;
+mod policy;
+mod store;
+
+pub use store::PermissionStore;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use cageforge_permissions::{GrantAuthority as Issuer, approval_reason};
+
+use super::{AuthorizedLaunch, Command, LaunchPlan, Sandbox, capture_output};
+use crate::{
+    Access, ApprovalPersistence, BackendSession, Child, CommandRequest, FilesystemOperation,
+    Output, PermissionError, PermissionMode, PermissionRequest, PermissionScope, PermissionSet,
+    PreflightAccessError, PreflightError, RunError, SandboxPolicy, Session,
+};
+use identity::Fingerprint;
+
+/// Creates an immutable request. A path argument always denotes one path.
+pub struct RequestBuilder<T> {
+    target: T,
+    paths: Vec<(PathBuf, Access)>,
+    domains: Vec<String>,
+    reason: Option<String>,
+}
+
+/// Additional access for future commands of one open session.
+///
+/// Apply a [SessionGrant] with [Session::extend]. Restart an existing
+/// service from the updated session if it needs the new access.
+pub struct SessionRequest(Arc<Review>);
+
+/// Additional access or preflight for one exact command.
+pub struct LaunchRequest {
+    plan: LaunchPlan,
+    review: Arc<Review>,
+    request: PermissionRequest,
+}
+
+/// A single publication, bound to one session and its current policy.
+pub struct SessionGrant(Arc<Review>);
+
+/// A single launch. Only the reviewed command can consume this value.
+pub struct LaunchGrant {
+    review: Arc<Review>,
+    decision: crate::PermissionGrant,
+}
+
+#[derive(Clone)]
+struct Review {
+    owner: Option<Weak<BackendSession>>,
+    base: Sandbox,
+    next: Sandbox,
+    additional: PermissionSet,
+    reason: Option<String>,
+    created: Instant,
+    expiry: Option<u64>,
+    objects: Fingerprint,
+}
+
+/// Trusted host interface. Call approve only after the user or host policy agrees.
+#[derive(Default)]
+pub struct GrantAuthority;
+
+mod sealed {
+    pub struct Host;
+    pub trait Sealed {}
+}
+
+/// A request constructed and checked by Cageforge.
+pub trait ApprovalRequest: sealed::Sealed {
+    /// Only the matching target can use this grant.
+    type Grant;
+
+    #[doc(hidden)]
+    fn issue(&self, host: sealed::Host, scope: PermissionScope) -> Result<Self::Grant, RunError>;
+}
+
+impl GrantAuthority {
+    /// Create the host side of the approval interface.
+    pub const fn new() -> Self {
+        Self
+    }
+
+    /// Record the host decision for the selected lifetime. This does not launch a process.
+    pub fn approve<R: ApprovalRequest>(
+        &self,
+        request: &R,
+        scope: PermissionScope,
+    ) -> Result<R::Grant, RunError> {
+        request.issue(sealed::Host, scope)
+    }
+}
+
+impl<T> RequestBuilder<T> {
+    fn new(target: T) -> Self {
+        Self {
+            target,
+            paths: Vec::new(),
+            domains: Vec::new(),
+            reason: None,
+        }
+    }
+
+    /// Request read or read-write access to one path.
+    pub fn path(mut self, path: impl AsRef<Path>, access: Access) -> Self {
+        self.paths.push((path.as_ref().to_owned(), access));
+        self
+    }
+
+    /// Request the same access to each listed path.
+    pub fn paths(
+        mut self,
+        paths: impl IntoIterator<Item = impl AsRef<Path>>,
+        access: Access,
+    ) -> Self {
+        self.paths
+            .extend(paths.into_iter().map(|p| (p.as_ref().to_owned(), access)));
+        self
+    }
+
+    /// Request one domain. Keep existing network and IPC restrictions.
+    pub fn net(mut self, domain: impl Into<String>) -> Self {
+        self.domains.push(domain.into());
+        self
+    }
+
+    /// Provide an optional, single-line explanation of up to 160 characters.
+    pub fn reason(mut self, text: impl Into<String>) -> Self {
+        self.reason = Some(text.into());
+        self
+    }
+}
+
+impl Session {
+    /// Ask for access for all future commands in this session.
+    pub fn request(&self) -> RequestBuilder<&Self> {
+        RequestBuilder::new(self)
+    }
+
+    /// Give future commands in this session the approved access.
+    ///
+    /// A running process keeps its original rights. This includes children it
+    /// starts later. If a service reports access denied, retrying the same
+    /// operation in that service still fails. Stop the service when it is safe
+    /// and start it again with [Session::command] after this call succeeds.
+    /// Cageforge does not restart a process or replay a failed operation.
+    ///
+    /// To give access to only one new command, use [Command::request] and
+    /// [LaunchRequest::spawn]. Other sessions keep their own permissions.
+    ///
+    /// ```compile_fail,E0308
+    /// fn apply(session: &cageforge::Session, grant: cageforge::LaunchGrant) {
+    ///     session.extend(grant).unwrap();
+    /// }
+    /// ```
+    pub fn extend(&self, grant: SessionGrant) -> Result<(), RunError> {
+        let review = grant.0;
+        let owner = review.owner.as_ref().ok_or(RunError::ForeignGrant)?;
+        if !owner.ptr_eq(&Arc::downgrade(&self.scope)) {
+            return Err(RunError::ForeignGrant);
+        }
+        review.check(None)?;
+        self.scope
+            .publish(&review.base, review.next.clone(), || review.check(None))
+    }
+}
+
+impl Command {
+    /// Bind the program and its arguments to an approval request.
+    pub fn request(self) -> RequestBuilder<Result<LaunchPlan, RunError>> {
+        RequestBuilder::new(self.plan())
+    }
+}
+
+impl LaunchPlan {
+    /// Request access for the exact command selected by this plan.
+    pub fn request(self) -> RequestBuilder<Result<Self, RunError>> {
+        RequestBuilder::new(Ok(self))
+    }
+}
+
+impl RequestBuilder<&Session> {
+    /// Resolve paths against the session base. Do not grant access.
+    pub fn build(self) -> Result<SessionRequest, RunError> {
+        let session = self.target;
+        let base = session.policy();
+        let additional = self.additions(&base)?;
+        let owner = Some(Arc::downgrade(&session.scope));
+        Ok(SessionRequest(Arc::new(Review::new(
+            owner,
+            base,
+            additional,
+            self.reason.as_deref(),
+            None,
+        )?)))
+    }
+}
+
+impl RequestBuilder<Result<LaunchPlan, RunError>> {
+    /// Validate a preflight request or an explicit set of additional permissions.
+    pub fn build(self) -> Result<LaunchRequest, RunError> {
+        let plan = self.target?;
+        let fields = RequestBuilder {
+            target: (),
+            paths: self.paths,
+            domains: self.domains,
+            reason: None,
+        };
+        let additional = fields.additions(&plan.runtime)?;
+        LaunchRequest::new(plan, additional, self.reason.as_deref())
+    }
+}
+
+impl Review {
+    fn new(
+        owner: Option<Weak<BackendSession>>,
+        base: Sandbox,
+        additional: PermissionSet,
+        reason: Option<&str>,
+        command: Option<&CommandRequest>,
+    ) -> Result<Self, RunError> {
+        base.verify_objects()?;
+        let reason = approval_reason(reason).map_err(PreflightError::from)?;
+        let mode = base.0.approval.mode();
+        let next = if additional.is_empty() {
+            if command.is_none() {
+                return Err(PreflightError::Permission(PermissionError::EmptyEscalation).into());
+            }
+            if !matches!(
+                mode,
+                PermissionMode::Preflight | PermissionMode::PreflightAndOnDemand
+            ) {
+                return Err(PreflightAccessError::EscalationDisabled.into());
+            }
+            base.clone()
+        } else {
+            if !matches!(
+                mode,
+                PermissionMode::OnDemand | PermissionMode::PreflightAndOnDemand
+            ) {
+                return Err(PreflightAccessError::EscalationDisabled.into());
+            }
+            base.with_additions(&additional)?
+        };
+        if let Some(scope) = &owner {
+            scope
+                .upgrade()
+                .ok_or(RunError::SessionClosed)?
+                .check_version(&base)?;
+        }
+        let objects = Fingerprint::read(&next, &additional, command)?;
+        Ok(Self {
+            owner,
+            base,
+            next,
+            additional,
+            reason,
+            created: Instant::now(),
+            expiry: None,
+            objects,
+        })
+    }
+
+    fn check(&self, command: Option<&CommandRequest>) -> Result<(), RunError> {
+        if let Some(owner) = &self.owner {
+            owner
+                .upgrade()
+                .ok_or(RunError::SessionClosed)?
+                .check_version(&self.base)?;
+        }
+        if self.expiry.is_some_and(|time| time <= now()) {
+            return Err(PreflightError::GrantExpired.into());
+        }
+        if self.objects != Fingerprint::read(&self.next, &self.additional, command)? {
+            return Err(RunError::TargetChanged);
+        }
+        Ok(())
+    }
+
+    fn approve(
+        &self,
+        scope: PermissionScope,
+        command: Option<&CommandRequest>,
+    ) -> Result<(), RunError> {
+        let config = self.base.0.approval;
+        let valid = match scope {
+            PermissionScope::Launch => command.is_some(),
+            PermissionScope::Session => {
+                self.owner.is_some()
+                    && (command.is_none() || self.additional.is_empty())
+                    && config.persistence() != ApprovalPersistence::Launch
+            }
+            PermissionScope::Persistent => {
+                command.is_some() && config.persistence() == ApprovalPersistence::Persistent
+            }
+        };
+        if !valid {
+            return Err(RunError::ScopeMismatch);
+        }
+        self.check(command)?;
+        if self.created.elapsed() >= Duration::from_millis(config.timeout_ms()) {
+            return Err(PreflightError::ApprovalTimeout.into());
+        }
+        Ok(())
+    }
+}
+
+impl SessionRequest {
+    /// Return the base and proposed permissions for a host review UI.
+    /// This view omits arguments and environment values. It cannot authorize a launch.
+    pub fn review_json(&self) -> Result<String, RunError> {
+        self.0.describe("future-commands")
+    }
+
+    /// The base policy used to resolve this request.
+    pub fn policy(&self) -> &SandboxPolicy {
+        &self.0.base.0.policy
+    }
+    /// The policy that will apply to all future commands.
+    pub fn proposed_policy(&self) -> &SandboxPolicy {
+        &self.0.next.0.policy
+    }
+    /// The resolved permissions for host review.
+    pub fn additional(&self) -> &PermissionSet {
+        &self.0.additional
+    }
+    /// Optional user text. It has no effect on permission checks.
+    pub fn reason(&self) -> Option<&str> {
+        self.0.reason.as_deref()
+    }
+    /// Session expansions last until shutdown. Timed session expansion is unsupported.
+    pub fn with_expiry(self, _expires_at: u64) -> Result<Self, RunError> {
+        Err(RunError::ScopeMismatch)
+    }
+    /// Review fewer additions as a fresh request.
+    pub fn narrow(&self, subset: PermissionSet) -> Result<Self, RunError> {
+        if !subset.is_subset_of(self.additional()) {
+            return Err(RunError::AccessConflict);
+        }
+        Ok(Self(Arc::new(Review::new(
+            self.0.owner.clone(),
+            self.0.base.clone(),
+            subset,
+            self.reason(),
+            None,
+        )?)))
+    }
+}
+
+// The low-level immutable preflight descriptor has no live target. It can
+// only produce a low-level permission grant, never a SessionGrant or LaunchGrant.
+impl sealed::Sealed for PermissionRequest {}
+impl ApprovalRequest for PermissionRequest {
+    type Grant = crate::PermissionGrant;
+
+    fn issue(&self, _: sealed::Host, scope: PermissionScope) -> Result<Self::Grant, RunError> {
+        Ok(Issuer::new()
+            .approve(self, scope)
+            .map_err(PreflightError::from)?)
+    }
+}
+
+impl sealed::Sealed for SessionRequest {}
+impl ApprovalRequest for SessionRequest {
+    type Grant = SessionGrant;
+    fn issue(&self, _: sealed::Host, scope: PermissionScope) -> Result<Self::Grant, RunError> {
+        if scope != PermissionScope::Session {
+            return Err(RunError::ScopeMismatch);
+        }
+        self.0.approve(scope, None)?;
+        Ok(SessionGrant(self.0.clone()))
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |t| t.as_secs())
+}
+
+impl LaunchRequest {
+    /// Return the base and proposed permissions for a host review UI.
+    /// This view omits arguments and environment values. It cannot authorize a launch.
+    pub fn review_json(&self) -> Result<String, RunError> {
+        self.review.describe("command")
+    }
+
+    fn new(
+        plan: LaunchPlan,
+        additional: PermissionSet,
+        reason: Option<&str>,
+    ) -> Result<Self, RunError> {
+        let review = Review::new(
+            plan.session.clone(),
+            plan.runtime.clone(),
+            additional,
+            reason,
+            Some(&plan.command),
+        )?;
+        Self::from_review(plan, review)
+    }
+
+    fn from_review(plan: LaunchPlan, review: Review) -> Result<Self, RunError> {
+        let program = plan
+            .command
+            .command()
+            .program()
+            .to_str()
+            .ok_or(PreflightAccessError::CommandMismatch)?;
+        let capabilities =
+            crate::preflight::permission_set(&review.next.0.policy, &review.next.0.context)?
+                .with_child_process(
+                    crate::ProcessCapability::new(program).map_err(PreflightError::from)?,
+                );
+        let request = PermissionRequest::new(
+            "cageforge",
+            env!("CARGO_PKG_VERSION"),
+            review.objects.host.clone(),
+            review.objects.digest.clone(),
+            crate::PlatformId::current().map_err(PreflightError::from)?,
+            std::env::consts::ARCH,
+            capabilities,
+        )
+        .map_err(PreflightError::from)?;
+        Ok(Self {
+            plan,
+            review: Arc::new(review),
+            request,
+        })
+    }
+
+    /// A remembered decision requires an executable with a verified identity.
+    pub fn can_remember(&self) -> bool {
+        self.review.objects.resolved_program
+    }
+
+    /// The program and arguments to show to the host.
+    pub fn command(&self) -> &CommandRequest {
+        self.plan.command()
+    }
+    /// The base policy used to resolve paths.
+    pub fn policy(&self) -> &SandboxPolicy {
+        self.plan.policy()
+    }
+    /// All requested permissions, including the original restrictions.
+    pub fn proposed_policy(&self) -> &SandboxPolicy {
+        &self.review.next.0.policy
+    }
+    /// The additional permissions. An empty set means preflight only.
+    pub fn additional(&self) -> &PermissionSet {
+        &self.review.additional
+    }
+    /// The optional text to show at approval.
+    pub fn reason(&self) -> Option<&str> {
+        self.review.reason.as_deref()
+    }
+    /// Check the proposed policy without granting access or starting the command.
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    pub fn check(&self, backend: &super::HostBackend) -> Result<(), RunError> {
+        self.review.check(Some(self.command()))?;
+        let mut view = self.plan.clone();
+        view.runtime = self.review.next.clone();
+        Ok(view.check(backend)?)
+    }
+
+    /// The exact, stable approval target.
+    pub fn permissions(&self) -> &PermissionRequest {
+        &self.request
+    }
+    /// Limit the decision to launches admitted before this Unix timestamp.
+    pub fn with_expiry(&self, expires_at: u64) -> Result<Self, RunError> {
+        if expires_at <= now() {
+            return Err(PreflightError::GrantExpired.into());
+        }
+        self.review.check(Some(self.command()))?;
+        let mut review = (*self.review).clone();
+        if review.expiry.is_some_and(|prior| expires_at > prior) {
+            return Err(RunError::ScopeMismatch);
+        }
+        review.expiry = Some(expires_at);
+        Self::from_review(self.plan.clone(), review)
+    }
+    /// Remove additions, or limit the original capabilities of a preflight.
+    /// The host must review the resulting request again.
+    pub fn narrow(&self, subset: PermissionSet) -> Result<Self, RunError> {
+        self.review.check(Some(self.command()))?;
+        let narrowed = if self.additional().is_empty() {
+            let original = self.request.capabilities();
+            if !subset.is_subset_of(original)
+                || subset.child_processes() != original.child_processes()
+            {
+                return Err(RunError::AccessConflict);
+            }
+            for cap in original.filesystem() {
+                if cap.operation() == FilesystemOperation::MapExecutable
+                    && !subset.filesystem().contains(cap)
+                {
+                    return Err(RunError::AccessConflict);
+                }
+            }
+            let mut review = Review::new(
+                self.plan.session.clone(),
+                self.plan.runtime.clone(),
+                PermissionSet::new(),
+                self.reason(),
+                Some(self.command()),
+            )?;
+            let current = &self.review.next.0;
+            let policy =
+                crate::preflight::narrow_policy(&current.policy, &current.context, &subset)?;
+            review.next = self.review.next.with_policy(
+                policy,
+                current.context.clone(),
+                &PermissionSet::new(),
+            )?;
+            review.objects =
+                Fingerprint::read(&review.next, &review.additional, Some(self.command()))?;
+            let narrowed = Self::from_review(self.plan.clone(), review)?;
+            // Denies can never be removed. Reject any retained positive rule
+            // that the host did not choose, including executable mappings.
+            let result = narrowed.request.capabilities();
+            if result.filesystem().iter().any(|cap| {
+                cap.operation() != FilesystemOperation::Deny && !subset.filesystem().contains(cap)
+            }) || result
+                .network()
+                .iter()
+                .any(|cap| !subset.network().contains(cap))
+            {
+                return Err(RunError::AccessConflict);
+            }
+            narrowed
+        } else {
+            if !subset.is_subset_of(self.additional()) || subset.is_empty() {
+                return Err(RunError::AccessConflict);
+            }
+            Self::new(self.plan.clone(), subset, self.reason())?
+        };
+        match self.review.expiry {
+            Some(time) => narrowed.with_expiry(time),
+            None => Ok(narrowed),
+        }
+    }
+
+    /// Consume this grant and retain the exact plan for a native adapter.
+    #[doc(hidden)]
+    pub fn authorize(&self, grant: LaunchGrant) -> Result<AuthorizedLaunch, RunError> {
+        if !Arc::ptr_eq(&self.review, &grant.review)
+            || !grant.decision.matches(&self.request)
+            || grant.decision.approved() != self.request.capabilities()
+        {
+            return Err(RunError::ForeignGrant);
+        }
+        if !grant.decision.is_valid_at(now()) {
+            return Err(PreflightError::GrantExpired.into());
+        }
+        self.review.check(Some(self.command()))?;
+        let state = &self.review.next.0;
+        let launch = AuthorizedLaunch {
+            approval: Some(grant),
+            effective: state.effective.clone(),
+            expanded_context: (!self.review.base.same_version(&self.review.next))
+                .then(|| state.context.clone()),
+            plan: self.plan.clone(),
+        };
+        Ok(launch)
+    }
+
+    /// Start this command exactly once and return its process handle.
+    pub fn spawn(&self, grant: LaunchGrant) -> Result<Child, RunError> {
+        self.authorize(grant)?.launch()
+    }
+
+    /// Run the approved command once and collect its bounded output.
+    /// This starts a new process. It cannot retry a file operation inside a
+    /// service that the host has already started.
+    ///
+    /// ```compile_fail,E0308
+    /// fn apply(command: &cageforge::LaunchRequest, grant: cageforge::SessionGrant) {
+    ///     command.run(grant).unwrap();
+    /// }
+    /// ```
+    pub fn run(&self, grant: LaunchGrant) -> Result<Output, RunError> {
+        capture_output(self.spawn(grant)?)
+    }
+}
+
+impl LaunchGrant {
+    /// Return the exact lifetime selected by the trusted host.
+    pub fn scope(&self) -> PermissionScope {
+        self.decision.scope()
+    }
+
+    pub(super) fn validate(&self, command: &CommandRequest) -> Result<(), RunError> {
+        if !self.decision.is_valid_at(now()) {
+            return Err(PreflightError::GrantExpired.into());
+        }
+        self.review.check(Some(command))
+    }
+}
+
+impl LaunchPlan {
+    pub(super) fn remembered_preflight(&self) -> Result<bool, RunError> {
+        let Some(owner) = self.session.as_ref().and_then(Weak::upgrade) else {
+            return Ok(false);
+        };
+        owner.check_version(&self.runtime)?;
+        let review = LaunchRequest::new(self.clone(), PermissionSet::new(), None)?;
+        Ok(owner.remembered(review.request.grant_id(), now()))
+    }
+}
+
+impl sealed::Sealed for LaunchRequest {}
+impl ApprovalRequest for LaunchRequest {
+    type Grant = LaunchGrant;
+    fn issue(&self, _: sealed::Host, scope: PermissionScope) -> Result<Self::Grant, RunError> {
+        self.review.approve(scope, Some(self.command()))?;
+        if scope != PermissionScope::Launch && !self.review.objects.resolved_program {
+            return Err(RunError::ScopeMismatch);
+        }
+        let selection = if let Some(time) = self.review.expiry {
+            self.request
+                .with_expiry(time)
+                .map_err(PreflightError::from)?
+        } else {
+            (&self.request).into()
+        };
+        let decision = Issuer::new()
+            .approve(selection, scope)
+            .map_err(PreflightError::from)?;
+        if scope == PermissionScope::Session {
+            self.review
+                .owner
+                .as_ref()
+                .and_then(Weak::upgrade)
+                .ok_or(RunError::SessionClosed)?
+                .remember(
+                    &self.review.base,
+                    self.request.grant_id(),
+                    self.review.expiry,
+                )?;
+        }
+        Ok(LaunchGrant {
+            review: self.review.clone(),
+            decision,
+        })
+    }
+}

@@ -163,10 +163,11 @@ impl ProtectedDatabase {
         &self,
         expected: &mut CapabilityState,
         migration: Option<&Migration>,
-    ) -> Result<()> {
+    ) -> Result<[u8; 32]> {
         let mut db = self.connect()?;
         let tx = db.transaction()?;
-        let (image, count) = read_header(&tx, None)?;
+        let mut proof = Sha256::new();
+        let (image, count) = read_header(&tx, Some(&mut proof))?;
         if image.active.is_some()
             || image.migration.as_ref() != migration
             || !with_header(expected, |header, len| {
@@ -187,7 +188,7 @@ impl ProtectedDatabase {
         visit_objects(
             &tx,
             count,
-            None,
+            Some(&mut proof),
             |identity, path, _, (original, current, parent)| {
                 let object = remaining.remove(&identity).ok_or(DatabaseError::Invalid)?;
                 if Path::new(path).as_os_str() != object.path.as_os_str()
@@ -203,7 +204,7 @@ impl ProtectedDatabase {
         if !remaining.is_empty() {
             return Err(DatabaseError::Invalid);
         }
-        Ok(())
+        Ok(proof.finalize().into())
     }
 
     #[allow(dead_code)] // Only the runtime starts filesystem mutations.
@@ -244,7 +245,7 @@ impl ProtectedDatabase {
         &self,
         state: &mut CapabilityState,
         migration: Option<&Migration>,
-    ) -> Result<()> {
+    ) -> Result<[u8; 32]> {
         state.validate()?;
         let mut db = self.connect()?;
         if self.staged {

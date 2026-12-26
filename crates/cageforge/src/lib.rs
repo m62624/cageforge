@@ -19,6 +19,9 @@
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
+#[cfg(feature = "config")]
+#[doc(hidden)]
+pub mod binding;
 mod diagnostic;
 mod error;
 mod journal;
@@ -41,10 +44,14 @@ pub use error::{
     NativeResourceError, NativeSandboxError, PreflightAccessError, PreflightError, RunError,
     RuntimeInputError,
 };
+/// Request, approval and execution errors shared by the synchronous facade.
+pub type ApprovalError = RunError;
 pub use journal::TraceJournal;
 pub use journal_launch::launch_with_journal;
 pub use launch::{
-    AuthorizedLaunch, Cageforge, Child, Command, LaunchPlan, Output, Sandbox, SandboxBuilder,
+    ApprovalRequest, AuthorizedLaunch, Cageforge, Child, Command, GrantAuthority, LaunchGrant,
+    LaunchPlan, LaunchRequest, Output, PermissionStore, RequestBuilder, Sandbox, SandboxBuilder,
+    SessionGrant, SessionRequest,
 };
 pub use native::{
     NativeDiagnosticMetadata, PackagedNativeResource, native_diagnostic_metadata,
@@ -94,11 +101,11 @@ pub use cageforge_path::{
 };
 pub use cageforge_permissions::{
     ApprovalConfig, ApprovalPersistence, ApprovalTimeoutAction, FilesystemCapability,
-    FilesystemOperation, GrantAuthority, GrantId, GrantPage, GrantPageCursor, GrantPageRequest,
-    GrantSummary, NetworkCapability, OwnerDirectoryError, OwnerDirectoryPolicy,
-    PermissionDiagnosticCategory, PermissionDiagnosticMetadata, PermissionError,
-    PermissionEscalationRequest, PermissionGrant, PermissionMode, PermissionRequest,
-    PermissionScope, PermissionSet, PermissionStore, PlatformError, PlatformId, ProcessCapability,
+    FilesystemOperation, GrantId, GrantPage, GrantPageCursor, GrantPageRequest, GrantSummary,
+    NetworkCapability, OwnerDirectoryError, OwnerDirectoryPolicy, PermissionDiagnosticCategory,
+    PermissionDiagnosticMetadata, PermissionError, PermissionEscalationRequest, PermissionGrant,
+    PermissionMode, PermissionRequest, PermissionScope, PermissionSet,
+    PermissionStore as HostPermissionStore, PlatformError, PlatformId, ProcessCapability,
     RevokeResult, StoreError, open_owner_directory, verify_owner_directory,
 };
 #[cfg(windows)]

@@ -40,6 +40,93 @@ const GRANT_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1
 const PEER_DIRECTORY: &str = "CAGEFORGE_TEST_PEER_GRANT_DIRECTORY";
 
 #[test]
+fn independent_read_trees_preserve_live_commands_and_descendants() {
+    check_read_trees(NetworkPolicy::disabled());
+}
+
+pub(super) fn check_read_trees(network: NetworkPolicy) {
+    use cageforge_backend_api::{PreparedExecution as _, SandboxChild, SandboxExecutionError};
+
+    with_test_backend(GRANT_TEST_TIMEOUT, |backend, directory| {
+        let session = backend.session_instance().unwrap().unwrap();
+        let dirs = ["first", "second", "outside"].map(|name| directory.join(name));
+        let files = dirs.each_ref().map(|dir| dir.join("data.txt"));
+        for (i, dir) in dirs.iter().enumerate() {
+            fs::create_dir(dir).unwrap();
+            fs::write(&files[i], i.to_string()).unwrap();
+        }
+        let tool = dirs[0].join("reader.exe");
+        fs::copy(env!("CARGO_BIN_EXE_cageforge-windows-test-fixture"), &tool).unwrap();
+        let launch = |count: usize| {
+            let mut rules = vec![FilesystemRule::new(PathSelector::runtime(), Access::Read)];
+            rules.extend(dirs[..count].iter().map(|path| {
+                FilesystemRule::new(PathSelector::absolute(path.clone()).unwrap(), Access::Read)
+            }));
+            let command = CommandSpec::new(&tool)
+                .unwrap()
+                .with_args(
+                    [
+                        std::ffi::OsString::from("--tree-reader"),
+                        count.to_string().into(),
+                    ]
+                    .into_iter()
+                    .chain(files.iter().map(|path| path.as_os_str().to_owned())),
+                )
+                .unwrap();
+            // A synthetic runtime below the project would introduce an
+            // overlapping grant and exercise the composite policy instead.
+            let (request, effective, context) = super::request_with_runtime(
+                &dirs[0],
+                FilesystemPolicy::restricted(rules),
+                network
+                    .clone()
+                    .with_windows_named_pipe_mode(WindowsNamedPipeMode::OsPolicy)
+                    .unwrap(),
+                command,
+                EnvironmentSpec::inherit_core(),
+                cageforge_windows::windows_runtime_roots()[0].clone(),
+            );
+            let request = request
+                .with_stdio(StdioSpec::captured().with_stdin(StdioMode::Pipe))
+                .with_timeout(GATED_READER_TIMEOUT);
+            session
+                .launch(BackendRequest::new(&request, &effective), &context)
+                .unwrap()
+        };
+        let signal = |child: &mut dyn SandboxChild<Error = SandboxExecutionError>, value: u8| {
+            child.stdin().unwrap().write_all(&[value]).unwrap();
+            if value == 0 {
+                assert!(child.wait().unwrap().success());
+                return;
+            }
+            let mut ack = [0];
+            if let Err(err) = child.stdout().unwrap().read_exact(&mut ack) {
+                let mut detail = String::new();
+                child.stderr().unwrap().read_to_string(&mut detail).unwrap();
+                panic!("tree check {value}: {err}: {detail}");
+            }
+            assert_eq!(ack, [value]);
+        };
+        for old_first in [false, true] {
+            let mut old = launch(1);
+            signal(&mut *old, 1);
+            signal(&mut *old, 2);
+            let mut new = launch(2);
+            signal(&mut *new, 1);
+            signal(&mut *old, 1);
+            signal(&mut *old, 2);
+            let (first, last) = if old_first { (old, new) } else { (new, old) };
+            let (mut first, mut last) = (first, last);
+            signal(&mut *first, 0);
+            drop(first);
+            signal(&mut *last, 1);
+            signal(&mut *last, 2);
+            signal(&mut *last, 0);
+        }
+    });
+}
+
+#[test]
 fn concurrent_commands_read_only_their_approved_resources() {
     with_test_backend(END_TO_END_PROBE_TIMEOUT, |backend, directory| {
         check_reader_lifetimes(backend, directory, NetworkPolicy::disabled());

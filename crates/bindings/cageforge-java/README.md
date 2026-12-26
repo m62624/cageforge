@@ -134,6 +134,30 @@ The two examples use the same search. Each launch gets its own sandbox.
 Use `CageforgeConfigurationException` for profile errors.
 Keep [approval decisions](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application) in the host.
 
+## Approve access in Java or Kotlin
+
+Use an `on-demand` profile. Show the request to the user before approval.
+
+```java
+try (var request = session.request().path(reports, Access.READ).build()) {
+    if (confirm(request)) {
+        try (var grant = host.approve(request, PermissionScope.SESSION)) {
+            session.extend(grant);
+        }
+    }
+}
+```
+
+Here `host` is a `PermissionApprover`. The application supplies `confirm`.
+If a service reported access denied, a retry in that service still fails.
+After `extend` succeeds, stop the service when safe and start it again with
+`session.launch(argv)`. A child started by the old service keeps the old rights.
+Use `request.getReviewJson()` to show the current and proposed rights.
+For a command, check `request.getArgv()` separately. Keep both views out of logs.
+
+To approve only one new command, use `session.command(argv).request()`
+and `PermissionScope.LAUNCH`.
+
 ## Select paths
 
 ```java

@@ -315,9 +315,7 @@ fn journal_delivers_before_finish_and_appends_independent_runs() {
 #[cfg(feature = "config")]
 #[test]
 fn profile_inputs_bind_the_program_and_require_the_configured_grant() {
-    use cageforge::{
-        Config, GrantAuthority, PlatformId, PreflightAccessError, PreflightIdentity, ProfileInputs,
-    };
+    use cageforge::{Config, PlatformId, PreflightAccessError, PreflightIdentity, ProfileInputs};
     let directory = tempfile::tempdir().unwrap();
     let config = Config::from_toml(
         r#"
@@ -351,7 +349,11 @@ fn profile_inputs_bind_the_program_and_require_the_configured_grant() {
         Err(PreflightAccessError::GrantRequired)
     ));
     let approved = plan
-        .authorize(GrantAuthority::new().approve(plan.request()))
+        .authorize(
+            cageforge_permissions::GrantAuthority::new()
+                .approve(plan.request(), cageforge::PermissionScope::Launch)
+                .unwrap(),
+        )
         .unwrap();
     assert_eq!(
         approved.context().unwrap().workspace_roots(),

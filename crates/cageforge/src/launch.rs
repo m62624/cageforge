@@ -3,6 +3,8 @@
 //! Synchronous launches. A runtime binds one immutable policy to its host paths.
 //! Per-command plans retain the exact argv through preflight and native launch.
 
+mod access;
+
 use crate::BackendSession;
 #[cfg(target_os = "linux")]
 use crate::LinuxBackend as HostBackend;
@@ -10,6 +12,10 @@ use crate::LinuxBackend as HostBackend;
 use crate::MacosBackend as HostBackend;
 #[cfg(target_os = "windows")]
 use crate::WindowsBackend as HostBackend;
+pub use access::{
+    ApprovalRequest, GrantAuthority, LaunchGrant, LaunchRequest, PermissionStore, RequestBuilder,
+    SessionGrant, SessionRequest,
+};
 use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -21,10 +27,9 @@ use crate::runtime::{bind_policy, checked_context, runtime_context};
 use crate::{
     Access, ApprovalConfig, Backend, BackendRequest, CommandRequest, DomainAccess, DomainMode,
     EffectiveSandbox, EnvironmentSpec, FilesystemPolicy, FilesystemRule, GatewayConfig,
-    NetworkPolicy, PathResolutionContext, PathSelector, PermissionGrant, PermissionMode,
-    PolicyCeiling, PreflightAccessError, PreflightIdentity, PreflightPlan, RunError,
-    RuntimeInputError, SandboxChild, SandboxExecutionError, SandboxPolicy, StdioSpec, SystemPaths,
-    Temp, resolve_lexical_path,
+    NetworkPolicy, PathResolutionContext, PathSelector, PermissionMode, PolicyCeiling,
+    PreflightAccessError, RunError, RuntimeInputError, SandboxChild, SandboxExecutionError,
+    SandboxPolicy, StdioSpec, SystemPaths, Temp, resolve_lexical_path,
 };
 #[cfg(feature = "config")]
 use crate::{Config, ProfileFile, ProfileInputs, ResolvedProfile, StdioMode};
@@ -39,6 +44,7 @@ pub struct Command {
 
 /// The reviewed command, effective policy and runtime context for one launch.
 pub struct AuthorizedLaunch {
+    approval: Option<LaunchGrant>,
     expanded_context: Option<PathResolutionContext>,
     plan: LaunchPlan,
     effective: EffectiveSandbox,
@@ -51,6 +57,7 @@ enum CommandSource {
 }
 
 /// One command with the same policy and context used for review.
+#[derive(Clone)]
 pub struct LaunchPlan {
     pub(crate) session: Option<Weak<BackendSession>>,
     runtime: Sandbox,
@@ -62,6 +69,10 @@ pub struct LaunchPlan {
 pub struct Sandbox(Arc<RuntimeState>);
 
 struct RuntimeState {
+    #[cfg(feature = "config")]
+    profile: Option<([u8; 32], crate::ProfileSourceContext)>,
+    granted: crate::PermissionSet,
+    identities: Option<[u8; 32]>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     launchers: std::sync::Mutex<LauncherCache>,
     policy: SandboxPolicy,
@@ -93,6 +104,7 @@ enum LauncherCache {
 #[derive(Default)]
 pub struct SandboxBuilder {
     helpers: Option<Box<crate::NativeHelpers>>,
+    approval: ApprovalConfig,
     current_dir: Option<PathBuf>,
     system: SystemPaths,
     temp: Temp,
@@ -234,28 +246,32 @@ impl Command {
     pub fn output(self) -> Result<Output, RunError> {
         let mut plan = self.plan()?;
         plan.command = plan.command.with_stdio(StdioSpec::captured());
-        let mut child = plan.launch()?;
-        let stdout = child.take_stdout().ok_or(RunError::MissingPipe)?;
-        let stderr = child.take_stderr().ok_or(RunError::MissingPipe)?;
-        // Own the child inside the scope so an early return closes the
-        // boundary before scoped readers are joined.
-        thread::scope(move |scope| {
-            let out = thread::Builder::new().spawn_scoped(scope, move || drain(stdout))?;
-            let err = thread::Builder::new().spawn_scoped(scope, move || drain(stderr))?;
-            let status = child.wait()?;
-            let stdout = out.join();
-            let stderr = err.join();
-            let (stdout, stdout_truncated) = stdout.map_err(|_| RunError::ReaderFailed)??;
-            let (stderr, stderr_truncated) = stderr.map_err(|_| RunError::ReaderFailed)??;
-            Ok(Output {
-                status,
-                stdout,
-                stderr,
-                stdout_truncated,
-                stderr_truncated,
-            })
-        })
+        capture_output(plan.launch()?)
     }
+}
+
+pub(crate) fn capture_output(mut child: Child) -> Result<Output, RunError> {
+    drop(child.take_stdin());
+    let stdout = child.take_stdout().ok_or(RunError::MissingPipe)?;
+    let stderr = child.take_stderr().ok_or(RunError::MissingPipe)?;
+    // Own the child inside the scope so an early return closes the
+    // boundary before scoped readers are joined.
+    thread::scope(move |scope| {
+        let out = thread::Builder::new().spawn_scoped(scope, move || drain(stdout))?;
+        let err = thread::Builder::new().spawn_scoped(scope, move || drain(stderr))?;
+        let status = child.wait()?;
+        let stdout = out.join();
+        let stderr = err.join();
+        let (stdout, stdout_truncated) = stdout.map_err(|_| RunError::ReaderFailed)??;
+        let (stderr, stderr_truncated) = stderr.map_err(|_| RunError::ReaderFailed)??;
+        Ok(Output {
+            status,
+            stdout,
+            stderr,
+            stdout_truncated,
+            stderr_truncated,
+        })
+    })
 }
 
 impl AuthorizedLaunch {
@@ -285,7 +301,7 @@ impl AuthorizedLaunch {
     /// Runs a standalone command with native warnings and a diagnostic recorder.
     #[doc(hidden)]
     pub fn launch_observed(
-        &self,
+        self,
         backend: &dyn Backend,
         trace: Option<&mut crate::DiagnosticTraceRecorder>,
         observer: &mut dyn FnMut(&crate::LaunchWarning),
@@ -294,6 +310,13 @@ impl AuthorizedLaunch {
             return Err(SandboxExecutionError::Prepare {
                 source: Box::new(RunError::LockedProfile),
             });
+        }
+        if let Some(grant) = &self.approval {
+            grant.validate(&self.plan.command).map_err(|source| {
+                SandboxExecutionError::Prepare {
+                    source: Box::new(source),
+                }
+            })?;
         }
         let bound = crate::temp::TempStorage::default().bind(self.request(), self.context())?;
         let child = backend.launch_with_warnings(
@@ -307,10 +330,42 @@ impl AuthorizedLaunch {
 
     /// Starts the authorized command on its runtime's native backend.
     pub fn launch(self) -> Result<Child, RunError> {
+        self.launch_on(None, None)
+    }
+
+    // Bindings pin their packaged helpers at initialization. Never substitute
+    // resources from a different native installation for an approved launch.
+    pub(crate) fn launch_on(
+        self,
+        packaged: Option<&dyn Backend>,
+        journal: Option<crate::TraceJournal>,
+    ) -> Result<Child, RunError> {
+        if let Some(grant) = &self.approval {
+            grant.validate(&self.plan.command)?;
+        } else {
+            // An adapter can hold an authorized plan while the executable,
+            // policy or expiry of a remembered decision changes.
+            self.plan.require_preflight()?;
+            self.plan.runtime.verify_objects()?;
+        }
         if let Some(scope) = &self.plan.session {
             let scope = scope.upgrade().ok_or(RunError::SessionClosed)?;
             scope.ensure_open()?;
-            return Ok(scope.launch(self.request(), self.context(), None)?);
+            return Ok(scope.launch_bound(
+                self.request(),
+                self.context(),
+                journal,
+                Some(&self.plan.runtime),
+                self.expanded_context.is_some(),
+            )?);
+        }
+        if let Some(backend) = packaged {
+            return Ok(crate::launch_with_journal(
+                backend,
+                self.request(),
+                self.context(),
+                journal,
+            )?);
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if self.expanded_context.is_none() {
@@ -402,118 +457,39 @@ impl LaunchPlan {
             })
     }
 
-    /// Creates a request for the actual executable, including an argv override.
-    pub fn preflight(&self, identity: PreflightIdentity) -> Result<PreflightPlan, RunError> {
-        let state = &self.runtime.0;
-        let program = self
-            .command
-            .command()
-            .program()
-            .to_str()
-            .ok_or(PreflightAccessError::CommandMismatch)?;
-        Ok(PreflightPlan::from_policy_with_ceiling(
-            &state.policy,
-            &state.context,
-            state.effective.clone(),
-            self.command.environment(),
-            &state.ceiling,
-            identity,
-        )?
-        .with_process_program(program)?)
-    }
-
-    /// Returns the bound inputs after validating any required host grant.
-    pub fn into_authorized(
-        self,
-        approval: Option<(PreflightIdentity, PermissionGrant)>,
-    ) -> Result<AuthorizedLaunch, RunError> {
-        let effective = match self.approval().mode() {
-            PermissionMode::Disabled | PermissionMode::OnDemand => self.runtime.0.effective.clone(),
-            PermissionMode::Preflight | PermissionMode::PreflightAndOnDemand => {
-                let (identity, grant) = approval.ok_or(PreflightAccessError::GrantRequired)?;
-                self.preflight(identity)?
-                    .authorize(grant)?
-                    .effective()
-                    .clone()
-            }
-        };
+    /// Check a command against the current policy and any remembered preflight.
+    /// For a fresh decision, build a [LaunchRequest] and call [LaunchRequest::authorize].
+    pub fn into_authorized(self) -> Result<AuthorizedLaunch, RunError> {
+        self.require_preflight()?;
         Ok(AuthorizedLaunch {
+            approval: None,
             expanded_context: None,
+            effective: self.runtime.0.effective.clone(),
             plan: self,
-            effective,
         })
     }
 
-    /// Use a host-approved expansion for this command only.
-    /// Rebuild the request against this exact policy, ceiling and program.
-    /// The approved process has its own backend. It can outlive the base session.
-    ///
-    /// Use an on-demand profile. The host must review the exact request before approval.
-    ///
-    /// ```no_run
-    /// use cageforge::{Child, FilesystemCapability, FilesystemOperation, GrantAuthority,
-    ///     LaunchPlan, PermissionEscalationRequest, PermissionScope, PermissionSet, PreflightIdentity};
-    ///
-    /// fn read_extra_input(
-    ///     command: LaunchPlan,
-    ///     identity: PreflightIdentity,
-    ///     input: &str,
-    ///     approve: impl FnOnce(&PermissionEscalationRequest) -> bool,
-    /// ) -> Result<Child, Box<dyn std::error::Error>> {
-    ///     let extra = PermissionSet::new().with_filesystem(
-    ///         FilesystemCapability::new(FilesystemOperation::Read, input)?,
-    ///     );
-    ///     let plan = command.preflight(identity.clone())?;
-    ///     let expansion = plan.request_escalation(extra.clone(), "Read the selected input")?;
-    ///     if !approve(expansion.request()) {
-    ///         return Err("The host denied access.".into());
-    ///     }
-    ///     let grant = GrantAuthority::new().approve_escalation(
-    ///         expansion.request(), extra, PermissionScope::Launch, None,
-    ///     )?;
-    ///     Ok(command.into_escalated(identity, &expansion, grant)?.launch()?)
-    /// }
-    /// ```
-    pub fn into_escalated(
-        mut self,
-        identity: PreflightIdentity,
-        expansion: &crate::PermissionEscalationPlan,
-        grant: PermissionGrant,
-    ) -> Result<AuthorizedLaunch, RunError> {
-        if !matches!(
+    fn require_preflight(&self) -> Result<(), RunError> {
+        if matches!(
             self.approval().mode(),
-            PermissionMode::OnDemand | PermissionMode::PreflightAndOnDemand
-        ) {
-            return Err(PreflightAccessError::EscalationDisabled.into());
+            PermissionMode::Preflight | PermissionMode::PreflightAndOnDemand
+        ) && !self.remembered_preflight()?
+        {
+            return Err(PreflightAccessError::GrantRequired.into());
         }
-        if let Some(scope) = &self.session {
-            scope
-                .upgrade()
-                .ok_or(RunError::SessionClosed)?
-                .ensure_open()?;
-        }
-        let authorized = self
-            .preflight(identity)?
-            .authorize_expansion(expansion, grant)?;
-        let effective = authorized.effective().clone();
-        self.session = None;
-        let context = authorized
-            .context()
-            .unwrap_or_else(|| self.context())
-            .clone();
-        Ok(AuthorizedLaunch {
-            plan: self,
-            effective,
-            expanded_context: Some(context),
-        })
+        Ok(())
     }
 
     fn launch(self) -> Result<Child, RunError> {
-        self.into_authorized(None)?.launch()
+        self.into_authorized()?.launch()
     }
 }
 
 impl Sandbox {
+    pub(crate) fn same_version(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// Configure a policy before choosing an execution lifetime.
     pub fn builder() -> SandboxBuilder {
         SandboxBuilder::default()
@@ -565,6 +541,9 @@ impl Sandbox {
         let inputs = ProfileInputs::resolve(profile, cwd, minimal)?;
         let (context, effective, ceiling) = inputs.into_components();
         Ok(Self(Arc::new(RuntimeState {
+            profile: Some((*profile.document_digest(), profile.source_context().clone())),
+            granted: crate::PermissionSet::new(),
+            identities: None,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             launchers: std::sync::Mutex::default(),
             policy: profile.policy().clone(),
@@ -772,6 +751,18 @@ impl SandboxBuilder {
         Ok(runtime)
     }
 
+    /// Select host approval. The default disables additional access.
+    pub fn approval(mut self, mode: PermissionMode) -> Self {
+        self.approval = self.approval.with_mode(mode);
+        self
+    }
+
+    /// Set the approval deadline and the longest lifetime the host may grant.
+    pub fn approval_config(mut self, approval: ApprovalConfig) -> Self {
+        self.approval = approval;
+        self
+    }
+
     /// Composes the host-owned restrictions without starting a command.
     pub fn build(self) -> Result<Sandbox, RunError> {
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -832,8 +823,12 @@ impl SandboxBuilder {
         }
         let policy = SandboxPolicy::new(fs, net);
         let context = checked_context(&policy, context.with_temp(self.temp), directory.is_some())?;
-        let (effective, ceiling) = bind_policy(&policy, &env, &roots, PermissionMode::Disabled)?;
+        let (effective, ceiling) = bind_policy(&policy, &env, &roots, self.approval.mode())?;
         Ok(Sandbox(Arc::new(RuntimeState {
+            #[cfg(feature = "config")]
+            profile: None,
+            granted: crate::PermissionSet::new(),
+            identities: None,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             launchers: std::sync::Mutex::default(),
             policy,
@@ -845,7 +840,7 @@ impl SandboxBuilder {
             temp: self.temp,
             closed_input: false,
             gateway: GatewayConfig::default(),
-            approval: ApprovalConfig::default(),
+            approval: self.approval,
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             config: {
                 let config = crate::NativeSandboxConfig::new();

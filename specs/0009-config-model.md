@@ -89,6 +89,14 @@ validated before resolution.
 Working-directory values are passed to `cageforge-command`, which rejects
 empty, NUL-containing, and parent-traversing paths before backend resolution.
 
+## Approval
+
+Set `approval.mode` to `disabled`, `preflight`, `on-demand` or
+`preflight-and-on-demand`. See [when to ask](0025-dynamic-permission-escalation.md).
+`persistence` limits each decision to `launch`, `session` or `persistent`.
+A profile cannot approve a request. Keep the optional profile description
+separate from the optional reason supplied by the application.
+
 ## Resolution rules
 
 - `default_profile` is optional in the document; `resolve_default` requires it.

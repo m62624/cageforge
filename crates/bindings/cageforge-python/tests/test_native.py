@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from cageforge import (
+    Access,
     Cageforge,
     CageforgeConfigurationError,
     CageforgeError,
@@ -30,10 +31,11 @@ from cageforge import (
     GrantPageCursor,
     OneShot,
     PermissionApprover,
-    PermissionGrant,
+    PermissionScope,
     PermissionStore,
     RevokeResult,
     RuntimeContext,
+    SandboxProcess,
     Session,
     Temp,
     WindowsSetup,
@@ -146,9 +148,15 @@ def smoke_argv() -> list[str]:
     return ["/bin/echo", "cageforge-python-native"]
 
 
-def smoke_grant(toml: str, context: RuntimeContext) -> PermissionGrant:
-    request = Cageforge.permission_request(toml, context=context)
-    return PermissionApprover().approve(request)
+def approved_launch(
+    source: Cageforge | Session | OneShot,
+    argv: list[str] | None,
+    *,
+    diagnostic_log: Path | None = None,
+) -> SandboxProcess:
+    request = source.command(argv).request().build()
+    grant = PermissionApprover().approve(request, PermissionScope.LAUNCH)
+    return request.spawn(grant, diagnostic_log=diagnostic_log)
 
 
 @pytest.fixture(scope="session")
@@ -175,7 +183,7 @@ def sleep_command(tmp_path: Path, windows_process_fixture: Path | None) -> list[
 def test_persistent_grant_store_uses_the_explicit_path(tmp_path: Path) -> None:
     context = runtime_context(tmp_path)
     request = Cageforge.permission_request(smoke_toml(), context=context)
-    grant = PermissionApprover().approve(request, scope="persistent")
+    grant = PermissionApprover().approve(request, PermissionScope.PERSISTENT)
     path = tmp_path / "host-state" / "permissions.json"
     store = PermissionStore.open(path)
     assert store.path() == path
@@ -216,7 +224,7 @@ def test_permission_request_exposes_typed_local_ipc_endpoints(tmp_path: Path) ->
 def test_persistent_store_handles_concurrent_binding_calls(tmp_path: Path) -> None:
     context = runtime_context(tmp_path)
     request = Cageforge.permission_request(smoke_toml(), context=context)
-    grant = PermissionApprover().approve(request, scope="persistent")
+    grant = PermissionApprover().approve(request, PermissionScope.PERSISTENT)
     store = PermissionStore.open(tmp_path / "host-state" / "permissions.json")
     try:
         with ThreadPoolExecutor(max_workers=4) as executor:
@@ -246,7 +254,7 @@ def test_persistent_grant_store_rejects_relative_paths() -> None:
 def test_permission_store_pages_and_revokes_by_stable_id(tmp_path: Path) -> None:
     context = runtime_context(tmp_path)
     request = Cageforge.permission_request(smoke_toml(), context=context)
-    grant = PermissionApprover().approve(request, scope="persistent")
+    grant = PermissionApprover().approve(request, PermissionScope.PERSISTENT)
     store = PermissionStore.open(tmp_path / "host-state" / "permissions.json")
     try:
         store.put(grant, request)
@@ -305,7 +313,7 @@ print("setup verified")
     assert b"Windows fatal exception" not in result.stderr
 
 
-def test_custom_permission_identity_is_reused_by_runtime(tmp_path: Path) -> None:
+def test_custom_permission_identity_is_bound_to_grant(tmp_path: Path) -> None:
     require_linux_guest()
     ensure_windows_setup()
     context = runtime_context(tmp_path)
@@ -316,14 +324,13 @@ def test_custom_permission_identity_is_reused_by_runtime(tmp_path: Path) -> None
         tool_id="custom-host-tool",
         tool_version="9.4.1",
     )
-    grant = PermissionApprover().approve(request)
-    runtime = Cageforge.from_toml(
-        toml,
-        context=context,
-        grant=grant,
-        request=request,
-    )
-    runtime.close()
+    grant = PermissionApprover().approve(request, PermissionScope.SESSION)
+    assert request.tool_id() == "custom-host-tool"
+    assert request.tool_version() == "9.4.1"
+    assert grant.request_digest() == request.digest()
+    # A policy review cannot be used as an executable launch grant.
+    with Cageforge.from_toml(toml, context=context) as runtime, pytest.raises(CageforgePermissionError):
+        runtime.launch()
     request.close()
     grant.close()
 
@@ -331,32 +338,26 @@ def test_custom_permission_identity_is_reused_by_runtime(tmp_path: Path) -> None
 def test_on_demand_escalation_relaunches_with_a_new_grant(tmp_path: Path) -> None:
     require_linux_guest()
     ensure_windows_setup()
-    context = RuntimeContext(tmp_path)
+    project = tmp_path / "work"
+    project.mkdir()
+    context = RuntimeContext(project)
     additional = tmp_path / "approved-input"
     additional.mkdir()
     toml = (ROOT / "crates/cageforge-config/examples/permission-on-demand.toml").read_text(encoding="utf-8")
     runtime = Cageforge.from_toml(toml, context=context)
-    escalation = runtime.request_escalation(
-        filesystem=[("read", str(additional))],
-        network=[],
-        reason="read an approved input",
-    )
-    try:
-        assert escalation.filesystem() == [("read", str(additional))]
-        assert escalation.reason() == "read an approved input"
-        grant = PermissionApprover().approve_escalation(escalation)
-        try:
-            process = runtime.one_shot().launch_escalated(escalation, grant)
-            try:
-                assert process.warnings == []
-                assert process.wait().exit_code == 0
-            finally:
-                process.close()
-        finally:
-            grant.close()
-    finally:
-        escalation.close()
-        runtime.close()
+    with runtime:
+        request = (
+            runtime.one_shot().command().request()
+            .path(additional, Access.READ).reason("read an approved input").build()
+        )
+        assert request.filesystem() == [("read", str(additional))]
+        assert request.reason() == "read an approved input"
+        grant = PermissionApprover().approve(request, PermissionScope.LAUNCH)
+        with request.spawn(grant) as process:
+            assert process.warnings == []
+            assert process.wait().exit_code == 0
+        with pytest.raises(CageforgePermissionError):
+            request.spawn(grant)
 
 
 def test_on_demand_escalation_rejects_unsupported_capability(tmp_path: Path) -> None:
@@ -367,11 +368,7 @@ def test_on_demand_escalation_rejects_unsupported_capability(tmp_path: Path) -> 
     runtime = Cageforge.from_toml(toml, context=context)
     try:
         with pytest.raises(CageforgeEscalationError) as caught:
-            runtime.request_escalation(
-                filesystem=[("deny", str(tmp_path))],
-                network=[],
-                reason="invalid deny-only request",
-            )
+            runtime.command().request().path(tmp_path, Access.DENY).build()
         diagnostic = caught.value.diagnostic_json
         assert diagnostic is not None
         assert json.loads(diagnostic) == {
@@ -393,11 +390,11 @@ def test_strict_windows_pipe_policy_refuses_launch(tmp_path: Path) -> None:
     context = runtime_context(tmp_path)
     argv = smoke_argv()
     strict = toml_for_argv(argv).replace('windows_named_pipe_mode = "os_policy"', '')
-    runtime = Cageforge.from_toml(strict, context=context, grant=smoke_grant(strict, context))
+    runtime = Cageforge.from_toml(strict, context=context)
     try:
         journal = tmp_path / "launch.jsonl"
         with pytest.raises(CageforgeLaunchError) as failure:
-            runtime.launch(argv, diagnostic_log=journal)
+            approved_launch(runtime, argv, diagnostic_log=journal)
         rows = [json.loads(line) for line in journal.read_bytes().splitlines()]
         failures = [r["event"]["failure"] for r in rows
                     if r["type"] == "event" and r["event"]["operation"] == "report_failure"]
@@ -417,9 +414,9 @@ def test_unavailable_windows_network_reports_offline_option(tmp_path: Path) -> N
     toml = toml_for_argv(argv).replace(
         'mode = "disabled"', 'mode = "enabled"\nunix_socket_mode = "enabled"'
     )
-    with Cageforge.from_toml(toml, context=context, grant=smoke_grant(toml, context)) as runtime:
+    with Cageforge.from_toml(toml, context=context) as runtime:
         with pytest.raises(CageforgeLaunchError) as failure:
-            runtime.launch(argv)
+            approved_launch(runtime, argv)
         assert failure.value.code == "windows_psec_unavailable"
         assert failure.value.category == "unsupported"
         assert failure.value.hint and 'network.mode = "disabled"' in failure.value.hint
@@ -442,9 +439,9 @@ stdin = "null"
 stdout = "pipe"
 stderr = "pipe"
 """
-    with Cageforge.from_toml(toml, context=context, grant=smoke_grant(toml, context)) as runtime:
+    with Cageforge.from_toml(toml, context=context) as runtime:
         for override in (None, argv):
-            with runtime.launch(override) as process:
+            with approved_launch(runtime, override) as process:
                 assert not process.has_stdin()
                 assert process.has_stdout() and process.has_stderr()
                 assert process.wait().exit_code == 0
@@ -506,7 +503,7 @@ def test_session_shutdown_and_one_shot_are_independent(tmp_path: Path) -> None:
     context = runtime_context(tmp_path)
     argv = smoke_argv()
     toml = toml_for_argv(argv)
-    runtime = Cageforge.from_toml(toml, context=context, grant=smoke_grant(toml, context))
+    runtime = Cageforge.from_toml(toml, context=context)
     try:
         with runtime.start() as first, runtime.start() as second:
             first.shutdown()
@@ -518,7 +515,7 @@ def test_session_shutdown_and_one_shot_are_independent(tmp_path: Path) -> None:
                     WindowsSetup.prune(all=True, dry_run=True)
             single = runtime.one_shot()
             for source in (second, single, second):
-                process = source.launch(argv)
+                process = approved_launch(source, argv)
                 try:
                     assert process.wait().exit_code == 0
                     assert process.read_stdout(4096)
@@ -546,10 +543,10 @@ def test_native_profile_launch_and_streams(tmp_path: Path) -> None:
     profile = tmp_path / "smoke.toml"
     profile.write_bytes(toml.encode("utf-8"))
     runtime = Cageforge.from_toml_file(
-        profile, context=context, grant=smoke_grant(toml, context)
+        profile, context=context
     )
     try:
-        process = runtime.launch(argv)
+        process = approved_launch(runtime, argv)
         try:
             assert process.warnings == []
             result = process.wait()
@@ -587,14 +584,14 @@ def test_native_nonzero_exit_is_an_ordinary_process_result(tmp_path: Path) -> No
         else ["/bin/sh", "-c", "exit 7"]
     )
     toml = toml_for_argv(argv)
-    runtime = Cageforge.from_toml(toml, context=context, grant=smoke_grant(toml, context))
+    runtime = Cageforge.from_toml(toml, context=context)
     try:
         with pytest.raises(CageforgeStreamError) as failure:
-            runtime.launch(argv, diagnostic_log=tmp_path)
+            approved_launch(runtime, argv, diagnostic_log=tmp_path)
         report = failure.value.diagnostic_json
         assert report and json.loads(report)["code"] == "diagnostic_log_open_failed"
         journal = tmp_path / "run.jsonl"
-        process = runtime.launch(argv, diagnostic_log=journal)
+        process = approved_launch(runtime, argv, diagnostic_log=journal)
         try:
             assert process.wait().exit_code == expected_status
             rows = [json.loads(line) for line in journal.read_bytes().splitlines()]
@@ -614,10 +611,10 @@ def test_wait_releases_the_gil(tmp_path: Path, sleep_command: list[str]) -> None
     argv = [*sleep_command, "2"]
     toml = toml_for_argv(argv)
     runtime = Cageforge.from_toml(
-        toml, context=context, grant=smoke_grant(toml, context)
+        toml, context=context
     )
     try:
-        process = runtime.launch(argv)
+        process = approved_launch(runtime, argv)
         started = threading.Event()
         completed = threading.Event()
         wait_result: list[int | None] = []
@@ -664,9 +661,9 @@ stderr = "pipe"
 """
     )
     runtime = Cageforge.from_toml(
-        toml, context=context, grant=smoke_grant(toml, context)
+        toml, context=context
     )
-    process = runtime.launch(argv)
+    process = approved_launch(runtime, argv)
     executor = ThreadPoolExecutor(max_workers=2)
     read_started = threading.Event()
     write_started = threading.Event()
@@ -704,9 +701,9 @@ def test_async_wait_cancellation_terminates_the_process(tmp_path: Path, sleep_co
     argv = [*sleep_command, "30"]
     toml = toml_for_argv(argv)
     runtime = Cageforge.from_toml(
-        toml, context=context, grant=smoke_grant(toml, context)
+        toml, context=context
     )
-    process = runtime.launch(argv)
+    process = approved_launch(runtime, argv)
     try:
         async def cancel_wait() -> None:
             task = asyncio.create_task(wait_for_async(process))
@@ -738,25 +735,98 @@ def test_macos_missing_executable_root_has_typed_report(tmp_path: Path) -> None:
         + json.dumps(str(missing))
         + "]\n"
     )
-    grant = smoke_grant(toml, context)
-    try:
-        runtime = Cageforge.from_toml(toml, context=context, grant=grant)
+    with Cageforge.from_toml(toml, context=context) as runtime:
+        with pytest.raises(CageforgeLaunchError) as caught:
+            approved_launch(runtime, ["/bin/echo"])
+        diagnostic_json = caught.value.diagnostic_json
+        assert diagnostic_json is not None
+        report = json.loads(diagnostic_json)
+        assert report["schema_version"] == 1
+        assert report["code"] == "macos_executable_root_missing"
+        assert report["category"] == "configuration"
+        assert report["stage"] == "prepare" and report["platform"] == "macos"
+        assert report["field"] == "runtime.executable_roots"
+        assert report["operation"] == "validate_executable_root"
+        assert report["profile"] == "smoke"
+        assert "native" not in report and "causes" not in report
+        assert caught.value.code == "macos_invalid_executable_root"
+
+def verify_session_access(directory: Path, backend: str) -> None:
+    """Use real file reads. An argv override must not grant the target."""
+    project = directory / "work"
+    reports = directory / "reports"
+    project.mkdir()
+    reports.mkdir()
+    report = reports / "input.txt"
+    report.write_bytes(b"verified\r\n")
+    argv = (
+        [r"C:\Windows\System32\findstr.exe", "verified", str(report)]
+        if sys.platform == "win32" else ["/bin/cat", str(report)]
+    )
+    profile = f"""
+    default_profile = "access"
+    [profiles.access.approval]
+    mode = "on-demand"
+    [profiles.access.filesystem]
+    system = "standard"
+    paths = [{{path = ".", access = "read"}}]
+    [profiles.access.command]
+    program = {json.dumps(argv[0])}
+    [profiles.access.platforms.windows]
+    backend = "{backend}"
+    [profiles.access.platforms.windows.local_ipc]
+    windows_named_pipe_mode = "os_policy"
+    """
+    host = PermissionApprover()
+
+    def read(session: Session, allowed: bool) -> None:
+        with session.launch(argv) as process:
+            assert (process.wait().exit_code == 0) == allowed
+            assert process.read_stdout(128).strip() == (b"verified" if allowed else b"")
+
+    with (
+        Cageforge.from_toml(profile, context=RuntimeContext(project)) as sandbox,
+        sandbox.start() as session,
+        sandbox.start() as sibling,
+    ):
+        read(session, False)
+        one = session.command(argv).request().path(reports, Access.READ).reason(None).build()
+        assert one.argv() == argv and one.reason() is None
+        review = json.loads(one.review_json())
+        assert review["target"] == "command" and "reason" not in review
+        assert review["profile"] == "access" and review["base"] != review["proposed"]
+        grant = host.approve(one, PermissionScope.LAUNCH)
+        output = one.run(grant)
+        assert output.exit_code == 0 and output.stdout.strip() == b"verified"
         try:
-            with pytest.raises(CageforgeLaunchError) as caught:
-                runtime.launch(["/bin/echo"])
-            diagnostic_json = caught.value.diagnostic_json
-            assert diagnostic_json is not None
-            report = json.loads(diagnostic_json)
-            assert report["schema_version"] == 1
-            assert report["code"] == "macos_executable_root_missing"
-            assert report["category"] == "configuration"
-            assert report["stage"] == "prepare" and report["platform"] == "macos"
-            assert report["field"] == "runtime.executable_roots"
-            assert report["operation"] == "validate_executable_root"
-            assert report["profile"] == "smoke"
-            assert "native" not in report and "causes" not in report
-            assert caught.value.code == "macos_invalid_executable_root"
-        finally:
-            runtime.close()
-    finally:
-        grant.close()
+            one.run(grant)
+        except CageforgePermissionError as error:
+            assert "approval_grant_used" in str(error)
+        else:
+            raise AssertionError("a launch grant was accepted twice")
+        read(session, False)
+        request = session.request().paths([reports], Access.READ).reason("  отчёт  ").build()
+        assert request.reason() == "отчёт"
+        assert json.loads(request.review_json())["target"] == "future-commands"
+        try:
+            host.approve(request, PermissionScope.LAUNCH)
+        except CageforgePermissionError as error:
+            assert "approval_scope_mismatch" in str(error)
+        else:
+            raise AssertionError("a session request accepted a launch grant")
+        session.extend(host.approve(request, PermissionScope.SESSION))
+        read(session, True)
+        read(sibling, False)
+        assert session.wait_idle(30_000) and session.is_idle()
+        session.close(30_000)
+        read(sibling, False)
+
+
+def test_explicit_session_access(tmp_path: Path) -> None:
+    require_linux_guest()
+    ensure_windows_setup()
+    verify_session_access(tmp_path, "acl")
+    if sys.platform == "win32" and WindowsSetup.status().selected_backend == "mxc":
+        mxc = tmp_path / "mxc"
+        mxc.mkdir()
+        verify_session_access(mxc, "mxc")

@@ -30,7 +30,7 @@ In your application, calculate the digests from the actual manifest and configur
 
 ```rust
 use cageforge_permissions::{
-    GrantAuthority, NetworkCapability, PermissionRequest, PermissionSet, PlatformId,
+    GrantAuthority, NetworkCapability, PermissionRequest, PermissionScope, PermissionSet, PlatformId,
     ProcessCapability,
 };
 use sha2::{Digest, Sha256};
@@ -49,7 +49,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         PlatformId::current()?, std::env::consts::ARCH, requested,
     )?;
 
-    let grant = GrantAuthority::new().approve_subset(&request, local)?;
+    let selected = request.narrow(local)?;
+    let grant = GrantAuthority::new().approve(selected, PermissionScope::Launch)?;
     assert!(grant.matches(&request));
     assert!(grant.approved().network().is_empty());
     Ok(())

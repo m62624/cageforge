@@ -2,6 +2,11 @@
 
 //! Portable checks for policy and command selection before native preparation.
 
+#[path = "launch/approvals.rs"]
+mod approvals;
+#[cfg(all(feature = "config", target_os = "windows"))]
+#[path = "launch/windows_access.rs"]
+mod windows_access;
 #[cfg(all(feature = "config", target_os = "windows"))]
 #[path = "launch/windows_mxc.rs"]
 mod windows_mxc;
@@ -222,9 +227,7 @@ fn explicit_grants_only_share_the_selected_paths() {
 #[cfg(feature = "config")]
 #[test]
 fn file_launch_rechecks_the_selected_program_and_never_skips_preflight() {
-    use cageforge::{
-        GrantAuthority, PlatformId, PreflightAccessError, PreflightIdentity, StdioMode,
-    };
+    use cageforge::{PreflightAccessError, StdioMode};
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("sandbox.toml");
     std::fs::write(
@@ -251,32 +254,28 @@ fn file_launch_rechecks_the_selected_program_and_never_skips_preflight() {
         runtime.command("tool").spawn(),
         Err(RunError::Approval(PreflightAccessError::GrantRequired))
     ));
-    let identity = PreflightIdentity::new(
-        "host",
-        "1",
-        "a".repeat(64),
-        "b".repeat(64),
-        PlatformId::current().unwrap(),
-        std::env::consts::ARCH,
-    );
     let selected = runtime.command("selected").plan().unwrap().terminal();
     assert_eq!(selected.command().stdio().stdin(), StdioMode::Null);
-    let request = selected.preflight(identity.clone()).unwrap();
+    let request = selected.request().build().unwrap();
     assert_eq!(
-        request.request().capabilities().child_processes()[0].program(),
+        request.permissions().capabilities().child_processes()[0].program(),
         "selected"
     );
-    let authority = GrantAuthority::new();
-    let grant = authority.approve(request.request());
-    assert!(
-        runtime
-            .plan(vec![])
-            .unwrap()
-            .into_authorized(Some((identity.clone(), grant)))
-            .is_err()
-    );
-    let approved = selected
-        .into_authorized(Some((identity, authority.approve(request.request()))))
+    let authority = cageforge::GrantAuthority::new();
+    let grant = authority
+        .approve(&request, cageforge::PermissionScope::Launch)
+        .unwrap();
+    let other = runtime.plan(vec![]).unwrap().request().build().unwrap();
+    assert!(matches!(
+        other.authorize(grant),
+        Err(RunError::ForeignGrant)
+    ));
+    let approved = request
+        .authorize(
+            authority
+                .approve(&request, cageforge::PermissionScope::Launch)
+                .unwrap(),
+        )
         .unwrap();
     assert_eq!(
         approved.context().workspace_roots(),
@@ -413,13 +412,12 @@ fn explicit_system_paths_do_not_change_workspace_permissions() {
 #[test]
 #[cfg(feature = "config")]
 fn one_command_expansion_rechecks_the_program_and_leaves_the_base_unchanged() {
-    use cageforge::{
-        Config, FilesystemCapability, FilesystemOperation, GrantAuthority, PermissionScope,
-        PermissionSet, PlatformId, PreflightIdentity, Sandbox,
-    };
+    use cageforge::{Config, GrantAuthority, PermissionScope, Sandbox};
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     let input = temp.path().join("extra");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::write(&input, "test").unwrap();
     let config = Config::from_toml(
         r#"
         [profiles.tool]
@@ -435,34 +433,30 @@ fn one_command_expansion_rechecks_the_program_and_leaves_the_base_unchanged() {
     .unwrap();
     let profile = config.resolve("tool").unwrap();
     let sandbox = Sandbox::from_profile(&profile, &project, None).unwrap();
-    let identity = PreflightIdentity::new(
-        "host",
-        "1",
-        "a".repeat(64),
-        "b".repeat(64),
-        PlatformId::current().unwrap(),
-        std::env::consts::ARCH,
-    );
     let command = sandbox.one_shot().command("reader").plan().unwrap();
     assert_eq!(access(&command, &input), FilesystemDecision::Deny);
-    let plan = command.preflight(identity.clone()).unwrap();
-    let extra = PermissionSet::new().with_filesystem(
-        FilesystemCapability::new(FilesystemOperation::Read, input.to_str().unwrap()).unwrap(),
-    );
-    let request = plan
-        .request_escalation(extra.clone(), "read one input")
+    let request = command
+        .request()
+        .path(&input, Access::Read)
+        .reason("read one input")
+        .build()
         .unwrap();
-    let grant = GrantAuthority::new()
-        .approve_escalation(request.request(), extra, PermissionScope::Launch, None)
+    let host = GrantAuthority::new();
+    let grant = host.approve(&request, PermissionScope::Launch).unwrap();
+    let other = sandbox
+        .one_shot()
+        .command("different")
+        .request()
+        .path(&input, Access::Read)
+        .build()
         .unwrap();
-    let other = sandbox.one_shot().command("different").plan().unwrap();
     assert!(matches!(
-        other.into_escalated(identity.clone(), &request, grant.clone()),
-        Err(RunError::Preflight(
-            cageforge::PreflightError::GrantMismatch
-        ))
+        other.authorize(grant),
+        Err(RunError::ForeignGrant)
     ));
-    let approved = command.into_escalated(identity, &request, grant).unwrap();
+    let approved = request
+        .authorize(host.approve(&request, PermissionScope::Launch).unwrap())
+        .unwrap();
     let policy = approved.request().sandbox();
     let context = policy.path_context(approved.context()).unwrap();
     assert_eq!(
@@ -654,36 +648,17 @@ fn linux_session_lifetime() {
     )
 ))]
 fn read_with_launch_grant(read: cageforge::Command, input: &Path) -> String {
-    use cageforge::{
-        FilesystemCapability, FilesystemOperation, GrantAuthority, PermissionScope, PermissionSet,
-        PlatformId, PreflightIdentity,
-    };
     use std::io::Read;
-
-    let identity = PreflightIdentity::new(
-        "host",
-        "1",
-        "a".repeat(64),
-        "b".repeat(64),
-        PlatformId::current().unwrap(),
-        std::env::consts::ARCH,
-    );
-    let command = read.plan().unwrap();
-    let plan = command.preflight(identity.clone()).unwrap();
-    let extra = PermissionSet::new().with_filesystem(
-        FilesystemCapability::new(FilesystemOperation::Read, input.to_str().unwrap()).unwrap(),
-    );
-    let request = plan
-        .request_escalation(extra.clone(), "read one input")
+    let request = read
+        .request()
+        .path(input, Access::Read)
+        .reason("read one input")
+        .build()
         .unwrap();
-    let grant = GrantAuthority::new()
-        .approve_escalation(request.request(), extra, PermissionScope::Launch, None)
+    let grant = cageforge::GrantAuthority::new()
+        .approve(&request, cageforge::PermissionScope::Launch)
         .unwrap();
-    let mut approved = command
-        .into_escalated(identity, &request, grant)
-        .unwrap()
-        .launch()
-        .unwrap();
+    let mut approved = request.spawn(grant).unwrap();
     let mut result = String::new();
     approved
         .take_stdout()
@@ -846,7 +821,11 @@ fn macos_session_lifetime() {
 // A denied project must not prevent startup or become readable as a workaround.
 #[cfg(all(
     feature = "config",
-    any(target_os = "linux", target_os = "macos", target_os = "windows")
+    any(
+        all(target_os = "linux", feature = "embedded-helpers"),
+        target_os = "macos",
+        target_os = "windows"
+    )
 ))]
 fn check_minimal_session(project: &Path) {
     use cageforge::{Config, PlatformId, Sandbox};

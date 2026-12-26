@@ -11,7 +11,7 @@ import threading
 import time
 from pathlib import Path
 
-from cageforge import Cageforge, CageforgeLaunchError, CageforgeProcessError, PermissionApprover, RuntimeContext, Temp
+from cageforge import Access, PermissionScope, Cageforge, CageforgeLaunchError, CageforgeProcessError, PermissionApprover, RuntimeContext, Temp
 
 
 smoke_directory = Path(tempfile.mkdtemp(prefix="cageforge-python-smoke-")).resolve()
@@ -183,12 +183,9 @@ with tempfile.TemporaryDirectory() as outside, ExitStack() as owned:
     additional.write_text("approved", encoding="utf-8")
     runtime = Cageforge.from_toml(profile.read_text(), context=RuntimeContext(smoke_directory))
     owned.callback(runtime.close)
-    escalation = runtime.request_escalation(filesystem=[("read", str(additional))], network=[],
-                                            reason="read a host-approved file")
-    owned.callback(escalation.close)
-    grant = PermissionApprover().approve_escalation(escalation)
-    owned.callback(grant.close)
-    process = runtime.launch_escalated(escalation, grant)
+    request = runtime.command().request().path(additional, Access.READ).reason("read a host-approved file").build()
+    grant = PermissionApprover().approve(request, PermissionScope.LAUNCH)
+    process = request.spawn(grant)
     owned.callback(process.close)
     assert process.wait().exit_code == 0
 print("python-consumer-smoke=ok")

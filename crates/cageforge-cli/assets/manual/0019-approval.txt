@@ -1,9 +1,12 @@
-A profile with approval.mode = "preflight" requires approval before launch.
-Review the request at the terminal. Without a saved grant or a terminal, the
-CLI refuses the request unless a trusted host supplies --approve. This
-option cannot expand the profile. Only a profile with persistent approval
-saves the grant for later runs. Use explain to inspect any resolved approval
-mode. The standalone CLI accepts disabled and preflight for run and check.
-Both reject on-demand and preflight-and-on-demand before native preparation.
-These modes need a host application that can review requests for a separate
-launch.
+Use preflight to require approval for a command. Use on-demand for
+explicit additions. Combine both with preflight-and-on-demand.
+Review the exact command with check or explain. Neither issues a grant.
+
+Repeat --request-read PATH, --request-read-write PATH or
+--request-net DOMAIN for extra access. Use --reason TEXT for one
+optional line. These options require a compatible profile.
+--approve covers only the original preflight. An addition needs a
+matching saved decision or separate terminal confirmation. Otherwise
+refuse the launch. Save a new decision only with persistent approval,
+a verified program and an explicit --permission-store PATH.
+Each invocation starts one command.

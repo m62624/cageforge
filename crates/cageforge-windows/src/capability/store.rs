@@ -31,6 +31,8 @@ use crate::capability::state_runtime::{
 use crate::error::WindowsSetupVerificationError;
 use crate::filesystem::path::ValidatedPath;
 
+pub(crate) type DatabaseProof = ((u32, u32, u32), [u8; 32]);
+
 pub(crate) struct CapabilityStateSession<'store> {
     store: &'store CapabilityStateStore,
     database: storage::ProtectedDatabase,
@@ -366,7 +368,7 @@ impl CapabilityStateSession<'_> {
         self.journal.is_some()
     }
 
-    pub(crate) fn verified_index(&self) -> Option<((u32, u32, u32), [u8; 32])> {
+    pub(crate) fn verified_index(&self) -> Option<DatabaseProof> {
         self.cache.as_ref()?;
         self.index.as_ref()?.verification()
     }
@@ -554,7 +556,16 @@ impl CapabilityStateSession<'_> {
         self.append(Record::DirectoryRemoved(identity.clone()))
     }
 
-    pub(crate) fn finish(mut self) -> Result<(), CapabilityStateStoreError> {
+    pub(crate) fn finish(self) -> Result<(), CapabilityStateStoreError> {
+        self.finish_observed().map(|_| ())
+    }
+
+    // Return the proof from the same locked transaction that checked every
+    // restored row. No other writer can intervene between commit and readback.
+    pub(crate) fn finish_observed(
+        mut self,
+    ) -> Result<Option<DatabaseProof>, CapabilityStateStoreError> {
+        let mut proof = self.verified_index();
         if self.failed {
             return Err(CapabilityStateStoreError::ReadBackMismatch);
         }
@@ -566,7 +577,10 @@ impl CapabilityStateSession<'_> {
             self.flush_records(None)?;
         }
         if let Some(writer) = self.journal.take() {
-            self.database.checkpoint(&mut self.state, None)?;
+            let digest = self.database.checkpoint(&mut self.state, None)?;
+            if self.cache.is_some() {
+                proof = Some((self.database.identity()?, digest));
+            }
             storage::delete(&writer.file).map_err(database::DatabaseError::Io)?;
         }
         drop(self.database);
@@ -576,7 +590,7 @@ impl CapabilityStateSession<'_> {
         {
             key.put(snapshot);
         }
-        Ok(())
+        Ok(proof)
     }
 
     fn ensure_journal(&mut self) -> Result<(), CapabilityStateStoreError> {

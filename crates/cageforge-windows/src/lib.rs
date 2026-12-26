@@ -59,6 +59,7 @@ pub use error::{
     WindowsNetworkRuntimeFailure, WindowsRunnerProtocolError, WindowsSetupError,
     WindowsSetupVerificationError, WindowsStandardStreamError,
 };
+pub use filesystem::path::approval_identity;
 pub use filesystem::plan::windows_runtime_roots;
 pub use helpers::helpers;
 

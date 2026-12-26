@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Keep one continuously observed, fully verified NTFS read root.
+//! Keep bounded, independently verified NTFS read trees within one session.
 //! A notification is a one-way invalidation. Never clear it, and never
 //! infer an unchanged tree from a quiet journal alone.
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
@@ -24,15 +25,22 @@ use windows_sys::Win32::System::Ioctl::{
 };
 use windows_sys::Win32::System::Threading::WaitForSingleObject;
 
-use super::{
-    CapabilityStateSession, FilesystemPlan, PersistedFileIdentity, ValidatedPath, ntfs,
-    persisted_identity,
-};
+use super::{PersistedFileIdentity, ValidatedPath, ntfs, persisted_identity};
+use crate::capability::store::DatabaseProof;
+
+const MAX_OBSERVATIONS: usize = 32;
+const MAX_RETAINED_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
-pub(crate) struct TreeCache(Mutex<Option<Watch>>);
+pub(crate) struct TreeCache(Mutex<VecDeque<Tree>>);
 
+#[derive(Default)]
 pub(super) struct Watch {
+    trees: Vec<Tree>,
+    invalid: AtomicBool,
+}
+
+struct Tree {
     key: Key,
     event: Notification,
     volume: File,
@@ -47,9 +55,8 @@ pub(super) struct Watch {
 struct Key {
     root: PathBuf,
     identity: PersistedFileIdentity,
-    profile: String,
     package: String,
-    database: ((u32, u32, u32), [u8; 32]),
+    database: DatabaseProof,
 }
 
 struct Cursor {
@@ -62,37 +69,116 @@ struct Cursor {
 struct Notification(usize);
 
 impl TreeCache {
+    fn take(&self, key: &Key) -> Option<Tree> {
+        let mut entries = self.0.lock().ok()?;
+        let pos = entries.iter().position(|entry| entry.key == *key)?;
+        entries.remove(pos)
+    }
+
+    pub(super) fn publish(&self, watch: Watch, proof: DatabaseProof) {
+        if watch.invalid.load(Ordering::Relaxed) {
+            return;
+        }
+        for mut tree in watch.trees {
+            if !tree.sorted {
+                tree.directories.sort_unstable();
+                if tree.directories.windows(2).any(|ids| ids[0] == ids[1]) {
+                    continue;
+                }
+                tree.sorted = true;
+            }
+            // Carry a quiet root through our own checked transaction only.
+            // An unrelated writer cannot refresh this proof. A changed tree
+            // needs a new full observation even if the root ACL is unchanged.
+            if !tree.current() {
+                continue;
+            }
+            tree.key.database = proof;
+            let mut retired = Vec::new();
+            if let Ok(mut entries) = self.0.lock() {
+                if let Some(i) = entries.iter().position(|old| old.key.root == tree.key.root) {
+                    retired.extend(entries.remove(i));
+                }
+                entries.push_back(tree);
+                while entries.len() > MAX_OBSERVATIONS
+                    || entries.iter().map(Tree::bytes).sum::<usize>() > MAX_RETAINED_BYTES
+                {
+                    retired.extend(entries.pop_front());
+                }
+            }
+            // Close native handles outside the cache lock.
+            drop(retired);
+        }
+    }
+}
+
+impl Watch {
     pub(super) fn check(
-        &self,
+        &mut self,
+        cache: &TreeCache,
         path: &ValidatedPath,
-        plan: &FilesystemPlan,
-        state: &CapabilityStateSession<'_>,
-    ) -> Option<(Watch, bool)> {
+        package: &str,
+        database: DatabaseProof,
+    ) -> bool {
         let key = Key {
             root: path.final_path().to_owned(),
             identity: persisted_identity(path),
-            profile: plan.profile_sha256().to_owned(),
-            package: plan.package_policy_sha256().to_owned(),
-            database: state.verified_index()?,
+            package: package.to_owned(),
+            database,
         };
-        let cached = self.0.lock().ok()?.take();
-        if let Some(mut prior) = cached
-            && prior.key == key
-            // Idle time starts at publication. An initial full check can
-            // itself take minutes. Its entire journal interval must pass.
+        if let Some(mut prior) = cache.take(&key)
             && prior.last.elapsed() <= Duration::from_secs(60)
             && prior.current()
         {
-            return Some((prior, true));
+            self.trees.push(prior);
+            return true;
         }
-        if !path.is_fixed_directory() {
+        if let Some(tree) = Tree::start(key, path) {
+            self.trees.push(tree);
+        }
+        false
+    }
+
+    pub(super) fn observed(self) -> Option<Self> {
+        (!self.trees.is_empty()).then_some(self)
+    }
+
+    pub(super) fn observe(&mut self, path: &ValidatedPath) {
+        if !path.is_directory() {
+            self.observe_file(path);
+        } else if let Some(tree) = self
+            .trees
+            .iter_mut()
+            .find(|tree| cageforge_path::is_within(path.final_path(), &tree.key.root))
+        {
+            tree.observe_directory(path);
+        }
+    }
+
+    pub(super) fn observe_file(&self, file: &ValidatedPath) {
+        if !self.invalid.load(Ordering::Relaxed) && (file.is_directory() || !single_link(file)) {
+            self.invalid.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Tree {
+    fn bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.key.root.capacity()
+            + self.key.package.capacity()
+            + self.directories.capacity() * size_of::<u64>()
+    }
+
+    fn start(key: Key, path: &ValidatedPath) -> Option<Self> {
+        if !path.is_fixed_directory() || !single_link(path) {
             return None;
         }
         let event = Notification::start(path)?;
         let volume = journal_volume(path)?;
         let cursor = Cursor::read(&volume)?;
         let root = u64::try_from(u128::from_le_bytes(key.identity.file_id)).ok()?;
-        let watch = Watch {
+        Some(Self {
             key,
             event,
             volume,
@@ -101,36 +187,10 @@ impl TreeCache {
             sorted: true,
             last: Instant::now(),
             eligible: AtomicBool::new(true),
-        };
-        Some((watch, false))
+        })
     }
 
-    pub(super) fn publish(&self, mut watch: Watch) {
-        if !watch.sorted {
-            watch.directories.sort_unstable();
-            if watch.directories.windows(2).any(|ids| ids[0] == ids[1]) {
-                return;
-            }
-            watch.sorted = true;
-        }
-        if watch.current()
-            && let Ok(mut slot) = self.0.lock()
-        {
-            let old = slot.replace(watch);
-            drop(slot);
-            drop(old);
-        }
-    }
-}
-
-impl Watch {
-    // Only files enter parallel verification. All discovered directories
-    // reach this serial path with the checked handle still live.
-    pub(super) fn observe(&mut self, path: &ValidatedPath) {
-        if !path.is_directory() {
-            self.observe_file(path);
-            return;
-        }
+    fn observe_directory(&mut self, path: &ValidatedPath) {
         const MAX_DIRECTORIES: usize = 65_536;
         if self.directories.len() < MAX_DIRECTORIES
             && path.identity().volume_serial_number() == self.key.identity.volume_serial_number
@@ -141,12 +201,6 @@ impl Watch {
             self.directories.push(id);
             self.sorted = false;
         } else {
-            self.eligible.store(false, Ordering::Relaxed);
-        }
-    }
-
-    pub(super) fn observe_file(&self, file: &ValidatedPath) {
-        if self.eligible.load(Ordering::Relaxed) && (file.is_directory() || !single_link(file)) {
             self.eligible.store(false, Ordering::Relaxed);
         }
     }

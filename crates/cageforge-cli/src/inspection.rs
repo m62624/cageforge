@@ -393,6 +393,7 @@ pub(crate) fn profile_overview(
 
 pub(crate) fn explain(
     plan: &LaunchPlan,
+    request: Option<&cageforge::LaunchRequest>,
     policy_only: bool,
     source: Option<&cageforge::ResolvedProfile>,
     presentation: &Presentation,
@@ -419,8 +420,32 @@ pub(crate) fn explain(
         cageforge::WindowsBackend::select_mode(plan.windows_backend())?,
         plan.windows_backend()
     )?;
-    describe(out, plan, policy_only)?;
+    describe(&mut out, plan, policy_only)?;
+    if let Some(request) = request {
+        describe_request(&mut out, request)?;
+    }
     Ok(0)
+}
+
+pub(crate) fn describe_request(
+    mut out: impl Write,
+    request: &cageforge::LaunchRequest,
+) -> io::Result<()> {
+    writeln!(out, "Approval required for this command.")?;
+    if let Some(reason) = request.reason() {
+        writeln!(out, "Reason        {reason}")?;
+    }
+    for cap in request.additional().filesystem() {
+        let access = match cap.operation() {
+            cageforge::FilesystemOperation::Write => "ReadWrite",
+            _ => "Read",
+        };
+        writeln!(out, "Requested     {access} {:?}", cap.path())?;
+    }
+    for cap in request.additional().network() {
+        writeln!(out, "Requested     Network {:?}", cap.endpoint())?;
+    }
+    Ok(())
 }
 
 fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Result<()> {
@@ -458,16 +483,6 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
     writeln!(out, "Temp          {:?}", plan.temp())?;
     let approval = plan.approval().mode();
     writeln!(out, "Approval      {approval:?}")?;
-    if matches!(
-        approval,
-        cageforge::PermissionMode::OnDemand | cageforge::PermissionMode::PreflightAndOnDemand
-    ) {
-        writeln!(
-            out,
-            "  {} On-demand approval needs a host application. CLI run and check cannot use this profile.",
-            MessageStyle::Attention.paint("Preview only.")
-        )?;
-    }
     let label = MessageStyle::Info.paint("Network");
     writeln!(
         out,
@@ -570,6 +585,7 @@ pub(crate) fn native_config(
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) fn check(
     plan: &LaunchPlan,
+    request: Option<&cageforge::LaunchRequest>,
     policy_only: bool,
     presentation: &Presentation,
 ) -> Result<i32, CliError> {
@@ -578,7 +594,12 @@ pub(crate) fn check(
         #[cfg(target_os = "windows")]
         plan.windows_backend(),
     )?;
-    plan.check(&backend)?;
+    if let Some(request) = request {
+        request.check(&backend)?;
+        describe_request(presentation.terminal_stdout().lock(), request)?;
+    } else {
+        plan.check(&backend)?;
+    }
     let scope = if policy_only {
         "policy (system program probe)"
     } else {
@@ -643,7 +664,12 @@ pub(crate) fn doctor(
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-pub(crate) fn check(_: &LaunchPlan, _: bool, presentation: &Presentation) -> Result<i32, CliError> {
+pub(crate) fn check(
+    _: &LaunchPlan,
+    _: Option<&cageforge::LaunchRequest>,
+    _: bool,
+    presentation: &Presentation,
+) -> Result<i32, CliError> {
     unsupported_platform(presentation)
 }
 

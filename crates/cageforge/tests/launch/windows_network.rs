@@ -83,7 +83,7 @@ fn online_profiles_reach_the_origin_from_both_rust_apis() {
         session.shutdown().unwrap();
 
         let plan = sandbox.one_shot().command(&curl).args(args).plan().unwrap();
-        let launch = plan.into_authorized(None).unwrap();
+        let launch = plan.into_authorized().unwrap();
         let native = WindowsBackendConfig::new()
             .with_helpers(&helpers)
             .unwrap()

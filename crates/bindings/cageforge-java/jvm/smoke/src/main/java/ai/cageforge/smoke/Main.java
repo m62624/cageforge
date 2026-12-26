@@ -8,7 +8,6 @@ import ai.cageforge.SystemPaths;
 import ai.cageforge.Temp;
 import ai.cageforge.Access;
 import ai.cageforge.CageforgeConfigurationException;
-import ai.cageforge.CageforgeEscalationException;
 import ai.cageforge.CageforgeException;
 import ai.cageforge.CageforgeInitializationException;
 import ai.cageforge.CageforgeInvalidPageSizeException;
@@ -21,9 +20,7 @@ import ai.cageforge.CageforgeWindowsSetupException;
 import ai.cageforge.CageforgeOwnerDirectoryException;
 import ai.cageforge.OwnerDirectoryPolicy;
 import ai.cageforge.PermissionApprover;
-import ai.cageforge.PermissionEscalationRequest;
-import ai.cageforge.PermissionGrant;
-import ai.cageforge.PermissionRequest;
+import ai.cageforge.PermissionScope;
 import ai.cageforge.PermissionStore;
 import ai.cageforge.RuntimeContext;
 import ai.cageforge.SandboxProcess;
@@ -283,7 +280,8 @@ public final class Main {
             }
         }
         String preflightToml = toml + "\n[profiles.smoke.approval]\nmode = \"preflight\"\n";
-        try (Cageforge unexpected = Cageforge.fromToml(preflightToml, "smoke", context)) {
+        try (Cageforge owner = Cageforge.fromToml(preflightToml, "smoke", context);
+             SandboxProcess unexpected = owner.launch()) {
             throw new AssertionError("missing preflight grant was accepted");
         } catch (CageforgePermissionException expected) {
             String report = expected.getDiagnosticJson();
@@ -477,6 +475,10 @@ public final class Main {
                 }
                 System.out.println("nonzero-exit-result=ok");
             }
+            SessionAccess.main(new String[]{"acl"});
+            if (windows && WindowsSetup.status().getSelectedBackend() == WindowsBackendMode.MXC) {
+                SessionAccess.main(new String[]{"mxc"});
+            }
             System.out.println("stage=dynamic-escalation");
             approvedInput = Files.createTempDirectory("cageforge-java-approved-")
                     .toAbsolutePath().normalize();
@@ -488,26 +490,44 @@ public final class Main {
                     on_timeout = "deny"
                     persistence = "session"
                     """;
+            PermissionApprover host = new PermissionApprover();
             try (Cageforge runtime = Cageforge.fromToml(onDemandToml, null, context);
-                 PermissionEscalationRequest escalation = runtime.requestEscalation(
-                         List.of(new kotlin.Pair<>(
-                                 "read", approvedInput.toString())),
-                         List.of(),
-                         "read an approved input");
-                 PermissionGrant grant = new PermissionApprover().approveEscalation(escalation)) {
-                try (var ignored = runtime.oneShot().launchEscalated(
-                        escalation, grant, List.of("different-program"))) {
-                    throw new AssertionError("a different program accepted the expansion");
-                } catch (CageforgeEscalationException expected) {
-                    if (!expected.getMessage().contains("[preflight_command_mismatch]")) {
-                        throw expected;
+                 var session = runtime.start();
+                 var one = session.command(argv).request().path(approvedInput, Access.READ)
+                         .reason("read an approved input").build();
+                 var other = runtime.oneShot().command(List.of(argv.get(0), "different"))
+                         .request().path(approvedInput, Access.READ).build();
+                 var scope = session.request().path(approvedInput, Access.READ).reason(null).build()) {
+                if (!one.getArgv().equals(argv) || scope.getReason() != null || one.getReason() == null) {
+                    throw new AssertionError("approval review differs from the requested command");
+                }
+                try (var mismatch = host.approve(one, PermissionScope.LAUNCH);
+                     var ignored = other.spawn(mismatch)) {
+                    throw new AssertionError("a different command accepted the expansion");
+                } catch (CageforgePermissionException expected) {
+                    if (!expected.getMessage().contains("[approval_foreign_grant]")) throw expected;
+                }
+                try (var launch = host.approve(one, PermissionScope.LAUNCH);
+                     SandboxProcess process = one.spawn(launch)) {
+                    if (!Integer.valueOf(0).equals(process.waitFor().getExitCode())) {
+                        throw new AssertionError("approved process failed");
+                    }
+                    try (var ignored = one.spawn(launch)) {
+                        throw new AssertionError("grant reused");
+                    } catch (CageforgePermissionException expected) {
+                        if (!expected.getMessage().contains("approval_grant_used")) throw expected;
                     }
                 }
-                try (SandboxProcess process = runtime.oneShot().launchEscalated(escalation, grant, argv)) {
-                    if (!Integer.valueOf(0).equals(process.waitForAsync().join().getExitCode())) {
-                        throw new CageforgeException("dynamically authorized sandbox command failed");
+                try (var launch = host.approve(one, PermissionScope.LAUNCH)) {
+                    if (!Integer.valueOf(0).equals(one.run(launch).getExitCode())) {
+                        throw new AssertionError("approved output failed");
                     }
                 }
+                try (var grant = host.approve(scope, PermissionScope.SESSION)) {
+                    session.extend(grant);
+                }
+                if (!session.waitIdle(30000) || !session.isIdle()) throw new AssertionError("session is busy");
+                session.close(30000);
                 System.out.println("dynamic-escalation=ok");
             }
             if (windows) {
@@ -781,11 +801,7 @@ public final class Main {
     }
 
     private static Cageforge openRuntime(String toml, RuntimeContext context, String program) {
-        String configuredToml = withProgram(toml, program);
-        try (PermissionRequest request = Cageforge.permissionRequest(configuredToml, null, context);
-                PermissionGrant grant = new PermissionApprover().approve(request)) {
-            return Cageforge.fromToml(configuredToml, null, context, grant, request);
-        }
+        return Cageforge.fromToml(withProgram(toml, program), null, context);
     }
 
     private static void runCommand(Cageforge runtime, List<String> argv) {

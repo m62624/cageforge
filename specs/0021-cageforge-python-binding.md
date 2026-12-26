@@ -1,10 +1,11 @@
 # Specification 0021: Cageforge Python Binding and Version Contract
 
 Use the [Python binding](../crates/bindings/cageforge-python/README.md)
-to check a TOML profile with `Cageforge.check_toml`. For preflight, review
-`Cageforge.permission_request` before approving it. Nest the process
-context manager inside the sandbox context so the process closes first.
-The CPython package includes the native PyO3 adapter and TOML support.
+to check a TOML profile with `Cageforge.check_toml`. For preflight, build the final
+`session.command(argv).request().build()` and review it before launch.
+Use [typed approvals](0025-dynamic-permission-escalation.md#binding-contract)
+with `PermissionApprover` and `PermissionScope`. A profile inspection alone
+cannot approve an invocation. Close the child before closing the sandbox.
 
 Use `Cageforge.config_toml` for an inline policy. Use `template_toml` for a sample and `profile_description` for its description.
 Each path has an explicit access mode. The system list replaces the read-only defaults.
@@ -168,5 +169,16 @@ No external CLI or runtime download is required.
 See the [resource lifecycle](0027-native-helper-distribution.md).
 
 ## Session lifecycle
+
+Use `session.request().path(path, Access.READ).build()` for a session change.
+Pass the confirmed `SessionGrant` to `session.extend`. A running service and
+its future children keep their original access. Restart the service from
+the updated session when safe. A `LaunchGrant` applies to one invocation.
+Pass it to `run` for bounded output or `spawn` for a process with streams.
+The optional `reason` can contain at most 160 Unicode characters.
+
+Use `is_idle()` or `wait_idle(timeout_ms)` to check for idle.
+Timed close stops admission. A timeout allows another close or shutdown.
+
 
 Use `with sandbox.start() as session` for repeated calls to `session.launch()`. Use `sandbox.one_shot()` for a single launch. Shutdown releases the GIL during native work. On Windows call `WindowsSetup.stats()` and preview with `WindowsSetup.prune(project=id, dry_run=True)`. Select `all=True` for full cleanup.

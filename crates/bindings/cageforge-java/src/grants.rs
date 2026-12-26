@@ -26,12 +26,12 @@ use jni::sys::{jint, jlong, jobjectArray, jstring};
 use jni::{Env, EnvUnowned};
 
 use super::{
-    escalation_ref, grant_ref, java_string, java_string_array, optional_path, optional_profile,
-    path, permission_request_from_toml, request_ref, runtime_ref,
+    grant_ref, java_string, java_string_array, optional_path, optional_profile, path,
+    permission_request_from_toml, request_ref,
 };
 use crate::error::{BindingError, BindingErrorKind, ffi_call_kind};
 
-fn permission_set_from_arrays<'local>(
+pub(super) fn permission_set_from_arrays<'local>(
     env: &mut Env<'local>,
     filesystem: JObjectArray<'local, JString<'local>>,
     network: JObjectArray<'local, JString<'local>>,
@@ -293,126 +293,6 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeClosePermissionReque
     }
 }
 
-/// Creates an opaque JVM escalation plan from the active runtime.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeRequestPermissionEscalation<'caller>(
-    mut unowned_env: EnvUnowned<'caller>,
-    _class: JClass<'caller>,
-    runtime: jlong,
-    filesystem: JObjectArray<'caller, JString<'caller>>,
-    network: JObjectArray<'caller, JString<'caller>>,
-    reason: JString<'caller>,
-) -> jlong {
-    ffi_call_kind(&mut unowned_env, BindingErrorKind::Escalation, |env| {
-        let runtime = runtime_ref(runtime)?;
-        let plan = runtime
-            .preflight_plan
-            .clone()
-            .filter(|_| runtime.allow_expansion)
-            .ok_or_else(|| {
-                BindingError::with_report(
-                    BindingErrorKind::Escalation,
-                    cageforge::PreflightAccessError::EscalationDisabled.diagnostic_report(),
-                )
-            })?;
-        let additional = permission_set_from_arrays(env, filesystem, network)?;
-        let reason = java_string(env, reason, "escalation reason")?;
-        let escalation = plan
-            .request_escalation(additional, reason)
-            .map_err(|error| {
-                BindingError::with_report(BindingErrorKind::Escalation, error.diagnostic_report())
-            })?;
-        Ok(Box::into_raw(Box::new(escalation)) as jlong)
-    })
-}
-
-/// Returns the expanded request JSON for an opaque escalation plan.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionEscalationJson<'caller>(
-    mut unowned_env: EnvUnowned<'caller>,
-    _class: JClass<'caller>,
-    escalation: jlong,
-) -> jstring {
-    ffi_call_kind(&mut unowned_env, BindingErrorKind::Escalation, |env| {
-        let json = serde_json::to_string(escalation_ref(escalation)?.request().request())
-            .map_err(|error| BindingError::new(BindingErrorKind::Escalation, error.to_string()))?;
-        Ok(env.new_string(json)?.into_raw())
-    })
-}
-
-/// Returns the reason attached to an opaque escalation plan.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionEscalationReason<'caller>(
-    mut unowned_env: EnvUnowned<'caller>,
-    _class: JClass<'caller>,
-    escalation: jlong,
-) -> jstring {
-    ffi_call_kind(&mut unowned_env, BindingErrorKind::Escalation, |env| {
-        Ok(env
-            .new_string(escalation_ref(escalation)?.reason())?
-            .into_raw())
-    })
-}
-
-/// Returns additional filesystem capabilities from an escalation plan.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionEscalationFilesystem<
-    'caller,
->(
-    mut unowned_env: EnvUnowned<'caller>,
-    _class: JClass<'caller>,
-    escalation: jlong,
-) -> jobjectArray {
-    ffi_call_kind(&mut unowned_env, BindingErrorKind::Escalation, |env| {
-        let values = escalation_ref(escalation)?
-            .additional()
-            .filesystem()
-            .iter()
-            .flat_map(|capability| {
-                [
-                    capability.operation().as_str().to_owned(),
-                    capability.path().to_owned(),
-                ]
-            });
-        java_string_array(env, values)
-    })
-}
-
-/// Returns additional network capabilities from an escalation plan.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionEscalationNetwork<'caller>(
-    mut unowned_env: EnvUnowned<'caller>,
-    _class: JClass<'caller>,
-    escalation: jlong,
-) -> jobjectArray {
-    ffi_call_kind(&mut unowned_env, BindingErrorKind::Escalation, |env| {
-        let values = escalation_ref(escalation)?
-            .additional()
-            .network()
-            .iter()
-            .map(|capability| capability.endpoint().to_owned());
-        java_string_array(env, values)
-    })
-}
-
-/// Releases an opaque JVM escalation plan handle.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeClosePermissionEscalation(
-    _env: EnvUnowned<'_>,
-    _class: JClass<'_>,
-    escalation: jlong,
-) {
-    if escalation != 0 {
-        // SAFETY: the handle is owned by PermissionEscalationRequest and is
-        // closed at most once by that object.
-        unsafe {
-            drop(Box::from_raw(
-                escalation as *mut cageforge::PermissionEscalationPlan,
-            ))
-        };
-    }
-}
-
 /// Issues an opaque session grant from a request presented by the JVM host.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeApprovePermissionRequest<'caller>(
@@ -420,7 +300,6 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeApprovePermissionReq
     _class: JClass<'caller>,
     request: jlong,
     scope: JString<'caller>,
-    expires_at: jlong,
 ) -> jlong {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Permission, |env| {
         let request = request_ref(request)?.clone();
@@ -431,49 +310,9 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeApprovePermissionReq
                 cageforge::permission_diagnostic_report(&error),
             )
         })?;
-        let expires_at = (expires_at >= 0).then_some(expires_at as u64);
         let grant = cageforge::GrantAuthority::new()
-            .approve_with(&request, request.capabilities().clone(), scope, expires_at)
-            .map_err(|error| {
-                BindingError::with_report(
-                    BindingErrorKind::Permission,
-                    cageforge::permission_diagnostic_report(&error),
-                )
-            })?;
-        Ok(Box::into_raw(Box::new(grant)) as jlong)
-    })
-}
-
-/// Issues a grant for all or a subset of an escalation plan.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeApprovePermissionEscalation<'caller>(
-    mut unowned_env: EnvUnowned<'caller>,
-    _class: JClass<'caller>,
-    escalation: jlong,
-    filesystem: JObjectArray<'caller, JString<'caller>>,
-    network: JObjectArray<'caller, JString<'caller>>,
-    scope: JString<'caller>,
-    expires_at: jlong,
-) -> jlong {
-    ffi_call_kind(&mut unowned_env, BindingErrorKind::Escalation, |env| {
-        let escalation = escalation_ref(escalation)?;
-        let approved = permission_set_from_arrays(env, filesystem, network)?;
-        let scope_value = java_string(env, scope, "permission scope")?;
-        let scope = cageforge::PermissionScope::parse(&scope_value).map_err(|error| {
-            BindingError::with_report(
-                BindingErrorKind::Escalation,
-                cageforge::permission_diagnostic_report(&error),
-            )
-        })?;
-        let expires_at = (expires_at >= 0).then_some(expires_at as u64);
-        let grant = cageforge::GrantAuthority::new()
-            .approve_escalation(escalation.request(), approved, scope, expires_at)
-            .map_err(|error| {
-                BindingError::with_report(
-                    BindingErrorKind::Escalation,
-                    cageforge::permission_diagnostic_report(&error),
-                )
-            })?;
+            .approve(&request, scope)
+            .map_err(super::access::runtime_error)?;
         Ok(Box::into_raw(Box::new(grant)) as jlong)
     })
 }
@@ -570,8 +409,8 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeOpenPermissionStore<
 ) -> jlong {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Permission, |env| {
         let value = java_string(env, path_value, "permission store path")?;
-        let store =
-            cageforge::PermissionStore::open(PathBuf::from(value)).map_err(store_binding_error)?;
+        let store = cageforge::HostPermissionStore::open(PathBuf::from(value))
+            .map_err(store_binding_error)?;
         Ok(Box::into_raw(Box::new(store)) as jlong)
     })
 }
@@ -711,11 +550,13 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeClosePermissionStore
     if store != 0 {
         // SAFETY: the handle is created by nativeOpenPermissionStore and is
         // closed at most once by PermissionStore.close().
-        unsafe { drop(Box::from_raw(store as *mut cageforge::PermissionStore)) };
+        unsafe { drop(Box::from_raw(store as *mut cageforge::HostPermissionStore)) };
     }
 }
 
-fn store_ref(handle: jlong) -> Result<&'static cageforge::PermissionStore, BindingError> {
+pub(super) fn store_ref(
+    handle: jlong,
+) -> Result<&'static cageforge::HostPermissionStore, BindingError> {
     if handle == 0 {
         return Err(BindingError::new(
             BindingErrorKind::Permission,
@@ -724,5 +565,5 @@ fn store_ref(handle: jlong) -> Result<&'static cageforge::PermissionStore, Bindi
     }
     // SAFETY: the handle is created by nativeOpenPermissionStore and
     // reclaimed exactly once by nativeClosePermissionStore.
-    Ok(unsafe { &*(handle as *const cageforge::PermissionStore) })
+    Ok(unsafe { &*(handle as *const cageforge::HostPermissionStore) })
 }

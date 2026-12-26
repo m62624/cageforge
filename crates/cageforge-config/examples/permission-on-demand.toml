@@ -1,5 +1,5 @@
 # The base launch is created without an approval prompt. A host may approve
-# an explicit additional capability for a separate sandbox relaunch.
+# extra access for one launch or for future commands in one open session.
 default_profile = "tool"
 
 [profiles.tool.approval]

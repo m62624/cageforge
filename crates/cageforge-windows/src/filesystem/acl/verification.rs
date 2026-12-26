@@ -177,7 +177,7 @@ impl Schedule {
             }
             parent
         } else {
-            // A watched tree has a single read root. A closer managed
+            // Each watched tree has its own read root. A closer managed
             // directory still needs its own operation later in the plan.
             if watch.is_none() || directory.as_os_str() != ancestor.path().as_os_str() {
                 return Ok(None);

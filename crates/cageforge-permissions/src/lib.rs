@@ -40,7 +40,8 @@ pub struct PermissionEscalationRequest {
     base: PermissionRequest,
     request: PermissionRequest,
     additional: PermissionSet,
-    reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
 }
 
 /// A descriptive, non-authoritative preflight request.
@@ -53,6 +54,15 @@ pub struct PermissionRequest {
     platform: PlatformId,
     architecture: String,
     capabilities: PermissionSet,
+}
+
+/// A decision the host can review before issuing a grant.
+/// The request stays immutable, including its stable storage key.
+#[derive(Debug, Clone)]
+pub struct PermissionReview<'a> {
+    request: &'a PermissionRequest,
+    selected: PermissionSet,
+    expires_at: Option<u64>,
 }
 
 /// A trusted host's immutable approval of a request or its subset.
@@ -194,6 +204,23 @@ pub struct GrantAuthority;
 
 struct DigestWriter(Sha256);
 
+/// Normalize optional host-visible text. Check controls before trimming
+/// so line breaks and hidden direction changes cannot reach a prompt.
+pub fn approval_reason(text: Option<&str>) -> Result<Option<String>, PermissionError> {
+    let Some(text) = text else { return Ok(None) };
+    if text
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+    {
+        return Err(PermissionError::InvalidEscalationReason);
+    }
+    let text = text.trim();
+    if text.chars().nth(160).is_some() {
+        return Err(PermissionError::InvalidEscalationReason);
+    }
+    Ok((!text.is_empty()).then(|| text.to_owned()))
+}
+
 impl PermissionEscalationRequest {
     /// Creates an escalation request from an existing launch request.
     ///
@@ -202,12 +229,9 @@ impl PermissionEscalationRequest {
     pub fn new(
         base: PermissionRequest,
         requested_additional: PermissionSet,
-        reason: impl Into<String>,
+        reason: Option<&str>,
     ) -> Result<Self, PermissionError> {
-        let reason = reason.into();
-        if reason.trim().is_empty() || reason.contains('\0') {
-            return Err(PermissionError::InvalidEscalationReason);
-        }
+        let reason = approval_reason(reason)?;
         let additional = requested_additional.additional_to(base.capabilities());
         if additional.is_empty() {
             return Err(PermissionError::EmptyEscalation);
@@ -246,9 +270,19 @@ impl PermissionEscalationRequest {
         &self.additional
     }
 
+    /// Select additional rights only. The base permissions remain unchanged.
+    pub fn narrow(&self, subset: PermissionSet) -> Result<PermissionReview<'_>, PermissionError> {
+        if !subset.is_subset_of(self.additional()) {
+            return Err(PermissionError::GrantExceedsRequest);
+        }
+        let mut approved = self.base_request().capabilities().clone();
+        approved.extend_from(&subset);
+        self.request.narrow(approved)
+    }
+
     /// Returns the host-visible reason supplied by the requesting tool.
-    pub fn reason(&self) -> &str {
-        &self.reason
+    pub fn reason(&self) -> Option<&str> {
+        self.reason.as_deref()
     }
 
     /// Returns the stable identity of the expanded request.
@@ -277,6 +311,23 @@ impl PermissionRequest {
             architecture: validate_identity(architecture.into(), "architecture")?,
             capabilities,
         })
+    }
+
+    /// Select a subset before asking for approval. Retain the original identity.
+    pub fn narrow(&self, selected: PermissionSet) -> Result<PermissionReview<'_>, PermissionError> {
+        if !selected.is_subset_of(&self.capabilities) {
+            return Err(PermissionError::GrantExceedsRequest);
+        }
+        Ok(PermissionReview {
+            request: self,
+            selected,
+            expires_at: None,
+        })
+    }
+
+    /// Set an expiration time before requesting a decision.
+    pub fn with_expiry(&self, expires_at: u64) -> Result<PermissionReview<'_>, PermissionError> {
+        PermissionReview::from(self).with_expiry(expires_at)
     }
 
     /// Returns the tool identifier.
@@ -495,6 +546,12 @@ impl ApprovalConfig {
         })
     }
 
+    /// Select a mode without changing the deadline or storage limit.
+    pub const fn with_mode(mut self, mode: PermissionMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
     /// Returns the dynamic approval mode.
     pub const fn mode(self) -> PermissionMode {
         self.mode
@@ -683,64 +740,50 @@ impl GrantAuthority {
         Self
     }
 
-    /// Approves the complete request.
-    pub fn approve(&self, request: &PermissionRequest) -> PermissionGrant {
-        PermissionGrant {
-            request_digest: request.digest(),
-            approved: request.capabilities.clone(),
-            scope: PermissionScope::Session,
-            expires_at: None,
-            issued_at: unix_timestamp(),
-        }
-    }
-
-    /// Approves a request with an explicit scope and optional expiration.
-    pub fn approve_with(
+    /// Approve an exact request or its reviewed subset for the selected lifetime.
+    pub fn approve<'a>(
         &self,
-        request: &PermissionRequest,
-        approved: PermissionSet,
+        request: impl Into<PermissionReview<'a>>,
         scope: PermissionScope,
-        expires_at: Option<u64>,
     ) -> Result<PermissionGrant, PermissionError> {
-        if expires_at.is_some_and(|expires_at| expires_at == 0) {
+        let review = request.into();
+        let issued_at = unix_timestamp();
+        if review.expires_at.is_some_and(|t| t <= issued_at) {
             return Err(PermissionError::InvalidExpiration);
         }
-        if !approved.is_subset_of(&request.capabilities) {
-            return Err(PermissionError::GrantExceedsRequest);
-        }
         Ok(PermissionGrant {
-            request_digest: request.digest(),
-            approved,
+            request_digest: review.request.digest(),
+            approved: review.selected,
             scope,
-            expires_at,
-            issued_at: unix_timestamp(),
+            expires_at: review.expires_at,
+            issued_at,
         })
     }
+}
 
-    /// Approves an explicit subset of the requested capabilities.
-    pub fn approve_subset(
-        &self,
-        request: &PermissionRequest,
-        approved: PermissionSet,
-    ) -> Result<PermissionGrant, PermissionError> {
-        self.approve_with(request, approved, PermissionScope::Session, None)
+impl<'a> From<&'a PermissionRequest> for PermissionReview<'a> {
+    fn from(request: &'a PermissionRequest) -> Self {
+        Self {
+            request,
+            selected: request.capabilities.clone(),
+            expires_at: None,
+        }
+    }
+}
+
+impl PermissionReview<'_> {
+    /// Inspect the exact capabilities selected for this decision.
+    pub fn selected(&self) -> &PermissionSet {
+        &self.selected
     }
 
-    /// Approves all or a subset of the additional capabilities in an
-    /// escalation while retaining the base launch capabilities.
-    pub fn approve_escalation(
-        &self,
-        escalation: &PermissionEscalationRequest,
-        approved_additional: PermissionSet,
-        scope: PermissionScope,
-        expires_at: Option<u64>,
-    ) -> Result<PermissionGrant, PermissionError> {
-        if !approved_additional.is_subset_of(escalation.additional()) {
-            return Err(PermissionError::GrantExceedsRequest);
+    /// Limit use to the time before this Unix timestamp in seconds.
+    pub fn with_expiry(mut self, expires_at: u64) -> Result<Self, PermissionError> {
+        if expires_at <= unix_timestamp() || self.expires_at.is_some_and(|t| t < expires_at) {
+            return Err(PermissionError::InvalidExpiration);
         }
-        let mut approved = escalation.base_request().capabilities().clone();
-        approved.extend_from(&approved_additional);
-        self.approve_with(escalation.request(), approved, scope, expires_at)
+        self.expires_at = Some(expires_at);
+        Ok(self)
     }
 }
 

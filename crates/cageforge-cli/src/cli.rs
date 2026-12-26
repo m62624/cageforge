@@ -366,7 +366,23 @@ pub struct RunArgs {
     #[arg(long, conflicts_with = "config")]
     pub windows_os_sockets: bool,
 
-    /// Approve without prompting. Use only from a trusted host.
+    /// Ask to read one additional path for this command. Repeat for more paths.
+    #[arg(long, requires = "config", value_name = "PATH")]
+    pub request_read: Vec<PathBuf>,
+
+    /// Ask to read and write one additional path for this command.
+    #[arg(long, requires = "config", value_name = "PATH")]
+    pub request_read_write: Vec<PathBuf>,
+
+    /// Ask for one additional domain. Repeat for more domains.
+    #[arg(long, requires = "config", value_name = "HOST[:PORT]")]
+    pub request_net: Vec<String>,
+
+    /// Explain a request in one line of up to 160 characters.
+    #[arg(long, requires = "config", value_name = "TEXT")]
+    pub reason: Option<String>,
+
+    /// Approve the base preflight only. Additional access needs a separate decision.
     #[arg(long)]
     pub approve: bool,
 
