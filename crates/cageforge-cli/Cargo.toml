@@ -34,11 +34,11 @@ config = ["cageforge/config"]
 linux-bundled-bubblewrap = ["config", "cageforge/linux-bundled-bubblewrap"]
 
 [dependencies]
-anstream.workspace = true
+anstream = "1.0.1"
 cageforge = { workspace = true, features = ["embedded-helpers"] }
 clap.workspace = true
 serde_json.workspace = true
-terminal_size.workspace = true
+terminal_size = "0.4.4"
 thiserror.workspace = true
 
 [dev-dependencies]
