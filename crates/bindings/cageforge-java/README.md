@@ -26,6 +26,7 @@ dependencies {
 The JAR includes the native files for Linux, macOS and Windows.
 Use `Cageforge.templateToml("read-only")` to inspect a sample profile.
 Use `system(List.of(path))` to replace the default system files with absolute read-only paths.
+On Linux, use `cageforge-cli doctor` to check Landlock support for [offline Unix socket grants](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#linux-sockets).
 On Windows, set `windowsOsPipes` to accept OS pipe permissions.
 MXC write access also needs `windowsOsSockets`.
 Use the ACL profile for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).

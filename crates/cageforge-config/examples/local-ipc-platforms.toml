@@ -11,6 +11,8 @@ paths = [
 ]
 
 [profiles.tool.platforms.linux.local_ipc]
+# Offline grants require Landlock RESOLVE_UNIX. Check with cageforge-cli doctor.
+# Omit this key if the command needs no socket. IP access stays blocked.
 unix_sockets = ["/run/tool/service.sock"]
 
 [profiles.tool.platforms.macos.local_ipc]

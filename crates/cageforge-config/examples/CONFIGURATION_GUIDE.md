@@ -150,8 +150,8 @@ Use `mxc-proxy` for a client you start directly. Use `acl-proxy` for a program t
 
 [Local communication](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/local-ipc-platforms.toml) has separate rules from IP access.
 
-- On Linux, an offline Unix socket needs a visible path and Landlock ABI 9 with socket support.
-  Other offline commands can run without this feature.
+- On Linux, run `cageforge-cli doctor` to check [offline Unix socket support](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#linux-sockets).
+  Each grant needs a visible path and Landlock `RESOLVE_UNIX`. Omit `unix_sockets` if the command needs no sockets.
 - On macOS, list the Unix socket paths the command needs.
 - On Windows, `windows_named_pipe_mode = "os_policy"` lets Windows control named pipes.
   The sandbox token and each pipe's permissions determine access.

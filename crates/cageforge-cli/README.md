@@ -65,6 +65,8 @@ cageforge-cli --diagnostic-trace=full run --read "$ca" --net api.github.com -- \
 
 Look for JSON on standard output. The trace goes to standard error.
 The network rule applies to the host. It does not limit the URL path.
+Run `cageforge-cli doctor` to see the Landlock ABI and [offline Unix socket support](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#linux-sockets).
+Offline commands without socket grants do not need Landlock.
 See the [Linux requirements](https://docs.rs/cageforge-linux/latest/cageforge_linux/#linux-requirements).
 
 </details>

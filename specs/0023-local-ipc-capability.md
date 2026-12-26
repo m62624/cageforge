@@ -3,7 +3,7 @@
 `LocalIpcEndpoint::UnixSocket` identifies an absolute pathname socket. Windows uses a command-wide named-pipe policy.
 
 - Keep local IPC separate from IP networking.
-- Authorize exact pathname endpoints on Linux and macOS. Offline Linux grants require Landlock ABI 9.
+- Authorize exact pathname endpoints on Linux and macOS. Offline Linux grants require Landlock `RESOLVE_UNIX`.
 - Reject arbitrary commands in strict Windows mode. Only the owner may opt into `os_policy`.
 
 | File or module | Responsibility |
@@ -22,12 +22,12 @@ See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/mai
 
 ## Linux sockets
 
-For local services, name the exact absolute Unix socket path in your
-profile. An offline profile with socket grants needs Landlock ABI 9 or
-later with pathname socket enforcement. `doctor` probes this specific right.
-If it is unavailable, offline commands without socket grants can still run.
-A request for a socket grant fails before launch. Use a compatible kernel
-for that profile. Do not enable network access as a workaround.
+Use an absolute path for each Unix socket. Make the socket visible to the
+command. Run `doctor` to see the Landlock ABI and offline socket support.
+The backend checks `RESOLVE_UNIX` separately. ABI 9 introduced this right.
+If the check fails, Cageforge rejects offline socket grants before launch.
+Use a compatible kernel or omit the grants if the command needs no sockets.
+IP access stays blocked in both cases.
 
 ## macOS sockets
 

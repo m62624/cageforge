@@ -96,6 +96,12 @@ fn doctor_leaves_missing_cache_unprepared() {
     // An installed Windows backend does not require a user cache.
     #[cfg(not(windows))]
     assert!(!result.status.success(), "{result:?}");
+    #[cfg(target_os = "linux")]
+    {
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(stdout.contains("Landlock ABI: "), "{stdout}");
+        assert!(!stdout.contains("Offline networking"), "{stdout}");
+    }
     let message = format!(
         "{}{}",
         String::from_utf8_lossy(&result.stdout),

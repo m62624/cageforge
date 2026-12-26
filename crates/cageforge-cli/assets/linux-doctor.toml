@@ -1,8 +1,11 @@
-[profiles.probe.filesystem]
+[profiles.offline.filesystem]
 system = "standard"
 
-[profiles.probe.network]
+[profiles.offline.network]
 mode = "disabled"
+
+[profiles.probe]
+inherits = ["offline"]
 
 [profiles.probe.platforms.linux.local_ipc]
 unix_sockets = ["/run/cageforge-doctor.sock"]

@@ -1,0 +1,28 @@
+---
+source: crates/cageforge-cli/src/inspection.rs
+expression: "String::from_utf8(text).unwrap()"
+---
+Landlock ABI: 6
+Offline networking (IP blocked): available
+Offline Unix sockets (optional): unavailable
+  Use a kernel with Landlock RESOLVE_UNIX (introduced in ABI 9) or run offline without socket grants.
+
+Landlock ABI: 9
+Offline networking (IP blocked): available
+Offline Unix sockets (optional): available
+  Socket enforcement: Landlock (RESOLVE_UNIX)
+
+Landlock ABI: unavailable
+Offline networking (IP blocked): available
+Offline Unix sockets (optional): unavailable
+  Use a kernel with Landlock RESOLVE_UNIX (introduced in ABI 9) or run offline without socket grants.
+
+Landlock ABI: 6
+Offline networking (IP blocked): available
+Offline Unix sockets (optional): available
+  Socket enforcement: Landlock (RESOLVE_UNIX)
+
+Landlock ABI: 11
+Offline networking (IP blocked): available
+Offline Unix sockets (optional): unavailable
+  Use a kernel with Landlock RESOLVE_UNIX (introduced in ABI 9) or run offline without socket grants.
