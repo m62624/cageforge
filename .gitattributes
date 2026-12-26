@@ -1,5 +1,5 @@
 # These resources are embedded verbatim. Keep their bytes independent of checkout OS.
-crates/cageforge/assets/profiles/*.toml text eol=lf
+crates/cageforge-config/examples/*.toml text eol=lf
 crates/cageforge-bwrap/assets/config.h.in text eol=lf
 crates/cageforge-cli/assets/**/*.txt text eol=lf
 crates/cageforge-cli/assets/*.toml text eol=lf

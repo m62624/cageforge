@@ -32,6 +32,10 @@ fn templates_do_not_create_a_profile_store() {
     assert_eq!(invoke(base, &["profile"], 0), list);
     for (name, source) in cageforge::CONFIG_TEMPLATES {
         assert!(list.contains(name));
+        assert!(
+            !source.contains('\r'),
+            "{name} must use LF on every platform"
+        );
         assert_eq!(invoke(base, &["profile", "export", name], 0), *source);
     }
     for args in [
