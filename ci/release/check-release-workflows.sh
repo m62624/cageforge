@@ -122,7 +122,7 @@ done
 
 # The wheel audit is a heredoc script. The '-' is significant: without it,
 # Python treats the first wheel archive as the script and never runs the audit.
-grep -F -- 'python - "${wheels[@]}" "${{ matrix.resource }}" <<'"'"'PY'"'"'' "$python_workflow" >/dev/null
+grep -F -- 'python - "${wheels[@]}" <<'"'"'PY'"'"'' "$python_workflow" >/dev/null
 if grep -F -- 'python "${wheels[@]}"' "$python_workflow" >/dev/null; then
     echo "python wheel audit is missing the stdin script marker" >&2
     exit 1
