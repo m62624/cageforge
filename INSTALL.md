@@ -5,16 +5,86 @@ If you use a library, go to [Native helpers](https://github.com/m62624/cageforge
 
 ## Install the CLI
 
-For a manual download, select a `cageforge-cli-` file from the [latest release](https://github.com/m62624/cageforge/releases/latest).
+On Windows, use the MSI. On macOS or Linux, use Homebrew or the shell
+installer. These options work without Rust.
 
-| Method | Instructions |
-| --- | --- |
-| Linux or macOS with Homebrew | Run `brew install m62624/cageforge/cageforge-cli`. Homebrew also installs the manual page. |
-| Windows with MSI | Open the MSI. The default program directory is `C:\Program Files\cageforge-cli\bin`. |
-| Portable archive | Extract the entire Windows ZIP or Unix `.tar.xz` into a directory you control. Add the program directory to `PATH`. |
-| Install script | Download the [shell script](https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.sh) or [PowerShell script](https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.ps1). Review the script before you run it. The script uses `CARGO_HOME/bin` or, by default, `.cargo/bin` in your home directory. |
-| [cargo-binstall](https://crates.io/crates/cargo-binstall) | Run `cargo binstall cageforge-cli` to get the release binary on Linux, macOS or Windows. |
-| Cargo from source | Run `cargo install --locked cageforge-cli`. For a Git checkout, follow the [build instructions](https://github.com/m62624/cageforge/blob/main/ci/README.md#build-from-a-git-checkout). |
+### Homebrew on macOS or Linux
+
+Install the CLI from the [Cageforge tap](https://github.com/m62624/homebrew-cageforge)
+and open the manual page for your system.
+
+```sh
+brew install m62624/cageforge/cageforge-cli
+man 1 cageforge-cli
+```
+
+### Windows MSI
+
+Download the `cageforge-cli-` MSI for your processor from the
+[latest release](https://github.com/m62624/cageforge/releases/latest).
+Open the file and follow the installer. The default directory is
+`C:\Program Files\cageforge-cli\bin`. Continue with [Windows setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
+
+### Installer scripts
+
+Download the script for your system. Review it before you run the second
+command. The scripts install the latest release in `CARGO_HOME/bin`.
+The default is `.cargo/bin` in your home directory.
+
+**Linux or macOS**
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL -o cageforge-cli-installer.sh \
+  https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.sh
+sh ./cageforge-cli-installer.sh
+```
+
+**Windows PowerShell**
+
+```powershell
+Invoke-WebRequest -Uri https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.ps1 -OutFile .\cageforge-cli-installer.ps1
+.\cageforge-cli-installer.ps1
+```
+
+If Windows blocks the script, use the MSI.
+
+### Portable archive
+
+Download the `cageforge-cli-` ZIP for Windows or `.tar.xz` for Linux or macOS
+from the [latest release](https://github.com/m62624/cageforge/releases/latest).
+Extract the entire archive. Add the directory that contains the CLI to `PATH`.
+
+### Prebuilt binary with Cargo
+
+If you have [cargo-binstall](https://crates.io/crates/cargo-binstall), run
+
+```sh
+cargo binstall cageforge-cli
+```
+
+### From source
+
+Install Rust. To build the [published CLI](https://crates.io/crates/cageforge-cli)
+on Linux, macOS or Windows, run
+
+```sh
+cargo install --locked cageforge-cli
+```
+
+On Linux, the CLI tries a compatible system Bubblewrap first. The default
+build also includes a verified copy. You can request it explicitly with
+`cargo install --locked cageforge-cli --features linux-bundled-bubblewrap`.
+Run `cageforge-cli doctor` to check which copy the CLI selects.
+
+For a Git checkout, check the [build requirements](https://github.com/m62624/cageforge/blob/main/ci/README.md#build-from-a-git-checkout).
+From the repository root, prepare the native helpers before installation.
+
+```sh
+python3 ci/dist/prepare-native-helpers.py
+cargo install --locked --path crates/cageforge-cli
+```
+
+### Check the installation
 
 On Windows, keep these three files together after an MSI, ZIP or PowerShell installation.
 
@@ -26,7 +96,14 @@ With `cargo binstall` or `cargo install`, expect only `cageforge-cli.exe` on Win
 It contains both helpers. During setup, the CLI extracts them to your user cache and checks their hashes.
 You do not need a separate download.
 
-Open a new terminal. Check the version with `cageforge-cli --version`.
+Open a new terminal and run
+
+```sh
+cageforge-cli --version
+cageforge-cli doctor
+```
+
+Use `cageforge-cli manual` for [offline help](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/README.md#offline-help).
 
 ## Windows setup
 
@@ -147,6 +224,9 @@ elevated terminal as the same Windows user and retry
 `cageforge-cli setup uninstall`. Leave recreated files and directories in
 place. You can retry even if a previous attempt converted the journal to
 SQLite. Keep both local accounts until Cageforge removes them.
+If other files still inherit sandbox permissions, cleanup can stop to
+protect the new files. Keep the journal. Do not reset permissions on the
+whole directory.
 
 If the cached helpers belong to a different build, verify that the updated
 CLI came from a trusted source. Refresh its default cache and retry.
