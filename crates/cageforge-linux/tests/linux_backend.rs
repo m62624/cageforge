@@ -3050,6 +3050,37 @@ fn verify_offline_client_identity(listener: &UnixListener) {
     client.write_all(&[1]).expect("acknowledge the client");
 }
 
+// Probe the specific right independently of the backend. An ABI number
+// cannot predict which operations the running kernel permits.
+#[allow(unsafe_code)]
+fn kernel_accepts_resolve_unix() -> bool {
+    let right = 1_u64 << 16;
+    // SAFETY: the ruleset starts with the handled_access_fs field. The
+    // buffer lives through the call and a successful call returns a new fd.
+    let fd = unsafe {
+        libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            &right,
+            size_of_val(&right),
+            0,
+        )
+    };
+    if fd < 0 {
+        let error = io::Error::last_os_error();
+        assert!(
+            matches!(
+                error.raw_os_error(),
+                Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP | libc::EPERM | libc::EACCES)
+            ),
+            "unexpected Landlock probe failure: {error}"
+        );
+        return false;
+    }
+    // SAFETY: this test owns the returned descriptor.
+    drop(unsafe { fs::File::from_raw_fd(fd as i32) });
+    true
+}
+
 #[test]
 fn offline_only_connects_to_an_explicit_unix_socket() {
     let backend = backend();
@@ -3097,19 +3128,10 @@ fn offline_only_connects_to_an_explicit_unix_socket() {
             unix_network_environment(mode, &path),
         );
         let prepared = backend.prepare(BackendRequest::new(&command, &effective), &context);
-        #[allow(unsafe_code)]
-        let abi = unsafe {
-            libc::syscall(
-                libc::SYS_landlock_create_ruleset,
-                std::ptr::null::<u8>(),
-                0,
-                1,
-            )
-        };
-        if mode == "offline-socket" && abi < 9 {
+        if mode == "offline-socket" && !kernel_accepts_resolve_unix() {
             assert!(
                 std::env::var_os("CAGEFORGE_REQUIRE_OFFLINE_UNIX").is_none(),
-                "positive CI lane requires Landlock ABI 9, got {abi}"
+                "positive CI lane requires Landlock RESOLVE_UNIX"
             );
             assert!(matches!(
                 prepared,

@@ -16,6 +16,7 @@ python -m pip install cageforge
 
 Use `Cageforge.template_toml("read-only")` to inspect a sample profile.
 Use `system_paths` to replace the default system files with absolute read-only paths.
+On Linux, use `cageforge-cli doctor` to check Landlock support for [offline Unix socket grants](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#linux-sockets).
 On Windows, set `windows_os_pipes=True` to accept OS pipe permissions.
 MXC write access also needs `windows_os_sockets=True`.
 

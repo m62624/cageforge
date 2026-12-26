@@ -16,6 +16,8 @@ mod host {
     }
 
     pub(super) fn diagnose(out: &mut impl Write) -> Result<(), CliError> {
+        // The version is useful even before the user prepares the helpers.
+        write_abi(out, landlock_abi())?;
         let backend = LinuxBackend::new(super::inspect_config(out)?)?;
         writeln!(
             out,
@@ -54,28 +56,126 @@ mod host {
         )?;
         let actions = std::fs::read_to_string("/proc/sys/kernel/seccomp/actions_avail")?;
         writeln!(out, "Seccomp actions: {}", actions.trim())?;
-        // Preparation probes the actual Landlock socket right, even on a backport.
-        let profile = Config::from_toml(include_str!("../assets/linux-doctor.toml"))?
-            .resolve_for_platform("probe", cageforge::PlatformId::Linux)?;
-        let runtime = Sandbox::from_profile(&profile, &std::env::current_dir()?, None)?;
-        let support = runtime.plan(vec![probe_program()?])?.check(&backend);
-        match support {
-            Ok(()) => writeln!(
+        // Test both policies through the backend. A version number cannot
+        // establish support for a specific right, including on backports.
+        let config = Config::from_toml(include_str!("../assets/linux-doctor.toml"))?;
+        let cwd = std::env::current_dir()?;
+        let plan = |name| -> Result<_, CliError> {
+            let profile = config.resolve_for_platform(name, cageforge::PlatformId::Linux)?;
+            Ok(Sandbox::from_profile(&profile, &cwd, None)?.plan(vec![probe_program()?])?)
+        };
+        plan("offline")?.check(&backend)?;
+        offline_report(out, plan("probe")?.check(&backend))
+    }
+
+    // Linux UAPI on the two supported LP64 targets (asm-generic and x86-64).
+    // The CLI only reads the version. All enforcement stays in cageforge-linux.
+    #[cfg(all(
+        target_pointer_width = "64",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    #[allow(unsafe_code)]
+    fn landlock_abi() -> Option<u32> {
+        use std::ffi::c_long;
+        const SYS_LANDLOCK_CREATE_RULESET: c_long = 444;
+        const LANDLOCK_CREATE_RULESET_VERSION: c_long = 1;
+        unsafe extern "C" {
+            fn syscall(number: c_long, ...) -> c_long;
+        }
+        // SAFETY: the version query takes a null attribute and size zero. The kernel
+        // returns the ABI number or an error, never a ruleset descriptor.
+        let result = unsafe {
+            syscall(
+                SYS_LANDLOCK_CREATE_RULESET,
+                std::ptr::null::<u8>(),
+                0_usize,
+                LANDLOCK_CREATE_RULESET_VERSION,
+            )
+        };
+        u32::try_from(result).ok().filter(|abi| *abi > 0)
+    }
+
+    #[cfg(not(all(
+        target_pointer_width = "64",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )))]
+    fn landlock_abi() -> Option<u32> {
+        None
+    }
+
+    fn write_abi(out: &mut impl Write, abi: Option<u32>) -> std::io::Result<()> {
+        match abi {
+            Some(version) => writeln!(out, "Landlock ABI: {version}"),
+            None => writeln!(out, "Landlock ABI: unavailable"),
+        }
+    }
+
+    fn offline_report(
+        out: &mut impl Write,
+        sockets: Result<(), cageforge::SandboxExecutionError>,
+    ) -> Result<(), CliError> {
+        let available = MessageStyle::Success.paint("available");
+        writeln!(out, "Offline networking (IP blocked): {available}")?;
+        if let Err(error) = sockets {
+            if !matches!(&error, cageforge::SandboxExecutionError::Prepare { source }
+                if matches!(source.downcast_ref::<cageforge::LinuxBackendError>(),
+                    Some(cageforge::LinuxBackendError::OfflineUnixSocketUnavailable { .. })))
+            {
+                return Err(error.into());
+            }
+            let report = cageforge::native_diagnostic_report(&error);
+            writeln!(
                 out,
                 "Offline Unix sockets (optional): {}",
-                MessageStyle::Success.paint("available")
-            )?,
-            Err(error) => {
-                let report = cageforge::native_diagnostic_report(&error);
-                writeln!(
-                    out,
-                    "Offline Unix sockets (optional): {}",
-                    MessageStyle::Attention.paint("unavailable")
-                )?;
-                writeln!(out, "  {}", report.message)?;
-            }
+                MessageStyle::Attention.paint("unavailable")
+            )?;
+            writeln!(out, "  {}", report.message)?;
+        } else {
+            writeln!(out, "Offline Unix sockets (optional): {available}")?;
+            writeln!(out, "  Socket enforcement: Landlock (RESOLVE_UNIX)")?;
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use cageforge::{LinuxBackendError, SandboxExecutionError};
+        use std::io;
+
+        #[test]
+        fn offline_capabilities() {
+            let mut text = Vec::new();
+            for (abi, supported) in [
+                (Some(6), false),
+                (Some(9), true),
+                (None, false),
+                (Some(6), true),
+                (Some(11), false),
+            ] {
+                let result = if supported {
+                    Ok(())
+                } else {
+                    Err(SandboxExecutionError::Prepare {
+                        source: Box::new(LinuxBackendError::OfflineUnixSocketUnavailable {
+                            source: io::ErrorKind::Unsupported.into(),
+                        }),
+                    })
+                };
+                write_abi(&mut text, abi).unwrap();
+                offline_report(&mut anstream::StripStream::new(&mut text), result).unwrap();
+                text.push(b'\n');
+            }
+            insta::assert_snapshot!(String::from_utf8(text).unwrap());
+        }
+
+        #[test]
+        fn unrelated_prepare_errors_fail_doctor() {
+            let error = SandboxExecutionError::Prepare {
+                source: Box::new(io::Error::other("unexpected prepare failure")),
+            };
+            assert!(offline_report(&mut io::sink(), Err(error)).is_err());
+        }
     }
 }
 

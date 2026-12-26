@@ -9,6 +9,7 @@ Run a program in a native sandbox from Rust with [Cageforge](https://github.com/
 
 Add [cageforge](https://crates.io/crates/cageforge) to your application with `cargo add cageforge`.
 The default features include the [native helpers](https://github.com/m62624/cageforge/blob/main/INSTALL.md#native-helpers).
+On Linux, only [offline Unix socket grants](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#linux-sockets) need Landlock `RESOLVE_UNIX`. Check support with `cageforge-cli doctor`.
 On Windows, [check setup](https://docs.rs/cageforge/latest/cageforge/#check-windows-setup) before you use ACL or MXC Proxy.
 
 Start in the directory with [job.log](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log).

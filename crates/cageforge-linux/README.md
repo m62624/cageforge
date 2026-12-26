@@ -90,9 +90,9 @@ The kernel must support [close_range](https://man7.org/linux/man-pages/man2/clos
 The packaged executable still needs compatible system libraries, including glibc and libcap.
 
 - For HTTPS, allow the server and the CA file. See the [curl example](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file).
-- For an offline Unix socket, make the socket visible to the command.
-  The kernel must support pathname checks in [Landlock ABI 9](https://docs.kernel.org/userspace-api/landlock.html).
-  Offline commands without socket grants do not need this feature.
+- For an offline Unix socket, grant the exact path and make it visible to the command.
+  Run `cageforge-cli doctor` to check [Landlock](https://docs.kernel.org/userspace-api/landlock.html) `RESOLVE_UNIX` support.
+  Offline commands without socket grants do not need Landlock.
 
 See [cageforge-bwrap](https://crates.io/crates/cageforge-bwrap) for the packaged executable
 and [the execution API](https://docs.rs/cageforge/latest/cageforge/#unified-execution-api) to start a process.

@@ -76,6 +76,44 @@ fn command_and_facade() {
     assert!(!doctor.stdout.contains(&0x1b));
     #[cfg(target_os = "linux")]
     {
+        let report = String::from_utf8(doctor.stdout).unwrap();
+        let abi = report
+            .lines()
+            .find_map(|line| line.strip_prefix("Landlock ABI: "))
+            .unwrap();
+        assert!(abi == "unavailable" || abi.parse::<u32>().is_ok_and(|v| v > 0));
+        assert!(report.contains("Offline networking (IP blocked): available"));
+        // The optional feature must agree with a real policy check. The
+        // service need not be running during either read-only operation.
+        fs::write(
+            path.join("ipc.toml"),
+            include_str!("../../assets/linux-doctor.toml"),
+        )
+        .unwrap();
+        let check = cli("check")
+            .args([
+                "--config",
+                "ipc.toml",
+                "--profile",
+                "probe",
+                "--",
+                "/bin/echo",
+            ])
+            .output()
+            .unwrap();
+        if check.status.success() {
+            assert!(report.contains("Offline Unix sockets (optional): available"));
+            assert!(report.contains("Socket enforcement: Landlock (RESOLVE_UNIX)"));
+        } else {
+            assert!(
+                String::from_utf8_lossy(&check.stderr)
+                    .contains("linux_offline_unix_socket_unavailable"),
+                "{check:?}"
+            );
+            assert!(report.contains("Offline Unix sockets (optional): unavailable"));
+            assert!(!report.contains("Socket enforcement: Landlock"));
+        }
+
         // Select the same verified executable through both routes. Comparing
         // filenames alone cannot tell how the backend made its choice.
         let helpers = Cageforge::helpers().resolve().unwrap();

@@ -40,7 +40,7 @@ pub enum LinuxBackendError {
     NativeHelpers(#[from] crate::HelperError),
     /// The host could not create a ruleset for offline pathname socket connections.
     #[error(
-        "offline Unix socket grants require Linux Landlock ABI 9 or later with pathname socket enforcement enabled: {source}"
+        "offline Unix socket grants require Landlock RESOLVE_UNIX (introduced in ABI 9): {source}"
     )]
     OfflineUnixSocketUnavailable {
         /// Native ruleset creation failure.

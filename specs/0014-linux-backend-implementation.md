@@ -26,10 +26,9 @@ If the host prevents user namespaces, mounting procfs or dropping capabilities,
 downloading another helper will not fix that restriction. WSL1 lacks the
 required isolation.
 
-An optional offline socket warning concerns explicit Unix socket grants.
-A command that needs no such grant can still run offline. If the policy
-requires one, use `check` with that policy on the destination host. Cageforge
-rejects the request when the kernel cannot enforce it.
+`doctor` shows the Landlock ABI and checks two offline policies.
+If only Unix sockets are unavailable, you can still run offline without
+socket grants. Use `check` with your profile on the destination host.
 
 Before uninstalling, use `helpers remove --yes` if you want to clear the
 current cache. Then use `brew uninstall cageforge-cli` or
@@ -167,13 +166,18 @@ the error once. The helper writes its own error to stderr if delivery fails.
   available. This mode has no Landlock prerequisite.
 - Offline access to an explicit pathname socket requires
   `LANDLOCK_ACCESS_FS_RESOLVE_UNIX` from [Landlock ABI 9](https://docs.kernel.org/userspace-api/landlock.html). Probe the
-  right. If absent, report unsupported before launch. Pin each existing
-  socket in the mounted view and install the ruleset before exec. The client
+  right on the running kernel, independent of the reported ABI. If the
+  probe fails, return `linux_offline_unix_socket_unavailable` before launch.
+  Pin each existing socket in the mounted view. Install the ruleset before
+  exec. The client
   calls `connect` itself, which preserves its peer credentials. IP sockets
-  and listening endpoints remain unavailable.
+  and listening endpoints remain unavailable. Resolve the socket again
+  for each command, including commands in the same session.
 - For direct or routed policies with restricted pathname access, a seccomp
   trace event sends `connect` and `bind` decisions to the helper. Read a
-  bounded `sockaddr_un`. Reject malformed, relative and abstract addresses.
+  bounded `sockaddr_un`. This check compares the requested name. It cannot
+  bind an offline grant to the socket the kernel resolves. Never use it
+  as a fallback for an offline grant. Reject malformed, relative and abstract addresses.
   Deny standalone datagram and sequenced-packet endpoints. Mask socket flags
   before comparing types. See the [local IPC contract](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md).
 - Direct access retains host networking only when the effective IP policy
