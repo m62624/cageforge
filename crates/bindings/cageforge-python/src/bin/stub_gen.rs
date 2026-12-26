@@ -33,6 +33,23 @@ fn main() -> pyo3_stub_gen::Result<()> {
         "class CageforgeError(builtins.Exception):\n    r\"\"\"\n    Base class for errors raised by Cageforge.\n    \"\"\"\n    ...",
         "class CageforgeError(builtins.Exception):\n    r\"\"\"\n    Base class for errors raised by Cageforge.\n    \"\"\"\n    diagnostic_json: typing.Optional[builtins.str]",
     );
+    // PyO3 exposes these constants on a native class. It has no Enum.name or Enum.value.
+    let mut stub = stub
+        .replace(
+            "class OwnerDirectoryPolicy(enum.Enum):",
+            "class OwnerDirectoryPolicy:",
+        )
+        .replace(
+            "EXCLUSIVE_WRITE = ...",
+            "EXCLUSIVE_WRITE: typing.ClassVar[OwnerDirectoryPolicy]",
+        )
+        .replace(
+            "EXCLUSIVE_ACCESS = ...",
+            "EXCLUSIVE_ACCESS: typing.ClassVar[OwnerDirectoryPolicy]",
+        );
+    if !stub.contains("enum.") {
+        stub = stub.replace("import enum\n", "");
+    }
     let stub = format!("{}\n", stub.trim_end());
     std::fs::write(target, stub)?;
     println!("wrote {}", target.display());

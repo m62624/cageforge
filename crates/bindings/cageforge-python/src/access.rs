@@ -362,6 +362,11 @@ impl LaunchRequest {
         Ok(LaunchGrant { inner })
     }
 
+    /// Return True if Cageforge verified the executable. The profile still limits the scope.
+    fn can_remember(&self) -> PyResult<bool> {
+        Ok(self.inner.command().map_err(runtime_error)?.can_remember())
+    }
+
     fn argv(&self) -> PyResult<Vec<String>> {
         let command = self
             .inner
@@ -411,5 +416,17 @@ impl LaunchRequest {
 impl LaunchGrant {
     pub(super) fn new(inner: Grant) -> Self {
         Self { inner }
+    }
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl LaunchGrant {
+    /// Read the scope before launch. Values are launch, session and persistent.
+    fn scope(&self, py: Python<'_>) -> PyResult<&'static str> {
+        Ok(py
+            .detach(|| self.inner.launch_scope())
+            .map_err(runtime_error)?
+            .as_str())
     }
 }

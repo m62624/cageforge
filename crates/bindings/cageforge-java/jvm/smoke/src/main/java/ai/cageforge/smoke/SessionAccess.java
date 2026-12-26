@@ -61,12 +61,19 @@ public final class SessionAccess {
             try (var request = session.command(argv).request().path(reports, Access.READ).build();
                  var grant = host.approve(request, PermissionScope.LAUNCH)) {
                 if (request.getReason() != null || !argv.equals(request.getArgv())) throw new AssertionError();
+                if (!request.canRemember() || !"launch".equals(grant.getScope())) throw new AssertionError();
                 String review = request.getReviewJson();
                 if (!review.contains("\"target\":\"command\"") || !review.contains("\"proposed\"")
                         || review.contains("\"reason\"")) throw new AssertionError(review);
                 var result = request.run(grant);
                 if (result.getExitCode() != 0 || !new String(result.getStdout()).trim().equals("verified")) {
                     throw new AssertionError("approved read failed");
+                }
+                try {
+                    grant.getScope();
+                    throw new AssertionError("scope returned for a consumed grant");
+                } catch (CageforgePermissionException expected) {
+                    if (!expected.getMessage().contains("approval_grant_used")) throw expected;
                 }
                 try {
                     request.run(grant);

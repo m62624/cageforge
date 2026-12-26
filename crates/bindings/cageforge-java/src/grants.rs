@@ -341,7 +341,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionGrantScope
     grant: jlong,
 ) -> jstring {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Permission, |env| {
-        let scope = format!("{:?}", grant_ref(grant)?.scope()).to_lowercase();
+        let scope = grant_ref(grant)?.scope().as_str();
         Ok(env.new_string(scope)?.into_raw())
     })
 }
@@ -489,7 +489,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionStoreListP
                 entry.tool_version.clone(),
                 entry.platform.as_str().to_owned(),
                 entry.architecture.clone(),
-                format!("{:?}", entry.scope).to_lowercase(),
+                entry.scope.as_str().to_owned(),
                 entry.issued_at.to_string(),
                 entry
                     .expires_at

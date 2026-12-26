@@ -690,6 +690,15 @@ impl ProcessCapability {
 }
 
 impl PermissionScope {
+    /// Return the stable label that [`Self::parse`] accepts.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Launch => "launch",
+            Self::Session => "session",
+            Self::Persistent => "persistent",
+        }
+    }
+
     /// Parses the stable host-facing scope label.
     pub fn parse(value: &str) -> Result<Self, PermissionError> {
         match value {

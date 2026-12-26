@@ -2,7 +2,6 @@
 # ruff: noqa: E501, F401, F403, F405
 
 import builtins
-import enum
 import os
 import pathlib
 import typing
@@ -395,7 +394,10 @@ class LaunchBuilder:
 
 @typing.final
 class LaunchGrant:
-    ...
+    def scope(self) -> builtins.str:
+        r"""
+        Read the scope before launch. Values are launch, session and persistent.
+        """
 
 @typing.final
 class LaunchRequest:
@@ -409,6 +411,10 @@ class LaunchRequest:
     def narrow(self, filesystem: typing.Sequence[tuple[builtins.str, builtins.str]], network: typing.Sequence[builtins.str]) -> LaunchRequest: ...
     def with_expiry(self, expires_at: builtins.int) -> LaunchRequest: ...
     def _approve(self, scope: builtins.str) -> LaunchGrant: ...
+    def can_remember(self) -> builtins.bool:
+        r"""
+        Return True if Cageforge verified the executable. The profile still limits the scope.
+        """
     def argv(self) -> builtins.list[builtins.str]: ...
     def run(self, grant: LaunchGrant) -> Output: ...
     def spawn(self, grant: LaunchGrant, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess: ...
@@ -845,15 +851,15 @@ class WindowsSetupStatus:
         """
 
 @typing.final
-class OwnerDirectoryPolicy(enum.Enum):
+class OwnerDirectoryPolicy:
     r"""
     Access required on the directory being inspected.
     """
-    EXCLUSIVE_WRITE = ...
+    EXCLUSIVE_WRITE: typing.ClassVar[OwnerDirectoryPolicy]
     r"""
     Other accounts may read and traverse the directory.
     """
-    EXCLUSIVE_ACCESS = ...
+    EXCLUSIVE_ACCESS: typing.ClassVar[OwnerDirectoryPolicy]
     r"""
     Only trusted principals may access the directory.
     """

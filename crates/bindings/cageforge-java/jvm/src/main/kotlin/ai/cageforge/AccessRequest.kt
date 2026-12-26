@@ -82,6 +82,9 @@ class SessionGrant private constructor(id: Long) : AccessHandle(id) {
 
 /** Only the reviewed launch can consume this grant. */
 class LaunchGrant private constructor(id: Long) : AccessHandle(id) {
+    /** Read the scope before launch. Values are launch, session and persistent. */
+    val scope: String get() = useNative(NativeBridge::nativeLaunchScope)
+
     internal companion object {
         @JvmSynthetic
         fun fromHandle(id: Long): LaunchGrant = LaunchGrant(id)
@@ -129,6 +132,9 @@ class Output(
 /** A grant for this invocation does not change the session policy. */
 class LaunchRequest internal constructor(id: Long) : AccessRequest<LaunchRequest>(id, ::LaunchRequest) {
     val argv: List<String> get() = fields(3)
+
+    /** True if Cageforge verified the executable. The profile still limits the scope. */
+    fun canRemember(): Boolean = useNative(NativeBridge::nativeCanRemember)
 
     fun run(grant: LaunchGrant): Output = useNative { request -> grant.useNative { NativeBridge.nativeRun(request, it) } }
 

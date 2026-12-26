@@ -792,12 +792,16 @@ def verify_session_access(directory: Path, backend: str) -> None:
     ):
         read(session, False)
         one = session.command(argv).request().path(reports, Access.READ).reason(None).build()
+        assert one.can_remember()
         assert one.argv() == argv and one.reason() is None
         review = json.loads(one.review_json())
         assert review["target"] == "command" and "reason" not in review
         assert review["profile"] == "access" and review["base"] != review["proposed"]
         grant = host.approve(one, PermissionScope.LAUNCH)
+        assert grant.scope() == "launch"
         output = one.run(grant)
+        with pytest.raises(CageforgePermissionError, match="approval_grant_used"):
+            grant.scope()
         assert output.exit_code == 0 and output.stdout.strip() == b"verified"
         try:
             one.run(grant)

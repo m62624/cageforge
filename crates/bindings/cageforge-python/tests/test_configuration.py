@@ -32,6 +32,15 @@ mode = "disabled"
 """
 
 
+def test_text_options_accept_one_known_value() -> None:
+    assert Access("read-write") is Access.READ_WRITE
+    assert SystemPaths("standard") is SystemPaths.STANDARD
+    assert Temp("private") is Temp.PRIVATE
+    for option in (Access, SystemPaths, Temp):
+        with pytest.raises(ValueError):
+            option("unknown")
+
+
 def test_profile_resolution_and_composition() -> None:
     assert Cageforge.profile_names(CONFIG) == ["read-only"]
     Cageforge.check_toml(CONFIG, context=RuntimeContext(Path.cwd()))

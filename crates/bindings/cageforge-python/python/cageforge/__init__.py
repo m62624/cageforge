@@ -67,7 +67,14 @@ from ._cageforge import (
 )
 
 
-class Access(str, Enum):
+class _StringOption(str, Enum):
+    """Each option takes one text value on all supported Python versions."""
+
+    def __new__(cls, value: str) -> Self:
+        return str.__new__(cls, value)
+
+
+class Access(_StringOption):
     """Access for one file or directory."""
 
     READ = "read"
@@ -175,14 +182,14 @@ class PermissionStore:
         self.close()
 
 
-class SystemPaths(str, Enum):
+class SystemPaths(_StringOption):
     """Read-only system sets. Pass system_paths for a custom set."""
 
     STANDARD = "standard"
     MINIMAL = "minimal"
 
 
-class Temp(str, Enum):
+class Temp(_StringOption):
     """Private storage lasts for one session or one standalone command."""
 
     DISABLED = "disabled"

@@ -235,7 +235,7 @@ impl PermissionStore {
                         tool_version: entry.tool_version.clone(),
                         platform: entry.platform.as_str().to_owned(),
                         architecture: entry.architecture.clone(),
-                        scope: format!("{:?}", entry.scope).to_lowercase(),
+                        scope: entry.scope.as_str().to_owned(),
                         issued_at: entry.issued_at,
                         expires_at: entry.expires_at,
                     })
@@ -301,7 +301,7 @@ impl PermissionGrant {
 
     /// Returns the grant lifetime as `launch`, `session`, or `persistent`.
     fn scope(&self) -> PyResult<String> {
-        Ok(format!("{:?}", grant_inner(self)?.scope()).to_lowercase())
+        Ok(grant_inner(self)?.scope().as_str().to_owned())
     }
 
     /// Returns the optional Unix expiration timestamp.
