@@ -37,7 +37,7 @@ cageforge-policy.workspace = true
 cageforge-policy-compose.workspace = true
 getrandom.workspace = true
 libc.workspace = true
-block2.workspace = true
+block2 = "0.6.2"
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
@@ -47,7 +47,6 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync"
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 cageforge-config.workspace = true
 cageforge-permissions.workspace = true
-tempfile.workspace = true
 
 [lints]
 workspace = true

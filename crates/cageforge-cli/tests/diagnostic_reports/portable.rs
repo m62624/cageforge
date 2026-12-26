@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use cageforge::{
-    AccessMode, BackendDiagnostic, CommandError, CompositionBoundary, CompositionError,
+    Access, BackendDiagnostic, CommandError, CompositionBoundary, CompositionError,
     EnvironmentBase, PermissionError, PermissionMode, PlatformError, PolicyError, PreflightError,
 };
 use cageforge_cli::CliError;
@@ -115,7 +115,7 @@ fn policy_variants_have_named_reports() {
         (
             "policy_unsupported_glob_access",
             E::UnsupportedGlobAccess {
-                access: AccessMode::Read,
+                access: Access::Read,
             },
         ),
         (
@@ -281,7 +281,7 @@ fn lexical_path_and_runtime_input_reports_preserve_the_owner() {
         let wrapped = RuntimeInputError::from(error);
         let report = wrapped.diagnostic_report();
         let mut expected = direct;
-        expected.field = Some("workspace_roots".to_owned());
+        expected.field = Some("filesystem.paths".to_owned());
         assert_eq!(report, expected);
         assert!(
             std::error::Error::source(&wrapped)

@@ -17,6 +17,42 @@ use crate::PackagedNativeResource;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum RunError {
+    /// The owning session no longer accepts commands.
+    #[error("the session has shut down")]
+    SessionClosed,
+    /// Graceful close is still waiting for accepted commands.
+    #[error("the session is closing; retry close or call shutdown")]
+    CloseTimeout,
+    /// The session has advanced since this command was prepared.
+    #[error("the session policy changed; prepare a new request")]
+    StaleRequest,
+    /// The requested lifetime is incompatible with the target or host policy.
+    #[error("select a permission scope allowed for this request")]
+    ScopeMismatch,
+    /// A new rule conflicts with the existing policy.
+    #[error("the requested access conflicts with the sandbox policy")]
+    AccessConflict,
+    /// A grant belongs to a different command or session.
+    #[error("the grant belongs to a different request")]
+    ForeignGrant,
+    /// The host did not approve the request.
+    #[error("the host declined the request")]
+    ApprovalDenied,
+    /// The host withdrew the pending request.
+    #[error("the request was cancelled")]
+    ApprovalCancelled,
+    /// A single-use decision has already been applied.
+    #[error("the grant has already been used")]
+    GrantUsed,
+    /// An absolute executable path did not resolve at the initial review.
+    #[error("the program was not found. Check the executable path before approval.")]
+    ApprovalProgramNotFound,
+    /// An exact target could not be verified again.
+    #[error("the approved object changed; review the request again")]
+    TargetChanged,
+    /// The host cannot read or update its persistent approval store.
+    #[error(transparent)]
+    PermissionStore(#[from] crate::StoreError),
     /// Native helper authentication failed.
     #[error(transparent)]
     Helpers(#[from] crate::HelperError),
@@ -64,8 +100,18 @@ pub enum RunError {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RuntimeInputError {
-    /// Lexical validation of a workspace root failed.
-    #[error("workspace root: {0}")]
+    /// The selected Windows engine cannot enforce the resolved profile.
+    #[cfg(target_os = "windows")]
+    #[error(transparent)]
+    Windows(Box<crate::WindowsBackendError>),
+    /// A path grant would apply to a drive or filesystem root.
+    #[error("Select a directory below the filesystem root.")]
+    FilesystemRoot,
+    /// A user rule could change a file in the selected system set.
+    #[error("Select a writable directory outside the read-only system paths.")]
+    SystemWrite,
+    /// A relative permission path could not be resolved against the host base.
+    #[error("filesystem path: {0}")]
     WorkspaceRoot(#[from] cageforge_path::PathResolutionError),
     /// The caller's runtime context failed a policy input invariant.
     #[error("runtime context: {0}")]
@@ -129,18 +175,6 @@ pub enum PreflightAccessError {
     EscalationDisabled,
 }
 
-/// Failure to locate a required native resource in a binding package.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum NativeResourceError {
-    /// The required package entry could not be identified as a regular file.
-    #[error("A required packaged native resource is unavailable.")]
-    Unavailable {
-        /// The known package resource, not a caller-supplied path.
-        resource: PackagedNativeResource,
-    },
-}
-
 /// Failure to construct the native backend selected for this host.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -159,14 +193,70 @@ pub enum NativeSandboxError {
     },
 }
 
+/// Failure to locate a required native resource in a binding package.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum NativeResourceError {
+    /// The required package entry could not be identified as a regular file.
+    #[error("A required packaged native resource is unavailable.")]
+    Unavailable {
+        /// The known package resource, not a caller-supplied path.
+        resource: PackagedNativeResource,
+    },
+}
+
+impl RunError {
+    /// Return stable diagnostics for authorization and session failures.
+    /// User text, program arguments and environment values are omitted.
+    pub fn approval_diagnostic(&self) -> Option<DiagnosticReport> {
+        let code = match self {
+            Self::Approval(error) => return Some(error.diagnostic_report()),
+            Self::Preflight(error) => return Some(error.diagnostic_report()),
+            Self::PermissionStore(error) => return Some(crate::store_diagnostic_report(error)),
+            Self::SessionClosed => "session_closed",
+            Self::CloseTimeout => "session_close_timeout",
+            Self::StaleRequest => "approval_stale_request",
+            Self::ScopeMismatch => "approval_scope_mismatch",
+            Self::AccessConflict => "approval_access_conflict",
+            Self::ForeignGrant => "approval_foreign_grant",
+            Self::ApprovalDenied => "approval_denied",
+            Self::ApprovalCancelled => "approval_cancelled",
+            Self::GrantUsed => "approval_grant_used",
+            Self::ApprovalProgramNotFound => "approval_program_not_found",
+            Self::TargetChanged => "approval_target_changed",
+            _ => return None,
+        };
+        Some(DiagnosticReport::new(
+            DiagnosticCategory::Permission,
+            code,
+            DiagnosticStage::Authorize,
+            self.to_string(),
+        ))
+    }
+}
+
 impl RuntimeInputError {
-    /// Returns the owning domain's portable report, with the workspace field
-    /// attached only when that operation actually identified it.
+    /// Return the owning domain's report with the affected policy field.
     pub fn diagnostic_report(&self) -> DiagnosticReport {
         match self {
+            #[cfg(target_os = "windows")]
+            Self::Windows(source) => source.diagnostic_report(),
+            Self::FilesystemRoot | Self::SystemWrite => {
+                let mut report = DiagnosticReport::new(
+                    DiagnosticCategory::Configuration,
+                    match self {
+                        Self::FilesystemRoot => "filesystem_root_grant",
+                        _ => "system_path_write",
+                    },
+                    DiagnosticStage::ConfigResolve,
+                    self.to_string(),
+                );
+                report.field = Some("filesystem.paths".to_owned());
+                report
+            }
             Self::WorkspaceRoot(source) => {
                 let mut report = source.diagnostic_report();
-                report.field = Some("workspace_roots".to_owned());
+                report.field = Some("filesystem.paths".to_owned());
                 report
             }
             Self::Policy(source) => source.diagnostic_report(),

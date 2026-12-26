@@ -6,7 +6,7 @@ A file can contain several profiles. Use a file from a trusted source.
 
 ## Search a log
 
-Use the directory from the [first CLI example](https://github.com/m62624/cageforge#start-with-the-cli).
+Use the directory from the [first CLI example](https://github.com/m62624/cageforge/blob/main/README.md#start-with-the-cli).
 If you start here, create an empty directory. Save these three lines as `job.log` in that directory.
 
 ```text
@@ -17,7 +17,9 @@ stop
 
 Save [log.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml) in the same directory.
 Use the **Raw** button on GitHub to get the file contents.
-On Windows, check the path to `findstr.exe` and the [pipe setting](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#first-launch-and-local-ipc).
+On Windows, this profile selects ACL to close standard input. Check the path to
+`findstr.exe` and the [pipe setting](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#first-launch-and-local-ipc).
+If ACL is missing, run `cageforge-cli setup install --windows-backend acl`.
 Open a terminal in the directory.
 
 ```sh
@@ -40,12 +42,13 @@ Restore `error` before you use the library examples.
 | Field | Effect in this example |
 | --- | --- |
 | `default_profile` | The CLI uses `errors` unless you select another profile with `--profile`. |
-| `workspace_roots` | The dot selects the directory where you start the CLI. Moving the TOML file does not move the workspace. |
-| `filesystem.rules` | Two read rules give the command its system files and the workspace. The program can read other files in that workspace too. |
+| `filesystem.system` | Select read-only system tools and libraries. |
+| `filesystem.paths` | The rule for `.` lets the program read the launch directory. |
 | `network.mode` | The program cannot make IP connections. |
 | `command` | The program gets each item in `args` as a separate argument. `stdin = "null"` prevents it from reading your terminal. |
 | `platforms.windows` | Only Windows uses the changes in this section. The common rules still apply. |
 
+Set `description` on each profile to describe its use in one line of up to 160 characters.
 A file can omit the command. Supply the program and its arguments after `--`.
 This also replaces a command in the file. The permissions and time limit still apply.
 For [multiple profiles](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/profile-inheritance.toml), `inherits` selects parent profiles.
@@ -53,37 +56,57 @@ Cageforge applies the selected system's settings after inheritance.
 
 ## Paths and selectors
 
-Use the smallest scope that contains the required files.
-An omitted filesystem section gives an empty restricted policy.
-A declared workspace needs a rule before the command can read it.
+Select one file or directory per rule. The CLI resolves relative paths from the launch directory.
+The location of the TOML file and the command's working directory do not change that base.
+Arguments do not grant access. Cageforge rejects grants to a volume root.
 
-| Target | Use |
+| Rule | Effect |
 | --- | --- |
-| `minimal` | System files for the runtime |
-| `workspace-root` | Each declared workspace |
-| `workspace` | A path relative to a workspace, such as `out` |
-| `absolute` | One full path to a file or directory |
-| `tmpdir` or `slash-tmp` | The system temporary directory or the Unix `/tmp` mapping |
-| `workspace-glob` or `absolute-glob` | A pattern for a deny rule |
-| `root` | The whole root that the host supplies |
+| `{ path = ".", access = "read" }` | Read the project. |
+| `{ path = "target", access = "read-write" }` | Create, change and delete build files. |
+| `{ path = "secrets" }` | Deny this directory and all descendants. |
+| `{ glob = "**/*.secret", access = "deny" }` | Deny matching files on a backend that supports globs. |
+
+An explicit deny always wins. Omitted access means deny.
+Set `temp = "private"` under `filesystem` for isolated writable storage.
+Programs can find it through `TEMP`, `TMP` or `TMPDIR`.
+A tool that ignores these variables might need `{ path = "/tmp", access = "read-write" }` instead.
+That rule also exposes other files in the shared directory.
+See [private-temp.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/private-temp.toml). The example uses ACL on Windows.
+MXC requires `unix_socket_mode = "enabled"` for any writable path, including private temp.
+Use ACL for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+The IP network can stay disabled.
 
 Use paths for the selected system. For Windows, use forward slashes or single-quoted TOML strings.
 See the [Unix](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/platform-targets-unix.toml) and [Windows](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/platform-targets-windows.toml) path references.
 
-### The `minimal` selector
+### Read-only system files
 
-The host supplies actual paths. A `minimal` read rule gives access to those paths.
+Use `system = "minimal"` for the smaller set below.
 
-| System | Default runtime | Additional files to check |
+| System | Minimal runtime | Additional files to check |
 | --- | --- | --- |
 | Linux | `/usr`, `/bin`, `/lib` and `/lib64` when present | Certificates under `/etc` or a tool installed under `/opt` |
-| macOS | `/usr` and the system libraries and frameworks that Seatbelt permits | Executables and libraries outside the system runtime |
+| macOS | `/usr/bin` and the system libraries and frameworks that Seatbelt permits | Executables and libraries outside the system runtime |
 | Windows | The CLI uses `%SystemRoot%\System32` | Application DLLs and settings outside System32 |
 
-For a nonstandard Windows installation, give the Python or JVM context the actual System32 path.
+On Windows, Cageforge reads the system paths from Windows APIs.
 For a custom Rust backend, supply the paths in `PathResolutionContext`.
 
 ## Additional files and runtime directories
+
+The default `system = "standard"` includes system tools and libraries.
+Use `system = ["/usr/bin", "/usr/lib", "/lib"]` to replace all optional paths.
+Use `system = []` to clear them. Check that your program still has its loader and libraries.
+Repeat `--system-path PATH` for a custom set on the command line.
+To keep the defaults and add a dependency, give it a separate `read` rule.
+On Linux, `standard` adds the loader settings, time zone, OS release, `/sbin`, TLS certificates and available Nix system paths.
+On macOS, `standard` includes system tools, frameworks, and library directories under `/opt/homebrew` and `/usr/local`.
+The fixed Seatbelt rules for system commands and the loader also apply to `custom`. Set `executable_roots` separately.
+Windows Standard includes System32, SysWOW64, .NET, fonts, WinSxS, globalization, system resources and both Program Files trees.
+In `[profiles.NAME.platforms.windows]` set `backend = "auto"`, `"mxc"` or `"acl"`.
+Auto selects MXC on a supported host. Only ACL supports filesystem glob rules.
+On Windows, include System32 in a custom runtime. Avoid broad grants to temporary directories.
 
 Use the [three-system example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/additional-runtime-paths.toml) to add a path.
 Replace the example path with an existing path on your system.
@@ -119,17 +142,23 @@ A host name without a port permits all ports on that host.
 A gateway limit controls resources such as connection time. It does not grant access.
 Use [direct access](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/direct-network.toml) only if the program can contact any destination, including local services.
 
+On Windows, compare the profiles in [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml).
+Use `cageforge-cli setup install --windows-backend both` to try both proxy profiles on an MXC host.
+Use `mxc-proxy` for a client you start directly. Use `acl-proxy` for a program that starts a network helper.
+
 ### First launch and local IPC
 
 [Local communication](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/local-ipc-platforms.toml) has separate rules from IP access.
 
-- On Linux, an offline Unix socket needs a visible path and Landlock ABI 9 with socket support.
-  Other offline commands can run without this feature.
+- On Linux, run `cageforge-cli doctor` to check [offline Unix socket support](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#linux-sockets).
+  Each grant needs a visible path and Landlock `RESOLVE_UNIX`. Omit `unix_sockets` if the command needs no sockets.
 - On macOS, list the Unix socket paths the command needs.
 - On Windows, `windows_named_pipe_mode = "os_policy"` lets Windows control named pipes.
   The sandbox token and each pipe's permissions determine access.
   The backend refuses strict isolation. A list of individual pipe names is invalid.
-  Networked profiles also need OS control of pathname sockets and
+  For MXC write access, set `unix_socket_mode = "enabled"` in the Windows network section.
+  This delegates pathname sockets to Windows. The IP policy stays separate.
+  ACL networked profiles also need OS control of pathname sockets and
   [process isolation support](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access).
 
 ## Command settings
@@ -143,6 +172,10 @@ Set `stdin = "null"` under `command.stdio` to give the child end-of-file.
 This setting also applies when you replace the program.
 The CLI can still ask for approval. It forwards standard output and error to the terminal.
 Without this setting, the CLI connects the child to its own input.
+
+On Windows, MXC requires all three streams to inherit together or none of them.
+The CLI examples with closed input select ACL to keep terminal output.
+Run `cageforge-cli setup install --windows-backend acl` before you use them.
 
 Library requests start with closed input and separate output pipes.
 Select `stdin = "pipe"` to send data. Close the pipe after the last byte.
@@ -160,16 +193,17 @@ outside the sandbox. A changed identity or permission set requires a new decisio
 Keep grants separate from TOML.
 See [how to look up and save a grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application) in a host application.
 
-### Requesting additional access for a new sandbox
+### Requesting access for a command or a session
 
-Use an [on-demand profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml) with a host application.
-The host asks for more access, obtains a grant and starts a new sandbox.
-The original process keeps its original permissions.
-The CLI supports preflight approval. It can preview an on-demand profile but cannot run it.
-See the [relaunch methods](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#binding-contract) for Rust, Python and the JVM.
+Use an [on-demand profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml)
+to run commands within the policy and ask for additions. A host can approve
+a new command or extend one session. Existing processes keep their rights.
+The CLI can request access for one command with `--request-read PATH`,
+`--request-read-write PATH` or `--request-net DOMAIN`.
+See [approval scopes](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#binding-contract).
 
 ## Use the profile in an application
 
-Continue with [Rust](https://docs.rs/cageforge/latest/cageforge/#reuse-a-policy), [Python](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/README.md)
+Continue with [Rust](https://docs.rs/cageforge/latest/cageforge/#run-a-command), [Python](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/README.md)
 or [Java and Kotlin](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/README.md).
 For all fields, use `cageforge-cli schema` or the [configuration reference](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md).

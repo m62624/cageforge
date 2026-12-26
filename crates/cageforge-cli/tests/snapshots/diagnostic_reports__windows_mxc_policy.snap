@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_mxc_policy] MXC requires existing scope paths.
+  stage: prepare backend
+  platform: windows
+  operation: prepare_policy
+  decision source: unknown
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "windows_mxc_policy",
+  "decision_source": "unknown",
+  "message": "MXC requires existing scope paths.",
+  "operation": "prepare_policy",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

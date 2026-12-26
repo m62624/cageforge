@@ -9,6 +9,7 @@ use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::thread;
@@ -756,8 +757,33 @@ fn find_in_search_paths(
     })
 }
 
+/// Restrict inheritance in the child before applying the approved file mappings.
+/// Keep descriptors open until exec so the launcher can still remap them and
+/// Rust can report an exec failure. Never edit the parent's descriptor flags.
+#[allow(unsafe_code)]
+pub(crate) fn restrict_inheritance(command: &mut Command) {
+    // SAFETY: after fork this callback uses only a raw system call and
+    // reads errno on failure. It captures no state and does not allocate.
+    unsafe {
+        command.pre_exec(|| {
+            let result = libc::syscall(
+                libc::SYS_close_range,
+                3_u32,
+                u32::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            );
+            if result == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
 fn run_probe(path: &Path, args: &[&str], timeout: Duration) -> Result<ProbeOutput, ProbeError> {
-    let mut child = Command::new(path)
+    let mut command = Command::new(path);
+    restrict_inheritance(&mut command);
+    let mut child = command
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

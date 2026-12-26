@@ -1,0 +1,11 @@
+---
+source: crates/cageforge-cli/src/execution.rs
+expression: "setup_plan(Acl, true, names())"
+---
+Cageforge Windows setup: ACL
+MXC is unavailable on this host. Cageforge selected ACL.
+Cageforge creates or reuses two local Windows accounts for its ACL backend.
+  CgfOff_0123456789ab (Offline and Proxy)
+  CgfOn_0123456789ab (Direct)
+To remove the installation and both accounts, run
+  cageforge-cli setup uninstall

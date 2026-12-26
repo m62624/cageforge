@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawConfig {
     #[serde(default)]
+    /// Select this profile when the caller omits the name. Order has no effect.
     pub(crate) default_profile: Option<String>,
     #[serde(default)]
     pub(crate) profiles: BTreeMap<String, RawProfile>,
@@ -28,12 +29,12 @@ pub(crate) struct RawConfig {
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawProfile {
+    /// One line of text. Use up to 160 Unicode characters.
     #[serde(default)]
+    #[schemars(length(max = 160))]
     pub(crate) description: Option<String>,
     #[serde(default)]
     pub(crate) inherits: Vec<String>,
-    #[serde(default)]
-    pub(crate) workspace_roots: BTreeMap<String, bool>,
     pub(crate) filesystem: Option<RawFilesystem>,
     pub(crate) network: Option<RawNetwork>,
     pub(crate) local_ipc: Option<RawLocalIpc>,
@@ -48,30 +49,17 @@ pub(crate) struct RawProfile {
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawPlatformProfile {
+    pub(crate) backend: Option<RawWindowsBackend>,
+    /// One line of text. Use up to 160 Unicode characters.
     #[serde(default)]
+    #[schemars(length(max = 160))]
     pub(crate) description: Option<String>,
-    #[serde(default)]
-    pub(crate) workspace_roots: BTreeMap<String, bool>,
     pub(crate) filesystem: Option<RawFilesystem>,
     pub(crate) network: Option<RawNetwork>,
     pub(crate) local_ipc: Option<RawLocalIpc>,
     pub(crate) command: Option<RawCommand>,
     pub(crate) approval: Option<RawApproval>,
     pub(crate) runtime: Option<RawRuntime>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
-pub(crate) struct RawFilesystem {
-    pub(crate) mode: Option<RawFilesystemMode>,
-    #[schemars(range(min = 1))]
-    pub(crate) glob_scan_max_depth: Option<usize>,
-    #[serde(default)]
-    pub(crate) additional_protected_paths: Vec<String>,
-    pub(crate) security: Option<RawFilesystemSecurity>,
-    #[serde(default)]
-    pub(crate) rules: Vec<RawFilesystemRule>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
@@ -89,17 +77,20 @@ pub(crate) struct RawNetwork {
     pub(crate) unix_sockets: Vec<RawUnixSocketRule>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
-pub(crate) struct RawFilesystemRule {
-    pub(crate) target: RawFilesystemTarget,
-    pub(crate) path: Option<String>,
-    pub(crate) pattern: Option<String>,
-    pub(crate) access: RawAccessMode,
-    pub(crate) missing_path: Option<RawMissingPathBehavior>,
+pub(crate) struct RawFilesystem {
+    pub(crate) mode: Option<RawFilesystemMode>,
+    #[schemars(range(min = 1))]
+    pub(crate) glob_scan_max_depth: Option<usize>,
     #[serde(default)]
-    pub(crate) read_only_subpaths: Vec<RawSelector>,
+    pub(crate) additional_protected_paths: Vec<String>,
+    pub(crate) security: Option<RawFilesystemSecurity>,
+    #[serde(default)]
+    pub(crate) paths: Vec<RawFilesystemRule>,
+    pub(crate) system: Option<RawSystemPaths>,
+    pub(crate) temp: Option<RawTemp>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
@@ -142,9 +133,14 @@ pub(crate) struct RawCommand {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
-pub(crate) struct RawSelector {
-    pub(crate) target: RawFilesystemTarget,
+pub(crate) struct RawFilesystemRule {
     pub(crate) path: Option<String>,
+    pub(crate) glob: Option<String>,
+    #[serde(default)]
+    pub(crate) access: RawAccessMode,
+    pub(crate) missing_path: Option<RawMissingPathBehavior>,
+    #[serde(default)]
+    pub(crate) read_only_subpaths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
@@ -213,6 +209,13 @@ pub(crate) struct RawTimeout {
     pub(crate) milliseconds: Option<u64>,
 }
 
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub(crate) enum RawSystemPaths {
+    Builtin(RawSystemSet),
+    Custom(Vec<String>),
+}
+
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum RawFilesystemMode {
@@ -221,25 +224,12 @@ pub(crate) enum RawFilesystemMode {
     External,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-pub(crate) enum RawFilesystemTarget {
-    Absolute,
-    Workspace,
-    WorkspaceRoot,
-    Root,
-    Minimal,
-    Tmpdir,
-    SlashTmp,
-    AbsoluteGlob,
-    WorkspaceGlob,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
 pub(crate) enum RawAccessMode {
     Read,
-    Write,
+    ReadWrite,
+    #[default]
     Deny,
 }
 
@@ -334,6 +324,28 @@ pub(crate) struct RawRuntime {
     pub(crate) executable_roots: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum RawWindowsBackend {
+    Auto,
+    Mxc,
+    Acl,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum RawSystemSet {
+    Minimal,
+    Standard,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum RawTemp {
+    Disabled,
+    Private,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
@@ -356,4 +368,32 @@ pub(crate) struct RawFilesystemSecurity {
 #[serde(rename_all = "lowercase")]
 pub(crate) enum RawRelayByteLimitMode {
     Unlimited,
+}
+
+impl RawProfile {
+    pub(crate) fn description_for(&self, platform: Option<PlatformId>) -> Option<&str> {
+        platform
+            .and_then(|id| self.platforms.get(&id))
+            .and_then(|overlay| overlay.description.as_deref())
+            .or(self.description.as_deref())
+    }
+}
+
+impl From<&RawSystemPaths> for cageforge_policy::SystemPaths {
+    fn from(value: &RawSystemPaths) -> Self {
+        match value {
+            RawSystemPaths::Builtin(RawSystemSet::Minimal) => Self::Minimal,
+            RawSystemPaths::Builtin(RawSystemSet::Standard) => Self::Standard,
+            RawSystemPaths::Custom(paths) => Self::custom(paths),
+        }
+    }
+}
+
+impl From<RawTemp> for cageforge_policy::Temp {
+    fn from(value: RawTemp) -> Self {
+        match value {
+            RawTemp::Private => Self::Private,
+            RawTemp::Disabled => Self::Disabled,
+        }
+    }
 }

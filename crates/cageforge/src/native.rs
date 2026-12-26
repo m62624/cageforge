@@ -9,7 +9,7 @@ use cageforge_backend_api::{
     DiagnosticReport, DiagnosticStage, SandboxExecutionError,
 };
 
-use crate::{DynSandbox, NativeResourceError, NativeSandboxError};
+use crate::{Backend, NativeResourceError, NativeSandboxError};
 
 /// Configuration of the backend selected for the compilation target.
 #[cfg(target_os = "linux")]
@@ -449,7 +449,7 @@ fn find_error_source<'a, T: Error + 'static>(error: &'a (dyn Error + 'static)) -
 /// `WindowsSetup::install` is an explicit preceding step; this function only
 /// verifies the existing setup. Each subsequent `launch` creates an
 /// independent sandbox boundary.
-pub fn native_sandbox() -> Result<Box<dyn DynSandbox>, NativeSandboxError> {
+pub fn native_sandbox() -> Result<Box<dyn Backend>, NativeSandboxError> {
     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     {
         native_sandbox_with(NativeSandboxConfig::new())
@@ -465,7 +465,7 @@ pub fn native_sandbox() -> Result<Box<dyn DynSandbox>, NativeSandboxError> {
 #[cfg(target_os = "linux")]
 pub fn native_sandbox_with(
     config: NativeSandboxConfig,
-) -> Result<Box<dyn DynSandbox>, NativeSandboxError> {
+) -> Result<Box<dyn Backend>, NativeSandboxError> {
     let backend = cageforge_linux::LinuxBackend::new(config).map_err(|source| {
         NativeSandboxError::Initialization {
             source: Box::new(source),
@@ -480,7 +480,7 @@ pub fn native_sandbox_with(
 #[cfg(target_os = "windows")]
 pub fn native_sandbox_with(
     config: NativeSandboxConfig,
-) -> Result<Box<dyn DynSandbox>, NativeSandboxError> {
+) -> Result<Box<dyn Backend>, NativeSandboxError> {
     let backend = cageforge_windows::WindowsBackend::new(config).map_err(|source| {
         NativeSandboxError::Initialization {
             source: Box::new(source),
@@ -493,7 +493,7 @@ pub fn native_sandbox_with(
 #[cfg(target_os = "macos")]
 pub fn native_sandbox_with(
     config: NativeSandboxConfig,
-) -> Result<Box<dyn DynSandbox>, NativeSandboxError> {
+) -> Result<Box<dyn Backend>, NativeSandboxError> {
     let backend = cageforge_macos::MacosBackend::new(config).map_err(|source| {
         NativeSandboxError::Initialization {
             source: Box::new(source),
@@ -504,12 +504,28 @@ pub fn native_sandbox_with(
 
 /// Constructs the native backend from a trusted package directory.
 /// Linux selects system Bubblewrap first and uses a 300-second default
-/// timeout. Windows verifies the installed setup without elevating.
+/// timeout. Windows selects its backend automatically.
 /// The directory must be absolute and contain no parent components.
 pub fn packaged_sandbox(
     native_directory: &std::path::Path,
     network_gateway: crate::GatewayConfig,
-) -> Result<Box<dyn DynSandbox>, NativeSandboxError> {
+) -> Result<Box<dyn Backend>, NativeSandboxError> {
+    packaged_sandbox_with_backend(
+        native_directory,
+        network_gateway,
+        crate::WindowsBackendMode::Auto,
+    )
+}
+
+/// Uses the profile's Windows engine selection for packaged language bindings.
+/// On other platforms the Windows setting has no effect.
+pub fn packaged_sandbox_with_backend(
+    native_directory: &std::path::Path,
+    network_gateway: crate::GatewayConfig,
+    windows_backend: crate::WindowsBackendMode,
+) -> Result<Box<dyn Backend>, NativeSandboxError> {
+    #[cfg(not(target_os = "windows"))]
+    let _ = windows_backend;
     crate::PathSelector::absolute(native_directory).map_err(|source| {
         NativeSandboxError::Initialization {
             source: Box::new(source),
@@ -560,6 +576,7 @@ pub fn packaged_sandbox(
         native_sandbox_with(
             NativeSandboxConfig::new()
                 .with_setup(setup)
+                .with_backend(windows_backend)
                 .with_network_gateway(network_gateway),
         )
     }

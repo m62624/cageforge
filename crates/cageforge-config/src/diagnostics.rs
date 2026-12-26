@@ -199,7 +199,7 @@ impl ConfigError {
             ),
             Self::NoDefaultProfile { .. } => (
                 DiagnosticStage::ConfigResolve,
-                "No default profile is configured.",
+                "Set default_profile in the TOML file or select a profile by name.",
             ),
             Self::ResolutionInvariant { .. } => (
                 DiagnosticStage::ConfigResolve,
@@ -218,6 +218,10 @@ impl ConfigError {
                     crate::error::WINDOWS_PIPE_LIST_UNSUPPORTED,
                 )
             }
+            Self::InvalidValue { field, .. } if field == "description" => (
+                DiagnosticStage::ConfigResolve,
+                crate::error::DESCRIPTION_LIMIT,
+            ),
             Self::InvalidValue { .. } => (
                 DiagnosticStage::ConfigResolve,
                 "A profile field contains an invalid or incomplete value.",
@@ -414,13 +418,14 @@ fn public_assignment_prefix(line: &str) -> Option<usize> {
         "default_profile",
         "description",
         "inherits",
-        "workspace_roots",
+        "system",
+        "temp",
         "executable_roots",
         "program",
         "args",
         "working_directory",
         "mode",
-        "rules",
+        "paths",
         "domains",
         "domain_mode",
         "windows_named_pipe_mode",

@@ -19,7 +19,7 @@ path = "src/lib.rs"
 [dependencies]
 cageforge-path = { workspace = true }
 thiserror = { workspace = true }
-wildmatch = { workspace = true }
+wildmatch = "2.7.0"
 
 [lints]
 workspace = true

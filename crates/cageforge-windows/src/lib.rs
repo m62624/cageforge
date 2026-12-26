@@ -25,6 +25,7 @@ mod firewall_contract;
 mod helpers;
 mod kernel_file;
 mod local_ipc;
+mod mxc;
 mod named_capability;
 mod native_strings;
 mod net_api_strings;
@@ -36,6 +37,7 @@ mod psec;
 mod runner;
 mod setup;
 mod volume_acl;
+mod wfp_condition;
 mod win;
 
 pub(crate) use setup::pinned::file as setup_pinned_file;
@@ -44,6 +46,7 @@ pub use backend::WindowsBackend;
 pub use cageforge_backend_api::{
     HelperError, HelperFile, HelperManager, HelperSource, HelperStatus, NativeHelpers,
 };
+pub use cageforge_policy::WindowsBackendMode;
 pub use config::{
     CommandRunnerSource, SetupHelperSource, WindowsBackendConfig, WindowsSetupConfig,
     WindowsStateDirectorySource,
@@ -56,8 +59,11 @@ pub use error::{
     WindowsNetworkRuntimeFailure, WindowsRunnerProtocolError, WindowsSetupError,
     WindowsSetupVerificationError, WindowsStandardStreamError,
 };
+pub use filesystem::path::approval_identity;
+pub use filesystem::plan::windows_runtime_roots;
 pub use helpers::helpers;
 
+pub use mxc::WindowsMxcSupport;
 pub use process::WindowsChild;
 pub use runner::protocol::{
     WindowsRunnerFailure, WindowsRunnerFailureCode, WindowsRunnerFailureStage,
@@ -66,7 +72,8 @@ pub use runner::protocol::{
 pub use setup::protocol::{
     SetupFailureCode as WindowsSetupFailureCode, SetupStage as WindowsSetupStage,
 };
+pub use setup::state::WindowsSetupTarget;
 pub use setup::{
-    WindowsSandboxAccounts, WindowsSetup, WindowsSetupDetails, WindowsSetupStaleReason,
-    WindowsSetupStatus,
+    WindowsProject, WindowsPruneReport, WindowsSandboxAccounts, WindowsSetup, WindowsSetupDetails,
+    WindowsSetupStaleReason, WindowsSetupStats, WindowsSetupStatus,
 };

@@ -4,7 +4,7 @@
 //!
 //! This crate is the typed boundary between [`cageforge_command`] and
 //! [`cageforge_policy_compose`] values and a native execution backend. The host can
-//! prepare native resources separately with [`HelperManager`]. [`Sandbox`] and [`DynSandbox`] delegate execution
+//! prepare native resources separately with [`HelperManager`]. [`PreparedExecution`] and [`Backend`] delegate execution
 //! to the selected native backend while [`SandboxChild`] exposes its lifecycle.
 //!
 //! Start with [`BackendRequest`] and [`BackendCapabilities`]. A native backend
@@ -50,7 +50,7 @@ use cageforge_policy_compose::{
 };
 
 pub use diagnostic::{BackendDiagnostic, BackendDiagnosticMetadata};
-pub use execution::{DynSandbox, Sandbox, SandboxChild};
+pub use execution::{Backend, PreparedExecution, SandboxChild};
 pub use report::{
     DiagnosticAuthority, DiagnosticCategory, DiagnosticCause, DiagnosticDecisionSource,
     DiagnosticLocation, DiagnosticReport, DiagnosticResource, DiagnosticResourceKind,
@@ -185,6 +185,28 @@ impl<'a> BackendRequest<'a> {
             .sandbox
             .path_context(base_context)
             .map_err(|source| BackendContractError::InvalidRuntimeContext { source })?;
+        if path_context.temp() == cageforge_policy::Temp::Private {
+            let invalid = || BackendContractError::InvalidRuntimeContext {
+                source: cageforge_policy_compose::CompositionError::InvalidPathContext {
+                    source: cageforge_policy::PolicyError::InvalidContext {
+                        message:
+                            "Private temporary storage requires an isolated writable directory."
+                                .into(),
+                    },
+                },
+            };
+            let path = path_context.tmpdir().ok_or_else(invalid)?;
+            if self
+                .sandbox
+                .filesystem()
+                .access_for_path(path, &path_context)
+                .map_err(|source| BackendContractError::FilesystemEvaluation { source })?
+                != FilesystemDecision::Write
+                || path.parent().is_none()
+            {
+                return Err(invalid());
+            }
+        }
         if !path_context.executable_roots().is_empty()
             && !capabilities.supports(BackendCapability::FilesystemExecutableMapping)
         {
@@ -391,11 +413,31 @@ impl<'a, B: SandboxBackend> PreparedBackendRequest<'a, B> {
         input: EnvironmentInput,
     ) -> Result<BTreeMap<OsString, OsString>, BackendContractError> {
         self.ensure_backend(backend)?;
-        self.request
+        let mut environment = self
+            .request
             .sandbox()
             .environment()
             .apply_to(input)
-            .map_err(|source| BackendContractError::EnvironmentPreparation { source })
+            .map_err(|source| BackendContractError::EnvironmentPreparation { source })?;
+        if self.path_context.temp() == cageforge_policy::Temp::Private {
+            // Use only the directory bound and checked during preparation.
+            // The child's environment can never select a host directory.
+            let path = self
+                .path_context
+                .tmpdir()
+                .expect("validated temporary directory");
+            const NAMES: [&str; 3] = ["TEMP", "TMP", "TMPDIR"];
+            #[cfg(target_os = "windows")]
+            environment.retain(|key, _| {
+                !NAMES
+                    .iter()
+                    .any(|name| key.eq_ignore_ascii_case(std::ffi::OsStr::new(name)))
+            });
+            for name in NAMES {
+                environment.insert(name.into(), path.as_os_str().to_owned());
+            }
+        }
+        Ok(environment)
     }
 
     /// Evaluates one absolute path against both effective filesystem policies.

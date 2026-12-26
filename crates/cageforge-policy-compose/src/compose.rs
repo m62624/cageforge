@@ -10,7 +10,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use cageforge_policy::{
-    AccessMode, ConnectionAuthorization, FilesystemDecision, FilesystemMode, NetworkDecision,
+    Access, ConnectionAuthorization, FilesystemDecision, FilesystemMode, NetworkDecision,
     NetworkMode, PathSelector, ResolvedNetworkTarget,
 };
 
@@ -304,7 +304,7 @@ fn combine_filesystem_decisions(
         (FilesystemDecision::ExternallyEnforced, _)
         | (_, FilesystemDecision::ExternallyEnforced) => FilesystemDecision::Deny,
         (left, right) => match (left.as_access_mode(), right.as_access_mode()) {
-            (Some(left), Some(right)) => AccessMode::most_restrictive(left, right).into(),
+            (Some(left), Some(right)) => Access::most_restrictive(left, right).into(),
             _ => FilesystemDecision::Deny,
         },
     }

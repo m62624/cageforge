@@ -89,10 +89,10 @@ pub(super) fn add_filesystem_capabilities(
             .capabilities
             .insert(BackendCapability::FilesystemRootScopes);
     }
-    if requirements.minimal_scopes() {
+    if requirements.runtime_scopes() {
         required
             .capabilities
-            .insert(BackendCapability::FilesystemMinimalScopes);
+            .insert(BackendCapability::FilesystemRuntimeScopes);
     }
     if requirements.tmpdir_scopes() {
         required

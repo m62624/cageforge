@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{
-    Local,
-    authority::{self, Scope},
-    etw::{Scopes, Session},
-    wide,
-};
-use cageforge_backend_api::WindowsFileOpen;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::windows::io::AsRawHandle;
@@ -14,11 +7,25 @@ use std::ptr;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::Security::Authorization::*;
+
+use cageforge_backend_api::WindowsFileOpen;
+use windows_sys::Win32::Foundation::{ERROR_NO_DATA, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
-use windows_sys::Win32::System::Pipes::*;
+use windows_sys::Win32::System::Pipes::{
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_NOWAIT, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PeekNamedPipe,
+};
+
+use super::{
+    Local,
+    authority::{self, Scope},
+    etw::{Scopes, Session},
+    wide,
+};
 
 pub(super) struct Endpoint {
     name: Vec<u16>,

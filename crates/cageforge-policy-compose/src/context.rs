@@ -43,7 +43,7 @@ impl EffectivePathContext {
         self.context.root_paths()
     }
 
-    /// Returns the platform-minimal paths retained by the composed context.
+    /// Returns the platform runtime paths retained by the composed context.
     pub fn minimal_paths(&self) -> &[PathBuf] {
         self.context.minimal_paths()
     }
@@ -51,6 +51,11 @@ impl EffectivePathContext {
     /// Returns runtime roots retained for native executable mapping.
     pub fn executable_roots(&self) -> &[PathBuf] {
         self.context.executable_roots()
+    }
+
+    /// Returns the host request for private temporary storage.
+    pub fn temp(&self) -> cageforge_policy::Temp {
+        self.context.temp()
     }
 
     /// Returns the platform temporary directory, if one was supplied.

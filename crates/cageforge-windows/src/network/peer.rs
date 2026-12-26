@@ -11,11 +11,11 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
-use super::route_for_connection;
 use super::{
     INGRESS_STARTUP_WAIT_TIMEOUT, MAX_PRE_ATTRIBUTION_CONNECTIONS, RouteRegistry, RouteServices,
     WindowsNetworkRuntimeFailure, serve_authenticated_route, wait_for_protocol_while_admitted,
 };
+use super::{owner_peer, route_for_connection};
 use crate::runner::{
     launch::RunnerLaunch,
     protocol::{RunnerAccount, RunnerMessage, read_frame, write_frame},
@@ -27,8 +27,13 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::task::JoinSet;
 
 pub(super) struct Session {
-    launch: RunnerLaunch,
+    launch: Launch,
     receiver: Receiver,
+}
+
+enum Launch {
+    Offline(RunnerLaunch),
+    Owner(owner_peer::Launch),
 }
 
 struct Receiver {
@@ -46,6 +51,32 @@ struct Connection {
 }
 
 impl Session {
+    pub(super) fn start_mxc(
+        setup: &WindowsSetupDetails,
+        resources: &PinnedRunnerResources,
+        port: u16,
+    ) -> io::Result<Self> {
+        let (rx, commands) = std::io::pipe()?;
+        let (events, tx) = std::io::pipe()?;
+        let (launch, process) = owner_peer::start(setup, resources, port, rx, tx)?;
+        let mut events = File::from(OwnedHandle::from(events));
+        let deadline = Instant::now() + INGRESS_STARTUP_WAIT_TIMEOUT;
+        let ready = read_frame_until(&mut events, deadline, RunnerHandshakePhase::Spawn)
+            .map_err(io::Error::other)?;
+        if !matches!(ready, RunnerMessage::ProxyPeerListening { port: bound } if bound == port) {
+            return Err(unexpected(ready));
+        }
+        Ok(Self {
+            launch: Launch::Owner(launch),
+            receiver: Receiver {
+                process,
+                events,
+                commands: File::from(OwnedHandle::from(commands)),
+                port,
+            },
+        })
+    }
+
     pub(super) fn start(
         setup: &WindowsSetupDetails,
         resources: &PinnedRunnerResources,
@@ -116,7 +147,7 @@ impl Session {
             }
         }
         Ok(Self {
-            launch,
+            launch: Launch::Offline(launch),
             receiver: Receiver {
                 process,
                 events,
@@ -156,9 +187,13 @@ impl Session {
             // Closing the peer Job releases the other ends of every private pipe,
             // including the one on which the admission worker may be blocked.
             drop(pending);
-            let boundary=launch.boundary();
+            let boundary = match &launch {
+                Launch::Offline(runner) => runner.boundary(),
+                Launch::Owner(owner) => Arc::clone(&owner.boundary),
+            };
             let _=boundary.terminate_job(0);
             let _=boundary.wait_runner(std::time::Duration::from_secs(2));
+            drop(boundary);
             drop(launch);
             connections.abort_all();
             while connections.join_next().await.is_some() {}

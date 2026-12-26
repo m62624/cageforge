@@ -5,7 +5,7 @@
 //! [`crate::PolicyError`] is the boundary between invalid portable policy data
 //! and the valid values consumed by composition or a native backend.
 
-use crate::AccessMode;
+use crate::Access;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use thiserror::Error;
@@ -69,7 +69,7 @@ pub enum PolicyError {
     #[error("filesystem glob rules support only deny access; requested {access:?}")]
     UnsupportedGlobAccess {
         /// The access mode requested for the glob.
-        access: AccessMode,
+        access: Access,
     },
     /// A protected relative path is empty or unsafe.
     #[error("invalid protected relative path {path:?}: {reason}")]

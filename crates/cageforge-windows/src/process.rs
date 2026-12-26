@@ -4,6 +4,8 @@
 
 mod audit;
 
+pub(crate) use audit::AuditStart;
+
 use std::io::{Read, Write};
 use std::process::ExitStatus;
 use std::sync::Arc;
@@ -22,7 +24,9 @@ const BOUNDARY_RECOVERY_THREAD_NAME: &str = "cageforge-windows-boundary-recovery
 
 /// A child launched inside the complete Windows sandbox boundary.
 pub struct WindowsChild {
+    container: Option<crate::mxc::Child>,
     live: Option<audit::LiveAudit>,
+    audit_start: AuditStart,
     session: Option<RunnerSession>,
     network_route: Option<WindowsProxyRoute>,
     filesystem_enforcement: Option<FilesystemAclEnforcement>,
@@ -44,18 +48,23 @@ impl WindowsChild {
         sink: std::sync::Arc<dyn cageforge_backend_api::TraceSink>,
     ) {
         if let Some(session) = self.session.as_ref() {
-            self.live = audit::LiveAudit::start(session.verified_process(), sink).ok();
+            self.live =
+                audit::LiveAudit::start(session.verified_process(), self.audit_start.clone(), sink)
+                    .ok();
         }
     }
 
     pub(crate) const fn new(
         session: RunnerSession,
+        audit_start: AuditStart,
         active_lease: CapabilityActiveLease,
         filesystem_enforcement: FilesystemAclEnforcement,
         network_route: Option<WindowsProxyRoute>,
     ) -> Self {
         Self {
+            container: None,
             live: None,
+            audit_start,
             session: Some(session),
             network_route,
             filesystem_enforcement: Some(filesystem_enforcement),
@@ -63,8 +72,23 @@ impl WindowsChild {
         }
     }
 
+    pub(crate) fn from_container(child: crate::mxc::Child) -> Self {
+        Self {
+            container: Some(child),
+            live: None,
+            audit_start: AuditStart::EMPTY,
+            session: None,
+            network_route: None,
+            filesystem_enforcement: None,
+            active_lease: None,
+        }
+    }
+
     /// Returns the sandboxed user-process identifier.
-    pub const fn id(&self) -> u32 {
+    pub fn id(&self) -> u32 {
+        if let Some(child) = &self.container {
+            return child.id();
+        }
         match &self.session {
             Some(session) => session.id(),
             None => 0,
@@ -73,6 +97,9 @@ impl WindowsChild {
 
     /// Returns the command's standard-input transport when pipe mode was requested.
     pub fn stdin(&mut self) -> Option<&mut dyn Write> {
+        if let Some(child) = &mut self.container {
+            return child.stdin.as_mut().map(|s| s.as_mut() as &mut dyn Write);
+        }
         self.session
             .as_mut()
             .and_then(RunnerSession::stdin)
@@ -81,6 +108,9 @@ impl WindowsChild {
 
     /// Returns the command's standard-output transport when pipe mode was requested.
     pub fn stdout(&mut self) -> Option<&mut dyn Read> {
+        if let Some(child) = &mut self.container {
+            return child.stdout.as_mut().map(|s| s.as_mut() as &mut dyn Read);
+        }
         self.session
             .as_mut()
             .and_then(RunnerSession::stdout)
@@ -89,6 +119,9 @@ impl WindowsChild {
 
     /// Returns the command's standard-error transport when pipe mode was requested.
     pub fn stderr(&mut self) -> Option<&mut dyn Read> {
+        if let Some(child) = &mut self.container {
+            return child.stderr.as_mut().map(|s| s.as_mut() as &mut dyn Read);
+        }
         self.session
             .as_mut()
             .and_then(RunnerSession::stderr)
@@ -96,28 +129,53 @@ impl WindowsChild {
     }
 
     /// Takes the command's standard-input transport when pipe mode was requested.
-    pub fn take_stdin(&mut self) -> Option<std::fs::File> {
-        self.session.as_mut().and_then(RunnerSession::take_stdin)
+    pub fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+        if let Some(child) = &mut self.container {
+            return child.stdin.take();
+        }
+        self.session
+            .as_mut()
+            .and_then(RunnerSession::take_stdin)
+            .map(|s| Box::new(s) as Box<dyn Write + Send>)
     }
 
     /// Takes the command's standard-output transport when pipe mode was requested.
-    pub fn take_stdout(&mut self) -> Option<std::fs::File> {
-        self.session.as_mut().and_then(RunnerSession::take_stdout)
+    pub fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+        if let Some(child) = &mut self.container {
+            return child.stdout.take();
+        }
+        self.session
+            .as_mut()
+            .and_then(RunnerSession::take_stdout)
+            .map(|s| Box::new(s) as Box<dyn Read + Send>)
     }
 
     /// Takes the command's standard-error transport when pipe mode was requested.
-    pub fn take_stderr(&mut self) -> Option<std::fs::File> {
-        self.session.as_mut().and_then(RunnerSession::take_stderr)
+    pub fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+        if let Some(child) = &mut self.container {
+            return child.stderr.take();
+        }
+        self.session
+            .as_mut()
+            .and_then(RunnerSession::take_stderr)
+            .map(|s| Box::new(s) as Box<dyn Read + Send>)
     }
 
     /// Closes piped standard input so the child observes end-of-file.
     pub fn close_stdin(&mut self) -> Result<(), WindowsBackendError> {
+        if self.container.is_some() {
+            drop(self.take_stdin());
+            return Ok(());
+        }
         self.session_mut()?.close_stdin();
         Ok(())
     }
 
     /// Checks whether the command has exited without blocking.
     pub fn try_wait(&mut self) -> Result<Option<ExitStatus>, WindowsBackendError> {
+        if let Some(child) = &mut self.container {
+            return child.try_wait();
+        }
         if let Err(error) = self.check_network_health() {
             if self
                 .session
@@ -160,6 +218,9 @@ impl WindowsChild {
 
     /// Waits for completion while enforcing the prepared timeout.
     pub fn wait(&mut self) -> Result<ExitStatus, WindowsBackendError> {
+        if let Some(child) = &mut self.container {
+            return child.wait();
+        }
         if self.network_route.is_some() {
             loop {
                 if let Some(status) = self.try_wait()? {
@@ -190,6 +251,9 @@ impl WindowsChild {
 
     /// Terminates the complete parent-owned Job Object and command runner.
     pub fn kill(&mut self) -> Result<(), WindowsBackendError> {
+        if let Some(child) = &mut self.container {
+            return child.kill();
+        }
         let result = self
             .session_mut()?
             .kill()
@@ -247,17 +311,14 @@ impl cageforge_backend_api::SandboxChild for WindowsChild {
 
     fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
         WindowsChild::take_stdin(self)
-            .map(|stream| Box::new(stream) as Box<dyn std::io::Write + Send>)
     }
 
     fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
         WindowsChild::take_stdout(self)
-            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
     }
 
     fn take_stderr(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
         WindowsChild::take_stderr(self)
-            .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
     }
 
     fn collect_completed_trace(
@@ -267,9 +328,11 @@ impl cageforge_backend_api::SandboxChild for WindowsChild {
         if let Some(session) = self.session.as_ref().filter(|session| session.finished()) {
             session.collect_kernel_file(recorder);
             if self.live.is_some() {
-                recorder.summary_only(|r| audit::collect(session.verified_process(), r));
+                recorder.summary_only(|r| {
+                    audit::collect(session.verified_process(), &self.audit_start, r)
+                });
             } else {
-                audit::collect(session.verified_process(), recorder);
+                audit::collect(session.verified_process(), &self.audit_start, recorder);
             }
         }
     }
@@ -292,8 +355,13 @@ impl Drop for WindowsChild {
         let Some(session) = self.session.take() else {
             return;
         };
+        let Some(boundary) = session.boundary() else {
+            // A completed session command has already confirmed an empty Job
+            // and returned its runner to the owning session.
+            return;
+        };
         let recovery = WindowsBoundaryRecovery {
-            boundary: Some(session.boundary()),
+            boundary: Some(boundary),
             session: Some(session),
             network_route: self.network_route.take(),
             filesystem_enforcement: self.filesystem_enforcement.take(),

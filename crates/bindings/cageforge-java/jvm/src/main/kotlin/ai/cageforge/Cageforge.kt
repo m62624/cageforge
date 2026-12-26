@@ -6,6 +6,20 @@ import java.io.Closeable
 import java.nio.file.Files
 import java.nio.file.Path
 
+/**
+ * AUTO selects MXC when available. A rejected policy stops the launch.
+ * See [Windows backends](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+ */
+enum class WindowsBackendMode {
+    AUTO,
+
+    /** Use exact paths. The proxy requires setup and serves only the command process. */
+    MXC,
+
+    /** Use two installed accounts and support globs. Large projects can start more slowly than with MXC. */
+    ACL,
+}
+
 /** JVM facade over one reusable native Cageforge backend and resolved profile. */
 class Cageforge private constructor(
     handle: Long,
@@ -41,61 +55,29 @@ class Cageforge private constructor(
         diagnosticLog: Path? = null,
     ): CageforgeProcess = launch(argv, diagnosticLog).asJavaProcess()
 
-    /** Creates additional permissions for a future sandbox relaunch. */
-    fun requestEscalation(
-        filesystem: List<Pair<String, String>>,
-        network: List<String>,
-        reason: String,
-    ): PermissionEscalationRequest {
-        val handle =
-            native.use { runtime ->
-                NativeBridge.nativeRequestPermissionEscalation(
-                    runtime,
-                    filesystem.flatMap { listOf(it.first, it.second) }.toTypedArray(),
-                    network.toTypedArray(),
-                    reason,
-                )
-            }
-        if (handle == 0L) throw CageforgeEscalationException("Cageforge escalation request failed")
-        return try {
-            PermissionEscalationRequest(
-                handle = handle,
-                json = NativeBridge.nativePermissionEscalationJson(handle),
-                reason = NativeBridge.nativePermissionEscalationReason(handle),
-                filesystemValues = NativeBridge.nativePermissionEscalationFilesystem(handle),
-                network = NativeBridge.nativePermissionEscalationNetwork(handle).toList(),
-            )
-        } catch (error: Throwable) {
-            NativeBridge.nativeClosePermissionEscalation(handle)
-            throw error
-        }
-    }
-
-    /** Relaunches the profile in a new sandbox authorized by an escalation. */
+    /** Review the exact command before approval. */
     @JvmOverloads
-    fun launchEscalated(
-        escalation: PermissionEscalationRequest,
-        grant: PermissionGrant,
-        argv: List<String> = emptyList(),
-        diagnosticLog: Path? = null,
-    ): SandboxProcess {
-        val process =
-            native.use { runtime ->
-                escalation.useNative { escalationHandle ->
-                    grant.useNative { grantHandle ->
-                        NativeBridge.nativeLaunchEscalated(
-                            runtime,
-                            escalationHandle,
-                            grantHandle,
-                            argv.toTypedArray(),
-                            diagnosticLog?.toAbsolutePath()?.toString(),
-                        )
-                    }
-                }
+    fun command(argv: List<String> = emptyList()): RequestBuilder<LaunchRequest> =
+        RequestBuilder(this, argv.toTypedArray(), ::LaunchRequest)
+
+    internal fun <T> useNative(block: (Long) -> T): T = native.use(block)
+
+    /** Prepare an independent group of commands. */
+    fun start(): Session =
+        native.use { handle ->
+            val id = NativeBridge.nativeStartSession(handle)
+            try {
+                Session(Cageforge(id, nativeDirectory))
+            } catch (error: Throwable) {
+                NativeBridge.nativeCloseRuntime(id)
+                throw error
             }
-        if (process == 0L) throw CageforgeEscalationException("Cageforge escalated launch failed")
-        return SandboxProcess.fromHandle(process)
-    }
+        }
+
+    /** Use the resolved policy for a single process tree. */
+    fun oneShot(): OneShot = OneShot(this)
+
+    internal fun stopSession() = native.use(NativeBridge::nativeShutdownSession)
 
     /** Releases the native backend. Active processes must be closed first. */
     override fun close() = native.close()
@@ -106,6 +88,28 @@ class Cageforge private constructor(
         fun traceSupportJson(): String {
             NativeLoader.load()
             return NativeBridge.nativeTraceSupportJson()
+        }
+
+        /** Start an offline policy with no project access. */
+        @JvmStatic
+        fun builder(): SandboxBuilder = SandboxBuilder()
+
+        /** Read a template without starting a sandbox. */
+        @JvmStatic
+        fun templateToml(name: String): String {
+            NativeLoader.load()
+            return NativeBridge.nativeTemplateToml(name)
+        }
+
+        /** Read one profile description. Omit the name to select default_profile. */
+        @JvmStatic
+        @JvmOverloads
+        fun profileDescription(
+            toml: String,
+            profileName: String? = null,
+        ): String? {
+            NativeLoader.load()
+            return NativeBridge.nativeProfileDescription(toml, profileName)
         }
 
         /** Returns validated profile names in deterministic lexical order. */
@@ -184,33 +188,18 @@ class Cageforge private constructor(
             toml: String,
             profileName: String? = null,
             context: RuntimeContext = RuntimeContext(),
-            grant: PermissionGrant? = null,
-            request: PermissionRequest? = null,
         ): Cageforge {
             require(toml.isNotEmpty()) { "TOML must not be empty" }
             val directory = NativeLoader.load()
 
-            fun create(
-                grantHandle: Long,
-                requestHandle: Long,
-            ): Long =
+            val handle =
                 NativeBridge.nativeCreate(
                     toml,
                     profileName,
                     context.currentDirectory.toString(),
                     directory.toString(),
                     context.minimalPath?.toString(),
-                    grantHandle,
-                    requestHandle,
                 )
-            val handle =
-                grant?.useNative { grantHandle ->
-                    request?.useNative { requestHandle ->
-                        create(grantHandle, requestHandle)
-                    } ?: create(grantHandle, 0L)
-                } ?: request?.useNative { requestHandle ->
-                    create(0L, requestHandle)
-                } ?: create(0L, 0L)
             if (handle == 0L) throw CageforgeException("Cageforge runtime creation failed")
             return Cageforge(handle, directory)
         }
@@ -226,11 +215,9 @@ class Cageforge private constructor(
             file: Path,
             profileName: String? = null,
             context: RuntimeContext = RuntimeContext(file.toAbsolutePath().parent ?: Path.of(".")),
-            grant: PermissionGrant? = null,
-            request: PermissionRequest? = null,
         ): Cageforge {
             try {
-                return fromToml(Files.readString(file), profileName, context, grant, request)
+                return fromToml(Files.readString(file), profileName, context)
             } catch (error: CageforgeConfigurationException) {
                 if (error.configPath != null) throw error
                 throw CageforgeConfigurationException(

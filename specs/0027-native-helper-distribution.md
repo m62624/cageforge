@@ -101,9 +101,9 @@ dependency enables embedding.
 | Published sources | `build_from_source()?` | Cargo and the target toolchain |
 | Trusted checkout | `source(root).build_from_source()?` | Workspace root containing `Cargo.lock` |
 
-Give the returned set to `Cageforge::builder().helpers(&set)` or to the
+Give the returned set to `Sandbox::builder().helpers(&set)` or to the
 native backend configuration with `with_helpers(&set)?`. A custom directory
-only affects calls that use the set. See the [directory example](../crates/cageforge/examples/helpers.rs).
+only affects calls that use the set. See the [directory example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/helpers.rs).
 
 For a local build, save `set.manifest()?` independently at build time.
 On a later run use `directory(path).trusted_manifest(bytes).resolve()?`

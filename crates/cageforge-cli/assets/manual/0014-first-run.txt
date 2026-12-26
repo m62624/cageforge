@@ -4,10 +4,9 @@ If the host prevents user namespaces, mounting procfs or dropping
 capabilities, downloading another helper will not fix that restriction. WSL1
 lacks the required isolation.
 
-An optional offline socket warning concerns explicit Unix socket grants. A
-command that needs no such grant can still run offline. If the policy
-requires one, use check with that policy on the destination host. Cageforge
-rejects the request when the kernel cannot enforce it.
+doctor shows the Landlock ABI and checks two offline policies. If only Unix
+sockets are unavailable, you can still run offline without socket grants.
+Use check with your profile on the destination host.
 
 Before uninstalling, use helpers remove --yes if you want to clear the
 current cache. Then use brew uninstall {cli} or

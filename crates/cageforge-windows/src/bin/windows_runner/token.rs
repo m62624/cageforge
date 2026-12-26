@@ -733,12 +733,12 @@ fn verify_enabled_privileges(token: *mut c_void) -> Result<(), TokenHardeningErr
 }
 
 #[allow(unsafe_code)]
-pub(super) fn verify_network_token(
+pub(super) fn verify_launch_token(
     base: &RestrictedPrimaryToken,
     process: *mut c_void,
-    uses_proxy: bool,
+    network_proxy: Option<bool>,
     desktop: *mut c_void,
-    file: &str,
+    files: &[crate::named_capability::NamedCapability],
     volume_sync: *mut c_void,
 ) -> Result<(), TokenHardeningError> {
     let mut primary = std::ptr::null_mut();
@@ -766,17 +766,23 @@ pub(super) fn verify_network_token(
     };
     let restrictions = token_group_sid_set(primary, TokenRestrictedSids, "network client")?;
     let mut expected = BTreeSet::from([
-        file.to_string(),
         sid_to_string("volume sync", volume_sync)?,
         sid_to_string("desktop", desktop)?,
-        named_sid("AgenticAppContainer")?,
     ]);
-    if uses_proxy {
-        expected.insert("S-1-15-3-3".to_string());
-    } else {
-        // PSEC adds networkLoopback for the unrestricted Direct host-loopback policy.
-        expected.insert("S-1-15-3-1".to_string());
-        expected.insert(named_sid("networkLoopback")?);
+    for file in files {
+        if !expected.insert(sid_to_string("file", file.entry().Sid)?) {
+            return Err(TokenHardeningError::DuplicateRestrictingSid);
+        }
+    }
+    if let Some(uses_proxy) = network_proxy {
+        expected.insert(named_sid("AgenticAppContainer")?);
+        if uses_proxy {
+            expected.insert("S-1-15-3-3".to_string());
+        } else {
+            // PSEC adds networkLoopback for the unrestricted Direct host-loopback policy.
+            expected.insert("S-1-15-3-1".to_string());
+            expected.insert(named_sid("networkLoopback")?);
+        }
     }
     let original =
         token_group_sid_set(base.raw(), TokenRestrictedSids, "restricted primary token")?;
@@ -796,7 +802,7 @@ pub(super) fn verify_network_token(
             observed,
         });
     }
-    if !original.is_empty() || original != restrictions {
+    if (network_proxy.is_some() && !original.is_empty()) || original != restrictions {
         return Err(TokenHardeningError::RestrictingSidMismatch);
     }
     if token_user_sid(primary)? != base.user_sid() {

@@ -171,7 +171,7 @@ impl EffectiveSandbox {
         &self,
         base: &PathResolutionContext,
     ) -> Result<EffectivePathContext, CompositionError> {
-        let mut context = PathResolutionContext::new();
+        let mut context = PathResolutionContext::new().with_temp(base.temp());
         for path in base.root_paths() {
             context = context
                 .with_root(path.clone())

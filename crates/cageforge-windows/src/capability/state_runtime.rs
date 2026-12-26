@@ -163,6 +163,29 @@ impl PendingMaterializationRemovalView<'_> {
 }
 
 impl CapabilityState {
+    pub(crate) fn forget_projects(
+        &mut self,
+        id: Option<&PersistedFileIdentity>,
+    ) -> Result<(), CapabilityStateError> {
+        if let Some(id) = id {
+            if self.unassigned || !self.projects.iter().any(|p| &p.identity == id) {
+                return Err(CapabilityStateError::InvalidAclMutation);
+            }
+            self.projects.retain(|p| &p.identity != id);
+            let keep: std::collections::BTreeSet<_> =
+                self.projects.iter().map(|p| &p.profile).collect();
+            self.entries.retain(|e| keep.contains(&e.profile_sha256));
+        } else {
+            if !self.acl_objects.is_empty() || !self.materialized_objects.is_empty() {
+                return Err(CapabilityStateError::InvalidAclMutation);
+            }
+            self.entries.clear();
+            self.projects.clear();
+            self.unassigned = false;
+        }
+        Ok(())
+    }
+
     pub(crate) fn ensure_authority(
         &mut self,
         profile_sha256: &str,
@@ -762,6 +785,8 @@ mod tests {
             materialized_objects: Vec::new(),
             pending_materialization: None,
             pending_materialization_removal: None,
+            projects: Vec::new(),
+            unassigned: false,
         };
         state.validate().expect("valid fresh capability state");
         state

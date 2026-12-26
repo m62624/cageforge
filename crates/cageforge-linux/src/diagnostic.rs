@@ -55,7 +55,7 @@ impl BackendDiagnostic for LinuxBackendError {
             Self::OfflineUnixSocketUnavailable { .. } => {
                 BackendDiagnosticMetadata::new(LINUX_UNSUPPORTED_CAPABILITY, Some("capability"))
                     .with_classification("linux_offline_unix_socket_unavailable", Category::Unsupported, Stage::Prepare,
-                        "Offline Unix socket grants require Landlock ABI 9 or later. Offline commands without socket grants can still run.", Some(PLATFORM))
+                        "Use a kernel with Landlock RESOLVE_UNIX (introduced in ABI 9) or run offline without socket grants.", Some(PLATFORM))
                     .with_capability(cageforge_backend_api::BackendCapability::NetworkLocalIpcRules)
             },
             Self::UnsupportedCapability { capability } => {

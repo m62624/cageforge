@@ -3,7 +3,7 @@
 mod read_access;
 
 use std::ffi::c_void;
-use std::mem::{align_of, offset_of, size_of, zeroed};
+use std::mem::zeroed;
 
 use windows_sys::Win32::Foundation::{
     FWP_E_ALREADY_EXISTS, FWP_E_FILTER_NOT_FOUND, FWP_E_NOT_FOUND, HANDLE, HLOCAL, LocalFree,
@@ -23,18 +23,13 @@ use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
 };
 use windows_sys::Win32::Networking::WinSock::IPPROTO_TCP;
 use windows_sys::Win32::Security::Authorization::{
-    BuildExplicitAccessWithNameW, BuildSecurityDescriptorW, ConvertStringSidToSidW,
-    EXPLICIT_ACCESS_W, GRANT_ACCESS,
+    BuildExplicitAccessWithNameW, BuildSecurityDescriptorW, EXPLICIT_ACCESS_W, GRANT_ACCESS,
 };
-use windows_sys::Win32::Security::{
-    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation, EqualSid,
-    GetAce, GetAclInformation, GetSecurityDescriptorDacl, GetSecurityDescriptorLength,
-    IsValidSecurityDescriptor, IsValidSid, PSECURITY_DESCRIPTOR, PSID,
-};
+use windows_sys::Win32::Security::PSECURITY_DESCRIPTOR;
 use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_DEFAULT;
-use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
 use windows_sys::core::GUID;
 
+use super::{NativeSetupFailure, NativeSetupResult};
 use crate::firewall_contract::{
     WFP_BASE_FILTERS, WFP_IPV4_LOOPBACK_HOST_ORDER as IPV4_LOOPBACK_HOST_ORDER,
     WFP_PROVIDER_KEY as PROVIDER_KEY, WFP_SUBLAYER_KEY as SUBLAYER_KEY,
@@ -43,8 +38,16 @@ use crate::firewall_contract::{
     wfp_wide as wide,
 };
 use crate::setup_protocol::{SetupFailureCode, SetupStage};
+use crate::wfp_condition::{ConditionSpec, condition_matches};
 
-use super::{NativeSetupFailure, NativeSetupResult};
+struct Transaction<'a> {
+    engine: &'a Engine,
+    committed: bool,
+}
+
+struct Engine {
+    handle: HANDLE,
+}
 
 struct FilterSpec {
     key: GUID,
@@ -56,36 +59,12 @@ struct FilterSpec {
     conditions: Vec<ConditionSpec>,
 }
 
-struct Transaction<'a> {
-    engine: &'a Engine,
-    committed: bool,
-}
-
-enum ConditionSpec {
-    User,
-    Protocol(u8),
-    RemoteAddressV4(u32),
-    RemotePort(u16),
-}
-
-struct Engine {
-    handle: HANDLE,
-}
-
 struct UserCondition {
     descriptor: PSECURITY_DESCRIPTOR,
     blob: FWP_BYTE_BLOB,
 }
 
-struct LocalSid(PSID);
-
 struct WfpAllocation<T>(*mut T);
-
-#[derive(Clone, Copy)]
-struct AclBounds {
-    start: usize,
-    end: usize,
-}
 
 impl Transaction<'_> {
     #[allow(unsafe_code)]
@@ -214,30 +193,6 @@ impl Drop for UserCondition {
         if !self.descriptor.is_null() {
             unsafe {
                 LocalFree(self.descriptor as HLOCAL);
-            }
-        }
-    }
-}
-
-impl LocalSid {
-    #[allow(unsafe_code)]
-    fn parse(value: &str) -> Option<Self> {
-        let value = wide(value);
-        let mut sid = std::ptr::null_mut();
-        if unsafe { ConvertStringSidToSidW(value.as_ptr(), &mut sid) } == 0 {
-            None
-        } else {
-            Some(Self(sid))
-        }
-    }
-}
-
-#[allow(unsafe_code)]
-impl Drop for LocalSid {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                LocalFree(self.0 as HLOCAL);
             }
         }
     }
@@ -505,7 +460,8 @@ fn verify_filter(engine: &Engine, spec: &FilterSpec, offline_sid: &str) -> Nativ
         std::slice::from_raw_parts(filter.filterCondition, filter.numFilterConditions as usize)
     };
     for (actual, expected) in conditions.iter().zip(&spec.conditions) {
-        if !condition_matches(actual, expected, offline_sid) {
+        // The filter allocation owns the condition data for this loop.
+        if !unsafe { condition_matches(actual, expected, offline_sid) } {
             return Err(wfp_mismatch(&format!(
                 "filter condition in {:?}",
                 spec.name
@@ -557,147 +513,6 @@ fn build_conditions(specs: &[ConditionSpec], user: &UserCondition) -> Vec<FWPM_F
         filters.push(filter);
     }
     filters
-}
-
-#[allow(unsafe_code)]
-fn condition_matches(
-    actual: &FWPM_FILTER_CONDITION0,
-    expected: &ConditionSpec,
-    offline_sid: &str,
-) -> bool {
-    if actual.matchType != FWP_MATCH_EQUAL {
-        return false;
-    }
-    match expected {
-        ConditionSpec::User => user_condition_matches(actual, offline_sid),
-        ConditionSpec::Protocol(protocol) => {
-            guid_eq(actual.fieldKey, FWPM_CONDITION_IP_PROTOCOL)
-                && actual.conditionValue.r#type == FWP_UINT8
-                && unsafe { actual.conditionValue.Anonymous.uint8 } == *protocol
-        }
-        ConditionSpec::RemoteAddressV4(address) => {
-            guid_eq(actual.fieldKey, FWPM_CONDITION_IP_REMOTE_ADDRESS)
-                && actual.conditionValue.r#type == FWP_UINT32
-                && unsafe { actual.conditionValue.Anonymous.uint32 } == *address
-        }
-        ConditionSpec::RemotePort(port) => {
-            guid_eq(actual.fieldKey, FWPM_CONDITION_IP_REMOTE_PORT)
-                && actual.conditionValue.r#type == FWP_UINT16
-                && unsafe { actual.conditionValue.Anonymous.uint16 } == *port
-        }
-    }
-}
-
-#[allow(unsafe_code)]
-fn user_condition_matches(actual: &FWPM_FILTER_CONDITION0, offline_sid: &str) -> bool {
-    if !guid_eq(actual.fieldKey, FWPM_CONDITION_ALE_USER_ID)
-        || actual.conditionValue.r#type != FWP_SECURITY_DESCRIPTOR_TYPE
-    {
-        return false;
-    }
-    let Some(blob) = (unsafe { actual.conditionValue.Anonymous.sd.as_ref() }) else {
-        return false;
-    };
-    if blob.size == 0 || blob.data.is_null() {
-        return false;
-    }
-    let descriptor = blob.data.cast::<c_void>();
-    if unsafe { IsValidSecurityDescriptor(descriptor) } == 0 {
-        return false;
-    }
-    let descriptor_length = unsafe { GetSecurityDescriptorLength(descriptor) } as usize;
-    if descriptor_length == 0 || descriptor_length > blob.size as usize {
-        return false;
-    }
-    let Some(expected_sid) = LocalSid::parse(offline_sid) else {
-        return false;
-    };
-    let mut dacl_present = 0;
-    let mut dacl = std::ptr::null_mut();
-    let mut dacl_defaulted = 0;
-    if unsafe {
-        GetSecurityDescriptorDacl(
-            descriptor,
-            &mut dacl_present,
-            &mut dacl,
-            &mut dacl_defaulted,
-        )
-    } == 0
-        || dacl_present == 0
-        || dacl.is_null()
-    {
-        return false;
-    }
-    let Some(bounds) = acl_bounds(dacl) else {
-        return false;
-    };
-    if unsafe { (*dacl).AceCount } != 1 {
-        return false;
-    }
-    let mut raw_ace = std::ptr::null_mut();
-    if unsafe { GetAce(dacl, 0, &mut raw_ace) } == 0 || raw_ace.is_null() {
-        return false;
-    }
-    let Some(ace_size) = ace_size(raw_ace, bounds) else {
-        return false;
-    };
-    if ace_size < size_of::<ACCESS_ALLOWED_ACE>()
-        || !crate::acl_contract::sid_fits_ace(
-            raw_ace.cast(),
-            ace_size,
-            offset_of!(ACCESS_ALLOWED_ACE, SidStart),
-        )
-    {
-        return false;
-    }
-    let ace = raw_ace.cast::<ACCESS_ALLOWED_ACE>();
-    if unsafe { (*ace).Header.AceType } != ACCESS_ALLOWED_ACE_TYPE as u8
-        || unsafe { (*ace).Header.AceFlags } != 0
-        || unsafe { (*ace).Mask } != FWP_ACTRL_MATCH_FILTER
-    {
-        return false;
-    }
-    let actual_sid = unsafe { (&raw mut (*ace).SidStart).cast::<c_void>() };
-    unsafe { IsValidSid(actual_sid) != 0 && EqualSid(actual_sid, expected_sid.0) != 0 }
-}
-
-#[allow(unsafe_code)]
-fn acl_bounds(dacl: *mut ACL) -> Option<AclBounds> {
-    let mut information = ACL_SIZE_INFORMATION::default();
-    if unsafe {
-        GetAclInformation(
-            dacl,
-            (&raw mut information).cast(),
-            size_of::<ACL_SIZE_INFORMATION>() as u32,
-            AclSizeInformation,
-        )
-    } == 0
-        || information.AclBytesInUse < size_of::<ACL>() as u32
-    {
-        return None;
-    }
-    let start = dacl as usize;
-    let end = start.checked_add(information.AclBytesInUse as usize)?;
-    Some(AclBounds { start, end })
-}
-
-#[allow(unsafe_code)]
-fn ace_size(raw: *mut c_void, bounds: AclBounds) -> Option<usize> {
-    let start = raw as usize;
-    let header_end = start.checked_add(size_of::<ACE_HEADER>())?;
-    if !start.is_multiple_of(align_of::<ACE_HEADER>())
-        || start < bounds.start
-        || header_end > bounds.end
-    {
-        return None;
-    }
-    let header = unsafe { &*raw.cast::<ACE_HEADER>() };
-    let size = usize::from(header.AceSize);
-    let end = start.checked_add(size)?;
-    if !start.is_multiple_of(align_of::<ACCESS_ALLOWED_ACE>()) || end > bounds.end {
-        return None;
-    }
-    Some(size)
 }
 
 fn filter_specs(owner_sid: &str, [ingress, retired]: [u16; 2]) -> Vec<FilterSpec> {
@@ -861,7 +676,53 @@ mod tests {
     };
     use windows_sys::Win32::Networking::WinSock::IPPROTO_TCP;
 
-    use super::{ConditionSpec, IPV4_LOOPBACK_HOST_ORDER, filter_specs, guid_string};
+    use super::{
+        ConditionSpec, IPV4_LOOPBACK_HOST_ORDER, UserCondition, build_conditions,
+        condition_matches, filter_specs, guid_string, wide,
+    };
+    use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_BYTE_BLOB;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+
+    #[test]
+    #[allow(unsafe_code)]
+    fn wfp_user_condition_matches_only_the_configured_sid_and_mask() {
+        for (sddl, expected) in [
+            ("D:(A;;0x1;;;SY)", true),
+            ("D:(A;;0x1;;;LS)", false),
+            ("D:(A;;0x3;;;SY)", false),
+            ("D:(A;;0x1;;;SY)(A;;0x1;;;LS)", false),
+        ] {
+            let mut descriptor = std::ptr::null_mut();
+            let mut size = 0;
+            // UserCondition owns the LocalAlloc buffer until the check completes.
+            assert_ne!(
+                unsafe {
+                    ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                        wide(sddl).as_ptr(),
+                        SDDL_REVISION_1,
+                        &mut descriptor,
+                        &mut size,
+                    )
+                },
+                0
+            );
+            let user = UserCondition {
+                descriptor,
+                blob: FWP_BYTE_BLOB {
+                    size,
+                    data: descriptor.cast(),
+                },
+            };
+            let conditions = build_conditions(&[ConditionSpec::User], &user);
+            assert_eq!(
+                unsafe { condition_matches(&conditions[0], &ConditionSpec::User, "S-1-5-18") },
+                expected,
+                "{sddl}"
+            );
+        }
+    }
 
     #[test]
     fn malformed_wfp_user_ace_sid_is_rejected_before_native_validation() {

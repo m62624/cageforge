@@ -237,12 +237,57 @@ pub(super) fn prepare_runner_directory(
     path: &Path,
     owner_sid: &str,
     group_sid: &str,
+    receiver_sid: &str,
 ) -> NativeSetupResult<()> {
-    prepare_child_directory(
+    use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, SetKernelObjectSecurity};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, WRITE_DAC,
+    };
+    let target = ProtectedDescriptor::RunnerDirectory { group_sid };
+    let Err(failure) = prepare_child_directory(path, owner_sid, &target) else {
+        return Ok(());
+    };
+    // Only an upgrade from the exact owner/receiver ACL to the ACL group
+    // can change an existing directory. Never repair an unknown descriptor.
+    if group_sid == receiver_sid {
+        return Err(failure);
+    }
+    let _pins = pin_existing_directory_chain(path)?;
+    let directory = crate::setup_pinned_file::open_with_options(
         path,
-        owner_sid,
-        &ProtectedDescriptor::RunnerDirectory { group_sid },
+        READ_CONTROL | WRITE_DAC | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        true,
+        true,
     )
+    .map_err(|_| failure)?;
+    verify_file_descriptor(
+        path,
+        &directory,
+        owner_sid,
+        &ProtectedDescriptor::RunnerDirectory {
+            group_sid: receiver_sid,
+        },
+    )?;
+    let descriptor = security_descriptor(owner_sid, &target)?;
+    // SAFETY: the handle and descriptor stay live. Change only the pinned
+    // directory DACL. Do not propagate permissions to any children.
+    if unsafe {
+        SetKernelObjectSecurity(
+            directory.as_raw_handle(),
+            DACL_SECURITY_INFORMATION,
+            descriptor.0,
+        )
+    } == 0
+    {
+        return Err(NativeSetupFailure::new(
+            SetupStage::StateDirectory,
+            SetupFailureCode::DirectoryAcl,
+            Some(unsafe { GetLastError() }),
+            "failed to add the ACL runner group",
+        ));
+    }
+    verify_file_descriptor(path, &directory, owner_sid, &target)
 }
 
 #[allow(unsafe_code)]

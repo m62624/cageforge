@@ -21,15 +21,33 @@ struct ErasedChild<C> {
 
 /// Execution through a reusable backend without naming its native child or error type.
 ///
-/// Use `Box<dyn DynSandbox>` for ownership or `Arc<dyn DynSandbox>` to share a
+/// Use `Box<dyn Backend>` for ownership or `Arc<dyn Backend>` to share a
 /// backend across threads. Each launch retains its own effective policy and
 /// child boundary. Native setup must already be complete before constructing
 /// the backend; this interface never installs system components implicitly.
 ///
-/// The blanket implementation uses the backend's [`Sandbox::prepare`] and
-/// [`Sandbox::spawn`] in sequence on the same instance. Implementing a backend
+/// The blanket implementation uses the backend's [`PreparedExecution::prepare`] and
+/// [`PreparedExecution::spawn`] in sequence on the same instance. Implementing a backend
 /// remains a trusted integration responsibility, including native enforcement.
-pub trait DynSandbox: SandboxBackend + Send + Sync {
+pub trait Backend: SandboxBackend + Send + Sync {
+    /// Bind an isolated backend to this session. The returned owner pins its
+    /// resources until shutdown. Return `None` to share the original backend.
+    fn session_backend(
+        &self,
+    ) -> Result<Option<std::sync::Arc<dyn Backend>>, SandboxExecutionError> {
+        Ok(None)
+    }
+
+    /// Check a new session policy on this instance before publication.
+    /// A custom backend may validate additional constraints at admission.
+    fn check_session_policy(
+        &self,
+        _request: BackendRequest<'_>,
+        _context: &PathResolutionContext,
+    ) -> Result<(), SandboxExecutionError> {
+        Ok(())
+    }
+
     /// Prepares and starts a command in a new sandbox boundary.
     ///
     /// Preparation failure prevents spawn. The returned child owns its native
@@ -74,7 +92,15 @@ pub trait DynSandbox: SandboxBackend + Send + Sync {
 
 /// Common preparation and process-launch contract for native Cageforge
 /// backends.
-pub trait Sandbox: SandboxBackend {
+pub trait PreparedExecution: SandboxBackend {
+    /// Reserve a private session instance without holding a mutation lock.
+    fn session_instance(&self) -> Result<Option<std::sync::Arc<dyn Backend>>, Self::Error>
+    where
+        Self: Sized,
+    {
+        Ok(None)
+    }
+
     /// The native child handle returned by [`Self::spawn`].
     type Child: SandboxChild<Error = Self::Error>;
 
@@ -89,6 +115,20 @@ pub trait Sandbox: SandboxBackend {
     ) -> Result<PreparedBackendRequest<'a, Self>, Self::Error>
     where
         Self: Sized;
+
+    /// Prepare the request for immediate consumption by the native spawn path.
+    /// Backends can defer checks that must run again just before creation.
+    /// The spawn path must finish all deferred checks before it starts a process.
+    fn prepare_for_launch<'a>(
+        &self,
+        request: BackendRequest<'a>,
+        context: &PathResolutionContext,
+    ) -> Result<PreparedBackendRequest<'a, Self>, Self::Error>
+    where
+        Self: Sized,
+    {
+        self.prepare(request, context)
+    }
 
     /// Launches one command in a new native sandbox boundary.
     fn spawn<'a>(
@@ -235,12 +275,33 @@ where
     }
 }
 
-impl<B> DynSandbox for B
+impl<B> Backend for B
 where
-    B: Sandbox + Send + Sync,
+    B: PreparedExecution + Send + Sync,
     B::Child: Send + 'static,
     B::Error: Send + Sync,
 {
+    fn session_backend(
+        &self,
+    ) -> Result<Option<std::sync::Arc<dyn Backend>>, SandboxExecutionError> {
+        self.session_instance()
+            .map_err(|source| SandboxExecutionError::Prepare {
+                source: Box::new(source),
+            })
+    }
+
+    fn check_session_policy(
+        &self,
+        request: BackendRequest<'_>,
+        context: &PathResolutionContext,
+    ) -> Result<(), SandboxExecutionError> {
+        self.prepare(request, context)
+            .map(|_| ())
+            .map_err(|source| SandboxExecutionError::Prepare {
+                source: Box::new(source),
+            })
+    }
+
     fn launch(
         &self,
         request: BackendRequest<'_>,
@@ -293,15 +354,15 @@ fn launch_backend<B>(
     on_warning: &mut dyn FnMut(&LaunchWarning),
 ) -> Result<Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>, SandboxExecutionError>
 where
-    B: Sandbox + Send + Sync,
+    B: PreparedExecution + Send + Sync,
     B::Child: Send + 'static,
     B::Error: Send + Sync,
 {
     let prepared = match trace.as_deref_mut() {
         Some(recorder) => recorder.observe(TraceOperation::PrepareBackend, || {
-            backend.prepare(request, context)
+            backend.prepare_for_launch(request, context)
         }),
-        None => backend.prepare(request, context),
+        None => backend.prepare_for_launch(request, context),
     }
     .map_err(|source| SandboxExecutionError::Prepare {
         source: Box::new(source),

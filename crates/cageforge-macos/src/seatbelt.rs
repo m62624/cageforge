@@ -37,6 +37,13 @@ struct ProfileBuilder {
     definitions: Vec<SeatbeltDefinition>,
 }
 
+/// One trusted path passed to Seatbelt as a separate `-D` argument.
+#[derive(Debug)]
+pub(crate) struct SeatbeltDefinition {
+    name: String,
+    value: PathBuf,
+}
+
 struct Exclusions<'a> {
     paths: &'a [PathBuf],
     index: Option<BTreeMap<NativePathKey, Vec<usize>>>,
@@ -45,13 +52,6 @@ struct Exclusions<'a> {
 struct GlobExpressions<'a> {
     patterns: Vec<(&'a str, String)>,
     exclusions: String,
-}
-
-/// One trusted path passed to Seatbelt as a separate `-D` argument.
-#[derive(Debug)]
-pub(crate) struct SeatbeltDefinition {
-    name: String,
-    value: PathBuf,
 }
 
 #[derive(Clone, Copy)]
@@ -458,6 +458,16 @@ impl ProfileBuilder {
     }
 }
 
+impl SeatbeltDefinition {
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn value(&self) -> &Path {
+        &self.value
+    }
+}
+
 impl<'a> Exclusions<'a> {
     fn new(paths: &'a [PathBuf], queries: usize) -> Self {
         let index = (paths.len() > 16 && queries > 8).then(|| {
@@ -511,16 +521,6 @@ impl<'a> GlobExpressions<'a> {
             patterns,
             exclusions,
         })
-    }
-}
-
-impl SeatbeltDefinition {
-    pub(crate) fn name(&self) -> &str {
-        &self.name
-    }
-
-    pub(crate) fn value(&self) -> &Path {
-        &self.value
     }
 }
 

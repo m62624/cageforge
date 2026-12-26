@@ -36,10 +36,14 @@ For published packages, follow the [installation guide](https://github.com/m6262
 ## Check a change locally
 
 Run these commands from the repository root.
-The first two check links and the offline manual. The other commands test CI decisions in temporary repositories.
+Use relative links between Markdown files in `specs/`. Use `#heading` for
+a section in the same file. The link check verifies the files and headings.
+Use absolute URLs elsewhere. Link crate names to crates.io, Rust API
+examples to docs.rs and project files to GitHub on `main`.
 
 ```sh
 python3 ci/checks/check-links.py
+python3 ci/checks/test-check-links.py
 python3 ci/cli/cli-manual.py
 python3 ci/routing/test-ci-routing.py
 python3 ci/routing/test-reuse.py
@@ -47,10 +51,33 @@ python3 ci/routing/test-artifacts.py
 ```
 
 The common component job runs the helper tests after preparing the native
-archive. For each test binary, [the group check](checks/test-ignored-group.sh)
+archive. For each test binary, [the group check](https://github.com/m62624/cageforge/blob/main/ci/checks/test-ignored-group.sh)
 lists the ignored tests with the same Cargo features and filter used for the
 run. The selection must be nonempty and every selected test must pass.
 New tests matching `helpers::` join their group automatically on supported targets.
+
+Windows 11 ARM64 runs three parallel `all-features` jobs on separate machines.
+**Setup** checks installation, upgrades and removal. **Backend** runs the PSEC
+tests. **Integration** checks MXC, ACL sessions, builds and network profiles.
+When CI selects Windows, all three jobs must pass before the bindings, CLI
+builds and packages can start.
+
+Before ACL setup, **Integration** checks the selected backend and runs every ignored `windows_mxc::`
+test in the [launch suite](https://github.com/m62624/cageforge/blob/main/crates/cageforge/tests/launch/windows_mxc.rs).
+An unavailable MXC backend or an empty test group fails this step.
+After setup, `windows_network::` tests the facade and native profiles.
+The CLI checks the [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) rules
+with a local HTTP server and checks that rejected commands make no request.
+For the argument tests, set `CAGEFORGE_WINDOWS_TEST_FIXTURE` to the built
+`cageforge-windows-test-fixture.exe`. The child reports its arguments
+directly to the test through stdout.
+
+Windows Server 2025 runs the offline [network profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml)
+with ACL. After setup, Windows 11 ARM64 runs the same file through the CLI,
+the Rust facade and the Windows backend. A local HTTP server checks allowed requests.
+The CLI also checks offline denial and rejected proxy destinations.
+[The example suite](https://github.com/m62624/cageforge/blob/main/ci/cli/config-examples.py) fails for an untested TOML file.
+Build, local IPC, on-demand approval and the macOS runtime use dedicated native tests.
 
 To inspect the log profile without running its command, use the Rust example.
 
@@ -99,6 +126,8 @@ A changed base, CI edits or missing evidence require another run.
 The release workflow tests each version candidate in full.
 The [packaging workflow](https://github.com/m62624/cageforge/blob/main/.github/workflows/cli-packages.yml) builds six native bundles.
 It checks the manifest, installers, checksums and standalone Rust applications.
+Each application runs the Session and OneShot examples from the packaged
+README for its operating system and checks the output.
 Python and JVM use those release bundles.
 Before publication, CI compares the Cargo packages with the tested registry.
 

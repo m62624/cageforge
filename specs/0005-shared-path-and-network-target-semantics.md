@@ -11,11 +11,11 @@ must still check the object or address it actually uses.
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-path/native.rs`](../crates/cageforge-path/src/native.rs) | Host-specific path identity |
-| [`cageforge-policy/path.rs`](../crates/cageforge-policy/src/path.rs) | Selectors and patterns |
-| [`cageforge-policy/network.rs`](../crates/cageforge-policy/src/network.rs) | Address authorization |
-| [`cageforge-network-proxy/connect.rs`](../crates/cageforge-network-proxy/src/connect.rs) | Connection handoff |
-| [`cageforge-path/error.rs`](../crates/cageforge-path/src/error.rs) | Invalid lexical paths |
+| [`cageforge-path/native.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-path/src/native.rs) | Host-specific path identity |
+| [`cageforge-policy/path.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy/src/path.rs) | Selectors and patterns |
+| [`cageforge-policy/network.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy/src/network.rs) | Address authorization |
+| [`cageforge-network-proxy/connect.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-network-proxy/src/connect.rs) | Connection handoff |
+| [`cageforge-path/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-path/src/error.rs) | Invalid lexical paths |
 
 ## Shared path contract
 
@@ -30,7 +30,7 @@ must still check the object or address it actually uses.
 callers do not have to rely on a separate validation call to prevent a lexical
 escape from satisfying prefix containment. An empty or `.` relative root may
 contain relative descendants but never an absolute or drive-qualified path.
-The frozen Codex baseline recorded in [UPSTREAM.md](../UPSTREAM.md) commonly
+The frozen Codex baseline recorded in [UPSTREAM.md](https://github.com/m62624/cageforge/blob/main/UPSTREAM.md) commonly
 pairs ordinary path-prefix operations with validation or canonicalization at
 its call sites; Cageforge places this invariant in the reusable shared helper.
 
@@ -66,8 +66,8 @@ native backend still owns policy construction and filesystem enforcement.
 
 `PathSelector` delegates its equality, hashing, and ordering identity to the
 same native component rules. Config profile inheritance applies those rules to
-`workspace_roots`, so a child cannot leave a semantically duplicate inherited
-root active by changing only Windows path case or equivalent lexical spelling.
+filesystem paths. Equivalent spellings of a path use one key.
+A child cannot replace an inherited deny with a grant.
 
 `PathPattern` follows the same contract for its public `Eq`, `Hash`, and `Ord`
 implementations. Its absolute/workspace root kind, native prefix, and path

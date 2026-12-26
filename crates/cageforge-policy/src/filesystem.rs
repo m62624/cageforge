@@ -7,7 +7,7 @@
 //! lexical result must still be paired with native filesystem enforcement by
 //! the backend.
 
-use crate::AccessMode;
+use crate::Access;
 use crate::FilesystemDecision;
 use crate::PathPattern;
 use crate::PathResolutionContext;
@@ -32,7 +32,7 @@ pub struct FilesystemPolicy {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FilesystemRule {
     target: FilesystemTarget,
-    access: AccessMode,
+    access: Access,
     missing_path_behavior: MissingPathBehavior,
     read_only_subpaths: Vec<PathSelector>,
 }
@@ -85,7 +85,7 @@ enum FilesystemTargetKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RuleMatch {
     specificity: usize,
-    access: AccessMode,
+    access: Access,
 }
 
 impl FilesystemPolicy {
@@ -209,7 +209,7 @@ impl FilesystemPolicy {
         }
         for rule in &self.entries {
             rule.validate()?;
-            if rule.access != AccessMode::Write && !rule.read_only_subpaths.is_empty() {
+            if rule.access != Access::ReadWrite && !rule.read_only_subpaths.is_empty() {
                 return Err(PolicyError::InvalidRule {
                     message: "read-only subpaths require a writable parent rule".to_string(),
                 });
@@ -248,7 +248,7 @@ impl FilesystemPolicy {
                         existing.read_only_subpaths.push(selector.clone());
                     }
                 }
-                if existing.access != AccessMode::Write {
+                if existing.access != Access::ReadWrite {
                     existing.read_only_subpaths.clear();
                 }
             } else {
@@ -330,10 +330,10 @@ impl FilesystemPolicy {
                 let mut writable_match = false;
                 for rule in &self.entries {
                     if let Some(candidate) = rule.matches_path(path, context) {
-                        if candidate.access == AccessMode::Deny {
+                        if candidate.access == Access::Deny {
                             return Ok(FilesystemDecision::Deny);
                         }
-                        writable_match |= candidate.access == AccessMode::Write;
+                        writable_match |= candidate.access == Access::ReadWrite;
                         best = Some(match best {
                             Some(current) if current.specificity > candidate.specificity => current,
                             Some(current) if current.specificity == candidate.specificity => {
@@ -346,8 +346,8 @@ impl FilesystemPolicy {
                         });
                     }
                 }
-                let access = best.map_or(AccessMode::Deny, |matched| matched.access);
-                if writable_match && access == AccessMode::Write && self.is_protected_path(path) {
+                let access = best.map_or(Access::Deny, |matched| matched.access);
+                if writable_match && access == Access::ReadWrite && self.is_protected_path(path) {
                     Ok(FilesystemDecision::Read)
                 } else {
                     Ok(access.into())
@@ -365,7 +365,7 @@ impl FilesystemPolicy {
 
 impl FilesystemRule {
     /// Creates a rule from an already validated path selector.
-    pub const fn new(selector: PathSelector, access: AccessMode) -> Self {
+    pub const fn new(selector: PathSelector, access: Access) -> Self {
         Self {
             target: FilesystemTarget::Scope(selector),
             access,
@@ -375,8 +375,8 @@ impl FilesystemRule {
     }
 
     /// Creates a rule from a validated target.
-    pub fn from_target(target: FilesystemTarget, access: AccessMode) -> Result<Self, PolicyError> {
-        if matches!(target, FilesystemTarget::Glob(_)) && access != AccessMode::Deny {
+    pub fn from_target(target: FilesystemTarget, access: Access) -> Result<Self, PolicyError> {
+        if matches!(target, FilesystemTarget::Glob(_)) && access != Access::Deny {
             return Err(PolicyError::UnsupportedGlobAccess { access });
         }
         Ok(Self {
@@ -388,10 +388,7 @@ impl FilesystemRule {
     }
 
     /// Creates an absolute-path glob rule.
-    pub fn absolute_glob(
-        pattern: impl Into<String>,
-        access: AccessMode,
-    ) -> Result<Self, PolicyError> {
+    pub fn absolute_glob(pattern: impl Into<String>, access: Access) -> Result<Self, PolicyError> {
         Self::from_target(
             FilesystemTarget::Glob(PathPattern::absolute(pattern)?),
             access,
@@ -399,10 +396,7 @@ impl FilesystemRule {
     }
 
     /// Creates a workspace-relative glob rule.
-    pub fn workspace_glob(
-        pattern: impl Into<String>,
-        access: AccessMode,
-    ) -> Result<Self, PolicyError> {
+    pub fn workspace_glob(pattern: impl Into<String>, access: Access) -> Result<Self, PolicyError> {
         Self::from_target(
             FilesystemTarget::Glob(PathPattern::workspace(pattern)?),
             access,
@@ -417,7 +411,7 @@ impl FilesystemRule {
 
     /// Adds a read-only carve-out below a writable rule.
     pub fn with_read_only_subpath(mut self, selector: PathSelector) -> Result<Self, PolicyError> {
-        if self.access != AccessMode::Write {
+        if self.access != Access::ReadWrite {
             return Err(PolicyError::InvalidRule {
                 message: "read-only subpaths require a writable parent rule".to_string(),
             });
@@ -439,7 +433,7 @@ impl FilesystemRule {
     }
 
     /// Returns the access mode of this rule.
-    pub const fn access(&self) -> AccessMode {
+    pub const fn access(&self) -> Access {
         self.access
     }
 
@@ -472,7 +466,7 @@ impl FilesystemRule {
 
         let mut access = self.access;
         let mut specificity = specificity;
-        if access == AccessMode::Write {
+        if access == Access::ReadWrite {
             for subpath in &self.read_only_subpaths {
                 let matches = subpath
                     .resolve(context)
@@ -481,7 +475,7 @@ impl FilesystemRule {
                     .map(|root| normal_component_count(&root))
                     .max();
                 if let Some(subpath_specificity) = matches {
-                    access = AccessMode::Read;
+                    access = Access::Read;
                     specificity = specificity.max(subpath_specificity);
                 }
             }
@@ -493,7 +487,7 @@ impl FilesystemRule {
     }
 
     fn validate(&self) -> Result<(), PolicyError> {
-        if matches!(self.target, FilesystemTarget::Glob(_)) && self.access != AccessMode::Deny {
+        if matches!(self.target, FilesystemTarget::Glob(_)) && self.access != Access::Deny {
             return Err(PolicyError::UnsupportedGlobAccess {
                 access: self.access,
             });

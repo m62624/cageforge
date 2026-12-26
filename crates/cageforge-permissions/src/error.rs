@@ -53,8 +53,8 @@ pub enum PermissionError {
     /// Approval timeout must be positive.
     #[error("approval timeout must be greater than zero")]
     InvalidTimeout,
-    /// An escalation reason is empty or contains a forbidden NUL character.
-    #[error("permission escalation reason must be non-empty and NUL-free")]
+    /// The explanation is too long or contains forbidden characters.
+    #[error("use one line of up to 160 characters without control characters")]
     InvalidEscalationReason,
     /// An escalation did not add a capability to the base request.
     #[error("permission escalation does not add a new capability")]

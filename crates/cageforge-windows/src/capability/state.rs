@@ -41,6 +41,10 @@ pub(crate) struct CapabilityState {
     pub(crate) materialized_objects: Vec<MaterializedObject>,
     pub(crate) pending_materialization: Option<PendingMaterialization>,
     pub(crate) pending_materialization_removal: Option<PendingMaterializationRemoval>,
+    #[serde(default)]
+    pub(crate) projects: Vec<ProjectUse>,
+    #[serde(default = "legacy_ownership")]
+    pub(crate) unassigned: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -50,8 +54,6 @@ pub(crate) struct ManagedAcls {
     // Enabled only after loading a checkpoint. Consume before read-back comparison.
     pub(crate) changed: Option<HashSet<PersistedFileIdentity>>,
 }
-
-struct ManagedAclVisitor;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct PendingAclMutation {
@@ -82,6 +84,17 @@ pub(crate) struct ManagedAclObject {
 pub(crate) struct PendingMaterializationRemoval {
     pub(crate) object: MaterializedObject,
     pub(crate) phase: MaterializationRemovalPhase,
+}
+
+/// One edge per directory and filesystem policy. Explicit file ACLs already
+/// record membership through the policy SID. Never persist file contents.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct ProjectUse {
+    pub(crate) root: PathBuf,
+    pub(crate) identity: PersistedFileIdentity,
+    pub(crate) profile: String,
+    pub(crate) package: String,
+    pub(crate) capability: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -157,6 +170,8 @@ pub(crate) enum MaterializationRemovalPhase {
     MarkerDeleteArmed,
     DirectoryDeleteArmed,
 }
+
+struct ManagedAclVisitor;
 
 struct LocalSid(*mut c_void);
 
@@ -339,7 +354,20 @@ impl CapabilityState {
     }
 
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self, CapabilityStateError> {
-        Self::replay(bytes)
+        let mut state = Self::replay(bytes)?;
+        // A released JSON journal has no evidence of project ownership.
+        if state.entries.is_empty()
+            && state.acl_objects.is_empty()
+            && state.named_pipe_acls.is_empty()
+            && state.materialized_objects.is_empty()
+            && state.pending_acl_mutation.is_none()
+            && state.pending_inherited_acl_release.is_none()
+            && state.pending_materialization.is_none()
+            && state.pending_materialization_removal.is_none()
+        {
+            state.unassigned = false;
+        }
+        Ok(state)
     }
 
     #[cfg(test)]
@@ -373,6 +401,27 @@ impl CapabilityState {
         let namespace = canonical_sid(&self.namespace_sid)?;
         if namespace != self.namespace_sid {
             return Err(CapabilityStateError::NonCanonicalSid);
+        }
+        let mut associations = BTreeSet::new();
+        let profiles: BTreeSet<_> = self
+            .entries
+            .iter()
+            .map(|entry| &entry.profile_sha256)
+            .collect();
+        for project in &self.projects {
+            validate_root(&project.root)?;
+            validate_profile_identity(&project.profile)?;
+            validate_profile_identity(&project.package)?;
+            if !profiles.contains(&project.profile)
+                || !associations.insert((
+                    project.identity.key(),
+                    &project.profile,
+                    &project.package,
+                    project.capability,
+                ))
+            {
+                return Err(CapabilityStateError::DuplicateAuthority);
+            }
         }
         let mut identities = BTreeSet::new();
         let mut sids = BTreeSet::new();
@@ -508,39 +557,6 @@ impl Serialize for ManagedAcls {
 impl<'de> Deserialize<'de> for ManagedAcls {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_seq(ManagedAclVisitor)
-    }
-}
-
-// Large checkpoints are decoded straight into the indexes. Ordering and
-// identity uniqueness must be checked before accepting each array element.
-impl<'de> serde::de::Visitor<'de> for ManagedAclVisitor {
-    type Value = ManagedAcls;
-
-    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("an ordered array of managed ACL objects")
-    }
-
-    fn visit_seq<A: serde::de::SeqAccess<'de>>(
-        self,
-        mut entries: A,
-    ) -> Result<Self::Value, A::Error> {
-        let mut result = ManagedAcls::default();
-        while let Some(object) = entries.next_element::<ManagedAclObject>()? {
-            let key = Arc::new(managed_acl_key(&object));
-            if result
-                .paths
-                .last_key_value()
-                .is_some_and(|(last, _)| last >= &key)
-            {
-                return Err(serde::de::Error::custom(
-                    CapabilityStateError::NonCanonicalAclOrder,
-                ));
-            }
-            result
-                .insert_decoded(key, object)
-                .map_err(serde::de::Error::custom)?;
-        }
-        Ok(result)
     }
 }
 
@@ -778,6 +794,39 @@ impl PersistedDacl {
     }
 }
 
+// Large checkpoints are decoded straight into the indexes. Ordering and
+// identity uniqueness must be checked before accepting each array element.
+impl<'de> serde::de::Visitor<'de> for ManagedAclVisitor {
+    type Value = ManagedAcls;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("an ordered array of managed ACL objects")
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(
+        self,
+        mut entries: A,
+    ) -> Result<Self::Value, A::Error> {
+        let mut result = ManagedAcls::default();
+        while let Some(object) = entries.next_element::<ManagedAclObject>()? {
+            let key = Arc::new(managed_acl_key(&object));
+            if result
+                .paths
+                .last_key_value()
+                .is_some_and(|(last, _)| last >= &key)
+            {
+                return Err(serde::de::Error::custom(
+                    CapabilityStateError::NonCanonicalAclOrder,
+                ));
+            }
+            result
+                .insert_decoded(key, object)
+                .map_err(serde::de::Error::custom)?;
+        }
+        Ok(result)
+    }
+}
+
 #[allow(unsafe_code)]
 impl Drop for LocalSid {
     fn drop(&mut self) {
@@ -785,6 +834,12 @@ impl Drop for LocalSid {
             unsafe { LocalFree(self.0 as HLOCAL) };
         }
     }
+}
+
+// Legacy JSON snapshots do not have the ownership field. The initial
+// checkpoint and new journal frames always carry an explicit value.
+fn legacy_ownership() -> bool {
+    true
 }
 
 pub(crate) fn validate_profile_identity(value: &str) -> Result<(), CapabilityStateError> {

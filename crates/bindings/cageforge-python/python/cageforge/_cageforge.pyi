@@ -2,7 +2,6 @@
 # ruff: noqa: E501, F401, F403, F405
 
 import builtins
-import enum
 import os
 import pathlib
 import typing
@@ -33,11 +32,14 @@ __all__ = [
     "GrantPage",
     "GrantPageCursor",
     "GrantSummary",
+    "LaunchBuilder",
+    "LaunchGrant",
+    "LaunchRequest",
     "LaunchWarning",
     "LocalIpcEndpoint",
+    "OneShot",
+    "Output",
     "OwnerDirectoryPolicy",
-    "PermissionApprover",
-    "PermissionEscalationRequest",
     "PermissionGrant",
     "PermissionRequest",
     "PermissionStore",
@@ -45,8 +47,13 @@ __all__ = [
     "RevokeResult",
     "RuntimeContext",
     "SandboxProcess",
+    "Session",
+    "SessionBuilder",
+    "SessionGrant",
+    "SessionRequest",
     "UnsupportedPlatformError",
     "WindowsSetup",
+    "WindowsSetupStatus",
     "native_target",
     "verify_owner_directory",
 ]
@@ -56,6 +63,14 @@ class Cageforge:
     r"""
     A reusable resolved Cageforge runtime.
     """
+    def start(self) -> Session:
+        r"""
+        Start an independent session with the selected policy.
+        """
+    def one_shot(self) -> OneShot:
+        r"""
+        Prepare one command with independent ownership.
+        """
     @staticmethod
     def profile_names(toml: builtins.str) -> builtins.list[builtins.str]:
         r"""
@@ -72,12 +87,31 @@ class Cageforge:
         Checks TOML parsing, profile resolution, and policy composition.
         """
     @staticmethod
-    def from_toml(toml: builtins.str, profile_name: typing.Optional[builtins.str] = None, context: typing.Optional[RuntimeContext] = None, grant: typing.Optional[PermissionGrant] = None, request: typing.Optional[PermissionRequest] = None) -> Cageforge:
+    def profile_description(toml: builtins.str, profile_name: typing.Optional[builtins.str] = None) -> typing.Optional[builtins.str]:
+        r"""
+        Get the selected description. Omit the name to use default_profile.
+        """
+    @staticmethod
+    def template_toml(name: builtins.str) -> builtins.str:
+        r"""
+        Return one published TOML template without opening a sandbox.
+        """
+    @staticmethod
+    def config_toml(*, paths: typing.Optional[typing.Sequence[tuple[builtins.str | os.PathLike[str] | pathlib.Path, builtins.str]]] = None, system: typing.Optional[builtins.str] = None, system_paths: typing.Optional[typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path]] = None, temp: builtins.str = ..., description: typing.Optional[builtins.str] = None, windows_backend: builtins.str = ..., windows_os_pipes: builtins.bool = ..., windows_os_sockets: builtins.bool = ...) -> builtins.str:
+        r"""
+        Build an offline profile. Pass one (path, access) pair per rule.
+        On Windows, auto prefers MXC. ACL supports globs and can start large projects more slowly.
+        See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility
+        Use temp="private" for a directory per session or standalone command.
+        A read-write rule for a shared temp path also exposes other files there.
+        """
+    @staticmethod
+    def from_toml(toml: builtins.str, profile_name: typing.Optional[builtins.str] = None, context: typing.Optional[RuntimeContext] = None) -> Cageforge:
         r"""
         Creates a native runtime from TOML and the selected profile.
         """
     @staticmethod
-    def from_toml_file(file: builtins.str | os.PathLike[str] | pathlib.Path, profile_name: typing.Optional[builtins.str] = None, context: typing.Optional[RuntimeContext] = None, grant: typing.Optional[PermissionGrant] = None, request: typing.Optional[PermissionRequest] = None) -> Cageforge:
+    def from_toml_file(file: builtins.str | os.PathLike[str] | pathlib.Path, profile_name: typing.Optional[builtins.str] = None, context: typing.Optional[RuntimeContext] = None) -> Cageforge:
         r"""
         Reads a TOML file and creates a runtime using its parent directory.
         """
@@ -98,14 +132,9 @@ class Cageforge:
         `command.stdio`, the child reads EOF and `process.has_stdin()` is false.
         Use `stdin = "pipe"` only when the host needs to write to the child.
         """
-    def request_escalation(self, filesystem: typing.Sequence[tuple[builtins.str, builtins.str]], network: typing.Sequence[builtins.str], reason: builtins.str) -> PermissionEscalationRequest:
+    def command(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None) -> LaunchBuilder:
         r"""
-        Creates an additional-permission request for a future relaunch.
-        """
-    def launch_escalated(self, escalation: PermissionEscalationRequest, grant: PermissionGrant, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
-        r"""
-        Relaunches the profile in a new sandbox after a trusted escalation
-        grant. The existing sandbox, if any, is never widened or modified.
+        Review one command with the profile or an exact argv override.
         """
     def close(self) -> None:
         r"""
@@ -355,6 +384,42 @@ class GrantSummary:
         """
 
 @typing.final
+class LaunchBuilder:
+    def request(self) -> LaunchBuilder: ...
+    def path(self, path: builtins.str | os.PathLike[str] | pathlib.Path, access: builtins.str) -> LaunchBuilder: ...
+    def paths(self, paths: typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path], access: builtins.str) -> LaunchBuilder: ...
+    def net(self, domain: builtins.str) -> LaunchBuilder: ...
+    def reason(self, text: typing.Optional[builtins.str] = None) -> LaunchBuilder: ...
+    def build(self) -> LaunchRequest: ...
+
+@typing.final
+class LaunchGrant:
+    def scope(self) -> builtins.str:
+        r"""
+        Read the scope before launch. Values are launch, session and persistent.
+        """
+
+@typing.final
+class LaunchRequest:
+    def review_json(self) -> builtins.str:
+        r"""
+        Return base and proposed access as JSON. Review command arguments separately.
+        """
+    def reason(self) -> typing.Optional[builtins.str]: ...
+    def filesystem(self) -> builtins.list[tuple[builtins.str, builtins.str]]: ...
+    def network(self) -> builtins.list[builtins.str]: ...
+    def narrow(self, filesystem: typing.Sequence[tuple[builtins.str, builtins.str]], network: typing.Sequence[builtins.str]) -> LaunchRequest: ...
+    def with_expiry(self, expires_at: builtins.int) -> LaunchRequest: ...
+    def _approve(self, scope: builtins.str) -> LaunchGrant: ...
+    def can_remember(self) -> builtins.bool:
+        r"""
+        Return True if Cageforge verified the executable. The profile still limits the scope.
+        """
+    def argv(self) -> builtins.list[builtins.str]: ...
+    def run(self, grant: LaunchGrant) -> Output: ...
+    def spawn(self, grant: LaunchGrant, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess: ...
+
+@typing.final
 class LaunchWarning:
     r"""
     An advisory from preparation of this launch.
@@ -387,51 +452,28 @@ class LocalIpcEndpoint:
         """
 
 @typing.final
-class PermissionApprover:
-    r"""
-    Trusted host capability that can issue an opaque grant.
-    """
-    def __new__(cls) -> PermissionApprover:
+class OneShot:
+    def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
         r"""
-        Creates a session-scoped grant for the complete request.
+        Start one process tree and consume this launch.
         """
-    def approve(self, request: PermissionRequest, scope: builtins.str = ..., expires_at: typing.Optional[builtins.int] = None) -> PermissionGrant:
+    def command(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None) -> LaunchBuilder:
         r"""
-        Approves the complete request through the trusted host capability.
-        """
-    def approve_escalation(self, request: PermissionEscalationRequest, filesystem: typing.Optional[typing.Sequence[tuple[builtins.str, builtins.str]]] = None, network: typing.Optional[typing.Sequence[builtins.str]] = None, scope: builtins.str = ..., expires_at: typing.Optional[builtins.int] = None) -> PermissionGrant:
-        r"""
-        Approves all additional capabilities, or an explicit subset, for a
-        new sandbox relaunch.
+        Consume this one-shot for one command review.
         """
 
 @typing.final
-class PermissionEscalationRequest:
-    r"""
-    A validated permission expansion that must be approved before relaunch.
-    """
-    def json(self) -> builtins.str:
-        r"""
-        Returns the exact expanded request sent to the trusted host.
-        """
-    def reason(self) -> builtins.str:
-        r"""
-        Returns the human-readable reason for the requested expansion.
-        """
-    def filesystem(self) -> builtins.list[tuple[builtins.str, builtins.str]]:
-        r"""
-        Returns additional filesystem capabilities as `(operation, path)`.
-        """
-    def network(self) -> builtins.list[builtins.str]:
-        r"""
-        Returns additional network and local-IPC endpoints.
-        """
-    def close(self) -> None:
-        r"""
-        Releases the request and makes later operations fail closed.
-        """
-    def __enter__(self) -> PermissionEscalationRequest: ...
-    def __exit__(self, _ty: typing.Optional[typing.Any], _value: typing.Optional[typing.Any], _traceback: typing.Optional[typing.Any]) -> builtins.bool: ...
+class Output:
+    @property
+    def exit_code(self) -> typing.Optional[builtins.int]: ...
+    @property
+    def stdout(self) -> bytes: ...
+    @property
+    def stderr(self) -> bytes: ...
+    @property
+    def stdout_truncated(self) -> builtins.bool: ...
+    @property
+    def stderr_truncated(self) -> builtins.bool: ...
 
 @typing.final
 class PermissionGrant:
@@ -462,6 +504,7 @@ class PermissionRequest:
     r"""
     A structured, non-authoritative permission request for one launch plan.
     """
+    def _approve(self, scope: builtins.str) -> PermissionGrant: ...
     def json(self) -> builtins.str:
         r"""
         Returns the stable JSON representation used by host adapters.
@@ -511,6 +554,8 @@ class PermissionStore:
     r"""
     Host-owned persistent permission grant store.
     """
+    def _get_launch(self, request: LaunchRequest) -> typing.Optional[LaunchGrant]: ...
+    def _put_launch(self, grant: LaunchGrant, request: LaunchRequest) -> None: ...
     @staticmethod
     def open(path: builtins.str | os.PathLike[str] | pathlib.Path) -> PermissionStore:
         r"""
@@ -655,6 +700,65 @@ class SandboxProcess:
     def __enter__(self) -> SandboxProcess: ...
     def __exit__(self, _ty: typing.Optional[typing.Any], _value: typing.Optional[typing.Any], _traceback: typing.Optional[typing.Any]) -> builtins.bool: ...
 
+@typing.final
+class Session:
+    def request(self) -> SessionBuilder:
+        r"""
+        Review a policy change for future commands in this session.
+        """
+    def command(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None) -> LaunchBuilder:
+        r"""
+        Review just this invocation. An omitted argv selects the profile command.
+        """
+    def extend(self, grant: SessionGrant) -> None:
+        r"""
+        Give future commands in this session the approved access.
+        A running service and its children keep their original rights. If it
+        reported access denied, start it again from this session to use the
+        new access. Cageforge does not restart it or retry failed operations.
+        """
+    def is_idle(self) -> builtins.bool: ...
+    def wait_idle(self, timeout_ms: builtins.int) -> builtins.bool: ...
+    def close(self, timeout_ms: builtins.int) -> None:
+        r"""
+        Stop accepting launches and wait for admitted commands. Retry on timeout.
+        """
+    def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
+        r"""
+        Launch one command in this session.
+        """
+    def shutdown(self) -> None:
+        r"""
+        Stop all commands in this session. Other sessions remain available.
+        """
+    def __enter__(self) -> Session: ...
+    def __exit__(self, _ty: typing.Optional[typing.Any], _value: typing.Optional[typing.Any], _traceback: typing.Optional[typing.Any]) -> builtins.bool: ...
+
+@typing.final
+class SessionBuilder:
+    def path(self, path: builtins.str | os.PathLike[str] | pathlib.Path, access: builtins.str) -> SessionBuilder: ...
+    def paths(self, paths: typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path], access: builtins.str) -> SessionBuilder: ...
+    def net(self, domain: builtins.str) -> SessionBuilder: ...
+    def reason(self, text: typing.Optional[builtins.str] = None) -> SessionBuilder: ...
+    def build(self) -> SessionRequest: ...
+
+@typing.final
+class SessionGrant:
+    ...
+
+@typing.final
+class SessionRequest:
+    def review_json(self) -> builtins.str:
+        r"""
+        Return base and proposed access as JSON. Review command arguments separately.
+        """
+    def reason(self) -> typing.Optional[builtins.str]: ...
+    def filesystem(self) -> builtins.list[tuple[builtins.str, builtins.str]]: ...
+    def network(self) -> builtins.list[builtins.str]: ...
+    def narrow(self, filesystem: typing.Sequence[tuple[builtins.str, builtins.str]], network: typing.Sequence[builtins.str]) -> SessionRequest: ...
+    def with_expiry(self, expires_at: builtins.int) -> SessionRequest: ...
+    def _approve(self, scope: builtins.str) -> SessionGrant: ...
+
 class UnsupportedPlatformError(CageforgeError):
     r"""
     The requested Cageforge operation is unavailable on this platform.
@@ -672,19 +776,32 @@ class WindowsSetup:
         Returns whether this interpreter runs on Windows.
         """
     @staticmethod
-    def install() -> None:
+    def install(*, backend: builtins.str = ...) -> None:
         r"""
-        Installs or reconciles the owner-scoped Windows boundary.
+        Install Windows components. Auto prefers MXC.
+        ACL can start large projects more slowly than MXC. ACL and both create two accounts.
+        See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection
         """
     @staticmethod
-    def status() -> builtins.str:
+    def status(*, backend: builtins.str = ..., uses_proxy: builtins.bool = ...) -> WindowsSetupStatus:
         r"""
-        Returns `"missing"`, `"stale"`, or `"ready"` without changing setup state.
+        Check setup without installing or repairing it. Select auto, acl or mxc.
+        Set uses_proxy=True for Proxy. Offline and Direct use the default.
         """
     @staticmethod
     def verify() -> None:
         r"""
         Requires a ready setup and allows recovery of interrupted state updates.
+        """
+    @staticmethod
+    def stats() -> tuple[builtins.int, builtins.int, builtins.bool, builtins.list[tuple[builtins.str, pathlib.Path, builtins.int]]]:
+        r"""
+        Return the database size, object count, legacy flag and project IDs with paths.
+        """
+    @staticmethod
+    def prune(*, project: typing.Optional[builtins.str] = None, all: builtins.bool = ..., dry_run: builtins.bool = ...) -> tuple[builtins.int, builtins.int]:
+        r"""
+        Select one project ID or all projects. Return restored and shared object counts.
         """
     @staticmethod
     def uninstall() -> None:
@@ -693,15 +810,57 @@ class WindowsSetup:
         """
 
 @typing.final
-class OwnerDirectoryPolicy(enum.Enum):
+class WindowsSetupStatus:
+    r"""
+    Read-only snapshot for the requested Windows backend and network mode.
+    """
+    @property
+    def state(self) -> builtins.str:
+        r"""
+        Installation state: `missing`, `stale` or `ready`.
+        """
+    @property
+    def stale_reason(self) -> typing.Optional[builtins.str]:
+        r"""
+        `legacy_acl`, `version`, `owner` or `account_identity` for a stale installation.
+        For `legacy_acl`, install keeps ACL. Check the hint before switching to MXC.
+        """
+    @property
+    def hint(self) -> typing.Optional[builtins.str]:
+        r"""
+        Suggested action for stale setup. None for missing or ready setup.
+        """
+    @property
+    def installed_backends(self) -> builtins.list[builtins.str]:
+        r"""
+        Verified components (`acl` and/or `mxc`). Empty unless the state is ready.
+        """
+    @property
+    def selected_backend(self) -> builtins.str:
+        r"""
+        Native selection: `acl` or `mxc`.
+        """
+    @property
+    def requires_setup(self) -> builtins.bool:
+        r"""
+        True for ACL and for MXC Proxy, even when setup is ready.
+        """
+    @property
+    def install_target(self) -> typing.Optional[builtins.str]:
+        r"""
+        Missing component to install. None for stale state or when no installation is needed.
+        """
+
+@typing.final
+class OwnerDirectoryPolicy:
     r"""
     Access required on the directory being inspected.
     """
-    EXCLUSIVE_WRITE = ...
+    EXCLUSIVE_WRITE: typing.ClassVar[OwnerDirectoryPolicy]
     r"""
     Other accounts may read and traverse the directory.
     """
-    EXCLUSIVE_ACCESS = ...
+    EXCLUSIVE_ACCESS: typing.ClassVar[OwnerDirectoryPolicy]
     r"""
     Only trusted principals may access the directory.
     """

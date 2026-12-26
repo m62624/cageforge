@@ -229,6 +229,16 @@ fn proxy_directory_listing_tracks_grants_with_an_open_reader() {
 }
 
 #[test]
+fn direct_independent_read_trees_preserve_live_commands() {
+    package_reads::check_read_trees(NetworkPolicy::unrestricted());
+}
+
+#[test]
+fn proxy_independent_read_trees_preserve_live_commands() {
+    package_reads::check_read_trees(allowed_loopback_policy());
+}
+
+#[test]
 fn direct_file_grants_preserve_read_isolation_and_cleanup() {
     check_read_file_root_and_cleanup(NetworkPolicy::unrestricted());
 }
@@ -312,6 +322,7 @@ fn proxy_routes_remain_scoped_across_parallel_backends_and_release_ingress() {
             .expect("copy parallel network fixture into its writable workspace");
         let parallel_backend = WindowsBackend::new(
             WindowsBackendConfig::new()
+                .with_backend(cageforge_policy::WindowsBackendMode::Acl)
                 .with_setup(backend.config().setup().clone())
                 .with_default_timeout(END_TO_END_PROBE_TIMEOUT)
                 .expect("bounded parallel probe timeout"),
@@ -370,7 +381,7 @@ fn proxy_routes_remain_scoped_across_parallel_backends_and_release_ingress() {
         drop(second_parallel_child);
         drop(parallel_backend);
 
-        for port in backend.setup().proxy_ports() {
+        for port in backend.setup().expect("ACL setup").proxy_ports() {
             let listener =
                 TcpListener::bind((Ipv4Addr::LOCALHOST, *port)).unwrap_or_else(|error| {
                     panic!("last routed child did not release Windows ingress port {port}: {error}")

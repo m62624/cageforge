@@ -1,9 +1,6 @@
 # The base launch is created without an approval prompt. A host may approve
-# an explicit additional capability for a separate sandbox relaunch.
+# extra access for one launch or for future commands in one open session.
 default_profile = "tool"
-
-[profiles.tool]
-workspace_roots = { "." = true }
 
 [profiles.tool.approval]
 mode = "on-demand"
@@ -12,14 +9,17 @@ on_timeout = "deny"
 persistence = "session"
 
 [profiles.tool.filesystem]
-mode = "restricted"
-rules = [
-  { target = "minimal", access = "read" },
-  { target = "workspace-root", access = "write" },
+system = "standard"
+paths = [
+  { path = ".", access = "read-write" },
 ]
 
 [profiles.tool.network]
 mode = "disabled"
+
+# ACL permits offline writes without delegating Unix sockets to Windows.
+[profiles.tool.platforms.windows]
+backend = "acl"
 
 # The Windows sandbox token and each pipe ACL govern named-pipe access.
 [profiles.tool.platforms.windows.local_ipc]

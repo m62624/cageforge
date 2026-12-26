@@ -150,6 +150,34 @@ impl SpawnedProcess {
             return Err(ProcessStartError::InvalidJobHandle);
         }
         let job = unsafe { OwnedHandle::from_raw_handle(job_handle as RawHandle) };
+        if request.file_tags.len() > crate::runner_protocol::MAX_FILE_TAGS
+            || request.file_tags.windows(2).any(|tags| tags[0] >= tags[1])
+        {
+            return Err(ProcessStartError::Package {
+                operation: WindowsRunnerFailureCode::PackageAttribute,
+                code: windows_sys::Win32::Foundation::ERROR_INVALID_DATA,
+            });
+        }
+        // The native network policy requires at least one file capability.
+        // Offline composite policies use their package SID instead.
+        let file_tags = if request.file_tags.is_empty()
+            && (request.proxy.is_some() || request.account == RunnerAccount::Online)
+        {
+            std::slice::from_ref(&request.package_tag)
+        } else {
+            &request.file_tags[..]
+        };
+        let files = file_tags
+            .iter()
+            .map(|tag| {
+                crate::named_capability::NamedCapability::for_files(tag).map_err(|code| {
+                    ProcessStartError::Package {
+                        operation: WindowsRunnerFailureCode::PackageAttribute,
+                        code,
+                    }
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let mut peer_profile = None;
         let environment = if let Some(route) = &request.proxy {
             let (profile, peer_name) =
@@ -159,13 +187,13 @@ impl SpawnedProcess {
                 &peer_name,
                 route.port,
                 desktop.capability_name(),
-                &request.package_tag,
+                file_tags,
                 &sync_name,
             )?)
         } else if request.account == RunnerAccount::Online {
             Some(super::security_environment::Environment::direct(
                 desktop.capability_name(),
-                &request.package_tag,
+                file_tags,
                 &sync_name,
             )?)
         } else {
@@ -185,6 +213,9 @@ impl SpawnedProcess {
             standard.mark_inheritable()?;
             let mut internet_sid = SE_SID::default();
             let mut capabilities = vec![desktop.capability(), volume_sync.entry()];
+            if environment.is_none() {
+                capabilities.extend(files.iter().map(|cap| cap.entry()));
+            }
             if request.account == RunnerAccount::Online {
                 let sid = (&raw mut internet_sid).cast();
                 let mut size = size_of::<SE_SID>() as u32;
@@ -285,22 +316,18 @@ impl SpawnedProcess {
                 let raw = child.process.as_raw_handle();
                 let actual = super::package::process_identity(raw)
                     .map_err(|code| fail("read client package SID", code))?;
-                let file =
-                    crate::named_capability::NamedCapability::for_files(&request.package_tag)
-                        .and_then(|cap| cap.sid_string())
-                        .map_err(|code| fail("derive policy file SID", code))?;
                 if actual != expected {
                     return Err(fail(
                         "unexpected suspended client package SID",
                         windows_sys::Win32::Foundation::ERROR_INVALID_DATA,
                     ));
                 }
-                super::token::verify_network_token(
+                super::token::verify_launch_token(
                     token,
                     raw,
-                    route.is_some(),
+                    Some(route.is_some()),
                     child._desktop.capability().Sid,
-                    &file,
+                    &files,
                     volume_sync.entry().Sid,
                 )
                 .map_err(ProcessStartError::NetworkToken)?;
@@ -318,7 +345,21 @@ impl SpawnedProcess {
                     }));
                 }
             }
-            (None, None) => child.profile.verify(child.process.as_raw_handle())?,
+            (None, None) => {
+                let raw = child.process.as_raw_handle();
+                child.profile.verify(raw)?;
+                if !files.is_empty() {
+                    super::token::verify_launch_token(
+                        token,
+                        raw,
+                        None,
+                        child._desktop.capability().Sid,
+                        &files,
+                        volume_sync.entry().Sid,
+                    )
+                    .map_err(ProcessStartError::NetworkToken)?;
+                }
+            }
             _ => {
                 return Err(ProcessStartError::SecurityEnvironment {
                     step: "missing launch policy",

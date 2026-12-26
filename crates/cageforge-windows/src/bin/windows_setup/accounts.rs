@@ -14,7 +14,7 @@ use windows_sys::Win32::NetworkManagement::NetManagement::{
     NERR_UserNotFound, NetApiBufferFree, NetLocalGroupAdd, NetLocalGroupAddMembers,
     NetLocalGroupDel, NetUserAdd, NetUserDel, NetUserGetInfo, NetUserGetLocalGroups,
     NetUserSetInfo, UF_ACCOUNTDISABLE, UF_DONT_EXPIRE_PASSWD, UF_LOCKOUT, UF_NORMAL_ACCOUNT,
-    UF_SCRIPT, USER_INFO_1, USER_INFO_1003, USER_INFO_1008, USER_PRIV_USER,
+    UF_SCRIPT, USER_INFO_1, USER_INFO_23, USER_INFO_1003, USER_INFO_1008, USER_PRIV_USER,
 };
 use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSidToSidW};
 use windows_sys::Win32::Security::{LookupAccountNameW, LookupAccountSidW, SID_NAME_USE};
@@ -94,6 +94,38 @@ pub(super) fn provision(request: &SetupRequest) -> NativeSetupResult<Provisioned
         online_password,
         group_name: names.group,
     })
+}
+
+/// Query the local SAM directly. A matching domain name is not a local account.
+#[allow(unsafe_code)]
+pub(super) fn local_user_sid(name: &str) -> NativeSetupResult<Option<String>> {
+    let mut buffer = std::ptr::null_mut();
+    let status = unsafe { NetUserGetInfo(std::ptr::null(), wide(name).as_ptr(), 23, &mut buffer) };
+    if status == NERR_UserNotFound {
+        return Ok(None);
+    }
+    let fail = |code| {
+        NativeSetupFailure::new(
+            SetupStage::Uninstall,
+            SetupFailureCode::Cleanup,
+            code,
+            "cannot verify local sandbox account",
+        )
+    };
+    if status != NERR_Success {
+        return Err(fail(Some(status)));
+    }
+    let buffer = NetApiBuffer(buffer);
+    let bytes = net_api_buffer_size(buffer.0).map_err(|code| fail(Some(code)))?;
+    if !net_api_struct_fits::<USER_INFO_23>(buffer.0, bytes) {
+        return Err(fail(None));
+    }
+    // NetUserGetInfo level 23 owns this SID until the buffer is released.
+    let sid = unsafe { (*buffer.0.cast::<USER_INFO_23>()).usri23_user_sid };
+    if sid.is_null() {
+        return Err(fail(None));
+    }
+    sid_to_string(sid, SetupStage::Uninstall).map(Some)
 }
 
 #[allow(unsafe_code)]

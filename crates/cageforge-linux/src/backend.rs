@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use cageforge_backend_api::{
     BackendCapabilities, BackendCapability, BackendIdentity, BackendRequest,
-    PreparedBackendRequest, Sandbox, SandboxBackend,
+    PreparedBackendRequest, PreparedExecution, SandboxBackend,
 };
 use cageforge_command::{EnvironmentBase, EnvironmentInput, StdioMode};
 use cageforge_policy::NetworkMode;
@@ -449,6 +449,9 @@ impl LinuxBackend {
             cageforge_command::TimeoutPolicy::Limit(limit) => Some(limit),
             cageforge_command::TimeoutPolicy::Disabled => None,
         };
+        // pre_exec hooks run in registration order. Only our mappings may
+        // clear close-on-exec after the child has restricted inheritance.
+        crate::bwrap::restrict_inheritance(&mut process);
         process
             .fd_mappings(descriptors.into_mappings())
             .map_err(|_| LinuxBackendError::ProcessDescriptorMappingCollision)?;
@@ -556,7 +559,7 @@ impl LinuxBackend {
     }
 }
 
-impl Sandbox for LinuxBackend {
+impl PreparedExecution for LinuxBackend {
     type Child = LinuxChild;
     type Error = LinuxBackendError;
 
@@ -603,7 +606,7 @@ impl SandboxBackend for LinuxBackend {
             BackendCapability::FilesystemAbsoluteScopes,
             BackendCapability::FilesystemWorkspaceScopes,
             BackendCapability::FilesystemRootScopes,
-            BackendCapability::FilesystemMinimalScopes,
+            BackendCapability::FilesystemRuntimeScopes,
             BackendCapability::FilesystemTmpdirScopes,
             BackendCapability::FilesystemConventionalTemporaryScopes,
             BackendCapability::FilesystemReadOnlySubpaths,

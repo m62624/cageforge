@@ -9,11 +9,11 @@
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-command/command.rs`](../crates/cageforge-command/src/command.rs) | Program and argument validation |
-| [`cageforge-command/request.rs`](../crates/cageforge-command/src/request.rs) | Request builders and timeout policy |
-| [`cageforge-command/environment.rs`](../crates/cageforge-command/src/environment.rs) | Environment transformations |
-| [`cageforge-command/stdio.rs`](../crates/cageforge-command/src/stdio.rs) | Stream routing |
-| [`cageforge-command/error.rs`](../crates/cageforge-command/src/error.rs) | Argument and environment failures |
+| [`cageforge-command/command.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-command/src/command.rs) | Program and argument validation |
+| [`cageforge-command/request.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-command/src/request.rs) | Request builders and timeout policy |
+| [`cageforge-command/environment.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-command/src/environment.rs) | Environment transformations |
+| [`cageforge-command/stdio.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-command/src/stdio.rs) | Stream routing |
+| [`cageforge-command/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-command/src/error.rs) | Argument and environment failures |
 
 ## Program and arguments
 
@@ -123,7 +123,7 @@ the execution context and policy are available.
 ## Upstream design inputs
 
 The design was checked against the frozen Codex baseline recorded in
-[UPSTREAM.md](../UPSTREAM.md), especially:
+[UPSTREAM.md](https://github.com/m62624/cageforge/blob/main/UPSTREAM.md), especially:
 
 - `codex-rs/sandboxing/src/spawn.rs` for argv, cwd, environment, stdio intent,
   and timeout-adjacent launch inputs;

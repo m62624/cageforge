@@ -1,70 +1,112 @@
-# Specification 0025: Dynamic Permission Escalation
+# Specification 0025: Dynamic permission approval
 
-Use on-demand approval in a trusted host when an operation needs
-additional access. Review the specific capability change before starting
-a replacement command. A grant cannot modify a running process.
-The [CLI](0019-cageforge-cli.md#approval) supports initial preflight only.
+Choose what the host must approve before it starts a process.
 
-- Require an on-demand mode, a reason and at least one new capability.
-- Bind approval to the expanded request and preserve the original capabilities.
-- Stop the old boundary before relaunch. Do not start a command when authorization fails.
+| Profile mode | Command within the policy | Additional access |
+| --- | --- | --- |
+| `disabled` | Run | Reject |
+| `preflight` | Require approval | Reject |
+| `on-demand` | Run | Require approval |
+| `preflight-and-on-demand` | Require approval | Require approval |
 
-| File or module | Responsibility |
-| --- | --- |
-| [`cageforge-permissions/lib.rs`](../crates/cageforge-permissions/src/lib.rs) | Escalation request and grant |
-| [`cageforge/preflight.rs`](../crates/cageforge/src/preflight.rs) | Composition and authorization |
-| [`cageforge-python/grants.rs`](../crates/bindings/cageforge-python/src/grants.rs) | Python requests |
-| [`cageforge-java/grants.rs`](../crates/bindings/cageforge-java/src/grants.rs) | JVM requests |
-
-## Security contract
-
-- A `PermissionEscalationRequest` names the immutable base request, the new
-  capabilities, and a human-readable reason.
-- The additional capabilities are merged with the base request to produce a
-  new exact `PermissionRequest` and therefore a new grant identity.
-- A trusted host approves all or a subset of the additional capabilities. The
-  existing base capabilities remain in the relaunch grant.
-- The current native sandbox is never widened. It must be stopped or
-  terminated before the approved relaunch is created.
-- The relaunch receives a newly composed immutable policy and a newly
-  authorized grant. A failed approval or preflight never starts the child.
-- The effective policy remains bounded by the configured environment and
-  workspace ceiling; dynamic filesystem and network additions are explicit
-  and validated before composition.
-- Dynamic escalation is available only for `on-demand` and
-  `preflight-and-on-demand` approval modes. `disabled` and `preflight` do not
-  enable it.
-
-## Capability scope
-
-Cageforge supports explicit filesystem read/write and
-map-executable roots, plus explicit domain and local-IPC endpoints. It rejects
-unrestricted sentinels, deny-only additions, malformed paths, and child
-process changes that cannot be represented by the relaunch policy. The
-rejected request is reported through a typed error.
-
-Dynamic requests do not contain credentials, bearer tokens, or authentication
-material. A reason is diagnostic metadata and must not be used as an
-authorization decision.
+Use `on-demand` to run commands within the policy without a prompt.
+To review every command, use `preflight` with launch scope. Select
+`preflight-and-on-demand` if the agent can also request more access.
+Keep the queue in the host. Build the request when the user can review it.
+Discard a denied request. Ask again if the request expires.
 
 ## Binding contract
 
-Rust, Python, and Java expose the same lifecycle:
+Python and JVM bindings must use the [public Rust API](https://docs.rs/cageforge/latest/cageforge/)
+for every permission decision. They can adapt names and return types.
+They must preserve the target, available scopes, denial and grant lifetime.
 
-1. create a typed escalation request from the active runtime;
-2. send its structured representation to a trusted host;
-3. approve all or a subset through the existing grant authority;
-4. stop/close the old process;
-5. launch the new immutable sandbox with the escalation grant.
+1. Build the immutable request. Review the target, command, paths, domains,
+   restrictions and scope. Use `narrow` to remove additions before approval.
+   Show the revised request again. Keep the executable and explicit denies.
+2. The trusted host calls `approve(request, scope)` only after confirmation.
+   Use `GrantAuthority` in Rust or `PermissionApprover` in Python and the JVM.
+   Pass a typed scope. The library does not ask the user.
+3. Apply the grant once. A failed launch also consumes its grant.
 
-| Host | Request access | Approve | Start the replacement |
-| --- | --- | --- | --- |
-| Rust | `PreflightPlan::request_escalation` | `GrantAuthority::approve_escalation` | `PermissionEscalationPlan::authorize`, then launch with the authorized policy |
-| Python | `request_escalation` | `approve_escalation` | `launch_escalated` |
-| Java or Kotlin | `requestEscalation` | `approveEscalation` | `launchEscalated` |
+| Request | Scope | Result |
+| --- | --- | --- |
+| `session.request()` with additions | Session | Apply a `SessionGrant` with `session.extend(grant)`. |
+| `command.request()` with additions | Launch | Use a `LaunchGrant` with `request.run(grant)` or `request.spawn(grant)`. |
+| Command without additions | Launch | Approve this exact preflight once. |
+| Session command without additions | Session | Remember this exact preflight in this session. Return a launch grant for the first command. |
+| Exact command with or without additions | Persistent | Return a launch grant. The host can [save the decision](0022-permission-store-management.md#using-grants-in-an-application) before launch. |
 
-Bindings map expected failures to stable typed error categories and keep the
-native process lifecycle owned by Rust. The foreign-language objects are
-handles to the same request, grant, and relaunch model; they do not implement
-a second permission engine. Blocking native work is performed outside
-language-runtime synchronization, and Rust panics never cross an FFI boundary.
+The profile limits the available scopes. Session and persistent preflight
+decisions require a verified executable path. A different argument requires
+a new decision. Other scope combinations fail. To change a command request
+to a session change, build and review a separate session request.
+
+For a command, `can_remember()` in Rust and Python or `canRemember()` on the
+JVM reports whether the executable identity was verified. This check does
+not grant access. Read the grant scope before launch with `scope()` in Rust
+and Python, `getScope()` in Java or `scope` in Kotlin.
+
+If an absolute program path is missing at review, return
+`approval_program_not_found`. If the program disappears or changes after
+review, return `approval_target_changed`. Neither case starts a process.
+
+Use `review_json()` in Rust and Python or `getReviewJson()` in Java.
+The JSON shows the base policy, additions and proposed access. It omits
+environment values and arguments. Review arguments separately. Escape
+user-controlled text for the display. Do not log the review.
+
+## Approve one command
+
+Start with the [on-demand profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml).
+Select an existing file outside the project that the policy permits the host to add.
+Pass its path as an argument to the reader and as a separate read request.
+
+| Host | Request | After confirmation |
+| --- | --- | --- |
+| Rust | `session.command(reader).arg(file).request().path(file, Access::Read).build()?` | `request.run(host.approve(&request, PermissionScope::Launch)?)?` |
+| Python | `session.command(argv).request().path(file, Access.READ).build()` | `request.run(host.approve(request, PermissionScope.LAUNCH))` |
+| JVM | `session.command(argv).request().path(file, Access.READ).build()` | Approve with `PermissionScope.LAUNCH`. Call `request.run(grant)` and close the handles. |
+
+In Python and the JVM, `argv` includes the reader and the file name.
+For later commands, [extend the session](https://docs.rs/cageforge/latest/cageforge/#approve-more-access) instead.
+The [CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#manage-approvals) runs one command per invocation.
+
+## Capability scope
+
+Use `path` for one file or directory, `paths` for a collection and `net`
+for one permitted domain in a compatible network mode. Relative paths use
+the fixed sandbox base. Show the resolved paths. Duplicate rules coalesce.
+Reject conflicting access, volume roots and any new rule that violates the
+host ceiling. Preserve denies, protected paths, IPC limits and system rules.
+A read grant does not add an executable mapping, new IPC address or Direct
+network access. Never infer a grant from argv, the working directory or an error.
+
+`reason` is optional. Omit it or pass null in the bindings. Trim spaces.
+Omit empty text. Reject control characters, line breaks, direction controls
+and more than 160 Unicode characters. Never use the explanation as authority
+or include it in a stored key. `with_expiry` (`withExpiry` on the JVM) limits
+a command decision to a Unix timestamp in seconds. It cannot extend an
+existing deadline or set a time limit on a session change.
+
+## Security contract
+
+Bind each grant to its request and current policy. Check the process identity,
+arguments, environment, working directory, backend and approved objects
+again before use. Reject foreign, expired and stale decisions. Two concurrent
+users of the same grant cannot both succeed. Diagnostic reports omit secrets.
+
+Publish a new session policy only after preparation and a second version
+check. A concurrent update or close cancels publication. On failure keep the
+previous policy. Give a command with additional access its own boundary and
+private temporary storage. Keep it under the session's supervision.
+
+**A running service keeps its old rights.** If it reports access denied,
+retrying the same operation in that process still fails. Its future children
+also keep those rights. After `extend` succeeds, stop the service when safe
+and start a new command from the session. Cageforge does not restart a service,
+repeat an operation or undo a previous write. Data copied to shared paths
+is visible to other processes that can read those paths.
+
+See [session lifetime](0018-cageforge-facade.md#session-lifetime) and
+[CLI approval](0019-cageforge-cli.md#approval).

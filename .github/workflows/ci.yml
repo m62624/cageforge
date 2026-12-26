@@ -77,6 +77,7 @@ jobs:
       - name: Check local links and the embedded CLI manual
         run: |
           python3 ci/checks/check-links.py
+          python3 ci/checks/test-check-links.py
           python3 ci/cli/cli-manual.py
       - id: classify
         name: Classify changed paths
@@ -242,6 +243,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+      - name: Keep Windows test builds small
+        if: runner.os == 'Windows'
+        run: |
+          echo "CARGO_PROFILE_DEV_DEBUG=0" >> "$GITHUB_ENV"
+          echo "CARGO_PROFILE_TEST_DEBUG=0" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
       - name: Install Bubblewrap package verification dependencies
         if: matrix.target == 'Linux'
@@ -306,9 +312,16 @@ jobs:
     # selected Rust component or native backend is still being validated.
     # Narrow plans skip unselected jobs. A job that never gets a runner can
     # report abandoned on the first attempt and cancelled on a rerun.
-    needs: [changes, workspace, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable]
+    needs: &binding-needs
+      [changes, workspace, cli-linux, cli-hosted, common-components,
+       native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace,
+       native-macos, native-windows, windows-psec-setup, windows-psec-backend, windows-psec-integration,
+       coverage-portable]
     if: >-
       ${{ !cancelled() && needs.changes.outputs.java_binding == 'true' &&
+          (needs.changes.outputs.windows_sandbox == 'false' ||
+           (needs.native-windows.result == 'success' && needs.windows-psec-setup.result == 'success' &&
+            needs.windows-psec-backend.result == 'success' && needs.windows-psec-integration.result == 'success')) &&
           !contains(needs.*.result, 'failure') &&
           !contains(needs.*.result, 'cancelled') &&
           !contains(needs.*.result, 'abandoned') }}
@@ -432,9 +445,12 @@ jobs:
 
   python-binding:
     name: "Cageforge Python binding (${{ matrix.target }})"
-    needs: [changes, workspace, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable]
+    needs: *binding-needs
     if: >-
       ${{ !cancelled() && needs.changes.outputs.python_binding == 'true' &&
+          (needs.changes.outputs.windows_sandbox == 'false' ||
+           (needs.native-windows.result == 'success' && needs.windows-psec-setup.result == 'success' &&
+            needs.windows-psec-backend.result == 'success' && needs.windows-psec-integration.result == 'success')) &&
           !contains(needs.*.result, 'failure') &&
           !contains(needs.*.result, 'cancelled') &&
           !contains(needs.*.result, 'abandoned') }}
@@ -507,6 +523,7 @@ jobs:
           git diff --exit-code -- python/cageforge/_cageforge.pyi
           if [[ "$RUNNER_OS" == Windows ]]; then py=.venv/Scripts/python.exe; else py=.venv/bin/python; fi
           "$py" -m mypy --strict
+          "$py" -m mypy.stubtest cageforge
           "$py" -m ruff check python tests
           "$py" -m pytest -q
       - name: Build and install the tested source distribution
@@ -644,9 +661,16 @@ jobs:
 
   cli-build:
     name: "Cageforge CLI cross-build (${{ matrix.target }})"
-    needs: [changes, workspace, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable, java-binding, java-linux-qemu, python-binding, python-linux-qemu]
+    needs: &cli-needs
+      [changes, workspace, cli-linux, cli-hosted, common-components,
+       native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace,
+       native-macos, native-windows, windows-psec-setup, windows-psec-backend, windows-psec-integration,
+       coverage-portable, java-binding, java-linux-qemu, python-binding, python-linux-qemu]
     if: >-
       ${{ !cancelled() && needs.changes.outputs.cli_build == 'true' &&
+          (needs.changes.outputs.windows_sandbox == 'false' ||
+           (needs.native-windows.result == 'success' && needs.windows-psec-setup.result == 'success' &&
+            needs.windows-psec-backend.result == 'success' && needs.windows-psec-integration.result == 'success')) &&
           !contains(needs.*.result, 'failure') &&
           !contains(needs.*.result, 'cancelled') &&
           !contains(needs.*.result, 'abandoned') }}
@@ -691,9 +715,12 @@ jobs:
 
   cli-packages:
     name: CLI packages
-    needs: [changes, workspace, cli-linux, cli-hosted, common-components, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable, java-binding, java-linux-qemu, python-binding, python-linux-qemu]
+    needs: *cli-needs
     if: >-
       ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.cli_packages == 'true' &&
+          (needs.changes.outputs.windows_sandbox == 'false' ||
+           (needs.native-windows.result == 'success' && needs.windows-psec-setup.result == 'success' &&
+            needs.windows-psec-backend.result == 'success' && needs.windows-psec-integration.result == 'success')) &&
           !contains(needs.*.result, 'failure') &&
           !contains(needs.*.result, 'cancelled') &&
           !contains(needs.*.result, 'abandoned') }}
@@ -968,6 +995,13 @@ jobs:
           python3 ci/dist/prepare-native-helpers.py
           cargo test -p cageforge-cli --no-default-features --features config --all-targets
           cargo doc -p cageforge-cli --no-default-features --features config --no-deps
+      - name: Check macOS session grants, queued commands and process cleanup
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          cargo test --locked -p cageforge --features config --test launch macos_session_lifetime \
+            -- --ignored --exact --color never --format pretty |
+            awk '{ print } /^test result: ok[.] 1 passed; 0 failed; 0 ignored;/ { passed++ } END { exit (passed != 1) }'
       - name: Verify native service startup diagnostics
         run: |
           cargo build --locked -p cageforge-cli
@@ -996,6 +1030,10 @@ jobs:
       matrix:
         suite: [server, psec]
         feature_mode: [no-default-features, bundled-helpers, all-features]
+        # The full PSEC suite runs on three independent machines below.
+        exclude:
+          - suite: psec
+            feature_mode: all-features
         include:
           - host: Windows Server 2025
             runner: windows-2025
@@ -1009,30 +1047,50 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
-    defaults:
+      WINDOWS_SUITE: ${{ matrix.suite }}
+      FEATURE_MODE: ${{ matrix.feature_mode }}
+    defaults: &windows-shell
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - &windows-checkout
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.sha }}
-      - uses: dtolnay/rust-toolchain@stable
+      - &windows-rust
+        uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-          targets: aarch64-pc-windows-msvc
-      - name: Install Windows ARM64 target
+          targets: ${{ env.WINDOWS_SUITE == 'server' && env.FEATURE_MODE == 'bundled-helpers' && 'aarch64-pc-windows-msvc' || '' }}
+      - name: Keep Cargo downloads off the Windows profile volume
         if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
-        run: rustup target add aarch64-pc-windows-msvc
-      - uses: Swatinem/rust-cache@v2
-      - name: Check first run before Windows setup
-        if: matrix.feature_mode == 'all-features'
+        shell: pwsh
+        run: |
+          # Leave space for Windows to load the test accounts' profiles.
+          "CARGO_HOME=$(Join-Path $env:RUNNER_TEMP 'cargo-home')" >> $env:GITHUB_ENV
+      # Keep static release dependencies separate from the smaller test jobs.
+      # The two smaller jobs share one cache. Only the bundled job writes it.
+      - &windows-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ env.FEATURE_MODE == 'all-features' && 'full' || 'backend' }}
+          save-if: ${{ env.FEATURE_MODE != 'no-default-features' }}
+      - &windows-helpers
+        name: Prepare Windows helpers
+        if: env.FEATURE_MODE == 'all-features'
+        run: python3 ci/dist/prepare-native-helpers.py
+      - &windows-build
+        name: Build the Windows CLI and test fixture
+        if: env.FEATURE_MODE == 'all-features'
+        run: cargo build --locked -p cageforge-windows --bins -p cageforge-cli
+      - &windows-first-run
+        name: Check first run before Windows setup
+        if: env.FEATURE_MODE == 'all-features'
         run: |
           set -euo pipefail
-          python3 ci/dist/prepare-native-helpers.py
-          cargo build --locked -p cageforge-windows --bins -p cageforge-cli
           cli=target/debug/cageforge-cli.exe
           profile=crates/cageforge-config/examples/runnable/windows/smoke.toml
-          if "$cli" --color never run --approve --config "$profile" > first-run.out 2> first-run.err; then
+          if "$cli" --color never run --windows-backend acl --approve --config "$profile" > first-run.out 2> first-run.err; then
             echo "A sandbox run succeeded before setup"
             exit 1
           fi
@@ -1040,8 +1098,9 @@ jobs:
           grep -Fq 'cageforge-cli setup install' first-run.err
           grep -Fq 'windows_setup_missing' first-run.err
           test ! -s first-run.out
-      - name: Check helper cache ownership from PowerShell before setup
-        if: matrix.feature_mode == 'all-features'
+      - &windows-ownership
+        name: Check helper cache ownership from PowerShell before setup
+        if: env.FEATURE_MODE == 'all-features'
         shell: pwsh
         run: |
           $cli = 'target/debug/cageforge-cli.exe'
@@ -1058,14 +1117,10 @@ jobs:
           }
           & $cli helpers verify --directory $cache
           if ($LASTEXITCODE) { throw 'Cannot reopen the helper cache' }
-      - name: Verify native PSEC Direct on localhost
-        if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
-        shell: pwsh
-        run: |
-          $case = 'psec::approved_network_direct_http'
-          $output = cargo test --locked -p cageforge-windows --test windows_backend -- --exact $case
-          $output
-          if ($LASTEXITCODE -ne 0 -or $output -notcontains "test $case ... ok") { exit 1 }
+      - &windows-setup
+        name: Verify Windows setup selection, upgrades and removal
+        if: env.FEATURE_MODE == 'all-features'
+        run: python ci/cli/windows-setup.py target/debug/cageforge-cli.exe "$WINDOWS_SUITE"
       - name: Verify early refusal and cleanup without PSEC
         if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
         shell: pwsh
@@ -1084,14 +1139,13 @@ jobs:
           cargo clippy -p cageforge-windows --all-targets --all-features -- -D warnings
           cargo fmt --package cageforge -- --check
           cargo clippy -p cageforge --no-default-features --all-targets -- -D warnings
-      - name: Test Windows backend
+      - &windows-backend
+        name: Test Windows backend
         shell: pwsh
-        env:
-          WINDOWS_SUITE: ${{ matrix.suite }}
-          FEATURE_MODE: ${{ matrix.feature_mode }}
         run: ./ci/native/test-windows-backend.ps1
+      # This cross-check needs no x64 helper bundle. Run it alongside the full suite.
       - name: Check Windows ARM64 target surfaces
-        if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
+        if: matrix.suite == 'server' && matrix.feature_mode == 'bundled-helpers'
         run: |
           set -euo pipefail
           cargo check -p cageforge-windows --target aarch64-pc-windows-msvc --lib --all-targets --no-default-features
@@ -1122,26 +1176,119 @@ jobs:
           target/debug/cageforge-cli.exe setup install
           bash ci/cli/check-profile-launch.sh
           python ci/cli/service-startup-trace.py target/debug/cageforge-cli.exe --audit-windows-fixture
-      - name: Clone and build with the restricted build profile
-        if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
+      - &windows-access
+        name: Check access changes in a live ACL session
+        if: env.FEATURE_MODE == 'all-features'
+        env:
+          CAGEFORGE_WINDOWS_TEST_FIXTURE: ${{ github.workspace }}\target\debug\cageforge-windows-test-fixture.exe
         run: |
-          cargo build --locked -p cageforge-windows --bins -p cageforge-cli
-          target/debug/cageforge-cli.exe setup install
-          bash ci/cli/check-profile-launch.sh
-          python ci/cli/build-profile.py target/debug/cageforge-cli.exe
+          bash ci/checks/test-ignored-group.sh -p cageforge --features config --test launch windows_access::
       - name: Run offline configuration examples on Windows Server
         if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
         run: python ci/cli/config-examples.py target/debug/cageforge-cli.exe offline
-      - name: Run network configuration examples on Windows with PSEC
-        if: matrix.suite == 'psec' && matrix.feature_mode == 'all-features'
-        run: python ci/cli/config-examples.py target/debug/cageforge-cli.exe network
-      - name: Upload Windows native test report
+      - &windows-report
+        name: Upload Windows native test report
         if: ${{ failure() && hashFiles('test-reports/**') != '' }}
         uses: actions/upload-artifact@v7
         with:
-          name: cageforge-windows-test-report-${{ matrix.suite }}-${{ matrix.feature_mode }}
+          name: cageforge-windows-test-report-${{ env.WINDOWS_SUITE }}-${{ env.FEATURE_MODE }}
           path: test-reports
           if-no-files-found: warn
+
+  windows-psec-setup:
+    name: Windows 11 ARM64 PSEC (all-features, setup)
+    needs: changes
+    if: ${{ needs.changes.outputs.windows_sandbox == 'true' }}
+    runs-on: windows-11-arm
+    env: &psec-env
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      WINDOWS_SUITE: psec
+      FEATURE_MODE: all-features
+    defaults: *windows-shell
+    steps:
+      - *windows-checkout
+      - *windows-rust
+      - *windows-cache
+      - *windows-helpers
+      - *windows-build
+      - *windows-first-run
+      - *windows-ownership
+      - *windows-setup
+
+  windows-psec-backend:
+    name: Windows 11 ARM64 PSEC (all-features, backend)
+    needs: changes
+    if: ${{ needs.changes.outputs.windows_sandbox == 'true' }}
+    runs-on: windows-11-arm
+    env: *psec-env
+    defaults: *windows-shell
+    steps:
+      - *windows-checkout
+      - *windows-rust
+      - *windows-cache
+      - *windows-helpers
+      # Cargo builds the backend test binaries. This job does not use the CLI.
+      - name: Verify native PSEC Direct on localhost
+        shell: pwsh
+        run: |
+          $case = 'psec::approved_network_direct_http'
+          $output = cargo test --locked -p cageforge-windows --test windows_backend -- --exact $case
+          $output
+          if ($LASTEXITCODE -ne 0 -or $output -notcontains "test $case ... ok") { exit 1 }
+      - *windows-backend
+      - *windows-report
+
+  windows-psec-integration:
+    name: Windows 11 ARM64 PSEC (all-features, integration)
+    needs: changes
+    if: ${{ needs.changes.outputs.windows_sandbox == 'true' }}
+    runs-on: windows-11-arm
+    env: *psec-env
+    defaults: *windows-shell
+    steps:
+      - *windows-checkout
+      - *windows-rust
+      - *windows-cache
+      - *windows-helpers
+      - *windows-build
+      - name: Run native MXC tests before ACL setup
+        timeout-minutes: 10
+        env:
+          RUST_TEST_THREADS: '1'
+          CAGEFORGE_WINDOWS_TEST_FIXTURE: ${{ github.workspace }}\target\debug\cageforge-windows-test-fixture.exe
+        run: |
+          set -euo pipefail
+          target/debug/cageforge-cli.exe --color never doctor | tr -d '\r' | tee mxc-doctor.txt
+          grep -Fxq 'MXC: available' mxc-doctor.txt
+          grep -Fxq 'Selected backend: Mxc' mxc-doctor.txt
+          bash ci/checks/test-ignored-group.sh -p cageforge --features config --test launch windows_mxc::
+      - name: Clone and build with the restricted build profile
+        run: |
+          target/debug/cageforge-cli.exe setup install --windows-backend both
+          bash ci/cli/check-profile-launch.sh
+          python ci/cli/build-profile.py target/debug/cageforge-cli.exe
+      - *windows-access
+      - name: Run network configuration examples on Windows with PSEC
+        run: |
+          set -euo pipefail
+          python ci/cli/config-examples.py target/debug/cageforge-cli.exe network
+          bash ci/checks/test-ignored-group.sh -p cageforge --features config --test launch windows_network::
+      - name: Check removal of both Windows proxy receivers
+        shell: pwsh
+        run: |
+          $cli = 'target/debug/cageforge-cli.exe'
+          $names = @(Get-NetFirewallRule -ErrorAction Stop | Where-Object {
+            $_.DisplayName -match '^Cageforge\.[a-f0-9]{16}\.(mxc-peer|proxy-peer)$'
+          } | Select-Object -ExpandProperty DisplayName)
+          if ($names.Count -ne 2 -or !($names -match '\.mxc-peer$') -or !($names -match '\.proxy-peer$')) {
+            throw 'Expected one ACL receiver rule and one MXC receiver rule'
+          }
+          & $cli setup uninstall
+          if ($LASTEXITCODE) { throw 'Windows setup cleanup failed' }
+          $remaining = Get-NetFirewallRule -ErrorAction Stop | Where-Object { $_.DisplayName -in $names }
+          if ($remaining) { throw 'A receiver rule remains after uninstall' }
 
   coverage-portable:
     name: "portable coverage (build target: Linux)"
@@ -1202,7 +1349,11 @@ jobs:
     name: CI passed
     if: ${{ always() }}
     needs:
-      [changes, workspace, cli-linux, cli-hosted, common-components, java-binding, java-linux-qemu, python-binding, python-linux-qemu, cli-build, cli-packages, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace, native-macos, native-windows, coverage-portable]
+      [changes, workspace, cli-linux, cli-hosted, common-components,
+       java-binding, java-linux-qemu, python-binding, python-linux-qemu, cli-build,
+       cli-packages, native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources,
+       linux-arm64-trace, native-macos, native-windows, windows-psec-setup, windows-psec-backend,
+       windows-psec-integration, coverage-portable]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

@@ -398,6 +398,35 @@ fn repeated_network_denials_preserve_endpoints_and_the_event_budget() {
 }
 
 #[test]
+fn windows_audit_gap_is_a_collector_failure_without_a_workload_denial() {
+    let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+    for event_id in [4656, 4663, 5157] {
+        recorder.record(
+            TraceOperation::WindowsAuditUnavailable {
+                event_id,
+                win32_error: 15011,
+            },
+            TraceOutcome::Failed,
+        );
+    }
+    let trace = recorder.finish();
+    assert_eq!(trace.events.len(), 3);
+    for (event, id) in trace.events.iter().zip([4656, 4663, 5157]) {
+        let json = serde_json::to_value(event).unwrap();
+        assert_eq!(json["kind"], "lifecycle");
+        assert_eq!(json["operation"], "windows_audit_unavailable");
+        assert_eq!(json["attribution"], "observation");
+        assert_eq!(json["event_id"], id);
+        assert_eq!(json["win32_error"], 15011);
+        assert!(
+            trace
+                .render_human()
+                .contains(&format!("event {id}, Win32 error 15011"))
+        );
+    }
+}
+
+#[test]
 fn linux_access_preserves_requested_target_and_never_becomes_a_cause() {
     use cageforge_backend_api::{LinuxAccess, LinuxFileOpen, LinuxOpenSyscall, TraceEventKind};
     let mut recorder = DiagnosticTraceRecorder::new(Default::default());

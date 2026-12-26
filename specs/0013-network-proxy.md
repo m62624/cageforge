@@ -11,11 +11,11 @@ traffic that passes through the gateway.
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-network-proxy/gateway.rs`](../crates/cageforge-network-proxy/src/gateway.rs) | Runtime and shutdown |
-| [`cageforge-network-proxy/connect.rs`](../crates/cageforge-network-proxy/src/connect.rs) | Address checks |
-| [`cageforge-network-proxy/http.rs`](../crates/cageforge-network-proxy/src/http.rs) | HTTP forwarding and tasks |
-| [`cageforge-network-proxy/socks5.rs`](../crates/cageforge-network-proxy/src/socks5.rs) | SOCKS5 framing |
-| [`cageforge-network-proxy/error.rs`](../crates/cageforge-network-proxy/src/error.rs) | Configuration and gateway failures |
+| [`cageforge-network-proxy/gateway.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-network-proxy/src/gateway.rs) | Runtime and shutdown |
+| [`cageforge-network-proxy/connect.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-network-proxy/src/connect.rs) | Address checks |
+| [`cageforge-network-proxy/http.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-network-proxy/src/http.rs) | HTTP forwarding and tasks |
+| [`cageforge-network-proxy/socks5.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-network-proxy/src/socks5.rs) | SOCKS5 framing |
+| [`cageforge-network-proxy/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-network-proxy/src/error.rs) | Configuration and gateway failures |
 
 ## Public API shape
 
@@ -87,7 +87,7 @@ nominated hop-by-hop fields are forwarded. A malformed nomination rejects the
 request or upstream response as a typed protocol failure; it must not cause a
 nominated field to survive merely because the complete header value is not
 valid ASCII. The frozen Codex baseline recorded in
-[UPSTREAM.md](../UPSTREAM.md) removes the malformed `Connection` field but can
+[UPSTREAM.md](https://github.com/m62624/cageforge/blob/main/UPSTREAM.md) removes the malformed `Connection` field but can
 retain a valid nominated field from that same value. Cageforge intentionally
 fails closed instead.
 

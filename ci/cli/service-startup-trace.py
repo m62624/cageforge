@@ -205,6 +205,7 @@ def check_network_denials(workspace, service, profile):
             return
         trace = result.stderr[len(authored):].decode()
         if fmt == "human":
+            assert "Security 5157 lookup incomplete" not in trace, trace
             for port in ports:
                 assert f"TCP to {address}:{port}, blocked by WFP filter " in trace, trace
             return
@@ -249,10 +250,29 @@ def check_network_denials(workspace, service, profile):
 def check_missing_executable(workspace, profile, runtime):
     missing = runtime / ("missing-command.exe" if OS == "windows" else "missing-command")
     assert not missing.exists()
+    # Preflight must reject an unresolved program before it can save a grant
+    # or start the native launcher, even with explicit confirmation.
+    store = workspace / "missing-program-store.json"
     result = subprocess.run(
         [CLI, "--diagnostic-trace", "--diagnostic-format", "json", "run", "--config",
-         profile, "--permission-store", workspace / "missing-program-store.json",
-         "--approve", "--", missing],
+         profile, "--permission-store", store, "--approve", "--", missing],
+        cwd=workspace, capture_output=True, timeout=60,
+    )
+    assert result.returncode != 0 and not result.stdout and not store.exists(), result
+    report = json.loads(result.stderr.splitlines()[-1])
+    assert report["stage"] == "authorize" and report["code"] == "approval_program_not_found", report
+    assert all(e["operation"] not in {"prepare_backend", "spawn_workload", "workload_exit"}
+               for e in report["trace"]["events"]), report
+
+    # Exercise the native failure separately with the same filesystem and
+    # network rules. A base command in on-demand mode needs no preflight.
+    template = profile.read_text(encoding="utf-8")
+    assert template.count('mode = "preflight"') == 1
+    native = workspace / "native-failure.toml"
+    native.write_text(template.replace('mode = "preflight"', 'mode = "on-demand"'), encoding="utf-8")
+    result = subprocess.run(
+        [CLI, "--diagnostic-trace", "--diagnostic-format", "json", "run", "--config",
+         native, "--", missing],
         cwd=workspace, capture_output=True, timeout=60,
     )
     assert result.returncode != 0 and not result.stdout, (result.returncode, result.stdout)
@@ -270,7 +290,7 @@ def check_missing_executable(workspace, profile, runtime):
             assert any(c["code"] == "linux_helper_command_start_failed" for c in report["causes"])
             assert {"domain": "errno", "code": 2} in report["native"]
             compact = subprocess.run(
-                [CLI, "--diagnostic-trace", "run", "--config", profile, "--approve", "--", missing],
+                [CLI, "--diagnostic-trace", "run", "--config", native, "--", missing],
                 cwd=workspace, capture_output=True, timeout=60,
             )
             assert compact.returncode == result.returncode and not compact.stdout
@@ -323,9 +343,13 @@ def check_stream_presentation(workspace, service, profile):
         ]:
             path = Path(output_dir) / f"{fmt}-{separate}.trace"
             options = ["--diagnostic-file", path] if separate else []
+            # Windows Server selects ACL in Auto. Exercise its JSON warning
+            # separately from the single-report checks with the explicit ACL profile.
+            auto_acl = fmt == "json" and OS == "windows" and sys.getwindowsversion().product_type == 3
+            backend = ["--windows-backend", "auto"] if auto_acl else []
             result = subprocess.run(
                 [CLI, flag, "--diagnostic-format", fmt, "--color", color,
-                 *options, "run", "--config", profile, "--approve", "--", service, "--stdio"],
+                 *options, "run", *backend, "--config", profile, "--approve", "--", service, "--stdio"],
                 cwd=workspace, input=b"stdio fixture\n", capture_output=True, timeout=60,
             )
             assert result.returncode == 7, (fmt, result.returncode, result.stderr)
@@ -346,7 +370,12 @@ def check_stream_presentation(workspace, service, profile):
                 # A nonzero child status is a result, not a Cageforge failure.
                 assert b"\x1b[38;5;214mcompleted\x1b[0m" in trace, trace
             if fmt == "json":
-                record = json.loads(trace)
+                if auto_acl:
+                    warning, record = map(json.loads, trace.splitlines())
+                    assert warning["severity"] == "warning" and warning["code"] == "windows_legacy_acl"
+                    assert warning["message"]
+                else:
+                    record = json.loads(trace)
                 assert record["kind"] == "diagnostic_trace"
                 exits = [e for e in record["events"] if e["operation"] == "workload_exit"]
                 assert len(exits) == 1 and exits[0]["exit_code"] == 7
@@ -438,7 +467,9 @@ def check_live_trace(workspace, service, profile, *, windows_audit=False, endpoi
                             seen = seen and any(e.get("linux_access", {}).get("target") == endpoint
                                                 and e["kind"] == "network" for e in events)
                     elif windows_audit:
-                        seen = any(e["operation"] == "windows_file_handle_request" for e in events)
+                        # The fixture opens the blocked file 256 times. Observe more
+                        # than one 32-event worker batch while the read stream is idle.
+                        seen = sum(e["operation"] == "windows_file_handle_request" for e in events) > 32
                     else:
                         seen = any(e["operation"] == "wait" and e["outcome"] == "started" for e in events)
                     if seen:
@@ -454,6 +485,9 @@ def check_live_trace(workspace, service, profile, *, windows_audit=False, endpoi
         assert (process.returncode, stdout, stderr) == (7, b"", b"")
         assert path.read_bytes().startswith(prefix)
         records = [json.loads(raw) for raw in path.read_bytes().splitlines()[1:]]
+        if windows_audit:
+            gaps = [r["event"] for r in records if r.get("event", {}).get("operation") == "windows_audit_unavailable"]
+            assert not gaps, gaps
         assert [r["sequence"] for r in records] == list(range(1, len(records) + 1))
         assert len({r["run_id"] for r in records}) == 1
         assert any(r.get("event", {}).get("exit_code") == 7 for r in records)

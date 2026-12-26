@@ -15,10 +15,6 @@ ASSETS = CLI / "assets/manual"
 TOPICS = (
     (9, "Choosing a profile", "PROFILES", None),
     (19, "Built-in profiles", "BUILT-IN PROFILES", None),
-    (19, "Saved configurations", "SAVED CONFIGURATIONS", None),
-    (19, "Linux configuration directory", "CONFIGURATION DIRECTORY", "linux"),
-    (19, "macOS configuration directory", "CONFIGURATION DIRECTORY", "macos"),
-    (19, "Windows configuration directory", "CONFIGURATION DIRECTORY", "windows"),
     (27, "Managing helpers", "NATIVE HELPERS", None),
     (27, "Using a separate directory", "CUSTOM HELPERS", None),
     (27, "Building trusted helpers", "SOURCE BUILDS", None),
@@ -103,7 +99,12 @@ def section(number, heading):
     ]
     if len(matches) != 1 or not matches[0]:
         raise SystemExit(f"{source}: expected one nonempty section {heading!r}")
-    body = matches[0]
+    # The printed manual has no current Markdown file for a heading link.
+    body = re.sub(
+        r"\[[^\[\]\n]+\]\((#[\w-]+)\)",
+        rf"https://github.com/m62624/cageforge/blob/main/specs/{source.name}\1",
+        matches[0],
+    )
     if (
         re.search(r"(?m)^(?:[-*#>]|[0-9]+[.]) |[<>\[\]]|`{2}", body)
         or body.count("`") % 2

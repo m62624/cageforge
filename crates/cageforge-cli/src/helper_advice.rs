@@ -44,13 +44,16 @@ impl Action {
             Command::Setup(setup) => match setup {
                 crate::SetupCommand::Install {
                     helpers_dir: Some(_),
+                    ..
                 }
                 | crate::SetupCommand::Uninstall {
                     helpers_dir: Some(_),
                 } => Self::Explicit,
                 crate::SetupCommand::Install { .. } => Self::Install,
                 crate::SetupCommand::Uninstall { .. } => Self::Uninstall,
-                crate::SetupCommand::Status => Self::Default,
+                crate::SetupCommand::Status
+                | crate::SetupCommand::Stats
+                | crate::SetupCommand::Prune { .. } => Self::Default,
             },
             _ => Self::Default,
         }
@@ -180,6 +183,13 @@ impl Action {
     ) -> Option<String> {
         use WindowsSetupError as E;
         match error {
+            E::LegacyAcl => Some(legacy_setup_hint(false)),
+            E::StateDecode { .. }
+            | E::Verification(WindowsSetupVerificationError::CapabilityStateInvalid { .. }) => {
+                Some(format!(
+                    "Keep the setup files and permissions journal. Stop all sandboxes. Restore the last verified backup for this Windows account before you retry {CLI_NAME} doctor."
+                ))
+            }
             E::NativeHelpers(HelperError::Checksum(_) | HelperError::Untrusted)
                 if matches!(self, Self::Default) =>
             {
@@ -190,8 +200,11 @@ impl Action {
                 report.message = helper.to_string();
                 self.cache_hint(helper, report, command)
             }
-            E::Missing { .. }
-            | E::VersionMismatch { .. }
+            E::Missing { .. } => Some(format!(
+                "{}\nFor an explicit ACL launch, run\n  {CLI_NAME} setup install --windows-backend acl",
+                setup_hint()
+            )),
+            E::VersionMismatch { .. }
             | E::OwnerMismatch { .. }
             | E::AccountIdentityMismatch
             | E::Verification(WindowsSetupVerificationError::DigestMismatch {
@@ -237,6 +250,30 @@ pub(crate) fn missing_hint(explicit: bool, command: Option<&str>) -> String {
 #[cfg(target_os = "windows")]
 pub(crate) fn setup_hint() -> String {
     format!("Stop active sandboxes and run\n  {CLI_NAME} setup install")
+}
+
+#[cfg(any(test, target_os = "windows"))]
+pub(crate) fn legacy_setup_hint(offer_mxc: bool) -> String {
+    if !offer_mxc {
+        return format!(
+            "Stop active sandboxes. To keep ACL and migrate the permissions journal, run\n  {CLI_NAME} setup install"
+        );
+    }
+    format!(
+        "Stop active sandboxes. Use the same Windows account. Choose one option.\n\
+         1. Keep ACL and add MXC. Use this option for glob rules.\n  {CLI_NAME} setup install\n\
+         2. Use only MXC. First remove the old installation and its two ACL accounts.\n  {CLI_NAME} setup uninstall\n\
+         Only after uninstall succeeds, run\n  {CLI_NAME} setup install --windows-backend mxc"
+    )
+}
+
+#[cfg(test)]
+mod upgrade_tests {
+    #[test]
+    fn acl_upgrade_choices() {
+        insta::assert_snapshot!("legacy_acl", super::legacy_setup_hint(false));
+        insta::assert_snapshot!("legacy_acl_with_mxc", super::legacy_setup_hint(true));
+    }
 }
 
 #[cfg(all(test, target_os = "windows"))]

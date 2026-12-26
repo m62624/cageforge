@@ -9,16 +9,50 @@
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-macos/backend.rs`](../crates/cageforge-macos/src/backend.rs) | Capability checks |
-| [`cageforge-macos/seatbelt.rs`](../crates/cageforge-macos/src/seatbelt.rs) | Profile construction |
-| [Seatbelt policies](../crates/cageforge-macos/assets/seatbelt/) | Fixed profile fragments embedded at compile time |
-| [`cageforge-macos/runtime.rs`](../crates/cageforge-macos/src/runtime.rs) | Fixed runtime roots |
-| [`cageforge-macos/network.rs`](../crates/cageforge-macos/src/network.rs) | Per-launch gateway |
-| [`cageforge-macos/process/launchd.rs`](../crates/cageforge-macos/src/process/launchd.rs) | Service registration |
-| [`cageforge-macos/process/descriptors.rs`](../crates/cageforge-macos/src/process/descriptors.rs) | Descriptor transfer |
-| [`cageforge-macos/process/coalition.rs`](../crates/cageforge-macos/src/process/coalition.rs) | Descendant ownership |
-| [`cageforge-macos/denial_log.rs`](../crates/cageforge-macos/src/denial_log.rs) | Optional observations |
-| [`cageforge-macos/error.rs`](../crates/cageforge-macos/src/error.rs) | Seatbelt, helper and launch failures |
+| [`cageforge-macos/backend.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/backend.rs) | Capability checks |
+| [`cageforge-macos/seatbelt.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/seatbelt.rs) | Profile construction |
+| [Seatbelt policies](https://github.com/m62624/cageforge/tree/main/crates/cageforge-macos/assets/seatbelt) | Fixed profile fragments embedded at compile time |
+| [`cageforge-macos/runtime.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/runtime.rs) | Fixed runtime roots |
+| [`cageforge-macos/network.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/network.rs) | Per-launch gateway |
+| [`cageforge-macos/process/launchd.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/process/launchd.rs) | Service registration |
+| [`cageforge-macos/process/descriptors.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/process/descriptors.rs) | Descriptor transfer |
+| [`cageforge-macos/process/coalition.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/process/coalition.rs) | Descendant ownership |
+| [`cageforge-macos/denial_log.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/denial_log.rs) | Optional observations |
+| [`cageforge-macos/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/error.rs) | Seatbelt, helper and launch failures |
+
+## Session lifetime and runtime roots
+
+Like `sandboxing/src/seatbelt.rs` in the baseline, build a new policy for
+each command. Share backend configuration only within one Sandbox. Recheck
+the configured Seatbelt path at launch. Verify and stage the managed helper
+for every new service. Keep its authenticated connection, coalition, gateway
+and descriptors independent.
+
+As in the baseline `sandboxing/src/seatbelt_base_policy.sbpl`, a shell and
+its children inherit the same profile. This includes children the shell
+starts after it waits for input. A [session grant](0025-dynamic-permission-escalation.md)
+changes the profile for future host commands only. Read access does not
+add an executable root. A launch grant applies to one command tree.
+
+Keep each launchd service until its tree has finished. A waiting shell
+keeps the session busy. Close stops admission and waits for cleanup.
+Shutdown also terminates the session's own trees. Confirm removal of the
+job and its coalition before reporting idle.
+
+The read defaults in `seatbelt_read_only_platform_defaults.sbpl` inform
+Standard. Include existing system tool and library directories, system
+frameworks and the two conventional library locations. Skip optional
+symlinked roots. Minimal uses `/usr/bin`. It does not grant all of `/usr`.
+Standard also checks `/usr/local/lib` and `/opt/homebrew/lib`.
+Custom replaces the portable system paths. The fixed Seatbelt rules
+for system commands and the loader still apply.
+
+The platform defaults above grant directory reads under `/etc`. Limit
+the fixed policy to named files. Permit LibreSSL to read its system
+`openssl.cnf` and `cert.pem` without granting access to the TLS directory.
+Keep Homebrew, user directories, temporary directories and additional
+executable mapping rights out of the baseline. Apply the normal path
+checks and denials to each Standard read root.
 
 ## First run
 
@@ -187,7 +221,7 @@ status or standard streams.
 
 ## Frozen upstream correspondence
 
-The reviewed revision is recorded in [UPSTREAM.md](../UPSTREAM.md).
+The reviewed revision is recorded in [UPSTREAM.md](https://github.com/m62624/cageforge/blob/main/UPSTREAM.md).
 
 | Codex area | Behavior reviewed | Cageforge decision |
 | --- | --- | --- |

@@ -55,6 +55,20 @@ def build_msi(output, target, version, bin_dir):
         ], check=True)
 
 
+def write_zip(path, files, assets):
+    contents = {
+        **files,
+        "README.md": CLI / "README.md",
+        "LICENSE": CLI / "LICENSE",
+        "THIRD_PARTY_NOTICES.md": Path("THIRD_PARTY_NOTICES.md"),
+    }
+    if sorted(asset["path"] for asset in assets) != sorted(contents):
+        raise ValueError(f"Unexpected assets for {path.name}: {assets}")
+    with ZipFile(path, "w", ZIP_DEFLATED) as archive:
+        for name, source in contents.items():
+            archive.write(source, name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", required=True, choices=ARCH)
@@ -80,16 +94,11 @@ def main():
         path = paths[stem + ext]
         path.parent.mkdir(parents=True, exist_ok=True)
         artifact = manifest["artifacts"][path.name]
-        contents = dict(files)
         if ext == ".zip":
-            contents.update({doc: CLI / doc for doc in ("README.md", "LICENSE")})
-        if sorted(a["path"] for a in artifact["assets"]) != sorted(contents):
-            raise ValueError(f"Unexpected assets for {path.name}: {artifact['assets']}")
-        if ext == ".zip":
-            with ZipFile(path, "w", ZIP_DEFLATED) as archive:
-                for name, source in contents.items():
-                    archive.write(source, name)
+            write_zip(path, files, artifact["assets"])
         else:
+            if sorted(a["path"] for a in artifact["assets"]) != sorted(files):
+                raise ValueError(f"Unexpected assets for {path.name}: {artifact['assets']}")
             build_msi(path, args.target, release["app_version"], files["cageforge-cli.exe"].parent)
 
         digest = hashlib.sha256(path.read_bytes()).hexdigest()

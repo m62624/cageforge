@@ -11,23 +11,35 @@
 #![deny(missing_docs)]
 #![deny(unsafe_code)]
 
+mod access;
 mod error;
 mod grants;
+use error::initialization_diagnostic_error;
 mod process;
+mod session;
 mod setup;
-
-use error::*;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 
-use cageforge::{BackendDiagnostic, ProcessAccessError};
+use cageforge::ProcessAccessError;
 use pyo3::PyTypeInfo;
 use pyo3::exceptions::PyException;
-use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyModule};
+use pyo3::prelude::{
+    Bound, Py, PyAny, PyAnyMethods, PyErr, PyModuleMethods, PyRef, PyResult, PyStringMethods,
+    Python, pyclass, pyfunction, pymethods, pymodule, wrap_pyfunction,
+};
+use pyo3::types::PyModule;
 use pyo3_stub_gen::create_exception;
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
+
+use error::{
+    attach_diagnostic_report, configuration_diagnostic_error, configuration_error,
+    initialization_error, launch_diagnostic_error, launch_error, permission_error,
+    preflight_permission_error, process_error, runtime_input_error,
+};
+use session::{OneShot, Session};
+use setup::WindowsSetupStatus;
 
 create_exception!(
     cageforge._cageforge,
@@ -251,16 +263,7 @@ pub struct GrantSummary {
     pub expires_at: Option<u64>,
 }
 
-struct RuntimeState {
-    backend: Box<dyn cageforge::DynSandbox>,
-    context: cageforge::PathResolutionContext,
-    effective: cageforge::EffectiveSandbox,
-    profile_command: Option<cageforge::CommandRequest>,
-    preflight_required: bool,
-    approved_program: Option<String>,
-    preflight_plan: Option<cageforge::PreflightPlan>,
-    source: cageforge::ProfileSourceContext,
-}
+use cageforge::binding::Runtime as RuntimeState;
 
 struct LifecycleState {
     closing: bool,
@@ -357,23 +360,11 @@ pub struct PermissionGrant {
     inner: Option<cageforge::PermissionGrant>,
 }
 
-/// A validated permission expansion that must be approved before relaunch.
-#[gen_stub_pyclass]
-#[pyclass(module = "cageforge._cageforge")]
-pub struct PermissionEscalationRequest {
-    inner: Option<cageforge::PermissionEscalationPlan>,
-}
-
-/// Trusted host capability that can issue an opaque grant.
-#[gen_stub_pyclass]
-#[pyclass(frozen, module = "cageforge._cageforge")]
-pub struct PermissionApprover;
-
 /// Host-owned persistent permission grant store.
 #[gen_stub_pyclass]
 #[pyclass(module = "cageforge._cageforge")]
 pub struct PermissionStore {
-    inner: Option<Arc<cageforge::PermissionStore>>,
+    inner: Option<Arc<cageforge::HostPermissionStore>>,
     path: PathBuf,
 }
 
@@ -426,6 +417,16 @@ impl ChildState {
 #[gen_stub_pymethods]
 #[pymethods]
 impl Cageforge {
+    /// Start an independent session with the selected policy.
+    fn start(&self, py: Python<'_>) -> PyResult<Session> {
+        Session::start(self, py)
+    }
+
+    /// Prepare one command with independent ownership.
+    fn one_shot(&self) -> PyResult<OneShot> {
+        OneShot::new(self)
+    }
+
     /// Returns validated profile names in deterministic lexical order.
     #[staticmethod]
     fn profile_names(toml: String) -> PyResult<Vec<String>> {
@@ -499,16 +500,77 @@ impl Cageforge {
         })
     }
 
+    /// Get the selected description. Omit the name to use default_profile.
+    #[staticmethod]
+    #[pyo3(signature=(toml, profile_name=None))]
+    fn profile_description(toml: &str, profile_name: Option<&str>) -> PyResult<Option<String>> {
+        let config = config_from_toml(toml).map_err(configuration_diagnostic_error)?;
+        let profile =
+            resolve_profile(&config, profile_name).map_err(configuration_diagnostic_error)?;
+        Ok(profile.description().map(str::to_owned))
+    }
+
+    /// Return one published TOML template without opening a sandbox.
+    #[staticmethod]
+    fn template_toml(name: &str) -> PyResult<String> {
+        cageforge::CONFIG_TEMPLATES
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, source)| source.to_string())
+            .ok_or_else(|| configuration_error("Unknown configuration template"))
+    }
+
+    /// Build an offline profile. Pass one (path, access) pair per rule.
+    /// On Windows, auto prefers MXC. ACL supports globs and can start large projects more slowly.
+    /// See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility
+    /// Use temp="private" for a directory per session or standalone command.
+    /// A read-write rule for a shared temp path also exposes other files there.
+    #[staticmethod]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature=(*, paths=None, system=None, system_paths=None, temp="disabled", description=None, windows_backend="auto", windows_os_pipes=false, windows_os_sockets=false))]
+    fn config_toml(
+        paths: Option<Vec<(PathBuf, String)>>,
+        system: Option<String>,
+        system_paths: Option<Vec<PathBuf>>,
+        temp: &str,
+        description: Option<String>,
+        windows_backend: &str,
+        windows_os_pipes: bool,
+        windows_os_sockets: bool,
+    ) -> PyResult<String> {
+        let text = |p: PathBuf| {
+            p.into_os_string()
+                .into_string()
+                .map_err(|_| configuration_error("TOML paths must be Unicode"))
+        };
+        cageforge::BindingProfile {
+            paths: paths
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(path, access)| Ok((text(path)?, access)))
+                .collect::<PyResult<_>>()?,
+            system,
+            system_paths: system_paths
+                .map(|paths| paths.into_iter().map(text).collect::<PyResult<_>>())
+                .transpose()?,
+            temp: temp.into(),
+            description,
+            windows_backend: windows_backend.into(),
+            windows_os_pipes,
+            windows_os_sockets,
+        }
+        .into_toml()
+        .map_err(configuration_diagnostic_error)
+    }
+
     /// Creates a native runtime from TOML and the selected profile.
     #[staticmethod]
-    #[pyo3(signature = (toml, profile_name=None, context=None, grant=None, request=None))]
+    #[pyo3(signature = (toml, profile_name=None, context=None))]
     fn from_toml(
         py: Python<'_>,
         toml: String,
         profile_name: Option<String>,
         context: Option<&RuntimeContext>,
-        grant: Option<&PermissionGrant>,
-        request: Option<&PermissionRequest>,
     ) -> PyResult<Self> {
         let toml = normalize_toml_source(toml);
         if toml.is_empty() {
@@ -523,86 +585,17 @@ impl Cageforge {
                 )
             });
         let module_directory = module_native_directory(py)?;
-        let grant = grant
-            .map(|grant| {
-                grant
-                    .inner
-                    .clone()
-                    .ok_or_else(|| closed_permission_error("permission grant"))
-            })
-            .transpose()?;
-        let request = request
-            .map(|request| {
-                request
-                    .inner
-                    .clone()
-                    .ok_or_else(|| closed_permission_error("permission request"))
-            })
-            .transpose()?;
         let state = py.detach(move || {
             let config = config_from_toml(&toml).map_err(configuration_diagnostic_error)?;
             let profile = resolve_profile(&config, profile_name.as_deref())
                 .map_err(configuration_diagnostic_error)?;
-            let inputs =
-                cageforge::ProfileInputs::resolve(&profile, &context.0, context.1.as_deref())
-                    .map_err(runtime_input_error)?;
-            let resolution = inputs.context().clone();
-            if profile.approval().mode() == cageforge::PermissionMode::Disabled {
-                let backend = cageforge::packaged_sandbox(
-                    &module_directory,
-                    profile.network_gateway().clone(),
-                )
-                .map_err(initialization_diagnostic_error)?;
-                return Ok::<_, PyErr>(RuntimeState {
-                    backend,
-                    context: resolution,
-                    effective: inputs
-                        .into_base()
-                        .map_err(preflight_permission_access_error)?,
-                    profile_command: profile.command().cloned(),
-                    preflight_required: false,
-                    approved_program: None,
-                    preflight_plan: None,
-                    source: profile.source_context().clone(),
-                });
-            }
-            let identity =
-                preflight_identity(request.as_ref(), &toml).map_err(configuration_error)?;
-            let plan = inputs
-                .preflight(identity)
-                .map_err(preflight_permission_error)?;
-            let mode = profile.approval().mode();
-            let requires_grant = matches!(
-                mode,
-                cageforge::PermissionMode::Preflight
-                    | cageforge::PermissionMode::PreflightAndOnDemand
-            );
-            let effective = match grant {
-                Some(grant) => plan
-                    .authorize(grant)
-                    .map_err(preflight_permission_error)?
-                    .effective()
-                    .clone(),
-                None => inputs
-                    .into_base()
-                    .map_err(preflight_permission_access_error)?,
-            };
-            let approved_program = profile
-                .command()
-                .map(|command| command.command().program().to_string_lossy().into_owned());
-            let backend =
-                cageforge::packaged_sandbox(&module_directory, profile.network_gateway().clone())
-                    .map_err(initialization_diagnostic_error)?;
-            Ok::<_, PyErr>(RuntimeState {
-                backend,
-                context: resolution,
-                effective,
-                profile_command: profile.command().cloned(),
-                preflight_required: requires_grant,
-                approved_program,
-                preflight_plan: Some(plan),
-                source: profile.source_context().clone(),
-            })
+            RuntimeState::new(
+                &profile,
+                &context.0,
+                context.1.as_deref(),
+                &module_directory,
+            )
+            .map_err(access::runtime_error)
         })?;
         Ok(Self {
             state: Arc::new(Mutex::new(Some(Arc::new(state)))),
@@ -611,14 +604,12 @@ impl Cageforge {
 
     /// Reads a TOML file and creates a runtime using its parent directory.
     #[staticmethod]
-    #[pyo3(signature = (file, profile_name=None, context=None, grant=None, request=None))]
+    #[pyo3(signature = (file, profile_name=None, context=None))]
     fn from_toml_file(
         py: Python<'_>,
         file: PathBuf,
         profile_name: Option<String>,
         context: Option<&RuntimeContext>,
-        grant: Option<&PermissionGrant>,
-        request: Option<&PermissionRequest>,
     ) -> PyResult<Self> {
         let file = absolute_path(file, "file")?;
         let source_file = file.clone();
@@ -632,7 +623,7 @@ impl Cageforge {
                 current_directory,
                 minimal_path,
             });
-        let result = Self::from_toml(py, source, profile_name, context.as_ref(), grant, request);
+        let result = Self::from_toml(py, source, profile_name, context.as_ref());
         if let Err(error) = &result
             && error.is_instance_of::<CageforgeConfigurationError>(py)
         {
@@ -683,25 +674,15 @@ impl Cageforge {
             )
         };
         let child = py.detach(move || {
-            let request = command_request(&runtime, argv).map_err(launch_error)?;
-            if runtime.preflight_required {
-                let program = request.command().program().to_string_lossy();
-                if runtime.approved_program.as_deref() != Some(program.as_ref()) {
-                    return Err(preflight_permission_access_error(
-                        cageforge::PreflightAccessError::CommandMismatch,
-                    ));
-                }
-            }
-            let backend_request = cageforge::BackendRequest::new(&request, &runtime.effective);
-            let source = runtime.source.clone();
+            let plan = runtime.plan(argv).map_err(access::runtime_error)?;
+            let command = plan.command().clone();
             let journal = open_journal(diagnostic_log.as_deref())?;
-            let child = cageforge::launch_with_journal(
-                runtime.backend.as_ref(),
-                backend_request,
-                &runtime.context,
-                journal,
-            )
-            .map_err(|error| launch_diagnostic_error(&source, &request, &error))?;
+            let child = runtime.launch(plan, journal).map_err(|error| match error {
+                cageforge::RunError::Execution(e) => {
+                    launch_diagnostic_error(&runtime.source, &command, &e)
+                }
+                other => access::runtime_error(other),
+            })?;
             Ok::<_, PyErr>(ChildState::new(child))
         })?;
         Ok(SandboxProcess {
@@ -709,98 +690,10 @@ impl Cageforge {
         })
     }
 
-    /// Creates an additional-permission request for a future relaunch.
-    #[pyo3(signature = (filesystem, network, reason))]
-    fn request_escalation(
-        &self,
-        py: Python<'_>,
-        filesystem: Vec<(String, String)>,
-        network: Vec<String>,
-        reason: String,
-    ) -> PyResult<PermissionEscalationRequest> {
-        let runtime = {
-            let state = self
-                .state
-                .lock()
-                .map_err(|_| escalation_error("runtime is poisoned"))?;
-            Arc::clone(
-                state
-                    .as_ref()
-                    .ok_or_else(|| escalation_error("runtime is closed"))?,
-            )
-        };
-        let plan = runtime.preflight_plan.clone().ok_or_else(|| {
-            preflight_escalation_access_error(cageforge::PreflightAccessError::EscalationDisabled)
-        })?;
-        py.detach(move || {
-            let additional =
-                permission_set_from_parts(filesystem, network).map_err(escalation_model_error)?;
-            let escalation = plan
-                .request_escalation(additional, reason)
-                .map_err(preflight_escalation_error)?;
-            Ok(PermissionEscalationRequest {
-                inner: Some(escalation),
-            })
-        })
-    }
-
-    /// Relaunches the profile in a new sandbox after a trusted escalation
-    /// grant. The existing sandbox, if any, is never widened or modified.
-    #[pyo3(signature = (escalation, grant, argv=None, *, diagnostic_log=None))]
-    fn launch_escalated(
-        &self,
-        py: Python<'_>,
-        escalation: &PermissionEscalationRequest,
-        grant: &PermissionGrant,
-        argv: Option<Vec<String>>,
-        diagnostic_log: Option<PathBuf>,
-    ) -> PyResult<SandboxProcess> {
-        let runtime = {
-            let state = self
-                .state
-                .lock()
-                .map_err(|_| escalation_error("runtime is poisoned"))?;
-            Arc::clone(
-                state
-                    .as_ref()
-                    .ok_or_else(|| escalation_error("runtime is closed"))?,
-            )
-        };
-        let escalation = escalation_inner(escalation)?.clone();
-        let grant = grant_inner(grant)?.clone();
-        let argv = argv.unwrap_or_default();
-        let child = py.detach(move || {
-            let authorized = escalation
-                .authorize(grant)
-                .map_err(preflight_escalation_error)?;
-            let request = command_request(&runtime, argv).map_err(escalation_error)?;
-            if runtime.preflight_required {
-                let program = request.command().program().to_string_lossy();
-                if runtime.approved_program.as_deref() != Some(program.as_ref()) {
-                    return Err(preflight_escalation_access_error(
-                        cageforge::PreflightAccessError::CommandMismatch,
-                    ));
-                }
-            }
-            let context = authorized
-                .context()
-                .cloned()
-                .unwrap_or_else(|| runtime.context.clone());
-            let backend_request = cageforge::BackendRequest::new(&request, authorized.effective());
-            let source = runtime.source.clone();
-            let journal = open_journal(diagnostic_log.as_deref())?;
-            let child = cageforge::launch_with_journal(
-                runtime.backend.as_ref(),
-                backend_request,
-                &context,
-                journal,
-            )
-            .map_err(|error| launch_diagnostic_error(&source, &request, &error))?;
-            Ok::<_, PyErr>(ChildState::new(child))
-        })?;
-        Ok(SandboxProcess {
-            state: Arc::new(child),
-        })
+    /// Review one command with the profile or an exact argv override.
+    #[pyo3(signature=(argv=None))]
+    fn command(&self, argv: Option<Vec<String>>) -> PyResult<access::LaunchBuilder> {
+        access::LaunchBuilder::new(self, argv)
     }
 
     /// Releases the runtime handle. Existing process objects remain owned by
@@ -924,16 +817,7 @@ fn grant_inner(value: &PermissionGrant) -> PyResult<&cageforge::PermissionGrant>
         .ok_or_else(|| closed_permission_error("permission grant"))
 }
 
-fn escalation_inner(
-    value: &PermissionEscalationRequest,
-) -> PyResult<&cageforge::PermissionEscalationPlan> {
-    value
-        .inner
-        .as_ref()
-        .ok_or_else(|| closed_permission_error("permission escalation request"))
-}
-
-fn store_inner(value: &PermissionStore) -> PyResult<&Arc<cageforge::PermissionStore>> {
+fn store_inner(value: &PermissionStore) -> PyResult<&Arc<cageforge::HostPermissionStore>> {
     value
         .inner
         .as_ref()
@@ -1046,30 +930,6 @@ fn build_preflight_request(
     Ok(plan.request().clone())
 }
 
-fn preflight_identity(
-    request: Option<&cageforge::PermissionRequest>,
-    toml: &str,
-) -> Result<cageforge::PreflightIdentity, String> {
-    if let Some(request) = request {
-        return Ok(cageforge::PreflightIdentity::new(
-            request.tool_id(),
-            request.tool_version(),
-            request.manifest_digest(),
-            request.config_digest(),
-            request.platform(),
-            request.architecture(),
-        ));
-    }
-    Ok(cageforge::PreflightIdentity::new(
-        "cageforge-python",
-        env!("CARGO_PKG_VERSION"),
-        cageforge::sha256_digest(b"cageforge-python"),
-        cageforge::sha256_digest(toml.as_bytes()),
-        cageforge::PlatformId::current().map_err(|error| error.to_string())?,
-        std::env::consts::ARCH,
-    ))
-}
-
 fn resolve_profile(
     config: &cageforge::Config,
     profile_name: Option<&str>,
@@ -1086,23 +946,6 @@ fn resolve_profile(
         _ => config.resolve_default_for_platform(platform),
     }
     .map_err(|error| config.report_error(error))
-}
-
-fn command_request(
-    state: &RuntimeState,
-    argv: Vec<String>,
-) -> Result<cageforge::CommandRequest, String> {
-    if argv.is_empty() {
-        return state
-            .profile_command
-            .clone()
-            .ok_or_else(|| "profile has no command; pass a non-empty argv".to_string());
-    }
-    match &state.profile_command {
-        Some(template) => template.with_argv(argv),
-        None => cageforge::CommandRequest::from_argv(argv),
-    }
-    .map_err(|error| error.to_string())
 }
 
 /// Check an absolute native directory path at the time of the call.
@@ -1137,11 +980,14 @@ fn native_target() -> String {
 #[pymodule]
 fn _cageforge(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Cageforge>()?;
+    module.add_class::<Session>()?;
+    module.add_class::<OneShot>()?;
     module.add_class::<RuntimeContext>()?;
     module.add_class::<SandboxProcess>()?;
     module.add_class::<LaunchWarning>()?;
     module.add_class::<ProcessResult>()?;
     module.add_class::<WindowsSetup>()?;
+    module.add_class::<WindowsSetupStatus>()?;
     module.add_class::<PermissionRequest>()?;
     module.add_class::<LocalIpcEndpoint>()?;
     module.add_class::<GrantId>()?;
@@ -1150,8 +996,7 @@ fn _cageforge(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<GrantPage>()?;
     module.add_class::<RevokeResult>()?;
     module.add_class::<PermissionGrant>()?;
-    module.add_class::<PermissionEscalationRequest>()?;
-    module.add_class::<PermissionApprover>()?;
+    access::register(module)?;
     module.add_class::<PermissionStore>()?;
     module.add_class::<OwnerDirectoryPolicy>()?;
     module.add_function(wrap_pyfunction!(verify_owner_directory, module)?)?;

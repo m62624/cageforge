@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import shutil
@@ -11,6 +12,38 @@ from pathlib import Path
 
 import cageforge
 import pytest
+
+
+def test_package_exports_the_public_extension_api() -> None:
+    extension = importlib.import_module("cageforge._cageforge")
+    public = {name for name in vars(extension) if not name.startswith("_")}
+    exports = set(cageforge.__all__)
+    assert public <= exports
+    assert exports <= vars(cageforge).keys()
+    assert len(exports) == len(cageforge.__all__)
+
+
+def test_launch_review_and_grant_scope_without_starting_a_process(tmp_path: Path) -> None:
+    profile = """
+    default_profile = "review"
+    [profiles.review.approval]
+    mode = "preflight"
+    persistence = "persistent"
+    """
+    host = cageforge.PermissionApprover()
+    context = cageforge.RuntimeContext(tmp_path)
+    with cageforge.Cageforge.from_toml(profile, context=context) as sandbox:
+        unresolved = sandbox.command(["reader"]).request().build()
+        assert not unresolved.can_remember()
+        with pytest.raises(cageforge.CageforgePermissionError, match="approval_scope_mismatch"):
+            host.approve(unresolved, cageforge.PermissionScope.PERSISTENT)
+        once = host.approve(unresolved, cageforge.PermissionScope.LAUNCH)
+        assert once.scope() == "launch"
+
+        reviewed = sandbox.command([sys.executable]).request().build()
+        assert reviewed.can_remember()
+        grant = host.approve(reviewed, cageforge.PermissionScope.PERSISTENT)
+        assert grant.scope() == "persistent"
 
 
 def test_structured_errors_are_a_single_exported_hierarchy() -> None:
@@ -43,10 +76,29 @@ def test_native_target_is_a_platform_architecture_pair() -> None:
 
 
 def test_windows_setup_matches_native_platform_behavior() -> None:
+    with pytest.raises(ValueError, match="auto, mxc, acl or both"):
+        cageforge.WindowsSetup.install(backend="invalid")
+    for invalid in ("both", "Auto", "acl\0", ""):
+        with pytest.raises(ValueError, match="auto, acl or mxc"):
+            cageforge.WindowsSetup.status(backend=invalid)
     if cageforge.WindowsSetup.is_supported():
         return
+    for backend in ("auto", "mxc", "acl", "both"):
+        with pytest.raises(cageforge.UnsupportedPlatformError):
+            cageforge.WindowsSetup.install(backend=backend)
     with pytest.raises(cageforge.UnsupportedPlatformError):
         cageforge.WindowsSetup.status()
+    for requested in ("auto", "acl", "mxc"):
+        with pytest.raises(cageforge.UnsupportedPlatformError):
+            cageforge.WindowsSetup.status(backend=requested, uses_proxy=True)
+    with pytest.raises(cageforge.UnsupportedPlatformError):
+        cageforge.WindowsSetup.stats()
+    with pytest.raises(cageforge.UnsupportedPlatformError):
+        cageforge.WindowsSetup.prune(project="test", dry_run=True)
+    with pytest.raises(ValueError):
+        cageforge.WindowsSetup.prune()
+    with pytest.raises(ValueError):
+        cageforge.WindowsSetup.prune(project="test", all=True)
 
 
 def test_owner_directory_policy_uses_native_permissions(tmp_path: Path) -> None:
@@ -93,11 +145,30 @@ def test_owner_directory_policy_uses_native_permissions(tmp_path: Path) -> None:
 def test_windows_setup_verify_reports_missing_without_installing() -> None:
     if not cageforge.WindowsSetup.is_supported():
         pytest.skip("Windows setup verification requires Windows")
-    state = cageforge.WindowsSetup.status()
+    status = cageforge.WindowsSetup.status()
+    assert isinstance(status, cageforge.WindowsSetupStatus)
+    state = status.state
     if os.environ.get("CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP") == "1":
         assert state == "missing", "the fresh CI runner must start without Cageforge setup"
     elif state != "missing":
         pytest.skip("existing setup is not modified for a diagnostic test")
+
+    assert status.installed_backends == []
+    assert status.stale_reason is None and status.hint is None
+    assert status.selected_backend in ("acl", "mxc")
+    assert status.requires_setup == (status.selected_backend == "acl")
+    assert status.install_target == ("acl" if status.requires_setup else None)
+    proxy = cageforge.WindowsSetup.status(uses_proxy=True)
+    assert proxy.requires_setup and proxy.install_target == status.selected_backend
+    acl = cageforge.WindowsSetup.status(backend="acl")
+    assert acl.requires_setup and acl.install_target == acl.selected_backend == "acl"
+    if status.selected_backend == "mxc":
+        mxc = cageforge.WindowsSetup.status(backend="mxc")
+        assert not mxc.requires_setup and mxc.install_target is None
+    else:
+        with pytest.raises(cageforge.CageforgeWindowsSetupError) as unavailable:
+            cageforge.WindowsSetup.status(backend="mxc")
+        assert "windows_mxc_unavailable" in str(unavailable.value)
 
     hint = "Stop active sandboxes and call WindowsSetup.install()."
     expected = {
@@ -115,13 +186,15 @@ def test_windows_setup_verify_reports_missing_without_installing() -> None:
     with pytest.raises(cageforge.CageforgeWindowsSetupError) as caught:
         cageforge.WindowsSetup.verify()
     with pytest.raises(cageforge.CageforgeInitializationError) as init:
-        cageforge.Cageforge.from_toml('default_profile = "smoke"\n[profiles.smoke]\n')
+        cageforge.Cageforge.from_toml(
+            'default_profile = "smoke"\n[profiles.smoke.platforms.windows]\nbackend = "acl"\n'
+        )
     for error in (caught.value, init.value):
         assert error.diagnostic_json is not None
         assert json.loads(error.diagnostic_json) == expected
         assert "[windows_setup_missing]" in str(error)
         assert hint in str(error)
-    assert cageforge.WindowsSetup.status() == "missing"
+    assert cageforge.WindowsSetup.status().state == "missing"
 
 
 def test_missing_preflight_grant_report_does_not_infer_owner_denial(tmp_path: Path) -> None:
@@ -131,19 +204,18 @@ def test_missing_preflight_grant_report_does_not_infer_owner_denial(tmp_path: Pa
     toml = """
     default_profile = "smoke"
     [profiles.smoke]
-    workspace_roots = { "." = true }
     [profiles.smoke.command]
     program = "ordinary-missing-program"
     [profiles.smoke.approval]
     mode = "preflight"
     [profiles.smoke.filesystem]
     mode = "restricted"
-    rules = [{ target = "minimal", access = "read" }]
+    system = "standard"
     [profiles.smoke.network]
     mode = "disabled"
     """
-    with pytest.raises(cageforge.CageforgePermissionError) as caught:
-        cageforge.Cageforge.from_toml(toml, context=context)
+    with cageforge.Cageforge.from_toml(toml, context=context) as sandbox, pytest.raises(cageforge.CageforgePermissionError) as caught:
+        sandbox.launch()
     diagnostic = caught.value.diagnostic_json
     assert diagnostic is not None
     assert json.loads(diagnostic) == {
@@ -166,7 +238,6 @@ def test_runtime_input_validation_preserves_the_typed_policy_report(tmp_path: Pa
     toml = """
     default_profile = "smoke"
     [profiles.smoke]
-    workspace_roots = { "." = true }
     """
     with pytest.raises(cageforge.CageforgeConfigurationError) as caught:
         cageforge.Cageforge.check_toml(toml, context=context)

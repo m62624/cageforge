@@ -22,7 +22,7 @@ fn main() -> Result<(), PermissionError> {
 }
 ```
 
-## Issue a session grant
+## Approve one launch
 
 Only trusted host code can make the decision. A request by itself gives no access.
 This example uses [sha2](https://crates.io/crates/sha2) to identify two fixed inputs.
@@ -30,7 +30,7 @@ In your application, calculate the digests from the actual manifest and configur
 
 ```rust
 use cageforge_permissions::{
-    GrantAuthority, NetworkCapability, PermissionRequest, PermissionSet, PlatformId,
+    GrantAuthority, NetworkCapability, PermissionRequest, PermissionScope, PermissionSet, PlatformId,
     ProcessCapability,
 };
 use sha2::{Digest, Sha256};
@@ -49,7 +49,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         PlatformId::current()?, std::env::consts::ARCH, requested,
     )?;
 
-    let grant = GrantAuthority::new().approve_subset(&request, local)?;
+    let selected = request.narrow(local)?;
+    let grant = GrantAuthority::new().approve(selected, PermissionScope::Launch)?;
     assert!(grant.matches(&request));
     assert!(grant.approved().network().is_empty());
     Ok(())
@@ -62,4 +63,4 @@ A [grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-st
 The host must apply the approved limits before launch.
 Keep the [grant store](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application) outside the workspace.
 [Revoking a grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#listing-and-revocation) affects future launches. It leaves running commands alone.
-To add access later, request a new grant and start a [new sandbox](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#security-contract).
+For [additional access](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#binding-contract), choose one command or future commands in one session.

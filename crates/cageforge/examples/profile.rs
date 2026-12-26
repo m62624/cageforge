@@ -9,16 +9,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     let path = std::env::args_os()
         .nth(1)
         .ok_or("supply the path to log.toml")?;
-    let runtime = Cageforge::from_file(path)?.profile("errors")?;
-    let plan = runtime.plan(Vec::new())?;
+    let sandbox = Cageforge::from_file(path)?.default_profile()?;
+    let plan = sandbox.one_shot().plan(Vec::new())?;
     let program = plan.command().command();
     println!("Search program {:?}", program.program());
     println!("Network {:?}", plan.policy().network().mode());
     for root in plan.context().workspace_roots() {
-        println!("Workspace {}", root.display());
+        println!("Path base {}", root.display());
     }
 
-    let launch = plan.into_authorized(None)?;
+    let launch = plan.into_authorized()?;
     for capability in launch.request().required_capabilities().iter() {
         println!("Requires {capability:?}");
     }

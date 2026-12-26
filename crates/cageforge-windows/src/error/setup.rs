@@ -13,6 +13,15 @@ use thiserror::Error;
 /// Provisioning, marker, account, firewall, or WFP verification failure.
 #[derive(Debug, Error)]
 pub enum WindowsSetupError {
+    /// The requested MXC installation requires a working ProcessContainer API.
+    #[error("Windows cannot confirm MXC support for this installation.")]
+    MxcUnavailable,
+    /// The installation does not include a required component.
+    #[error("Windows setup does not include {backend}.")]
+    BackendMissing {
+        /// Component required for this operation.
+        backend: &'static str,
+    },
     /// A managed helper failed authentication or installation.
     #[error(transparent)]
     NativeHelpers(#[from] crate::HelperError),
@@ -78,6 +87,9 @@ pub enum WindowsSetupError {
         /// Stored owner SID.
         actual: String,
     },
+    /// The old ACL installation needs an explicit upgrade.
+    #[error("The Windows ACL installation predates backend selection")]
+    LegacyAcl,
     /// Deterministic account names do not match the marker.
     #[error("Windows setup account identity does not match its owner SID")]
     AccountIdentityMismatch,
@@ -265,6 +277,13 @@ pub enum WindowsSetupError {
     #[error("failed to coordinate Windows setup uninstall: {source}")]
     UninstallCoordination {
         /// Exact protected-lock failure.
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// Project metadata or a journaled ACL could not be verified.
+    #[error("Windows project cleanup could not be verified: {source}")]
+    ProjectCleanup {
+        /// Exact identity, ownership or recovery failure.
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },

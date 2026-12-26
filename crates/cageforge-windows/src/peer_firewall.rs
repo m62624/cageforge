@@ -27,7 +27,7 @@ pub(crate) struct PeerRule<'a> {
     program: PathBuf,
     _pinned_program: File,
     port: String,
-    offline_sid: &'a str,
+    account_sid: &'a str,
     package_sid: String,
 }
 
@@ -49,9 +49,36 @@ pub(crate) enum PeerRuleError {
 }
 
 impl<'a> PeerRule<'a> {
-    pub(crate) fn new(
+    /// The two receivers have different package identities and logon users.
+    /// The offline user retains the WFP block on the owner's odd port.
+    pub(crate) fn selected(
+        owner_sid: &'a str,
+        offline_sid: Option<&'a str>,
+        include_mxc: bool,
+        ports: &[u16],
+        program: PathBuf,
+    ) -> Result<Vec<Self>, PeerRuleError> {
+        let mut peers = Vec::with_capacity(2);
+        if let Some(sid) = offline_sid {
+            peers.push(Self::new(owner_sid, sid, ports, program.clone())?);
+        }
+        if include_mxc {
+            peers.push(Self::new(
+                owner_sid,
+                owner_sid,
+                &[mxc_port(ports).ok_or(PeerRuleError::Port)?],
+                program,
+            )?);
+        }
+        if peers.is_empty() {
+            return Err(PeerRuleError::Port);
+        }
+        Ok(peers)
+    }
+
+    fn new(
         owner_sid: &str,
-        offline_sid: &'a str,
+        account_sid: &'a str,
         ports: &[u16],
         program: PathBuf,
     ) -> Result<Self, PeerRuleError> {
@@ -61,7 +88,7 @@ impl<'a> PeerRule<'a> {
         if port == 0 {
             return Err(PeerRuleError::Port);
         }
-        let package_sid = package_sid(&proxy_peer_profile(offline_sid, port))?;
+        let package_sid = package_sid(&proxy_peer_profile(account_sid, port))?;
         let pinned = crate::setup_pinned_file::open_for_readback(&program, true)?;
         let handle = pinned.as_raw_handle() as _;
         let final_path = crate::setup_pinned_file::final_path_for_open_handle(&program, handle)?;
@@ -70,8 +97,16 @@ impl<'a> PeerRule<'a> {
         let program = cageforge_path::normalize_lexical_path(&final_path).into_owned();
         crate::setup_pinned_file::verify_open_path(&program, handle, false)?;
         Ok(Self {
-            name: format!("{}.proxy-peer", firewall_policy_id(owner_sid)),
-            offline_sid,
+            name: format!(
+                "{}.{}",
+                firewall_policy_id(owner_sid),
+                if account_sid == owner_sid {
+                    "mxc-peer"
+                } else {
+                    "proxy-peer"
+                }
+            ),
+            account_sid,
             program,
             _pinned_program: pinned,
             port: port.to_string(),
@@ -109,7 +144,7 @@ impl<'a> PeerRule<'a> {
                 .map_err(api_error("SetLocalAppPackageId"))?;
             rule.SetLocalUserAuthorizedList(&BSTR::from(format!(
                 "O:LSD:(A;;CC;;;{})",
-                self.offline_sid
+                self.account_sid
             )))
             .map_err(api_error("SetLocalUserAuthorizedList"))?;
             rule.SetProfiles(NET_FW_PROFILE2_ALL.0)
@@ -220,7 +255,7 @@ impl<'a> PeerRule<'a> {
                             .LocalUserAuthorizedList()
                             .map_err(api_error("get_LocalUserAuthorizedList"))?
                             .to_string(),
-                        self.offline_sid,
+                        self.account_sid,
                     ),
                 ),
                 (
@@ -244,12 +279,24 @@ impl<'a> PeerRule<'a> {
     }
 }
 
+pub(crate) fn mxc_receiver_sid(owner: &str, ports: &[u16]) -> Result<String, PeerRuleError> {
+    let port = mxc_port(ports).ok_or(PeerRuleError::Port)?;
+    package_sid(&proxy_peer_profile(owner, port))
+}
+
+pub(crate) fn mxc_port(ports: &[u16]) -> Option<u16> {
+    match ports {
+        [port @ 40000..=49150] if port.is_multiple_of(2) => port.checked_add(1),
+        _ => None,
+    }
+}
+
 fn api_error(operation: &'static str) -> impl FnOnce(windows::core::Error) -> PeerRuleError {
     move |source| PeerRuleError::Api { operation, source }
 }
 
 #[allow(unsafe_code)]
-fn package_sid(name: &str) -> Result<String, PeerRuleError> {
+pub(crate) fn package_sid(name: &str) -> Result<String, PeerRuleError> {
     use windows_sys::Win32::{
         Foundation::GetLastError,
         Security::{
@@ -282,6 +329,22 @@ fn package_sid(name: &str) -> Result<String, PeerRuleError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn separate_mxc_port_never_wraps_or_reuses_the_acl_port() {
+        assert_eq!(mxc_port(&[40000]), Some(40001));
+        assert_eq!(mxc_port(&[49150]), Some(49151));
+        for invalid in [
+            &[][..],
+            &[40001],
+            &[39998],
+            &[49152],
+            &[65535],
+            &[40000, 40001],
+        ] {
+            assert_eq!(mxc_port(invalid), None);
+        }
+    }
 
     #[test]
     fn firewall_uses_the_same_long_program_name_for_both_path_spellings() {

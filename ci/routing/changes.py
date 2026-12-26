@@ -10,6 +10,7 @@ import matrices
 import reuse
 
 ALL = set(matrices.SYSTEMS)
+WINDOWS_PSEC = ("windows-psec-setup", "windows-psec-backend", "windows-psec-integration")
 NATIVE = {f"cageforge-{os_name}": os_name for os_name in ALL} | {"cageforge-bwrap": "linux"}
 SHARED = {"cageforge", "cageforge-config", "cageforge-backend-api", "cageforge-command",
           "cageforge-network-proxy", "cageforge-path", "cageforge-policy", "cageforge-policy-compose",
@@ -63,6 +64,8 @@ class Plan:
         if "linux" in self.native:
             required.update(("native-linux-offline-unix", "native-linux-arm64",
                              "linux-bwrap-resources", "linux-arm64-trace"))
+        if "windows" in self.native:
+            required.update(WINDOWS_PSEC)
         for name, systems in (("java", self.java), ("python", self.python)):
             if systems:
                 required.add(name + "-binding")

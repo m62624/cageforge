@@ -188,7 +188,18 @@ fn tcp_port(table_port: u32) -> u16 {
 }
 
 #[allow(unsafe_code)]
-fn open_process(process_id: u32) -> Result<OwnedHandle, WindowsNetworkAttributionError> {
+pub(super) fn same_process(owner: &OwnedHandle, client: &OwnedHandle) -> bool {
+    // SAFETY: both handles remain owned and open throughout the comparison.
+    unsafe {
+        windows_sys::Win32::Foundation::CompareObjectHandles(
+            owner.as_raw_handle(),
+            client.as_raw_handle(),
+        ) != 0
+    }
+}
+
+#[allow(unsafe_code)]
+pub(super) fn open_process(process_id: u32) -> Result<OwnedHandle, WindowsNetworkAttributionError> {
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id) };
     if handle.is_null() {
         Err(WindowsNetworkAttributionError::ProcessOpen {

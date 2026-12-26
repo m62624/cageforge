@@ -8,10 +8,10 @@
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-config/resolve.rs`](../crates/cageforge-config/src/resolve.rs) | Selected runtime roots |
-| [`cageforge-macos/runtime.rs`](../crates/cageforge-macos/src/runtime.rs) | Platform baseline |
-| [`cageforge-macos/seatbelt.rs`](../crates/cageforge-macos/src/seatbelt.rs) | Executable mappings |
-| [`cageforge/preflight.rs`](../crates/cageforge/src/preflight.rs) | Grant binding |
+| [`cageforge-config/resolve.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/resolve.rs) | Selected runtime roots |
+| [`cageforge-macos/runtime.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/runtime.rs) | Platform baseline |
+| [`cageforge-macos/seatbelt.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/seatbelt.rs) | Executable mappings |
+| [`cageforge/preflight.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/preflight.rs) | Grant binding |
 
 ## Loading programs
 
@@ -27,9 +27,9 @@ The selected profile may declare validated runtime roots in a platform overlay:
 
 ```toml
 [profiles.tool.platforms.macos.filesystem]
-rules = [
-  { target = "minimal", access = "read" },
-  { target = "absolute", path = "/opt/example-runtime", access = "read" },
+system = "standard"
+paths = [
+  { path = "/opt/example-runtime", access = "read" },
 ]
 
 [profiles.tool.platforms.macos.runtime]

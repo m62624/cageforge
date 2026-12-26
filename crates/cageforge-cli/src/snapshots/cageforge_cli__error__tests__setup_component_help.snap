@@ -1,0 +1,6 @@
+---
+source: crates/cageforge-cli/src/error.rs
+expression: rendered
+---
+Stop active sandboxes and run cageforge-cli setup install --windows-backend acl
+Stop active sandboxes and run cageforge-cli setup install --windows-backend mxc

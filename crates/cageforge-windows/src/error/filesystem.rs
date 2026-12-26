@@ -14,7 +14,7 @@ pub enum WindowsFilesystemShapeError {
     ExternalOwnership,
     /// A restricted policy omitted every readable platform or root scope.
     #[error(
-        "Windows elevated filesystem enforcement requires a readable root or platform-minimal scope"
+        "Windows elevated filesystem enforcement requires a readable root or platform runtime scope"
     )]
     MissingReadablePlatformBase,
     /// Windows has no meaningful conventional Unix `/tmp` scope.

@@ -4,14 +4,14 @@ expression: rendered
 ---
 [path_declaration_contains_nul] The path declaration contains a NUL character.
   stage: resolve profile
-  field: workspace_roots
+  field: filesystem.paths
   operation: resolve_path
 
 JSON:
 {
   "category": "configuration",
   "code": "path_declaration_contains_nul",
-  "field": "workspace_roots",
+  "field": "filesystem.paths",
   "message": "The path declaration contains a NUL character.",
   "operation": "resolve_path",
   "schema_version": 1,

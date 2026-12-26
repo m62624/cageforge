@@ -62,7 +62,7 @@ fn inspection_colors_are_optional_and_exports_stay_plain() {
         String::from_utf8(result.stdout).unwrap()
     };
     for args in [
-        &["explain", "--preset", "build"][..],
+        &["explain", "--system", "minimal"][..],
         &["profile", "list"],
         &["profile", "show", "build"],
     ] {
@@ -87,8 +87,12 @@ fn inspection_colors_are_optional_and_exports_stay_plain() {
 #[test]
 fn explain_identifies_the_policy_source_and_requires_explicit_file_selection() {
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("private.toml");
-    std::fs::write(&path, cageforge::Preset::Build.toml()).unwrap();
+    let path = temp.path().join("cageforge.toml");
+    std::fs::write(
+        &path,
+        include_str!("../../../cageforge-config/examples/build.toml"),
+    )
+    .unwrap();
     let explain = || {
         let mut command = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"));
         command
@@ -99,14 +103,40 @@ fn explain_identifies_the_policy_source_and_requires_explicit_file_selection() {
     };
     let default = explain().output().unwrap();
     assert!(default.status.success(), "{default:?}");
-    assert!(String::from_utf8_lossy(&default.stdout).contains("Built-in preset \"read-only\""));
-    let built_in = explain().args(["--preset", "build"]).output().unwrap();
-    assert!(built_in.status.success());
-    assert!(String::from_utf8_lossy(&built_in.stdout).contains("Built-in preset \"build\""));
+    let standard = explain().args(["--system", "standard"]).output().unwrap();
+    assert!(standard.status.success(), "{standard:?}");
+    assert_eq!(default.stdout, standard.stdout);
+    let text = String::from_utf8_lossy(&default.stdout);
+    for (field, value) in [
+        ("Source", "Command line"),
+        ("System files", "Standard"),
+        ("Temp", "Disabled"),
+        ("Network", "Disabled"),
+    ] {
+        assert!(
+            text.lines()
+                .any(|line| line.starts_with(field) && line.contains(value)),
+            "{text}"
+        );
+    }
+    for &(name, source) in cageforge::CONFIG_TEMPLATES {
+        let export = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .args(["profile", "export", name])
+            .output()
+            .unwrap();
+        assert!(export.status.success(), "{name}: {export:?}");
+        assert_eq!(
+            String::from_utf8(export.stdout)
+                .unwrap()
+                .replace("\r\n", "\n")
+                .trim(),
+            source.replace("\r\n", "\n").trim()
+        );
+    }
     let file = explain().arg("--config").arg(&path).output().unwrap();
     assert!(file.status.success(), "{file:?}");
     let text = String::from_utf8_lossy(&file.stdout);
-    assert!(text.contains("TOML profile \"build\"") && text.contains("private.toml"));
+    assert!(text.contains("TOML profile \"build\"") && text.contains("cageforge.toml"));
     assert_eq!(
         file.stdout,
         explain()
@@ -119,7 +149,7 @@ fn explain_identifies_the_policy_source_and_requires_explicit_file_selection() {
     assert_eq!(implicit.status.code(), Some(2));
     let error = String::from_utf8_lossy(&implicit.stderr);
     assert!(error.contains("explain --config sandbox.toml"));
-    assert!(!error.contains("private.toml"));
+    assert!(!error.contains("cageforge.toml"));
 }
 
 #[cfg(feature = "config")]
@@ -128,7 +158,7 @@ fn documented_tool_profiles_are_file_only_and_preserve_permissions() {
     use cageforge::{
         EnvironmentSpec,
         FilesystemDecision::{Deny, Read, Write},
-        NetworkMode, PermissionMode, Preset, SandboxRuntime,
+        NetworkMode, PermissionMode, Sandbox,
     };
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -141,7 +171,7 @@ fn documented_tool_profiles_are_file_only_and_preserve_permissions() {
         .split_once("```")
         .unwrap()
         .0;
-    let config = Config::from_toml(&format!("{}\n{examples}", Preset::ReadOnly.toml())).unwrap();
+    let config = Config::from_toml(examples).unwrap();
     for (name, program, key, value, target) in [
         ("python", "python3", "PYTHONDONTWRITEBYTECODE", "1", Read),
         ("node", "node", "NODE_DISABLE_COMPILE_CACHE", "1", Read),
@@ -156,7 +186,7 @@ fn documented_tool_profiles_are_file_only_and_preserve_permissions() {
         let profile = config
             .resolve_for_platform(name, PlatformId::current().unwrap())
             .unwrap();
-        let runtime = SandboxRuntime::from_profile(&profile, root, None).unwrap();
+        let runtime = Sandbox::from_profile(&profile, root, None).unwrap();
         assert_eq!(runtime.template(), profile.command());
         let default = runtime.plan(Vec::new()).unwrap();
         assert_eq!(default.command().command().program(), program);
@@ -183,9 +213,9 @@ fn documented_tool_profiles_are_file_only_and_preserve_permissions() {
         assert_ne!(access(plan.context().current_directory().unwrap()), Deny);
 
         let writable = cageforge::Cageforge::builder()
-            .workspace(root)
+            .current_dir(root)
             .env(key, value)
-            .write(".")
+            .path(root, cageforge::Access::ReadWrite)
             .build()
             .unwrap()
             .command("tool")
@@ -213,13 +243,13 @@ fn explain_previews_host_approval_without_authorizing_run_or_check() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("policy.toml");
     let store = dir.path().join("unused.json");
+    insta::allow_duplicates! {
     for mode in ["on-demand", "preflight-and-on-demand"] {
         let toml = format!(
-            r#"{}
-[profiles.read-only.approval]
+            r#"default_profile = "standard"
+[profiles.standard.approval]
 mode = "{mode}"
 "#,
-            cageforge::Preset::ReadOnly.toml()
         );
         std::fs::write(&path, toml).unwrap();
         let cli = |operation: &str| {
@@ -235,24 +265,74 @@ mode = "{mode}"
         let preview = cli("explain").output().unwrap();
         assert!(preview.status.success(), "{preview:?}");
         let text = String::from_utf8(preview.stdout).unwrap();
-        assert!(text.contains("OnDemand") && text.contains("host application"));
+        assert!(text.contains("OnDemand"));
         assert!(text.contains("Filesystem") && text.contains("Network"));
-        for operation in ["check", "run"] {
-            let mut command = cli(operation);
-            if operation == "run" {
-                command
-                    .arg("--approve")
-                    .arg("--permission-store")
-                    .arg(&store);
+        assert_eq!(
+            text.contains("Approval required"),
+            mode == "preflight-and-on-demand"
+        );
+        for reason in [None, Some("Read the report")] {
+            let command = |operation| {
+                let mut cmd = cli(operation);
+                cmd.arg("--request-read").arg(&path);
+                if let Some(text) = reason {
+                    cmd.args(["--reason", text]);
+                }
+                cmd
+            };
+            let output = command("explain").args(["--", "reader"]).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let preview = String::from_utf8(output.stdout).unwrap();
+            let part = preview
+                .lines()
+                .filter(|line| {
+                    line.starts_with("Approval required")
+                        || line.starts_with("Reason")
+                        || line.starts_with("Requested")
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+                .replace(&format!("{path:?}"), "REPORT");
+            if reason.is_some() {
+                insta::assert_snapshot!(part, @r#"
+                Approval required for this command.
+                Reason        Read the report
+                Requested     Read REPORT
+                "#);
+            } else {
+                insta::assert_snapshot!(part, @r#"
+                Approval required for this command.
+                Requested     Read REPORT
+                "#);
             }
-            let result = command
+            let result = command("run")
+                .arg("--approve")
+                .arg("--permission-store")
+                .arg(&store)
+                .args(["--diagnostic-format=json", "--", "never-execute"])
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(2));
+            assert!(result.stdout.is_empty());
+            let report: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+            assert_eq!(report["code"], "cli_permission_approval_unavailable");
+            assert!(!store.exists());
+            assert!(!report.to_string().contains("Read the report"));
+        }
+        for operation in ["check", "explain", "run"] {
+            let result = cli(operation)
+                .arg("--request-read")
+                .arg(&path)
+                .arg("--request-read-write")
+                .arg(&path)
                 .args(["--diagnostic-format=json", "--", "never-execute"])
                 .output()
                 .unwrap();
             assert_eq!(result.status.code(), Some(2));
             let report: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
-            assert_eq!(report["code"], "preflight_unsupported_mode");
+            assert_eq!(report["code"], "approval_access_conflict");
             assert!(!store.exists());
         }
+    }
     }
 }

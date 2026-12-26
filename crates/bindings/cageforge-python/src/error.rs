@@ -2,7 +2,20 @@
 
 //! Translate typed failures and related diagnostics at the Python boundary.
 
-use super::*;
+use cageforge::{BackendDiagnostic, ProcessAccessError};
+use pyo3::prelude::{PyAnyMethods, PyErr, PyResult, Python};
+
+#[cfg(target_os = "windows")]
+use super::CageforgeWindowsSetupError;
+use super::{
+    CageforgeConfigurationError, CageforgeEscalationError, CageforgeGrantNotFoundError,
+    CageforgeInitializationError, CageforgeInvalidCursorError, CageforgeInvalidGrantIdError,
+    CageforgeInvalidPageSizeError, CageforgeLaunchError, CageforgeListingSnapshotExpiredError,
+    CageforgePermissionError, CageforgeProcessError, CageforgeStoreError,
+    CageforgeStoreFormatError, CageforgeStoreLockedError, CageforgeStorePathError,
+    CageforgeStoreReadError, CageforgeStoreWriteError, CageforgeStreamError, ProcessCallError,
+    display_command,
+};
 
 pub(super) fn configuration_error(error: impl ToString) -> PyErr {
     CageforgeConfigurationError::new_err(error.to_string())
@@ -10,10 +23,26 @@ pub(super) fn configuration_error(error: impl ToString) -> PyErr {
 
 pub(super) fn runtime_input_error(error: cageforge::RuntimeInputError) -> PyErr {
     let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgeConfigurationError::new_err(report.render_human()),
-        &report,
-    )
+    let exception = CageforgeConfigurationError::new_err(report.render_human());
+    let result = Python::attach(|py| -> PyResult<()> {
+        let value = exception.value(py);
+        let category = serde_json::to_value(report.category).ok();
+        value.setattr("diagnostic_json", report.to_json().ok())?;
+        value.setattr("code", &report.code)?;
+        value.setattr(
+            "category",
+            category.as_ref().and_then(serde_json::Value::as_str),
+        )?;
+        value.setattr("field", report.field.as_deref())?;
+        value.setattr("profile", report.profile.as_deref())?;
+        value.setattr("config_path", report.config_path.as_deref())?;
+        value.setattr("platform", report.platform.as_deref())?;
+        value.setattr("command", report.command.as_deref())?;
+        value.setattr("line", report.location.as_ref().map(|l| l.line))?;
+        value.setattr("column", report.location.as_ref().map(|l| l.column))?;
+        value.setattr("hint", py.None())
+    });
+    result.err().unwrap_or(exception)
 }
 
 pub(super) fn configuration_diagnostic_error(
@@ -61,14 +90,39 @@ pub(super) fn initialization_error(error: impl ToString) -> PyErr {
     CageforgeInitializationError::new_err(error.to_string())
 }
 
+// Adapt both the structured report and the exception to the caller's API.
+pub(super) fn windows_advice(report: &mut cageforge::DiagnosticReport) {
+    if let Some(hint) = cageforge::BindingWindowsSetupStatus::stale_hint(report) {
+        report.hint = Some(hint.into());
+        return;
+    }
+    let hint = match report.code.as_str() {
+        "windows_setup_acl_missing" => {
+            r#"Stop active sandboxes and call WindowsSetup.install(backend="acl")."#
+        }
+        "windows_setup_mxc_missing" => {
+            r#"Stop active sandboxes and call WindowsSetup.install(backend="mxc")."#
+        }
+        "windows_mxc_private_temp_proxy" => {
+            r#"Set backend = "acl" in the Windows profile (slower) to keep both. Or set temp = "disabled" or disable networking in the profile."#
+        }
+        "windows_mxc_private_temp_sockets" => {
+            r#"For offline use, select windows_backend="acl" (slower). Or allow OS socket access with windows_os_sockets=True. To keep MXC and block sockets, use temp=Temp.DISABLED and remove all writable paths."#
+        }
+        _ => return,
+    };
+    report.hint = Some(hint.to_owned());
+}
+
 // During status, verify and runtime initialization the digests come from
 // the protected installation. Install and uninstall check the package itself.
 fn checked_setup_report(mut report: cageforge::DiagnosticReport) -> cageforge::DiagnosticReport {
     if report.platform.as_deref() != Some("windows") {
         return report;
     }
+    windows_advice(&mut report);
     match (report.operation.as_deref(), report.code.as_str()) {
-        (Some("verify_setup"), "windows_setup_missing" | "windows_setup_version_mismatch") => {}
+        (Some("verify_setup"), "windows_setup_missing") => {}
         (Some("verify_native_helpers"), "helper_checksum_mismatch") => {
             report.message = "Windows sandbox setup requires an update.".into();
         }
@@ -95,11 +149,12 @@ pub(super) fn launch_diagnostic_error(
     command: &cageforge::CommandRequest,
     error: &(dyn std::error::Error + 'static),
 ) -> PyErr {
-    let report = cageforge::native_diagnostic_report_with_source(
+    let mut report = cageforge::native_diagnostic_report_with_source(
         source,
         Some(command.command().program()),
         error,
     );
+    windows_advice(&mut report);
     let command = display_command(command);
     let diagnostic =
         cageforge::config_diagnostic_for_runtime_failure(source, Some(&command), error);
@@ -110,7 +165,7 @@ pub(super) fn launch_diagnostic_error(
             value.setattr("diagnostic_json", report.to_json().ok())?;
             value.setattr("code", diagnostic.code())?;
             value.setattr("category", diagnostic.category())?;
-            value.setattr("hint", diagnostic.hint())?;
+            value.setattr("hint", report.hint.as_deref().or(diagnostic.hint()))?;
             value.setattr(
                 "config_path",
                 diagnostic
@@ -158,40 +213,12 @@ pub(super) fn preflight_permission_error(error: cageforge::PreflightError) -> Py
     )
 }
 
-pub(super) fn preflight_permission_access_error(error: cageforge::PreflightAccessError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgePermissionError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-pub(super) fn preflight_escalation_access_error(error: cageforge::PreflightAccessError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgeEscalationError::new_err(report.render_human()),
-        &report,
-    )
-}
-
 pub(super) fn escalation_model_error(error: cageforge::PermissionError) -> PyErr {
     let report = cageforge::permission_diagnostic_report(&error);
     attach_diagnostic_report(
         CageforgeEscalationError::new_err(report.render_human()),
         &report,
     )
-}
-
-pub(super) fn preflight_escalation_error(error: cageforge::PreflightError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgeEscalationError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-pub(super) fn escalation_error(error: impl ToString) -> PyErr {
-    CageforgeEscalationError::new_err(error.to_string())
 }
 
 pub(super) fn store_error(error: cageforge::StoreError) -> PyErr {
@@ -267,7 +294,7 @@ pub(super) fn process_error(error: ProcessAccessError) -> PyErr {
 }
 
 #[cfg(target_os = "windows")]
-pub(super) fn setup_check_error(error: cageforge::WindowsSetupError) -> PyErr {
+pub(super) fn setup_check_error(error: impl cageforge::BackendDiagnostic) -> PyErr {
     setup_exception(checked_setup_report(error.diagnostic_report()))
 }
 
@@ -293,6 +320,104 @@ fn setup_exception(report: cageforge::DiagnosticReport) -> PyErr {
 mod tests {
     use super::checked_setup_report;
     use cageforge::{DiagnosticCategory, DiagnosticReport, DiagnosticStage};
+
+    #[test]
+    fn private_temp_hints_use_the_binding_api_and_preserve_codes() {
+        for (code, option) in [
+            ("windows_mxc_private_temp_proxy", r#"backend = "acl""#),
+            (
+                "windows_mxc_private_temp_sockets",
+                r#"windows_os_sockets=True"#,
+            ),
+        ] {
+            let mut report = DiagnosticReport::new(
+                DiagnosticCategory::Unsupported,
+                code,
+                DiagnosticStage::Prepare,
+                "Rejected.",
+            );
+            report.hint = Some("Temp::Private".into());
+            super::windows_advice(&mut report);
+            assert_eq!(report.code, code);
+            let hint = report.hint.as_deref().unwrap();
+            assert!(hint.contains(option) && hint.contains("slower"));
+            assert!(!hint.contains("--") && !hint.contains("::"));
+            assert!(report.render_human().contains(hint));
+            assert!(!report.to_json().unwrap().contains("Temp::"));
+        }
+    }
+
+    #[test]
+    fn missing_backend_advice_uses_the_binding_api() {
+        for (code, expected) in [
+            (
+                "windows_setup_acl_missing",
+                r#"WindowsSetup.install(backend="acl")"#,
+            ),
+            (
+                "windows_setup_mxc_missing",
+                r#"WindowsSetup.install(backend="mxc")"#,
+            ),
+        ] {
+            let mut report = DiagnosticReport::new(
+                DiagnosticCategory::Setup,
+                code,
+                DiagnosticStage::Prepare,
+                "Missing component.",
+            );
+            report.platform = Some("windows".into());
+            report.operation = Some("verify_setup".into());
+            report.hint = Some("WindowsSetupTarget::Acl".into());
+            let report = checked_setup_report(report);
+            assert_eq!(
+                report.hint.unwrap(),
+                format!("Stop active sandboxes and call {expected}.")
+            );
+        }
+    }
+
+    #[test]
+    fn stale_setup_advice_is_specific_and_does_not_reinstall_on_identity_errors() {
+        for (code, action, reinstall) in [
+            ("windows_setup_legacy_acl", "WindowsSetup.install()", true),
+            (
+                "windows_setup_version_mismatch",
+                "WindowsSetup.install()",
+                true,
+            ),
+            (
+                "windows_setup_owner_mismatch",
+                "Sign in with the Windows account",
+                false,
+            ),
+            (
+                "windows_setup_account_identity_mismatch",
+                "administrator",
+                false,
+            ),
+        ] {
+            let mut report = DiagnosticReport::new(
+                DiagnosticCategory::Setup,
+                code,
+                DiagnosticStage::Prepare,
+                "Stale.",
+            );
+            report.platform = Some("windows".into());
+            report.operation = Some("verify_setup".into());
+            let checked = checked_setup_report(report.clone());
+            let hint = checked.hint.as_deref().unwrap();
+            assert!(hint.contains(action));
+            assert_eq!(hint.contains("WindowsSetup.install"), reinstall);
+            assert!(!hint.contains("WindowsSetup.uninstall"));
+            assert!(checked.render_human().contains(hint));
+            let json: serde_json::Value =
+                serde_json::from_str(&checked.to_json().unwrap()).unwrap();
+            assert_eq!(json["code"], code);
+            assert_eq!(json["hint"], hint);
+            report.operation = Some("install_setup".into());
+            assert_eq!(checked_setup_report(report.clone()), report);
+        }
+    }
 
     #[test]
     fn helper_mismatch_suggests_install_only_for_the_windows_setup_check() {

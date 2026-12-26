@@ -76,6 +76,44 @@ fn command_and_facade() {
     assert!(!doctor.stdout.contains(&0x1b));
     #[cfg(target_os = "linux")]
     {
+        let report = String::from_utf8(doctor.stdout).unwrap();
+        let abi = report
+            .lines()
+            .find_map(|line| line.strip_prefix("Landlock ABI: "))
+            .unwrap();
+        assert!(abi == "unavailable" || abi.parse::<u32>().is_ok_and(|v| v > 0));
+        assert!(report.contains("Offline networking (IP blocked): available"));
+        // The optional feature must agree with a real policy check. The
+        // service need not be running during either read-only operation.
+        fs::write(
+            path.join("ipc.toml"),
+            include_str!("../../assets/linux-doctor.toml"),
+        )
+        .unwrap();
+        let check = cli("check")
+            .args([
+                "--config",
+                "ipc.toml",
+                "--profile",
+                "probe",
+                "--",
+                "/bin/echo",
+            ])
+            .output()
+            .unwrap();
+        if check.status.success() {
+            assert!(report.contains("Offline Unix sockets (optional): available"));
+            assert!(report.contains("Socket enforcement: Landlock (RESOLVE_UNIX)"));
+        } else {
+            assert!(
+                String::from_utf8_lossy(&check.stderr)
+                    .contains("linux_offline_unix_socket_unavailable"),
+                "{check:?}"
+            );
+            assert!(report.contains("Offline Unix sockets (optional): unavailable"));
+            assert!(!report.contains("Socket enforcement: Landlock"));
+        }
+
         // Select the same verified executable through both routes. Comparing
         // filenames alone cannot tell how the backend made its choice.
         let helpers = Cageforge::helpers().resolve().unwrap();
@@ -110,7 +148,18 @@ fn command_and_facade() {
             );
         }
     }
+    #[cfg(not(windows))]
     let colored = cli("doctor").args(["--color", "always"]).output().unwrap();
+    // A healthy MXC host can have no ACL installation. Check the color of
+    // the selected command's success, independent of optional setup status.
+    #[cfg(windows)]
+    let colored = cli("check")
+        .args(["--color", "always"])
+        .args(OPTIONS)
+        .args(["--", PROGRAM])
+        .args(OUTPUT)
+        .output()
+        .unwrap();
     assert!(colored.status.success(), "{colored:?}");
     assert!(String::from_utf8_lossy(&colored.stdout).contains("\x1b[32mOK\x1b[0m"));
     let child = cli("run")
@@ -125,31 +174,22 @@ fn command_and_facade() {
     #[cfg(unix)]
     assert_eq!(child.stderr, b"error");
 
-    // The saved copy lives outside the workspace. Both native preparation
-    // and execution must still bind the policy to the caller's workspace.
-    let saved_home = super::helpers::private_directory()
+    // The file lives outside the project. Relative paths still refer to
+    // the directory of the CLI invocation for both ways to select a file.
+    let settings = super::helpers::private_directory()
         .tempdir_in(path.parent().unwrap())
         .unwrap();
-    let saved_cli = || {
-        let mut command = super::saved::cli(saved_home.path());
-        command.current_dir(path);
-        command
-    };
-    let policy = cageforge::Preset::ReadOnly.toml();
-    #[cfg(windows)]
-    let policy = format!(
-        "{policy}\n[profiles.read-only.platforms.windows.local_ipc]\nwindows_named_pipe_mode = \"os_policy\"\n"
-    );
-    fs::write(path.join("trusted.toml"), policy).unwrap();
-    let save = saved_cli()
-        .args(["profile", "save", "trusted.toml"])
-        .output()
-        .unwrap();
-    assert!(save.status.success(), "{save:?}");
-    fs::remove_file(path.join("trusted.toml")).unwrap();
+    let config = settings.path().join("trusted.toml");
+    fs::write(
+        &config,
+        include_str!("../../../cageforge-config/examples/minimal-policy.toml"),
+    )
+    .unwrap();
     for action in ["check", "run"] {
-        let result = saved_cli()
-            .args([action, "--saved", "trusted", "--", PROGRAM])
+        let result = cli(action)
+            .arg("--config")
+            .arg(&config)
+            .args(["--", PROGRAM])
             .args(OUTPUT)
             .output()
             .unwrap();
@@ -158,18 +198,39 @@ fn command_and_facade() {
             assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "sandbox");
         }
     }
-    let denied_write = saved_cli()
-        .args(["run", "--saved", "trusted", "--", PROGRAM])
+    let denied_write = cli("run")
+        .env("CAGEFORGE_CONFIG", &config)
+        .args(["--", PROGRAM])
         .args(COPY)
         .output()
         .unwrap();
     assert!(!denied_write.status.success(), "{denied_write:?}");
     assert!(!marker.exists());
 
-    for action in ["check", "explain", "run"] {
-        let result = cli(action)
+    #[cfg(windows)]
+    if cageforge::WindowsBackend::select_mode(cageforge::WindowsBackendMode::Auto).unwrap()
+        == cageforge::WindowsBackendMode::Mxc
+    {
+        let strict = cli("check")
             .args(OPTIONS)
-            .args(["--write", "dist", "--", PROGRAM])
+            .args(["--read", ".", "--read-write", "dist", "--", PROGRAM])
+            .args(COPY)
+            .output()
+            .unwrap();
+        assert!(!strict.status.success());
+        assert!(
+            String::from_utf8_lossy(&strict.stderr).contains("MXC cannot isolate Unix sockets"),
+            "{strict:?}"
+        );
+        assert!(!marker.exists());
+    }
+    for action in ["check", "explain", "run"] {
+        let mut write = cli(action);
+        write.args(OPTIONS);
+        #[cfg(windows)]
+        write.arg("--windows-os-sockets");
+        let result = write
+            .args(["--read", ".", "--read-write", "dist", "--", PROGRAM])
             .args(COPY)
             .output()
             .unwrap();
@@ -180,6 +241,7 @@ fn command_and_facade() {
     fs::remove_file(&marker).unwrap();
     let denied = cli("run")
         .args(OPTIONS)
+        .args(["--read", "."])
         .args(["--", PROGRAM])
         .args(COPY)
         .output()
@@ -197,10 +259,14 @@ fn command_and_facade() {
         assert!(!strict.status.success(), "{strict:?}");
     }
 
-    let (builder, config) = host::configure(Cageforge::builder().workspace(path));
+    let (builder, config) = host::configure(
+        Cageforge::builder()
+            .current_dir(path)
+            .path(path, cageforge::Access::Read),
+    );
     let runtime = builder.build_with(config).unwrap();
     let selected = Cageforge::helpers()
-        .directory(saved_home.path().join("selected"))
+        .directory(settings.path().join("selected"))
         .embedded()
         .unwrap();
     let inline = Cageforge::command(PROGRAM).helpers(&selected).args(OUTPUT);

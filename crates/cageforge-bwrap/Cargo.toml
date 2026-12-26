@@ -30,8 +30,8 @@ path = "src/main.rs"
 required-features = ["build-from-source"]
 
 [build-dependencies]
-cc = { workspace = true, optional = true }
-pkg-config = { workspace = true, optional = true }
+cc = { version = "1.16.0", optional = true }
+pkg-config = { version = "0.3.34", optional = true }
 
 [dependencies]
 sha2 = { workspace = true, optional = true }

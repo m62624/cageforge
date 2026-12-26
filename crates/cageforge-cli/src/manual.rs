@@ -141,20 +141,29 @@ pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
         )?;
         #[cfg(target_os = "windows")]
         page.entry(
+            &format!("{CLI_NAME} doctor"),
+            "Show the default Windows backend. Use check with your command to see the selected backend.",
+        )?;
+        #[cfg(target_os = "windows")]
+        page.paragraph(
+            "Use --acl-warning auto, always or never to control the Legacy ACL notice. Set CAGEFORGE_ACL_WARNING to save your choice. Errors remain visible.",
+        )?;
+        #[cfg(target_os = "windows")]
+        page.entry(
             &crate::cli::example_command(),
             "Run echo only if you accept Windows pipe ACLs as the boundary.",
         )?;
         #[cfg(not(target_os = "windows"))]
         page.entry(
             &crate::cli::example_command(),
-            "Start with the default read-only policy.",
+            "Start with the default standard policy.",
         )?;
         page.entry(
             &format!("{CLI_NAME} explain --config sandbox.toml"),
             "Preview the default profile from a trusted file.",
         )?;
         page.entry(
-            &format!("{CLI_NAME} explain --preset build -- tool"),
+            &format!("{CLI_NAME} explain --read-write ./dist -- tool"),
             "Preview the build policy without running the program.",
         )?;
         page.entry(
@@ -163,15 +172,7 @@ pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
         )?;
         page.entry(
             &format!("{CLI_NAME} run --config sandbox.toml -- tool arg"),
-            "Run your program under the saved policy. Put its arguments after the program name.",
-        )?;
-        page.entry(
-            &format!("{CLI_NAME} profile save sandbox.toml --name work"),
-            "Copy the whole document. Use --replace only to update an existing copy.",
-        )?;
-        page.entry(
-            &format!("{CLI_NAME} explain --saved work"),
-            "Preview the copy. Run profile to find its directory.",
+            "Run your program with this file. Put its arguments after the program name.",
         )?;
         page.entry(
             &format!("{CLI_NAME} permissions list --page-size 10"),

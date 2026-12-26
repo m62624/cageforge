@@ -66,6 +66,9 @@ mod trace_collector;
 #[path = "../volume_acl.rs"]
 mod volume_acl;
 #[cfg(target_os = "windows")]
+#[path = "../wfp_condition.rs"]
+mod wfp_condition;
+#[cfg(target_os = "windows")]
 mod windows_setup;
 
 #[cfg(target_os = "windows")]

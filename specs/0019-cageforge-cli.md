@@ -8,23 +8,22 @@
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-cli/cli.rs`](../crates/cageforge-cli/src/cli.rs) | Argument model |
-| [`cageforge-cli/execution.rs`](../crates/cageforge-cli/src/execution.rs) | Command dispatch |
-| [`cageforge-cli/inspection.rs`](../crates/cageforge-cli/src/inspection.rs) | Built-in selection, policy preview and host checks |
-| [`cageforge-cli/presentation.rs`](../crates/cageforge-cli/src/presentation.rs) | Output and exit diagnostics |
-| [`cageforge-cli/main.rs`](../crates/cageforge-cli/src/main.rs) | Binary entry point |
-| [`cageforge-cli/manual.rs`](../crates/cageforge-cli/src/manual.rs) | Offline text and man output |
-| [`cageforge-cli/saved.rs`](../crates/cageforge-cli/src/saved.rs) | User configuration storage, selection and paged listing |
-| [`cageforge-cli/error.rs`](../crates/cageforge-cli/src/error.rs) | Command errors and usage reports |
+| [`cageforge-cli/cli.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/cli.rs) | Argument model |
+| [`cageforge-cli/execution.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/execution.rs) | Command dispatch |
+| [`cageforge-cli/inspection.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/inspection.rs) | Built-in selection, policy preview and host checks |
+| [`cageforge-cli/presentation.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/presentation.rs) | Output and exit diagnostics |
+| [`cageforge-cli/main.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/main.rs) | Binary entry point |
+| [`cageforge-cli/manual.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/manual.rs) | Offline text and man output |
+| [`cageforge-cli/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/error.rs) | Command errors and usage reports |
+
+See [Windows backend compatibility](0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
 
 ## User contract
 
-Without a configuration source, `cageforge-cli run -- PROGRAM [ARGS]` uses
-the built-in `read-only` profile. Never search the workspace for a profile.
-Use `--preset` or select a trusted file with `--config`, `--saved` or
-`CAGEFORGE_CONFIG`.
-A named `--profile` requires a file. Reject preset overrides together with a
-file, including one selected by the environment.
+The default policy grants read access to standard system files. It blocks the network.
+Never search the project for a profile. Select a trusted file with `--config`
+or `CAGEFORGE_CONFIG`. A named `--profile` requires a file.
+Keep permission changes in that file. Inline rules apply only without a file.
 
 Use a trusted file and an explicit command together as follows.
 
@@ -39,99 +38,33 @@ affect unrelated processes.
 
 ### Built-in profiles
 
-All four built-ins start offline. Pass the program and arguments after
-`--`. The default `read-only` profile reads the workspace and platform
-runtime. Use `minimal` to read only the runtime and start in its system
-directory.
+The CLI selects no template by default. Use `cageforge-cli profile list`
+to list templates, `profile show NAME` to inspect one and `profile export NAME`
+to copy its TOML. Select the exported file with `--config FILE`.
 
-Use `workspace` to edit files while protecting Git metadata. For builds
-that only need to write to `dist`, create that directory first and
-select `build`.
+Use `--read PATH`, `--read-write PATH` and `--deny PATH` for inline rules.
+Each option takes one path. Repeat an option to select more paths.
+A deny also blocks descendants. The launch directory and command arguments grant no access.
+Use `--read .` to read the launch directory. A grant cannot cover a volume root.
 
-Run `profile list` to see the names and `profile show build` to inspect a
-policy. To make a profile for your own tools, save the output of
-`cageforge-cli profile export read-only` to a trusted TOML file. Set the
-program, environment and paths for your system in that file. Select it
-with `--config PATH` or `--saved NAME`. Select a profile inside that file
-with `--profile NAME`.
+`--system standard` is the default. Use `--system minimal` for fewer paths.
+Use repeated `--system-path PATH` options instead to set your own absolute read-only paths.
+Use `--temp private` for a new temporary directory. The command receives `TEMP`, `TMP` and `TMPDIR`.
 
-Repeat `--read PATH` and `--write PATH` to add paths. Relative paths use the
-workspace and cannot contain parent traversal. Use `--net HOST` to allow
-a destination through the restricted gateway. Use `--env NAME=VALUE` for
-a variable. Command-line values may be visible to other processes. Avoid
-secrets. A file-based policy is required for explicit denies and approval.
-
-### Saved configurations
-
-Run `cageforge-cli profile` to see the user directory and common commands.
-Nothing is loaded from that directory until you select a name. Use
-`profile save tool.toml` to validate and copy a trusted document there.
-Saving preserves the original file and copies all profiles and comments.
-Relative workspace paths still refer to the launch directory. Review the
-copy with `explain` before using it. Saving grants no permissions.
-
-The file stem becomes the saved name. Use `--name work` to choose another.
-Use ASCII letters, digits, hyphens and underscores, starting with a letter
-or digit. Built-in names and Windows device names are reserved. For example,
-save `build.toml` with `profile save build.toml --name work`. You can still
-use the original with `--config build.toml`.
-
-An existing copy stays intact unless you explicitly pass `--replace`.
-To update work.toml, run `profile save build.toml --name work --replace`.
-To keep both copies, choose another name. Invalid input leaves the current
-copy untouched. Replacement never overrides a reserved name.
-
-Use `profile list --saved` to see up to 25 names in lexical order.
-Use `--limit` for 1 to 100 names and `--after NAME` to continue after
-the last name. Listing reads directory entries without parsing their TOML.
-
-Use `explain --saved work --profile build` to preview the build profile in
-work.toml. Use the same selectors with `check` and `run`. A missing name
-is an error. The CLI never falls back to a built-in or project file.
-
-### Linux configuration directory
-
-Saved files live in `$XDG_CONFIG_HOME/cageforge/profiles`. If
-`XDG_CONFIG_HOME` is empty or unset, use `$HOME/.config/cageforge/profiles`.
-
-### macOS configuration directory
-
-Saved files live in `$HOME/Library/Application Support/Cageforge/profiles`.
-
-### Windows configuration directory
-
-Saved files live in `%LOCALAPPDATA%\Cageforge\profiles`.
-
-### Saved file contract
-
-The list cursor is exclusive. A page retains at most the requested number of names
-between directory entries. Pipes receive only names, one per line.
-A terminal also shows how to request the next page.
-
-`RunArgs::saved` is a file selector for `run`, `check` and `explain`.
-Reject a simultaneous `config` path, including one from `CAGEFORGE_CONFIG`.
-Apply these checks to programmatically constructed arguments too. Resolve
-the same `Config`, policy, source identity and approval requirements as
-for an explicit path. The alias never grants authority. A saved
-configuration and a persistent permission grant have separate lifecycles.
-
-Trust the absolute, host-selected user configuration root. Reject parent
-traversal, linked managed directories, directories writable by other users
-and nonregular files. Match reserved names without regard to ASCII case.
-Validate the document before publishing its original bytes from the same
-directory. Creation must fail if a concurrent writer takes the name.
-`--replace` permits atomic replacement of a regular file. Saving checks
-the document structure. Resolution and native preparation still happen
-when the caller selects a profile for a launch.
-Report storage and naming failures through `CliError::SavedConfig`.
+Use `--net HOST` for restricted networking. Check the local IPC rules for your system.
+On Windows, choose `--windows-backend auto`, `mxc` or `acl`. Auto prefers MXC when available.
+A policy error stops the launch. Check `doctor` for the selected backend.
+Enable OS pipe or socket access only when the program needs it.
 
 ### Inspecting a launch
 
+Use `doctor` or `doctor --config PATH` to check the runtime. On Windows, the report includes the requested and selected backend.
+
 Start with `cageforge-cli explain` to preview the default policy. If
 `CAGEFORGE_CONFIG` is set, this previews the selected file instead.
-Use `explain --config sandbox.toml` for a trusted file. Use `--preset build`
-for a built-in when no file is selected. The source line identifies which
-policy supplied the rules, even if the two profiles share a name.
+Use `explain --config sandbox.toml` to see profile descriptions and the default policy.
+Without a default, select a name with `--profile NAME` to inspect its rules.
+Run and check require a selection or a declared `default_profile`.
 
 Pass `-- PROGRAM ARGS` to preview a command. Check the program, directories,
 environment mode, stdin, approval and access rules.
@@ -143,26 +76,34 @@ without a program uses a system program as a probe. Neither command runs
 the requested workload, opens the grant store or asks for approval. Omit
 `--approve` and `--permission-store`. A successful check cannot guarantee
 that a later launch will succeed.
+On Windows, check and run must report the same private Temp conflict.
+Preserve the profile, field and source location. Use switches for inline
+requests and profile settings for TOML inputs.
 
 Run `doctor` to inspect the current helper set and host prerequisites.
 It never prepares, replaces or downloads helpers, repairs Windows setup or
 recovers a journal. On Windows, `setup status` uses the same read-only
-check. It reports missing or stale setup as a status, while `doctor`
-requires a ready installation. Use `helpers embedded` to populate an empty cache.
+check. It reports missing or stale setup as a status. For an older ACL
+installation, `doctor` shows the upgrade options before a helper failure.
+ACL requires a ready installation. MXC Offline and Direct need no setup.
+Use `helpers embedded` to populate an empty cache.
 Optional capabilities are reported separately. Review them for the profile
 you intend to run.
 
 ### Approval
 
-A profile with `approval.mode = "preflight"` requires approval before launch.
-Review the request at the terminal. Without a saved grant or a terminal,
-the CLI refuses the request unless a trusted host supplies `--approve`.
-This option cannot expand the profile. Only a profile with persistent
-approval saves the grant for later runs. Use `explain` to inspect any resolved approval mode. The standalone CLI
-accepts `disabled` and `preflight` for `run` and `check`. Both reject
-`on-demand` and `preflight-and-on-demand` before native preparation.
-These modes need a host application that can review requests for a
-separate launch.
+Use `preflight` to require approval for a command. Use `on-demand` for
+explicit additions. Combine both with `preflight-and-on-demand`.
+Review the exact command with `check` or `explain`. Neither issues a grant.
+
+Repeat `--request-read PATH`, `--request-read-write PATH` or
+`--request-net DOMAIN` for extra access. Use `--reason TEXT` for one
+optional line. These options require a compatible profile.
+`--approve` covers only the original preflight. An addition needs a
+matching saved decision or separate terminal confirmation. Otherwise
+refuse the launch. Save a new decision only with persistent approval,
+a verified program and an explicit `--permission-store PATH`.
+Each invocation starts one command.
 
 ### Standard input
 
@@ -226,16 +167,15 @@ The man formatter selects the layout when it displays the page.
 After editing a source section, run `python3 ci/cli/cli-manual.py --write`. The default check rejects
 missing, duplicated or stale sections.
 
-[The generator](../ci/cli/cli-manual.py) selects the following sources.
+[The generator](https://github.com/m62624/cageforge/blob/main/ci/cli/cli-manual.py) selects the following sources.
 Each platform receives only its own first-run instructions, IPC rules
-and locations for saved configurations and grants.
+and locations for saved grants.
 
 | Manual topic | Contract |
 | --- | --- |
 | Profiles, arguments, access | [Selection](0009-config-model.md#choosing-a-profile), [argv](0008-command-model.md#program-and-arguments), [access](0006-policy-model.md#checking-access) |
-| Presets and inspection | [Built-in profiles](#built-in-profiles), [saved configurations](#saved-configurations), [inspecting a launch](#inspecting-a-launch) |
+| Templates and inspection | [Built-in profiles](#built-in-profiles), [inspecting a launch](#inspecting-a-launch) |
 | First run | [Linux](0014-linux-backend-implementation.md#first-run), [macOS](0017-macos-backend-implementation.md#first-run), [Windows](0016-windows-backend-implementation.md#first-run) |
-| Saved file locations | [Linux](#linux-configuration-directory), [macOS](#macos-configuration-directory), [Windows](#windows-configuration-directory) |
 | Local services | [Linux sockets](0023-local-ipc-capability.md#linux-sockets), [macOS sockets](0023-local-ipc-capability.md#macos-sockets), [Windows pipes](0023-local-ipc-capability.md#windows-pipes) |
 | macOS executable roots | [Loading programs](0024-macos-executable-runtime-roots.md#loading-programs) |
 | Permission requests and storage | [Approval](#approval), [grants](0022-permission-store-management.md#cli-grants), [Linux](0022-permission-store-management.md#linux-store), [macOS](0022-permission-store-management.md#macos-store), [Windows](0022-permission-store-management.md#windows-store) |
@@ -266,8 +206,8 @@ status 2. The CLI retains the native setup commands on Windows.
 
 ## Execution sequence
 
-1. Select a built-in or read the explicit or saved file once and apply its platform overlay.
-2. Bind paths, environment, policy and ceiling in a `SandboxRuntime`.
+1. Build the inline policy or read the selected file once and apply its platform overlay.
+2. Bind paths, environment, policy and ceiling in a `Sandbox`.
 3. Select the final argv and terminal streams in a `LaunchPlan`.
 4. For preflight, identify the tool and the parsed document, then validate
    the grant for the selected program. A missing grant stops the launch.
@@ -285,11 +225,8 @@ returns 1.
 
 ## Embedding
 
-For `Command::Profile { command }`, `None` displays the directory and
-`Some(ProfileCommand::List { saved, limit, after })` selects a listing.
-`ProfileCommand::Save { path, name, replace }` copies a document. Keep
-`RunArgs::saved` unset when passing `RunArgs::config`. Both selectors use
-`RunArgs::profile` for a name inside the document.
+For `Command::Profile { command }`, `None` and `Some(ProfileCommand::List)` both list templates.
+Use `RunArgs::config` for the file and `RunArgs::profile` for the profile name.
 
 The standalone executable preserves the full native exit code. The Rust
 embedding helpers return an eight-bit status for compatibility.
@@ -332,7 +269,7 @@ to the new base. That combination requires full CI. An equal or newer
 workspace version ends synchronization without a downgrade. The published
 tag stays on the original candidate.
 
-The [sync check](../ci/release/release-sync.py) can reuse the completed release
+The [sync check](https://github.com/m62624/cageforge/blob/main/ci/release/release-sync.py) can reuse the completed release
 checks for a same-repository release PR and the resulting push to `main`.
 The release must be public, its publication job must identify the tagged
 candidate, and the candidate's single parent must be the unchanged base.
@@ -362,18 +299,19 @@ architecture. Each artifact name includes its target triple. Normal feature
 work does not bump workspace or protocol versions; release preparation owns
 deliberate version changes.
 
-The [packaging workflow](../.github/workflows/cli-packages.yml) builds the
+The [packaging workflow](https://github.com/m62624/cageforge/blob/main/.github/workflows/cli-packages.yml) builds the
 same local and global artifacts on packaging PRs and release tags. PR builds
 wait for the selected lint and test jobs. Only the [tagged release
-workflow](../.github/workflows/bin-release.yml) may publish. Before publishing, verify the
+workflow](https://github.com/m62624/cageforge/blob/main/.github/workflows/bin-release.yml) may publish. Before publishing, verify the
 downloaded files against the original plan, per-artifact checksums and
 `sha256.sum`.
 
 On Windows, the ZIP root and the MSI `bin` directory contain
 `cageforge-cli.exe`, `cageforge-windows-setup.exe` and
-`cageforge-windows-command-runner.exe` from the same build. The generated
-PowerShell installer selects the matching ZIP and installs all three files
-together. Each architecture must support MSI upgrades and removal. Keep
+`cageforge-windows-command-runner.exe` from the same build. The ZIP also
+contains `README.md`, `LICENSE` and `THIRD_PARTY_NOTICES.md` at its root.
+The PowerShell installer selects the matching ZIP and installs all three
+executables together. Each architecture must support MSI upgrades and removal. Keep
 the WiX `UpgradeCode` and the PATH component GUID stable across compatible
 releases. The MSI product code can change with the release.
 
@@ -386,6 +324,9 @@ releases. The MSI product code can change with the release.
 The CLI prepares its embedded pair unless an explicit helper directory is selected. The separate
 `setup install` step stages the two helpers under
 `%ProgramData%\Cageforge\windows-sandbox\<owner-key>\bin` by default.
+The default install follows the host. Use `--windows-backend mxc`, `acl` or `both`
+to add components. See [setup selection](0016-windows-backend-implementation.md#windows-setup-selection)
+and [ACL warnings](0016-windows-backend-implementation.md#windows-acl-warnings).
 Follow the [Windows resource and owner checks](0016-windows-backend-implementation.md#owner-setup).
 Run `setup uninstall` before removing the application files.
 For default Windows removal, append recovery advice to the human diagnostic
@@ -441,3 +382,7 @@ actionable guidance to human diagnostics after any trace. Preserve JSON
 and exit status. Distinguish the default cache, user-selected sources and
 protected Windows installation. Never silently replace existing files,
 download or elevate. See the [resource lifecycle](0027-native-helper-distribution.md).
+
+## Session lifecycle
+
+`run` uses OneShot. On Windows, `setup stats` lists stable project IDs and the database size. Choose `setup prune --project ID` or `setup prune --all`. Use `--dry-run` for a read-only preview. Stop sessions and commands before pruning. Keep the installation and user grants.

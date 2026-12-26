@@ -1,0 +1,6 @@
+---
+source: crates/cageforge-cli/src/execution.rs
+expression: "setup_plan(Mxc, true, None)"
+---
+Cageforge Windows setup: MXC
+MXC Proxy uses the current Windows account.

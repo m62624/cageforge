@@ -19,6 +19,7 @@ use super::{
 };
 
 type BuildPins = HashMap<PathBuf, Manifest>;
+
 static BUILDS: OnceLock<Mutex<BuildPins>> = OnceLock::new();
 
 pub(super) fn pin(dir: &Path) -> Option<Manifest> {

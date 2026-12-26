@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_mxc_probe] Windows could not verify MXC support.
+  stage: prepare backend
+  platform: windows
+  operation: probe_mxc
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_mxc_probe",
+  "decision_source": "unknown",
+  "message": "Windows could not verify MXC support.",
+  "operation": "probe_mxc",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

@@ -33,10 +33,28 @@ pub(crate) struct Image {
     pub(crate) migration: Option<Migration>,
 }
 
+type Result<T> = std::result::Result<T, DatabaseError>;
+
 #[derive(serde::Deserialize, Serialize, PartialEq, Eq, Debug)]
 pub(crate) struct Migration {
     pub(crate) backup: bool,
     pub(crate) digest: [u8; 32],
+}
+
+#[derive(Debug, Error)]
+pub(crate) enum DatabaseError {
+    #[error(transparent)]
+    State(#[from] CapabilityStateError),
+    #[error("invalid capability database or log")]
+    Invalid,
+    #[error("capability database I/O failed: {0}")]
+    Io(#[from] io::Error),
+    #[error("invalid protected capability file: {0}")]
+    Pin(#[from] crate::SetupPinnedFileError),
+    #[error("invalid capability database value: {0}")]
+    Codec(#[from] postcard::Error),
+    #[error(transparent)]
+    Engine(#[from] rusqlite::Error),
 }
 
 pub(crate) enum StoredRow<'a> {
@@ -59,24 +77,6 @@ struct Template {
 }
 
 pub(crate) type Descriptors = (PersistedDacl, PersistedDacl, Option<ManagedAclParent>);
-
-#[derive(Debug, Error)]
-pub(crate) enum DatabaseError {
-    #[error(transparent)]
-    State(#[from] CapabilityStateError),
-    #[error("invalid capability database or log")]
-    Invalid,
-    #[error("capability database I/O failed: {0}")]
-    Io(#[from] io::Error),
-    #[error("invalid protected capability file: {0}")]
-    Pin(#[from] crate::SetupPinnedFileError),
-    #[error("invalid capability database value: {0}")]
-    Codec(#[from] postcard::Error),
-    #[error(transparent)]
-    Engine(#[from] rusqlite::Error),
-}
-
-type Result<T> = std::result::Result<T, DatabaseError>;
 
 impl PersistedFileIdentity {
     pub(crate) fn key(&self) -> [u8; 24] {
@@ -163,10 +163,11 @@ impl ProtectedDatabase {
         &self,
         expected: &mut CapabilityState,
         migration: Option<&Migration>,
-    ) -> Result<()> {
+    ) -> Result<[u8; 32]> {
         let mut db = self.connect()?;
         let tx = db.transaction()?;
-        let (image, count) = read_header(&tx, None)?;
+        let mut proof = Sha256::new();
+        let (image, count) = read_header(&tx, Some(&mut proof))?;
         if image.active.is_some()
             || image.migration.as_ref() != migration
             || !with_header(expected, |header, len| {
@@ -187,7 +188,7 @@ impl ProtectedDatabase {
         visit_objects(
             &tx,
             count,
-            None,
+            Some(&mut proof),
             |identity, path, _, (original, current, parent)| {
                 let object = remaining.remove(&identity).ok_or(DatabaseError::Invalid)?;
                 if Path::new(path).as_os_str() != object.path.as_os_str()
@@ -203,7 +204,7 @@ impl ProtectedDatabase {
         if !remaining.is_empty() {
             return Err(DatabaseError::Invalid);
         }
-        Ok(())
+        Ok(proof.finalize().into())
     }
 
     #[allow(dead_code)] // Only the runtime starts filesystem mutations.
@@ -244,9 +245,14 @@ impl ProtectedDatabase {
         &self,
         state: &mut CapabilityState,
         migration: Option<&Migration>,
-    ) -> Result<()> {
+    ) -> Result<[u8; 32]> {
         state.validate()?;
         let mut db = self.connect()?;
+        if self.staged {
+            // Only initialize a new, unpublished database. Let SQLite return
+            // free pages in the same protected transaction as each cleanup.
+            db.pragma_update(None, "auto_vacuum", "FULL")?;
+        }
         let tx = db.transaction()?;
         if self.staged {
             for sql in [META, OBJECTS, DESCRIPTORS, DESCRIPTOR_INDEX] {

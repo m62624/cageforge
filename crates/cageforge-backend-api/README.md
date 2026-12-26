@@ -5,6 +5,11 @@
 Check what a [Cageforge](https://github.com/m62624/cageforge) backend must support before it starts a process.
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) for a system check. For application code, start with [cageforge](https://crates.io/crates/cageforge).
 
+`SandboxBackend` reports identity and capabilities. Use `Backend::launch` to start a command.
+`PreparedExecution` separates preparation from launch. `SandboxChild` controls the process.
+
+See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for file permissions, private temp and network modes.
+
 ## Inspect a capability
 
 A backend reports its capabilities as a set.

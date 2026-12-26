@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Verify ownership, job membership and process lifetime before accepting a file observation.
-use cageforge_backend_api::WindowsFileOpen;
 use std::fs::File;
 use std::io;
 use std::mem::size_of;
@@ -9,11 +8,24 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
-use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::Security::*;
-use windows_sys::Win32::System::JobObjects::*;
+
+use cageforge_backend_api::WindowsFileOpen;
+use windows_sys::Win32::Foundation::{DuplicateHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Security::{
+    GetLengthSid, GetTokenInformation, IsValidSid, LookupAccountNameW, RevertToSelf, TOKEN_QUERY,
+    TOKEN_USER, TokenUser,
+};
+use windows_sys::Win32::System::JobObjects::{
+    IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+    JOBOBJECT_BASIC_UI_RESTRICTIONS, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectBasicAccountingInformation, JobObjectBasicUIRestrictions,
+    JobObjectExtendedLimitInformation, QueryInformationJobObject,
+};
 use windows_sys::Win32::System::Pipes::{GetNamedPipeClientProcessId, ImpersonateNamedPipeClient};
-use windows_sys::Win32::System::Threading::*;
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentThread, GetProcessTimes, OpenProcess, OpenProcessToken,
+    OpenThreadToken, PROCESS_DUP_HANDLE, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 
 pub(super) struct Scope {
     job: OwnedHandle,
@@ -272,6 +284,7 @@ fn member(process: &OwnedHandle, job: &OwnedHandle) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::Security::{CreateWellKnownSid, WinLocalSystemSid};
 
     #[test]
     fn account_lookup_ignores_unused_sid_buffer_capacity() {

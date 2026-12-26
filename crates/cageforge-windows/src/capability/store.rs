@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use cageforge_path::NativePathKey;
 use thiserror::Error;
@@ -13,7 +14,7 @@ use windows_sys::Win32::Foundation::ERROR_LOCK_VIOLATION;
 
 use crate::ValidatedPathError;
 use crate::capability::lock::{CapabilityLock, CapabilityLockError};
-use crate::capability::snapshot::{AclIndex, LaunchSnapshot};
+use crate::capability::snapshot::{AclIndex, CacheKey, LaunchSnapshot, SessionCache};
 use crate::capability::state::journal::{self, Record};
 use crate::capability::state::{
     CAPABILITY_LOCK_NAME, CAPABILITY_STATE_NAME, CapabilityRole, CapabilityState,
@@ -30,10 +31,13 @@ use crate::capability::state_runtime::{
 use crate::error::WindowsSetupVerificationError;
 use crate::filesystem::path::ValidatedPath;
 
+pub(crate) type DatabaseProof = ((u32, u32, u32), [u8; 32]);
+
 pub(crate) struct CapabilityStateSession<'store> {
     store: &'store CapabilityStateStore,
     database: storage::ProtectedDatabase,
     index: Option<AclIndex>,
+    cache: Option<Arc<CacheKey>>,
     journal: Option<JournalWriter>,
     failed: bool,
     lock: CapabilityLock,
@@ -52,6 +56,7 @@ struct JournalWriter {
 
 #[derive(Clone)]
 pub(crate) struct CapabilityStateStore {
+    pub(crate) cache: Arc<SessionCache>,
     state_path: PathBuf,
     lock_path: PathBuf,
     owner_sid: String,
@@ -111,6 +116,44 @@ pub(crate) enum CapabilityStateStoreError {
 }
 
 impl CapabilityStateSession<'_> {
+    pub(crate) fn track_project(
+        &mut self,
+        project: super::state::ProjectUse,
+    ) -> Result<(), CapabilityStateStoreError> {
+        if self.state.projects.iter().any(|p| {
+            p.identity == project.identity
+                && p.profile == project.profile
+                && p.package == project.package
+                && p.capability == project.capability
+        }) {
+            return Ok(());
+        }
+        self.ensure_journal()?;
+        self.state.projects.push(project.clone());
+        self.state.validate_metadata()?;
+        self.append(Record::Project(project))
+    }
+
+    pub(crate) fn forget_projects(
+        &mut self,
+        id: Option<PersistedFileIdentity>,
+    ) -> Result<(), CapabilityStateStoreError> {
+        if self.state.projects.is_empty() && self.state.entries.is_empty() && !self.state.unassigned
+        {
+            return Ok(());
+        }
+        self.ensure_journal()?;
+        self.state.forget_projects(id.as_ref())?;
+        self.state.validate_metadata()?;
+        // Commit membership retirement only in the final SQLite transaction.
+        // A crash must keep ownership for all objects awaiting new deletion proof.
+        Ok(())
+    }
+
+    pub(crate) fn metadata(&self) -> &CapabilityState {
+        &self.state
+    }
+
     pub(crate) fn owner_sid(&self) -> &str {
         &self.store.owner_sid
     }
@@ -321,12 +364,37 @@ impl CapabilityStateSession<'_> {
         Ok(())
     }
 
+    pub(crate) fn has_writes(&self) -> bool {
+        self.journal.is_some()
+    }
+
+    pub(crate) fn verified_index(&self) -> Option<DatabaseProof> {
+        self.cache.as_ref()?;
+        self.index.as_ref()?.verification()
+    }
+
     pub(crate) fn managed_acl_objects(&self) -> impl Iterator<Item = &ManagedAclObject> {
         self.state
             .acl_objects
             .paths
             .values()
             .chain(self.index.iter().flat_map(AclIndex::iter))
+    }
+
+    pub(crate) fn matches_current_acl(
+        &self,
+        path: &Path,
+        identity: &PersistedFileIdentity,
+        current: &PersistedDacl,
+    ) -> Result<bool, CapabilityStateTransitionError> {
+        if self
+            .index
+            .as_ref()
+            .is_some_and(|index| index.matches_current(path, identity, current))
+        {
+            return Ok(true);
+        }
+        Ok(self.checked_acl_object(path, identity, current)?.is_some())
     }
 
     pub(crate) fn checked_acl_object(
@@ -439,6 +507,28 @@ impl CapabilityStateSession<'_> {
         self.state.pending_materialization_removal()
     }
 
+    /// Both identities are already gone. Keep this change in memory until
+    /// checkpoint. A retry must prove deletion again, without replaying a
+    /// marker or directory delete against a later occupant of the path.
+    pub(crate) fn retire_deleted_materialization(
+        &mut self,
+        object: &MaterializedObject,
+    ) -> Result<(), CapabilityStateStoreError> {
+        if self.materialized_object(object.path()) != Some(object)
+            || self.managed_identity(object.identity()).is_some()
+            || self.managed_identity(object.marker_identity()).is_some()
+        {
+            return Err(CapabilityStateError::InvalidMaterializationRemoval.into());
+        }
+        self.ensure_journal()?;
+        self.state.begin_materialization_removal(object.path())?;
+        self.state
+            .arm_materialized_directory_removal(object.identity())?;
+        self.state
+            .resolve_materialization_removal(object.identity())?;
+        Ok(())
+    }
+
     pub(crate) fn begin_materialization_removal(
         &mut self,
         path: &Path,
@@ -466,7 +556,16 @@ impl CapabilityStateSession<'_> {
         self.append(Record::DirectoryRemoved(identity.clone()))
     }
 
-    pub(crate) fn finish(mut self) -> Result<(), CapabilityStateStoreError> {
+    pub(crate) fn finish(self) -> Result<(), CapabilityStateStoreError> {
+        self.finish_observed().map(|_| ())
+    }
+
+    // Return the proof from the same locked transaction that checked every
+    // restored row. No other writer can intervene between commit and readback.
+    pub(crate) fn finish_observed(
+        mut self,
+    ) -> Result<Option<DatabaseProof>, CapabilityStateStoreError> {
+        let mut proof = self.verified_index();
         if self.failed {
             return Err(CapabilityStateStoreError::ReadBackMismatch);
         }
@@ -478,12 +577,20 @@ impl CapabilityStateSession<'_> {
             self.flush_records(None)?;
         }
         if let Some(writer) = self.journal.take() {
-            self.database.checkpoint(&mut self.state, None)?;
+            let digest = self.database.checkpoint(&mut self.state, None)?;
+            if self.cache.is_some() {
+                proof = Some((self.database.identity()?, digest));
+            }
             storage::delete(&writer.file).map_err(database::DatabaseError::Io)?;
         }
         drop(self.database);
         drop(self.lock);
-        Ok(())
+        if let (Some(key), Some(index)) = (self.cache, self.index)
+            && let Some(snapshot) = LaunchSnapshot::recycle(self.state, index)
+        {
+            key.put(snapshot);
+        }
+        Ok(proof)
     }
 
     fn ensure_journal(&mut self) -> Result<(), CapabilityStateStoreError> {
@@ -593,6 +700,7 @@ impl JournalWriter {
 impl CapabilityStateStore {
     pub(crate) fn new(state_directory: &Path, owner_sid: &str) -> Self {
         Self {
+            cache: Arc::default(),
             state_path: state_directory.join(CAPABILITY_STATE_NAME),
             lock_path: state_directory.join(CAPABILITY_LOCK_NAME),
             owner_sid: owner_sid.to_string(),
@@ -600,6 +708,17 @@ impl CapabilityStateStore {
     }
 
     /// Decode under the same lock as a writer, leaving all recovery artifacts in place.
+    pub(crate) fn inspect(&self) -> Result<(CapabilityState, u64), CapabilityStateStoreError> {
+        let _lock = self.lock()?;
+        let state = self.files().inspect()?;
+        let bytes = match std::fs::symlink_metadata(&self.state_path) {
+            Ok(entry) if entry.is_file() => entry.len(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+            _ => return Err(CapabilityStateStoreError::ReadBackMismatch),
+        };
+        Ok((state, bytes))
+    }
+
     pub(crate) fn validate_primary(&self) -> Result<(), CapabilityStateStoreError> {
         let _lock = self.lock()?;
         self.files().inspect()?;
@@ -654,7 +773,7 @@ impl CapabilityStateStore {
     }
 
     pub(crate) fn begin(&self) -> Result<CapabilityStateSession<'_>, CapabilityStateStoreError> {
-        self.begin_launch(None)
+        self.open_session(None, None)
     }
 
     pub(crate) fn launch_snapshot(
@@ -678,12 +797,30 @@ impl CapabilityStateStore {
         &self,
         snapshot: Option<LaunchSnapshot>,
     ) -> Result<CapabilityStateSession<'_>, CapabilityStateStoreError> {
+        self.open_session(snapshot, self.cache.pin())
+    }
+
+    fn open_session(
+        &self,
+        snapshot: Option<LaunchSnapshot>,
+        cache: Option<Arc<CacheKey>>,
+    ) -> Result<CapabilityStateSession<'_>, CapabilityStateStoreError> {
         let lock = self.lock()?;
         let files = self.files();
+        let snapshot = snapshot.or_else(|| cache.as_ref().and_then(CacheKey::take));
+        // Even a tiny journal can describe a large inherited tree. Start
+        // observation at any size. A stale handoff still uses full recovery.
+        let fresh_session = cache.is_some() && snapshot.is_none();
         let reused = if let Some(snapshot) = snapshot
             && let Some(db) = files.clean_database()?
-            && let Some((state, index)) = snapshot.recheck(&db)?
+            && let Some((state, index)) = snapshot.recheck(&db, cache.is_some())?
         {
+            Some((state, db, Some(index)))
+        } else if fresh_session
+            && let Some(db) = files.clean_database()?
+            && let Some(snapshot) = LaunchSnapshot::load(&db, true)?
+        {
+            let (state, index) = snapshot.into_parts();
             Some((state, db, Some(index)))
         } else {
             None
@@ -699,6 +836,7 @@ impl CapabilityStateStore {
             store: self,
             database,
             index,
+            cache,
             journal: None,
             failed: false,
             lock,

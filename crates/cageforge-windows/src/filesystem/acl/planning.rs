@@ -5,13 +5,29 @@
 //! which of the two compiled ACE lists (file or directory) applies.
 
 use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::rc::Rc;
 
-use super::*;
+use cageforge_path::{NativePathKey, paths_equal};
+
+use super::{
+    AclAccessMode, AclEntry, AclOperation, AclOperationPath, AclPlanBuilder, CompiledAcl,
+    FilesystemAclError, FilesystemAuthorities, LocalSid, PendingAclOperation, PreparedAclEntry,
+    PreparedAclOperation, PreparedAclPlan, SecurityDescriptor, TreeCache,
+    entries_for_existing_path, nested_acl_boundaries, open_discovered_acl_path, readers,
+    visit_subtree,
+};
+use crate::capability::state_runtime::CapabilityStateTransitionError;
+use crate::capability::store::{CapabilityStateSession, DatabaseProof};
+use crate::filesystem::path::{PathBuffers, ValidatedPath};
+use crate::filesystem::plan::FilesystemPlan;
 
 #[derive(Default)]
 struct Descendants {
     paths: Vec<(NativePathKey, (PathBuf, usize))>,
     settled: usize,
+    incomplete: bool,
     rules: Vec<Vec<AclEntry>>,
     merged: BTreeMap<(usize, usize), usize>,
 }
@@ -24,7 +40,7 @@ impl Descendants {
     ) -> Result<(), FilesystemAclError> {
         let id = self.rules.len();
         self.rules.push(root.entries.values().cloned().collect());
-        visit_subtree(&root.path, excluded, |key, path| {
+        self.incomplete |= !visit_subtree(&root.path, excluded, |key, path| {
             self.paths.push((key, (path, id)));
         })?;
         // Discard overlapping names before another large scan. Waiting for
@@ -48,6 +64,7 @@ impl Descendants {
                 if key != prior {
                     return false;
                 }
+                self.incomplete = true;
                 if previous != id {
                     *previous = *self.merged.entry((*previous, *id)).or_insert_with(|| {
                         let mut combined = PendingAclOperation::new(PathBuf::new());
@@ -71,6 +88,7 @@ impl PreparedAclPlan {
         authorities: &FilesystemAuthorities,
         group_sid: &str,
         state: &CapabilityStateSession<'_>,
+        cache: Option<(&TreeCache, DatabaseProof)>,
     ) -> Result<Self, FilesystemAclError> {
         let mut builder = AclPlanBuilder::new(filesystem, authorities, group_sid);
         builder.collect()?;
@@ -100,9 +118,27 @@ impl PreparedAclPlan {
             ));
         }
 
+        // Every root is still opened, pinned and checked at every admission.
+        // Only disjoint plain reads have a dedicated capability and observation.
+        let mut watch = super::watch::Watch::default();
+        let mut skip = BTreeSet::new();
+        if let Some((cache, proof)) = cache {
+            for (key, op) in &roots {
+                if op.reuse
+                    && let Some(owner) = authorities.read_roots.get(key)
+                    && let AclOperationPath::Pinned(path) = &op.path
+                    && watch.check(cache, path, &owner.tag, proof)
+                {
+                    skip.insert(key);
+                }
+            }
+        }
         let readers = readers::ReaderBudget::new();
         let mut discovered = Descendants::default();
-        for root in builder.foundation.values() {
+        for (key, root) in &builder.foundation {
+            if skip.contains(key) {
+                continue;
+            }
             let excluded = nested_acl_boundaries(&root.path, &builder.foundation, &builder.denies);
             discovered.scan(root, &excluded)?;
         }
@@ -124,6 +160,13 @@ impl PreparedAclPlan {
             discovered.scan(root, &excluded)?;
         }
         discovered.coalesce();
+        // A checkpoint changes our own journal and directory notifications.
+        // An incomplete scan cannot authorize reuse, even on a quiet volume.
+        let observation = watch.observed().filter(|_| !discovered.incomplete);
+        let large_read_root = cache.is_some()
+            && !authorities.read_roots.is_empty()
+            && !discovered.incomplete
+            && discovered.paths.len() >= 4096;
         let rules = discovered
             .rules
             .into_iter()
@@ -160,6 +203,8 @@ impl PreparedAclPlan {
             emit(key, operation);
         }
         Ok(Self {
+            large_read_root,
+            watch: observation,
             operations: levels.into_values().flatten().collect(),
             readers,
         })
@@ -268,6 +313,7 @@ mod tests {
             }
         }
         records.coalesce();
+        assert!(records.incomplete);
         assert_eq!(records.rules.len(), 3);
         assert_eq!(records.paths.len(), 100);
         for (_, (_, id)) in &records.paths {

@@ -27,14 +27,14 @@ runtime = [
 ]
 
 [dependencies]
-bytes = { workspace = true, optional = true }
+bytes = { version = "1.12.2", optional = true }
 cageforge-policy = { workspace = true, optional = true }
 cageforge-policy-compose = { workspace = true, optional = true }
 getrandom = { workspace = true, features = ["std"], optional = true }
-hickory-resolver = { workspace = true, optional = true }
-http-body-util = { workspace = true, optional = true }
-hyper = { workspace = true, features = ["client", "http1", "server"], optional = true }
-hyper-util = { workspace = true, features = ["tokio"], optional = true }
+hickory-resolver = { version = "0.26.4", optional = true }
+http-body-util = { version = "0.1.5", optional = true }
+hyper = { version = "1.13.1", features = ["client", "http1", "server"], optional = true }
+hyper-util = { version = "0.1.22", features = ["tokio"], optional = true }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"], optional = true }
 

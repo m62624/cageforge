@@ -9,7 +9,7 @@ use cageforge_permissions::{
     PermissionGrant, PermissionRequest, PermissionSet, PlatformId, ProcessCapability,
 };
 use cageforge_policy::{
-    AccessMode, DomainAccess, DomainMode, FilesystemMode, FilesystemPolicy, FilesystemRule,
+    Access, DomainAccess, DomainMode, FilesystemMode, FilesystemPolicy, FilesystemRule,
     FilesystemTarget, LocalIpcEndpoint, LocalNetworkAccess, NetworkMode, NetworkPolicy,
     PathSelector, SandboxPolicy, UnixSocketMode,
 };
@@ -75,7 +75,7 @@ impl PermissionEscalationPlan {
     }
 
     /// Returns the host-visible reason for this escalation.
-    pub fn reason(&self) -> &str {
+    pub fn reason(&self) -> Option<&str> {
         self.request.reason()
     }
 
@@ -193,7 +193,7 @@ impl PreflightPlan {
     pub fn request_escalation(
         &self,
         additional: PermissionSet,
-        reason: impl Into<String>,
+        reason: Option<&str>,
     ) -> Result<PermissionEscalationPlan, PreflightError> {
         let inputs = self
             .narrowing
@@ -242,6 +242,23 @@ impl PreflightPlan {
             request,
             plan: expanded,
         })
+    }
+
+    /// Check a one-command escalation against the receiving host and its ceiling.
+    pub fn authorize_expansion(
+        &self,
+        expansion: &PermissionEscalationPlan,
+        grant: PermissionGrant,
+    ) -> Result<AuthorizedPlan, PreflightError> {
+        if expansion.request().base_request() != self.request() {
+            return Err(PreflightError::GrantMismatch);
+        }
+        let checked =
+            self.request_escalation(expansion.additional().clone(), expansion.reason())?;
+        if checked.request() != expansion.request() {
+            return Err(PreflightError::GrantMismatch);
+        }
+        checked.authorize(grant)
     }
 
     /// Authorizes the plan with a trusted grant.
@@ -338,7 +355,7 @@ pub fn sha256_digest(bytes: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn permission_set(
+pub(crate) fn permission_set(
     policy: &SandboxPolicy,
     context: &cageforge_policy::PathResolutionContext,
 ) -> Result<PermissionSet, PreflightError> {
@@ -438,7 +455,7 @@ fn permission_set(
     Ok(capabilities)
 }
 
-fn expanded_policy(
+pub(crate) fn expanded_policy(
     policy: &SandboxPolicy,
     context: &cageforge_policy::PathResolutionContext,
     additional: &PermissionSet,
@@ -456,8 +473,8 @@ fn expanded_policy(
                     .with_rule(FilesystemRule::new(
                         selector,
                         match capability.operation() {
-                            FilesystemOperation::Read => AccessMode::Read,
-                            FilesystemOperation::Write => AccessMode::Write,
+                            FilesystemOperation::Read => Access::Read,
+                            FilesystemOperation::Write => Access::ReadWrite,
                             _ => {
                                 return Err(PreflightError::UnsupportedEscalationCapability(
                                     "invalid filesystem operation",
@@ -537,7 +554,12 @@ fn expanded_policy(
         }
     }
 
-    Ok((SandboxPolicy::new(filesystem, network), context))
+    let policy = SandboxPolicy::new(filesystem, network);
+    // An approval can add project paths, but it must preserve the same
+    // read-only system roots and volume boundary as the initial request.
+    let context = crate::runtime::checked_context(&policy, context, true)
+        .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
+    Ok((policy, context))
 }
 
 fn policy_permission_contains(
@@ -550,7 +572,7 @@ fn policy_permission_contains(
         .contains(capability))
 }
 
-fn narrow_policy(
+pub(crate) fn narrow_policy(
     policy: &SandboxPolicy,
     context: &cageforge_policy::PathResolutionContext,
     approved: &PermissionSet,
@@ -587,11 +609,29 @@ fn narrow_filesystem(
             for rule in original.entries() {
                 match rule.target() {
                     FilesystemTarget::Glob(_) => {
-                        if rule.access() == AccessMode::Deny {
+                        if rule.access() == Access::Deny {
                             entries.push(rule.clone());
                         }
                     }
                     FilesystemTarget::Scope(selector) => {
+                        // A private directory gets its name after approval. Keep the
+                        // original selector only if the host approved this capability.
+                        if selector.is_tmpdir_scope()
+                            && context.temp() == crate::Temp::Private
+                            && context.tmpdir().is_none()
+                        {
+                            let operation = filesystem_operation(rule.access());
+                            let capability = FilesystemCapability::new(
+                                operation,
+                                format!("selector:{selector:?}"),
+                            )?;
+                            if operation == FilesystemOperation::Deny
+                                || approved.filesystem().contains(&capability)
+                            {
+                                entries.push(rule.clone());
+                            }
+                            continue;
+                        }
                         for path in selector.resolve(context) {
                             let operation = filesystem_operation(rule.access());
                             let capability = FilesystemCapability::new(
@@ -740,11 +780,11 @@ fn network_approved(approved: &PermissionSet, endpoint: &str) -> Result<bool, Pr
         .any(|capability| capability.endpoint() == endpoint))
 }
 
-fn filesystem_operation(access: AccessMode) -> FilesystemOperation {
+fn filesystem_operation(access: Access) -> FilesystemOperation {
     match access {
-        AccessMode::Read => FilesystemOperation::Read,
-        AccessMode::Write => FilesystemOperation::Write,
-        AccessMode::Deny => FilesystemOperation::Deny,
+        Access::Read => FilesystemOperation::Read,
+        Access::ReadWrite => FilesystemOperation::Write,
+        Access::Deny => FilesystemOperation::Deny,
     }
 }
 
@@ -755,8 +795,8 @@ fn path_to_string(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cageforge_permissions::GrantAuthority;
     use cageforge_permissions::{FilesystemCapability, FilesystemOperation};
+    use cageforge_permissions::{GrantAuthority, PermissionScope};
     use cageforge_policy::{
         FilesystemDecision, FilesystemPolicy, FilesystemRule, NetworkPolicy, PathSelector,
     };
@@ -768,12 +808,34 @@ mod tests {
     }
 
     #[test]
+    fn approved_expansion_keeps_system_paths_read_only_and_rejects_volume_roots() {
+        let system = test_absolute_path("runtime");
+        let root = system.ancestors().last().unwrap().to_owned();
+        let context = cageforge_policy::PathResolutionContext::new()
+            .with_minimal_path(&system)
+            .unwrap();
+        for (operation, path) in [
+            (FilesystemOperation::Write, system.join("bin")),
+            (
+                FilesystemOperation::Write,
+                system.parent().unwrap().to_owned(),
+            ),
+            (FilesystemOperation::Read, root),
+        ] {
+            let additional = PermissionSet::new().with_filesystem(
+                FilesystemCapability::new(operation, path.to_string_lossy().into_owned()).unwrap(),
+            );
+            assert!(expanded_policy(&SandboxPolicy::workspace(), &context, &additional).is_err());
+        }
+    }
+
+    #[test]
     fn authorization_requires_the_exact_request() {
         let tool_path = test_absolute_path("tool");
         let policy = SandboxPolicy::new(
             FilesystemPolicy::restricted([FilesystemRule::new(
                 PathSelector::absolute(tool_path).unwrap(),
-                AccessMode::Read,
+                Access::Read,
             )]),
             NetworkPolicy::disabled(),
         );
@@ -799,7 +861,9 @@ mod tests {
             ),
         )
         .unwrap();
-        let grant = GrantAuthority::new().approve(plan.request());
+        let grant = GrantAuthority::new()
+            .approve(plan.request(), PermissionScope::Session)
+            .unwrap();
         assert!(plan.authorize(grant).is_ok());
     }
 
@@ -809,7 +873,7 @@ mod tests {
         let policy = SandboxPolicy::new(
             FilesystemPolicy::restricted([FilesystemRule::new(
                 PathSelector::absolute(runtime_root.clone()).unwrap(),
-                AccessMode::Read,
+                Access::Read,
             )]),
             NetworkPolicy::disabled(),
         );
@@ -853,7 +917,12 @@ mod tests {
         );
 
         let grant = GrantAuthority::new()
-            .approve_subset(plan.request(), PermissionSet::new().with_filesystem(read))
+            .approve(
+                plan.request()
+                    .narrow(PermissionSet::new().with_filesystem(read))
+                    .unwrap(),
+                PermissionScope::Session,
+            )
             .unwrap();
         assert!(matches!(
             plan.authorize(grant),
@@ -869,11 +938,11 @@ mod tests {
             FilesystemPolicy::restricted([
                 FilesystemRule::new(
                     PathSelector::absolute(approved_path.clone()).unwrap(),
-                    AccessMode::Read,
+                    Access::Read,
                 ),
                 FilesystemRule::new(
                     PathSelector::absolute(denied_path.clone()).unwrap(),
-                    AccessMode::Read,
+                    Access::Read,
                 ),
             ]),
             NetworkPolicy::disabled(),
@@ -906,7 +975,10 @@ mod tests {
             .unwrap(),
         );
         let grant = GrantAuthority::new()
-            .approve_subset(plan.request(), approved)
+            .approve(
+                plan.request().narrow(approved).unwrap(),
+                PermissionScope::Session,
+            )
             .unwrap();
         let authorized = plan.authorize(grant).unwrap();
         let context = authorized.effective().path_context(&context).unwrap();
@@ -935,7 +1007,7 @@ mod tests {
         let policy = SandboxPolicy::new(
             FilesystemPolicy::restricted([FilesystemRule::new(
                 PathSelector::absolute(base_path.clone()).unwrap(),
-                AccessMode::Read,
+                Access::Read,
             )]),
             NetworkPolicy::disabled(),
         );
@@ -967,14 +1039,12 @@ mod tests {
             .unwrap(),
         );
         let escalation = plan
-            .request_escalation(additional.clone(), "read an approved input")
+            .request_escalation(additional.clone(), Some("read an approved input"))
             .unwrap();
         let grant = GrantAuthority::new()
-            .approve_escalation(
-                escalation.request(),
-                additional,
-                cageforge_permissions::PermissionScope::Launch,
-                None,
+            .approve(
+                escalation.request().narrow(additional).unwrap(),
+                PermissionScope::Launch,
             )
             .unwrap();
         let authorized = escalation.authorize(grant).unwrap();

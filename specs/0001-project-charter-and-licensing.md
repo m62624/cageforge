@@ -12,9 +12,9 @@ changing or distributing Cageforge.
 
 | File or module | Responsibility |
 | --- | --- |
-| [`NOTICE`](../NOTICE) | Project attribution |
-| [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) | Component licenses |
-| [`UPSTREAM.md`](../UPSTREAM.md) | Source and review records |
+| [`NOTICE`](https://github.com/m62624/cageforge/blob/main/NOTICE) | Project attribution |
+| [`THIRD_PARTY_NOTICES.md`](https://github.com/m62624/cageforge/blob/main/THIRD_PARTY_NOTICES.md) | Component licenses |
+| [`UPSTREAM.md`](https://github.com/m62624/cageforge/blob/main/UPSTREAM.md) | Source and review records |
 
 ## Relationship to OpenAI Codex
 

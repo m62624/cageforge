@@ -24,6 +24,7 @@ use crate::setup::protocol::SETUP_HELPER_NAME;
 
 pub(crate) enum Verification<'a> {
     ReadOnly,
+    Inventory(&'a mut Option<(crate::capability::state::CapabilityState, u64)>),
     Recover,
     Backend(&'a mut CheckedResources),
 }
@@ -81,12 +82,12 @@ impl PinnedRunnerResources {
         let mut command_runner = paths::verify_runner_executable_dacl(
             &command_runner_path,
             details.owner_sid(),
-            details.accounts().group_sid(),
+            details.runner_reader(),
         )?;
         let mut runner_manifest = paths::verify_runner_manifest_dacl(
             &runner_manifest_path,
             details.owner_sid(),
-            details.accounts().group_sid(),
+            details.runner_reader(),
         )?;
         verify_resource_digest(
             "command runner",
@@ -134,10 +135,11 @@ pub(super) fn verify(
     setup_marker: fs::File,
     mut mode: Verification<'_>,
 ) -> Result<(), WindowsSetupVerificationError> {
-    if !crate::volume_acl::SystemVolume::open(false)
-        .and_then(|root| root.inspect(details.owner_sid()))
-        .map_err(WindowsSetupVerificationError::VolumeSync)?
-        .present()
+    if details.backends().includes_acl()
+        && !crate::volume_acl::SystemVolume::open(false)
+            .and_then(|root| root.inspect(details.owner_sid()))
+            .map_err(WindowsSetupVerificationError::VolumeSync)?
+            .present()
     {
         return Err(WindowsSetupVerificationError::VolumeSync(
             std::io::Error::other("missing synchronize ACE"),
@@ -158,15 +160,13 @@ pub(super) fn verify(
     let _bin_directory = paths::verify_runner_directory_dacl(
         &bin_directory,
         details.owner_sid(),
-        details.accounts().group_sid(),
+        details.runner_reader(),
     )?;
     let _capability_lock =
         paths::verify_protected_dacl(&capability_lock_path, details.owner_sid(), false)?;
     // The store pins and verifies the mutable record under its mutation lock.
     // Subsequent setup checks must leave it available for atomic replacement.
     verify_capability_state(state, details.owner_sid(), &mut mode)?;
-    let mut credentials =
-        paths::verify_protected_dacl(&credentials_path, details.owner_sid(), false)?;
     let mut setup_helper =
         paths::verify_protected_dacl(&setup_helper_path, details.owner_sid(), false)?;
     let _setup_marker = paths::verify_open_protected_dacl(
@@ -176,9 +176,13 @@ pub(super) fn verify(
         false,
     )?;
     let runner_resources = PinnedRunnerResources::open(details)?;
-    rights::verify(details.accounts().offline_sid())?;
-    rights::verify(details.accounts().online_sid())?;
-    credentials::verify(details, &credentials_path, &mut credentials)?;
+    if let Some(accounts) = details.accounts() {
+        let mut credentials =
+            paths::verify_protected_dacl(&credentials_path, details.owner_sid(), false)?;
+        rights::verify(accounts.offline_sid())?;
+        rights::verify(accounts.online_sid())?;
+        credentials::verify(details, &credentials_path, &mut credentials)?;
+    }
     verify_resource_digest(
         "setup helper",
         &setup_helper_path,
@@ -186,11 +190,36 @@ pub(super) fn verify(
         &mut setup_helper,
     )?;
     firewall::verify(details)?;
-    wfp::verify(details)?;
+    if details.backends().includes_acl() {
+        wfp::verify(details)?;
+    }
     if let Verification::Backend(checked) = mode {
         checked.runner = Some(runner_resources);
     }
     Ok(())
+}
+
+/// Inspect recovery inputs without requiring a current helper or firewall layout.
+pub(super) fn inspect_legacy(
+    details: &WindowsSetupDetails,
+    marker: fs::File,
+) -> Result<(), WindowsSetupVerificationError> {
+    let state = details.state_directory();
+    let owner = details.owner_sid();
+    let _directory = paths::verify_protected_dacl(state, owner, true)?;
+    let _marker = paths::verify_open_protected_dacl(
+        marker,
+        &state.join(crate::setup::protocol::SETUP_MARKER_FILE),
+        owner,
+        false,
+    )?;
+    let _lock = paths::verify_protected_dacl(
+        &state.join(crate::capability::state::CAPABILITY_LOCK_NAME),
+        owner,
+        false,
+    )?;
+    let _credentials = open_verified_credentials(details)?;
+    verify_capability_state(state, owner, &mut Verification::ReadOnly)
 }
 
 fn verify_capability_state(
@@ -201,6 +230,7 @@ fn verify_capability_state(
     let store = CapabilityStateStore::new(state_directory, owner_sid);
     match mode {
         Verification::ReadOnly => store.validate_primary(),
+        Verification::Inventory(image) => store.inspect().map(|checked| **image = Some(checked)),
         Verification::Recover => store.verify(),
         Verification::Backend(checked) => checked.verify_store(&store),
     }

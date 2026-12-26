@@ -2,8 +2,8 @@
 
 //! Thin command-line adapter for the public Cageforge facade.
 //!
-//! [`run`] selects a built-in or explicit TOML profile and dispatches the
-//! command to the native backend. The CLI handles arguments and reporting.
+//! [`run`] uses command-line settings or a profile from a selected TOML file.
+//! The CLI handles arguments and reporting.
 //! The Rust facade binds host paths, policy and approval to the command.
 
 #![doc = include_str!("../README.md")]
@@ -18,8 +18,6 @@ mod helpers;
 mod inspection;
 mod manual;
 mod presentation;
-#[cfg(feature = "config")]
-mod saved;
 
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
@@ -29,15 +27,13 @@ use clap::{CommandFactory, FromArgMatches};
 use cageforge::{TraceOperation, TraceOutcome};
 
 #[cfg(target_os = "windows")]
-pub use cli::SetupCommand;
+pub use cli::{AclWarning, SetupCommand};
 pub use cli::{
     Cli, ColorMode, Command, DiagnosticFormat, ManualFormat, PermissionsCommand,
     PermissionsListArgs, PermissionsRevokeAllArgs, PermissionsRevokeArgs, ProfileCommand, RunArgs,
     TraceDetail,
 };
 pub use error::CliError;
-#[cfg(feature = "config")]
-pub use error::SavedConfigError;
 pub use execution::{execute, execute_with_trace};
 pub use helpers::HelpersCommand;
 

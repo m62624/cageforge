@@ -69,25 +69,24 @@ def launch(cli, root, config, timeout):
                 **metrics)
 
 
-def profile(root, rules):
+def profile(root, rules, windows_backend):
     config = root / f"p{rules}.toml"
     globs = "".join(
-        f'  {{ target = "workspace-glob", pattern = "tree/**/*.secret{i}", access = "deny" }},\n'
+        f'  {{ glob = "tree/**/*.secret{i}", access = "deny" }},\n'
         for i in range(rules))
     config.write_text('''default_profile = "p"
 [profiles.p]
-workspace_roots = { "." = true }
 [profiles.p.filesystem]
 mode = "restricted"
-rules = [
-  { target = "minimal", access = "read" },
-  { target = "workspace-root", access = "read" },
+paths = [
+  { path = ".", access = "read" },
 ''' + globs + ''']
 [profiles.p.network]
 mode = "disabled"
 ''', encoding="utf8")
     if os.name == "nt":
         with config.open("a", encoding="utf8") as file:
+            file.write(f'[profiles.p.platforms.windows]\nbackend = "{windows_backend}"\n')
             file.write('[profiles.p.platforms.windows.local_ipc]\nwindows_named_pipe_mode = "os_policy"\n')
     return config
 
@@ -101,8 +100,11 @@ def measure(args, root, count, depth):
         random.Random(42).shuffle(ids)
     for i in ids:
         (leaf / f"{i:06}.txt").touch()
+    # MXC cannot enforce globs. Keep the zero-rule baseline on the same backend.
+    # --changes also measures a second policy with one more glob.
+    windows_backend = "acl" if any(args.rules) or args.changes else "auto"
     for rules in args.rules:
-        config = profile(root, rules)
+        config = profile(root, rules, windows_backend)
         def run(path):
             return launch(args.cli, root, path, args.timeout)
         result = dict(files=count, depth=depth, rules=rules, shuffle=args.shuffle)
@@ -127,7 +129,7 @@ def measure(args, root, count, depth):
                 added.unlink()
             with concurrent.futures.ThreadPoolExecutor(2) as pool:
                 result["same"] = list(pool.map(run, [config, config]))
-                result["different"] = list(pool.map(run, [config, profile(root, rules + 1)]))
+                result["different"] = list(pool.map(run, [config, profile(root, rules + 1, windows_backend)]))
         print(json.dumps(result), flush=True)
 
 
@@ -143,6 +145,7 @@ def main():
     parser.add_argument("--changes", action="store_true")
     parser.add_argument("--windows-fixtures", type=Path,
                         help="New directory on a disposable Windows runner with a dedicated setup. "
+                             "Glob rules and --changes require setup install --windows-backend acl. "
                              "Uses OS pipe policy. Retain fixtures until setup uninstall.")
     args = parser.parse_args()
     if args.repeat < 1 or args.timeout < 1 or min(args.depth) < 1 or min(args.files + args.rules) < 0:

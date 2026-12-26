@@ -1,19 +1,20 @@
-All four built-ins start offline. Pass the program and arguments after --.
-The default read-only profile reads the workspace and platform runtime. Use
-minimal to read only the runtime and start in its system directory.
+The CLI selects no template by default. Use {cli} profile list to
+list templates, profile show NAME to inspect one and profile export NAME to
+copy its TOML. Select the exported file with --config FILE.
 
-Use workspace to edit files while protecting Git metadata. For builds that
-only need to write to dist, create that directory first and select build.
+Use --read PATH, --read-write PATH and --deny PATH for inline rules. Each
+option takes one path. Repeat an option to select more paths. A deny also
+blocks descendants. The launch directory and command arguments grant no
+access. Use --read . to read the launch directory. A grant cannot cover a
+volume root.
 
-Run profile list to see the names and profile show build to inspect a
-policy. To make a profile for your own tools, save the output of
-{cli} profile export read-only to a trusted TOML file. Set the
-program, environment and paths for your system in that file. Select it with
---config PATH or --saved NAME. Select a profile inside that file with
---profile NAME.
+--system standard is the default. Use --system minimal for fewer paths. Use
+repeated --system-path PATH options instead to set your own absolute
+read-only paths. Use --temp private for a new temporary directory. The
+command receives TEMP, TMP and TMPDIR.
 
-Repeat --read PATH and --write PATH to add paths. Relative paths use the
-workspace and cannot contain parent traversal. Use --net HOST to allow a
-destination through the restricted gateway. Use --env NAME=VALUE for a
-variable. Command-line values may be visible to other processes. Avoid
-secrets. A file-based policy is required for explicit denies and approval.
+Use --net HOST for restricted networking. Check the local IPC rules for your
+system. On Windows, choose --windows-backend auto, mxc or acl. Auto prefers
+MXC when available. A policy error stops the launch. Check doctor for the
+selected backend. Enable OS pipe or socket access only when the program
+needs it.

@@ -22,6 +22,11 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 use windows_sys::Win32::System::WindowsProgramming::DRIVE_FIXED;
 
+enum BatchTarget<'a> {
+    Child(&'a ValidatedPath),
+    Ancestor(&'a ValidatedPath),
+}
+
 pub(crate) struct ValidatedPath {
     handle: OwnedHandle,
     final_path: PathBuf,
@@ -29,9 +34,10 @@ pub(crate) struct ValidatedPath {
     is_directory: bool,
 }
 
-enum BatchTarget<'a> {
-    Child(&'a ValidatedPath),
-    Ancestor(&'a ValidatedPath),
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct FilesystemObjectIdentity {
+    volume_serial_number: u64,
+    file_id: [u8; 16],
 }
 
 /// Reused only for encoding names. The handle, identity and resolved name
@@ -43,13 +49,16 @@ pub(super) struct PathBuffers {
     pub(super) nt_base: Option<Vec<u16>>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct FilesystemObjectIdentity {
-    volume_serial_number: u64,
-    file_id: [u8; 16],
-}
-
 impl ValidatedPath {
+    /// Pin a policy boundary without requesting permission to change its DACL.
+    pub(super) fn open_for_container(path: &Path) -> Result<Self, ValidatedPathError> {
+        Self::open(
+            path,
+            windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+        )
+    }
+
     pub(crate) fn open_for_acl(path: &Path) -> Result<Self, ValidatedPathError> {
         Self::open(
             path,
@@ -64,6 +73,19 @@ impl ValidatedPath {
             READ_CONTROL | FILE_GENERIC_READ,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
         )
+    }
+
+    // Use a metadata-only handle on the same directory, never a raw volume.
+    // Share delete so that an idle session does not prevent a rename.
+    pub(super) fn journal_reader(&self) -> Option<File> {
+        use windows_sys::Win32::Storage::FileSystem::{FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE};
+        let reader = Self::open(
+            self.final_path(),
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        )
+        .ok()?;
+        (reader.identity() == self.identity()).then(|| File::from(reader.handle))
     }
 
     pub(crate) fn open_file_for_execution(path: &Path) -> Result<Self, ValidatedPathError> {
@@ -315,6 +337,26 @@ impl ValidatedPath {
     }
 }
 
+/// Read a path identity for host approval. Never request permission to change its ACL.
+#[doc(hidden)]
+pub fn approval_identity(path: &Path) -> Result<(u64, [u8; 16]), ValidatedPathError> {
+    let opened = ValidatedPath::open_for_container(path)?;
+    Ok((
+        opened.identity.volume_serial_number,
+        opened.identity.file_id,
+    ))
+}
+
+impl FilesystemObjectIdentity {
+    pub(crate) const fn volume_serial_number(&self) -> u64 {
+        self.volume_serial_number
+    }
+
+    pub(crate) const fn file_id(&self) -> &[u8; 16] {
+        &self.file_id
+    }
+}
+
 impl PathBuffers {
     fn encode(&mut self, path: &Path) -> Result<(), ValidatedPathError> {
         if !path.is_absolute() {
@@ -393,16 +435,6 @@ impl PathBuffers {
             capacity = length.checked_add(1).ok_or_else(invalid_length)? as usize;
         }
         Err(invalid_length())
-    }
-}
-
-impl FilesystemObjectIdentity {
-    pub(crate) const fn volume_serial_number(&self) -> u64 {
-        self.volume_serial_number
-    }
-
-    pub(crate) const fn file_id(&self) -> &[u8; 16] {
-        &self.file_id
     }
 }
 

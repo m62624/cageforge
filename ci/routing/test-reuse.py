@@ -114,6 +114,22 @@ class Reuse(unittest.TestCase):
 
 
 class Gate(unittest.TestCase):
+    def test_psec_jobs_are_required_together_only_for_windows(self):
+        plan = changes.select({"EVENT_NAME": "workflow_dispatch", "MANUAL_SANDBOX": "windows"})
+        required = plan.outputs()["required"]
+        results = dict.fromkeys(required, "success")
+        gate.verify(required, results)
+        for job in changes.WINDOWS_PSEC:
+            self.assertIn(job, required)
+            with self.subTest(missing=job), self.assertRaisesRegex(ValueError, job):
+                gate.verify(required, {key: value for key, value in results.items() if key != job})
+            for status in ("skipped", "cancelled", "failure", "abandoned"):
+                with self.subTest(job=job, status=status), self.assertRaisesRegex(ValueError, job):
+                    gate.verify(required, {**results, job: status})
+
+        docs = changes.pull_request({"README.md"}).outputs()
+        gate.verify(docs["required"], {"changes": "success", **dict.fromkeys(changes.WINDOWS_PSEC, "skipped")})
+
     def test_runner_loss_and_skipped_dependents_are_reported_separately(self):
         required = ["changes", "java-binding", "python-binding", "java-linux-qemu",
                     "python-linux-qemu", "cli-build"]

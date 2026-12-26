@@ -18,7 +18,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 cageforge = { workspace = true, features = ["config"] }
-jni.workspace = true
+jni = "0.22.5"
 serde_json.workspace = true
 
 [lints.rust]
@@ -27,3 +27,4 @@ missing_docs = "deny"
 
 [lints.clippy]
 all = "warn"
+wildcard_imports = "warn"

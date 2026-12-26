@@ -2,9 +2,24 @@
 
 # cageforge-cli
 
-Use the [Cageforge](https://github.com/m62624/cageforge) CLI to run a program with limits on files and network access.
+Each `cageforge-cli run` command starts a separate `OneShot` sandbox.
+Use a [Cageforge](https://github.com/m62624/cageforge) library to run several commands in one `Session`.
+
 [Install the CLI](https://github.com/m62624/cageforge/blob/main/INSTALL.md) first.
-On Windows, complete [Windows setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
+On Windows, run `cageforge-cli doctor`. The default `auto` selects MXC when available.
+ACL and the MXC proxy require [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
+Use `--windows-backend mxc` or `--windows-backend acl` to require an engine.
+A policy error stops the command. Use `--acl-warning never` to hide the performance warning.
+Use `--windows-backend acl` for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+Use `setup install --windows-backend both` to install both backends.
+For a [legacy ACL installation](https://github.com/m62624/cageforge/blob/main/INSTALL.md#upgrade-from-0151-on-windows), `doctor` shows how to keep ACL or switch to MXC alone.
+ACL creates two users and can start large projects more slowly than MXC.
+Set `CAGEFORGE_ACL_WARNING=never` to [hide ACL warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
+
+For ACL, run `cageforge-cli setup stats` to list projects.
+Stop all sandboxes before cleanup. Preview with `cageforge-cli setup prune --project ID --dry-run`.
+Remove `--dry-run` to apply the changes. Use `--all` in place of `--project ID` to clear all projects.
+The installation and user files stay in place.
 
 ## Run without a file
 
@@ -12,8 +27,17 @@ Start in an empty directory. Leave `CAGEFORGE_CONFIG` unset.
 Put the program and its arguments after `--`.
 The CLI passes each argument to the program without opening a shell.
 
-By default, the program can read the current directory and the system runtime.
-It cannot change the directory contents or connect to the network.
+The default policy reads system files and blocks the network.
+Use `--read .` or `--read-write .` to grant project access. Use `--deny ./secrets` for an exception.
+Each flag takes one path. Relative paths start at the launch directory.
+Choose `--system minimal` for fewer system files. The default is `standard`.
+Repeat `--system-path PATH` to replace that set with absolute read-only paths.
+
+Use `--temp private` for a fresh directory per command. Cageforge sets `TEMP`, `TMP` and `TMPDIR`.
+For tools that ignore these variables, `--read-write /tmp` or PowerShell's `--read-write "$env:TEMP"`
+grants access to the entire shared directory. This exposes other files there.
+On Windows, MXC requires `--windows-os-sockets` for writable paths, including private temp.
+
 Your shell runs the preparation commands outside the sandbox.
 
 <details>
@@ -21,9 +45,9 @@ Your shell runs the preparation commands outside the sandbox.
 
 ```sh
 printf 'pear\napple\npear\n' > fruit.txt
-cageforge-cli run -- /usr/bin/sort -u fruit.txt
+cageforge-cli run --read . -- /usr/bin/sort -u fruit.txt
 mkdir out
-cageforge-cli run --write ./out -- /usr/bin/sort -u -o out/list.txt fruit.txt
+cageforge-cli run --read . --read-write ./out -- /usr/bin/sort -u -o out/list.txt fruit.txt
 ```
 
 The first run prints `apple` and `pear` once each.
@@ -42,6 +66,8 @@ cageforge-cli --diagnostic-trace=full run --read "$ca" --net api.github.com -- \
 
 Look for JSON on standard output. The trace goes to standard error.
 The network rule applies to the host. It does not limit the URL path.
+Run `cageforge-cli doctor` to see the Landlock ABI and [offline Unix socket support](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#linux-sockets).
+Offline commands without socket grants do not need Landlock.
 See the [Linux requirements](https://docs.rs/cageforge-linux/latest/cageforge_linux/#linux-requirements).
 
 </details>
@@ -51,9 +77,9 @@ See the [Linux requirements](https://docs.rs/cageforge-linux/latest/cageforge_li
 
 ```sh
 printf '{ Name = "Sample"; }\n' > app.plist
-cageforge-cli run -- /usr/bin/plutil -lint app.plist
+cageforge-cli run --read . -- /usr/bin/plutil -lint app.plist
 mkdir out
-cageforge-cli run --write ./out -- /usr/bin/plutil -convert json -o out/app.json app.plist
+cageforge-cli run --read . --read-write ./out -- /usr/bin/plutil -convert json -o out/app.json app.plist
 cat out/app.json
 ```
 
@@ -75,51 +101,51 @@ If you require strict pipe isolation, keep the default. Cageforge will refuse th
 'pear', 'apple', 'banana' | Set-Content fruit.txt -Encoding ascii
 $system = "$env:SystemRoot\System32"
 New-Item -ItemType Directory out
-cageforge-cli run --windows-os-pipes -- "$system\cmd.exe" /d /c type fruit.txt
-cageforge-cli run --windows-os-pipes --write ./out -- "$system\sort.exe" fruit.txt /o out\list.txt
+cageforge-cli run --read . --windows-os-pipes -- "$system\cmd.exe" /d /c type fruit.txt
+cageforge-cli run --windows-os-pipes --windows-os-sockets --read . --read-write ./out -- "$system\sort.exe" fruit.txt /o out\list.txt
 Get-Content out\list.txt
 ```
 
 The first run prints the original list. The second writes the sorted list under `out`.
-The commands work offline. Network access also requires
-[Windows process isolation](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access)
-and an explicit choice to let Windows control local sockets (`--windows-os-sockets`).
+The second command lets Windows control pathname sockets. MXC requires this for writable paths.
+Both commands keep IP access off.
+
+For a local HTTP service on port 8080, save [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml).
+Use `mxc-proxy` for a direct client or `acl-proxy` if a child needs the proxy.
+Both require [setup and network support](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access).
+
+```powershell
+cageforge-cli run --config network.toml --profile mxc-proxy -- "$system\curl.exe" -q -fsS http://127.0.0.1:8080/probe
+```
 
 </details>
 
 ## Use a TOML file
 
 Follow the [TOML guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log)
-to run a search with `job.log` and `log.toml`.
+to run a search with `job.log` and `log.toml`. On Windows this profile needs
+`cageforge-cli setup install --windows-backend acl` if ACL is missing.
 For other tasks, choose a [sample profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md).
 Use only files you trust.
 
 - `explain` shows the source and the permissions. It hides argument and environment values.
-- `check` tests native preparation without starting the program. It uses a system program if the profile has no command.
+- `check` tests the selected profile and backend together. It starts no workload and grants no access.
+  It uses a system program if the profile has no command. A pass cannot guarantee that the program will succeed.
 - `run` starts the command. Use `--` to supply a program or replace the one in the file.
 
-The current directory determines the workspace. The file location does not change it.
-Use `--profile` to select a profile inside the file.
+The CLI resolves relative paths from the launch directory. The file location does not change that base.
+Set `default_profile` at the top of your file. Use `--profile NAME` to override it.
+`explain` lists the profiles and describes the default. Select one name to see
+only its permissions. Each profile can have a one-line description of up to 160 characters.
 Keep permission changes in the file when you use `--config`.
 An explicit path takes priority over `CAGEFORGE_CONFIG`.
 
-## Save a configuration
-
-```sh
-cageforge-cli profile
-cageforge-cli profile save log.toml --name review
-cageforge-cli profile list --saved
-cageforge-cli explain --saved review
-```
-
-`profile` shows your directory. `save` copies the whole file there.
-The original stays in place. Choose a new name to keep both versions.
-To update the saved copy, repeat the save command with `--replace`.
-Preset names and Windows device names are reserved. Unset `CAGEFORGE_CONFIG` before you use `--saved`.
+Use a single source for your settings. Point `--config` or `CAGEFORGE_CONFIG` to the file.
+The CLI reads the file on each invocation.
 
 ## Inspect and export profiles
 
-On Windows, use PowerShell 7 to write `base.toml` in UTF-8.
+The CLI does not select a template automatically. On Windows, use PowerShell 7 to write UTF-8.
 
 ```sh
 cageforge-cli profile list
@@ -127,31 +153,43 @@ cageforge-cli profile show build
 cageforge-cli profile export read-only > base.toml
 ```
 
-All four presets start offline. Use `minimal` for system files alone.
-Use `read-only` to read the workspace too. Use `build` to write in `dist`.
-Create `dist` first. Use `workspace` to edit files with protection for Git metadata.
+Choose `read-only` to inspect a project or `development` to edit selected directories.
+The `build` template permits specific HTTPS hosts. Edit its toolchain paths before use.
+Use `proxy` for restricted networking. Review `direct` before use. It permits a wider network.
+Export a template and select it with `--config base.toml`.
+
+For restricted access with `--net` on MXC, start the client directly.
+A child process cannot use the parent’s proxy route.
 
 ## Custom profiles
 
-Append these sections to `base.toml`. Each profile changes one tool's settings.
+Save this file as `base.toml`. Each profile changes one tool's settings.
 The example lets Cargo write in `target`. Create that directory before use.
 
 ```toml
+default_profile = "standard"
+
+[profiles.standard]
+description = "Read the project offline"
+
+[profiles.standard.filesystem]
+paths = [{ path = ".", access = "read" }]
+
 [profiles.python]
-inherits = ["read-only"]
+inherits = ["standard"]
 [profiles.python.command]
 program = "python3"
 environment.set.PYTHONDONTWRITEBYTECODE = "1"
 
 [profiles.node]
-inherits = ["read-only"]
+inherits = ["standard"]
 [profiles.node.command]
 program = "node"
 environment.set.NODE_DISABLE_COMPILE_CACHE = "1"
 
 [profiles.rust]
-inherits = ["read-only"]
-filesystem.rules = [{ target = "workspace", path = "target", access = "write" }]
+inherits = ["standard"]
+filesystem.paths = [{ path = "target", access = "read-write" }]
 [profiles.rust.command]
 program = "cargo"
 environment.set.CARGO_NET_OFFLINE = "true"
@@ -186,8 +224,19 @@ On Windows, [set up auditing](https://github.com/m62624/cageforge/blob/main/spec
 
 For [approval before launch](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#preflight-approval-and-the-permission-request),
 review the request before you grant access.
-A profile that requests more permissions during execution needs a host application.
-The CLI can explain that profile, but `check` and `run` reject it.
+For an on-demand profile, add `--request-read PATH`, `--request-read-write PATH`
+or `--request-net DOMAIN` to one command. Use `--reason TEXT` for an optional
+explanation. Review the result with `check` or `explain`. The `--approve` flag
+covers only the base preflight. Extra access requires a separate decision.
+
+To preview a request, save [permission-on-demand.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml)
+in the project. Set `REPORT` to an existing file outside the project.
+
+```sh
+cageforge-cli explain --config permission-on-demand.toml --request-read "$REPORT" -- /bin/cat "$REPORT"
+```
+
+On Linux or macOS, replace `explain` with `run` to review and run the command.
 
 Use `cageforge-cli permissions list` to find a saved grant.
 Use `cageforge-cli permissions revoke --id GRANT_ID` to remove it for future launches.

@@ -9,9 +9,6 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags};
 use sha2::{Digest, Sha256};
 
-type Entry = (String, u32, PathBuf, String);
-type Dacl = (Vec<u8>, bool);
-type Pipe = (String, String, Dacl, Dacl);
 type Header = (
     u8,
     u64,
@@ -22,6 +19,12 @@ type Header = (
     Vec<Pipe>,
     Option<()>,
 );
+
+type Pipe = (String, String, Dacl, Dacl);
+
+type Entry = (String, u32, PathBuf, String);
+
+type Dacl = (Vec<u8>, bool);
 
 fn open(path: &Path) -> Result<(Connection, Header), Box<dyn Error>> {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;

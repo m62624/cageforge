@@ -13,29 +13,6 @@ pub(super) const TOPICS: &[(&str, &str)] = &[
         "BUILT-IN PROFILES",
         include_str!("../../assets/manual/0019-built-in-profiles.txt"),
     ),
-    // 0019 - Saved configurations
-    (
-        "SAVED CONFIGURATIONS",
-        include_str!("../../assets/manual/0019-saved-configurations.txt"),
-    ),
-    // 0019 - Linux configuration directory
-    #[cfg(target_os = "linux")]
-    (
-        "CONFIGURATION DIRECTORY",
-        include_str!("../../assets/manual/0019-linux-configuration-directory.txt"),
-    ),
-    // 0019 - macOS configuration directory
-    #[cfg(target_os = "macos")]
-    (
-        "CONFIGURATION DIRECTORY",
-        include_str!("../../assets/manual/0019-macos-configuration-directory.txt"),
-    ),
-    // 0019 - Windows configuration directory
-    #[cfg(target_os = "windows")]
-    (
-        "CONFIGURATION DIRECTORY",
-        include_str!("../../assets/manual/0019-windows-configuration-directory.txt"),
-    ),
     // 0027 - Managing helpers
     (
         "NATIVE HELPERS",

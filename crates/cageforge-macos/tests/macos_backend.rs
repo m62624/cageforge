@@ -30,7 +30,7 @@ use cageforge_config::Config;
 use cageforge_macos::{MacosBackend, MacosBackendConfig, MacosBackendError, MacosFilesystemError};
 use cageforge_permissions::PlatformId;
 use cageforge_policy::{
-    AccessMode, DomainAccess, DomainMode, FilesystemPolicy, FilesystemRule, LocalIpcEndpoint,
+    Access, DomainAccess, DomainMode, FilesystemPolicy, FilesystemRule, LocalIpcEndpoint,
     LocalNetworkAccess, NetworkPolicy, PathResolutionContext, PathSelector, SandboxPolicy,
     UnixSocketMode,
 };
@@ -136,7 +136,7 @@ fn policy_for_command(policy: &SandboxPolicy, program: &Path) -> SandboxPolicy {
         .clone()
         .with_rule(FilesystemRule::new(
             PathSelector::absolute(root).expect("test executable root selector"),
-            AccessMode::Read,
+            Access::Read,
         ))
         .expect("restricted test policy");
     SandboxPolicy::new(filesystem, policy.network().clone())
@@ -423,9 +423,9 @@ fn restricted_policy(workspace: &Path) -> SandboxPolicy {
         FilesystemPolicy::restricted([
             FilesystemRule::new(
                 PathSelector::absolute(workspace.to_path_buf()).expect("workspace selector"),
-                AccessMode::Read,
+                Access::Read,
             ),
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
         ]),
         NetworkPolicy::disabled(),
     )
@@ -436,9 +436,9 @@ fn writable_policy(workspace: &Path) -> SandboxPolicy {
         FilesystemPolicy::restricted([
             FilesystemRule::new(
                 PathSelector::absolute(workspace.to_path_buf()).expect("workspace selector"),
-                AccessMode::Write,
+                Access::ReadWrite,
             ),
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
         ]),
         NetworkPolicy::disabled(),
     )
@@ -1069,7 +1069,7 @@ fn restricted_command_can_start_a_native_runtime_program() {
         "restricted native runtime probe failed: {status:?}; stderr: {}",
         String::from_utf8_lossy(&stderr)
     );
-    let backend: Arc<dyn cageforge_backend_api::DynSandbox> = Arc::new(backend);
+    let backend: Arc<dyn cageforge_backend_api::Backend> = Arc::new(backend);
     thread::scope(|scope| {
         let workers: Vec<_> = (0..2)
             .map(|_| {
@@ -1132,12 +1132,12 @@ if __name__ == "__main__":
         FilesystemPolicy::restricted([
             FilesystemRule::new(
                 PathSelector::absolute(workspace.path().to_path_buf()).expect("workspace selector"),
-                AccessMode::Read,
+                Access::Read,
             ),
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
             FilesystemRule::new(
                 PathSelector::absolute(python_root.clone()).expect("Python root selector"),
-                AccessMode::Read,
+                Access::Read,
             ),
         ]),
         NetworkPolicy::disabled(),
@@ -1199,7 +1199,7 @@ fn backend_is_send_sync_and_reusable_for_independent_instances() {
         BackendCapability::FilesystemAbsoluteScopes,
         BackendCapability::FilesystemWorkspaceScopes,
         BackendCapability::FilesystemRootScopes,
-        BackendCapability::FilesystemMinimalScopes,
+        BackendCapability::FilesystemRuntimeScopes,
         BackendCapability::FilesystemTmpdirScopes,
         BackendCapability::FilesystemConventionalTemporaryScopes,
         BackendCapability::FilesystemReadOnlySubpaths,
@@ -1528,14 +1528,14 @@ fn writable_workspace_preserves_read_only_and_protected_descendants() {
     fs::write(&protected_file, "protected").expect("protected fixture");
     let writable = FilesystemRule::new(
         PathSelector::absolute(workspace.path().to_path_buf()).expect("workspace selector"),
-        AccessMode::Write,
+        Access::ReadWrite,
     )
     .with_read_only_subpath(PathSelector::absolute(readonly.clone()).expect("readonly selector"))
     .expect("readonly carve-out");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
             writable,
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
         ]),
         NetworkPolicy::disabled(),
     );
@@ -1602,14 +1602,14 @@ fn protected_descendant_cannot_be_moved_out_of_its_read_only_scope() {
     fs::write(&file, "release").expect("protected file");
     let writable = FilesystemRule::new(
         PathSelector::absolute(workspace.path().to_path_buf()).expect("workspace selector"),
-        AccessMode::Write,
+        Access::ReadWrite,
     )
     .with_read_only_subpath(PathSelector::absolute(protected.clone()).expect("protected selector"))
     .expect("read-only carve-out");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
             writable,
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
         ]),
         NetworkPolicy::disabled(),
     );
@@ -1653,11 +1653,10 @@ fn deny_glob_descendant_cannot_be_moved_out_of_its_matching_scope() {
         FilesystemPolicy::restricted([
             FilesystemRule::new(
                 PathSelector::absolute(workspace.path().to_path_buf()).expect("workspace selector"),
-                AccessMode::Write,
+                Access::ReadWrite,
             ),
-            FilesystemRule::workspace_glob("secrets/**/*.env", AccessMode::Deny)
-                .expect("secret glob"),
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::workspace_glob("secrets/**/*.env", Access::Deny).expect("secret glob"),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
         ]),
         NetworkPolicy::disabled(),
     );
@@ -1694,16 +1693,15 @@ fn deny_glob_blocks_writes_inside_a_writable_workspace() {
     let workspace = TempDir::new().expect("workspace");
     let secret = workspace.path().join("nested").join("value.secret");
     fs::create_dir(workspace.path().join("nested")).expect("nested directory");
-    let glob =
-        FilesystemRule::workspace_glob("**/*.secret", AccessMode::Deny).expect("secret glob");
+    let glob = FilesystemRule::workspace_glob("**/*.secret", Access::Deny).expect("secret glob");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
             FilesystemRule::new(
                 PathSelector::absolute(workspace.path().to_path_buf()).expect("workspace"),
-                AccessMode::Write,
+                Access::ReadWrite,
             ),
             glob,
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
         ]),
         NetworkPolicy::disabled(),
     );
@@ -1737,16 +1735,16 @@ fn deny_glob_blocks_a_symlinked_static_prefix() {
     symlink(&real_root, &link).expect("static-prefix symlink");
     let secret = real_root.join("value.secret");
     let glob =
-        FilesystemRule::absolute_glob(format!("{}/**/*.secret", link.display()), AccessMode::Deny)
+        FilesystemRule::absolute_glob(format!("{}/**/*.secret", link.display()), Access::Deny)
             .expect("absolute secret glob");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
             FilesystemRule::new(
                 PathSelector::absolute(workspace.path().to_path_buf()).expect("workspace"),
-                AccessMode::Write,
+                Access::ReadWrite,
             ),
             glob,
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
         ]),
         NetworkPolicy::disabled(),
     );
@@ -1778,17 +1776,17 @@ fn brace_deny_glob_blocks_a_symlinked_static_prefix() {
             "{}/{{value,{{other,内部}}}}.[sS][eE][cC][rR][eE][tT]",
             link.display()
         ),
-        AccessMode::Deny,
+        Access::Deny,
     )
     .expect("nested brace secret glob");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
             FilesystemRule::new(
                 PathSelector::absolute(workspace.path().to_path_buf()).expect("workspace"),
-                AccessMode::Write,
+                Access::ReadWrite,
             ),
             glob,
-            FilesystemRule::new(PathSelector::minimal(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
         ]),
         NetworkPolicy::disabled(),
     );
@@ -1863,13 +1861,13 @@ fn workspace_glob_rejects_a_non_utf8_root_before_launch() {
     let root = parent
         .path()
         .join(OsString::from_vec(vec![b'w', b'o', b'r', b'k', 0xff]));
-    let rule = FilesystemRule::workspace_glob("**/*.secret", AccessMode::Deny)
-        .expect("workspace deny glob");
+    let rule =
+        FilesystemRule::workspace_glob("**/*.secret", Access::Deny).expect("workspace deny glob");
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
             FilesystemRule::new(
                 PathSelector::absolute(parent.path().to_path_buf()).expect("parent scope"),
-                AccessMode::Read,
+                Access::Read,
             ),
             rule,
         ]),
@@ -2860,6 +2858,28 @@ fn enabled_unix_socket_policy_rejects_an_explicit_denial() {
         MacosBackendError::Contract(BackendContractError::UnsupportedCapability {
             capability: BackendCapability::NetworkLocalIpcDenyRules
         })
+    ));
+}
+
+#[test]
+fn reusable_backend_checks_the_seatbelt_path_again_at_spawn() {
+    let workspace = TempDir::new().unwrap();
+    let program = workspace.path().join("sandbox-exec");
+    fs::write(&program, []).unwrap();
+    let backend =
+        MacosBackend::new(backend_config().with_seatbelt_executable(&program).unwrap()).unwrap();
+    let (command, effective, context) = request_for(
+        workspace.path(),
+        &restricted_policy(workspace.path()),
+        CommandSpec::new("/usr/bin/true").unwrap(),
+    );
+    let prepared = backend
+        .prepare(BackendRequest::new(&command, &effective), &context)
+        .unwrap();
+    fs::remove_file(&program).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/sandbox-exec", &program).unwrap();
+    assert!(matches!(backend.spawn(prepared),
+        Err(MacosBackendError::SeatbeltExecutableSymlink { path }) if path == program
     ));
 }
 

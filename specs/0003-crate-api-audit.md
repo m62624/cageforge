@@ -13,10 +13,10 @@ checks the caller performed.
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-command/command.rs`](../crates/cageforge-command/src/command.rs) | Argument validation |
-| [`cageforge-policy/policy.rs`](../crates/cageforge-policy/src/policy.rs) | Policy construction |
-| [`cageforge-policy-compose/compose.rs`](../crates/cageforge-policy-compose/src/compose.rs) | Host limits |
-| [`cageforge-backend-api/execution.rs`](../crates/cageforge-backend-api/src/execution.rs) | Process ownership |
+| [`cageforge-command/command.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-command/src/command.rs) | Argument validation |
+| [`cageforge-policy/policy.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy/src/policy.rs) | Policy construction |
+| [`cageforge-policy-compose/compose.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy-compose/src/compose.rs) | Host limits |
+| [`cageforge-backend-api/execution.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/src/execution.rs) | Process ownership |
 
 ## Ownership and identity
 

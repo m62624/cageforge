@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "routing"))
-from changes import select
+from changes import WINDOWS_PSEC, select
 from targets import TARGETS, bundle_name, resource_name
 
 
@@ -55,7 +55,17 @@ def check_packages():
             raise ValueError(f"{job} must consume the generated {output}")
     if set(ci["ci-pass"]["needs"]) != ci.keys() - {"ci-pass"}:
         raise ValueError("Every job must report to CI passed")
+    windows = ci["native-windows"]
+    for name in WINDOWS_PSEC:
+        part = ci[name]
+        if (part["needs"] != "changes" or part["if"] != windows["if"]
+                or part["runs-on"] != "windows-11-arm" or part["env"]["WINDOWS_SUITE"] != "psec"
+                or part["env"]["FEATURE_MODE"] != "all-features"):
+            raise ValueError(f"{name} must run independently on Windows 11 ARM64 with all features")
     for job in ("java-binding", "python-binding", "cli-build", "cli-packages"):
+        for name in ("native-windows", *WINDOWS_PSEC):
+            if name not in ci[job]["needs"] or f"needs.{name}.result == 'success'" not in ci[job]["if"]:
+                raise ValueError(f"{job} must wait for {name} and require success when Windows is selected")
         for status in ("failure", "cancelled", "abandoned"):
             if f"!contains(needs.*.result, '{status}')" not in ci[job]["if"]:
                 raise ValueError(f"{job} must stop after a dependency reports {status}")

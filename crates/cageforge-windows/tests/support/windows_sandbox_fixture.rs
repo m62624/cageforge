@@ -91,7 +91,10 @@ fn main() -> ExitCode {
         }
         #[cfg(target_os = "windows")]
         Some(argument) if argument == "--nested-cmd" => nested_cmd::run(),
+        Some(argument) if argument == "--tree-reader" => tree_reader(),
+        Some(argument) if argument == "--tree-child" => check_trees(),
         Some(argument) if argument == "--parallel-file-grants" => parallel_file_grants(),
+        Some(argument) if argument == "--project-access" => project_access(),
         Some(argument) if argument == "--file-root-probe" => file_root_probe(),
         Some(argument) if argument == "--directory-listing-probe" => directory_listing_probe(),
         Some(argument) if argument == "--process-broker-child" => process_broker_child(),
@@ -104,6 +107,63 @@ fn main() -> ExitCode {
             eprintln!("cageforge-windows-test-fixture: {error}");
             ExitCode::from(1)
         }
+    }
+}
+
+fn check_trees() -> Result<(), String> {
+    let mut args = std::env::args_os().skip(2);
+    let count = args
+        .next()
+        .and_then(|arg| arg.to_str()?.parse::<usize>().ok())
+        .ok_or("missing tree count")?;
+    let files = args.map(PathBuf::from).collect::<Vec<_>>();
+    if files.len() != 3 || !matches!(count, 1 | 2) {
+        return Err("invalid tree fixture".into());
+    }
+    for (index, file) in files.iter().enumerate() {
+        match std::fs::read_to_string(file) {
+            Ok(text) if index < count && text == index.to_string() => {}
+            Err(err) if index >= count && err.kind() == std::io::ErrorKind::PermissionDenied => {}
+            other => return Err(format!("trees {count}, read {index}: {other:?}")),
+        }
+        match std::fs::OpenOptions::new().write(true).open(file) {
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {}
+            other => return Err(format!("trees {count}, write {index}: {other:?}")),
+        }
+    }
+    Ok(())
+}
+
+// A waiting parent must retain its original rights for children started later.
+fn tree_reader() -> Result<(), String> {
+    let mut signal = [0];
+    let mut input = std::io::stdin().lock();
+    loop {
+        input.read_exact(&mut signal).map_err(|e| e.to_string())?;
+        match signal[0] {
+            0 => return Ok(()),
+            1 => check_trees()?,
+            2 => {
+                // Keep the parent's control pipe private. Windows Server can
+                // deny access to NUL even when the child may read its files.
+                let result =
+                    std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+                        .arg("--tree-child")
+                        .args(std::env::args_os().skip(2))
+                        .stdin(std::process::Stdio::piped())
+                        .status()
+                        .map_err(|e| e.to_string())?;
+                if !result.success() {
+                    return Err(format!("tree child: {result}"));
+                }
+            }
+            _ => return Err("invalid tree signal".into()),
+        }
+        let mut output = std::io::stdout().lock();
+        output
+            .write_all(&signal)
+            .and_then(|()| output.flush())
+            .map_err(|e| e.to_string())?;
     }
 }
 
@@ -185,6 +245,36 @@ fn directory_listing_probe() -> Result<(), String> {
     Ok(())
 }
 
+fn project_access() -> Result<(), String> {
+    let mut args = std::env::args_os().skip(2);
+    let path = args.next().ok_or("missing path")?;
+    let mode = args.next().ok_or("missing check")?;
+    let contents = std::fs::read(&path).map_err(|e| format!("read {path:?}: {e}"))?;
+    match mode.to_str() {
+        Some("append") if contents == b"original" => std::fs::OpenOptions::new()
+            .append(true)
+            .open(path)
+            .and_then(|mut f| f.write_all(b"-written"))
+            .map_err(|e| e.to_string()),
+        Some("reader") if contents == b"original-written" => require_append_denied(&path),
+        Some("read-only") => {
+            require_append_denied(&path)?;
+            std::io::stdout()
+                .write_all(&contents)
+                .map_err(|e| e.to_string())
+        }
+        _ => Err("unexpected project file or check".into()),
+    }
+}
+
+fn require_append_denied(path: &std::ffi::OsStr) -> Result<(), String> {
+    match std::fs::OpenOptions::new().append(true).open(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Ok(()),
+        Err(e) => Err(format!("expected append denial for {path:?}: {e}")),
+        Ok(_) => Err(format!("unexpected append access to {path:?}")),
+    }
+}
+
 fn file_root_probe() -> Result<(), String> {
     let file = PathBuf::from(std::env::args_os().nth(2).ok_or("missing file path")?);
     let sibling = PathBuf::from(std::env::args_os().nth(3).ok_or("missing sibling path")?);
@@ -228,6 +318,13 @@ fn file_root_probe() -> Result<(), String> {
 fn run() -> Result<(), String> {
     let mode = environment(MODE)?.to_string_lossy().into_owned();
     match mode.as_str() {
+        // Preserve the native argument boundaries, including argv[0] and empty strings.
+        #[cfg(target_os = "windows")]
+        "echo-argv" => serde_json::to_writer(
+            std::io::stdout().lock(),
+            &std::env::args_os().collect::<Vec<_>>(),
+        )
+        .map_err(|error| error.to_string()),
         "denied-read" => denied_read(),
         #[cfg(target_os = "windows")]
         "schannel" => check_schannel_client(),

@@ -6,6 +6,7 @@ authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
 description = "Command-line tool for running untrusted programs in Cageforge sandboxes"
+homepage = "https://github.com/m62624/cageforge/tree/main/crates/cageforge-cli"
 repository.workspace = true
 readme = "README.md"
 keywords = ["sandbox", "security", "cli", "process", "isolation"]
@@ -23,22 +24,22 @@ license = false
 eula = false
 
 [package.metadata.dist]
+include = ["../../THIRD_PARTY_NOTICES.md"]
 dist = true
 all-features = true
 
 [features]
 default = ["config", "download-helpers"]
 download-helpers = ["cageforge/download-helpers"]
-config = ["cageforge/config", "dep:tempfile"]
+config = ["cageforge/config"]
 linux-bundled-bubblewrap = ["config", "cageforge/linux-bundled-bubblewrap"]
 
 [dependencies]
-anstream.workspace = true
+anstream = "1.0.1"
 cageforge = { workspace = true, features = ["embedded-helpers"] }
 clap.workspace = true
 serde_json.workspace = true
-tempfile = { workspace = true, optional = true }
-terminal_size.workspace = true
+terminal_size = "0.4.4"
 thiserror.workspace = true
 
 [dev-dependencies]

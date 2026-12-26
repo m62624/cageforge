@@ -110,6 +110,9 @@ class Selection(unittest.TestCase):
                     self.assertEqual(f"{arch}-{suffix}" in {r["target"] for r in targets}, system in systems)
             jobs = result["required"]
             self.assertIn("workspace", jobs)
+            for job in ("native-windows", "windows-psec-setup", "windows-psec-backend",
+                        "windows-psec-integration"):
+                self.assertEqual(job in jobs, "windows" in systems)
             for job in ("java-linux-qemu", "python-linux-qemu", "linux-arm64-trace",
                         "native-linux-offline-unix", "native-linux-arm64", "linux-bwrap-resources"):
                 self.assertEqual(job in jobs, "linux" in systems)

@@ -10,9 +10,15 @@ final class NativeBridge {
             String profile,
             String currentDirectory,
             String nativeDirectory,
-            String minimalDirectory,
-            long grant,
-            long request);
+            String minimalDirectory);
+
+    static native String nativeTemplateToml(String name);
+
+    static native String nativeProfileDescription(String toml, String profile);
+
+    static native String nativeConfigToml(
+            String[] paths, String[] accesses, String system, String[] systemPaths,
+            String temp, String description, String backend, boolean osPipes, boolean osSockets);
 
     static native String[] nativeProfileNames(String toml);
 
@@ -52,27 +58,38 @@ final class NativeBridge {
 
     static native void nativeClosePermissionRequest(long request);
 
-    static native long nativeRequestPermissionEscalation(
-            long runtime, String[] filesystem, String[] network, String reason);
+    static native long nativeApprovePermissionRequest(long request, String scope);
 
-    static native String nativePermissionEscalationJson(long escalation);
+    static native long nativeAccessRequest(
+            long runtime, String[] argv, String[] filesystem, String[] network, String reason);
 
-    static native String nativePermissionEscalationReason(long escalation);
+    static native String[] nativeAccessFields(long request, int field);
 
-    static native String[] nativePermissionEscalationFilesystem(long escalation);
+    static native boolean nativeCanRemember(long request);
 
-    static native String[] nativePermissionEscalationNetwork(long escalation);
+    static native String nativeLaunchScope(long grant);
 
-    static native void nativeClosePermissionEscalation(long escalation);
+    static native long nativeNarrow(long request, String[] filesystem, String[] network);
 
-    static native long nativeApprovePermissionRequest(long request, String scope, long expiresAt);
+    static native long nativeWithExpiry(long request, long expiresAt);
 
-    static native long nativeApprovePermissionEscalation(
-            long escalation,
-            String[] filesystem,
-            String[] network,
-            String scope,
-            long expiresAt);
+    static native long nativeApproveAccess(long request, String scope);
+
+    static native void nativeExtend(long runtime, long grant);
+
+    static native long nativeSpawn(long request, long grant, String log);
+
+    static native Output nativeRun(long request, long grant);
+
+    static native boolean nativeSessionIdle(long runtime, long timeoutMillis);
+
+    static native void nativeSessionClose(long runtime, long timeoutMillis);
+
+    static native void nativeFreeAccess(long handle);
+
+    static native long nativeGetAccess(long store, long request);
+
+    static native void nativePutAccess(long store, long grant, long request);
 
     static native String nativePermissionGrantRequestDigest(long grant);
 
@@ -98,10 +115,11 @@ final class NativeBridge {
 
     static native void nativeClosePermissionStore(long store);
 
-    static native long nativeLaunch(long runtime, String[] argv, String diagnosticLog);
+    static native long nativeStartSession(long runtime);
 
-    static native long nativeLaunchEscalated(
-            long runtime, long escalation, long grant, String[] argv, String diagnosticLog);
+    static native void nativeShutdownSession(long runtime);
+
+    static native long nativeLaunch(long runtime, String[] argv, String diagnosticLog);
 
     static native void nativeClosedProcessError();
 
@@ -133,11 +151,16 @@ final class NativeBridge {
 
     static native void nativeCloseProcess(long process);
 
-    static native void nativeWindowsInstall(String nativeDirectory);
+    static native void nativeWindowsInstall(String nativeDirectory, String target);
 
-    static native int nativeWindowsStatus(String nativeDirectory);
+    static native String[] nativeWindowsSetupStatus(
+            String nativeDirectory, String backend, boolean usesProxy);
 
     static native void nativeWindowsVerify(String nativeDirectory);
+
+    static native String[] nativeWindowsStats(String nativeDirectory);
+
+    static native String[] nativeWindowsPrune(String nativeDirectory, String project, boolean all, boolean dryRun);
 
     static native void nativeWindowsUninstall(String nativeDirectory);
 }

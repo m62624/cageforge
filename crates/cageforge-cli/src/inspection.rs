@@ -7,8 +7,7 @@
 mod host {
     use super::{CliError, MessageStyle, native_config, probe_program};
     use cageforge::{
-        BubblewrapOrigin, Config, GatewayConfig, LinuxBackend, ResourceDirectorySource,
-        SandboxRuntime,
+        BubblewrapOrigin, Config, GatewayConfig, LinuxBackend, ResourceDirectorySource, Sandbox,
     };
     use std::io::Write;
 
@@ -17,6 +16,8 @@ mod host {
     }
 
     pub(super) fn diagnose(out: &mut impl Write) -> Result<(), CliError> {
+        // The version is useful even before the user prepares the helpers.
+        write_abi(out, landlock_abi())?;
         let backend = LinuxBackend::new(super::inspect_config(out)?)?;
         writeln!(
             out,
@@ -55,28 +56,126 @@ mod host {
         )?;
         let actions = std::fs::read_to_string("/proc/sys/kernel/seccomp/actions_avail")?;
         writeln!(out, "Seccomp actions: {}", actions.trim())?;
-        // Preparation probes the actual Landlock socket right, even on a backport.
-        let profile = Config::from_toml(include_str!("../assets/linux-doctor.toml"))?
-            .resolve_for_platform("probe", cageforge::PlatformId::Linux)?;
-        let runtime = SandboxRuntime::from_profile(&profile, &std::env::current_dir()?, None)?;
-        let support = runtime.plan(vec![probe_program()?])?.check(&backend);
-        match support {
-            Ok(()) => writeln!(
+        // Test both policies through the backend. A version number cannot
+        // establish support for a specific right, including on backports.
+        let config = Config::from_toml(include_str!("../assets/linux-doctor.toml"))?;
+        let cwd = std::env::current_dir()?;
+        let plan = |name| -> Result<_, CliError> {
+            let profile = config.resolve_for_platform(name, cageforge::PlatformId::Linux)?;
+            Ok(Sandbox::from_profile(&profile, &cwd, None)?.plan(vec![probe_program()?])?)
+        };
+        plan("offline")?.check(&backend)?;
+        offline_report(out, plan("probe")?.check(&backend))
+    }
+
+    // Linux UAPI on the two supported LP64 targets (asm-generic and x86-64).
+    // The CLI only reads the version. All enforcement stays in cageforge-linux.
+    #[cfg(all(
+        target_pointer_width = "64",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    #[allow(unsafe_code)]
+    fn landlock_abi() -> Option<u32> {
+        use std::ffi::c_long;
+        const SYS_LANDLOCK_CREATE_RULESET: c_long = 444;
+        const LANDLOCK_CREATE_RULESET_VERSION: c_long = 1;
+        unsafe extern "C" {
+            fn syscall(number: c_long, ...) -> c_long;
+        }
+        // SAFETY: the version query takes a null attribute and size zero. The kernel
+        // returns the ABI number or an error, never a ruleset descriptor.
+        let result = unsafe {
+            syscall(
+                SYS_LANDLOCK_CREATE_RULESET,
+                std::ptr::null::<u8>(),
+                0_usize,
+                LANDLOCK_CREATE_RULESET_VERSION,
+            )
+        };
+        u32::try_from(result).ok().filter(|abi| *abi > 0)
+    }
+
+    #[cfg(not(all(
+        target_pointer_width = "64",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )))]
+    fn landlock_abi() -> Option<u32> {
+        None
+    }
+
+    fn write_abi(out: &mut impl Write, abi: Option<u32>) -> std::io::Result<()> {
+        match abi {
+            Some(version) => writeln!(out, "Landlock ABI: {version}"),
+            None => writeln!(out, "Landlock ABI: unavailable"),
+        }
+    }
+
+    fn offline_report(
+        out: &mut impl Write,
+        sockets: Result<(), cageforge::SandboxExecutionError>,
+    ) -> Result<(), CliError> {
+        let available = MessageStyle::Success.paint("available");
+        writeln!(out, "Offline networking (IP blocked): {available}")?;
+        if let Err(error) = sockets {
+            if !matches!(&error, cageforge::SandboxExecutionError::Prepare { source }
+                if matches!(source.downcast_ref::<cageforge::LinuxBackendError>(),
+                    Some(cageforge::LinuxBackendError::OfflineUnixSocketUnavailable { .. })))
+            {
+                return Err(error.into());
+            }
+            let report = cageforge::native_diagnostic_report(&error);
+            writeln!(
                 out,
                 "Offline Unix sockets (optional): {}",
-                MessageStyle::Success.paint("available")
-            )?,
-            Err(error) => {
-                let report = cageforge::native_diagnostic_report(&error);
-                writeln!(
-                    out,
-                    "Offline Unix sockets (optional): {}",
-                    MessageStyle::Attention.paint("unavailable")
-                )?;
-                writeln!(out, "  {}", report.message)?;
-            }
+                MessageStyle::Attention.paint("unavailable")
+            )?;
+            writeln!(out, "  {}", report.message)?;
+        } else {
+            writeln!(out, "Offline Unix sockets (optional): {available}")?;
+            writeln!(out, "  Socket enforcement: Landlock (RESOLVE_UNIX)")?;
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use cageforge::{LinuxBackendError, SandboxExecutionError};
+        use std::io;
+
+        #[test]
+        fn offline_capabilities() {
+            let mut text = Vec::new();
+            for (abi, supported) in [
+                (Some(6), false),
+                (Some(9), true),
+                (None, false),
+                (Some(6), true),
+                (Some(11), false),
+            ] {
+                let result = if supported {
+                    Ok(())
+                } else {
+                    Err(SandboxExecutionError::Prepare {
+                        source: Box::new(LinuxBackendError::OfflineUnixSocketUnavailable {
+                            source: io::ErrorKind::Unsupported.into(),
+                        }),
+                    })
+                };
+                write_abi(&mut text, abi).unwrap();
+                offline_report(&mut anstream::StripStream::new(&mut text), result).unwrap();
+                text.push(b'\n');
+            }
+            insta::assert_snapshot!(String::from_utf8(text).unwrap());
+        }
+
+        #[test]
+        fn unrelated_prepare_errors_fail_doctor() {
+            let error = SandboxExecutionError::Prepare {
+                source: Box::new(io::Error::other("unexpected prepare failure")),
+            };
+            assert!(offline_report(&mut io::sink(), Err(error)).is_err());
+        }
     }
 }
 
@@ -110,17 +209,56 @@ mod host {
     };
     use std::io::Write;
 
-    pub(super) fn backend(gateway: GatewayConfig) -> Result<WindowsBackend, CliError> {
-        Ok(WindowsBackend::new(native_config(gateway)?)?)
+    pub(super) fn backend(
+        gateway: GatewayConfig,
+        mode: cageforge::WindowsBackendMode,
+    ) -> Result<WindowsBackend, CliError> {
+        Ok(WindowsBackend::new(
+            native_config(gateway)?.with_backend(mode),
+        )?)
     }
 
-    pub(super) fn diagnose(out: &mut impl Write, human: bool) -> Result<(), CliError> {
+    pub(super) fn diagnose(
+        out: &mut impl Write,
+        human: bool,
+        mode: cageforge::WindowsBackendMode,
+        has_globs: bool,
+    ) -> Result<(), CliError> {
+        writeln!(out, "Requested backend: {mode:?}")?;
+        let support = WindowsBackend::probe_mxc_support();
+        match &support {
+            Ok(status) => writeln!(
+                out,
+                "MXC: {}",
+                status.legacy_reason().unwrap_or("available")
+            )?,
+            Err(_) => writeln!(out, "MXC: capability check failed")?,
+        }
+        let selected = if mode == cageforge::WindowsBackendMode::Acl {
+            Ok(mode)
+        } else {
+            support.and_then(|s| s.select(mode))
+        };
+        if let Ok(selected) = &selected {
+            writeln!(out, "Selected backend: {selected:?}")?;
+        }
         // An installed pair can work without a local cache. Inspect both,
         // without opening a launch backend or running journal recovery.
-        let cache = Cageforge::helpers().status();
         let setup = WindowsSetup::new(WindowsSetupConfig::new())
             .status()
             .and_then(WindowsSetupDetails::try_from);
+        let offer_mxc = matches!(selected, Ok(cageforge::WindowsBackendMode::Mxc)) && !has_globs;
+        if let Err(cageforge::WindowsSetupError::LegacyAcl) = &setup {
+            writeln!(out, "Windows setup: legacy ACL installation")?;
+            if human {
+                writeln!(
+                    out,
+                    "{}",
+                    crate::helper_advice::legacy_setup_hint(offer_mxc)
+                )?;
+            }
+        }
+        let cache = Cageforge::helpers().status();
         match &cache {
             Ok(HelperStatus::Verified(set)) => crate::helpers::show_verified(out, set)?,
             Ok(HelperStatus::Missing(_)) => {
@@ -138,17 +276,40 @@ mod host {
             }
             Err(_) => writeln!(out, "Helper cache: verification failed")?,
         }
-        if setup.is_ok() {
-            writeln!(
-                out,
-                "Windows setup and pinned runner resources: {}",
-                MessageStyle::Success.paint("OK")
-            )?;
-        } else {
-            writeln!(out, "Windows setup: verification failed")?;
+        use cageforge::WindowsSetupError;
+        match &setup {
+            Ok(details) => {
+                writeln!(out, "Installed backends: {:?}", details.backends())?;
+                writeln!(
+                    out,
+                    "Windows setup and pinned runner resources: {}",
+                    MessageStyle::Success.paint("OK")
+                )?;
+            }
+            Err(WindowsSetupError::LegacyAcl) => {} // Already explained above.
+            Err(WindowsSetupError::Missing { .. }) => writeln!(out, "Windows setup: missing")?,
+            Err(_) => writeln!(out, "Windows setup: verification failed")?,
         }
+        // Finish the report before propagating a helper or installation error.
+        out.flush()?;
         cache?;
-        setup?;
+        if selected? == cageforge::WindowsBackendMode::Acl {
+            if !setup?.backends().includes_acl() {
+                return Err(WindowsSetupError::BackendMissing { backend: "acl" }.into());
+            }
+        } else {
+            if let Err(error) = setup
+                && !matches!(
+                    error,
+                    WindowsSetupError::Missing { .. } | WindowsSetupError::LegacyAcl
+                )
+            {
+                return Err(error.into());
+            }
+            if has_globs {
+                return Err(cageforge::WindowsBackendError::MxcGlobUnsupported.into());
+            }
+        }
         match WindowsBackend::probe_proxy_support() {
             Ok(()) => writeln!(
                 out,
@@ -168,16 +329,25 @@ mod host {
 use std::ffi::OsString;
 use std::io::{self, Write};
 
-use cageforge::{Cageforge, FilesystemTarget, LaunchPlan, Preset, SandboxRuntime};
+use cageforge::{
+    Access, CONFIG_TEMPLATES, Cageforge, FilesystemTarget, LaunchPlan, Sandbox, SystemPaths, Temp,
+};
 
 use crate::presentation::{MessageStyle, Presentation};
 use crate::{CliError, ProfileCommand, RunArgs};
 
-fn preset(name: &str) -> Result<Preset, CliError> {
-    Preset::ALL
-        .into_iter()
-        .find(|item| item.name() == name)
+fn template(name: &str) -> Result<(&'static str, &'static str), CliError> {
+    CONFIG_TEMPLATES
+        .iter()
+        .copied()
+        .find(|(key, _)| *key == name)
         .ok_or(CliError::InvalidOptions)
+}
+
+fn template_description(document: &str) -> Result<String, CliError> {
+    let config = cageforge::Config::from_toml(document)?;
+    let profile = config.resolve_default()?;
+    Ok(profile.description().unwrap_or_default().to_owned())
 }
 
 pub(crate) fn profile(
@@ -185,45 +355,30 @@ pub(crate) fn profile(
     presentation: &Presentation,
 ) -> Result<i32, CliError> {
     let mut out = presentation.terminal_stdout().lock();
-    let Some(command) = command else {
-        return crate::saved::overview(&mut out);
-    };
-    match command {
-        ProfileCommand::Save {
-            path,
-            name,
-            replace,
-        } => {
-            crate::saved::save(&mut out, &path, name.as_deref(), replace)?;
-        }
-        ProfileCommand::List {
-            saved: true,
-            limit,
-            after,
-        } => {
-            crate::saved::list(&mut out, limit, after.as_deref())?;
-        }
-        ProfileCommand::List { saved: false, .. } => {
-            for item in Preset::ALL {
+    match command.unwrap_or(ProfileCommand::List) {
+        ProfileCommand::List => {
+            for (name, document) in CONFIG_TEMPLATES {
+                let description = template_description(document)?;
                 writeln!(
                     out,
                     "{} {}",
-                    MessageStyle::Info.paint(&format!("{:<12}", item.name())),
-                    item.description()
+                    MessageStyle::Info.paint(&format!("{name:<16}")),
+                    description
                 )?;
             }
         }
         ProfileCommand::Show { name } => {
-            let item = preset(&name)?;
+            let (name, document) = template(&name)?;
+            let description = template_description(document)?;
             writeln!(
                 out,
                 "{} · {}\n\n{}",
-                MessageStyle::Info.paint(item.name()),
-                item.description(),
-                item.toml()
+                MessageStyle::Info.paint(name),
+                description,
+                document
             )?;
         }
-        ProfileCommand::Export { name } => write!(out, "{}", preset(&name)?.toml())?,
+        ProfileCommand::Export { name } => write!(out, "{}", template(&name)?.1)?,
     }
     Ok(0)
 }
@@ -233,26 +388,68 @@ pub(crate) fn has_overrides(args: &RunArgs) -> bool {
     if args.windows_os_pipes || args.windows_os_sockets {
         return true;
     }
-    args.preset.is_some()
+    args.system.is_some()
+        || !args.system_path.is_empty()
+        || args.temp.is_some()
+        || !args.deny.is_empty()
         || !args.read.is_empty()
-        || !args.write.is_empty()
+        || !args.read_write.is_empty()
         || !args.net.is_empty()
         || !args.env.is_empty()
 }
 
-pub(crate) fn builtin(args: &RunArgs) -> Result<SandboxRuntime, CliError> {
-    let selected = args
-        .preset
-        .as_deref()
-        .map(preset)
-        .transpose()?
-        .unwrap_or(Preset::ReadOnly);
-    let mut builder = Cageforge::builder().preset(selected);
-    for path in &args.read {
-        builder = builder.read(path);
-    }
-    for path in &args.write {
-        builder = builder.write(path);
+#[cfg(target_os = "windows")]
+pub(crate) fn backend_mode(value: &str) -> Result<cageforge::WindowsBackendMode, CliError> {
+    cageforge::WindowsBackendMode::named(value).ok_or(CliError::InvalidOptions)
+}
+
+pub(crate) fn builtin(args: &RunArgs) -> Result<Sandbox, CliError> {
+    let system = if !args.system_path.is_empty() {
+        SystemPaths::custom(&args.system_path)
+    } else if args.system.as_deref() == Some("minimal") {
+        SystemPaths::Minimal
+    } else {
+        SystemPaths::Standard
+    };
+    let temp = if args.temp.as_deref() == Some("private") {
+        Temp::Private
+    } else {
+        Temp::Disabled
+    };
+    let mut builder = Cageforge::builder()
+        .system(system)
+        .temp(temp)
+        .paths(&args.read, Access::Read)
+        .paths(&args.read_write, Access::ReadWrite)
+        .paths(&args.deny, Access::Deny);
+    #[cfg(target_os = "windows")]
+    {
+        let mode = args
+            .windows_backend
+            .as_deref()
+            .map(backend_mode)
+            .transpose()?
+            .unwrap_or_default();
+        let has_pattern = args
+            .read
+            .iter()
+            .chain(&args.read_write)
+            .chain(&args.deny)
+            .chain(&args.system_path)
+            .any(|path| {
+                path.components().any(|part| match part {
+                    std::path::Component::Normal(name) => {
+                        name.to_string_lossy().contains(['*', '?'])
+                    }
+                    _ => false,
+                })
+            });
+        if has_pattern
+            && cageforge::WindowsBackend::select_mode(mode)? == cageforge::WindowsBackendMode::Mxc
+        {
+            return Err(cageforge::WindowsBackendError::MxcGlobUnsupported.into());
+        }
+        builder = builder.windows_backend(mode);
     }
     for domain in &args.net {
         builder = builder.net(domain);
@@ -276,11 +473,12 @@ pub(crate) fn builtin(args: &RunArgs) -> Result<SandboxRuntime, CliError> {
 pub(crate) fn probe_program() -> Result<OsString, CliError> {
     #[cfg(target_os = "windows")]
     {
-        Ok(
-            crate::execution::platform_minimal_root(&std::env::current_dir()?)?
-                .join("cmd.exe")
-                .into_os_string(),
-        )
+        Ok(cageforge::windows_runtime_roots()
+            .into_iter()
+            .next()
+            .ok_or(CliError::WindowsSystemRootUnavailable)?
+            .join("cmd.exe")
+            .into_os_string())
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -288,30 +486,91 @@ pub(crate) fn probe_program() -> Result<OsString, CliError> {
     }
 }
 
+/// Show only metadata here. Do not resolve other profiles or print command values.
+pub(crate) fn profile_overview(
+    config: &cageforge::Config,
+    platform: cageforge::PlatformId,
+    presentation: &Presentation,
+) -> Result<(), CliError> {
+    let mut out = presentation.terminal_stdout().lock();
+    let default = config.default_profile_name();
+    writeln!(out, "{}", MessageStyle::Info.paint("Profiles"))?;
+    for (name, text) in config.profile_descriptions(Some(platform)) {
+        write!(out, "  {name}")?;
+        if default == Some(name) {
+            write!(out, " (default)")?;
+        }
+        if let Some(text) = text.filter(|s| !s.trim().is_empty()) {
+            write!(out, "  {text}")?;
+        }
+        writeln!(out)?;
+    }
+    if default.is_none() {
+        writeln!(
+            out,
+            "Select a profile with --profile NAME or set default_profile in the TOML file."
+        )?;
+    } else {
+        writeln!(out)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn explain(
     plan: &LaunchPlan,
+    request: Option<&cageforge::LaunchRequest>,
     policy_only: bool,
-    source: Option<&cageforge::ProfileSourceContext>,
-    preset_name: Option<&str>,
+    source: Option<&cageforge::ResolvedProfile>,
     presentation: &Presentation,
 ) -> Result<i32, CliError> {
     let mut out = presentation.terminal_stdout().lock();
     let label = MessageStyle::Info.paint("Source");
-    if let Some(source) = source {
+    if let Some(profile) = source {
+        let source = profile.source_context();
         write!(out, "{label}        TOML profile {:?}", source.profile())?;
         if let Some(path) = source.config_path() {
             write!(out, " in {path:?}")?;
         }
         writeln!(out)?;
+        if let Some(text) = profile.description().filter(|s| !s.trim().is_empty()) {
+            writeln!(out, "{}   {text}", MessageStyle::Info.paint("Description"))?;
+        }
     } else {
-        writeln!(
-            out,
-            "{label}        Built-in preset {:?}",
-            preset_name.unwrap_or(Preset::ReadOnly.name())
-        )?;
+        writeln!(out, "{label}        Command line")?;
     }
-    describe(out, plan, policy_only)?;
+    #[cfg(target_os = "windows")]
+    writeln!(
+        out,
+        "Windows backend  {:?} ({:?})",
+        cageforge::WindowsBackend::select_mode(plan.windows_backend())?,
+        plan.windows_backend()
+    )?;
+    describe(&mut out, plan, policy_only)?;
+    if let Some(request) = request {
+        describe_request(&mut out, request)?;
+    }
     Ok(0)
+}
+
+pub(crate) fn describe_request(
+    mut out: impl Write,
+    request: &cageforge::LaunchRequest,
+) -> io::Result<()> {
+    writeln!(out, "Approval required for this command.")?;
+    if let Some(reason) = request.reason() {
+        writeln!(out, "Reason        {reason}")?;
+    }
+    for cap in request.additional().filesystem() {
+        let access = match cap.operation() {
+            cageforge::FilesystemOperation::Write => "ReadWrite",
+            _ => "Read",
+        };
+        writeln!(out, "Requested     {access} {:?}", cap.path())?;
+    }
+    for cap in request.additional().network() {
+        writeln!(out, "Requested     Network {:?}", cap.endpoint())?;
+    }
+    Ok(())
 }
 
 fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Result<()> {
@@ -332,7 +591,7 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
         writeln!(out)?;
     }
     for root in context.workspace_roots() {
-        writeln!(out, "Workspace     {root:?}")?;
+        writeln!(out, "Path base     {root:?}")?;
     }
     if let Some(cwd) = command.working_directory().or(context.current_directory()) {
         writeln!(out, "Directory     {cwd:?}")?;
@@ -345,18 +604,10 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
         env.filters().len()
     )?;
     writeln!(out, "Stdin         {:?}", command.stdio().stdin())?;
+    writeln!(out, "System files  {:?}", plan.system())?;
+    writeln!(out, "Temp          {:?}", plan.temp())?;
     let approval = plan.approval().mode();
     writeln!(out, "Approval      {approval:?}")?;
-    if matches!(
-        approval,
-        cageforge::PermissionMode::OnDemand | cageforge::PermissionMode::PreflightAndOnDemand
-    ) {
-        writeln!(
-            out,
-            "  {} On-demand approval needs a host application. CLI run and check cannot use this profile.",
-            MessageStyle::Attention.paint("Preview only.")
-        )?;
-    }
     let label = MessageStyle::Info.paint("Network");
     writeln!(
         out,
@@ -459,11 +710,21 @@ pub(crate) fn native_config(
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) fn check(
     plan: &LaunchPlan,
+    request: Option<&cageforge::LaunchRequest>,
     policy_only: bool,
     presentation: &Presentation,
 ) -> Result<i32, CliError> {
-    let backend = host::backend(plan.gateway().clone())?;
-    plan.check(&backend)?;
+    let backend = host::backend(
+        plan.gateway().clone(),
+        #[cfg(target_os = "windows")]
+        plan.windows_backend(),
+    )?;
+    if let Some(request) = request {
+        request.check(&backend)?;
+        describe_request(presentation.terminal_stdout().lock(), request)?;
+    } else {
+        plan.check(&backend)?;
+    }
     let scope = if policy_only {
         "policy (system program probe)"
     } else {
@@ -478,7 +739,21 @@ pub(crate) fn check(
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-pub(crate) fn doctor(presentation: &Presentation) -> Result<i32, CliError> {
+pub(crate) fn doctor(
+    presentation: &Presentation,
+    args: &crate::cli::DoctorArgs,
+) -> Result<i32, CliError> {
+    let profile = if let Some(path) = &args.config {
+        let config = cageforge::Config::from_file_reported(path)?;
+        let platform = cageforge::PlatformId::current().map_err(cageforge::PreflightError::from)?;
+        match &args.profile {
+            Some(name) => config.resolve_for_platform(name, platform),
+            None => config.resolve_default_for_platform(platform),
+        }
+        .map_err(|e| config.report_error(e))?
+    } else {
+        cageforge::Config::from_toml("[profiles.default]")?.resolve("default")?
+    };
     let mut out = presentation.terminal_stdout().lock();
     writeln!(
         out,
@@ -486,10 +761,26 @@ pub(crate) fn doctor(presentation: &Presentation) -> Result<i32, CliError> {
         std::env::consts::OS,
         std::env::consts::ARCH
     )?;
+    writeln!(out, "System files: {:?}", profile.system())?;
+    writeln!(out, "Temp: {:?}", profile.temp())?;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     host::diagnose(&mut out)?;
     #[cfg(target_os = "windows")]
-    host::diagnose(&mut out, presentation.is_human())?;
+    host::diagnose(
+        &mut out,
+        presentation.is_human(),
+        args.windows_backend
+            .as_deref()
+            .map(backend_mode)
+            .transpose()?
+            .unwrap_or(profile.windows_backend()),
+        profile
+            .policy()
+            .filesystem()
+            .entries()
+            .iter()
+            .any(|rule| matches!(rule.target(), FilesystemTarget::Glob(_))),
+    )?;
     writeln!(
         out,
         "Backend checks complete. Each launch still requires native policy validation."
@@ -498,12 +789,25 @@ pub(crate) fn doctor(presentation: &Presentation) -> Result<i32, CliError> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-pub(crate) fn check(_: &LaunchPlan, _: bool, presentation: &Presentation) -> Result<i32, CliError> {
-    doctor(presentation)
+pub(crate) fn check(
+    _: &LaunchPlan,
+    _: Option<&cageforge::LaunchRequest>,
+    _: bool,
+    presentation: &Presentation,
+) -> Result<i32, CliError> {
+    unsupported_platform(presentation)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-pub(crate) fn doctor(_: &Presentation) -> Result<i32, CliError> {
+pub(crate) fn doctor(
+    presentation: &Presentation,
+    _: &crate::cli::DoctorArgs,
+) -> Result<i32, CliError> {
+    unsupported_platform(presentation)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn unsupported_platform(_: &Presentation) -> Result<i32, CliError> {
     Err(cageforge::NativeSandboxError::UnsupportedPlatform {
         target_os: std::env::consts::OS,
     }

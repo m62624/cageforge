@@ -40,7 +40,7 @@ pub enum LinuxBackendError {
     NativeHelpers(#[from] crate::HelperError),
     /// The host could not create a ruleset for offline pathname socket connections.
     #[error(
-        "offline Unix socket grants require Linux Landlock ABI 9 or later with pathname socket enforcement enabled: {source}"
+        "offline Unix socket grants require Landlock RESOLVE_UNIX (introduced in ABI 9): {source}"
     )]
     OfflineUnixSocketUnavailable {
         /// Native ruleset creation failure.
@@ -531,14 +531,6 @@ pub enum LinuxBackendError {
     BoundaryOwnedByRecovery,
 }
 
-/// Invalid Linux backend construction settings.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum LinuxBackendConfigError {
-    /// A zero default timeout would make default-timed commands expire immediately.
-    #[error("default command timeout must be greater than zero")]
-    ZeroDefaultTimeout,
-}
-
 /// Origin of the actual launcher used in a compatibility check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BubblewrapOrigin {
@@ -559,6 +551,14 @@ pub struct GlibcVersion {
     pub minor: u16,
     /// Patch release.
     pub patch: u16,
+}
+
+/// Invalid Linux backend construction settings.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum LinuxBackendConfigError {
+    /// A zero default timeout would make default-timed commands expire immediately.
+    #[error("default command timeout must be greater than zero")]
+    ZeroDefaultTimeout,
 }
 
 impl std::fmt::Display for BubblewrapOrigin {

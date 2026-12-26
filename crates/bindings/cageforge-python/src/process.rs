@@ -2,7 +2,17 @@
 
 //! Process operations and stream ownership while the interpreter is detached.
 
-use super::*;
+use std::sync::Arc;
+
+use cageforge::ProcessAccessError;
+use pyo3::prelude::{Py, PyAny, PyRef, PyResult, Python, pymethods};
+use pyo3::types::PyBytes;
+use pyo3_stub_gen::derive::gen_stub_pymethods;
+
+use super::{
+    ChildState, LaunchWarning, OperationGuard, ProcessCallError, ProcessResult, SandboxProcess,
+};
+use crate::error::process_call_error;
 
 #[derive(Clone, Copy)]
 enum StreamKind {
@@ -279,6 +289,10 @@ fn read_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CageforgeProcessError;
+    use crate::error::process_call_report;
+    use cageforge::BackendDiagnostic;
+    use pyo3::prelude::PyAnyMethods;
     use std::io::{self, Read, Write};
     use std::process::ExitStatus;
     use std::sync::mpsc;

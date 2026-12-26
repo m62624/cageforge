@@ -2,8 +2,26 @@
 
 //! Resolve interrupted descriptor writes and restore managed ACLs in dependency order.
 
-use super::*;
+use std::path::Path;
+
+use cageforge_path::NativePathKey;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
+
+use super::entries::dacl_is_strictly_inherited;
+use super::{
+    AclRestoreBlocker, AclRestoreOutcome, FilesystemAclError, SecurityDescriptor,
+    apply_persisted_dacl, dacl_entry_summary, ntfs, persisted_identity, recreated,
+};
+use crate::ValidatedPathError;
+use crate::capability::state::{
+    CapabilityStateError, ManagedAclObject, ManagedAclParent, PersistedFileIdentity,
+};
+use crate::capability::state_runtime::{
+    AclMutationRecovery, CapabilityStateTransitionError, InheritedAclReleaseRecovery,
+    dacl_fingerprint,
+};
+use crate::capability::store::CapabilityStateSession;
+use crate::filesystem::path::ValidatedPath;
 
 pub(super) fn recover_pending_acl_mutation(
     state: &mut CapabilityStateSession<'_>,
@@ -55,9 +73,19 @@ pub(super) fn recover_pending_inherited_acl_release(
 pub(super) fn restore_managed_acls(
     state: &mut CapabilityStateSession<'_>,
 ) -> Result<(), FilesystemAclError> {
+    restore_selected(state, |_| true)
+}
+
+pub(super) fn restore_selected(
+    state: &mut CapabilityStateSession<'_>,
+    include: impl Fn(&PersistedFileIdentity) -> bool,
+) -> Result<(), FilesystemAclError> {
     let mut ready = Vec::new();
     let mut waiting = std::collections::HashMap::<_, Vec<_>>::new();
-    for object in state.managed_acl_objects() {
+    for object in state
+        .managed_acl_objects()
+        .filter(|object| include(object.identity()))
+    {
         if let Some(parent) = object.restore_parent()
             && state.managed_identity(parent.identity()).is_some()
         {
@@ -329,6 +357,7 @@ fn pending_parent<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capability::state::PersistedDacl;
 
     // Final ACLs alone cannot tell whether a release was written, rolled back
     // and then written again. Exercise the scheduling decision directly.

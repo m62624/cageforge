@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cageforge_policy::{
-    AccessMode, ConnectionAuthorization, DomainAccess, DomainMode, FilesystemDecision,
-    FilesystemMode, FilesystemPolicy, FilesystemRule, FilesystemTarget, LocalIpcEndpoint,
-    LocalNetworkAccess, MissingPathBehavior, NetworkDecision, NetworkMode, NetworkPolicy,
-    PathPattern, PathResolutionContext, PathSelector, PolicyError, ResolvedNetworkTarget,
-    SandboxPolicy, UnixSocketMode, UnixSocketRule,
+    Access, ConnectionAuthorization, DomainAccess, DomainMode, FilesystemDecision, FilesystemMode,
+    FilesystemPolicy, FilesystemRule, FilesystemTarget, LocalIpcEndpoint, LocalNetworkAccess,
+    MissingPathBehavior, NetworkDecision, NetworkMode, NetworkPolicy, PathPattern,
+    PathResolutionContext, PathSelector, PolicyError, ResolvedNetworkTarget, SandboxPolicy,
+    UnixSocketMode, UnixSocketRule,
 };
 use pretty_assertions::assert_eq;
 use std::collections::{BTreeSet, HashSet};
@@ -211,7 +211,7 @@ fn workspace_paths_normalize_current_directory_and_reject_escape() {
 fn special_path_selectors_are_distinct() {
     let selectors = [
         PathSelector::root(),
-        PathSelector::minimal(),
+        PathSelector::runtime(),
         PathSelector::tmpdir(),
         PathSelector::slash_tmp(),
     ];
@@ -220,7 +220,7 @@ fn special_path_selectors_are_distinct() {
     assert_ne!(selectors[0], selectors[1]);
     assert_ne!(selectors[1], selectors[2]);
     assert!(PathSelector::root().is_root_scope());
-    assert!(PathSelector::minimal().is_minimal_scope());
+    assert!(PathSelector::runtime().is_runtime_scope());
     assert!(PathSelector::tmpdir().is_tmpdir_scope());
     assert!(PathSelector::slash_tmp().is_slash_tmp_scope());
     assert!(PathSelector::workspace_root().is_workspace_scope());
@@ -277,7 +277,7 @@ fn unicode_windows_globs_follow_their_native_trait_identity() {
         .expect("valid workspace root");
     let policy = FilesystemPolicy::restricted([FilesystemRule::from_target(
         FilesystemTarget::Glob(pattern),
-        AccessMode::Deny,
+        Access::Deny,
     )
     .expect("valid deny glob")]);
 
@@ -300,7 +300,7 @@ fn absolute_globs_match_windows_verbatim_path_aliases() {
                     PathPattern::absolute(r"\\?\C:\Workspace\Secrets\**")
                         .expect("valid verbatim absolute glob"),
                 ),
-                AccessMode::Deny,
+                Access::Deny,
             )
             .expect("valid deny rule"),
         )
@@ -351,41 +351,32 @@ fn unix_socket_rule_collections_follow_native_path_identity() {
 
 #[test]
 fn access_modes_follow_security_precedence() {
-    assert!(AccessMode::Write.can_read());
-    assert!(AccessMode::Write.can_write());
-    assert!(AccessMode::Read.can_read());
-    assert!(!AccessMode::Read.can_write());
-    assert!(!AccessMode::Deny.can_read());
-    assert!(!AccessMode::Deny.can_write());
+    assert!(Access::ReadWrite.can_read());
+    assert!(Access::ReadWrite.can_write());
+    assert!(Access::Read.can_read());
+    assert!(!Access::Read.can_write());
+    assert!(!Access::Deny.can_read());
+    assert!(!Access::Deny.can_write());
+    assert_eq!(Access::Read.most_restrictive(Access::Deny), Access::Deny);
     assert_eq!(
-        AccessMode::Read.most_restrictive(AccessMode::Deny),
-        AccessMode::Deny
+        Access::Read.most_restrictive(Access::ReadWrite),
+        Access::Read
     );
     assert_eq!(
-        AccessMode::Read.most_restrictive(AccessMode::Write),
-        AccessMode::Read
+        Access::ReadWrite.most_restrictive(Access::Read),
+        Access::Read
     );
     assert_eq!(
-        AccessMode::Write.most_restrictive(AccessMode::Read),
-        AccessMode::Read
+        Access::ReadWrite.most_restrictive(Access::Deny),
+        Access::Deny
     );
-    assert_eq!(
-        AccessMode::Write.most_restrictive(AccessMode::Deny),
-        AccessMode::Deny
-    );
-    assert_eq!(
-        AccessMode::Deny.most_restrictive(AccessMode::Read),
-        AccessMode::Deny
-    );
-    assert_eq!(
-        AccessMode::Read.most_restrictive(AccessMode::Read),
-        AccessMode::Read
-    );
-    assert!(AccessMode::Write.permits(AccessMode::Read));
-    assert!(AccessMode::Write.permits(AccessMode::Write));
-    assert!(AccessMode::Read.permits(AccessMode::Read));
-    assert!(AccessMode::Deny.permits(AccessMode::Deny));
-    assert!(!AccessMode::Read.permits(AccessMode::Write));
+    assert_eq!(Access::Deny.most_restrictive(Access::Read), Access::Deny);
+    assert_eq!(Access::Read.most_restrictive(Access::Read), Access::Read);
+    assert!(Access::ReadWrite.permits(Access::Read));
+    assert!(Access::ReadWrite.permits(Access::ReadWrite));
+    assert!(Access::Read.permits(Access::Read));
+    assert!(Access::Deny.permits(Access::Deny));
+    assert!(!Access::Read.permits(Access::ReadWrite));
 }
 
 #[test]
@@ -412,11 +403,11 @@ fn missing_path_behavior_uses_explicit_conservative_merge() {
 fn filesystem_decisions_keep_external_ownership_distinct_from_deny() {
     assert_eq!(
         FilesystemDecision::Read.as_access_mode(),
-        Some(AccessMode::Read)
+        Some(Access::Read)
     );
     assert_eq!(
         FilesystemDecision::Deny.as_access_mode(),
-        Some(AccessMode::Deny)
+        Some(Access::Deny)
     );
     assert!(FilesystemDecision::ExternallyEnforced.is_externally_enforced());
     assert_eq!(
@@ -474,6 +465,7 @@ fn policy_errors_have_actionable_display_messages() {
 
 #[test]
 fn resolution_context_expands_all_runtime_scopes() {
+    let path = |name: &str| std::path::PathBuf::from(native_path(name));
     let context = PathResolutionContext::new()
         .with_root(native_path("/"))
         .expect("system root")
@@ -487,27 +479,24 @@ fn resolution_context_expands_all_runtime_scopes() {
         .expect("slash tmp")
         .with_current_directory(native_path("/workspace"))
         .expect("current directory");
-    assert_eq!(
-        PathSelector::root().resolve(&context),
-        vec![native_path("/")]
-    );
+    assert_eq!(PathSelector::root().resolve(&context), vec![path("/")]);
     assert_eq!(
         PathSelector::workspace("src")
             .expect("workspace selector")
             .resolve(&context),
-        vec![native_path("/workspace/src")]
+        vec![path("/workspace/src")]
     );
     assert_eq!(
-        PathSelector::minimal().resolve(&context),
-        vec![native_path("/usr/bin")]
+        PathSelector::runtime().resolve(&context),
+        vec![path("/usr/bin")]
     );
     assert_eq!(
         PathSelector::tmpdir().resolve(&context),
-        vec![native_path("/tmp/runtime")]
+        vec![path("/tmp/runtime")]
     );
     assert_eq!(
         PathSelector::slash_tmp().resolve(&context),
-        vec![native_path("/tmp")]
+        vec![path("/tmp")]
     );
     assert_eq!(
         context.current_directory(),
@@ -517,11 +506,11 @@ fn resolution_context_expands_all_runtime_scopes() {
         PathSelector::absolute(native_path("/workspace"))
             .expect("absolute selector")
             .resolve(&context),
-        vec![native_path("/workspace")]
+        vec![path("/workspace")]
     );
-    assert_eq!(context.workspace_roots(), &[native_path("/workspace")]);
-    assert_eq!(context.root_paths(), &[native_path("/")]);
-    assert_eq!(context.minimal_paths(), &[native_path("/usr/bin")]);
+    assert_eq!(context.workspace_roots(), &[path("/workspace")]);
+    assert_eq!(context.root_paths(), &[path("/")]);
+    assert_eq!(context.minimal_paths(), &[path("/usr/bin")]);
     assert_eq!(
         context.tmpdir(),
         Some(Path::new(&native_path("/tmp/runtime")))
@@ -564,9 +553,9 @@ fn path_patterns_validate_and_match_absolute_and_workspace_paths() {
         PathPattern::absolute(native_path("/workspace/**/config.?oml")).expect("absolute glob");
     assert!(absolute.is_absolute());
     let policy = FilesystemPolicy::restricted([
-        FilesystemRule::from_target(FilesystemTarget::Glob(workspace), AccessMode::Deny)
+        FilesystemRule::from_target(FilesystemTarget::Glob(workspace), Access::Deny)
             .expect("deny glob rule"),
-        FilesystemRule::from_target(FilesystemTarget::Glob(absolute), AccessMode::Deny)
+        FilesystemRule::from_target(FilesystemTarget::Glob(absolute), Access::Deny)
             .expect("deny glob rule"),
     ]);
     assert_eq!(
@@ -646,12 +635,12 @@ fn filesystem_globs_support_character_classes_and_ranges() {
         .with_workspace_root(&workspace_root)
         .expect("workspace root");
     let policy = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
-        FilesystemRule::workspace_glob("Secrets/[a-z][0-9].token", AccessMode::Deny)
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
+        FilesystemRule::workspace_glob("Secrets/[a-z][0-9].token", Access::Deny)
             .expect("range glob"),
-        FilesystemRule::workspace_glob("Secrets/[!x]oken", AccessMode::Deny)
+        FilesystemRule::workspace_glob("Secrets/[!x]oken", Access::Deny)
             .expect("negative class glob"),
-        FilesystemRule::workspace_glob("Secrets/{a,b}.token", AccessMode::Deny)
+        FilesystemRule::workspace_glob("Secrets/{a,b}.token", Access::Deny)
             .expect("alternate glob"),
     ]);
 
@@ -731,14 +720,14 @@ fn filesystem_resolution_is_recursive_and_most_specific() {
         .with_workspace_root(native_path("/workspace"))
         .expect("workspace root");
     let policy = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
         FilesystemRule::new(
             PathSelector::workspace("src").expect("src selector"),
-            AccessMode::Read,
+            Access::Read,
         ),
         FilesystemRule::new(
             PathSelector::workspace("src/secrets").expect("secrets selector"),
-            AccessMode::Deny,
+            Access::Deny,
         ),
     ]);
     assert_eq!(
@@ -802,11 +791,11 @@ fn resolved_scope_depth_controls_filesystem_precedence() {
     let policy = FilesystemPolicy::restricted([
         FilesystemRule::new(
             PathSelector::absolute(native_path("/workspace")).expect("absolute workspace selector"),
-            AccessMode::Write,
+            Access::ReadWrite,
         ),
         FilesystemRule::new(
             PathSelector::workspace("secrets").expect("workspace deny selector"),
-            AccessMode::Deny,
+            Access::Deny,
         ),
     ]);
     assert_eq!(
@@ -827,10 +816,10 @@ fn filesystem_globs_support_nested_alternates_recursive_paths_and_unicode() {
         .with_workspace_root(&workspace_root)
         .expect("workspace root");
     let policy = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
         FilesystemRule::workspace_glob(
             "Artifacts/**/{private,{secret,内部}}/[a-c][0-9].{json,toml}",
-            AccessMode::Deny,
+            Access::Deny,
         )
         .expect("nested alternate glob"),
     ]);
@@ -865,10 +854,10 @@ fn matching_deny_glob_cannot_be_reopened_by_a_deeper_write_scope() {
         .with_workspace_root(native_path("/workspace"))
         .expect("workspace root");
     let policy = FilesystemPolicy::restricted([
-        FilesystemRule::workspace_glob("secrets/**", AccessMode::Deny).expect("deny glob"),
+        FilesystemRule::workspace_glob("secrets/**", Access::Deny).expect("deny glob"),
         FilesystemRule::new(
             PathSelector::workspace("secrets/nested").expect("nested write selector"),
-            AccessMode::Write,
+            Access::ReadWrite,
         ),
     ]);
 
@@ -888,7 +877,7 @@ fn filesystem_rules_support_carveouts_missing_paths_and_glob_depth() {
     let context = PathResolutionContext::new()
         .with_workspace_root(native_path("/workspace"))
         .expect("workspace root");
-    let protected = FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write)
+    let protected = FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite)
         .with_missing_path_behavior(MissingPathBehavior::Skip)
         .with_read_only_subpath(
             PathSelector::workspace(".git").expect("protected subpath selector"),
@@ -926,7 +915,7 @@ fn filesystem_rules_support_carveouts_missing_paths_and_glob_depth() {
     );
     let exact_mixed_case = FilesystemPolicy::restricted([FilesystemRule::new(
         PathSelector::workspace(".GIT").expect("protected selector"),
-        AccessMode::Write,
+        Access::ReadWrite,
     )]);
     assert_eq!(
         exact_mixed_case
@@ -945,7 +934,7 @@ fn filesystem_rules_support_carveouts_missing_paths_and_glob_depth() {
         .clone()
         .with_rule(FilesystemRule::new(
             PathSelector::workspace(".git").expect("explicit selector"),
-            AccessMode::Write,
+            Access::ReadWrite,
         ))
         .expect("restricted policy can add a rule");
     assert_eq!(
@@ -956,7 +945,7 @@ fn filesystem_rules_support_carveouts_missing_paths_and_glob_depth() {
     );
     let default_only = FilesystemPolicy::restricted([FilesystemRule::new(
         PathSelector::workspace_root(),
-        AccessMode::Write,
+        Access::ReadWrite,
     )]);
     assert_eq!(
         default_only
@@ -987,19 +976,19 @@ fn filesystem_rules_support_carveouts_missing_paths_and_glob_depth() {
         Err(PolicyError::InvalidRule { .. })
     ));
     let absolute_rule =
-        FilesystemRule::absolute_glob(native_path("/workspace/**/*.lock"), AccessMode::Deny)
+        FilesystemRule::absolute_glob(native_path("/workspace/**/*.lock"), Access::Deny)
             .expect("absolute glob rule");
     let workspace_rule =
-        FilesystemRule::workspace_glob("**/*.tmp", AccessMode::Deny).expect("workspace glob rule");
+        FilesystemRule::workspace_glob("**/*.tmp", Access::Deny).expect("workspace glob rule");
     assert!(matches!(absolute_rule.target(), FilesystemTarget::Glob(_)));
     assert!(matches!(workspace_rule.target(), FilesystemTarget::Glob(_)));
-    assert_eq!(workspace_rule.access(), AccessMode::Deny);
+    assert_eq!(workspace_rule.access(), Access::Deny);
     assert!(workspace_rule.read_only_subpaths().is_empty());
     let normalized = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Read)
+        FilesystemRule::new(PathSelector::workspace_root(), Access::Read)
             .with_missing_path_behavior(MissingPathBehavior::Skip),
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write)
-            .with_read_only_subpath(PathSelector::minimal())
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite)
+            .with_read_only_subpath(PathSelector::runtime())
             .expect("writable rule can contain a read-only subpath"),
     ])
     .normalized()
@@ -1017,14 +1006,14 @@ fn filesystem_rules_support_carveouts_missing_paths_and_glob_depth() {
         Err(PolicyError::InvalidRule { .. })
     ));
     assert!(matches!(
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Read,)
-            .with_read_only_subpath(PathSelector::minimal()),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::Read,)
+            .with_read_only_subpath(PathSelector::runtime()),
         Err(PolicyError::InvalidRule { .. })
     ));
     assert!(matches!(
         FilesystemRule::new(
             PathSelector::workspace("src").expect("workspace parent"),
-            AccessMode::Write,
+            Access::ReadWrite,
         )
         .with_read_only_subpath(PathSelector::workspace(".git").expect("workspace child")),
         Err(PolicyError::InvalidRule { .. })
@@ -1032,7 +1021,7 @@ fn filesystem_rules_support_carveouts_missing_paths_and_glob_depth() {
     assert!(matches!(
         FilesystemRule::new(
             PathSelector::absolute(native_path("/workspace/src")).expect("absolute parent"),
-            AccessMode::Write,
+            Access::ReadWrite,
         )
         .with_read_only_subpath(
             PathSelector::absolute(native_path("/outside/.git")).expect("absolute child"),
@@ -1040,9 +1029,9 @@ fn filesystem_rules_support_carveouts_missing_paths_and_glob_depth() {
         Err(PolicyError::InvalidRule { .. })
     ));
     assert!(matches!(
-        FilesystemRule::absolute_glob(native_path("/workspace/**/*.lock"), AccessMode::Read),
+        FilesystemRule::absolute_glob(native_path("/workspace/**/*.lock"), Access::Read),
         Err(PolicyError::UnsupportedGlobAccess {
-            access: AccessMode::Read
+            access: Access::Read
         })
     ));
 }
@@ -1051,8 +1040,8 @@ fn filesystem_rules_support_carveouts_missing_paths_and_glob_depth() {
 fn filesystem_policy_normalizes_duplicate_rules_conservatively() {
     let selector = PathSelector::workspace("src").expect("workspace path");
     let policy = FilesystemPolicy::restricted([
-        FilesystemRule::new(selector.clone(), AccessMode::Read),
-        FilesystemRule::new(selector.clone(), AccessMode::Deny),
+        FilesystemRule::new(selector.clone(), Access::Read),
+        FilesystemRule::new(selector.clone(), Access::Deny),
     ]);
     let normalized = policy.normalized().expect("valid policy");
     assert_eq!(normalized.entries().len(), 1);
@@ -1094,13 +1083,13 @@ fn filesystem_normalization_merges_case_variants_on_windows() {
     let upper = PathSelector::absolute(r"C:\Workspace\src").expect("absolute path");
     let lower = PathSelector::absolute(r"c:\workspace\src").expect("absolute path");
     let policy = FilesystemPolicy::restricted([
-        FilesystemRule::new(upper, AccessMode::Write),
-        FilesystemRule::new(lower, AccessMode::Read),
+        FilesystemRule::new(upper, Access::ReadWrite),
+        FilesystemRule::new(lower, Access::Read),
     ]);
 
     let normalized = policy.normalized().expect("valid policy");
     assert_eq!(normalized.entries().len(), 1);
-    assert_eq!(normalized.entries()[0].access(), AccessMode::Read);
+    assert_eq!(normalized.entries()[0].access(), Access::Read);
 }
 
 #[cfg(unix)]
@@ -1111,7 +1100,7 @@ fn filesystem_matching_preserves_posix_case_sensitivity() {
         .expect("workspace root");
     let policy = FilesystemPolicy::restricted([FilesystemRule::new(
         PathSelector::workspace_root(),
-        AccessMode::Write,
+        Access::ReadWrite,
     )]);
 
     assert_eq!(
@@ -1128,8 +1117,8 @@ fn filesystem_matching_preserves_posix_case_sensitivity() {
     );
 
     let glob_policy = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
-        FilesystemRule::workspace_glob("Secrets/**", AccessMode::Deny).expect("deny glob"),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
+        FilesystemRule::workspace_glob("Secrets/**", Access::Deny).expect("deny glob"),
     ]);
     assert_eq!(
         glob_policy
@@ -1152,7 +1141,7 @@ fn filesystem_modes_have_explicit_access_behavior() {
         .with_workspace_root(native_path("/workspace"))
         .expect("workspace root");
     let restricted =
-        FilesystemPolicy::restricted([FilesystemRule::new(selector.clone(), AccessMode::Read)]);
+        FilesystemPolicy::restricted([FilesystemRule::new(selector.clone(), Access::Read)]);
     assert_eq!(restricted.mode(), FilesystemMode::Restricted);
     assert_eq!(
         restricted
@@ -1168,7 +1157,7 @@ fn filesystem_modes_have_explicit_access_behavior() {
     );
     assert_eq!(
         restricted
-            .access_for(&PathSelector::minimal(), &context)
+            .access_for(&PathSelector::runtime(), &context)
             .expect("selector decision"),
         FilesystemDecision::Deny
     );
@@ -1202,10 +1191,8 @@ fn filesystem_modes_have_explicit_access_behavior() {
 #[test]
 fn non_restricted_filesystem_rules_are_rejected() {
     assert!(matches!(
-        FilesystemPolicy::unrestricted().with_rule(FilesystemRule::new(
-            PathSelector::minimal(),
-            AccessMode::Read,
-        )),
+        FilesystemPolicy::unrestricted()
+            .with_rule(FilesystemRule::new(PathSelector::runtime(), Access::Read,)),
         Err(PolicyError::InvalidRule { .. })
     ));
 }
@@ -2005,8 +1992,8 @@ fn filesystem_matching_is_case_insensitive_on_windows() {
         .with_workspace_root(r"C:\Workspace")
         .expect("workspace root");
     let policy = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
-        FilesystemRule::workspace_glob(r"Secrets\**", AccessMode::Deny).expect("deny glob"),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
+        FilesystemRule::workspace_glob(r"Secrets\**", Access::Deny).expect("deny glob"),
     ]);
 
     assert_eq!(

@@ -1,0 +1,7 @@
+---
+source: crates/cageforge-cli/src/presentation.rs
+expression: text
+---
+warning: The Cageforge ACL backend can start large projects more slowly than MXC.
+warning: The Cageforge ACL backend can start large projects more slowly than MXC.
+warning: Independent warning.

@@ -8,34 +8,65 @@
 
 #![deny(missing_docs)]
 
+mod access;
 mod error;
 mod grants;
 mod process;
 mod setup;
 
-pub use grants::*;
-pub use process::*;
-pub use setup::*;
-
 use std::path::{Path, PathBuf};
 
-use cageforge::{BackendDiagnostic, ProcessAccessError};
-use jni::objects::{JByteArray, JClass, JObjectArray, JString};
-use jni::sys::{jbyteArray, jint, jlong, jobjectArray, jstring};
+use jni::objects::{JClass, JObjectArray, JString};
+use jni::sys::{jlong, jobjectArray, jstring};
 use jni::{Env, EnvUnowned};
 
 use crate::error::{BindingError, BindingErrorKind, ffi_call_kind};
+pub use grants::{
+    Java_ai_cageforge_NativeBridge_nativeApprovePermissionRequest,
+    Java_ai_cageforge_NativeBridge_nativeClosePermissionGrant,
+    Java_ai_cageforge_NativeBridge_nativeClosePermissionRequest,
+    Java_ai_cageforge_NativeBridge_nativeClosePermissionStore,
+    Java_ai_cageforge_NativeBridge_nativeOpenPermissionStore,
+    Java_ai_cageforge_NativeBridge_nativePermissionGrantExpiresAt,
+    Java_ai_cageforge_NativeBridge_nativePermissionGrantRequestDigest,
+    Java_ai_cageforge_NativeBridge_nativePermissionGrantScope,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequest,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestDigest,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestFilesystem,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestGrantId,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestJson,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestNetwork,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestPlatform,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestToolId,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestToolVersion,
+    Java_ai_cageforge_NativeBridge_nativePermissionStoreGet,
+    Java_ai_cageforge_NativeBridge_nativePermissionStoreListPage,
+    Java_ai_cageforge_NativeBridge_nativePermissionStorePut,
+    Java_ai_cageforge_NativeBridge_nativePermissionStoreRevoke,
+    Java_ai_cageforge_NativeBridge_nativePermissionStoreRevokeAll,
+    Java_ai_cageforge_NativeBridge_nativeVerifyOwnerDirectory,
+};
+pub use process::{
+    Java_ai_cageforge_NativeBridge_nativeCloseProcess,
+    Java_ai_cageforge_NativeBridge_nativeCloseStdin,
+    Java_ai_cageforge_NativeBridge_nativeClosedProcessError,
+    Java_ai_cageforge_NativeBridge_nativeHasStderr, Java_ai_cageforge_NativeBridge_nativeHasStdin,
+    Java_ai_cageforge_NativeBridge_nativeHasStdout, Java_ai_cageforge_NativeBridge_nativeId,
+    Java_ai_cageforge_NativeBridge_nativeKill, Java_ai_cageforge_NativeBridge_nativeReadStderr,
+    Java_ai_cageforge_NativeBridge_nativeReadStdout, Java_ai_cageforge_NativeBridge_nativeTryWait,
+    Java_ai_cageforge_NativeBridge_nativeWait, Java_ai_cageforge_NativeBridge_nativeWarnings,
+    Java_ai_cageforge_NativeBridge_nativeWriteStdin,
+};
+pub use setup::{
+    Java_ai_cageforge_NativeBridge_nativeWindowsInstall,
+    Java_ai_cageforge_NativeBridge_nativeWindowsPrune,
+    Java_ai_cageforge_NativeBridge_nativeWindowsSetupStatus,
+    Java_ai_cageforge_NativeBridge_nativeWindowsStats,
+    Java_ai_cageforge_NativeBridge_nativeWindowsUninstall,
+    Java_ai_cageforge_NativeBridge_nativeWindowsVerify,
+};
 
-struct RuntimeState {
-    backend: Box<dyn cageforge::DynSandbox>,
-    context: cageforge::PathResolutionContext,
-    effective: cageforge::EffectiveSandbox,
-    profile_command: Option<cageforge::CommandRequest>,
-    preflight_required: bool,
-    approved_program: Option<String>,
-    preflight_plan: Option<cageforge::PreflightPlan>,
-    source: cageforge::ProfileSourceContext,
-}
+use cageforge::binding::Runtime as RuntimeState;
 
 type ChildState = cageforge::SharedChild;
 
@@ -93,8 +124,6 @@ fn runtime_from_toml(
     current_directory: String,
     native_directory: String,
     minimal_directory: Option<String>,
-    grant_handle: jlong,
-    request_handle: jlong,
 ) -> Result<jlong, BindingError> {
     let current_directory = path(current_directory, "current directory")?;
     let native_directory = path(native_directory, "native resource directory")?;
@@ -103,95 +132,14 @@ fn runtime_from_toml(
         .transpose()?;
     let config = config_from_toml(&toml)?;
     let profile = resolve_profile(&config, profile_name.as_deref())?;
-    let inputs = cageforge::ProfileInputs::resolve(
+    let state = RuntimeState::new(
         &profile,
         &current_directory,
         minimal_directory.as_deref(),
+        &native_directory,
     )
-    .map_err(runtime_input_binding_error)?;
-    let context = inputs.context().clone();
-    if profile.approval().mode() == cageforge::PermissionMode::Disabled {
-        let backend =
-            cageforge::packaged_sandbox(&native_directory, profile.network_gateway().clone())
-                .map_err(BindingError::initialization)?;
-        let state = RuntimeState {
-            backend,
-            context,
-            effective: inputs.into_base().map_err(|error| {
-                BindingError::with_report(BindingErrorKind::Permission, error.diagnostic_report())
-            })?,
-            profile_command: profile.command().cloned(),
-            preflight_required: false,
-            approved_program: None,
-            preflight_plan: None,
-            source: profile.source_context().clone(),
-        };
-        return Ok(Box::into_raw(Box::new(state)) as jlong);
-    }
-    let identity = preflight_identity(request_handle, &toml)?;
-    let plan = inputs.preflight(identity).map_err(|error| {
-        BindingError::with_report(BindingErrorKind::Permission, error.diagnostic_report())
-    })?;
-    let mode = profile.approval().mode();
-    let requires_grant = matches!(
-        mode,
-        cageforge::PermissionMode::Preflight | cageforge::PermissionMode::PreflightAndOnDemand
-    );
-    let effective = if grant_handle != 0 {
-        plan.authorize(grant_ref(grant_handle)?.clone())
-            .map_err(|error| {
-                BindingError::with_report(BindingErrorKind::Permission, error.diagnostic_report())
-            })?
-            .effective()
-            .clone()
-    } else {
-        inputs.into_base().map_err(|error| {
-            BindingError::with_report(BindingErrorKind::Permission, error.diagnostic_report())
-        })?
-    };
-    let approved_program = profile
-        .command()
-        .map(|command| command.command().program().to_string_lossy().into_owned());
-    let backend = cageforge::packaged_sandbox(&native_directory, profile.network_gateway().clone())
-        .map_err(BindingError::initialization)?;
-    let state = RuntimeState {
-        backend,
-        context,
-        effective,
-        profile_command: profile.command().cloned(),
-        preflight_required: requires_grant,
-        approved_program,
-        preflight_plan: Some(plan),
-        source: profile.source_context().clone(),
-    };
+    .map_err(access::runtime_error)?;
     Ok(Box::into_raw(Box::new(state)) as jlong)
-}
-
-fn preflight_identity(
-    request_handle: jlong,
-    toml: &str,
-) -> Result<cageforge::PreflightIdentity, BindingError> {
-    if request_handle != 0 {
-        let request = request_ref(request_handle)?.clone();
-        return Ok(cageforge::PreflightIdentity::new(
-            request.tool_id(),
-            request.tool_version(),
-            request.manifest_digest(),
-            request.config_digest(),
-            request.platform(),
-            request.architecture(),
-        ));
-    }
-    Ok(cageforge::PreflightIdentity::new(
-        "cageforge-java",
-        env!("CARGO_PKG_VERSION"),
-        cageforge::sha256_digest(b"cageforge-java"),
-        cageforge::sha256_digest(toml.as_bytes()),
-        cageforge::PlatformId::current().map_err(|error| {
-            BindingError::new(BindingErrorKind::Configuration, error.to_string())
-        })?,
-        std::env::consts::ARCH,
-    ))
 }
 
 fn config_from_toml(toml: &str) -> Result<cageforge::Config, BindingError> {
@@ -244,6 +192,118 @@ fn java_string_array<'local>(
         array.set_element(env, index, &value)?;
     }
     Ok(array.into_raw())
+}
+
+fn string_values<'local>(
+    env: &mut Env<'local>,
+    values: JObjectArray<'local, JString<'local>>,
+) -> Result<Vec<String>, BindingError> {
+    let count = values.len(env)?;
+    let mut result = Vec::with_capacity(count);
+    for index in 0..count {
+        let value = values.get_element(env, index)?;
+        if value.is_null() {
+            return Err(BindingError::new(
+                BindingErrorKind::Configuration,
+                "Missing path or access",
+            ));
+        }
+        let text = value.try_to_string(env)?;
+        env.delete_local_ref(value);
+        result.push(text);
+    }
+    Ok(result)
+}
+
+/// Return one published configuration template without starting a backend.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeTemplateToml<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    name: JString<'caller>,
+) -> jstring {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Configuration, |env| {
+        let name = java_string(env, name, "template")?;
+        let (_, source) = cageforge::CONFIG_TEMPLATES
+            .iter()
+            .find(|(key, _)| *key == name)
+            .ok_or_else(|| {
+                BindingError::new(
+                    BindingErrorKind::Configuration,
+                    "Unknown configuration template",
+                )
+            })?;
+        Ok(env.new_string(*source)?.into_raw())
+    })
+}
+
+/// Return the optional description of a named or default profile.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeProfileDescription<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    toml: JString<'caller>,
+    profile: JString<'caller>,
+) -> jstring {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Configuration, |env| {
+        let config = config_from_toml(&java_string(env, toml, "TOML")?)?;
+        let profile = resolve_profile(&config, optional_profile(env, profile)?.as_deref())?;
+        match profile.description() {
+            Some(text) => Ok(env.new_string(text)?.into_raw()),
+            None => Ok(std::ptr::null_mut()),
+        }
+    })
+}
+
+/// Serialize one path per rule. Reject missing access values.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeConfigToml<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    paths: JObjectArray<'caller, JString<'caller>>,
+    accesses: JObjectArray<'caller, JString<'caller>>,
+    system: JString<'caller>,
+    system_paths: JObjectArray<'caller, JString<'caller>>,
+    temp: JString<'caller>,
+    description: JString<'caller>,
+    backend: JString<'caller>,
+    os_pipes: jni::sys::jboolean,
+    os_sockets: jni::sys::jboolean,
+) -> jstring {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Configuration, |env| {
+        let paths = string_values(env, paths)?;
+        let accesses = string_values(env, accesses)?;
+        if paths.len() != accesses.len() {
+            return Err(BindingError::new(
+                BindingErrorKind::Configuration,
+                "Each path requires one access mode.",
+            ));
+        }
+        let profile = cageforge::BindingProfile {
+            paths: paths.into_iter().zip(accesses).collect(),
+            system: if system.is_null() {
+                None
+            } else {
+                Some(java_string(env, system, "system")?)
+            },
+            system_paths: if system_paths.is_null() {
+                None
+            } else {
+                Some(string_values(env, system_paths)?)
+            },
+            temp: java_string(env, temp, "temporary storage")?,
+            description: if description.is_null() {
+                None
+            } else {
+                Some(java_string(env, description, "description")?)
+            },
+            windows_backend: java_string(env, backend, "Windows backend")?,
+            windows_os_pipes: os_pipes == jni::sys::JNI_TRUE,
+            windows_os_sockets: os_sockets == jni::sys::JNI_TRUE,
+        };
+        let toml = profile.into_toml().map_err(BindingError::configuration)?;
+        Ok(env.new_string(toml)?.into_raw())
+    })
 }
 
 /// Returns validated profile names from an in-memory TOML document.
@@ -299,20 +359,6 @@ fn request_ref(handle: jlong) -> Result<&'static cageforge::PermissionRequest, B
     Ok(unsafe { &*(handle as *const cageforge::PermissionRequest) })
 }
 
-fn escalation_ref(
-    handle: jlong,
-) -> Result<&'static cageforge::PermissionEscalationPlan, BindingError> {
-    if handle == 0 {
-        return Err(BindingError::new(
-            BindingErrorKind::Escalation,
-            "permission escalation handle is closed",
-        ));
-    }
-    // SAFETY: the handle is created by nativePermissionRequestEscalation and
-    // reclaimed exactly once by nativeClosePermissionEscalation.
-    Ok(unsafe { &*(handle as *const cageforge::PermissionEscalationPlan) })
-}
-
 /// Returns the shared collector availability for this native target.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeTraceSupportJson<'caller>(
@@ -342,23 +388,6 @@ fn command_from_array<'local>(
         values.push(java_string(env, value, "command argument").map_err(String::from)?);
     }
     Ok(values)
-}
-
-fn command_request(
-    state: &RuntimeState,
-    argv: Vec<String>,
-) -> Result<cageforge::CommandRequest, String> {
-    if argv.is_empty() {
-        return state
-            .profile_command
-            .clone()
-            .ok_or_else(|| "profile has no command; pass a non-empty argv".to_string());
-    }
-    match &state.profile_command {
-        Some(template) => template.with_argv(argv),
-        None => cageforge::CommandRequest::from_argv(argv),
-    }
-    .map_err(|error| error.to_string())
 }
 
 fn runtime_ref(handle: jlong) -> Result<&'static RuntimeState, String> {
@@ -392,8 +421,6 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeCreate<'caller>(
     current_directory: JString<'caller>,
     native_directory: JString<'caller>,
     minimal_directory: JString<'caller>,
-    grant: jlong,
-    request: jlong,
 ) -> jlong {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Initialization, |env| {
         runtime_from_toml(
@@ -406,9 +433,38 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeCreate<'caller>(
             } else {
                 Some(java_string(env, minimal_directory, "minimal directory")?)
             },
-            grant,
-            request,
         )
+    })
+}
+
+/// Create a session with its own child registry and native lease.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeStartSession<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    handle: jlong,
+) -> jlong {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Launch, |_| {
+        let runtime = runtime_ref(handle)?
+            .start()
+            .map_err(access::runtime_error)?;
+        Ok(Box::into_raw(Box::new(runtime)) as jlong)
+    })
+}
+
+/// Stop a session before releasing its JVM handle. Retry on failure.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeShutdownSession<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    handle: jlong,
+) {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Launch, |_| {
+        runtime_ref(handle)?
+            .session()
+            .and_then(cageforge::Session::shutdown)
+            .map_err(access::runtime_error)?;
+        Ok(())
     })
 }
 
@@ -423,79 +479,16 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunch<'caller>(
 ) -> jlong {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Launch, |env| {
         let runtime = runtime_ref(runtime)?;
-        let request = command_request(runtime, command_from_array(env, argv)?)?;
-        if runtime.preflight_required {
-            let program = request.command().program().to_string_lossy();
-            if runtime.approved_program.as_deref() != Some(program.as_ref()) {
-                return Err(BindingError::with_report(
-                    BindingErrorKind::Launch,
-                    cageforge::PreflightAccessError::CommandMismatch.diagnostic_report(),
-                ));
-            }
-        }
-        let backend_request = cageforge::BackendRequest::new(&request, &runtime.effective);
+        let plan = runtime
+            .plan(command_from_array(env, argv)?)
+            .map_err(access::runtime_error)?;
+        let command = plan.command().clone();
         let journal = open_journal(env, diagnostic_log)?;
-        let child = cageforge::launch_with_journal(
-            runtime.backend.as_ref(),
-            backend_request,
-            &runtime.context,
-            journal,
-        )
-        .map_err(|error| {
-            BindingError::runtime(BindingErrorKind::Launch, &runtime.source, &request, &error)
-        })?;
-        Ok(Box::into_raw(Box::new(ChildState::new(child))) as jlong)
-    })
-}
-
-/// Relaunches a command in the immutable sandbox authorized by an escalation.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunchEscalated<'caller>(
-    mut unowned_env: EnvUnowned<'caller>,
-    _class: JClass<'caller>,
-    runtime: jlong,
-    escalation: jlong,
-    grant: jlong,
-    argv: JObjectArray<'caller, JString<'caller>>,
-    diagnostic_log: JString<'caller>,
-) -> jlong {
-    ffi_call_kind(&mut unowned_env, BindingErrorKind::Escalation, |env| {
-        let runtime = runtime_ref(runtime)?;
-        let escalation = escalation_ref(escalation)?;
-        let authorized = escalation
-            .authorize(grant_ref(grant)?.clone())
-            .map_err(|error| {
-                BindingError::with_report(BindingErrorKind::Escalation, error.diagnostic_report())
-            })?;
-        let request = command_request(runtime, command_from_array(env, argv)?)?;
-        if runtime.preflight_required {
-            let program = request.command().program().to_string_lossy();
-            if runtime.approved_program.as_deref() != Some(program.as_ref()) {
-                return Err(BindingError::with_report(
-                    BindingErrorKind::Escalation,
-                    cageforge::PreflightAccessError::CommandMismatch.diagnostic_report(),
-                ));
+        let child = runtime.launch(plan, journal).map_err(|error| match error {
+            cageforge::RunError::Execution(e) => {
+                BindingError::runtime(BindingErrorKind::Launch, &runtime.source, &command, &e)
             }
-        }
-        let context = authorized
-            .context()
-            .cloned()
-            .unwrap_or_else(|| runtime.context.clone());
-        let backend_request = cageforge::BackendRequest::new(&request, authorized.effective());
-        let journal = open_journal(env, diagnostic_log)?;
-        let child = cageforge::launch_with_journal(
-            runtime.backend.as_ref(),
-            backend_request,
-            &context,
-            journal,
-        )
-        .map_err(|error| {
-            BindingError::runtime(
-                BindingErrorKind::Escalation,
-                &runtime.source,
-                &request,
-                &error,
-            )
+            other => access::runtime_error(other),
         })?;
         Ok(Box::into_raw(Box::new(ChildState::new(child))) as jlong)
     })

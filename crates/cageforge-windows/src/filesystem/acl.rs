@@ -6,75 +6,67 @@ mod entries;
 mod materialization;
 mod ntfs;
 mod planning;
+mod prune;
 mod readers;
 mod recovery;
 mod recreated;
 mod verification;
-
-use materialization::{
-    MaterializedMissingPaths, recover_pending_materialization_removal, remove_materialized_object,
-};
-
-use entries::{
-    ace, acl_information, canonical_acl, dacl_is_strictly_inherited, filter_acl, verify_entry,
-    verify_exact_entries, verify_sid_absent,
-};
-use recovery::{
-    recover_pending_acl_mutation, recover_pending_inherited_acl_release, restore_managed_acls,
-};
+mod watch;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_void;
-use std::fs::{self, File};
-use std::io::{Read, Write};
-use std::mem::{align_of, offset_of, size_of};
+use std::fs;
+use std::mem::{offset_of, size_of};
 use std::os::windows::fs::MetadataExt;
-use std::os::windows::io::{FromRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use cageforge_path::{NativePathKey, NativeRootIndex, is_within, paths_equal};
 use thiserror::Error;
-use windows_sys::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, HLOCAL, INVALID_HANDLE_VALUE, LocalFree,
-};
+use windows_sys::Win32::Foundation::{ERROR_SUCCESS, GetLastError, HLOCAL, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW, DENY_ACCESS,
-    EXPLICIT_ACCESS_W, GetSecurityInfo, REVOKE_ACCESS, SDDL_REVISION_1, SE_FILE_OBJECT, SET_ACCESS,
-    SetEntriesInAclW, SetSecurityInfo, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
+    ConvertStringSidToSidW, DENY_ACCESS, GetSecurityInfo, SE_FILE_OBJECT, SET_ACCESS,
+    SetSecurityInfo,
 };
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
-    CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetAclInformation,
-    GetLengthSid, GetSecurityDescriptorControl, GetSecurityDescriptorDacl, INHERIT_ONLY_ACE,
-    INHERITED_ACE, InitializeAcl, IsValidSid, OBJECT_INHERIT_ACE, OWNER_SECURITY_INFORMATION,
-    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SE_DACL_PROTECTED,
-    SECURITY_ATTRIBUTES, UNPROTECTED_DACL_SECURITY_INFORMATION,
+    CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, EqualSid, GetAclInformation, GetLengthSid,
+    GetSecurityDescriptorControl, InitializeAcl, IsValidSid, OBJECT_INHERIT_ACE,
+    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+    SE_DACL_PROTECTED, UNPROTECTED_DACL_SECURITY_INFORMATION,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE, FILE_ALL_ACCESS, FILE_APPEND_DATA,
-    FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DELETE_CHILD, FILE_DISPOSITION_INFO,
-    FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA, FileDispositionInfo,
-    SetFileInformationByHandle, WRITE_DAC, WRITE_OWNER,
+    DELETE, FILE_ALL_ACCESS, FILE_APPEND_DATA, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DELETE_CHILD,
+    FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_WRITE_ATTRIBUTES,
+    FILE_WRITE_DATA, FILE_WRITE_EA, WRITE_DAC, WRITE_OWNER,
 };
 
 use crate::ValidatedPathError;
 use crate::capability::state::{
-    CapabilityRole, CapabilityStateError, ManagedAclObject, ManagedAclParent,
-    MaterializationRemovalPhase, MaterializedObject, PersistedDacl, PersistedFileIdentity,
+    CapabilityRole, CapabilityStateError, ManagedAclObject, ManagedAclParent, PersistedDacl,
+    PersistedFileIdentity,
 };
 use crate::capability::state_runtime::{
-    AclMutationRecovery, CapabilityStateTransitionError, InheritedAclReleaseRecovery,
-    MaterializationEvidence, MaterializationRecovery, dacl_fingerprint,
+    AclMutationRecovery, CapabilityStateTransitionError, dacl_fingerprint,
 };
 use crate::capability::store::{
     CapabilityStateSession, CapabilityStateStore, CapabilityStateStoreError,
 };
 use crate::filesystem::path::{PathBuffers, ValidatedPath};
 use crate::filesystem::plan::{FilesystemPlan, FilesystemPlanAccess, MissingFilesystemTargetKind};
-use crate::native_strings::wide_path;
+use entries::{
+    ace, acl_information, canonical_acl, dacl_is_strictly_inherited, filter_acl, verify_entry,
+    verify_exact_entries, verify_sid_absent,
+};
+use materialization::{
+    MaterializedMissingPaths, recover_pending_materialization_removal, remove_materialized_object,
+};
+pub(crate) use prune::project_id;
+use recovery::{
+    recover_pending_acl_mutation, recover_pending_inherited_acl_release, restore_managed_acls,
+};
+pub(crate) use watch::TreeCache;
 
 const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
 const ACCESS_DENIED_ACE_TYPE: u8 = 1;
@@ -95,6 +87,19 @@ const FILE_POLICY_WRITE_DENY_MASK: u32 = WRITE_DENY_MASK & !FILE_GENERIC_READ;
 const SUBTREE_INHERITANCE: u32 = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
 const MATERIALIZATION_MARKER_NAME: &str = ".cageforge-materialized-path";
 
+struct PreparedAclPlan {
+    large_read_root: bool,
+    watch: Option<watch::Watch>,
+    operations: Vec<AclOperation>,
+    readers: readers::ReaderBudget,
+}
+
+struct AclOperation {
+    path: AclOperationPath,
+    rules: Rc<CompiledAcl>,
+    reuse: bool,
+}
+
 struct AclPlanBuilder<'plan> {
     filesystem: &'plan FilesystemPlan,
     authorities: &'plan FilesystemAuthorities,
@@ -102,11 +107,6 @@ struct AclPlanBuilder<'plan> {
     foundation: BTreeMap<NativePathKey, PendingAclOperation>,
     denies: BTreeMap<NativePathKey, PendingAclOperation>,
     write_roots: Vec<PathBuf>,
-}
-
-struct PreparedAclPlan {
-    operations: Vec<AclOperation>,
-    readers: readers::ReaderBudget,
 }
 
 struct PreparedAclOperation {
@@ -119,25 +119,19 @@ struct PreparedAclOperation {
     original: SecurityDescriptor,
 }
 
+struct CompiledAcl {
+    directory: Rc<[PreparedAclEntry]>,
+    file: Rc<[PreparedAclEntry]>,
+    remove_sids: Rc<[LocalSid]>,
+    protect_dacl: bool,
+}
+
 struct PendingAclOperation {
     path: PathBuf,
     entries: BTreeMap<(String, u8), AclEntry>,
     remove_sids: BTreeSet<String>,
     protect_dacl: bool,
     excluded_roots: BTreeMap<NativePathKey, PathBuf>,
-}
-
-struct AclOperation {
-    path: AclOperationPath,
-    rules: Rc<CompiledAcl>,
-    reuse: bool,
-}
-
-struct CompiledAcl {
-    directory: Rc<[PreparedAclEntry]>,
-    file: Rc<[PreparedAclEntry]>,
-    remove_sids: Rc<[LocalSid]>,
-    protect_dacl: bool,
 }
 
 struct PreparedAclEntry {
@@ -165,6 +159,10 @@ enum AclRestoreOutcome {
 
 #[derive(Debug, Error)]
 pub(crate) enum FilesystemAclError {
+    #[error("unknown Windows project ID")]
+    UnknownProject,
+    #[error("cannot isolate project permissions for selective cleanup")]
+    UnassignedProject,
     #[error("failed to derive the filesystem policy SID: {code:#x}")]
     FilePolicySid { code: u32 },
     #[error(transparent)]
@@ -316,7 +314,14 @@ pub(crate) enum FilesystemAclError {
     },
 }
 
+struct ReadAuthority {
+    package: String,
+    tag: String,
+    sid: String,
+}
+
 pub(crate) struct FilesystemAuthorities {
+    read_roots: BTreeMap<NativePathKey, ReadAuthority>,
     package_tag: String,
     file_access_sid: String,
     read_base_sid: String,
@@ -369,6 +374,64 @@ struct OwnedAclBuffer {
     storage: Vec<u32>,
 }
 
+impl PreparedAclPlan {
+    fn apply(
+        self,
+        state: &mut CapabilityStateSession<'_>,
+    ) -> Result<(Vec<ValidatedPath>, Option<watch::Watch>), FilesystemAclError> {
+        let mut watch = self.watch;
+        let mut buffers = PathBuffers::default();
+        let mut remaining = self.operations.into_iter();
+        let mut readers = self.readers;
+        let mut applied = Vec::new();
+        let mut retained_paths = Vec::new();
+        let mut schedule = verification::Schedule::new(remaining.as_slice());
+        while !remaining.as_slice().is_empty() {
+            let pending = remaining.as_slice();
+            match schedule.verify_pending(pending, state, &mut readers, watch.as_ref()) {
+                Ok(Some(batch)) => {
+                    schedule.accept(batch.limit, batch.verified);
+                    applied.extend(batch.records);
+                    if batch.verified > 0 {
+                        remaining.nth(batch.verified - 1);
+                    }
+                    if batch.verified == batch.limit {
+                        continue;
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => return Err(rollback(&applied, state, error)),
+            }
+            let Some(operation) = remaining.next() else {
+                break;
+            };
+            let reuse = operation.reuse;
+            let operation = match operation.prepare(&mut buffers) {
+                Ok(Some(operation)) => operation,
+                Ok(None) => {
+                    watch = None;
+                    continue;
+                }
+                Err(error) => return Err(rollback(&applied, state, error)),
+            };
+            if !operation.retain_path
+                && let Some(observation) = &mut watch
+            {
+                observation.observe(&operation.path);
+            }
+            match operation.apply(state, reuse) {
+                Ok(Some(record)) => applied.push(record),
+                Ok(None) => {}
+                Err(error) => return Err(rollback(&applied, state, error)),
+            }
+            if let Some(path) = operation.into_retained_path() {
+                retained_paths.push(path);
+            }
+        }
+        Ok((retained_paths, watch))
+    }
+}
+
 impl<'plan> AclPlanBuilder<'plan> {
     fn new(
         filesystem: &'plan FilesystemPlan,
@@ -397,7 +460,7 @@ impl<'plan> AclPlanBuilder<'plan> {
             match target.access() {
                 FilesystemPlanAccess::PlatformReadRoot => {}
                 FilesystemPlanAccess::ReadRoot => {
-                    let entries = self.read_entries();
+                    let entries = self.read_entries(path);
                     self.insert_foundation(path, entries, true, self.inherited_write_sids(path));
                 }
                 FilesystemPlanAccess::WriteRoot => {
@@ -425,7 +488,7 @@ impl<'plan> AclPlanBuilder<'plan> {
                         path,
                         WRITE_DENY_MASK,
                         FILE_POLICY_WRITE_DENY_MASK,
-                        self.read_entries(),
+                        self.read_entries(path),
                     );
                 }
                 FilesystemPlanAccess::Deny => {
@@ -517,10 +580,15 @@ impl<'plan> AclPlanBuilder<'plan> {
         );
     }
 
-    fn read_entries(&self) -> Vec<AclEntry> {
+    fn read_entries(&self, path: &Path) -> Vec<AclEntry> {
+        let sid = self
+            .authorities
+            .read_roots
+            .get(&NativePathKey::new(path))
+            .map_or(&self.authorities.file_access_sid, |root| &root.sid);
         vec![
             AclEntry::allow(self.group_sid, READ_ALLOW_MASK),
-            AclEntry::allow(&self.authorities.file_access_sid, READ_ALLOW_MASK),
+            AclEntry::allow(sid, READ_ALLOW_MASK),
             AclEntry::allow(&self.authorities.read_base_sid, READ_ALLOW_MASK),
         ]
     }
@@ -566,57 +634,6 @@ impl<'plan> AclPlanBuilder<'plan> {
     }
 }
 
-impl PreparedAclPlan {
-    fn apply(
-        self,
-        state: &mut CapabilityStateSession<'_>,
-    ) -> Result<Vec<ValidatedPath>, FilesystemAclError> {
-        let mut buffers = PathBuffers::default();
-        let mut remaining = self.operations.into_iter();
-        let mut readers = self.readers;
-        let mut applied = Vec::new();
-        let mut retained_paths = Vec::new();
-        let mut schedule = verification::Schedule::new(remaining.as_slice());
-        while !remaining.as_slice().is_empty() {
-            let pending = remaining.as_slice();
-            if let Some(limit) = schedule.next_limit(pending) {
-                match schedule.verify_unchanged_prefix(pending, limit, state, &mut readers) {
-                    Ok(Some((count, mut batch))) => {
-                        schedule.accept(limit, count);
-                        applied.append(&mut batch);
-                        if count > 0 {
-                            remaining.nth(count - 1);
-                        }
-                        if count == limit {
-                            continue;
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(error) => return Err(rollback(&applied, state, error)),
-                }
-            }
-            let Some(operation) = remaining.next() else {
-                break;
-            };
-            let reuse = operation.reuse;
-            let operation = match operation.prepare(&mut buffers) {
-                Ok(Some(operation)) => operation,
-                Ok(None) => continue,
-                Err(error) => return Err(rollback(&applied, state, error)),
-            };
-            match operation.apply(state, reuse) {
-                Ok(Some(record)) => applied.push(record),
-                Ok(None) => {}
-                Err(error) => return Err(rollback(&applied, state, error)),
-            }
-            if let Some(path) = operation.into_retained_path() {
-                retained_paths.push(path);
-            }
-        }
-        Ok(retained_paths)
-    }
-}
-
 #[allow(unsafe_code)]
 impl PreparedAclOperation {
     fn into_retained_path(self) -> Option<ValidatedPath> {
@@ -650,6 +667,7 @@ impl PreparedAclOperation {
             && self.inherits_verified_managed_boundary(
                 state,
                 &before,
+                None,
                 &mut verification::AncestorLookup::Standard,
             )?
         {
@@ -742,9 +760,7 @@ impl PreparedAclOperation {
         identity: &PersistedFileIdentity,
         descriptor: &PersistedDacl,
     ) -> Result<bool, FilesystemAclError> {
-        if state
-            .checked_acl_object(self.path.final_path(), identity, descriptor)?
-            .is_none()
+        if !state.matches_current_acl(self.path.final_path(), identity, descriptor)?
             || (self.protect_dacl && !descriptor.is_protected())
         {
             return Ok(false);
@@ -760,13 +776,27 @@ impl PreparedAclOperation {
         &self,
         state: &CapabilityStateSession<'_>,
         descriptor: &PersistedDacl,
+        siblings: Option<(&Path, &ManagedAclObject)>,
         lookup: &mut verification::AncestorLookup<'_>,
     ) -> Result<bool, FilesystemAclError> {
         if descriptor.is_protected() {
             return Ok(false);
         }
-        let Some(ancestor) = state.managed_ancestor(self.path.final_path()) else {
-            return Ok(false);
+        // A batch borrows an immutable state. Only the nearest journal
+        // entry is shared. Verify the live parent and its DACL below.
+        let ancestor = match siblings {
+            Some((directory, record))
+                if self.path.final_path().parent().map(Path::as_os_str)
+                    == Some(directory.as_os_str()) =>
+            {
+                record
+            }
+            _ => {
+                let Some(record) = state.managed_ancestor(self.path.final_path()) else {
+                    return Ok(false);
+                };
+                record
+            }
         };
         let fresh;
         let ancestor_path = match lookup {
@@ -1015,33 +1045,73 @@ impl PendingAclOperation {
 impl FilesystemAclEnforcement {
     pub(crate) fn apply(
         filesystem: &FilesystemPlan,
+        directory: &Path,
         mut state: CapabilityStateSession<'_>,
         group_sid: &str,
         uses_file_capability: bool,
-    ) -> Result<Self, FilesystemAclError> {
+        session: bool,
+        cache: Option<&TreeCache>,
+    ) -> Result<(Self, bool), FilesystemAclError> {
         recover_pending_acl_mutation(&mut state)?;
         recover_pending_inherited_acl_release(&mut state)?;
         let materialized = MaterializedMissingPaths::apply(filesystem, &mut state)?;
+        let observation = cache.zip(state.verified_index());
         let authorities =
-            FilesystemAuthorities::load(filesystem, &mut state, uses_file_capability)?;
+            FilesystemAuthorities::load(filesystem, &mut state, uses_file_capability, session)?;
+        let project = ValidatedPath::open_file_for_readback(directory)?;
+        let owner = crate::capability::state::ProjectUse {
+            root: project.final_path().to_path_buf(),
+            identity: persisted_identity(&project),
+            profile: filesystem.profile_sha256().to_owned(),
+            package: filesystem.package_policy_sha256().to_owned(),
+            capability: uses_file_capability,
+        };
+        for root in authorities.read_roots.values() {
+            state.track_project(crate::capability::state::ProjectUse {
+                package: root.package.clone(),
+                capability: true,
+                ..owner.clone()
+            })?;
+        }
+        state.track_project(owner)?;
         let prepared = PreparedAclPlan::build(
             filesystem,
             &materialized.directories,
             &authorities,
             group_sid,
             &state,
+            observation,
         )?;
-        let mut retained_paths = prepared.apply(&mut state)?;
+        let large_read_root = prepared.large_read_root;
+        let (mut retained_paths, watch) = prepared.apply(&mut state)?;
         retained_paths.extend(materialized.retained_paths);
-        state.finish()?;
-        Ok(Self {
-            authorities,
-            retained_paths,
-        })
+        let warm_after_checkpoint = large_read_root && state.has_writes();
+        let proof = state.finish_observed()?;
+        if let (Some(cache), Some(watch), Some(proof)) = (cache, watch, proof) {
+            cache.publish(watch, proof);
+        }
+        Ok((
+            Self {
+                authorities,
+                retained_paths,
+            },
+            warm_after_checkpoint,
+        ))
     }
 
     pub(crate) fn token_sids(&self) -> &[String] {
         self.authorities.token_sids()
+    }
+
+    pub(crate) fn file_tags(&self) -> Vec<String> {
+        let mut tags: Vec<_> = self
+            .authorities
+            .read_roots
+            .values()
+            .map(|root| root.tag.clone())
+            .collect();
+        tags.sort_unstable();
+        tags
     }
 
     pub(crate) fn package_tag(&self) -> &str {
@@ -1081,6 +1151,7 @@ impl FilesystemAclEnforcement {
         if !state.filesystem_cleanup_complete() {
             return Err(CapabilityStateTransitionError::InvalidMaterializationRemoval.into());
         }
+        state.forget_projects(None)?;
         state.finish()?;
         Ok(())
     }
@@ -1122,6 +1193,7 @@ impl FilesystemAuthorities {
         filesystem: &FilesystemPlan,
         state: &mut CapabilityStateSession<'_>,
         uses_file_capability: bool,
+        session: bool,
     ) -> Result<Self, FilesystemAclError> {
         let mut declarations = vec![(
             filesystem.profile_anchor().to_path_buf(),
@@ -1149,12 +1221,44 @@ impl FilesystemAuthorities {
             write_root_sids.insert(NativePathKey::new(&path), sid);
         }
         let read_base_sid = state.read_base_sid()?;
+        let mut read_roots = BTreeMap::new();
+        if session {
+            for (key, package) in filesystem.read_packages() {
+                let (tag, sid) = Self::file_identity(&read_base_sid, &package, true)?;
+                read_roots.insert(key, ReadAuthority { package, tag, sid });
+            }
+        }
+        let (package_tag, file_access_sid) = Self::file_identity(
+            &read_base_sid,
+            filesystem.package_policy_sha256(),
+            uses_file_capability,
+        )?;
+        let mut token_sids = vec![read_base_sid.clone(), profile_guard_sid.clone()];
+        token_sids.extend(write_root_sids.values().cloned());
+        token_sids.sort_unstable();
+        token_sids.dedup();
+        Ok(Self {
+            read_roots,
+            package_tag,
+            file_access_sid,
+            read_base_sid,
+            profile_guard_sid,
+            write_root_sids,
+            token_sids,
+        })
+    }
+
+    fn file_identity(
+        read_base_sid: &str,
+        package: &str,
+        uses_file_capability: bool,
+    ) -> Result<(String, String), FilesystemAclError> {
         use sha2::{Digest, Sha256};
         let mut hash = Sha256::new();
         hash.update(b"cageforge-windows-package-v1\0");
         hash.update(read_base_sid.as_bytes());
         hash.update([0]);
-        hash.update(filesystem.package_policy_sha256().as_bytes());
+        hash.update(package.as_bytes());
         let package_tag: String = hash.finalize()[..16]
             .iter()
             .map(|byte| format!("{byte:02x}"))
@@ -1166,18 +1270,7 @@ impl FilesystemAuthorities {
         } else {
             derive_package_sid(&package_tag)?
         };
-        let mut token_sids = vec![read_base_sid.clone(), profile_guard_sid.clone()];
-        token_sids.extend(write_root_sids.values().cloned());
-        token_sids.sort_unstable();
-        token_sids.dedup();
-        Ok(Self {
-            package_tag,
-            file_access_sid,
-            read_base_sid,
-            profile_guard_sid,
-            write_root_sids,
-            token_sids,
-        })
+        Ok((package_tag, file_access_sid))
     }
 
     fn write_sid(&self, path: &Path) -> Option<&str> {
@@ -1649,7 +1742,7 @@ fn visit_subtree(
     root: &Path,
     excluded_roots: &[PathBuf],
     mut visit: impl FnMut(NativePathKey, PathBuf),
-) -> Result<(), FilesystemAclError> {
+) -> Result<bool, FilesystemAclError> {
     let metadata = fs::symlink_metadata(root).map_err(|source| FilesystemAclError::Metadata {
         path: root.to_path_buf(),
         source,
@@ -1660,8 +1753,9 @@ fn visit_subtree(
         });
     }
     if !metadata.is_dir() {
-        return Ok(());
+        return Ok(false);
     }
+    let mut complete = true;
     let excluded = NativeRootIndex::new(
         excluded_roots
             .iter()
@@ -1673,7 +1767,10 @@ fn visit_subtree(
     while let Some(parent) = stack.pop() {
         let entries = match fs::read_dir(&parent) {
             Ok(entries) => entries,
-            Err(source) if source.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+                complete = false;
+                continue;
+            }
             Err(source) => {
                 return Err(FilesystemAclError::Enumerate {
                     path: parent.clone(),
@@ -1690,6 +1787,7 @@ fn visit_subtree(
             let child = entry.path();
             let key = NativePathKey::new(&child);
             if excluded.nearest(&key).is_some() {
+                complete = false;
                 continue;
             }
             let metadata = entry
@@ -1699,6 +1797,7 @@ fn visit_subtree(
                     source,
                 })?;
             if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                complete = false;
                 continue;
             }
             if !metadata.is_dir() {
@@ -1713,7 +1812,7 @@ fn visit_subtree(
             visit(key, child);
         }
     }
-    Ok(())
+    Ok(complete)
 }
 
 fn open_discovered_acl_path(

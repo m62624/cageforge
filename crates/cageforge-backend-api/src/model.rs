@@ -158,8 +158,8 @@ pub enum BackendCapability {
     FilesystemWorkspaceScopes,
     /// Resolve filesystem scopes against caller-supplied system roots.
     FilesystemRootScopes,
-    /// Resolve filesystem scopes against the platform-minimal paths.
-    FilesystemMinimalScopes,
+    /// Resolve filesystem scopes against the platform runtime paths.
+    FilesystemRuntimeScopes,
     /// Resolve filesystem scopes against the platform temporary directory.
     FilesystemTmpdirScopes,
     /// Resolve filesystem scopes against the platform's conventional

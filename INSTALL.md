@@ -30,7 +30,9 @@ Open a new terminal. Check the version with `cageforge-cli --version`.
 
 ## Windows setup
 
-Run setup once as the user who will run the commands.
+Run `cageforge-cli doctor` to check the selected backend. MXC runs as the current user in a ProcessContainer.
+For ACL or the MXC proxy, run setup once as the user who will run the commands.
+See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) before you choose a network or temporary storage mode.
 
 <details>
 <summary>Windows — install and check the sandbox in PowerShell</summary>
@@ -47,9 +49,12 @@ Both `setup status` and `doctor` leave the permissions journal and its recovery 
 
 </details>
 
-Setup creates two local accounts for each Windows user who completes this step.
-Cageforge uses the `CgfOff_` account for offline commands and connections through the proxy.
-It uses the `CgfOn_` account only for direct network access.
+Setup selects MXC when available and ACL otherwise. To choose, use
+`cageforge-cli setup install --windows-backend acl`, `mxc` or `both`.
+A second install keeps the first backend. See [setup selection](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection).
+Only ACL creates two local users. It can start large projects more slowly than MXC.
+ACL uses `CgfOff_` for offline and proxy commands. It uses `CgfOn_` for direct access.
+MXC uses your account. Its proxy runs in a separate AppContainer. It needs no extra account.
 Setup also creates firewall rules and protected copies of the helpers under `%ProgramData%\Cageforge`.
 An ordinary launch checks these resources without an administrator prompt.
 
@@ -58,6 +63,21 @@ the protected Windows installation separately. If the installation needs an
 update, stop all sandboxed commands and run `cageforge-cli setup install`.
 Windows can ask for approval again. Updating the cache alone leaves the
 installed copies unchanged.
+
+### Upgrade from 0.15.1 on Windows
+
+Run `cageforge-cli doctor` with the new CLI. If it reports a legacy ACL
+installation, stop all sandboxes. Run `cageforge-cli setup install` to
+keep ACL and its two accounts. This also installs MXC if available.
+
+For MXC alone, first check that `doctor` selects MXC and that your policies
+do not need ACL. For example, glob rules require ACL. Use the new CLI under
+the same Windows account for both steps.
+
+1. Run `cageforge-cli setup uninstall` to restore permissions and remove
+   the managed accounts and their profiles. Stop if this fails.
+2. Run `cageforge-cli setup install --windows-backend mxc` for MXC Proxy.
+   MXC Offline and Direct need no setup.
 
 Cageforge automatically imports the existing Windows permissions journal
 into `capabilities.db` during setup or the first operation that needs to
@@ -71,13 +91,13 @@ for removal because older builds cannot read the database.
 A helper is a small program that starts or supervises a sandbox.
 The CLI, the default [Rust library](https://crates.io/crates/cageforge), the Python wheel and the JVM package supply the files.
 An application that uses a library can run without the CLI.
-Windows still requires setup through the CLI or the library.
+The Windows ACL backend requires setup through the CLI or the library.
 
 | System | What the helpers do |
 | --- | --- |
-| Linux | The launcher uses a compatible system Bubblewrap or the verified copy in the package. The kernel must allow user namespaces. |
+| Linux | The launcher uses a compatible system Bubblewrap or the verified copy in the package. The kernel must allow user namespaces and `close_range` with `CLOSE_RANGE_CLOEXEC`. |
 | macOS | A temporary `launchd` service starts the command under Seatbelt. |
-| Windows | The setup program prepares the accounts. The command runner starts each process under the selected account. |
+| Windows | MXC starts a ProcessContainer. ACL uses two local accounts and a protected runner. |
 
 The CLI can create its private cache on first use. A missing cache before that step is normal.
 To prepare the files offline and check them, run these commands.

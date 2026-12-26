@@ -15,7 +15,7 @@ use crate::CLI_NAME;
     name = CLI_NAME,
     bin_name = CLI_NAME,
     version,
-    about = "Run a program in a sandbox with read-only workspace access and no network by default",
+    about = "Run a program with system files only and no network by default",
     after_help = after_help(),
     subcommand_required = true,
     arg_required_else_help = true
@@ -36,6 +36,11 @@ pub struct Cli {
     /// Color (auto, always or never).
     #[arg(long, global = true, value_enum, hide_possible_values = true, default_value_t = ColorMode::Auto)]
     pub color: ColorMode,
+    /// Legacy Windows ACL warning (auto, always or never).
+    #[cfg(target_os = "windows")]
+    #[arg(long, global = true, value_enum, value_name = "MODE", hide_possible_values = true,
+          env = "CAGEFORGE_ACL_WARNING", hide_env = true, default_value_t = AclWarning::Auto)]
+    pub acl_warning: AclWarning,
     #[command(subcommand)]
     /// The operation to perform.
     pub command: Command,
@@ -44,16 +49,16 @@ pub struct Cli {
 /// Supported CLI operations.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Run a program under the selected policy.
+    /// Run a program in a separate OneShot sandbox.
     #[command(group(launch_input()), after_help = launch_help("run"),
-        override_usage = format!("{CLI_NAME} run [OPTIONS] -- PROGRAM [ARGS...]\n       {CLI_NAME} run (--config PATH | --saved NAME) [--profile NAME] [-- PROGRAM [ARGS...]]"))]
+        override_usage = format!("{CLI_NAME} run [OPTIONS] -- PROGRAM [ARGS...]\n       {CLI_NAME} run --config PATH [--profile NAME] [-- PROGRAM [ARGS...]]"))]
     Run(RunArgs),
     /// Check sandbox support for a policy without launching.
     #[command(group(launch_input()), after_help = launch_help("check"),
-        override_usage = format!("{CLI_NAME} check [OPTIONS] -- PROGRAM [ARGS...]\n       {CLI_NAME} check (--config PATH | --saved NAME | --preset NAME) [-- PROGRAM [ARGS...]]"),
+        override_usage = format!("{CLI_NAME} check [OPTIONS] -- PROGRAM [ARGS...]\n       {CLI_NAME} check --config PATH [-- PROGRAM [ARGS...]]"),
         mut_arg("approve", |a| a.hide(true)), mut_arg("permission_store", |a| a.hide(true)))]
     Check(RunArgs),
-    /// Show where the rules come from and what they allow.
+    /// Show the selected policy. Omit --profile to also list profiles in the file.
     #[command(after_help = launch_help("explain"),
         override_usage = format!("{CLI_NAME} explain [OPTIONS] [-- PROGRAM [ARGS...]]"),
         mut_arg("approve", |a| a.hide(true)), mut_arg("permission_store", |a| a.hide(true)))]
@@ -62,13 +67,10 @@ pub enum Command {
     #[command(
         after_help = format!("Try: {CLI_NAME} doctor\nOptional features matter only when a profile requests them.")
     )]
-    Doctor,
-    /// Show the profile directory, manage saved files or inspect built-ins.
-    #[command(
-        after_help = format!("Run {CLI_NAME} profile to locate saved files.\nUse profile list for built-ins or profile list --saved for saved names.")
-    )]
+    Doctor(DoctorArgs),
+    /// List, inspect or export TOML templates.
     Profile {
-        /// Omit the subcommand to print the directory and common actions.
+        /// Omit the subcommand to list templates.
         #[command(subcommand)]
         command: Option<ProfileCommand>,
     },
@@ -109,56 +111,9 @@ pub enum Command {
     #[cfg(target_os = "windows")]
     #[command(
         subcommand,
-        after_help = format!("Try: {CLI_NAME} setup status\nRun setup install once before your first launch. Repeating it repairs the same installation.")
+        after_help = format!("Try: {CLI_NAME} setup status\nUse setup install for ACL or MXC Proxy. Offline and Direct on MXC need no setup.")
     )]
     Setup(SetupCommand),
-}
-
-/// Built-in policies and explicitly saved user configurations.
-#[derive(Debug, Subcommand)]
-pub enum ProfileCommand {
-    /// List built-in policies or one page of saved configuration names.
-    #[command(after_help = format!("Try: {CLI_NAME} profile list --saved --limit 25\nContinue with --after NAME using the last name on the page."))]
-    List {
-        /// List saved TOML files instead of built-ins.
-        #[arg(long)]
-        saved: bool,
-        /// Number of saved names to print (1 to 100).
-        #[arg(long, requires = "saved", default_value_t = 25, value_parser = clap::value_parser!(u16).range(1..=100))]
-        limit: u16,
-        /// Start after this saved name in alphabetical order.
-        #[arg(long, requires = "saved", value_name = "NAME")]
-        after: Option<String>,
-    },
-    /// Copy a trusted TOML file into the user profile directory.
-    #[command(after_help = format!("Try: {CLI_NAME} profile save sandbox.toml --name work\nChoose another --name to keep both files. Use --replace only to overwrite the saved copy."))]
-    Save {
-        /// Source file. Its contents are copied, leaving the original in place.
-        #[arg(value_name = "PATH")]
-        path: PathBuf,
-        /// Saved name without .toml (default: the source file stem).
-        #[arg(long)]
-        name: Option<String>,
-        /// Replace the saved copy after validating the new document.
-        #[arg(long)]
-        replace: bool,
-    },
-    /// Describe a built-in profile and its rules.
-    #[command(
-        after_help = format!("Try: {CLI_NAME} profile show read-only\nUse profile list to see the built-in names.")
-    )]
-    Show {
-        /// Built-in name.
-        name: String,
-    },
-    /// Write a standalone TOML document to stdout.
-    #[command(
-        after_help = format!("Try: {CLI_NAME} profile export read-only\nSave the output to a new TOML file to customize it.")
-    )]
-    Export {
-        /// Built-in name.
-        name: String,
-    },
 }
 
 /// Persistent permission-store management operations.
@@ -177,6 +132,44 @@ pub enum PermissionsCommand {
         after_help = "Review permissions list first. Removing every approval requires --yes."
     )]
     RevokeAll(PermissionsRevokeAllArgs),
+}
+
+/// Read-only inspection. No native setup is required to select a profile.
+#[derive(Debug, clap::Args)]
+pub struct DoctorArgs {
+    /// Inspect a TOML configuration without preparing or launching a command.
+    #[arg(long)]
+    pub config: Option<PathBuf>,
+    /// Select a named profile inside the configuration.
+    #[arg(long, requires = "config")]
+    pub profile: Option<String>,
+    /// Select the Windows engine to inspect.
+    #[cfg(target_os = "windows")]
+    #[arg(long,value_parser=["auto","mxc","acl"])]
+    pub windows_backend: Option<String>,
+}
+
+/// Exportable TOML templates.
+#[derive(Debug, Subcommand)]
+pub enum ProfileCommand {
+    /// List template names and descriptions.
+    List,
+    /// Describe a configuration template and its rules.
+    #[command(
+        after_help = format!("Try: {CLI_NAME} profile show read-only\nUse profile list to see the template names.")
+    )]
+    Show {
+        /// Template name.
+        name: String,
+    },
+    /// Write a standalone TOML document to stdout.
+    #[command(
+        after_help = format!("Try: {CLI_NAME} profile export read-only\nSave the output to a new TOML file to customize it.")
+    )]
+    Export {
+        /// Template name.
+        name: String,
+    },
 }
 
 /// Output format for the offline command reference.
@@ -214,6 +207,18 @@ pub enum ColorMode {
     /// Force colors in human-readable terminal messages.
     Always,
     /// Do not emit colors.
+    Never,
+}
+
+/// Controls the performance advisory for the legacy Windows backend.
+#[cfg(target_os = "windows")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum AclWarning {
+    /// Report once per session in a terminal or a structured diagnostic stream.
+    Auto,
+    /// Show the advisory for each legacy launch.
+    Always,
+    /// Suppress this performance advisory only.
     Never,
 }
 
@@ -257,9 +262,12 @@ pub struct PermissionsRevokeAllArgs {
 #[cfg(target_os = "windows")]
 #[derive(Debug, Eq, PartialEq, Subcommand)]
 pub enum SetupCommand {
-    /// Create or repair this user’s sandbox resources. May request UAC.
+    /// Install MXC if available, or ACL otherwise. May request UAC.
     #[command(after_help = format!("Check with {CLI_NAME} setup status. Stop sandboxes before upgrading. No prior uninstall is needed."))]
     Install {
+        /// Add a backend or both. ACL creates two users and can start more slowly than MXC.
+        #[arg(long, value_name = "BACKEND", value_parser = ["mxc", "acl", "both"])]
+        windows_backend: Option<String>,
         /// Read a verified pair from this absolute path for this operation only.
         #[arg(long, value_name = "PATH")]
         helpers_dir: Option<PathBuf>,
@@ -267,6 +275,25 @@ pub enum SetupCommand {
     /// Check setup without elevation or recovery. Read the state even on success.
     #[command(after_help = format!("Usage: {CLI_NAME} setup status"))]
     Status,
+    /// List project IDs and show the size of the permissions database.
+    Stats,
+    /// Restore project permissions. Keep the Windows installation.
+    Prune {
+        /// Use a project ID from setup stats.
+        #[arg(
+            long,
+            value_name = "ID",
+            required_unless_present = "all",
+            conflicts_with = "all"
+        )]
+        project: Option<String>,
+        /// Restore all projects, including imported state.
+        #[arg(long)]
+        all: bool,
+        /// Show the number of planned changes without changing permissions.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Remove protected resources after stopping sandboxes. Keeps the CLI and cache.
     #[command(after_help = format!("Run before removing the CLI. To clear the cache separately, use {CLI_NAME} helpers remove --yes."))]
     Uninstall {
@@ -283,51 +310,79 @@ pub struct RunArgs {
     #[arg(
         long,
         env = "CAGEFORGE_CONFIG",
-        group = "file",
         hide_env_values = true,
         value_name = "PATH"
     )]
     pub config: Option<PathBuf>,
 
-    /// Load a saved TOML file by name. See profile list --saved.
-    #[arg(long, group = "file", conflicts_with = "config", value_name = "NAME")]
-    pub saved: Option<String>,
-
-    /// Select a profile inside the file chosen by --config or --saved.
-    #[arg(long, requires = "file", value_name = "NAME")]
+    /// Select a named profile. This overrides default_profile in the TOML file.
+    #[arg(long, requires = "config", value_name = "NAME")]
     pub profile: Option<String>,
 
-    /// Choose a built-in policy (default read-only).
-    #[arg(long, conflicts_with = "file", value_name = "NAME")]
-    pub preset: Option<String>,
+    /// Select read-only system files. The default is standard.
+    #[arg(long, conflicts_with_all = ["config", "system_path"], value_parser=["standard","minimal"])]
+    pub system: Option<String>,
 
-    /// Grant read access to a path under a built-in policy.
-    #[arg(long, conflicts_with = "file", value_name = "PATH")]
+    /// Replace the system set with absolute read-only paths. Repeat for more paths.
+    #[arg(long, conflicts_with = "config", value_name = "PATH")]
+    pub system_path: Vec<PathBuf>,
+
+    /// Use a private temporary directory for this command.
+    #[arg(long, conflicts_with = "config", value_parser=["disabled","private"])]
+    pub temp: Option<String>,
+
+    /// Choose a Windows engine before checking the policy (auto by default).
+    #[cfg(target_os = "windows")]
+    #[arg(long,value_parser=["auto","mxc","acl"])]
+    pub windows_backend: Option<String>,
+
+    /// Read one file or directory. Repeat for more paths.
+    #[arg(long, conflicts_with = "config", value_name = "PATH")]
     pub read: Vec<PathBuf>,
 
-    /// Grant write access to a path under a built-in policy.
-    #[arg(long, conflicts_with = "file", value_name = "PATH")]
-    pub write: Vec<PathBuf>,
+    /// Read and change one file or directory.
+    #[arg(long, conflicts_with = "config", value_name = "PATH")]
+    pub read_write: Vec<PathBuf>,
+
+    /// Block a file or directory, including its descendants.
+    #[arg(long, conflicts_with = "config", value_name = "PATH")]
+    pub deny: Vec<PathBuf>,
 
     /// Allow an outbound domain pattern through the gateway.
-    #[arg(long, conflicts_with = "file", value_name = "HOST[:PORT]")]
+    #[arg(long, conflicts_with = "config", value_name = "HOST[:PORT]")]
     pub net: Vec<String>,
 
-    /// Set one variable in a built-in profile.
-    #[arg(long, conflicts_with = "file", value_name = "NAME=VALUE")]
+    /// Set one variable for the command.
+    #[arg(long, conflicts_with = "config", value_name = "NAME=VALUE")]
     pub env: Vec<String>,
 
     /// Delegate named pipes to the Windows token and pipe ACLs.
     #[cfg(target_os = "windows")]
-    #[arg(long, conflicts_with = "file")]
+    #[arg(long, conflicts_with = "config")]
     pub windows_os_pipes: bool,
 
-    /// Delegate pathname sockets to Windows for networked commands.
+    /// Delegate pathname sockets to Windows, independent of IP access.
     #[cfg(target_os = "windows")]
-    #[arg(long, conflicts_with = "file", requires = "net")]
+    #[arg(long, conflicts_with = "config")]
     pub windows_os_sockets: bool,
 
-    /// Approve without prompting. Use only from a trusted host.
+    /// Ask to read one additional path for this command. Repeat for more paths.
+    #[arg(long, requires = "config", value_name = "PATH")]
+    pub request_read: Vec<PathBuf>,
+
+    /// Ask to read and write one additional path for this command.
+    #[arg(long, requires = "config", value_name = "PATH")]
+    pub request_read_write: Vec<PathBuf>,
+
+    /// Ask for one additional domain. Repeat for more domains.
+    #[arg(long, requires = "config", value_name = "HOST[:PORT]")]
+    pub request_net: Vec<String>,
+
+    /// Explain a request in one line of up to 160 characters.
+    #[arg(long, requires = "config", value_name = "TEXT")]
+    pub reason: Option<String>,
+
+    /// Approve the base preflight only. Additional access needs a separate decision.
     #[arg(long)]
     pub approve: bool,
 
@@ -350,7 +405,7 @@ fn after_help() -> String {
     let (setup_example, setup_note) = (
         format!("  {CLI_NAME} setup status\n"),
         format!(
-            "On Windows, run `{CLI_NAME} setup install` once before the first `run`. It may request UAC and keeps the setup for later launches.\n\n"
+            "Run `{CLI_NAME} doctor` to check the Windows backend. ACL and the MXC proxy require `{CLI_NAME} setup install`.\n\n"
         ),
     );
     #[cfg(not(target_os = "windows"))]
@@ -367,7 +422,7 @@ fn after_help() -> String {
 
 fn launch_input() -> clap::ArgGroup {
     clap::ArgGroup::new("input")
-        .args(["config", "saved", "preset", "command"])
+        .args(["config", "command"])
         .multiple(true)
         .required(true)
 }
@@ -384,7 +439,7 @@ pub(crate) fn example_command() -> String {
 fn launch_help(action: &str) -> String {
     let example = match action {
         "run" => example_command(),
-        "check" => format!("{CLI_NAME} check --preset read-only"),
+        "check" => format!("{CLI_NAME} check --config sandbox.toml"),
         _ => format!("{CLI_NAME} explain --config sandbox.toml"),
     };
     let note = if action == "run" {
@@ -431,7 +486,7 @@ fn usage_guide(arguments: &[OsString]) -> String {
     }
     let mut guide = match command.get_name() {
         "run" | "check" | "explain" => format!(
-            "Use --config for a file, or -- before a program.\n  {path} --config sandbox.toml\n  {path} -- PROGRAM [ARGS...]\nUse --saved NAME for a saved file. It conflicts with --config and CAGEFORGE_CONFIG.\nUse --preset NAME for a built-in."
+            "Use --config for a file, or -- before a program.\n  {path} --config sandbox.toml\n  {path} -- PROGRAM [ARGS...]\nUse --read . or --read-write . to share the launch directory."
         ),
         _ => command
             .get_after_help()

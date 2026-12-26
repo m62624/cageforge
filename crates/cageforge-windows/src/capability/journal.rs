@@ -42,6 +42,7 @@ pub(crate) enum Record {
     Resolved {
         applied: bool,
     },
+    Project(super::ProjectUse),
 }
 
 /// A one-way cleanup under the uninstall lock. Never install a replacement
@@ -103,18 +104,6 @@ impl Record {
             change,
         }
     }
-}
-
-pub(crate) fn digest(bytes: &[u8]) -> [u8; 32] {
-    Sha256::digest(bytes).into()
-}
-
-fn chained(previous: &[u8; 32], payload: &[u8]) -> [u8; 32] {
-    Sha256::new()
-        .chain_update(previous)
-        .chain_update(payload)
-        .finalize()
-        .into()
 }
 
 impl CapabilityState {
@@ -218,6 +207,7 @@ impl CapabilityState {
             && self.pending_materialization.is_none()
             && self.pending_materialization_removal.is_none();
         match record {
+            Record::Project(project) if idle => self.projects.push(project),
             Record::Authorities(entries) if idle && !entries.is_empty() => {
                 for entry in entries {
                     let key = entry_key(&entry);
@@ -352,6 +342,18 @@ impl CapabilityState {
         }
         Ok(())
     }
+}
+
+pub(crate) fn digest(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
+fn chained(previous: &[u8; 32], payload: &[u8]) -> [u8; 32] {
+    Sha256::new()
+        .chain_update(previous)
+        .chain_update(payload)
+        .finalize()
+        .into()
 }
 
 fn hex(digest: &[u8; 32]) -> String {

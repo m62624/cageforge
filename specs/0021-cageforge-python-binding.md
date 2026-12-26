@@ -1,10 +1,16 @@
 # Specification 0021: Cageforge Python Binding and Version Contract
 
-Use the [Python binding](../crates/bindings/cageforge-python/README.md)
-to check a TOML profile with `Cageforge.check_toml`. For preflight, review
-`Cageforge.permission_request` before approving it. Nest the process
-context manager inside the sandbox context so the process closes first.
-The CPython package includes the native PyO3 adapter and TOML support.
+Use the [Python binding](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/README.md)
+to check a TOML profile with `Cageforge.check_toml`. For preflight, build the final
+`session.command(argv).request().build()` and review it before launch.
+Use [typed approvals](0025-dynamic-permission-escalation.md#binding-contract)
+with `PermissionApprover` and `PermissionScope`. A profile inspection alone
+cannot approve an invocation. Close the child before closing the sandbox.
+
+Use `Cageforge.config_toml` for an inline policy. Use `template_toml` for a sample and `profile_description` for its description.
+Each path has an explicit access mode. The system list replaces the read-only defaults.
+A session can keep one private temporary directory. Each OneShot gets a separate directory.
+Resolve file, profile and inline policies through the same Rust validation.
 
 - Build one resource set per wheel target. Keep Linux Bubblewrap in the wheel resource directory, with no second copy in the CPython extension or adapter.
 - Release the GIL for blocking calls. Keep errors typed until the detached operation finishes.
@@ -12,12 +18,17 @@ The CPython package includes the native PyO3 adapter and TOML support.
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-python/lib.rs`](../crates/bindings/cageforge-python/src/lib.rs) | Module and runtime |
-| [`cageforge-python/grants.rs`](../crates/bindings/cageforge-python/src/grants.rs) | Permission objects |
-| [`cageforge-python/error.rs`](../crates/bindings/cageforge-python/src/error.rs) | Exception mapping |
-| [`cageforge-python/process.rs`](../crates/bindings/cageforge-python/src/process.rs) | Operations and close |
-| [`cageforge-python/setup.rs`](../crates/bindings/cageforge-python/src/setup.rs) | Windows setup |
-| [`cageforge-python/bin/stub_gen.rs`](../crates/bindings/cageforge-python/src/bin/stub_gen.rs) | Type stub generation |
+| [`cageforge-python/lib.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/lib.rs) | Module and runtime |
+| [`__init__.py`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/python/cageforge/__init__.py) | Public imports and host approval |
+| [`cageforge-python/session.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/session.rs) | Session and OneShot commands |
+| [`cageforge-python/access.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/access.rs) | Command and session approvals |
+| [`cageforge-python/grants.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/grants.rs) | Permission objects |
+| [`cageforge-python/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/error.rs) | Exception mapping |
+| [`cageforge-python/process.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/process.rs) | Operations and close |
+| [`cageforge-python/setup.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/setup.rs) | Windows setup |
+| [`cageforge-python/bin/stub_gen.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/bin/stub_gen.rs) | Type stub generation |
+
+See [Windows backend compatibility](0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
 
 ## Interpreter and ABI contract
 
@@ -78,10 +89,30 @@ inputs; it does not depend on a development checkout's resource path.
 
 ## Public error and lifecycle contract
 
-`WindowsSetup.status()` reports `"missing"`, `"stale"`, or `"ready"` without
-changing setup state. `WindowsSetup.verify()` can recover interrupted updates
-and raises `CageforgeWindowsSetupError` for a missing installation without
-creating one.
+`WindowsSetup.status(backend="auto", uses_proxy=False)` returns a read-only
+`WindowsSetupStatus`. Use `state` for `missing`, `stale` or `ready`. Only a
+ready installation lists verified `installed_backends`. A stale installation
+reports `stale_reason` as `version`, `owner`, `account_identity` or
+[`legacy_acl`](0016-windows-backend-implementation.md#upgrade-an-older-acl-installation).
+Read `hint` before deciding to keep ACL or switch to MXC.
+
+`selected_backend` is the result of native selection. Set `uses_proxy=True`
+only for Proxy. ACL always sets `requires_setup`. MXC sets it only for Proxy.
+`install_target` is `acl` or `mxc` when the required component is missing.
+It is `None` for stale state, an installed component or a mode that needs
+no setup. Read `hint` for the next step if setup is stale. Selection and verification
+errors raise `CageforgeWindowsSetupError`. Only an explicit install can request UAC.
+
+Use `WindowsSetup.stats()` to get the database size, object count, unassigned
+flag and project list. Each project has an ID, root path and profile count.
+Preview ACL cleanup with `WindowsSetup.prune(project=project_id, dry_run=True)`
+or `WindowsSetup.prune(all=True, dry_run=True)`. A preview changes no permissions.
+
+For stale state, `verify()` and initialization errors carry the same hint in
+the message and the JSON report. Only a version mismatch suggests an explicit
+update. For an owner or account mismatch, check the identities first.
+`WindowsSetup.verify()` can recover interrupted updates and reports a missing
+installation without creating one.
 
 Expected failures are exposed through the structured `CageforgeError`
 hierarchy: configuration, initialization, launch, permission, process,
@@ -138,7 +169,8 @@ language surface without adding a separate CLI runnable-smoke step.
 
 The generated `_cageforge.pyi` file is a checked-in release artifact. Any
 public binding change must regenerate it and fail CI if the committed stub is
-out of date.
+out of date. Compare the stub with the loaded extension using `mypy.stubtest`.
+Check that the package exports all public extension names.
 
 ## Native helper distribution
 
@@ -146,3 +178,25 @@ Stage the verified native set for the wheel target and keep executable
 permissions on Unix. The Python extension uses its packaged resources.
 No external CLI or runtime download is required.
 See the [resource lifecycle](0027-native-helper-distribution.md).
+
+## Session lifecycle
+
+Use `with sandbox.start() as session` for repeated calls to `session.launch()`.
+Use `sandbox.one_shot()` for one independent launch. A file profile uses
+its parent as the path base unless you supply `RuntimeContext`. Inline TOML
+uses the process directory. [System paths](0018-cageforge-facade.md#resolve-a-profile)
+and project grants are separate.
+
+Use `session.request().path(path, Access.READ).build()` for a session change.
+Pass the confirmed `SessionGrant` to `session.extend`. A running service and
+its future children keep their original access. Restart the service from
+the updated session when safe. A `LaunchGrant` applies to one invocation.
+Pass it to `run` for bounded output or `spawn` for a process with streams.
+The optional `reason` can contain at most 160 Unicode characters.
+
+Use `is_idle()` or `wait_idle(timeout_ms)` to check for idle.
+Timed close stops admission. A timeout allows another close or shutdown.
+Shutdown releases the GIL during native work.
+
+On Windows, inspect `WindowsSetup.stats()` and preview cleanup with
+`WindowsSetup.prune(project=id, dry_run=True)`. Select `all=True` for all projects.

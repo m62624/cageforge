@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_mxc_unavailable] The Windows MXC backend is unavailable on this host.
+  stage: prepare backend
+  platform: windows
+  operation: select_backend
+  decision source: unknown
+
+JSON:
+{
+  "category": "unsupported",
+  "code": "windows_mxc_unavailable",
+  "decision_source": "unknown",
+  "message": "The Windows MXC backend is unavailable on this host.",
+  "operation": "select_backend",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

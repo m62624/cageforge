@@ -10,9 +10,9 @@ For the guarantees a host must enforce, see the [native contract](0012-native-ba
 
 | File or module | Responsibility |
 | --- | --- |
-| [`upstream-review.toml`](../upstream-review.toml) | Review baseline |
-| [`cageforge-policy/policy.rs`](../crates/cageforge-policy/src/policy.rs) | Portable API |
-| [`cageforge-policy-compose/lowering.rs`](../crates/cageforge-policy-compose/src/lowering.rs) | Inputs to native code |
+| [`upstream-review.toml`](https://github.com/m62624/cageforge/blob/main/upstream-review.toml) | Review baseline |
+| [`cageforge-policy/policy.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy/src/policy.rs) | Portable API |
+| [`cageforge-policy-compose/lowering.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy-compose/src/lowering.rs) | Inputs to native code |
 
 ## Upstream reference
 
@@ -43,7 +43,7 @@ The policy and backend design must account for these upstream behaviors:
 - a policy can distinguish managed enforcement, no outer sandbox, and an
   externally owned sandbox;
 - filesystem entries can target absolute paths, workspace/project roots,
-  system roots, platform-minimal paths, the platform temporary directory, and
+  system roots, platform runtime paths, the platform temporary directory, and
   `/tmp`;
 - writable roots may carry read-only subpaths and protected metadata roots;
 - deny-read entries may be exact subtree roots or validated `globset`-compatible

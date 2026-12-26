@@ -3,29 +3,31 @@
 `LocalIpcEndpoint::UnixSocket` identifies an absolute pathname socket. Windows uses a command-wide named-pipe policy.
 
 - Keep local IPC separate from IP networking.
-- Authorize exact pathname endpoints on Linux and macOS. Offline Linux grants require Landlock ABI 9.
+- Authorize exact pathname endpoints on Linux and macOS. Offline Linux grants require Landlock `RESOLVE_UNIX`.
 - Reject arbitrary commands in strict Windows mode. Only the owner may opt into `os_policy`.
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-policy/local_ipc.rs`](../crates/cageforge-policy/src/local_ipc.rs) | Endpoint validation |
-| [`cageforge-linux/hardening/offline_ipc.rs`](../crates/cageforge-linux/src/hardening/offline_ipc.rs) | Offline Linux grants |
-| [`cageforge-macos/seatbelt.rs`](../crates/cageforge-macos/src/seatbelt.rs) | Pathname rules |
-| [`cageforge-windows/local_ipc.rs`](../crates/cageforge-windows/src/local_ipc.rs) | Windows capability check |
+| [`cageforge-policy/local_ipc.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy/src/local_ipc.rs) | Endpoint validation |
+| [`cageforge-linux/hardening/offline_ipc.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/src/hardening/offline_ipc.rs) | Offline Linux grants |
+| [`cageforge-macos/seatbelt.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/seatbelt.rs) | Pathname rules |
+| [`cageforge-windows/local_ipc.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/src/local_ipc.rs) | Windows capability check |
 
-See the [platform configuration](../crates/cageforge-config/examples/local-ipc-platforms.toml).
+See the [platform configuration](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/local-ipc-platforms.toml).
 The native implementations use [Linux socket controls](0014-linux-backend-implementation.md), [Seatbelt](0017-macos-backend-implementation.md)
 and [Windows token and ACL checks](0016-windows-backend-implementation.md). The OS contracts for
 [Unix sockets](https://man7.org/linux/man-pages/man7/unix.7.html) and [named-pipe security descriptors](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights) differ.
 
+See [Windows backend compatibility](0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
+
 ## Linux sockets
 
-For local services, name the exact absolute Unix socket path in your
-profile. An offline profile with socket grants needs Landlock ABI 9 or
-later with pathname socket enforcement. `doctor` probes this specific right.
-If it is unavailable, offline commands without socket grants can still run.
-A request for a socket grant fails before launch. Use a compatible kernel
-for that profile. Do not enable network access as a workaround.
+Use an absolute path for each Unix socket. Make the socket visible to the
+command. Run `doctor` to see the Landlock ABI and offline socket support.
+The backend checks `RESOLVE_UNIX` separately. ABI 9 introduced this right.
+If the check fails, Cageforge rejects offline socket grants before launch.
+Use a compatible kernel or omit the grants if the command needs no sockets.
+IP access stays blocked in both cases.
 
 ## macOS sockets
 
@@ -35,11 +37,15 @@ alone does not authorize a socket connection.
 
 ## Windows pipes
 
-With built-in profiles, `--windows-os-pipes` explicitly delegates named pipes
-to the Windows token and pipe ACLs. Strict mode remains the default. A
-networked command also needs `--windows-os-sockets` to delegate pathname
-sockets to Windows. The latter option requires `--net`. Neither option
-can change a file-based profile.
+Use `--windows-os-pipes` to let Windows check named pipes.
+Use `--windows-os-sockets` to let Windows check Unix sockets.
+You can use this option without `--net`. IP access stays blocked.
+
+Proxy and Direct require Windows control of Unix sockets on both backends.
+MXC also requires it for offline writes and private temporary storage.
+With `--config`, use the Windows profile settings instead of these flags.
+To let Windows check Unix sockets, set `unix_socket_mode = "enabled"`
+in the Windows network section.
 
 The default `strict` mode blocks launch when the host cannot isolate
 named pipes. Only the policy owner can select

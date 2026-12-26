@@ -170,3 +170,23 @@ Set-Acl -LiteralPath $env:CF_TEST_DIRECTORY -AclObject $acl
         Err(OwnerDirectoryError::ExcessAccess)
     ));
 }
+
+#[cfg(windows)]
+#[test]
+fn facade_creates_and_verifies_owner_only_objects_without_replacing_files() {
+    use cageforge::{
+        create_owner_directory, create_owner_file, open_owner_directory, verify_owner_file,
+    };
+
+    let root = tempdir().unwrap();
+    let directory = root.path().join("private");
+    create_owner_directory(&directory).unwrap();
+    let _opened = open_owner_directory(&directory, ExclusiveAccess).unwrap();
+    let path = directory.join("state");
+    let file = create_owner_file(&path).unwrap();
+    verify_owner_file(&file, ExclusiveAccess).unwrap();
+    assert_eq!(
+        create_owner_file(&path).unwrap_err().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+}

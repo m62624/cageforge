@@ -1,13 +1,10 @@
+# Run from the folder that contains job.log. Expect matching lines with their line numbers.
 default_profile = "errors"
 
-[profiles.errors]
-workspace_roots = { "." = true }
-
 [profiles.errors.filesystem]
-mode = "restricted"
-rules = [
-  { target = "minimal", access = "read" },
-  { target = "workspace-root", access = "read" },
+system = "standard"
+paths = [
+  { path = ".", access = "read" },
 ]
 
 [profiles.errors.network]
@@ -17,6 +14,11 @@ mode = "disabled"
 program = "/usr/bin/grep"
 args = ["-n", "error", "job.log"]
 stdio.stdin = "null"
+
+# ACL lets the CLI close stdin and keep terminal output.
+# If ACL is missing, run cageforge-cli setup install --windows-backend acl.
+[profiles.errors.platforms.windows]
+backend = "acl"
 
 # On Windows, use the system search tool and Windows pipe permissions.
 [profiles.errors.platforms.windows.command]

@@ -8,11 +8,11 @@ Structured reports describe public failures from profile loading through process
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-backend-api/report.rs`](../crates/cageforge-backend-api/src/report.rs) | Versioned report |
-| [`cageforge-backend-api/trace.rs`](../crates/cageforge-backend-api/src/trace.rs) | Trace events and limits |
-| [`cageforge-config/diagnostics.rs`](../crates/cageforge-config/src/diagnostics.rs) | Source evidence |
-| [`cageforge/journal.rs`](../crates/cageforge/src/journal.rs) | Live JSONL delivery |
-| [`cageforge-cli/presentation.rs`](../crates/cageforge-cli/src/presentation.rs) | Human and JSON rendering |
+| [`cageforge-backend-api/report.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/src/report.rs) | Versioned report |
+| [`cageforge-backend-api/trace.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/src/trace.rs) | Trace events and limits |
+| [`cageforge-config/diagnostics.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/diagnostics.rs) | Source evidence |
+| [`cageforge/journal.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/journal.rs) | Live JSONL delivery |
+| [`cageforge-cli/presentation.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/presentation.rs) | Human and JSON rendering |
 
 ## Reading a failure
 
@@ -24,7 +24,8 @@ access.
 
 Use `--diagnostic-file PATH` if you need to separate reports from the
 program's own stderr. A program can print text that looks like a report.
-Read the code and stage from the separate JSON report in automation.
+With `--diagnostic-format json`, read one JSON object per line. A launch
+warning can precede the report or trace. Check the report's code and stage.
 
 ## Recording a live trace
 
@@ -128,6 +129,13 @@ If no events appear, check Security log access and the effective audit
 policy for the account. For files, check the audit entry too.
 `delivery_timed_out` means the wait ended before a matching event arrived.
 An empty result does not prove that Windows allowed access.
+
+Cageforge saves the log position before a traced ACL command starts.
+If Windows invalidates a read, Cageforge retries it once from the last
+confirmed position. The command runs only once and keeps its exit status.
+If recovery fails, the report keeps the Win32 error and earlier observations.
+In a live log, `windows_audit_unavailable` identifies the affected
+`event_id` and `win32_error`. Other streams can continue.
 
 After a temporary check, remove only the audit entries you added and
 restore the previous policy settings.
@@ -246,7 +254,7 @@ the backend. The portable runtime report is available without the optional
 config feature. The existing `ConfigDiagnostic::to_json()` shape is unchanged.
 
 The public report uses the following version-one envelope. The
-[diagnostic code registry](../crates/cageforge-backend-api/diagnostic-codes.md)
+[diagnostic code registry](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/diagnostic-codes.md)
 documents codes, category, producing stage, and supported optional fields. The
 registry defines the meaning of existing and new codes. Existing code strings
 retain their meaning. Bindings accept unknown detailed codes and future optional fields.
@@ -403,7 +411,7 @@ command profile. A successful file open does not create a denial. The host
 reads the unified log under its existing user identity. If the stream cannot be
 read, `macos_sandbox_log_unavailable` describes the loss of that source.
 
-Windows setup installs an on-demand Kernel-File service for the installation owner. A traced run can stream file opens from the command and verified descendants to JSONL, including the path and completion NTSTATUS. Paths on mapped local volumes use drive letters. Other paths retain their native spelling. Short-lived descendants can exit before attribution. Ordinary runs leave the service idle. Setup uninstall removes the service and its executable.
+Windows ACL setup installs an on-demand Kernel-File service for the installation owner. A traced run can stream file opens from the command and verified descendants to JSONL, including the path and completion NTSTATUS. Paths on mapped local volumes use drive letters. Other paths retain their native spelling. Short-lived descendants can exit before attribution. Ordinary runs leave the service idle. Setup uninstall removes the service and its executable.
 
 The Windows collector may query existing Security records for a completed
 process. Event 4656 with the failure keyword records a denied file-object
@@ -443,7 +451,7 @@ result is preserved if the diagnostic sink fails.
 
 ## Diagnostic scope
 
-The [capability diagnostic matrix](../crates/cageforge-backend-api/capability-diagnostic-matrix.md)
+The [capability diagnostic matrix](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/capability-diagnostic-matrix.md)
 defines the portable negotiation contract for each `BackendCapability`,
 including unsupported combinations and capabilities delegated to an external
 owner. An unsupported operation has an explicit classification; absence

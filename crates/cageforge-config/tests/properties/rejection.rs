@@ -4,7 +4,7 @@ use cageforge_config::Config;
 use proptest::prelude::*;
 
 fn access_mode() -> impl Strategy<Value = &'static str> {
-    prop_oneof![Just("read"), Just("write"), Just("deny")]
+    prop_oneof![Just("read"), Just("read-write"), Just("deny")]
 }
 
 fn non_local_filesystem_mode() -> impl Strategy<Value = &'static str> {
@@ -22,7 +22,7 @@ default_profile = "policy"
 
 [profiles.policy.filesystem]
 mode = "restricted"
-rules = [{{ target = "workspace-glob", pattern = "target/*.secret", access = "{access}" }}]
+paths = [{{ glob = "target/*.secret", access = "{access}" }}]
 "#
     )
 }
@@ -34,10 +34,10 @@ default_profile = "policy"
 
 [profiles.policy.filesystem]
 mode = "restricted"
-rules = [{{
-  target = "workspace-root",
+paths = [{{
+  path = ".",
   access = "{access}",
-  read_only_subpaths = [{{ target = "workspace", path = "readonly" }}]
+  read_only_subpaths = ["readonly"]
 }}]
 "#
     )
@@ -50,7 +50,7 @@ default_profile = "policy"
 
 [profiles.policy.filesystem]
 mode = "{mode}"
-rules = [{{ target = "workspace-root", access = "write" }}]
+paths = [{{ path = ".", access = "read-write" }}]
 "#
     )
 }
@@ -101,7 +101,7 @@ proptest! {
 
         let carveout_result = Config::from_toml(&render_carveout_config(access))
             .and_then(|config| config.resolve_default());
-        prop_assert_eq!(carveout_result.is_ok(), access == "write");
+        prop_assert_eq!(carveout_result.is_ok(), access == "read-write");
     }
 
     #[test]

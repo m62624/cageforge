@@ -1,0 +1,14 @@
+---
+source: crates/cageforge-cli/tests/cli/profiles.rs
+expression: message
+---
+cageforge-cli: configuration error:
+[invalid_value] Use one line with up to 160 characters. Remove control characters.
+  stage: resolve profile
+  --> too-long.toml:2:1
+    |
+  2 | description = **************************************************************************************************************************************************
+    | ^^^^^^^^^^^
+  Source excerpt redacted and truncated.
+  profile: test
+  field: description

@@ -11,26 +11,32 @@ import threading
 import time
 from pathlib import Path
 
-from cageforge import Cageforge, CageforgeLaunchError, CageforgeProcessError, PermissionApprover, RuntimeContext
+from cageforge import (
+    Access,
+    Cageforge,
+    CageforgeLaunchError,
+    CageforgePermissionError,
+    CageforgeProcessError,
+    PermissionApprover,
+    PermissionScope,
+    RuntimeContext,
+    Temp,
+)
 
 
 smoke_directory = Path(tempfile.mkdtemp(prefix="cageforge-python-smoke-")).resolve()
 atexit.register(shutil.rmtree, smoke_directory, ignore_errors=True)
-minimal_path = smoke_directory / ".cageforge-test-runtime"
-minimal_path.mkdir()
 workspace_root = json.dumps(str(smoke_directory))
 
 config = f"""
 default_profile = "smoke"
 
 [profiles.smoke]
-workspace_roots = {{{workspace_root} = true}}
 
 [profiles.smoke.filesystem]
 mode = "restricted"
-rules = [
-  {{ target = "minimal", access = "read" }},
-  {{ target = "workspace-root", access = "write" }},
+paths = [
+  {{ path = {workspace_root}, access = "read-write" }},
 ]
 
 [profiles.smoke.network]
@@ -38,14 +44,14 @@ mode = "disabled"
 """
 
 Cageforge.check_toml(
-    config, context=RuntimeContext(smoke_directory, minimal_path)
+    config, context=RuntimeContext(smoke_directory)
 )
 # Ordinary missing executable in the existing test workspace. The profile
 # and all permissions are unchanged; no workload is created.
 missing_program = smoke_directory / "missing-command"
 assert not missing_program.exists()
 runtime = Cageforge.from_toml(
-    config, context=RuntimeContext(smoke_directory, minimal_path)
+    config, context=RuntimeContext(smoke_directory)
 )
 try:
     try:
@@ -72,7 +78,7 @@ finally:
     runtime.close()
 
 runtime = Cageforge.from_toml(
-    config, context=RuntimeContext(smoke_directory, minimal_path)
+    config, context=RuntimeContext(smoke_directory)
 )
 try:
     process = runtime.launch(["/bin/echo", "cageforge-python-smoke"])
@@ -101,7 +107,7 @@ finally:
     runtime.close()
 
 runtime = Cageforge.from_toml(
-    config, context=RuntimeContext(smoke_directory, minimal_path)
+    config, context=RuntimeContext(smoke_directory)
 )
 try:
     process = runtime.launch(["/bin/sh", "-c", "sleep 1"])
@@ -125,6 +131,21 @@ try:
 finally:
     runtime.close()
 
+# A working directory and an argv entry never grant access. Private temp
+# is writable for this session only, including when the project is closed.
+probe = smoke_directory / "input"
+probe.write_text("closed", encoding="ascii")
+private = Cageforge.config_toml(temp=Temp.PRIVATE)
+with Cageforge.from_toml(private, context=RuntimeContext(smoke_directory)) as sandbox:
+    with sandbox.start() as session:
+        with session.launch(["/bin/cat", str(probe)]) as process:
+            assert process.wait().exit_code != 0 and not process.read_stdout(128)
+        with session.launch(["/bin/sh", "-c", 'echo ok >"$TMPDIR/marker" && echo "$TMPDIR"']) as process:
+            assert process.wait().exit_code == 0
+            directory = Path(process.read_stdout(4096).decode().strip())
+            assert directory.is_absolute() and (directory / "marker").read_text() == "ok\n"
+    assert not directory.exists()
+
 # The Linux guest exercises the installed wheel without the host pytest suite.
 null_input = config + """
 [profiles.smoke.command]
@@ -135,7 +156,7 @@ stdin = "null"
 stdout = "pipe"
 stderr = "pipe"
 """
-with Cageforge.from_toml(null_input, context=RuntimeContext(smoke_directory, minimal_path)) as runtime:
+with Cageforge.from_toml(null_input, context=RuntimeContext(smoke_directory)) as runtime:
     probe = ["/bin/sh", "-c", "if read -r line; then exit 8; fi; echo eof; echo probe-error >&2"]
     with runtime.launch(probe) as process:
         assert not process.has_stdin()
@@ -144,6 +165,24 @@ with Cageforge.from_toml(null_input, context=RuntimeContext(smoke_directory, min
         assert process.read_stdout(4096).strip() == b"eof"
         assert b"probe-error" in process.read_stderr(4096)
 print("linux-null-stdin=ok")
+
+with Cageforge.from_toml(config, context=RuntimeContext(smoke_directory)) as sandbox:
+    with sandbox.start() as first, sandbox.start() as second:
+        first.shutdown()
+        first.shutdown()
+        single = sandbox.one_shot()
+        for launch in (second, single, second):
+            with launch.launch(["/bin/echo", "session"]) as child:
+                assert child.wait().exit_code == 0
+                assert child.read_stdout(1024).strip() == b"session"
+        for closed in (first, single):
+            try:
+                closed.launch(["/bin/true"])
+            except CageforgeLaunchError:
+                pass
+            else:
+                raise AssertionError("closed launcher accepted a command")
+print("linux-session-lifetime=ok")
 
 # Use the shipped on-demand profile in the Linux guest, where native Python
 # execution is available. The other native consumers exercise it via pytest.
@@ -154,12 +193,46 @@ with tempfile.TemporaryDirectory() as outside, ExitStack() as owned:
     additional.write_text("approved", encoding="utf-8")
     runtime = Cageforge.from_toml(profile.read_text(), context=RuntimeContext(smoke_directory))
     owned.callback(runtime.close)
-    escalation = runtime.request_escalation(filesystem=[("read", str(additional))], network=[],
-                                            reason="read a host-approved file")
-    owned.callback(escalation.close)
-    grant = PermissionApprover().approve_escalation(escalation)
-    owned.callback(grant.close)
-    process = runtime.launch_escalated(escalation, grant)
+    request = runtime.command().request().path(additional, Access.READ).reason("read a host-approved file").build()
+    grant = PermissionApprover().approve(request, PermissionScope.LAUNCH)
+    process = request.spawn(grant)
     owned.callback(process.close)
     assert process.wait().exit_code == 0
+
+    # A session grant is limited to future commands of its owner.
+    host = PermissionApprover()
+    argv = ["/bin/cat", str(additional)]
+    session = owned.enter_context(runtime.start())
+    sibling = owned.enter_context(runtime.start())
+    missing = additional.with_name("missing-program")
+    try:
+        session.command([str(missing)]).request().path(additional, Access.READ).build()
+    except CageforgePermissionError as error:
+        assert "approval_program_not_found" in str(error)
+    else:
+        raise AssertionError("reviewed a missing program")
+    with session.launch(argv) as before:
+        assert before.wait().exit_code != 0
+    once = session.command(argv).request().path(additional, Access.READ).build()
+    assert json.loads(once.review_json())["target"] == "command"
+    single = host.approve(once, PermissionScope.LAUNCH)
+    assert once.run(single).stdout == b"approved"
+    try:
+        once.run(single)
+    except CageforgePermissionError as error:
+        assert "approval_grant_used" in str(error)
+    else:
+        raise AssertionError("reused launch grant")
+    with session.launch(argv) as after:
+        assert after.wait().exit_code != 0
+    request = session.request().path(additional, Access.READ).build()
+    session.extend(host.approve(request, PermissionScope.SESSION))
+    with session.launch(argv) as allowed:
+        assert allowed.wait().exit_code == 0
+        assert allowed.read_stdout(64) == b"approved"
+    assert session.wait_idle(30_000)
+    session.close(30_000)
+    with sibling.launch(argv) as denied:
+        assert denied.wait().exit_code != 0
+print("python-session-approval=ok")
 print("python-consumer-smoke=ok")

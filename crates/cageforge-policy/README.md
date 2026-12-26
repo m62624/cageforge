@@ -5,6 +5,8 @@
 Define which files and network destinations a [Cageforge](https://github.com/m62624/cageforge) command can use.
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to run a command under a policy.
 
+See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for file permissions, private temp and network modes.
+
 ## Restrict a destination
 
 Check a host name before you give a policy to the backend.
@@ -35,7 +37,7 @@ The example calculates the access for two paths without creating files.
 
 ```rust
 use cageforge_policy::{
-    AccessMode, FilesystemDecision, FilesystemPolicy, FilesystemRule,
+    Access, FilesystemDecision, FilesystemPolicy, FilesystemRule,
     PathResolutionContext, PathSelector,
 };
 
@@ -43,8 +45,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = std::env::current_dir()?;
     let paths = PathResolutionContext::new().with_workspace_root(&root)?;
     let files = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Read),
-        FilesystemRule::new(PathSelector::workspace("out")?, AccessMode::Write),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::Read),
+        FilesystemRule::new(PathSelector::workspace("out")?, Access::ReadWrite),
     ]);
 
     assert_eq!(files.access_for_path(&root.join("job.log"), &paths)?, FilesystemDecision::Read);

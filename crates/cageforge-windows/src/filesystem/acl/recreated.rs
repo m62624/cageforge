@@ -3,11 +3,79 @@
 //! Uninstall-only revocation for a regular file that copied the exact
 //! protected read ACL of a deleted file. Never restore by pathname.
 
-use super::*;
-use crate::account_identity::ManagedAccountNames;
+use std::collections::BTreeSet;
+use std::mem::size_of;
+
+use cageforge_path::paths_equal;
+use windows_sys::Win32::Security::{ACL, INHERITED_ACE};
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
 };
+
+use super::{
+    ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE, AclRestoreOutcome, FilesystemAclError,
+    FilesystemAuthorities, LocalSid, READ_ALLOW_MASK, SUBTREE_INHERITANCE, SecurityDescriptor,
+    apply_persisted_dacl, ntfs, persisted_identity,
+};
+use crate::account_identity::ManagedAccountNames;
+use crate::capability::state::{
+    CapabilityRole, CapabilityState, ManagedAclObject, PersistedDacl, PersistedFileIdentity,
+};
+use crate::capability::state_runtime::CapabilityStateTransitionError;
+use crate::capability::store::CapabilityStateSession;
+use crate::filesystem::path::ValidatedPath;
+use crate::filesystem::plan::legacy_read_digests;
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ReadGrants<'a> {
+    package: Option<&'a [u8]>,
+    capability: Option<&'a [u8]>,
+}
+
+impl ReadGrants<'_> {
+    // Offline uses a package. Direct and Proxy use a named file capability.
+    // A capability SID prefix alone never proves that Cageforge added it.
+    fn verified(
+        &self,
+        state: &CapabilityState,
+        parent: &ManagedAclObject,
+        base: &str,
+    ) -> Result<bool, FilesystemAclError> {
+        if self.capability.is_none() {
+            return Ok(self.package.is_some());
+        }
+        for project in &state.projects {
+            if project.capability
+                && &project.identity == parent.identity()
+                && paths_equal(&project.root, parent.path())
+                && self.matches_policy(base, &project.package)?
+            {
+                return Ok(true);
+            }
+        }
+        if state.unassigned
+            && let Some((profile, package)) = legacy_read_digests(parent.path())
+            && state.entries.iter().any(|entry| {
+                entry.role == CapabilityRole::ProfileGuard && entry.profile_sha256 == profile
+            })
+        {
+            return self.matches_policy(base, &package);
+        }
+        Ok(false)
+    }
+
+    fn matches_policy(&self, base: &str, policy: &str) -> Result<bool, FilesystemAclError> {
+        let (tag, capability) = FilesystemAuthorities::file_identity(base, policy, true)?;
+        if self.capability != Some(LocalSid::parse("file capability", &capability)?.bytes()) {
+            return Ok(false);
+        }
+        if let Some(package) = self.package {
+            let sid = super::derive_package_sid(&tag)?;
+            return Ok(package == LocalSid::parse("package", &sid)?.bytes());
+        }
+        Ok(true)
+    }
+}
 
 pub(super) fn revoke_copied_reads(
     state: &mut CapabilityStateSession<'_>,
@@ -56,17 +124,18 @@ pub(super) fn revoke_copied_reads(
     let names = ManagedAccountNames::for_owner(state.owner_sid());
     let group = crate::win::account_sid(&names.group).map_err(|_| mismatch())?;
     let group = LocalSid::parse("setup group", &group)?;
-    let base = LocalSid::parse("read authority", &state.read_base_sid()?)?;
-    let (package, after) =
+    let base_sid = state.read_base_sid()?;
+    let base = LocalSid::parse("read authority", &base_sid)?;
+    let (grants, after) =
         read_delta(object, 0, group.bytes(), base.bytes()).ok_or_else(mismatch)?;
-    let (parent_package, _) = read_delta(
+    let (parent_grants, _) = read_delta(
         parent,
         SUBTREE_INHERITANCE as u8,
         group.bytes(),
         base.bytes(),
     )
     .ok_or_else(mismatch)?;
-    if package != parent_package {
+    if grants != parent_grants || !grants.verified(state.metadata(), parent, &base_sid)? {
         return Err(mismatch().into());
     }
     let descriptor = SecurityDescriptor::read(file)?;
@@ -125,7 +194,7 @@ fn read_delta<'a>(
     flags: u8,
     group: &[u8],
     base: &[u8],
-) -> Option<(&'a [u8], PersistedDacl)> {
+) -> Option<(ReadGrants<'a>, PersistedDacl)> {
     let current = object.current();
     if !current.is_protected() {
         return None;
@@ -133,7 +202,7 @@ fn read_delta<'a>(
     let mut retained = current.bytes().get(..size_of::<ACL>())?.to_vec();
     let entries = simple_entries(object.original())?;
     let mut original = entries.iter().copied().peekable();
-    let mut package = None;
+    let mut grants = ReadGrants::default();
     let mut removed = BTreeSet::new();
     let mut count = 0u16;
     for entry in simple_entries(current)? {
@@ -159,16 +228,21 @@ fn read_delta<'a>(
             return None;
         }
         if sid != group && sid != base {
-            // S-1-15-2 followed by the seven AppContainer hash words.
-            if !sid.starts_with(&[1, 8, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0])
-                || package.replace(sid).is_some()
-            {
+            let slot = match sid {
+                // S-1-15-2-... or S-1-15-3-1024-... . Verify the policy separately.
+                [1, 8, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, ..] => &mut grants.package,
+                [1, 10, 0, 0, 0, 0, 0, 15, 3, 0, 0, 0, 0, 4, 0, 0, ..] => &mut grants.capability,
+                _ => return None,
+            };
+            if slot.replace(sid).is_some() {
                 return None;
             }
         }
     }
     if original.next().is_some()
-        || removed.len() != 3
+        || !removed.contains(group)
+        || !removed.contains(base)
+        || grants == ReadGrants::default()
         || count == 0
         || entries.iter().any(|entry| removed.contains(&entry[8..]))
     {
@@ -177,7 +251,7 @@ fn read_delta<'a>(
     let size = u16::try_from(retained.len()).ok()?;
     retained[2..4].copy_from_slice(&size.to_le_bytes());
     retained[4..6].copy_from_slice(&count.to_le_bytes());
-    Some((package?, PersistedDacl::new(retained, true).ok()?))
+    Some((grants, PersistedDacl::new(retained, true).ok()?))
 }
 
 // Reject compound/object/callback ACEs and any data beyond a standard SID.
@@ -202,7 +276,10 @@ fn simple_entries(acl: &PersistedDacl) -> Option<Vec<&[u8]>> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::WRITE_ALLOW_MASK;
     use super::*;
+    use std::path::PathBuf;
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
 
     fn acl(entries: &[(u8, u8, u32, &[u8])], protected: bool) -> PersistedDacl {
         let mut bytes = vec![2, 0, 0, 0, entries.len() as u8, 0, 0, 0];
@@ -215,6 +292,66 @@ mod tests {
         let size = bytes.len() as u16;
         bytes[2..4].copy_from_slice(&size.to_le_bytes());
         PersistedDacl::new(bytes, protected).unwrap()
+    }
+
+    #[test]
+    fn network_reads_require_the_journaled_profile_and_the_exact_policy_sids() {
+        let mut state: CapabilityState = serde_json::from_value(serde_json::json!({
+            "version": 1, "namespace_sid": "S-1-5-21-1-2-3-4",
+            "entries": [], "acl_objects": [], "materialized_objects": []
+        }))
+        .unwrap();
+        let base_sid = state.read_base_sid().unwrap();
+        let root = PathBuf::from(r"C:\project");
+        let (profile, policy) = legacy_read_digests(&root).unwrap();
+        let identity = |named| {
+            let (_, sid) = FilesystemAuthorities::file_identity(&base_sid, &policy, named).unwrap();
+            LocalSid::parse("policy", &sid).unwrap()
+        };
+        let package = identity(false);
+        let capability = identity(true);
+        let base = LocalSid::parse("base", &base_sid).unwrap();
+        let group = LocalSid::parse("group", "S-1-5-21-1-2-3-1001").unwrap();
+        let owner = LocalSid::parse("system", "S-1-5-18").unwrap();
+        let allow = |sid| (ACCESS_ALLOWED_ACE_TYPE, 0, READ_ALLOW_MASK, sid);
+        let mut parent = ManagedAclObject {
+            path: root.clone(),
+            identity: PersistedFileIdentity::new(4, [1; 16]),
+            original: acl(&[allow(owner.bytes())], true),
+            current: acl(&[], true),
+            restore_parent: None,
+        };
+        state
+            .ensure_authority(&profile, CapabilityRole::ProfileGuard, root.clone())
+            .unwrap();
+        for mixed in [false, true] {
+            let mut entries = vec![
+                allow(owner.bytes()),
+                allow(group.bytes()),
+                allow(base.bytes()),
+                allow(capability.bytes()),
+            ];
+            if mixed {
+                entries.push(allow(package.bytes()));
+            }
+            parent.current = acl(&entries, true);
+            let (grants, retained) = read_delta(&parent, 0, group.bytes(), base.bytes()).unwrap();
+            assert_eq!(&retained, parent.original());
+            assert!(grants.verified(&state, &parent, &base_sid).unwrap());
+            assert!(!grants.matches_policy(&base_sid, &"b".repeat(64)).unwrap());
+            state.unassigned = false;
+            assert!(!grants.verified(&state, &parent, &base_sid).unwrap());
+            state.unassigned = true;
+            let wrong = LocalSid::parse("other", "S-1-15-2-1-2-3-4-5-6-7").unwrap();
+            let mismatched = ReadGrants {
+                package: Some(wrong.bytes()),
+                ..grants
+            };
+            assert!(!mismatched.verified(&state, &parent, &base_sid).unwrap());
+            entries.push(allow(capability.bytes()));
+            parent.current = acl(&entries, true);
+            assert!(read_delta(&parent, 0, group.bytes(), base.bytes()).is_none());
+        }
     }
 
     #[test]

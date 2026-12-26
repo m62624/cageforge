@@ -89,13 +89,15 @@ class JavaApiTest {
         Function<Cageforge, Process> launchProcess = Cageforge::launchProcess;
         Function<SandboxProcess, Process> asJavaProcess = SandboxProcess::asJavaProcess;
         Consumer<Cageforge> closeRuntime = Cageforge::close;
-        Function<Cageforge, PermissionEscalationRequest> requestEscalation =
-                runtime -> runtime.requestEscalation(List.of(), List.of(), "api test");
-        Function<PermissionRequest, PermissionGrant> approve = new PermissionApprover()::approve;
-        Function<PermissionEscalationRequest, PermissionGrant> approveEscalation =
-                new PermissionApprover()::approveEscalation;
-        TriFunction<Cageforge, PermissionEscalationRequest, PermissionGrant, SandboxProcess>
-                launchEscalated = (runtime, escalation, grant) -> runtime.launchEscalated(escalation, grant);
+        Function<Session, SessionRequest> requestAccess =
+                session -> session.request().path("reports", Access.READ).build();
+        BiFunction<PermissionRequest, PermissionScope, PermissionGrant> approve = new PermissionApprover()::approve;
+        BiFunction<SessionRequest, PermissionScope, SessionGrant> approveSession = new PermissionApprover()::approve;
+        BiFunction<LaunchRequest, PermissionScope, LaunchGrant> approveLaunch = new PermissionApprover()::approve;
+        BiFunction<LaunchRequest, LaunchGrant, SandboxProcess> spawn = LaunchRequest::spawn;
+        BiFunction<LaunchRequest, LaunchGrant, Output> run = LaunchRequest::run;
+        Function<LaunchRequest, Boolean> canRemember = LaunchRequest::canRemember;
+        Function<LaunchGrant, String> launchScope = LaunchGrant::getScope;
         Function<PermissionRequest, GrantId> grantId = PermissionRequest::getGrantId;
         Function<PermissionRequest, List<LocalIpcEndpoint>> localIpc = PermissionRequest::getLocalIpc;
         Function<Path, PermissionStore> openStore = PermissionStore::open;
@@ -120,7 +122,7 @@ class JavaApiTest {
         Consumer<SandboxProcess> closeProcess = SandboxProcess::close;
         Supplier<Boolean> windows = WindowsSetup::isSupported;
         Runnable install = WindowsSetup::install;
-        Supplier<WindowsSetupState> status = WindowsSetup::status;
+        Supplier<WindowsSetupStatus> status = WindowsSetup::status;
         Runnable verify = WindowsSetup::verify;
         Runnable uninstall = WindowsSetup::uninstall;
 
@@ -135,10 +137,14 @@ class JavaApiTest {
         assertNotNull(launchProcess);
         assertNotNull(asJavaProcess);
         assertNotNull(closeRuntime);
-        assertNotNull(requestEscalation);
+        assertNotNull(requestAccess);
         assertNotNull(approve);
-        assertNotNull(approveEscalation);
-        assertNotNull(launchEscalated);
+        assertNotNull(approveSession);
+        assertNotNull(approveLaunch);
+        assertNotNull(spawn);
+        assertNotNull(run);
+        assertNotNull(canRemember);
+        assertNotNull(launchScope);
         assertNotNull(grantId);
         assertNotNull(localIpc);
         assertNotNull(openStore);

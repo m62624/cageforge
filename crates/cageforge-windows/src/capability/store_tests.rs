@@ -44,6 +44,9 @@ fn migration_replays_the_original_chain_once_and_never_masks_database_errors() {
             empty(true),
         )
         .unwrap();
+    // A pending ACL intent in the released format has no project attribution.
+    // Migration keeps the intent and must require full cleanup.
+    state.unassigned = true;
     let intent = Record::intent(state.pending_acl_mutation.as_ref().unwrap(), &mut None);
     let mut bytes = LEGACY.to_vec();
     bytes.extend(journal::frame(&journal::digest(LEGACY), &intent).unwrap().0);

@@ -12,9 +12,9 @@ uses a resource.
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-linux/backend.rs`](../crates/cageforge-linux/src/backend.rs) | Linux preparation |
-| [`cageforge-macos/backend.rs`](../crates/cageforge-macos/src/backend.rs) | macOS preparation |
-| [`cageforge-windows/backend.rs`](../crates/cageforge-windows/src/backend.rs) | Windows preparation |
+| [`cageforge-linux/backend.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/src/backend.rs) | Linux preparation |
+| [`cageforge-macos/backend.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/backend.rs) | macOS preparation |
+| [`cageforge-windows/backend.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/src/backend.rs) | Windows preparation |
 
 ## Filesystem contract
 

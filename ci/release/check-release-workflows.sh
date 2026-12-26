@@ -12,6 +12,8 @@ python3 ci/dist/test-install-dist.py
 # Check the matrix cargo-dist will hand to Actions, including its build host.
 plan=$(dist plan --output-format=json)
 python3 ci/dist/check-dist.py --plan /dev/stdin <<<"$plan"
+# Simulated dist builds skip the custom Windows archive writer.
+python3 ci/dist/test-windows-dist.py <<<"$plan"
 jq --exit-status '
     [.ci.github.artifacts_matrix.include[] as $job | $job.targets[] |
         select(endswith("-apple-darwin")) | [., $job.runner, $job.host]] | sort == [

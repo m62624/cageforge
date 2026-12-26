@@ -1,10 +1,17 @@
 # Specification 0020: Cageforge JVM Binding
 
-Use the [JVM binding](../crates/bindings/cageforge-java/README.md) from
+Use the [JVM binding](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/README.md) from
 Java 17 or Kotlin/JVM on desktop Linux, macOS and Windows. Check the
-profile with `Cageforge.checkToml`. For preflight, review
-`Cageforge.permissionRequest` before passing the request and its grant
-to `Cageforge.fromTomlFile`. Close the process before the sandbox.
+profile with `Cageforge.checkToml`. For preflight, build the final
+`session.command(argv).request().build()` and review it before launch.
+Use [typed approvals](0025-dynamic-permission-escalation.md#binding-contract)
+with `PermissionApprover` and `PermissionScope`. A profile inspection alone
+cannot approve an invocation. Close the child before closing the sandbox.
+
+Use `Cageforge.builder()` for an inline policy. Use `templateToml` for a sample and `profileDescription` for its description.
+Each path has an explicit access mode. The system list replaces the read-only defaults.
+A session can keep one private temporary directory. Each OneShot gets a separate directory.
+Resolve file, profile and inline policies through the same Rust validation.
 
 - Build the JNI adapter with profile support. Keep Linux Bubblewrap in the JAR resource directory, with no second copy in the adapter.
 - Validate handles and inputs at the JNI boundary. Map typed failures to stable exception categories.
@@ -12,12 +19,17 @@ to `Cageforge.fromTomlFile`. Close the process before the sandbox.
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-java/jvm/main/kotlin/ai/cageforge/Cageforge.kt`](../crates/bindings/cageforge-java/jvm/src/main/kotlin/ai/cageforge/Cageforge.kt) | Public entry point |
-| [`cageforge-java/lib.rs`](../crates/bindings/cageforge-java/src/lib.rs) | JNI runtime and launch |
-| [`cageforge-java/error.rs`](../crates/bindings/cageforge-java/src/error.rs) | Exception categories and typed causes |
-| [`cageforge-java/grants.rs`](../crates/bindings/cageforge-java/src/grants.rs) | Grant and store handles |
-| [`cageforge-java/process.rs`](../crates/bindings/cageforge-java/src/process.rs) | Child and stream calls |
-| [`cageforge-java/setup.rs`](../crates/bindings/cageforge-java/src/setup.rs) | Windows setup |
+| [`Cageforge.kt`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/jvm/src/main/kotlin/ai/cageforge/Cageforge.kt) | Public entry point |
+| [`Session.kt`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/jvm/src/main/kotlin/ai/cageforge/Session.kt) | Session and OneShot commands |
+| [`AccessRequest.kt`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/jvm/src/main/kotlin/ai/cageforge/AccessRequest.kt) | Command and session approvals |
+| [`cageforge-java/access.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/src/access.rs) | JNI requests and grant consumption |
+| [`cageforge-java/lib.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/src/lib.rs) | JNI runtime and launch |
+| [`cageforge-java/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/src/error.rs) | Exception categories and typed causes |
+| [`cageforge-java/grants.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/src/grants.rs) | Grant and store handles |
+| [`cageforge-java/process.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/src/process.rs) | Child and stream calls |
+| [`cageforge-java/setup.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/src/setup.rs) | Windows setup |
+
+See [Windows backend compatibility](0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
 
 ## Native bridge and distribution
 
@@ -65,7 +77,7 @@ The private Cargo package has `publish = false`.
 The JVM API intentionally does not mirror every Rust model or expose native
 backend structs. Detailed policy remains in the validated Cageforge TOML
 format, including profile inheritance, filesystem rules, network rules,
-environment transformations, workspace-root declarations, commands, and
+environment transformations, explicit filesystem paths, commands, and
 timeouts.
 
 The thin public surface covers every launch and security operation needed by a
@@ -76,27 +88,44 @@ host:
   a command;
 - `Cageforge.fromToml` and `Cageforge.fromTomlFile` select a profile and
   create one reusable native runtime;
-- `RuntimeContext` supplies the absolute current directory used to resolve
-  relative workspace declarations and an optional absolute `minimalPath` used
-  to resolve the TOML `minimal` filesystem selector. When omitted, the
-  binding uses the platform default (`/usr` on Unix and the host Windows
-  `System32` directory). This escape hatch is important for applications that
-  provide a small self-contained runtime directory and for deterministic
-  native tests; it is a path-resolution input, not a second policy language;
-- `Cageforge.launch(argv)` passes an explicit, NUL-validated argv vector or
-  launches the command declared by the profile;
+- `RuntimeContext.currentDirectory` sets the base for relative paths.
+  By default, `fromTomlFile` uses the file's parent and `fromToml` uses
+  the process directory. Neither directory receives an implicit grant.
+  See [system paths](0018-cageforge-facade.md#resolve-a-profile) for `minimalPath`.
+- Use `sandbox.start().use { session -> ... }` in Kotlin or try-with-resources
+  in Java. Call `session.launch(argv)` for each command. Omit the arguments
+  to run the profile command. Use `sandbox.oneShot()` for one independent launch.
 - `SandboxProcess` exposes the process identifier, TOML-selected standard
   stream pipes, non-blocking status, bounded lifecycle operations, wait,
-  asynchronous wait, termination, and close; and
-  - `WindowsSetup.install`/`status`/`verify`/`uninstall` expose explicit
-     owner-scoped setup lifecycle and read-back operations. `status()` is a
-     read-only check. `verify()` can recover interrupted updates and reports
-     a missing installation without creating one. Installation retains
-     the native Windows `runas`/UAC behavior and does not silently provision the
-     machine during runtime creation. `WindowsSetup.isSupported()` provides a
-     family-level Windows check without requiring a list of Windows releases.
-     The methods are linkable from every JVM target but fail with a typed
-     `UnsupportedPlatformException` before native loading on non-Windows hosts.
+  asynchronous wait, termination and close.
+- `WindowsSetup.status()` is read-only. `verify()` can recover interrupted
+  updates. It reports a missing installation without creating one.
+  Call `install()` or `uninstall()` explicitly. Installation can request UAC.
+  Creating a runtime never installs components.
+  Use `WindowsSetup.isSupported()` to check for Windows. On other systems,
+  setup operations throw `UnsupportedPlatformException` before native loading.
+
+`WindowsSetup.status(backend, usesProxy)` defaults to `AUTO` and `false`.
+It returns a `WindowsSetupStatus` snapshot. Use `state` for `MISSING`, `STALE`
+or `READY`. Only a ready installation lists verified `installedBackends`.
+A stale installation reports `staleReason` as `VERSION`, `OWNER`, `ACCOUNT_IDENTITY`
+or [`LEGACY_ACL`](0016-windows-backend-implementation.md#upgrade-an-older-acl-installation).
+Read `hint` before deciding to keep ACL or switch to MXC.
+
+`selectedBackend` is the result of native selection. Set `usesProxy` only for
+Proxy. ACL always sets `requiresSetup`. MXC sets it only for Proxy.
+`installTarget` is `ACL` or `MXC` when the required component is missing.
+It is `null` for stale state, an installed component or a mode that needs
+no setup. Read `hint` for the next step if setup is stale. Selection and verification
+errors throw `CageforgeWindowsSetupException`.
+
+Use `WindowsSetup.stats()` to list project IDs. Preview ACL cleanup with
+`WindowsSetup.prune(id, true)` or `WindowsSetup.pruneAll(true)`.
+Both return the restored and shared object counts. A preview changes no permissions.
+
+For stale state, `verify()` and initialization errors carry the same hint in
+the message and the JSON report. Only a version mismatch suggests an explicit
+update. For an owner or account mismatch, check the identities first.
 
 `SandboxProcess.warnings` exposes the ordered preparation warnings for a
 successful launch, each with a stable `code` and a human-readable `message`.
@@ -105,7 +134,7 @@ The binding must keep these invariants from the Rust facade:
 
 1. TOML is parsed and resolved by `cageforge-config`; Java strings are not a
    second policy language.
-2. Relative workspace declarations are resolved against the supplied absolute
+2. Relative paths are resolved against the supplied absolute
    current directory with lexical parent traversal rejected. The optional
    minimal path must also be absolute. The runtime context is explicit and
    never inferred from filesystem discovery.
@@ -208,3 +237,19 @@ Ship the same verified per-target executables as the release bundles.
 Keep native resources inside the JAR and preserve the existing host resource
 selection. The binding does not enable a second embedded payload.
 See the [resource lifecycle](0027-native-helper-distribution.md).
+
+## Session lifecycle
+
+Use `session.request().path(path, Access.READ).build()` for a session change.
+Pass the confirmed `SessionGrant` to `session.extend`. A running service and
+its future children keep their original access. Restart the service from
+the updated session when safe. A `LaunchGrant` applies to one invocation.
+Pass it to `run` for bounded output or `spawn` for a process with streams.
+The optional `reason` can contain at most 160 Unicode characters.
+
+Use `isIdle()` or `waitIdle(timeoutMillis)` to check for idle.
+Timed close stops admission. A timeout allows another close or shutdown.
+Shutdown stops only this session.
+
+On Windows, inspect `WindowsSetup.stats()` and preview cleanup with
+`WindowsSetup.prune(id, true)`. Use `prune(id)` or `pruneAll()` to apply.

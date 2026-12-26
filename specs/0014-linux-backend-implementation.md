@@ -9,14 +9,14 @@ On Linux, `LinuxBackend` builds a separate process and mount boundary for each p
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-linux/backend.rs`](../crates/cageforge-linux/src/backend.rs) | Preparation and spawn |
-| [`cageforge-linux/bwrap.rs`](../crates/cageforge-linux/src/bwrap.rs) | Executable checks and launch arguments |
-| [`cageforge-linux/filesystem/mod.rs`](../crates/cageforge-linux/src/filesystem/mod.rs) | Mount order and masks |
-| [`cageforge-linux/hardening/seccomp.rs`](../crates/cageforge-linux/src/hardening/seccomp.rs) | Architecture-specific syscall filters |
-| [`cageforge-linux/hardening/offline_ipc.rs`](../crates/cageforge-linux/src/hardening/offline_ipc.rs) | Offline socket rules |
-| [`cageforge-linux/network/mod.rs`](../crates/cageforge-linux/src/network/mod.rs) | Gateway and bridge |
-| [`cageforge-linux/process.rs`](../crates/cageforge-linux/src/process.rs) | Reaping and recovery |
-| [`cageforge-linux/error.rs`](../crates/cageforge-linux/src/error.rs) | Lowering, transport and hardening failures |
+| [`cageforge-linux/backend.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/src/backend.rs) | Preparation and spawn |
+| [`cageforge-linux/bwrap.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/src/bwrap.rs) | Executable checks and launch arguments |
+| [`cageforge-linux/filesystem/mod.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/src/filesystem/mod.rs) | Mount order and masks |
+| [`cageforge-linux/hardening/seccomp.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/src/hardening/seccomp.rs) | Architecture-specific syscall filters |
+| [`cageforge-linux/hardening/offline_ipc.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/src/hardening/offline_ipc.rs) | Offline socket rules |
+| [`cageforge-linux/network/mod.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/src/network/mod.rs) | Gateway and bridge |
+| [`cageforge-linux/process.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/src/process.rs) | Reaping and recovery |
+| [`cageforge-linux/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/src/error.rs) | Lowering, transport and hardening failures |
 
 ## First run
 
@@ -26,10 +26,9 @@ If the host prevents user namespaces, mounting procfs or dropping capabilities,
 downloading another helper will not fix that restriction. WSL1 lacks the
 required isolation.
 
-An optional offline socket warning concerns explicit Unix socket grants.
-A command that needs no such grant can still run offline. If the policy
-requires one, use `check` with that policy on the destination host. Cageforge
-rejects the request when the kernel cannot enforce it.
+`doctor` shows the Landlock ABI and checks two offline policies.
+If only Unix sockets are unavailable, you can still run offline without
+socket grants. Use `check` with your profile on the destination host.
 
 Before uninstalling, use `helpers remove --yes` if you want to clear the
 current cache. Then use `brew uninstall cageforge-cli` or
@@ -60,12 +59,38 @@ snapshots Bubblewrap and the helper into sealed files. No writable snapshot
 descriptor survives launch. Each launch receives its own helper read position.
 Bubblewrap copies the helper with mode `0500`. Only explicit descriptors cross
 exec. Keep mount sources close-on-exec in the application.
+In the child, use [close_range](https://man7.org/linux/man-pages/man2/close_range.2.html)
+with `CLOSE_RANGE_CLOEXEC` before mapping approved descriptors.
+Apply the same rule to probes. Stop if the kernel cannot set the flag
+(Linux 5.11 or later, or a kernel with this feature backported).
 
 Every launch uses `--cap-drop ALL` and `--disable-userns`, including launches
 from UID 0. Verify the effective, permitted, inheritable, bounding and ambient
 sets. Reject a host that allows a nested user namespace to restore privileges.
 Use a separate IPC namespace for System V resources. Prevent a controlling
 terminal from becoming a channel to the host.
+
+## Sessions and system paths
+
+Like the local process registry in `exec-server/src/local_process.rs`, a
+session owns its children. Close admission and wait for pending launches
+before stopping them. Share the verified Bubblewrap and helper snapshots
+until shutdown. Keep mounts, namespaces, streams, timers and gateways
+local to each launch. Prepare a new request for every command. An approved
+expansion runs once on a separate backend.
+
+Like `linux-sandbox/src/launcher.rs`, select and verify launchers before
+reuse. Scope the selection to one immutable Sandbox. Share sealed executables
+between concurrent sessions. The last session releases them unless a OneShot
+has pinned the pair to that configuration. Release that pair when the last
+configuration handle closes. Never retain mount leases or policy decisions
+in this cache. Retry failed initialization. Probe outside the cache lock.
+
+The platform defaults in `linux-sandbox/src/bwrap.rs` include all of `/etc`.
+Keep Minimal unchanged. Standard adds existing `/sbin`, `/etc/ssl/certs`,
+`/nix/store` and `/run/current-system/sw` as read roots. Accept the merged
+`/usr/sbin` alias and Nix store targets. Exclude unrelated redirects.
+Custom starts with no system paths. Explicit grants and denials still apply.
 
 ## Filesystem
 
@@ -141,13 +166,18 @@ the error once. The helper writes its own error to stderr if delivery fails.
   available. This mode has no Landlock prerequisite.
 - Offline access to an explicit pathname socket requires
   `LANDLOCK_ACCESS_FS_RESOLVE_UNIX` from [Landlock ABI 9](https://docs.kernel.org/userspace-api/landlock.html). Probe the
-  right. If absent, report unsupported before launch. Pin each existing
-  socket in the mounted view and install the ruleset before exec. The client
+  right on the running kernel, independent of the reported ABI. If the
+  probe fails, return `linux_offline_unix_socket_unavailable` before launch.
+  Pin each existing socket in the mounted view. Install the ruleset before
+  exec. The client
   calls `connect` itself, which preserves its peer credentials. IP sockets
-  and listening endpoints remain unavailable.
+  and listening endpoints remain unavailable. Resolve the socket again
+  for each command, including commands in the same session.
 - For direct or routed policies with restricted pathname access, a seccomp
   trace event sends `connect` and `bind` decisions to the helper. Read a
-  bounded `sockaddr_un`. Reject malformed, relative and abstract addresses.
+  bounded `sockaddr_un`. This check compares the requested name. It cannot
+  bind an offline grant to the socket the kernel resolves. Never use it
+  as a fallback for an offline grant. Reject malformed, relative and abstract addresses.
   Deny standalone datagram and sequenced-packet endpoints. Mask socket flags
   before comparing types. See the [local IPC contract](0023-local-ipc-capability.md).
 - Direct access retains host networking only when the effective IP policy
@@ -166,6 +196,22 @@ either peer's failure. Bound gateway startup and shutdown.
 Select the Linux core variables before applying the prepared transformation.
 Use only the prepared cwd, native argv and stream routing. Apply proxy
 settings after environment filtering.
+
+## Access changes in a session
+
+Each command starts in a fresh Bubblewrap boundary. The session can reuse
+sealed helpers. It must resolve mounts and expand deny patterns for the
+current policy on each launch. Keep the previous namespace and temporary
+directory until the last command admitted under that policy has finished.
+
+A shell waiting for input still owns its namespace. Its next child inherits
+the same mounts. After [session approval](0025-dynamic-permission-escalation.md),
+only commands admitted by the host under the new policy get the new mounts.
+Use a separate session command for a long-running service.
+
+This retains the parent-death and PID namespace behavior of
+`linux-sandbox/src/bwrap.rs` and `launcher.rs` in the pinned baseline.
+Cageforge requires native completion and cleanup before it reports idle.
 
 ## Child lifecycle confirmation and recovery
 
@@ -196,7 +242,7 @@ requires the Landlock right and a real authorized socket. Test denied
 controls, concurrent launches, loss of an owner and last-owner cleanup.
 A compile check cannot establish native enforcement.
 
-The baseline in [UPSTREAM.md](../UPSTREAM.md) covers the following areas.
+The baseline in [UPSTREAM.md](https://github.com/m62624/cageforge/blob/main/UPSTREAM.md) covers the following areas.
 Cageforge owns the implementation and uses the official Bubblewrap source.
 
 | Codex area under `codex-rs/` | Cageforge behavior |

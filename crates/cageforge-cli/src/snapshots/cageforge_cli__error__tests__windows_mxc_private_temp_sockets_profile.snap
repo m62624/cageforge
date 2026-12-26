@@ -1,0 +1,14 @@
+---
+source: crates/cageforge-cli/src/error.rs
+expression: rendered
+---
+[windows_mxc_private_temp_sockets] MXC needs Windows control of Unix sockets for private temporary storage.
+  stage: prepare backend
+  platform: windows
+  profile: build
+  field: filesystem.temp
+  operation: prepare_private_temp
+  decision source: unknown
+  hint: Use --windows-backend acl (slower) for offline use. Or set unix_socket_mode = "enabled" to allow OS socket access. To keep MXC and block sockets, disable private temp and remove all writable paths.
+
+{"schema_version":1,"category":"unsupported","code":"windows_mxc_private_temp_sockets","severity":"error","message":"MXC needs Windows control of Unix sockets for private temporary storage.","stage":"prepare","platform":"windows","profile":"build","field":"filesystem.temp","operation":"prepare_private_temp","decision_source":"unknown","hint":"Use --windows-backend acl (slower) for offline use. Or set unix_socket_mode = \"enabled\" to allow OS socket access. To keep MXC and block sockets, disable private temp and remove all writable paths."}
