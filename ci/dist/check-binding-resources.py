@@ -7,7 +7,34 @@ from zipfile import ZipFile
 
 import native
 from native import require
-from targets import JVM_LIBRARIES, TARGETS, bundle_name, resource_name
+from targets import JVM_LIBRARIES, PYTHON_VERSIONS, TARGETS, bundle_name, resource_name
+
+FREE_ABI = PYTHON_VERSIONS["free_threaded"].replace(".", "")
+REGULAR_TAGS = ("cp" + PYTHON_VERSIONS["abi3"].replace(".", ""), "abi3")
+FREE_TAGS = ("cp" + FREE_ABI.removesuffix("t"), "cp" + FREE_ABI)
+
+
+def wheel_tags(path):
+    return tuple(path.stem.split("-")[-3:-1])
+
+
+def check_wheel_pair(paths):
+    tags = [wheel_tags(path) for path in paths]
+    require(len(tags) == 2 and set(tags) == {REGULAR_TAGS, FREE_TAGS},
+            f"expected one regular and one free-threaded wheel, found {tags}")
+
+
+def check_wheel_metadata(path, members):
+    metadata = [name for name in members if name.endswith(".dist-info/METADATA")]
+    require(len(metadata) == 1, f"{path} expected one dist-info directory, found {metadata}")
+    dist_info = metadata[0].split("/", 1)[0]
+    required = {
+        "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md",
+        f"{dist_info}/licenses/LICENSE", f"{dist_info}/licenses/NOTICE",
+        "cageforge/_cageforge.pyi", "cageforge/py.typed",
+    }
+    missing = required.difference(members)
+    require(not missing, f"{path} missing wheel members: {sorted(missing)}")
 
 
 def wheel_extension(path, members, system):
@@ -17,12 +44,12 @@ def wheel_extension(path, members, system):
     require(len(libraries) == 1, f"{path} expected one Python extension, found {libraries}")
     extension = libraries[0]
     windows = system == "windows"
-    tags = path.stem.split("-")[-3:-1]
-    if tags == ["cp310", "abi3"]:
+    tags = wheel_tags(path)
+    if tags == REGULAR_TAGS:
         valid = extension == "cageforge/_cageforge." + ("pyd" if windows else "abi3.so")
     else:
-        prefix = "cageforge/_cageforge." + ("cp314t-" if windows else "cpython-314t-")
-        valid = (tags == ["cp314", "cp314t"] and extension.startswith(prefix)
+        prefix = "cageforge/_cageforge." + ("cp" if windows else "cpython-") + FREE_ABI + "-"
+        valid = (tags == FREE_TAGS and extension.startswith(prefix)
                  and extension.count("/") == 1 and extension.endswith(".pyd" if windows else ".so"))
     require(valid, f"{path} wrong extension for {system} {tags}: {extension}")
     return extension
@@ -35,6 +62,8 @@ def check(path, helpers, target):
     with ZipFile(path) as archive:
         members = [name for name in archive.namelist() if not name.endswith("/")]
         require(len(members) == len(set(members)), f"{path} duplicate entries")
+        if wheel:
+            check_wheel_metadata(path, members)
         expected = set()
         for triple in [target] if target else TARGETS:
             system, _ = TARGETS[triple]
@@ -69,8 +98,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=TARGETS, help="Single-target wheel or local JAR")
     parser.add_argument("--helpers", type=Path, required=True)
+    parser.add_argument("--wheel-pair", action="store_true", help="Require both release wheels")
     parser.add_argument("packages", type=Path, nargs="+")
     args = parser.parse_args()
+    if args.wheel_pair:
+        check_wheel_pair(args.packages)
     for path in args.packages:
         check(path, args.helpers, args.target)
 

@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import changes
+from targets import PYTHON_VERSIONS
 
 CLASSIFIER = Path(__file__).with_name("changes.py").resolve()
 CLI = "crates/cageforge-cli/"
@@ -100,9 +101,12 @@ class Selection(unittest.TestCase):
                 hosts = result[name + "_matrix"]["include"]
                 self.assertEqual({row["target"].lower() for row in hosts}, systems)
                 self.assertEqual(len(hosts), len(systems))
+            self.assertEqual(result["python_version"], PYTHON_VERSIONS["abi3"])
             self.assertCountEqual(
-                [(row["target"].lower(), row["python"]) for row in result["python_matrix"]["include"]],
-                [(system, version) for system in systems for version in ("3.10", "3.14t")],
+                [(row["target"].lower(), row["variant"], row["python"])
+                 for row in result["python_matrix"]["include"]],
+                [(system, kind, PYTHON_VERSIONS[kind])
+                 for system in systems for kind in ("abi3", "free_threaded")],
             )
             for row in result["common_matrix"]["include"]:
                 self.assertTrue(row["share"])

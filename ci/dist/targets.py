@@ -15,6 +15,15 @@ JVM_LIBRARIES = {
     "macos": "libcageforge_java.dylib",
     "windows": "cageforge_java.dll",
 }
+PYTHON_VERSIONS = {"abi3": "3.10", "free_threaded": "3.14t"}
+
+
+def python_build_versions(target):
+    # setup-python has no Windows ARM64 build at the current ABI floor.
+    # Only the build interpreter changes. PyO3 still targets the same ABI.
+    if target == "aarch64-pc-windows-msvc":
+        return {**PYTHON_VERSIONS, "abi3": "3.11"}
+    return PYTHON_VERSIONS
 
 
 def resource_name(target):

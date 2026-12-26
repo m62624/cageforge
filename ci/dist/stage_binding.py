@@ -6,7 +6,7 @@ import shutil
 import subprocess
 
 from native import ROOT, stage, version
-from targets import JVM_LIBRARIES, TARGETS, bundle_name, resource_name
+from targets import JVM_LIBRARIES, TARGETS, bundle_name, python_build_versions, resource_name
 
 
 def prepare(target):
@@ -47,6 +47,9 @@ def package(target, language, helpers):
             shutil.copy(bwrap / "licenses/bubblewrap-COPYING", dest)
     if language == "java":
         print("CAGEFORGE_JVM_EXPECTED_TARGET=" + resource)
+    else:
+        for variant, interpreter in python_build_versions(target).items():
+            print(f"{variant}={interpreter}")
 
 
 if __name__ == "__main__":

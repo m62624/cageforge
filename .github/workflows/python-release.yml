@@ -26,47 +26,33 @@ jobs:
             runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             python_arch: x64
-            python_build_version: '3.10'
-            freethreaded: true
             expected_machine: "Advanced Micro Devices X86-64"
             manylinux: auto
           - resource: linux-aarch64
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             python_arch: arm64
-            python_build_version: '3.10'
-            freethreaded: true
             expected_machine: AArch64
             manylinux: auto
           - resource: macos-x86_64
             runner: macos-26-intel
             target: x86_64-apple-darwin
             python_arch: x64
-            python_build_version: '3.10'
-            freethreaded: true
             manylinux: "off"
           - resource: macos-aarch64
             runner: macos-26
             target: aarch64-apple-darwin
             python_arch: arm64
-            python_build_version: '3.10'
-            freethreaded: true
             manylinux: "off"
           - resource: windows-x86_64
             runner: windows-2025
             target: x86_64-pc-windows-msvc
             python_arch: x64
-            python_build_version: '3.10'
-            freethreaded: true
             manylinux: "off"
           - resource: windows-aarch64
             runner: windows-11-arm
             target: aarch64-pc-windows-msvc
             python_arch: arm64
-            # setup-python has no CPython 3.10 ARM64 Windows build. This is
-            # only the build interpreter; PyO3 still emits a cp310-abi3 wheel.
-            python_build_version: '3.11'
-            freethreaded: true
             manylinux: "off"
     runs-on: ${{ matrix.runner }}
     defaults:
@@ -119,12 +105,13 @@ jobs:
           path: helpers
       - name: Verify release helpers and stage their pins
         run: python3 ci/dist/prepare-native-helpers.py --target ${{ matrix.target }} --stage helpers
-      - name: Stage the verified helpers for the wheel
-        run: python3 ci/dist/stage_binding.py python --target "${{ matrix.target }}" --helpers helpers
+      - name: Stage the verified helpers and select Python interpreters
+        id: interpreters
+        run: python3 ci/dist/stage_binding.py python --target "${{ matrix.target }}" --helpers helpers >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v7
         if: matrix.manylinux == 'off'
         with:
-          python-version: ${{ matrix.python_build_version }}
+          python-version: ${{ steps.interpreters.outputs.abi3 }}
           architecture: ${{ matrix.python_arch }}
       - uses: PyO3/maturin-action@v1
         with:
@@ -134,88 +121,23 @@ jobs:
           args: --locked --release --out dist
           sccache: "true"
       - name: Install free-threaded CPython
-        if: ${{ matrix.freethreaded && matrix.manylinux == 'off' }}
+        if: matrix.manylinux == 'off'
         uses: actions/setup-python@v7
         with:
-          python-version: '3.14t'
+          python-version: ${{ steps.interpreters.outputs.free_threaded }}
           architecture: ${{ matrix.python_arch }}
       - name: Build the free-threaded wheel
-        if: ${{ matrix.freethreaded }}
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
           working-directory: crates/bindings/cageforge-python
-          args: --locked --release --out dist -i python3.14t
+          args: --locked --release --out dist -i python${{ steps.interpreters.outputs.free_threaded }}
           sccache: "true"
-      - name: Restore regular CPython for wheel audit
-        if: ${{ matrix.freethreaded && matrix.manylinux == 'off' }}
-        uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python_build_version }}
-          architecture: ${{ matrix.python_arch }}
-      - name: Verify wheel metadata and target resources
-        working-directory: crates/bindings/cageforge-python
+      - name: Verify both wheels and their target resources
         run: |
-          set -euo pipefail
-          wheels=()
-          while IFS= read -r wheel; do
-            wheels+=("$wheel")
-          done < <(find dist -maxdepth 1 -name '*.whl' -type f -print | sort)
-          if (( ${#wheels[@]} != 2 )); then
-            printf 'expected exactly two wheels, found %s:\n' "${#wheels[@]}" >&2
-            printf '  %s\n' "${wheels[@]}" >&2
-            exit 1
-          fi
-          python ../../../ci/dist/check-binding-resources.py --helpers ../../../helpers \
-            --target "${{ matrix.target }}" "${wheels[@]}"
-          python - "${wheels[@]}" <<'PY'
-          from pathlib import Path
-          import sys
-          import zipfile
-
-          wheels = sys.argv[1:]
-          wheel_names = {Path(wheel).name for wheel in wheels}
-          abi_tags = {
-              name.removesuffix(".whl").split("-")[-2]
-              for name in wheel_names
-          }
-          if abi_tags != {"abi3", "cp314t"}:
-              raise SystemExit(
-                  f"expected abi3 and cp314t wheels, got {sorted(abi_tags)}: "
-                  f"{sorted(wheel_names)}"
-              )
-
-          for wheel in wheels:
-              with zipfile.ZipFile(wheel) as archive:
-                  names = set(archive.namelist())
-
-              required = {"LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"}
-              missing = sorted(required - names)
-              if missing:
-                  raise SystemExit(
-                      f"{Path(wheel).name} missing wheel members: {missing}"
-                  )
-
-              dist_infos = {
-                  name.split("/", 1)[0]
-                  for name in names
-                  if name.endswith(".dist-info/METADATA")
-              }
-              if len(dist_infos) != 1:
-                  raise SystemExit(
-                      f"{Path(wheel).name} expected one dist-info directory, "
-                      f"got {dist_infos}"
-                  )
-              dist_info = next(iter(dist_infos))
-              for name in ("LICENSE", "NOTICE"):
-                  member = f"{dist_info}/licenses/{name}"
-                  if member not in names:
-                      raise SystemExit(
-                          f"{Path(wheel).name} missing wheel license member: {member}"
-                      )
-              print(f"{Path(wheel).name}: wheel member audit: ok")
-          PY
+          python3 ci/dist/check-binding-resources.py --wheel-pair --helpers helpers \
+            --target "${{ matrix.target }}" crates/bindings/cageforge-python/dist/*.whl
       - uses: actions/upload-artifact@v7
         with:
           name: cageforge-python-wheel-${{ matrix.resource }}

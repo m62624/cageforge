@@ -80,10 +80,8 @@ class Plan:
             **{system + "_sandbox": system in self.native for system in ALL},
             "common_matrix": {"include": matrices.hosts(self.common, self.java | self.python)},
             "java_matrix": {"include": matrices.bindings(self.java)},
-            "python_matrix": {"include": [
-                {**host, "python": version}
-                for host in matrices.bindings(self.python) for version in ("3.10", "3.14t")
-            ]},
+            "python_version": matrices.PYTHON_VERSIONS["abi3"],
+            "python_matrix": {"include": matrices.python_bindings(self.python)},
             "cli_matrix": {"include": matrices.builds(self.cli)},
         }
 

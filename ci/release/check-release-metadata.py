@@ -2,13 +2,14 @@
 """Validate release notes, workflow artifact handoffs and installer test coverage."""
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "routing"))
 from changes import WINDOWS_PSEC, select
-from targets import TARGETS, bundle_name, resource_name
+from targets import PYTHON_VERSIONS, TARGETS, bundle_name, resource_name
 
 
 def load_yaml(path):
@@ -19,11 +20,28 @@ def string_list(value):
     return isinstance(value, list) and all(isinstance(item, str) and item for item in value)
 
 
+def check_python_wheels(steps):
+    binding = Path("crates/bindings/cageforge-python")
+    project = tomllib.loads((binding / "pyproject.toml").read_text(encoding="utf-8"))
+    cargo = tomllib.loads((binding / "Cargo.toml").read_text(encoding="utf-8"))
+    floor = PYTHON_VERSIONS["abi3"]
+    if (project["project"]["requires-python"] != ">=" + floor
+            or "abi3-py" + floor.replace(".", "") not in cargo["dependencies"]["pyo3"]["features"]):
+        raise ValueError("CI, requires-python and the PyO3 abi3 feature must agree")
+    for step in steps:
+        if step.get("uses", "").startswith("actions/upload-artifact@"):
+            break
+        if "ci/dist/check-binding-resources.py --wheel-pair" in step.get("run", ""):
+            return
+    raise ValueError("Verify both Python wheels before uploading them")
+
+
 def check_packages():
     targets = TARGETS
     workflows = {name: load_yaml(f".github/workflows/{name}.yml")["jobs"] for name in
                  ("ci", "cli-packages", "bin-release", "release", "jvm-release", "python-release")}
     ci = workflows["ci"]
+    check_python_wheels(workflows["python-release"]["wheel"]["steps"])
     builders = workflows["cli-packages"]
     if (ci["cli-packages"]["uses"] != workflows["bin-release"]["packages"]["uses"]
             or set(ci["cli-packages"]["needs"]) != set(ci["cli-build"]["needs"])

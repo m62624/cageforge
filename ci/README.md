@@ -52,8 +52,8 @@ python3 ci/dist/test-binding-resources.py
 ```
 
 Select the `python` scope in a manual CI run to test the installed wheels
-on Linux, macOS and Windows. Each host checks ordinary CPython 3.10 and
-free-threaded CPython 3.14t. Linux also tests the `abi3` wheel in QEMU.
+on Linux, macOS and Windows. CI and release builds use the [same Python versions](https://github.com/m62624/cageforge/blob/main/ci/dist/targets.py)
+for regular and free-threaded CPython. Linux also tests the `abi3` wheel in QEMU.
 
 The common component job runs the helper tests after preparing the native
 archive. For each test binary, [the group check](https://github.com/m62624/cageforge/blob/main/ci/checks/test-ignored-group.sh)
