@@ -87,6 +87,25 @@ fn host_must_approve_the_exact_request_after_narrowing() {
 }
 
 #[test]
+fn initial_missing_program_and_removal_after_review_are_distinct() {
+    let sandbox = reviewed(PermissionMode::Preflight, ApprovalPersistence::Launch);
+    let root = tempfile::tempdir().unwrap();
+    let program = root.path().canonicalize().unwrap().join("reader");
+    let request = || sandbox.one_shot().command(&program).request().build();
+    assert!(matches!(request(), Err(RunError::ApprovalProgramNotFound)));
+    std::fs::write(&program, b"reader").unwrap();
+    let pending = request().unwrap();
+    let grant = GrantAuthority::new()
+        .approve(&pending, PermissionScope::Launch)
+        .unwrap();
+    std::fs::remove_file(&program).unwrap();
+    assert!(matches!(
+        pending.authorize(grant),
+        Err(RunError::TargetChanged)
+    ));
+}
+
+#[test]
 fn an_explicit_deny_and_a_replaced_file_still_block_use() {
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("data");

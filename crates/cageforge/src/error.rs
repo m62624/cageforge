@@ -44,6 +44,9 @@ pub enum RunError {
     /// A single-use decision has already been applied.
     #[error("the grant has already been used")]
     GrantUsed,
+    /// An absolute executable path did not resolve at the initial review.
+    #[error("the program was not found. Check the executable path before approval.")]
+    ApprovalProgramNotFound,
     /// An exact target could not be verified again.
     #[error("the approved object changed; review the request again")]
     TargetChanged,
@@ -219,6 +222,7 @@ impl RunError {
             Self::ApprovalDenied => "approval_denied",
             Self::ApprovalCancelled => "approval_cancelled",
             Self::GrantUsed => "approval_grant_used",
+            Self::ApprovalProgramNotFound => "approval_program_not_found",
             Self::TargetChanged => "approval_target_changed",
             _ => return None,
         };

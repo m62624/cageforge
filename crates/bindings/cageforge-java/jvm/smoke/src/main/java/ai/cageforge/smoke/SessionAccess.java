@@ -51,6 +51,12 @@ public final class SessionAccess {
         try (var sandbox = Cageforge.fromToml(profile, null, new RuntimeContext(project));
              var session = sandbox.start();
              var sibling = sandbox.start()) {
+            var missing = List.of(project.resolve("missing-program").toString());
+            try (var request = session.command(missing).request().path(reports, Access.READ).build()) {
+                throw new AssertionError("reviewed a missing program");
+            } catch (CageforgePermissionException expected) {
+                if (!expected.getMessage().contains("approval_program_not_found")) throw expected;
+            }
             read(session, argv, false);
             try (var request = session.command(argv).request().path(reports, Access.READ).build();
                  var grant = host.approve(request, PermissionScope.LAUNCH)) {

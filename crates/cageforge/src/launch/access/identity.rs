@@ -70,7 +70,10 @@ fn digest(hash: Sha256) -> String {
 }
 
 fn executable(hash: &mut Sha256, path: &Path) -> Result<(), RunError> {
-    let canonical = std::fs::canonicalize(path).map_err(|_| RunError::TargetChanged)?;
+    let canonical = std::fs::canonicalize(path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => RunError::ApprovalProgramNotFound,
+        _ => RunError::TargetChanged,
+    })?;
     object(hash, &canonical)?;
     let mut input = std::fs::File::open(&canonical)?;
     if !input.metadata()?.is_file() {

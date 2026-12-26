@@ -279,10 +279,12 @@ impl Review {
         if self.expiry.is_some_and(|time| time <= now()) {
             return Err(PreflightError::GrantExpired.into());
         }
-        if self.objects != Fingerprint::read(&self.next, &self.additional, command)? {
-            return Err(RunError::TargetChanged);
+        // A missing program at this point was present at the initial review.
+        match Fingerprint::read(&self.next, &self.additional, command) {
+            Ok(current) if current == self.objects => Ok(()),
+            Ok(_) | Err(RunError::ApprovalProgramNotFound) => Err(RunError::TargetChanged),
+            Err(error) => Err(error),
         }
-        Ok(())
     }
 
     fn approve(

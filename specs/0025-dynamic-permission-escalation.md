@@ -9,11 +9,11 @@ Choose what the host must approve before it starts a process.
 | `on-demand` | Run | Require approval |
 | `preflight-and-on-demand` | Require approval | Require approval |
 
-For an agent that runs many commands in a project, use `on-demand`.
-The host can call `session.command(...)` for each message. No loop or
-approval is required for commands within the policy. To defer a command,
-keep the request in the application until the user decides. Discard a denied
-request. Build a new request if the decision times out.
+Use `on-demand` to run commands within the policy without a prompt.
+To review every command, use `preflight` with launch scope. Select
+`preflight-and-on-demand` if the agent can also request more access.
+Keep the queue in the host. Build the request when the user can review it.
+Discard a denied request. Ask again if the request expires.
 
 ## Binding contract
 
@@ -37,6 +37,10 @@ The profile limits the available scopes. Session and persistent preflight
 decisions require a verified executable path. A different argument requires
 a new decision. Other scope combinations fail. To change a command request
 to a session change, build and review a separate session request.
+
+If an absolute program path is missing at review, return
+`approval_program_not_found`. If the program disappears or changes after
+review, return `approval_target_changed`. Neither case starts a process.
 
 Use `review_json()` in Rust and Python or `getReviewJson()` in Java.
 The JSON shows the base policy, additions and proposed access. It omits
