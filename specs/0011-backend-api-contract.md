@@ -11,12 +11,12 @@ termination.
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-backend-api/model.rs`](../crates/cageforge-backend-api/src/model.rs) | Capabilities, identity and requests |
-| [`cageforge-backend-api/requirements.rs`](../crates/cageforge-backend-api/src/requirements.rs) | Capability derivation |
-| [`cageforge-backend-api/execution.rs`](../crates/cageforge-backend-api/src/execution.rs) | Static and dynamic launch |
-| [`cageforge-backend-api/shared.rs`](../crates/cageforge-backend-api/src/shared.rs) | Concurrent process control |
-| [`cageforge-backend-api/streams.rs`](../crates/cageforge-backend-api/src/streams.rs) | Detached pipes |
-| [`cageforge-backend-api/error.rs`](../crates/cageforge-backend-api/src/error.rs) | Preparation, launch and stream errors |
+| [`cageforge-backend-api/model.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/src/model.rs) | Capabilities, identity and requests |
+| [`cageforge-backend-api/requirements.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/src/requirements.rs) | Capability derivation |
+| [`cageforge-backend-api/execution.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/src/execution.rs) | Static and dynamic launch |
+| [`cageforge-backend-api/shared.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/src/shared.rs) | Concurrent process control |
+| [`cageforge-backend-api/streams.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/src/streams.rs) | Detached pipes |
+| [`cageforge-backend-api/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/src/error.rs) | Preparation, launch and stream errors |
 
 ## Public contract
 
@@ -157,7 +157,7 @@ code.
 and its descendants. The native Windows backend advertises
 `NetworkWindowsNamedPipeOsPolicy` for explicit delegation to Windows access
 checks. Strict requests fail preparation. An explicit pipe list, including an empty
-list, fails earlier during Windows profile resolution. A POSIX socket request on Windows also fails preparation. See the [Windows command policy](0023-local-ipc-capability.md#windows-command-policy).
+list, fails earlier during Windows profile resolution. A POSIX socket request on Windows also fails preparation. See the [Windows command policy](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#windows-command-policy).
 
 Preparation must not perform filesystem, DNS, or socket I/O. Native backends
 perform those operations only after successful preparation and must follow
@@ -230,7 +230,7 @@ This adapter does not change native enforcement, setup, or cleanup behavior.
 The host prepares resources through `HelperManager` before backend construction.
 `NativeHelpers` carries the selected directory and immutable expected digests.
 Neither type is part of a workload request or a policy capability.
-See the [resource lifecycle](0027-native-helper-distribution.md).
+See the [resource lifecycle](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).
 
 ## Session lifecycle
 

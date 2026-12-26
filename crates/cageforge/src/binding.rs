@@ -260,6 +260,16 @@ impl Request {
 }
 
 impl Grant {
+    /// Read the scope of an unused launch grant without consuming it.
+    pub fn launch_scope(&self) -> Result<PermissionScope, RunError> {
+        let guard = self.0.lock().map_err(|_| RunError::GrantUsed)?;
+        match guard.as_ref() {
+            Some(Decision::Launch(grant)) => Ok(grant.scope()),
+            Some(Decision::Session(_)) => Err(RunError::ScopeMismatch),
+            None => Err(RunError::GrantUsed),
+        }
+    }
+
     // No mutex survives admission. In particular it cannot be held over a
     // native launch, host decision, wait or session publication.
     fn take(&self) -> Result<Decision, RunError> {

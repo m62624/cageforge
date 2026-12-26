@@ -65,6 +65,10 @@ final class NativeBridge {
 
     static native String[] nativeAccessFields(long request, int field);
 
+    static native boolean nativeCanRemember(long request);
+
+    static native String nativeLaunchScope(long grant);
+
     static native long nativeNarrow(long request, String[] filesystem, String[] network);
 
     static native long nativeWithExpiry(long request, long expiresAt);

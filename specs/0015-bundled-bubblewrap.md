@@ -14,10 +14,10 @@ executable. Packagers use `cageforge-bwrap` to build and verify it.
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-bwrap/build.rs`](../crates/cageforge-bwrap/build.rs) | Source build |
-| [`cageforge-bwrap/main.rs`](../crates/cageforge-bwrap/src/main.rs) | Output staging |
-| [`cageforge-bwrap/lib.rs`](../crates/cageforge-bwrap/src/lib.rs) | Embedded bytes |
-| [`cageforge-linux/bwrap.rs`](../crates/cageforge-linux/src/bwrap.rs) | Native verification |
+| [`cageforge-bwrap/build.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-bwrap/build.rs) | Source build |
+| [`cageforge-bwrap/main.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-bwrap/src/main.rs) | Output staging |
+| [`cageforge-bwrap/lib.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-bwrap/src/lib.rs) | Embedded bytes |
+| [`cageforge-linux/bwrap.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/src/bwrap.rs) | Native verification |
 
 ## Source and licensing
 
@@ -151,4 +151,4 @@ Keep one copy of each pinned Bubblewrap asset in `cageforge-bwrap`.
 The managed set includes the executable and digest file. Probe a managed
 fallback only after authenticating the sealed executable. Preserve the
 system-first policy and explicit Bubblewrap selection.
-See the [resource lifecycle](0027-native-helper-distribution.md).
+See the [resource lifecycle](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).

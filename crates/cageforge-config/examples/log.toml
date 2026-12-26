@@ -16,6 +16,7 @@ args = ["-n", "error", "job.log"]
 stdio.stdin = "null"
 
 # ACL lets the CLI close stdin and keep terminal output.
+# If ACL is missing, run cageforge-cli setup install --windows-backend acl.
 [profiles.errors.platforms.windows]
 backend = "acl"
 

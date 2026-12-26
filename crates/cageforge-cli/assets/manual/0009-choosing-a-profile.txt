@@ -1,16 +1,17 @@
-The default command can read standard system files. Grant project paths
-explicitly. Use {cli} profile list to see the available templates.
-Use {cli} profile export read-only to print one as TOML. The CLI
-never searches the project for configuration files.
+With no configuration, the CLI uses standard system paths and disables IP
+access. No template is active. Grant project paths explicitly. Use
+{cli} profile list to see the available templates. Use
+{cli} profile export read-only to print one as TOML. The CLI never
+searches the project for configuration files.
 
 Point --config PATH at a trusted TOML file. You can set CAGEFORGE_CONFIG
-instead. A command-line path takes priority. Select a profile inside the
-file with --profile NAME. If you omit the profile name, the file must set
-default_profile.
+instead. A command-line path takes priority. Use --profile NAME to override
+default_profile. If both are absent, explain lists the profiles. check and
+run require a selection.
 
-A file supplies the entire policy. You cannot combine it with additional
-paths, network destinations or environment overrides on the command line.
-This also applies when CAGEFORGE_CONFIG selects the file.
+A file supplies the base policy. Do not combine it with inline path, network
+or environment rules. For extra access, use an on-demand profile and request
+approval for one command.
 
 Use {cli} schema to get the JSON Schema for your installed version.
 Check field names against it. A matching schema does not guarantee that the

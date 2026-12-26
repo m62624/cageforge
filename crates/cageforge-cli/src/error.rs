@@ -28,7 +28,7 @@ pub enum CliError {
     /// Preparation, launch, or lifecycle failed through the shared execution API.
     #[error("{0}")]
     Execution(#[from] cageforge::SandboxExecutionError),
-    /// Invalid selection of a built-in profile or additional grants.
+    /// The template name is invalid or the launch options conflict.
     #[error("invalid template or incompatible launch options")]
     InvalidOptions,
     /// A high-level command rejected the requested combination.

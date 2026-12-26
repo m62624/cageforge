@@ -8,14 +8,14 @@
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-policy/local_ipc.rs`](../crates/cageforge-policy/src/local_ipc.rs) | Endpoint validation |
-| [`cageforge-linux/hardening/offline_ipc.rs`](../crates/cageforge-linux/src/hardening/offline_ipc.rs) | Offline Linux grants |
-| [`cageforge-macos/seatbelt.rs`](../crates/cageforge-macos/src/seatbelt.rs) | Pathname rules |
-| [`cageforge-windows/local_ipc.rs`](../crates/cageforge-windows/src/local_ipc.rs) | Windows capability check |
+| [`cageforge-policy/local_ipc.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy/src/local_ipc.rs) | Endpoint validation |
+| [`cageforge-linux/hardening/offline_ipc.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/src/hardening/offline_ipc.rs) | Offline Linux grants |
+| [`cageforge-macos/seatbelt.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/seatbelt.rs) | Pathname rules |
+| [`cageforge-windows/local_ipc.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/src/local_ipc.rs) | Windows capability check |
 
-See the [platform configuration](../crates/cageforge-config/examples/local-ipc-platforms.toml).
-The native implementations use [Linux socket controls](0014-linux-backend-implementation.md), [Seatbelt](0017-macos-backend-implementation.md)
-and [Windows token and ACL checks](0016-windows-backend-implementation.md). The OS contracts for
+See the [platform configuration](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/local-ipc-platforms.toml).
+The native implementations use [Linux socket controls](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md), [Seatbelt](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md)
+and [Windows token and ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md). The OS contracts for
 [Unix sockets](https://man7.org/linux/man-pages/man7/unix.7.html) and [named-pipe security descriptors](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights) differ.
 
 See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.

@@ -96,6 +96,8 @@ class JavaApiTest {
         BiFunction<LaunchRequest, PermissionScope, LaunchGrant> approveLaunch = new PermissionApprover()::approve;
         BiFunction<LaunchRequest, LaunchGrant, SandboxProcess> spawn = LaunchRequest::spawn;
         BiFunction<LaunchRequest, LaunchGrant, Output> run = LaunchRequest::run;
+        Function<LaunchRequest, Boolean> canRemember = LaunchRequest::canRemember;
+        Function<LaunchGrant, String> launchScope = LaunchGrant::getScope;
         Function<PermissionRequest, GrantId> grantId = PermissionRequest::getGrantId;
         Function<PermissionRequest, List<LocalIpcEndpoint>> localIpc = PermissionRequest::getLocalIpc;
         Function<Path, PermissionStore> openStore = PermissionStore::open;
@@ -141,6 +143,8 @@ class JavaApiTest {
         assertNotNull(approveLaunch);
         assertNotNull(spawn);
         assertNotNull(run);
+        assertNotNull(canRemember);
+        assertNotNull(launchScope);
         assertNotNull(grantId);
         assertNotNull(localIpc);
         assertNotNull(openStore);

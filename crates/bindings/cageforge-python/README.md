@@ -21,7 +21,7 @@ MXC write access also needs `windows_os_sockets=True`.
 
 ## Check Windows setup
 
-`WindowsSetup.status()` now returns a read-only snapshot. Read `status.state` for the previous string value.
+`WindowsSetup.status()` reads the installation state without changing it.
 Auto selects MXC when available.
 ACL always needs [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
 MXC needs it only for Proxy. Pass the same backend as your profile.
@@ -55,7 +55,8 @@ once with the user's approval. No prior uninstall is required.
 ## Check a file
 
 Prepare [log.toml and job.log](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log).
-Run both examples from that directory.
+Run both examples from that directory. On Windows, `log.toml` selects ACL.
+Use `ensure_setup("acl")` before launch, even if MXC is ready.
 Check the profile against the current directory without starting the search.
 
 ```python
@@ -99,7 +100,8 @@ in the host. Catch `CageforgeConfigurationError` for invalid input.
 
 ## Approve access
 
-Use an `on-demand` profile. The application supplies `confirm` and shows the exact request.
+Open a session with [on-demand approval](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml).
+The host supplies the `reports` path and shows the request in `confirm`.
 
 ```python
 from cageforge import Access, PermissionApprover, PermissionScope
@@ -117,6 +119,8 @@ Only future commands receive the new access. If a service reports access denied,
 retries in that service still fail. Restart it from the updated session when safe.
 Its children also keep the original rights. For one invocation, use
 `session.command(argv).request()`, `PermissionScope.LAUNCH` and `request.run(grant)`.
+For a command, `request.can_remember()` checks the executable identity.
+The profile limits the scope. Read `grant.scope()` before launch.
 
 ## Select paths
 
@@ -137,9 +141,8 @@ Pass the result to `Cageforge.from_toml(policy)`.
 On Windows, set `windows_os_pipes=True` if you accept OS pipe permissions.
 Offline writes with sockets disabled require `windows_backend="acl"`.
 A session shares one private directory. OneShot gets a new directory.
-For a tool that requires the shared directory, use `("/tmp", Access.READ_WRITE)` instead of private temp.
+If a tool requires `/tmp`, use `("/tmp", Access.READ_WRITE)`. This exposes other files there.
 On Windows, select ACL for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
-This exposes other files in that directory.
 
 ## How it works
 

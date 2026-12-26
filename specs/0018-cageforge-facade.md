@@ -2,8 +2,8 @@
 
 Use `cageforge` to embed the native sandbox in Rust. Build a policy with
 `Sandbox::builder()`. Call `start()` for a session or `one_shot()` for one command.
-Enable `config` and use [profile resolution](#resolve-a-profile) to load TOML.
-The [example](../crates/cageforge/examples/profile.rs) builds a request
+Enable `config` and use [profile resolution](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#resolve-a-profile) to load TOML.
+The [example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs) builds a request
 without starting a child.
 
 - Cargo selects the platform at compile time. Windows selects MXC or ACL before launch.
@@ -13,17 +13,19 @@ without starting a child.
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge/lib.rs`](../crates/cageforge/src/lib.rs) | Public exports |
-| [`cageforge/launch.rs`](../crates/cageforge/src/launch.rs) | Commands, plans and synchronous launches |
-| [`cageforge/session.rs`](../crates/cageforge/src/session.rs) | Session lifecycle and one-shot commands |
-| [`cageforge/runtime.rs`](../crates/cageforge/src/runtime.rs) | Host paths and composition |
-| [`cageforge/temp.rs`](../crates/cageforge/src/temp.rs) | Private storage and lease cleanup |
-| [`CONFIG_TEMPLATES`](../crates/cageforge-config/src/lib.rs) | Names and TOML examples for profile export |
-| [`cageforge/profile.rs`](../crates/cageforge/src/profile.rs) | Profile context and ceiling |
-| [`cageforge/preflight.rs`](../crates/cageforge/src/preflight.rs) | Approval and relaunch |
-| [`cageforge/native.rs`](../crates/cageforge/src/native.rs) | Selection and packaged resources |
-| [`cageforge/journal_launch.rs`](../crates/cageforge/src/journal_launch.rs) | Launch with diagnostics |
-| [`cageforge/error.rs`](../crates/cageforge/src/error.rs) | Profile, preflight and initialization failures |
+| [`cageforge/lib.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/lib.rs) | Public exports |
+| [`cageforge/launch.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/launch.rs) | Commands, plans and synchronous launches |
+| [`cageforge/session.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/session.rs) | Session lifecycle and one-shot commands |
+| [`cageforge/runtime.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/runtime.rs) | Host paths and composition |
+| [`cageforge/temp.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/temp.rs) | Private storage and lease cleanup |
+| [`CONFIG_TEMPLATES`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/lib.rs) | Names and TOML examples for profile export |
+| [`cageforge/profile.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/profile.rs) | Profile context and ceiling |
+| [`cageforge/launch/access.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/launch/access.rs) | Command requests, session changes and typed grants |
+| [`cageforge/binding.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/binding.rs) | Shared request and grant ownership for Python and the JVM |
+| [`cageforge/preflight.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/preflight.rs) | Low-level policy review and narrowing |
+| [`cageforge/native.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/native.rs) | Selection and packaged resources |
+| [`cageforge/journal_launch.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/journal_launch.rs) | Launch with diagnostics |
+| [`cageforge/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/error.rs) | Profile, preflight and initialization failures |
 
 See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
 
@@ -46,6 +48,8 @@ The default `SystemPaths::Standard` includes system tools. `Minimal` selects the
 Reject overlapping write grants, including those in an additional permission request.
 Use `path(path, access)` for one input or `paths(iterable, access)` for several inputs.
 Relative rules use the host launch base. A working directory or argument grants no access.
+Report an invalid `current_dir` under `command.working_directory` and an invalid
+relative access request under `filesystem.paths`.
 If the base is unreadable and the caller omitted the working directory, select a runtime directory.
 Keep network access disabled unless the caller requests it.
 
@@ -66,7 +70,7 @@ uses the selected native backend and creates a new boundary.
 
 Use `Session::plan` or `OneShot::plan` for an argv override. The plan keeps
 the original policy and ceiling. Use `plan.request().build()?` for a fresh
-[approval](0025-dynamic-permission-escalation.md). A saved plan does not
+[approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md). A saved plan does not
 acquire rights from a later session change. Only the trusted host can
 approve a command. Review the final executable and arguments.
 
@@ -128,21 +132,27 @@ workspace roots, runtime aliases, executable roots and the selected environment.
 An invalid path or composition returns `RuntimeInputError`. Capture the
 context before consuming the inputs.
 
+The default runtime root is `/usr` on Linux, `/usr/bin` on macOS and
+`System32` on Windows. The optional minimal root replaces that root for
+Minimal and Standard. Standard keeps its additional paths. A custom
+system list replaces both sets. Linux runtime aliases apply to Minimal
+and Standard.
+
 - `into_base` accepts disabled and on-demand approval. Preflight modes return
   `GrantRequired`.
 - `preflight` binds the host identity and configured program to the original
   composition. Check any program override against the authorized request.
-- Only on-demand modes permit [additional access](0025-dynamic-permission-escalation.md).
+- Only on-demand modes permit [additional access](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md).
   Approve a single launch or the future commands of one session.
 
-See the [profile example](../crates/cageforge/examples/profile.rs). For a
-separate host ceiling use the [composition API](0010-policy-composition.md) directly.
+See the [profile example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs). For a
+separate host ceiling use the [composition API](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md) directly.
 
 ## Execution
 
 `Backend::launch` combines backend-bound preparation and spawn. The
 concrete `PreparedExecution` API exposes the two steps separately. A shared backend can
-serve independent requests concurrently. Use [SharedChild](0011-backend-api-contract.md) when control
+serve independent requests concurrently. Use [SharedChild](https://github.com/m62624/cageforge/blob/main/specs/0011-backend-api-contract.md) when control
 and pipe operations run on separate threads. The public API is synchronous.
 
 The packaged constructor checks the resource directory before joining

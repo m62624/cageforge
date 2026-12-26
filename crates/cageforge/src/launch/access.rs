@@ -466,7 +466,7 @@ impl LaunchRequest {
     }
     /// Check the proposed policy without granting access or starting the command.
     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    pub fn check(&self, backend: &super::HostBackend) -> Result<(), RunError> {
+    pub fn check(&self, backend: &crate::NativeBackend) -> Result<(), RunError> {
         self.review.check(Some(self.command()))?;
         let mut view = self.plan.clone();
         view.runtime = self.review.next.clone();

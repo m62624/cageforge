@@ -1,8 +1,8 @@
 # Specification 0007: Portable Sandbox Policy Boundary
 
 Use this comparison when reviewing a change to the portable policy model.
-For the rules an application can request, see the [policy model](0006-policy-model.md).
-For the guarantees a host must enforce, see the [native contract](0012-native-backend-safety-contract.md).
+For the rules an application can request, see the [policy model](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md).
+For the guarantees a host must enforce, see the [native contract](https://github.com/m62624/cageforge/blob/main/specs/0012-native-backend-safety-contract.md).
 
 - Retain access constraints across platforms.
 - Keep product protocols, session state and telemetry outside the API.
@@ -10,9 +10,9 @@ For the guarantees a host must enforce, see the [native contract](0012-native-ba
 
 | File or module | Responsibility |
 | --- | --- |
-| [`upstream-review.toml`](../upstream-review.toml) | Review baseline |
-| [`cageforge-policy/policy.rs`](../crates/cageforge-policy/src/policy.rs) | Portable API |
-| [`cageforge-policy-compose/lowering.rs`](../crates/cageforge-policy-compose/src/lowering.rs) | Inputs to native code |
+| [`upstream-review.toml`](https://github.com/m62624/cageforge/blob/main/upstream-review.toml) | Review baseline |
+| [`cageforge-policy/policy.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy/src/policy.rs) | Portable API |
+| [`cageforge-policy-compose/lowering.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy-compose/src/lowering.rs) | Inputs to native code |
 
 ## Upstream reference
 

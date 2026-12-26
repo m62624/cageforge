@@ -87,7 +87,7 @@ fn inspection_colors_are_optional_and_exports_stay_plain() {
 #[test]
 fn explain_identifies_the_policy_source_and_requires_explicit_file_selection() {
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("private.toml");
+    let path = temp.path().join("cageforge.toml");
     std::fs::write(
         &path,
         include_str!("../../../cageforge-config/examples/build.toml"),
@@ -103,7 +103,22 @@ fn explain_identifies_the_policy_source_and_requires_explicit_file_selection() {
     };
     let default = explain().output().unwrap();
     assert!(default.status.success(), "{default:?}");
-    assert!(String::from_utf8_lossy(&default.stdout).contains("Command line"));
+    let standard = explain().args(["--system", "standard"]).output().unwrap();
+    assert!(standard.status.success(), "{standard:?}");
+    assert_eq!(default.stdout, standard.stdout);
+    let text = String::from_utf8_lossy(&default.stdout);
+    for (field, value) in [
+        ("Source", "Command line"),
+        ("System files", "Standard"),
+        ("Temp", "Disabled"),
+        ("Network", "Disabled"),
+    ] {
+        assert!(
+            text.lines()
+                .any(|line| line.starts_with(field) && line.contains(value)),
+            "{text}"
+        );
+    }
     for &(name, source) in cageforge::CONFIG_TEMPLATES {
         let export = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
             .args(["profile", "export", name])
@@ -121,7 +136,7 @@ fn explain_identifies_the_policy_source_and_requires_explicit_file_selection() {
     let file = explain().arg("--config").arg(&path).output().unwrap();
     assert!(file.status.success(), "{file:?}");
     let text = String::from_utf8_lossy(&file.stdout);
-    assert!(text.contains("TOML profile \"build\"") && text.contains("private.toml"));
+    assert!(text.contains("TOML profile \"build\"") && text.contains("cageforge.toml"));
     assert_eq!(
         file.stdout,
         explain()
@@ -134,7 +149,7 @@ fn explain_identifies_the_policy_source_and_requires_explicit_file_selection() {
     assert_eq!(implicit.status.code(), Some(2));
     let error = String::from_utf8_lossy(&implicit.stderr);
     assert!(error.contains("explain --config sandbox.toml"));
-    assert!(!error.contains("private.toml"));
+    assert!(!error.contains("cageforge.toml"));
 }
 
 #[cfg(feature = "config")]

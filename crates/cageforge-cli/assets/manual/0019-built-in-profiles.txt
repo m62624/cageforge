@@ -1,6 +1,6 @@
-Use {cli} profile list to list the templates. Use profile show NAME
-to inspect one. Use profile export NAME to copy its TOML. Select the
-exported file with --config FILE.
+The CLI selects no template by default. Use {cli} profile list to
+list templates, profile show NAME to inspect one and profile export NAME to
+copy its TOML. Select the exported file with --config FILE.
 
 Use --read PATH, --read-write PATH and --deny PATH for inline rules. Each
 option takes one path. Repeat an option to select more paths. A deny also
@@ -8,10 +8,10 @@ blocks descendants. The launch directory and command arguments grant no
 access. Use --read . to read the launch directory. A grant cannot cover a
 volume root.
 
---system standard selects common system tools. Use --system minimal for
-fewer paths. Use repeated --system-path PATH options instead to set your own
-absolute read-only paths. Use --temp private for a new temporary directory.
-The command receives TEMP, TMP and TMPDIR.
+--system standard is the default. Use --system minimal for fewer paths. Use
+repeated --system-path PATH options instead to set your own absolute
+read-only paths. Use --temp private for a new temporary directory. The
+command receives TEMP, TMP and TMPDIR.
 
 Use --net HOST for restricted networking. Check the local IPC rules for your
 system. On Windows, choose --windows-backend auto, mxc or acl. Auto prefers

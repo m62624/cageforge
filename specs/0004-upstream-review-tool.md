@@ -10,12 +10,12 @@ supplying a checkout. Run `status` and `diff` to review a local revision.
 
 | File or module | Responsibility |
 | --- | --- |
-| [`upstream-review.toml`](../upstream-review.toml) | Baseline and path scopes |
-| [`tools/cageforge-upstream-review/main.rs`](../tools/cageforge-upstream-review/src/main.rs) | Validation and Git commands |
+| [`upstream-review.toml`](https://github.com/m62624/cageforge/blob/main/upstream-review.toml) | Baseline and path scopes |
+| [`tools/cageforge-upstream-review/main.rs`](https://github.com/m62624/cageforge/blob/main/tools/cageforge-upstream-review/src/main.rs) | Validation and Git commands |
 
 ## Configuration
 
-The root [configuration](../upstream-review.toml) records the following inputs.
+The root [configuration](https://github.com/m62624/cageforge/blob/main/upstream-review.toml) records the following inputs.
 
 - upstream repository, branch and path to the local Git checkout
 - the full commit SHA represented by the current Cageforge adaptation
@@ -33,7 +33,7 @@ directory. Additional directory paths can still be listed explicitly when a
 broader review boundary is intentional.
 
 The current configuration records the frozen baseline documented in
-[UPSTREAM.md](../UPSTREAM.md) for the portable policy, command, config, and
+[UPSTREAM.md](https://github.com/m62624/cageforge/blob/main/UPSTREAM.md) for the portable policy, command, config, and
 native backend crates. The policy scope also tracks Codex's
 `network-proxy/src/policy.rs` because host normalization is part of the
 portable network boundary. The native scopes include shared permission resolution and launch
@@ -46,7 +46,7 @@ feature in Cageforge.
 The tool never pulls Codex, changes the commit or imports source. Advancing
 the shared baseline requires a manual review and an explicit configuration
 change. Record the previous revision and the scope of that review in
-[UPSTREAM.md](../UPSTREAM.md) so other areas can still be compared from
+[UPSTREAM.md](https://github.com/m62624/cageforge/blob/main/UPSTREAM.md) so other areas can still be compared from
 their earlier revision.
 
 ## Commands

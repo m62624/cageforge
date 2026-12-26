@@ -17,7 +17,7 @@ use cageforge::{
 use jni::{
     EnvUnowned,
     objects::{JClass, JObject, JObjectArray, JString, JValue},
-    sys::{jboolean, jint, jlong, jobject, jobjectArray},
+    sys::{jboolean, jint, jlong, jobject, jobjectArray, jstring},
 };
 
 use crate::error::{BindingError, BindingErrorKind, ffi_call_kind};
@@ -174,6 +174,29 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeAccessRequest<'a>(
             .request(args, rules)
             .map_err(runtime_error)?;
         register(Entry::Review(Arc::new(request)))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_cageforge_NativeBridge_nativeCanRemember<'a>(
+    mut raw: EnvUnowned<'a>,
+    _: JClass<'a>,
+    id: jlong,
+) -> jboolean {
+    ffi_call_kind(&mut raw, BindingErrorKind::Permission, |_| {
+        Ok(review(id)?.command().map_err(runtime_error)?.can_remember())
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunchScope<'a>(
+    mut raw: EnvUnowned<'a>,
+    _: JClass<'a>,
+    id: jlong,
+) -> jstring {
+    ffi_call_kind(&mut raw, BindingErrorKind::Permission, |env| {
+        let scope = decision(id)?.launch_scope().map_err(runtime_error)?;
+        Ok(env.new_string(scope.as_str())?.into_raw())
     })
 }
 

@@ -9,16 +9,16 @@
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-macos/backend.rs`](../crates/cageforge-macos/src/backend.rs) | Capability checks |
-| [`cageforge-macos/seatbelt.rs`](../crates/cageforge-macos/src/seatbelt.rs) | Profile construction |
-| [Seatbelt policies](../crates/cageforge-macos/assets/seatbelt/) | Fixed profile fragments embedded at compile time |
-| [`cageforge-macos/runtime.rs`](../crates/cageforge-macos/src/runtime.rs) | Fixed runtime roots |
-| [`cageforge-macos/network.rs`](../crates/cageforge-macos/src/network.rs) | Per-launch gateway |
-| [`cageforge-macos/process/launchd.rs`](../crates/cageforge-macos/src/process/launchd.rs) | Service registration |
-| [`cageforge-macos/process/descriptors.rs`](../crates/cageforge-macos/src/process/descriptors.rs) | Descriptor transfer |
-| [`cageforge-macos/process/coalition.rs`](../crates/cageforge-macos/src/process/coalition.rs) | Descendant ownership |
-| [`cageforge-macos/denial_log.rs`](../crates/cageforge-macos/src/denial_log.rs) | Optional observations |
-| [`cageforge-macos/error.rs`](../crates/cageforge-macos/src/error.rs) | Seatbelt, helper and launch failures |
+| [`cageforge-macos/backend.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/backend.rs) | Capability checks |
+| [`cageforge-macos/seatbelt.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/seatbelt.rs) | Profile construction |
+| [Seatbelt policies](https://github.com/m62624/cageforge/tree/main/crates/cageforge-macos/assets/seatbelt) | Fixed profile fragments embedded at compile time |
+| [`cageforge-macos/runtime.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/runtime.rs) | Fixed runtime roots |
+| [`cageforge-macos/network.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/network.rs) | Per-launch gateway |
+| [`cageforge-macos/process/launchd.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/process/launchd.rs) | Service registration |
+| [`cageforge-macos/process/descriptors.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/process/descriptors.rs) | Descriptor transfer |
+| [`cageforge-macos/process/coalition.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/process/coalition.rs) | Descendant ownership |
+| [`cageforge-macos/denial_log.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/denial_log.rs) | Optional observations |
+| [`cageforge-macos/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/error.rs) | Seatbelt, helper and launch failures |
 
 ## Session lifetime and runtime roots
 
@@ -30,7 +30,7 @@ and descriptors independent.
 
 As in the baseline `sandboxing/src/seatbelt_base_policy.sbpl`, a shell and
 its children inherit the same profile. This includes children the shell
-starts after it waits for input. A [session grant](0025-dynamic-permission-escalation.md)
+starts after it waits for input. A [session grant](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md)
 changes the profile for future host commands only. Read access does not
 add an executable root. A launch grant applies to one command tree.
 
@@ -42,9 +42,10 @@ job and its coalition before reporting idle.
 The read defaults in `seatbelt_read_only_platform_defaults.sbpl` inform
 Standard. Include existing system tool and library directories, system
 frameworks and the two conventional library locations. Skip optional
-symlinked roots. Custom starts with no portable system grants. The fixed
-Seatbelt rules for system commands and the loader still apply. Keep the
-default `/usr` root for Minimal. It already covers `/usr/local/lib`.
+symlinked roots. Minimal uses `/usr/bin`. It does not grant all of `/usr`.
+Standard also checks `/usr/local/lib` and `/opt/homebrew/lib`.
+Custom replaces the portable system paths. The fixed Seatbelt rules
+for system commands and the loader still apply.
 
 The platform defaults above grant directory reads under `/etc`. Limit
 the fixed policy to named files. Permit LibreSSL to read its system
@@ -139,13 +140,13 @@ An external filesystem owner is never treated as unrestricted local access.
 
 Disabled IP networking permits only explicitly authorized local endpoints.
 An offline pathname grant allows outbound connection to that exact socket.
-It confers no bind or listen right. See [local IPC](0023-local-ipc-capability.md).
+It confers no bind or listen right. See [local IPC](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md).
 
 Allow direct networking only when neither layer narrows domains, local
 addresses or Unix sockets. Otherwise use a separate authenticated ingress
 per launch. Seatbelt allows that ingress port and the exact authorized Unix
 paths. Inject the proof inside ingress. Keep it out of argv and environment.
-The [gateway](0013-network-proxy.md) checks the selected address before connect.
+The [gateway](https://github.com/m62624/cageforge/blob/main/specs/0013-network-proxy.md) checks the selected address before connect.
 
 Each proxy ingress and gateway owns its policy, key, listener, and limits.
 Dropping one child closes and joins only its own runtime. A second instance
@@ -220,7 +221,7 @@ status or standard streams.
 
 ## Frozen upstream correspondence
 
-The reviewed revision is recorded in [UPSTREAM.md](../UPSTREAM.md).
+The reviewed revision is recorded in [UPSTREAM.md](https://github.com/m62624/cageforge/blob/main/UPSTREAM.md).
 
 | Codex area | Behavior reviewed | Cageforge decision |
 | --- | --- | --- |
@@ -246,7 +247,7 @@ Retain the trusted `/usr/bin/sandbox-exec` boundary used by Codex.
 Cageforge registers a separate helper with launchd. For a managed set,
 copy authenticated Mach-O bytes to a private executable for the initial
 handshake. Preserve code signatures, coalition checks and Seatbelt policy.
-See the [resource lifecycle](0027-native-helper-distribution.md).
+See the [resource lifecycle](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).
 
 ### Profile-local expressions
 

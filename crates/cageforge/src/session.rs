@@ -80,7 +80,7 @@ impl Session {
     /// Prepare a command without changing session permissions.
     pub fn command(&self, program: impl Into<OsString>) -> Command {
         self.policy()
-            .scoped_command(program.into(), Arc::downgrade(&self.scope))
+            .bound_command(program.into(), Some(Arc::downgrade(&self.scope)))
     }
 
     /// Plan a command for review. Empty argv selects the configured template.
@@ -444,7 +444,7 @@ impl Drop for BackendSession {
 impl OneShot {
     /// Consume this launch and set its program.
     pub fn command(self, program: impl Into<OsString>) -> Command {
-        self.0.command(program)
+        self.0.bound_command(program.into(), None)
     }
 
     /// Consume this launch to review the configured command or an argv override.

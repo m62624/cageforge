@@ -16,6 +16,25 @@ fn reviewed(mode: PermissionMode, lifetime: ApprovalPersistence) -> Sandbox {
 }
 
 #[test]
+fn a_program_name_alone_can_only_receive_a_launch_grant() {
+    let sandbox = reviewed(PermissionMode::Preflight, ApprovalPersistence::Persistent);
+    let request = sandbox
+        .one_shot()
+        .command("reader")
+        .request()
+        .build()
+        .unwrap();
+    let host = GrantAuthority::new();
+    assert!(!request.can_remember());
+    assert!(matches!(
+        host.approve(&request, PermissionScope::Persistent),
+        Err(RunError::ScopeMismatch)
+    ));
+    let grant = host.approve(&request, PermissionScope::Launch).unwrap();
+    assert_eq!(grant.scope(), PermissionScope::Launch);
+}
+
+#[test]
 fn approval_modes_and_launch_lifetimes_are_independent() {
     use PermissionMode::*;
     let root = tempfile::tempdir().unwrap();
@@ -163,9 +182,11 @@ fn persistent_approval_keeps_secrets_out_of_storage_and_checks_revocation() {
             .unwrap()
     };
     let request = build("private-arg", "sensitive reason");
+    assert!(request.can_remember());
     let grant = GrantAuthority::new()
         .approve(&request, PermissionScope::Persistent)
         .unwrap();
+    assert_eq!(grant.scope(), PermissionScope::Persistent);
     assert!(!file.exists());
     store.put(&grant, &request).unwrap();
     let json = std::fs::read_to_string(&file).unwrap();

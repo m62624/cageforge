@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import shutil
@@ -11,6 +12,38 @@ from pathlib import Path
 
 import cageforge
 import pytest
+
+
+def test_package_exports_the_public_extension_api() -> None:
+    extension = importlib.import_module("cageforge._cageforge")
+    public = {name for name in vars(extension) if not name.startswith("_")}
+    exports = set(cageforge.__all__)
+    assert public <= exports
+    assert exports <= vars(cageforge).keys()
+    assert len(exports) == len(cageforge.__all__)
+
+
+def test_launch_review_and_grant_scope_without_starting_a_process(tmp_path: Path) -> None:
+    profile = """
+    default_profile = "review"
+    [profiles.review.approval]
+    mode = "preflight"
+    persistence = "persistent"
+    """
+    host = cageforge.PermissionApprover()
+    context = cageforge.RuntimeContext(tmp_path)
+    with cageforge.Cageforge.from_toml(profile, context=context) as sandbox:
+        unresolved = sandbox.command(["reader"]).request().build()
+        assert not unresolved.can_remember()
+        with pytest.raises(cageforge.CageforgePermissionError, match="approval_scope_mismatch"):
+            host.approve(unresolved, cageforge.PermissionScope.PERSISTENT)
+        once = host.approve(unresolved, cageforge.PermissionScope.LAUNCH)
+        assert once.scope() == "launch"
+
+        reviewed = sandbox.command([sys.executable]).request().build()
+        assert reviewed.can_remember()
+        grant = host.approve(reviewed, cageforge.PermissionScope.PERSISTENT)
+        assert grant.scope() == "persistent"
 
 
 def test_structured_errors_are_a_single_exported_hierarchy() -> None:

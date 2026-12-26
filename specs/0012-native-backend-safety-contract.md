@@ -1,8 +1,8 @@
 # Specification 0012: Native Backend Safety Contract
 
 Check the native requirements for the machine that runs the command.
-[Linux](0014-linux-backend-implementation.md#first-run), [macOS](0017-macos-backend-implementation.md#first-run)
-and [Windows](0016-windows-backend-implementation.md#first-run) use different
+[Linux](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#first-run), [macOS](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md#first-run)
+and [Windows](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#first-run) use different
 mechanisms. Every backend must enforce the prepared policy when the OS
 uses a resource.
 
@@ -12,9 +12,9 @@ uses a resource.
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-linux/backend.rs`](../crates/cageforge-linux/src/backend.rs) | Linux preparation |
-| [`cageforge-macos/backend.rs`](../crates/cageforge-macos/src/backend.rs) | macOS preparation |
-| [`cageforge-windows/backend.rs`](../crates/cageforge-windows/src/backend.rs) | Windows preparation |
+| [`cageforge-linux/backend.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/src/backend.rs) | Linux preparation |
+| [`cageforge-macos/backend.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/src/backend.rs) | macOS preparation |
+| [`cageforge-windows/backend.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/src/backend.rs) | Windows preparation |
 
 ## Filesystem contract
 
@@ -73,4 +73,4 @@ Treat helper selection as host authority. Reject unknown provenance, wrong
 architecture and unsafe paths before execution. A writable manifest next
 to an executable cannot authorize it. Pin the checked bytes through handoff.
 Never widen the workload's filesystem policy to make a helper accessible.
-See the [resource lifecycle](0027-native-helper-distribution.md).
+See the [resource lifecycle](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).

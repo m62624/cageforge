@@ -512,6 +512,7 @@ jobs:
           git diff --exit-code -- python/cageforge/_cageforge.pyi
           if [[ "$RUNNER_OS" == Windows ]]; then py=.venv/Scripts/python.exe; else py=.venv/bin/python; fi
           "$py" -m mypy --strict
+          "$py" -m mypy.stubtest cageforge
           "$py" -m ruff check python tests
           "$py" -m pytest -q
       - name: Build and install the tested source distribution

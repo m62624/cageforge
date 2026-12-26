@@ -2,8 +2,8 @@
 
 //! Thin command-line adapter for the public Cageforge facade.
 //!
-//! [`run`] selects a built-in or explicit TOML profile and dispatches the
-//! command to the native backend. The CLI handles arguments and reporting.
+//! [`run`] uses command-line settings or a profile from a selected TOML file.
+//! The CLI handles arguments and reporting.
 //! The Rust facade binds host paths, policy and approval to the command.
 
 #![doc = include_str!("../README.md")]

@@ -293,6 +293,42 @@ fn file_launch_rechecks_the_selected_program_and_never_skips_preflight() {
 }
 
 #[test]
+fn invalid_directories_and_permission_paths_identify_different_fields() {
+    use cageforge::{PermissionMode, Sandbox};
+
+    for (directory, code) in [
+        ("", "command_empty_working_directory"),
+        ("a\0b", "command_working_directory_contains_nul"),
+        ("../private", "command_working_directory_parent_traversal"),
+    ] {
+        let Err(RunError::Command(error)) = Sandbox::builder().current_dir(directory).build()
+        else {
+            panic!("expected a working directory error");
+        };
+        let diagnostic = error.diagnostic_metadata();
+        assert_eq!(diagnostic.field, Some("command.working_directory"));
+        assert_eq!(diagnostic.code, code);
+    }
+
+    let sandbox = Sandbox::builder()
+        .approval(PermissionMode::OnDemand)
+        .build()
+        .unwrap();
+    let result = sandbox
+        .one_shot()
+        .command("reader")
+        .request()
+        .path("../private", Access::Read)
+        .build();
+    let Err(RunError::Inputs(error)) = result else {
+        panic!("expected an invalid permission path");
+    };
+    let report = error.diagnostic_report();
+    assert_eq!(report.field.as_deref(), Some("filesystem.paths"));
+    assert_eq!(report.code, "path_declaration_parent_traversal");
+}
+
+#[test]
 fn standard_runtime_and_custom_paths_respect_explicit_rules() {
     use cageforge::{Sandbox, SystemPaths};
     let temp = tempfile::tempdir().unwrap();

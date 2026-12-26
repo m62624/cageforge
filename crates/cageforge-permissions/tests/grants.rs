@@ -9,6 +9,18 @@ use cageforge_permissions::{
 };
 use sha2::{Digest, Sha256};
 
+#[test]
+fn scope_labels_round_trip_for_host_bindings() {
+    for (scope, label) in [
+        (PermissionScope::Launch, "launch"),
+        (PermissionScope::Session, "session"),
+        (PermissionScope::Persistent, "persistent"),
+    ] {
+        assert_eq!(scope.as_str(), label);
+        assert_eq!(PermissionScope::parse(label).unwrap(), scope);
+    }
+}
+
 fn request() -> PermissionRequest {
     request_with_id("tool")
 }
