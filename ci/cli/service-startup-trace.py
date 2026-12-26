@@ -205,6 +205,7 @@ def check_network_denials(workspace, service, profile):
             return
         trace = result.stderr[len(authored):].decode()
         if fmt == "human":
+            assert "Security 5157 lookup incomplete" not in trace, trace
             for port in ports:
                 assert f"TCP to {address}:{port}, blocked by WFP filter " in trace, trace
             return
@@ -463,6 +464,9 @@ def check_live_trace(workspace, service, profile, *, windows_audit=False, endpoi
         assert (process.returncode, stdout, stderr) == (7, b"", b"")
         assert path.read_bytes().startswith(prefix)
         records = [json.loads(raw) for raw in path.read_bytes().splitlines()[1:]]
+        if windows_audit:
+            gaps = [r["event"] for r in records if r.get("event", {}).get("operation") == "windows_audit_unavailable"]
+            assert not gaps, gaps
         assert [r["sequence"] for r in records] == list(range(1, len(records) + 1))
         assert len({r["run_id"] for r in records}) == 1
         assert any(r.get("event", {}).get("exit_code") == 7 for r in records)

@@ -75,6 +75,14 @@ if ($env:WINDOWS_SUITE -eq 'psec') {
   $expected = $server.Count
   $arguments += @('--', '--skip', 'psec::', '--skip', $negative)
 }
+if ($env:WINDOWS_SUITE -eq 'server' -and $env:FEATURE_MODE -eq 'all-features') {
+  # Only this lane requires read access to the Windows Security log.
+  $cursor = 'process::audit::cursor::tests::stale_security_cursor_resumes_once_without_replaying_events'
+  $result = & cargo test --locked -p cageforge-windows --all-features --lib $cursor -- --exact --ignored --color never --format pretty
+  $code = $LASTEXITCODE
+  $result
+  if ($code -ne 0 -or $result -notcontains "test $cursor ... ok") { exit 1 }
+}
 Write-VolumeSpace 'Before backend tests'
 Write-SetupUsage
 # Report large changes between test results without changing Cargo's log.

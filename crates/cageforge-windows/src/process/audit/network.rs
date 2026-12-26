@@ -2,7 +2,7 @@
 
 //! Outbound WFP denials. Render only the endpoint, protocol and run-time filter ID.
 
-use std::os::windows::io::{AsRawHandle, OwnedHandle};
+use std::os::windows::io::AsRawHandle;
 use std::time::Instant;
 
 use cageforge_backend_api::{
@@ -13,24 +13,24 @@ use windows_sys::Win32::Foundation::{
     WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::EventLog::{
-    EVT_VARIANT, EvtCreateRenderContext, EvtNext, EvtRender, EvtRenderContextValues,
-    EvtRenderEventValues, EvtVarTypeString, EvtVarTypeUInt16, EvtVarTypeUInt32, EvtVarTypeUInt64,
+    EVT_VARIANT, EvtCreateRenderContext, EvtRender, EvtRenderContextValues, EvtRenderEventValues,
+    EvtVarTypeString, EvtVarTypeUInt16, EvtVarTypeUInt32, EvtVarTypeUInt64,
 };
 use windows_sys::Win32::System::Threading::{ResetEvent, WaitForSingleObject};
 use windows_sys::core::w;
 
-use super::{EventHandle, FAILURE_KEYWORD, SCAN_LIMIT, notification, subscribe};
+use super::{EventHandle, FAILURE_KEYWORD, SCAN_LIMIT, Window, cursor::Cursor};
 
 pub(super) struct Subscription {
-    pub(super) stream: EventHandle,
-    signal: OwnedHandle,
+    pub(super) stream: Cursor,
     context: EventHandle,
 }
 
 impl Subscription {
     #[allow(unsafe_code)]
-    pub(super) fn open(pid: u32, system: &str) -> Result<Self, u32> {
+    pub(super) fn open(pid: u32, window: &Window) -> Result<Self, u32> {
         // 5157 uses ProcessID in decimal. %%14593 is the Outbound direction token.
+        let system = &window.system;
         let filter = format!(
             "*[System[{system} and EventID=5157 and band(Keywords,{FAILURE_KEYWORD})]] and *[EventData[Data[@Name='ProcessID']={pid} and Data[@Name='Direction']='%%14593']]"
         );
@@ -47,46 +47,30 @@ impl Subscription {
             return Err(unsafe { GetLastError() });
         }
         let context = EventHandle(raw);
-        let signal = notification()?;
-        let stream = subscribe(&filter, &signal)?;
-        Ok(Self {
-            stream,
-            signal,
-            context,
-        })
+        let stream = Cursor::open(&filter, &window.created)?;
+        Ok(Self { stream, context })
     }
 
     #[allow(unsafe_code)]
     pub(super) fn collect(
-        &self,
+        &mut self,
         deadline: Instant,
         recorder: &mut DiagnosticTraceRecorder,
         status: &mut WindowsNetworkAuditResult,
     ) -> Result<(), u32> {
         let mut count = 0;
-        let signal = self.signal.as_raw_handle();
+        let signal = self.stream.signal.as_raw_handle();
         loop {
             // Reset before draining. A delivery during the drain sets the signal again.
             if unsafe { ResetEvent(signal) } == 0 {
                 return Err(unsafe { GetLastError() });
             }
             loop {
-                let mut raw = 0;
-                let mut returned = 0;
-                if unsafe { EvtNext(self.stream.0, 1, &mut raw, 0, 0, &mut returned) } == 0 {
-                    let code = unsafe { GetLastError() };
-                    if matches!(code, ERROR_NO_MORE_ITEMS | ERROR_TIMEOUT) {
-                        break;
-                    }
-                    return Err(code);
-                }
-                if raw == 0 {
-                    return Err(ERROR_INVALID_DATA);
-                }
-                let event = EventHandle(raw);
-                if returned != 1 {
-                    return Err(ERROR_INVALID_DATA);
-                }
+                let event = match self.stream.next(0) {
+                    Ok(event) => event,
+                    Err(ERROR_NO_MORE_ITEMS | ERROR_TIMEOUT) => break,
+                    Err(code) => return Err(code),
+                };
                 if count == SCAN_LIMIT {
                     status.additional_records = true;
                     return Ok(());

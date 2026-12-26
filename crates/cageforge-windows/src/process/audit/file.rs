@@ -4,7 +4,7 @@
 //! built from the held process handle and its token, never from command input.
 //! Only matching event handles are counted. No event payload is rendered.
 
-use super::{DELIVERY_BUDGET, EventHandle, FAILURE_KEYWORD, SCAN_LIMIT, notification, subscribe};
+use super::{DELIVERY_BUDGET, FAILURE_KEYWORD, SCAN_LIMIT, Window, cursor::Cursor};
 use cageforge_backend_api::WindowsFileAuditResult;
 use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use windows_sys::Win32::{
@@ -13,18 +13,16 @@ use windows_sys::Win32::{
         WAIT_TIMEOUT,
     },
     Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_STATISTICS, TokenStatistics},
-    System::{
-        EventLog::EvtNext,
-        Threading::{OpenProcessToken, ResetEvent, WaitForMultipleObjects},
-    },
+    System::Threading::{OpenProcessToken, ResetEvent, WaitForMultipleObjects},
 };
 
 pub(super) fn filters(
     process: BorrowedHandle<'_>,
     pid: u32,
-    system: &str,
+    window: &Window,
 ) -> Result<[String; 2], u32> {
     let logon = authentication_id(process)?;
+    let system = &window.system;
     let for_process = format!(
         "Data[@Name='ProcessId']='{pid:#x}' and Data[@Name='SubjectLogonId']='{logon:#x}' and Data[@Name='ObjectType']='File'"
     );
@@ -41,7 +39,7 @@ pub(super) fn filters(
 pub(super) fn lookup(
     process: BorrowedHandle<'_>,
     pid: u32,
-    system: &str,
+    window: &Window,
 ) -> WindowsFileAuditResult {
     let mut result = WindowsFileAuditResult {
         denied_requests: 0,
@@ -50,7 +48,7 @@ pub(super) fn lookup(
         delivery_timed_out: false,
         win32_error: None,
     };
-    if let Err(code) = scan(process, pid, system, &mut result) {
+    if let Err(code) = scan(process, pid, window, &mut result) {
         result.win32_error = Some(code);
     }
     result
@@ -60,16 +58,14 @@ pub(super) fn lookup(
 fn scan(
     process: BorrowedHandle<'_>,
     pid: u32,
-    system: &str,
+    window: &Window,
     result: &mut WindowsFileAuditResult,
 ) -> Result<(), u32> {
     let start = std::time::Instant::now();
-    let [denied, reads] = filters(process, pid, system)?;
-    let denied_signal = notification()?;
-    let read_signal = notification()?;
-    let denied = subscribe(&denied, &denied_signal)?;
-    let reads = subscribe(&reads, &read_signal)?;
-    let signals = [denied_signal.as_raw_handle(), read_signal.as_raw_handle()];
+    let [denied, reads] = filters(process, pid, window)?;
+    let mut denied = Cursor::open(&denied, &window.created)?;
+    let mut reads = Cursor::open(&reads, &window.created)?;
+    let signals = [denied.signal.as_raw_handle(), reads.signal.as_raw_handle()];
     loop {
         let observed = result.read_accesses != 0 || result.denied_requests != 0;
         let remaining = DELIVERY_BUDGET.saturating_sub(start.elapsed());
@@ -94,12 +90,12 @@ fn scan(
         let index = ready.wrapping_sub(WAIT_OBJECT_0) as usize;
         let (stream, count, limit) = match index {
             0 => (
-                &denied,
+                &mut denied,
                 &mut result.denied_requests,
                 SCAN_LIMIT - result.read_accesses,
             ),
             1 => (
-                &reads,
+                &mut reads,
                 &mut result.read_accesses,
                 SCAN_LIMIT - result.denied_requests,
             ),
@@ -117,44 +113,21 @@ fn scan(
     }
 }
 
-#[allow(unsafe_code)]
 fn drain(
-    subscription: &EventHandle,
+    subscription: &mut Cursor,
     limit: u8,
     count: &mut u8,
     start: std::time::Instant,
 ) -> Result<bool, u32> {
     loop {
-        let mut raw = 0;
-        let mut returned = 0;
         let remaining = DELIVERY_BUDGET.saturating_sub(start.elapsed());
         if remaining.is_zero() {
             return Err(ERROR_TIMEOUT);
         }
-        if unsafe {
-            EvtNext(
-                subscription.0,
-                1,
-                &mut raw,
-                remaining.as_millis().max(1) as u32,
-                0,
-                &mut returned,
-            )
-        } == 0
-        {
-            let code = unsafe { GetLastError() };
-            return if code == ERROR_NO_MORE_ITEMS {
-                Ok(false)
-            } else {
-                Err(code)
-            };
-        }
-        if raw == 0 {
-            return Err(ERROR_INVALID_DATA);
-        }
-        let _event = EventHandle(raw);
-        if returned != 1 {
-            return Err(ERROR_INVALID_DATA);
+        match subscription.next(remaining.as_millis().max(1) as u32) {
+            Ok(_) => {}
+            Err(ERROR_NO_MORE_ITEMS) => return Ok(false),
+            Err(code) => return Err(code),
         }
         if *count == limit {
             return Ok(true);

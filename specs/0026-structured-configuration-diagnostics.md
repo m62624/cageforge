@@ -130,6 +130,12 @@ policy for the account. For files, check the audit entry too.
 `delivery_timed_out` means the wait ended before a matching event arrived.
 An empty result does not prove that Windows allowed access.
 
+If the Security log rolls over, Cageforge retries the affected read once.
+It keeps the same process filter and does not run the command again.
+If recovery fails, the report keeps the Win32 error and earlier observations.
+In a live log, `windows_audit_unavailable` identifies the affected
+`event_id` and `win32_error`. Other streams can continue.
+
 After a temporary check, remove only the audit entries you added and
 restore the previous policy settings.
 
