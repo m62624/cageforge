@@ -20,6 +20,39 @@ pub enum RunError {
     /// The owning session no longer accepts commands.
     #[error("the session has shut down")]
     SessionClosed,
+    /// Graceful close is still waiting for accepted commands.
+    #[error("the session is closing; retry close or call shutdown")]
+    CloseTimeout,
+    /// The session has advanced since this command was prepared.
+    #[error("the session policy changed; prepare a new request")]
+    StaleRequest,
+    /// The requested lifetime is incompatible with the target or host policy.
+    #[error("select a permission scope allowed for this request")]
+    ScopeMismatch,
+    /// A new rule conflicts with the existing policy.
+    #[error("the requested access conflicts with the sandbox policy")]
+    AccessConflict,
+    /// A grant belongs to a different command or session.
+    #[error("the grant belongs to a different request")]
+    ForeignGrant,
+    /// The host did not approve the request.
+    #[error("the host declined the request")]
+    ApprovalDenied,
+    /// The host withdrew the pending request.
+    #[error("the request was cancelled")]
+    ApprovalCancelled,
+    /// A single-use decision has already been applied.
+    #[error("the grant has already been used")]
+    GrantUsed,
+    /// An absolute executable path did not resolve at the initial review.
+    #[error("the program was not found. Check the executable path before approval.")]
+    ApprovalProgramNotFound,
+    /// An exact target could not be verified again.
+    #[error("the approved object changed; review the request again")]
+    TargetChanged,
+    /// The host cannot read or update its persistent approval store.
+    #[error(transparent)]
+    PermissionStore(#[from] crate::StoreError),
     /// Native helper authentication failed.
     #[error(transparent)]
     Helpers(#[from] crate::HelperError),
@@ -170,6 +203,36 @@ pub enum NativeResourceError {
         /// The known package resource, not a caller-supplied path.
         resource: PackagedNativeResource,
     },
+}
+
+impl RunError {
+    /// Return stable diagnostics for authorization and session failures.
+    /// User text, program arguments and environment values are omitted.
+    pub fn approval_diagnostic(&self) -> Option<DiagnosticReport> {
+        let code = match self {
+            Self::Approval(error) => return Some(error.diagnostic_report()),
+            Self::Preflight(error) => return Some(error.diagnostic_report()),
+            Self::PermissionStore(error) => return Some(crate::store_diagnostic_report(error)),
+            Self::SessionClosed => "session_closed",
+            Self::CloseTimeout => "session_close_timeout",
+            Self::StaleRequest => "approval_stale_request",
+            Self::ScopeMismatch => "approval_scope_mismatch",
+            Self::AccessConflict => "approval_access_conflict",
+            Self::ForeignGrant => "approval_foreign_grant",
+            Self::ApprovalDenied => "approval_denied",
+            Self::ApprovalCancelled => "approval_cancelled",
+            Self::GrantUsed => "approval_grant_used",
+            Self::ApprovalProgramNotFound => "approval_program_not_found",
+            Self::TargetChanged => "approval_target_changed",
+            _ => return None,
+        };
+        Some(DiagnosticReport::new(
+            DiagnosticCategory::Permission,
+            code,
+            DiagnosticStage::Authorize,
+            self.to_string(),
+        ))
+    }
 }
 
 impl RuntimeInputError {

@@ -213,40 +213,12 @@ pub(super) fn preflight_permission_error(error: cageforge::PreflightError) -> Py
     )
 }
 
-pub(super) fn preflight_permission_access_error(error: cageforge::PreflightAccessError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgePermissionError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-pub(super) fn preflight_escalation_access_error(error: cageforge::PreflightAccessError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgeEscalationError::new_err(report.render_human()),
-        &report,
-    )
-}
-
 pub(super) fn escalation_model_error(error: cageforge::PermissionError) -> PyErr {
     let report = cageforge::permission_diagnostic_report(&error);
     attach_diagnostic_report(
         CageforgeEscalationError::new_err(report.render_human()),
         &report,
     )
-}
-
-pub(super) fn preflight_escalation_error(error: cageforge::PreflightError) -> PyErr {
-    let report = error.diagnostic_report();
-    attach_diagnostic_report(
-        CageforgeEscalationError::new_err(report.render_human()),
-        &report,
-    )
-}
-
-pub(super) fn escalation_error(error: impl ToString) -> PyErr {
-    CageforgeEscalationError::new_err(error.to_string())
 }
 
 pub(super) fn store_error(error: cageforge::StoreError) -> PyErr {

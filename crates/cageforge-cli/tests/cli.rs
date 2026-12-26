@@ -441,14 +441,9 @@ fn permission_list_output_is_snapshotted() {
     )
     .expect("valid snapshot request");
     let grant = GrantAuthority::new()
-        .approve_with(
-            &request,
-            request.capabilities().clone(),
-            PermissionScope::Persistent,
-            None,
-        )
+        .approve(&request, PermissionScope::Persistent)
         .expect("valid persistent grant");
-    cageforge::PermissionStore::open(&store_path)
+    cageforge::HostPermissionStore::open(&store_path)
         .expect("open store")
         .put(&grant, &request)
         .expect("persist grant");
@@ -465,7 +460,7 @@ fn permission_list_output_is_snapshotted() {
     if !cfg!(feature = "config") {
         assert_config_required(&output);
         assert_eq!(
-            cageforge::PermissionStore::open(&store_path)
+            cageforge::HostPermissionStore::open(&store_path)
                 .unwrap()
                 .get(&request)
                 .unwrap()

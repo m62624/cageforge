@@ -33,12 +33,14 @@ __all__ = [
     "GrantPage",
     "GrantPageCursor",
     "GrantSummary",
+    "LaunchBuilder",
+    "LaunchGrant",
+    "LaunchRequest",
     "LaunchWarning",
     "LocalIpcEndpoint",
     "OneShot",
+    "Output",
     "OwnerDirectoryPolicy",
-    "PermissionApprover",
-    "PermissionEscalationRequest",
     "PermissionGrant",
     "PermissionRequest",
     "PermissionStore",
@@ -47,6 +49,9 @@ __all__ = [
     "RuntimeContext",
     "SandboxProcess",
     "Session",
+    "SessionBuilder",
+    "SessionGrant",
+    "SessionRequest",
     "UnsupportedPlatformError",
     "WindowsSetup",
     "WindowsSetupStatus",
@@ -102,12 +107,12 @@ class Cageforge:
         A read-write rule for a shared temp path also exposes other files there.
         """
     @staticmethod
-    def from_toml(toml: builtins.str, profile_name: typing.Optional[builtins.str] = None, context: typing.Optional[RuntimeContext] = None, grant: typing.Optional[PermissionGrant] = None, request: typing.Optional[PermissionRequest] = None) -> Cageforge:
+    def from_toml(toml: builtins.str, profile_name: typing.Optional[builtins.str] = None, context: typing.Optional[RuntimeContext] = None) -> Cageforge:
         r"""
         Creates a native runtime from TOML and the selected profile.
         """
     @staticmethod
-    def from_toml_file(file: builtins.str | os.PathLike[str] | pathlib.Path, profile_name: typing.Optional[builtins.str] = None, context: typing.Optional[RuntimeContext] = None, grant: typing.Optional[PermissionGrant] = None, request: typing.Optional[PermissionRequest] = None) -> Cageforge:
+    def from_toml_file(file: builtins.str | os.PathLike[str] | pathlib.Path, profile_name: typing.Optional[builtins.str] = None, context: typing.Optional[RuntimeContext] = None) -> Cageforge:
         r"""
         Reads a TOML file and creates a runtime using its parent directory.
         """
@@ -128,14 +133,9 @@ class Cageforge:
         `command.stdio`, the child reads EOF and `process.has_stdin()` is false.
         Use `stdin = "pipe"` only when the host needs to write to the child.
         """
-    def request_escalation(self, filesystem: typing.Sequence[tuple[builtins.str, builtins.str]], network: typing.Sequence[builtins.str], reason: builtins.str) -> PermissionEscalationRequest:
+    def command(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None) -> LaunchBuilder:
         r"""
-        Creates an additional-permission request for a future relaunch.
-        """
-    def launch_escalated(self, escalation: PermissionEscalationRequest, grant: PermissionGrant, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
-        r"""
-        Relaunches the profile in a new sandbox after a trusted escalation
-        grant. The existing sandbox, if any, is never widened or modified.
+        Review one command with the profile or an exact argv override.
         """
     def close(self) -> None:
         r"""
@@ -385,6 +385,35 @@ class GrantSummary:
         """
 
 @typing.final
+class LaunchBuilder:
+    def request(self) -> LaunchBuilder: ...
+    def path(self, path: builtins.str | os.PathLike[str] | pathlib.Path, access: builtins.str) -> LaunchBuilder: ...
+    def paths(self, paths: typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path], access: builtins.str) -> LaunchBuilder: ...
+    def net(self, domain: builtins.str) -> LaunchBuilder: ...
+    def reason(self, text: typing.Optional[builtins.str] = None) -> LaunchBuilder: ...
+    def build(self) -> LaunchRequest: ...
+
+@typing.final
+class LaunchGrant:
+    ...
+
+@typing.final
+class LaunchRequest:
+    def review_json(self) -> builtins.str:
+        r"""
+        Return base and proposed access as JSON. Review command arguments separately.
+        """
+    def reason(self) -> typing.Optional[builtins.str]: ...
+    def filesystem(self) -> builtins.list[tuple[builtins.str, builtins.str]]: ...
+    def network(self) -> builtins.list[builtins.str]: ...
+    def narrow(self, filesystem: typing.Sequence[tuple[builtins.str, builtins.str]], network: typing.Sequence[builtins.str]) -> LaunchRequest: ...
+    def with_expiry(self, expires_at: builtins.int) -> LaunchRequest: ...
+    def _approve(self, scope: builtins.str) -> LaunchGrant: ...
+    def argv(self) -> builtins.list[builtins.str]: ...
+    def run(self, grant: LaunchGrant) -> Output: ...
+    def spawn(self, grant: LaunchGrant, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess: ...
+
+@typing.final
 class LaunchWarning:
     r"""
     An advisory from preparation of this launch.
@@ -422,57 +451,23 @@ class OneShot:
         r"""
         Start one process tree and consume this launch.
         """
-    def launch_escalated(self, escalation: PermissionEscalationRequest, grant: PermissionGrant, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
+    def command(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None) -> LaunchBuilder:
         r"""
-        Use the approved additional permissions for this command only.
+        Consume this one-shot for one command review.
         """
 
 @typing.final
-class PermissionApprover:
-    r"""
-    Trusted host capability that can issue an opaque grant.
-    """
-    def __new__(cls) -> PermissionApprover:
-        r"""
-        Creates a session-scoped grant for the complete request.
-        """
-    def approve(self, request: PermissionRequest, scope: builtins.str = ..., expires_at: typing.Optional[builtins.int] = None) -> PermissionGrant:
-        r"""
-        Approves the complete request through the trusted host capability.
-        """
-    def approve_escalation(self, request: PermissionEscalationRequest, filesystem: typing.Optional[typing.Sequence[tuple[builtins.str, builtins.str]]] = None, network: typing.Optional[typing.Sequence[builtins.str]] = None, scope: builtins.str = ..., expires_at: typing.Optional[builtins.int] = None) -> PermissionGrant:
-        r"""
-        Approves all additional capabilities, or an explicit subset, for a
-        new sandbox relaunch.
-        """
-
-@typing.final
-class PermissionEscalationRequest:
-    r"""
-    A validated permission expansion that must be approved before relaunch.
-    """
-    def json(self) -> builtins.str:
-        r"""
-        Returns the exact expanded request sent to the trusted host.
-        """
-    def reason(self) -> builtins.str:
-        r"""
-        Returns the human-readable reason for the requested expansion.
-        """
-    def filesystem(self) -> builtins.list[tuple[builtins.str, builtins.str]]:
-        r"""
-        Returns additional filesystem capabilities as `(operation, path)`.
-        """
-    def network(self) -> builtins.list[builtins.str]:
-        r"""
-        Returns additional network and local-IPC endpoints.
-        """
-    def close(self) -> None:
-        r"""
-        Releases the request and makes later operations fail closed.
-        """
-    def __enter__(self) -> PermissionEscalationRequest: ...
-    def __exit__(self, _ty: typing.Optional[typing.Any], _value: typing.Optional[typing.Any], _traceback: typing.Optional[typing.Any]) -> builtins.bool: ...
+class Output:
+    @property
+    def exit_code(self) -> typing.Optional[builtins.int]: ...
+    @property
+    def stdout(self) -> bytes: ...
+    @property
+    def stderr(self) -> bytes: ...
+    @property
+    def stdout_truncated(self) -> builtins.bool: ...
+    @property
+    def stderr_truncated(self) -> builtins.bool: ...
 
 @typing.final
 class PermissionGrant:
@@ -503,6 +498,7 @@ class PermissionRequest:
     r"""
     A structured, non-authoritative permission request for one launch plan.
     """
+    def _approve(self, scope: builtins.str) -> PermissionGrant: ...
     def json(self) -> builtins.str:
         r"""
         Returns the stable JSON representation used by host adapters.
@@ -552,6 +548,8 @@ class PermissionStore:
     r"""
     Host-owned persistent permission grant store.
     """
+    def _get_launch(self, request: LaunchRequest) -> typing.Optional[LaunchGrant]: ...
+    def _put_launch(self, grant: LaunchGrant, request: LaunchRequest) -> None: ...
     @staticmethod
     def open(path: builtins.str | os.PathLike[str] | pathlib.Path) -> PermissionStore:
         r"""
@@ -698,6 +696,27 @@ class SandboxProcess:
 
 @typing.final
 class Session:
+    def request(self) -> SessionBuilder:
+        r"""
+        Review a policy change for future commands in this session.
+        """
+    def command(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None) -> LaunchBuilder:
+        r"""
+        Review just this invocation. An omitted argv selects the profile command.
+        """
+    def extend(self, grant: SessionGrant) -> None:
+        r"""
+        Give future commands in this session the approved access.
+        A running service and its children keep their original rights. If it
+        reported access denied, start it again from this session to use the
+        new access. Cageforge does not restart it or retry failed operations.
+        """
+    def is_idle(self) -> builtins.bool: ...
+    def wait_idle(self, timeout_ms: builtins.int) -> builtins.bool: ...
+    def close(self, timeout_ms: builtins.int) -> None:
+        r"""
+        Stop accepting launches and wait for admitted commands. Retry on timeout.
+        """
     def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
         r"""
         Launch one command in this session.
@@ -708,6 +727,31 @@ class Session:
         """
     def __enter__(self) -> Session: ...
     def __exit__(self, _ty: typing.Optional[typing.Any], _value: typing.Optional[typing.Any], _traceback: typing.Optional[typing.Any]) -> builtins.bool: ...
+
+@typing.final
+class SessionBuilder:
+    def path(self, path: builtins.str | os.PathLike[str] | pathlib.Path, access: builtins.str) -> SessionBuilder: ...
+    def paths(self, paths: typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path], access: builtins.str) -> SessionBuilder: ...
+    def net(self, domain: builtins.str) -> SessionBuilder: ...
+    def reason(self, text: typing.Optional[builtins.str] = None) -> SessionBuilder: ...
+    def build(self) -> SessionRequest: ...
+
+@typing.final
+class SessionGrant:
+    ...
+
+@typing.final
+class SessionRequest:
+    def review_json(self) -> builtins.str:
+        r"""
+        Return base and proposed access as JSON. Review command arguments separately.
+        """
+    def reason(self) -> typing.Optional[builtins.str]: ...
+    def filesystem(self) -> builtins.list[tuple[builtins.str, builtins.str]]: ...
+    def network(self) -> builtins.list[builtins.str]: ...
+    def narrow(self, filesystem: typing.Sequence[tuple[builtins.str, builtins.str]], network: typing.Sequence[builtins.str]) -> SessionRequest: ...
+    def with_expiry(self, expires_at: builtins.int) -> SessionRequest: ...
+    def _approve(self, scope: builtins.str) -> SessionGrant: ...
 
 class UnsupportedPlatformError(CageforgeError):
     r"""

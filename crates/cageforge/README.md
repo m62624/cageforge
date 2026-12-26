@@ -75,6 +75,60 @@ Use `.path(path, Access::Read)` for input or `.path(path, Access::ReadWrite)` fo
 Create the directory first. Use `.net("example.org:443")` to allow one destination.
 On Windows, [check the network and socket requirements](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access) first.
 
+## Approve more access
+
+Use an `on-demand` policy. Ask the user before calling `approve`.
+
+```rust,no_run
+use cageforge::{Access, GrantAuthority, PermissionScope, RunError, Session};
+
+fn allow_reports(session: &Session, host: &GrantAuthority, reports: &std::path::Path,
+                 confirm: impl FnOnce(&cageforge::SessionRequest) -> bool) -> Result<(), RunError> {
+    let request = session.request().path(reports, Access::Read).build()?;
+    if confirm(&request) {
+        session.extend(host.approve(&request, PermissionScope::Session)?)?;
+    }
+    Ok(())
+}
+```
+
+If a service reports access denied, it keeps its original rights, even if it retries.
+After `extend` succeeds, stop the service when safe and start it again with
+`session.command(...)`. Children of the old process keep the old rights too.
+Cageforge does not repeat failed work. For [one command](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md), use `command.request()`.
+
+### Review each command before it starts
+
+Use `PermissionMode::Preflight`, or `PreflightAndOnDemand` if the user can also
+grant more access. Keep pending requests in your application. A request starts
+no process. Discard a declined request. Ask again if it expires or the policy changes.
+
+```rust
+use cageforge::{GrantAuthority, LaunchRequest, PermissionScope, RunError, Session};
+
+fn review(session: &Session, tool: &std::path::Path,
+          confirm: impl Fn(&LaunchRequest) -> bool) -> Result<(), RunError> {
+    let host = GrantAuthority::new();
+    let mut pending = Vec::new();
+    for arg in ["first", "second"] {
+        pending.push(session.command(tool).arg(arg).request().build()?);
+    }
+    for request in pending {
+        if confirm(&request) {
+            let grant = host.approve(&request, PermissionScope::Launch)?;
+            let output = request.run(grant)?;
+            assert!(output.status.success());
+        }
+    }
+    Ok(())
+}
+```
+
+To remember one exact command in this session, use an absolute executable path
+and approve its preflight with `PermissionScope::Session`. Run the first command
+with the grant. Later calls to `session.command(...)` can reuse that decision
+with the same arguments, environment and policy. The profile must permit this scope.
+
 ## Run one command
 
 Use `OneShot` for a single command. It can run while a session is open.
@@ -252,8 +306,8 @@ The [profile example](https://github.com/m62624/cageforge/blob/main/crates/cagef
 Use a launch plan to inspect a request before you start the program.
 Both examples print the log in the terminal.
 If a profile requires approval, supply the [host grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application).
-`None` cannot approve a request.
-For a single extra file, see [approve access for one command](https://docs.rs/cageforge/latest/cageforge/struct.LaunchPlan.html#method.into_escalated).
+Use `plan.request().build()?` for a new decision.
+For a single extra file, use [Command::request](https://docs.rs/cageforge/latest/cageforge/struct.Command.html#method.request).
 
 ### Launch plan on Linux and macOS
 
@@ -268,7 +322,7 @@ fn print_log() -> Result<(), Box<dyn std::error::Error>> {
         .plan()?
         .terminal();
     println!("Program {:?}", plan.command().command().program());
-    let mut child = plan.into_authorized(None)?.launch()?;
+    let mut child = plan.into_authorized()?.launch()?;
     println!("Result {}", child.wait()?);
     Ok(())
 }
@@ -288,7 +342,7 @@ fn print_log() -> Result<(), Box<dyn std::error::Error>> {
         .plan()?
         .terminal();
     println!("Program {:?}", plan.command().command().program());
-    let mut child = plan.into_authorized(None)?.launch()?;
+    let mut child = plan.into_authorized()?.launch()?;
     println!("Result {}", child.wait()?);
     Ok(())
 }

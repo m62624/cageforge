@@ -228,6 +228,7 @@ fn explain_previews_host_approval_without_authorizing_run_or_check() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("policy.toml");
     let store = dir.path().join("unused.json");
+    insta::allow_duplicates! {
     for mode in ["on-demand", "preflight-and-on-demand"] {
         let toml = format!(
             r#"default_profile = "standard"
@@ -249,24 +250,74 @@ mode = "{mode}"
         let preview = cli("explain").output().unwrap();
         assert!(preview.status.success(), "{preview:?}");
         let text = String::from_utf8(preview.stdout).unwrap();
-        assert!(text.contains("OnDemand") && text.contains("host application"));
+        assert!(text.contains("OnDemand"));
         assert!(text.contains("Filesystem") && text.contains("Network"));
-        for operation in ["check", "run"] {
-            let mut command = cli(operation);
-            if operation == "run" {
-                command
-                    .arg("--approve")
-                    .arg("--permission-store")
-                    .arg(&store);
+        assert_eq!(
+            text.contains("Approval required"),
+            mode == "preflight-and-on-demand"
+        );
+        for reason in [None, Some("Read the report")] {
+            let command = |operation| {
+                let mut cmd = cli(operation);
+                cmd.arg("--request-read").arg(&path);
+                if let Some(text) = reason {
+                    cmd.args(["--reason", text]);
+                }
+                cmd
+            };
+            let output = command("explain").args(["--", "reader"]).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let preview = String::from_utf8(output.stdout).unwrap();
+            let part = preview
+                .lines()
+                .filter(|line| {
+                    line.starts_with("Approval required")
+                        || line.starts_with("Reason")
+                        || line.starts_with("Requested")
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+                .replace(&format!("{path:?}"), "REPORT");
+            if reason.is_some() {
+                insta::assert_snapshot!(part, @r#"
+                Approval required for this command.
+                Reason        Read the report
+                Requested     Read REPORT
+                "#);
+            } else {
+                insta::assert_snapshot!(part, @r#"
+                Approval required for this command.
+                Requested     Read REPORT
+                "#);
             }
-            let result = command
+            let result = command("run")
+                .arg("--approve")
+                .arg("--permission-store")
+                .arg(&store)
+                .args(["--diagnostic-format=json", "--", "never-execute"])
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(2));
+            assert!(result.stdout.is_empty());
+            let report: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+            assert_eq!(report["code"], "cli_permission_approval_unavailable");
+            assert!(!store.exists());
+            assert!(!report.to_string().contains("Read the report"));
+        }
+        for operation in ["check", "explain", "run"] {
+            let result = cli(operation)
+                .arg("--request-read")
+                .arg(&path)
+                .arg("--request-read-write")
+                .arg(&path)
                 .args(["--diagnostic-format=json", "--", "never-execute"])
                 .output()
                 .unwrap();
             assert_eq!(result.status.code(), Some(2));
             let report: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
-            assert_eq!(report["code"], "preflight_unsupported_mode");
+            assert_eq!(report["code"], "approval_access_conflict");
             assert!(!store.exists());
         }
+    }
     }
 }

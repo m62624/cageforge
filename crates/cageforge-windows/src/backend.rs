@@ -57,7 +57,7 @@ struct AclState {
 // Field order matters. End the idle runner before releasing the setup lease.
 struct WindowsSession {
     runner: Arc<SessionRunner>,
-    tree: crate::filesystem::acl::TreeCache,
+    tree: Arc<crate::filesystem::acl::TreeCache>,
     _cache: Arc<crate::capability::snapshot::CacheKey>,
     _lease: crate::capability::store::CapabilityActiveLease,
 }
@@ -273,7 +273,8 @@ impl WindowsBackend {
                 state,
                 acl.setup.runner_reader(),
                 mode != WindowsExecutionMode::Disabled,
-                scope.map(|scope| &scope.tree),
+                acl.session.is_some(),
+                scope.map(|scope| scope.tree.as_ref()),
             )
             .map_err(WindowsBackendError::filesystem_enforcement)
         };
@@ -300,6 +301,7 @@ impl WindowsBackend {
         let capability_sids = enforcement.token_sids().to_vec();
         let request = PendingRunnerSpawnRequest {
             package_tag: enforcement.package_tag().to_owned(),
+            file_tags: enforcement.file_tags(),
             command: encode_command(command.program(), command.args())?,
             working_directory: encode_field(
                 "working directory",
@@ -429,7 +431,13 @@ impl PreparedExecution for WindowsBackend {
                 runner_resources: acl.runner_resources.clone(),
                 session: Some(WindowsSession {
                     runner: Arc::new(SessionRunner::default()),
-                    tree: Default::default(),
+                    // A new policy owns a fresh runner. Only verified directory
+                    // observations can pass between generations of this session.
+                    tree: acl
+                        .session
+                        .as_ref()
+                        .map(|s| s.tree.clone())
+                        .unwrap_or_default(),
                     _cache: acl.capability_state.cache.enter(),
                     _lease: lease,
                 }),

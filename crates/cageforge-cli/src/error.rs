@@ -211,12 +211,17 @@ impl CliError {
                 Stage::ConfigResolve,
                 "Check the template name and launch options. Set file permissions in the TOML or on the command line.",
             ),
-            Self::Run(_) => (
-                Category::Configuration,
-                "cli_launch_rejected",
-                Stage::ConfigResolve,
-                "The launch request was rejected.",
-            ),
+            Self::Run(error) => {
+                if let Some(report) = error.approval_diagnostic() {
+                    return report;
+                }
+                (
+                    Category::Configuration,
+                    "cli_launch_rejected",
+                    Stage::ConfigResolve,
+                    "The launch request was rejected.",
+                )
+            }
             Self::ConfigFeatureRequired => (
                 Category::Unsupported,
                 "cli_config_feature_required",
@@ -356,6 +361,7 @@ impl From<cageforge::RunError> for CliError {
         use cageforge::RunError;
         match error {
             RunError::Helpers(e) => Self::Helpers(e),
+            RunError::PermissionStore(e) => Self::PermissionStore(e),
             RunError::Command(e) => Self::Command(e),
             RunError::Inputs(e) => Self::RuntimeInput(e),
             RunError::Policy(e) => Self::Policy(e),

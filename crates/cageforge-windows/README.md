@@ -19,6 +19,10 @@ Use ACL for Proxy with private temp. See [Windows backend compatibility](https:/
 ACL uses two local users and can start large projects more slowly than MXC.
 See [setup options](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection) and [how to disable CLI warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
 
+On ACL and MXC, `session.extend(grant)` applies to future commands only.
+A running service and its children keep their original rights. If the service needs
+the new access, restart it from the updated session when safe.
+
 Use the `cageforge` crate for both examples. Start in a directory that contains `job.log`.
 
 1. Start a `Session` for repeated commands. The path rule grants access to this directory.

@@ -64,20 +64,25 @@ terminal streams and respects explicitly closed input. `spawn` returns the
 native child handle. A nonzero exit status is a workload result. Every call
 uses the selected native backend and creates a new boundary.
 
-With `config`, `Cageforge::from_file` reads one trusted document. Selecting
-a profile applies the current platform overlay. The simple runtime refuses
-profiles requiring host approval. Hosts issuing grants use the explicit
-preflight API below. Grant identity must cover the actual selected executable
-and the same document bytes that were parsed.
+Use `Session::plan` or `OneShot::plan` for an argv override. The plan keeps
+the original policy and ceiling. Use `plan.request().build()?` for a fresh
+[approval](0025-dynamic-permission-escalation.md). A saved plan does not
+acquire rights from a later session change. Only the trusted host can
+approve a command. Review the final executable and arguments.
 
-Use `Session::plan` or `OneShot::plan` to bind a command to its original
-paths and host ceiling. `LaunchPlan::preflight` requests the
-actual program, including replacements. `into_authorized` validates a grant
-against a freshly derived request and returns `AuthorizedLaunch`. The
-authorized object owns the command, effective policy and context. The host
-can launch it directly or borrow its request and context for tracing.
-The program grant covers an executable. Hosts that restrict arguments must
-review the complete command separately.
+## Session lifetime
+
+Use `is_idle()` for a snapshot or `wait_idle(timeout)` to wait for idle.
+Both keep admission open. A script waiting for service A, a signal or a timer
+before it starts B remains active. If the host starts B later, it uses the
+policy in effect at admission. Never close a session because of a pause,
+an empty PID list or a missing trace event.
+
+Use `close(timeout)` to stop admission and drain accepted commands.
+A timeout keeps admission closed. Retry close or use `shutdown()` to
+terminate the remaining trees. Keep old resources until pending launches
+and native cleanup finish. Do not hold the registry lock during I/O or waits.
+The session owns private temporary files. Project files and builds remain.
 
 `SandboxBuilder::build_with` accepts native helper settings from a trusted
 host. The runtime retains its gateway settings. On Windows, `Auto` selects
@@ -127,8 +132,8 @@ context before consuming the inputs.
   `GrantRequired`.
 - `preflight` binds the host identity and configured program to the original
   composition. Check any program override against the authorized request.
-- Only on-demand modes permit an explicit [escalation](0025-dynamic-permission-escalation.md). A new grant
-  authorizes a separate launch.
+- Only on-demand modes permit [additional access](0025-dynamic-permission-escalation.md).
+  Approve a single launch or the future commands of one session.
 
 See the [profile example](../crates/cageforge/examples/profile.rs). For a
 separate host ceiling use the [composition API](0010-policy-composition.md) directly.

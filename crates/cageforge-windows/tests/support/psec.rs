@@ -229,6 +229,16 @@ fn proxy_directory_listing_tracks_grants_with_an_open_reader() {
 }
 
 #[test]
+fn direct_independent_read_trees_preserve_live_commands() {
+    package_reads::check_read_trees(NetworkPolicy::unrestricted());
+}
+
+#[test]
+fn proxy_independent_read_trees_preserve_live_commands() {
+    package_reads::check_read_trees(allowed_loopback_policy());
+}
+
+#[test]
 fn direct_file_grants_preserve_read_isolation_and_cleanup() {
     check_read_file_root_and_cleanup(NetworkPolicy::unrestricted());
 }

@@ -38,6 +38,16 @@ pub trait Backend: SandboxBackend + Send + Sync {
         Ok(None)
     }
 
+    /// Check a new session policy on this instance before publication.
+    /// A custom backend may validate additional constraints at admission.
+    fn check_session_policy(
+        &self,
+        _request: BackendRequest<'_>,
+        _context: &PathResolutionContext,
+    ) -> Result<(), SandboxExecutionError> {
+        Ok(())
+    }
+
     /// Prepares and starts a command in a new sandbox boundary.
     ///
     /// Preparation failure prevents spawn. The returned child owns its native
@@ -275,6 +285,18 @@ where
         &self,
     ) -> Result<Option<std::sync::Arc<dyn Backend>>, SandboxExecutionError> {
         self.session_instance()
+            .map_err(|source| SandboxExecutionError::Prepare {
+                source: Box::new(source),
+            })
+    }
+
+    fn check_session_policy(
+        &self,
+        request: BackendRequest<'_>,
+        context: &PathResolutionContext,
+    ) -> Result<(), SandboxExecutionError> {
+        self.prepare(request, context)
+            .map(|_| ())
             .map_err(|source| SandboxExecutionError::Prepare {
                 source: Box::new(source),
             })

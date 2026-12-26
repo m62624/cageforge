@@ -16,6 +16,25 @@ class PermissionStore private constructor(
             { CageforgePermissionException("Cageforge permission store is closed") },
         )
 
+    /** Get a new grant bound to this exact command. */
+    fun get(request: LaunchRequest): LaunchGrant? =
+        native.use { store ->
+            val grant = request.useNative { NativeBridge.nativeGetAccess(store, it) }
+            if (grant == 0L) null else LaunchGrant.fromHandle(grant)
+        }
+
+    /** Save an approved persistent decision before you consume the grant. */
+    fun put(
+        grant: LaunchGrant,
+        request: LaunchRequest,
+    ) {
+        native.use { store ->
+            grant.useNative { id ->
+                request.useNative { NativeBridge.nativePutAccess(store, id, it) }
+            }
+        }
+    }
+
     /** Returns a persisted grant for the exact request, or null when absent. */
     fun get(request: PermissionRequest): PermissionGrant? {
         val grant =

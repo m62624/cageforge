@@ -2,9 +2,11 @@
 
 Use the [JVM binding](../crates/bindings/cageforge-java/README.md) from
 Java 17 or Kotlin/JVM on desktop Linux, macOS and Windows. Check the
-profile with `Cageforge.checkToml`. For preflight, review
-`Cageforge.permissionRequest` before passing the request and its grant
-to `Cageforge.fromTomlFile`. Close the process before the sandbox.
+profile with `Cageforge.checkToml`. For preflight, build the final
+`session.command(argv).request().build()` and review it before launch.
+Use [typed approvals](0025-dynamic-permission-escalation.md#binding-contract)
+with `PermissionApprover` and `PermissionScope`. A profile inspection alone
+cannot approve an invocation. Close the child before closing the sandbox.
 
 Use `Cageforge.builder()` for an inline policy. Use `templateToml` for a sample and `profileDescription` for its description.
 Each path has an explicit access mode. The system list replaces the read-only defaults.
@@ -233,5 +235,16 @@ selection. The binding does not enable a second embedded payload.
 See the [resource lifecycle](0027-native-helper-distribution.md).
 
 ## Session lifecycle
+
+Use `session.request().path(path, Access.READ).build()` for a session change.
+Pass the confirmed `SessionGrant` to `session.extend`. A running service and
+its future children keep their original access. Restart the service from
+the updated session when safe. A `LaunchGrant` applies to one invocation.
+Pass it to `run` for bounded output or `spawn` for a process with streams.
+The optional `reason` can contain at most 160 Unicode characters.
+
+Use `isIdle()` or `waitIdle(timeoutMillis)` to check for idle.
+Timed close stops admission. A timeout allows another close or shutdown.
+
 
 Use `start()` to get a closeable `Session`. Use `oneShot()` for one independent launch. Shutdown stops only this session. For Windows cleanup call `WindowsSetup.stats()`, then `prune(id, true)` to preview. Use `prune(id)` or `pruneAll()` to apply.

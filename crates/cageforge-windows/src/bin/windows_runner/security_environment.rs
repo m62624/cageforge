@@ -24,22 +24,22 @@ impl Environment {
         peer: &str,
         port: u16,
         desktop: &str,
-        file_tag: &str,
+        file_tags: &[String],
         volume_sync: &str,
     ) -> Result<Self, ProcessStartError> {
         let error = |step, code| ProcessStartError::SecurityEnvironment { step, code };
         let policy = NonZeroU16::new(port)
-            .and_then(|port| named_peer_policy(peer, port, desktop, file_tag, volume_sync))
+            .and_then(|port| named_peer_policy(peer, port, desktop, file_tags, volume_sync))
             .ok_or_else(|| error("invalid named-peer policy", ERROR_INVALID_DATA))?;
         Self::from_policy(&policy, false)
     }
 
     pub(super) fn direct(
         desktop: &str,
-        file_tag: &str,
+        file_tags: &[String],
         volume_sync: &str,
     ) -> Result<Self, ProcessStartError> {
-        let policy = unrestricted_policy(desktop, file_tag, volume_sync).ok_or(
+        let policy = unrestricted_policy(desktop, file_tags, volume_sync).ok_or(
             ProcessStartError::SecurityEnvironment {
                 step: "invalid Direct policy",
                 code: ERROR_INVALID_DATA,

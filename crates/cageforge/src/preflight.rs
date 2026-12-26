@@ -75,7 +75,7 @@ impl PermissionEscalationPlan {
     }
 
     /// Returns the host-visible reason for this escalation.
-    pub fn reason(&self) -> &str {
+    pub fn reason(&self) -> Option<&str> {
         self.request.reason()
     }
 
@@ -193,7 +193,7 @@ impl PreflightPlan {
     pub fn request_escalation(
         &self,
         additional: PermissionSet,
-        reason: impl Into<String>,
+        reason: Option<&str>,
     ) -> Result<PermissionEscalationPlan, PreflightError> {
         let inputs = self
             .narrowing
@@ -355,7 +355,7 @@ pub fn sha256_digest(bytes: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn permission_set(
+pub(crate) fn permission_set(
     policy: &SandboxPolicy,
     context: &cageforge_policy::PathResolutionContext,
 ) -> Result<PermissionSet, PreflightError> {
@@ -455,7 +455,7 @@ fn permission_set(
     Ok(capabilities)
 }
 
-fn expanded_policy(
+pub(crate) fn expanded_policy(
     policy: &SandboxPolicy,
     context: &cageforge_policy::PathResolutionContext,
     additional: &PermissionSet,
@@ -572,7 +572,7 @@ fn policy_permission_contains(
         .contains(capability))
 }
 
-fn narrow_policy(
+pub(crate) fn narrow_policy(
     policy: &SandboxPolicy,
     context: &cageforge_policy::PathResolutionContext,
     approved: &PermissionSet,
@@ -795,8 +795,8 @@ fn path_to_string(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cageforge_permissions::GrantAuthority;
     use cageforge_permissions::{FilesystemCapability, FilesystemOperation};
+    use cageforge_permissions::{GrantAuthority, PermissionScope};
     use cageforge_policy::{
         FilesystemDecision, FilesystemPolicy, FilesystemRule, NetworkPolicy, PathSelector,
     };
@@ -861,7 +861,9 @@ mod tests {
             ),
         )
         .unwrap();
-        let grant = GrantAuthority::new().approve(plan.request());
+        let grant = GrantAuthority::new()
+            .approve(plan.request(), PermissionScope::Session)
+            .unwrap();
         assert!(plan.authorize(grant).is_ok());
     }
 
@@ -915,7 +917,12 @@ mod tests {
         );
 
         let grant = GrantAuthority::new()
-            .approve_subset(plan.request(), PermissionSet::new().with_filesystem(read))
+            .approve(
+                plan.request()
+                    .narrow(PermissionSet::new().with_filesystem(read))
+                    .unwrap(),
+                PermissionScope::Session,
+            )
             .unwrap();
         assert!(matches!(
             plan.authorize(grant),
@@ -968,7 +975,10 @@ mod tests {
             .unwrap(),
         );
         let grant = GrantAuthority::new()
-            .approve_subset(plan.request(), approved)
+            .approve(
+                plan.request().narrow(approved).unwrap(),
+                PermissionScope::Session,
+            )
             .unwrap();
         let authorized = plan.authorize(grant).unwrap();
         let context = authorized.effective().path_context(&context).unwrap();
@@ -1029,14 +1039,12 @@ mod tests {
             .unwrap(),
         );
         let escalation = plan
-            .request_escalation(additional.clone(), "read an approved input")
+            .request_escalation(additional.clone(), Some("read an approved input"))
             .unwrap();
         let grant = GrantAuthority::new()
-            .approve_escalation(
-                escalation.request(),
-                additional,
-                cageforge_permissions::PermissionScope::Launch,
-                None,
+            .approve(
+                escalation.request().narrow(additional).unwrap(),
+                PermissionScope::Launch,
             )
             .unwrap();
         let authorized = escalation.authorize(grant).unwrap();

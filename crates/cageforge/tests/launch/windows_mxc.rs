@@ -117,7 +117,7 @@ fn assert_mxc_refusal(plan: LaunchPlan, message: &str) {
         WindowsBackend::new(WindowsBackendConfig::new().with_backend(plan.windows_backend()))
             .unwrap();
     assert_eq!(backend.mode(), WindowsBackendMode::Mxc);
-    let launch = plan.into_authorized(None).unwrap();
+    let launch = plan.into_authorized().unwrap();
     match backend.prepare(launch.request(), launch.context()) {
         Err(WindowsBackendError::MxcPolicy(actual)) => assert_eq!(actual, message),
         Err(other) => panic!("unexpected preparation error: {other:?}"),
@@ -490,7 +490,7 @@ fn shutdown_stops_descendants_and_saved_commands_but_not_other_sessions() {
         .arg("job.log")
         .plan()
         .unwrap()
-        .into_authorized(None)
+        .into_authorized()
         .unwrap();
     assert_read(
         other.command(&finder).args(["/n", "first", "job.log"]),
@@ -518,4 +518,10 @@ fn shutdown_stops_descendants_and_saved_commands_but_not_other_sessions() {
         "1:second",
     );
     other.shutdown().unwrap();
+}
+
+#[test]
+#[ignore = "requires MXC and the native Windows fixture"]
+fn mxc_session_access() {
+    super::windows_access::check(WindowsBackendMode::Mxc);
 }

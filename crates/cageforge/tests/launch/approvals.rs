@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Check the public request boundary without starting a native process.
+
+use cageforge::{
+    Access, ApprovalConfig, ApprovalPersistence, ApprovalTimeoutAction, GrantAuthority,
+    PermissionMode, PermissionScope, PermissionStore, RunError, Sandbox,
+};
+
+fn reviewed(mode: PermissionMode, lifetime: ApprovalPersistence) -> Sandbox {
+    let settings = ApprovalConfig::new(mode, 10000, ApprovalTimeoutAction::Deny, lifetime).unwrap();
+    Sandbox::builder()
+        .approval_config(settings)
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn approval_modes_and_launch_lifetimes_are_independent() {
+    use PermissionMode::*;
+    let root = tempfile::tempdir().unwrap();
+    for (mode, preflight, additions) in [
+        (Disabled, false, false),
+        (Preflight, true, false),
+        (OnDemand, false, true),
+        (PreflightAndOnDemand, true, true),
+    ] {
+        let sandbox = reviewed(mode, ApprovalPersistence::Launch);
+        let request = || sandbox.one_shot().command("reader").request();
+        assert_eq!(request().build().is_ok(), preflight);
+        let extra = request().path(root.path(), Access::Read).build();
+        assert_eq!(extra.is_ok(), additions, "{mode:?}");
+        if let Ok(extra) = extra {
+            for scope in [PermissionScope::Session, PermissionScope::Persistent] {
+                assert!(matches!(
+                    GrantAuthority::new().approve(&extra, scope),
+                    Err(RunError::ScopeMismatch)
+                ));
+            }
+            assert!(
+                GrantAuthority::new()
+                    .approve(&extra, PermissionScope::Launch)
+                    .is_ok()
+            );
+        }
+    }
+}
+
+#[test]
+fn host_must_approve_the_exact_request_after_narrowing() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let sandbox = reviewed(PermissionMode::OnDemand, ApprovalPersistence::Session);
+    let request = || sandbox.one_shot().command("reader").request();
+    let original = request()
+        .paths([a.path(), b.path(), a.path()], Access::Read)
+        .reason("  данные  ")
+        .build()
+        .unwrap();
+    assert_eq!(original.additional().filesystem().len(), 2);
+    assert_eq!(original.reason(), Some("данные"));
+    let subset = request().path(a.path(), Access::Read).build().unwrap();
+    let narrowed = original.narrow(subset.additional().clone()).unwrap();
+    assert_eq!(narrowed.additional(), subset.additional());
+    let grant = GrantAuthority::new()
+        .approve(&narrowed, PermissionScope::Launch)
+        .unwrap();
+    assert!(matches!(
+        subset.authorize(grant),
+        Err(RunError::ForeignGrant)
+    ));
+    assert!(request().path(a.path(), Access::Deny).build().is_err());
+    assert!(
+        request()
+            .path(a.path(), Access::Read)
+            .path(a.path(), Access::ReadWrite)
+            .build()
+            .is_err()
+    );
+    assert!(
+        request()
+            .path(a.path(), Access::Read)
+            .reason("data\n")
+            .build()
+            .is_err()
+    );
+}
+
+#[test]
+fn initial_missing_program_and_removal_after_review_are_distinct() {
+    let sandbox = reviewed(PermissionMode::Preflight, ApprovalPersistence::Launch);
+    let root = tempfile::tempdir().unwrap();
+    let program = root.path().canonicalize().unwrap().join("reader");
+    let request = || sandbox.one_shot().command(&program).request().build();
+    assert!(matches!(request(), Err(RunError::ApprovalProgramNotFound)));
+    std::fs::write(&program, b"reader").unwrap();
+    let pending = request().unwrap();
+    let grant = GrantAuthority::new()
+        .approve(&pending, PermissionScope::Launch)
+        .unwrap();
+    std::fs::remove_file(&program).unwrap();
+    assert!(matches!(
+        pending.authorize(grant),
+        Err(RunError::TargetChanged)
+    ));
+}
+
+#[test]
+fn an_explicit_deny_and_a_replaced_file_still_block_use() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("data");
+    std::fs::write(&file, "original").unwrap();
+    let forbidden = Sandbox::builder()
+        .approval(PermissionMode::OnDemand)
+        .path(root.path(), Access::Deny)
+        .build()
+        .unwrap();
+    assert!(
+        forbidden
+            .one_shot()
+            .command("reader")
+            .request()
+            .path(&file, Access::Read)
+            .build()
+            .is_err()
+    );
+    let sandbox = reviewed(PermissionMode::OnDemand, ApprovalPersistence::Session);
+    let request = sandbox
+        .one_shot()
+        .command("reader")
+        .request()
+        .path(&file, Access::Read)
+        .build()
+        .unwrap();
+    let grant = GrantAuthority::new()
+        .approve(&request, PermissionScope::Launch)
+        .unwrap();
+    std::fs::rename(&file, root.path().join("moved")).unwrap();
+    std::fs::write(&file, "different").unwrap();
+    assert!(matches!(
+        request.authorize(grant),
+        Err(RunError::TargetChanged)
+    ));
+}
+
+#[test]
+fn persistent_approval_keeps_secrets_out_of_storage_and_checks_revocation() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("store.json");
+    let store = PermissionStore::open(&file).unwrap();
+    let sandbox = reviewed(PermissionMode::OnDemand, ApprovalPersistence::Persistent);
+    let tool = root.path().join("test-executable");
+    std::fs::write(&tool, b"sample").unwrap();
+    let build = |arg: &str, reason: &str| {
+        sandbox
+            .one_shot()
+            .command(&tool)
+            .arg(arg)
+            .request()
+            .path(root.path(), Access::Read)
+            .reason(reason)
+            .build()
+            .unwrap()
+    };
+    let request = build("private-arg", "sensitive reason");
+    let grant = GrantAuthority::new()
+        .approve(&request, PermissionScope::Persistent)
+        .unwrap();
+    assert!(!file.exists());
+    store.put(&grant, &request).unwrap();
+    let json = std::fs::read_to_string(&file).unwrap();
+    assert!(!json.contains("private-arg") && !json.contains("sensitive reason"));
+    let other = build("private-arg", "  ");
+    assert!(other.reason().is_none());
+    assert_eq!(
+        other.permissions().grant_id(),
+        request.permissions().grant_id()
+    );
+    assert!(store.get(&build("changed", "")).unwrap().is_none());
+    let fresh = store.get(&other).unwrap().unwrap();
+    assert!(matches!(
+        request.authorize(fresh),
+        Err(RunError::ForeignGrant)
+    ));
+    store.revoke(other.permissions().grant_id()).unwrap();
+    assert!(store.get(&other).unwrap().is_none());
+    std::fs::write(&file, b"{").unwrap();
+    assert!(store.get(&other).is_err());
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn same_program_and_rights_do_not_share_a_decision_between_profiles_or_documents() {
+    let root = tempfile::tempdir().unwrap();
+    let tool = root.path().join("reader");
+    std::fs::write(&tool, b"test").unwrap();
+    let source = r#"
+[profiles.one.approval]
+mode = "preflight"
+persistence = "persistent"
+[profiles.two.approval]
+mode = "preflight"
+persistence = "persistent"
+"#;
+    let request = |document: &str, name: &str| {
+        let profile = cageforge::Config::from_toml(document)
+            .unwrap()
+            .resolve(name)
+            .unwrap();
+        Sandbox::from_profile(&profile, root.path(), None)
+            .unwrap()
+            .one_shot()
+            .command(&tool)
+            .request()
+            .build()
+            .unwrap()
+    };
+    let store = PermissionStore::open(root.path().join("store.json")).unwrap();
+    let first = request(source, "one");
+    let decision = GrantAuthority::new()
+        .approve(&first, PermissionScope::Persistent)
+        .unwrap();
+    store.put(&decision, &first).unwrap();
+    assert!(store.get(&request(source, "one")).unwrap().is_some());
+    assert!(store.get(&request(source, "two")).unwrap().is_none());
+    assert!(
+        store
+            .get(&request(&format!("{source}\n# changed"), "one"))
+            .unwrap()
+            .is_none()
+    );
+}

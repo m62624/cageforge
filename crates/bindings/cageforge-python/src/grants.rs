@@ -10,18 +10,24 @@ use pyo3_stub_gen::derive::gen_stub_pymethods;
 
 use super::{
     CageforgeInvalidGrantIdError, GrantId, GrantPage, GrantPageCursor, GrantSummary,
-    LocalIpcEndpoint, PermissionApprover, PermissionEscalationRequest, PermissionGrant,
-    PermissionRequest, PermissionStore, RevokeResult, escalation_inner, grant_inner,
-    permission_scope, permission_set_from_parts, request_inner, store_inner,
+    LocalIpcEndpoint, PermissionGrant, PermissionRequest, PermissionStore, RevokeResult,
+    grant_inner, permission_scope, request_inner, store_inner,
 };
 use crate::error::{
-    attach_diagnostic_report, escalation_error, escalation_model_error, permission_error,
-    permission_model_error, store_error,
+    attach_diagnostic_report, permission_error, permission_model_error, store_error,
 };
 
 #[gen_stub_pymethods]
 #[pymethods]
 impl PermissionRequest {
+    fn _approve(&self, scope: &str) -> PyResult<PermissionGrant> {
+        let scope = permission_scope(scope).map_err(permission_model_error)?;
+        let inner = cageforge::GrantAuthority::new()
+            .approve(request_inner(self)?, scope)
+            .map_err(super::access::runtime_error)?;
+        Ok(PermissionGrant { inner: Some(inner) })
+    }
+
     /// Returns the stable JSON representation used by host adapters.
     fn json(&self) -> PyResult<String> {
         serde_json::to_string(request_inner(self)?).map_err(permission_error)
@@ -120,118 +126,39 @@ impl PermissionRequest {
 
 #[gen_stub_pymethods]
 #[pymethods]
-impl PermissionEscalationRequest {
-    /// Returns the exact expanded request sent to the trusted host.
-    fn json(&self) -> PyResult<String> {
-        serde_json::to_string(escalation_inner(self)?.request()).map_err(escalation_error)
-    }
-
-    /// Returns the human-readable reason for the requested expansion.
-    fn reason(&self) -> PyResult<&str> {
-        Ok(escalation_inner(self)?.reason())
-    }
-
-    /// Returns additional filesystem capabilities as `(operation, path)`.
-    fn filesystem(&self) -> PyResult<Vec<(String, String)>> {
-        Ok(escalation_inner(self)?
-            .additional()
-            .filesystem()
-            .iter()
-            .map(|capability| {
-                (
-                    capability.operation().as_str().to_owned(),
-                    capability.path().to_owned(),
-                )
-            })
-            .collect())
-    }
-
-    /// Returns additional network and local-IPC endpoints.
-    fn network(&self) -> PyResult<Vec<String>> {
-        Ok(escalation_inner(self)?
-            .additional()
-            .network()
-            .iter()
-            .map(|capability| capability.endpoint().to_owned())
-            .collect())
-    }
-
-    /// Releases the request and makes later operations fail closed.
-    fn close(&mut self) {
-        self.inner = None;
-    }
-
-    fn __enter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
-        slf
-    }
-
-    fn __exit__(
-        &mut self,
-        _ty: Option<Py<PyAny>>,
-        _value: Option<Py<PyAny>>,
-        _traceback: Option<Py<PyAny>>,
-    ) -> PyResult<bool> {
-        self.close();
-        Ok(false)
-    }
-}
-
-#[gen_stub_pymethods]
-#[pymethods]
-impl PermissionApprover {
-    /// Creates a session-scoped grant for the complete request.
-    #[new]
-    fn new() -> Self {
-        Self
-    }
-
-    /// Approves the complete request through the trusted host capability.
-    #[pyo3(signature = (request, scope="session", expires_at=None))]
-    fn approve(
-        &self,
-        request: &PermissionRequest,
-        scope: &str,
-        expires_at: Option<u64>,
-    ) -> PyResult<PermissionGrant> {
-        let scope = permission_scope(scope).map_err(permission_model_error)?;
-        let request = request_inner(request)?;
-        let inner = cageforge::GrantAuthority::new()
-            .approve_with(request, request.capabilities().clone(), scope, expires_at)
-            .map_err(permission_model_error)?;
-        Ok(PermissionGrant { inner: Some(inner) })
-    }
-
-    /// Approves all additional capabilities, or an explicit subset, for a
-    /// new sandbox relaunch.
-    #[pyo3(signature = (request, filesystem=None, network=None, scope="session", expires_at=None))]
-    fn approve_escalation(
-        &self,
-        request: &PermissionEscalationRequest,
-        filesystem: Option<Vec<(String, String)>>,
-        network: Option<Vec<String>>,
-        scope: &str,
-        expires_at: Option<u64>,
-    ) -> PyResult<PermissionGrant> {
-        let request = escalation_inner(request)?;
-        let approved = match (filesystem, network) {
-            (None, None) => request.additional().clone(),
-            (filesystem, network) => permission_set_from_parts(
-                filesystem.unwrap_or_default(),
-                network.unwrap_or_default(),
-            )
-            .map_err(escalation_model_error)?,
-        };
-        let scope = permission_scope(scope).map_err(escalation_model_error)?;
-        let inner = cageforge::GrantAuthority::new()
-            .approve_escalation(request.request(), approved, scope, expires_at)
-            .map_err(escalation_model_error)?;
-        Ok(PermissionGrant { inner: Some(inner) })
-    }
-}
-
-#[gen_stub_pymethods]
-#[pymethods]
 impl PermissionStore {
+    fn _get_launch(
+        &self,
+        py: Python<'_>,
+        request: &super::access::LaunchRequest,
+    ) -> PyResult<Option<super::access::LaunchGrant>> {
+        store_inner(self)?;
+        py.detach(|| {
+            let store = cageforge::PermissionStore::open(&self.path).map_err(store_error)?;
+            request
+                .inner
+                .get(&store)
+                .map(|g| g.map(super::access::LaunchGrant::new))
+                .map_err(super::access::runtime_error)
+        })
+    }
+
+    fn _put_launch(
+        &self,
+        py: Python<'_>,
+        grant: &super::access::LaunchGrant,
+        request: &super::access::LaunchRequest,
+    ) -> PyResult<()> {
+        store_inner(self)?;
+        py.detach(|| {
+            let store = cageforge::PermissionStore::open(&self.path).map_err(store_error)?;
+            request
+                .inner
+                .put(&store, &grant.inner)
+                .map_err(super::access::runtime_error)
+        })
+    }
+
     /// Opens a host-owned permission store at an absolute path.
     #[staticmethod]
     fn open(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
@@ -242,8 +169,8 @@ impl PermissionStore {
     #[new]
     fn new(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
         let open_path = path.clone();
-        let inner =
-            py.detach(move || cageforge::PermissionStore::open(open_path).map_err(store_error))?;
+        let inner = py
+            .detach(move || cageforge::HostPermissionStore::open(open_path).map_err(store_error))?;
         Ok(Self {
             inner: Some(Arc::new(inner)),
             path,

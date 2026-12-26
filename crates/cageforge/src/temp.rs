@@ -328,7 +328,7 @@ mod tests {
             .command("tool")
             .plan()
             .unwrap()
-            .into_authorized(None)
+            .into_authorized()
             .unwrap();
         let path = |storage: &TempStorage| {
             storage
@@ -361,7 +361,7 @@ mod tests {
             .command("tool")
             .plan()
             .unwrap()
-            .into_authorized(None)
+            .into_authorized()
             .unwrap();
         assert!(storage.bind(plan.request(), plan.context()).is_err());
     }

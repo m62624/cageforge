@@ -314,7 +314,14 @@ pub(crate) enum FilesystemAclError {
     },
 }
 
+struct ReadAuthority {
+    package: String,
+    tag: String,
+    sid: String,
+}
+
 pub(crate) struct FilesystemAuthorities {
+    read_roots: BTreeMap<NativePathKey, ReadAuthority>,
     package_tag: String,
     file_access_sid: String,
     read_base_sid: String,
@@ -453,7 +460,7 @@ impl<'plan> AclPlanBuilder<'plan> {
             match target.access() {
                 FilesystemPlanAccess::PlatformReadRoot => {}
                 FilesystemPlanAccess::ReadRoot => {
-                    let entries = self.read_entries();
+                    let entries = self.read_entries(path);
                     self.insert_foundation(path, entries, true, self.inherited_write_sids(path));
                 }
                 FilesystemPlanAccess::WriteRoot => {
@@ -481,7 +488,7 @@ impl<'plan> AclPlanBuilder<'plan> {
                         path,
                         WRITE_DENY_MASK,
                         FILE_POLICY_WRITE_DENY_MASK,
-                        self.read_entries(),
+                        self.read_entries(path),
                     );
                 }
                 FilesystemPlanAccess::Deny => {
@@ -573,10 +580,15 @@ impl<'plan> AclPlanBuilder<'plan> {
         );
     }
 
-    fn read_entries(&self) -> Vec<AclEntry> {
+    fn read_entries(&self, path: &Path) -> Vec<AclEntry> {
+        let sid = self
+            .authorities
+            .read_roots
+            .get(&NativePathKey::new(path))
+            .map_or(&self.authorities.file_access_sid, |root| &root.sid);
         vec![
             AclEntry::allow(self.group_sid, READ_ALLOW_MASK),
-            AclEntry::allow(&self.authorities.file_access_sid, READ_ALLOW_MASK),
+            AclEntry::allow(sid, READ_ALLOW_MASK),
             AclEntry::allow(&self.authorities.read_base_sid, READ_ALLOW_MASK),
         ]
     }
@@ -1037,37 +1049,46 @@ impl FilesystemAclEnforcement {
         mut state: CapabilityStateSession<'_>,
         group_sid: &str,
         uses_file_capability: bool,
+        session: bool,
         cache: Option<&TreeCache>,
     ) -> Result<(Self, bool), FilesystemAclError> {
         recover_pending_acl_mutation(&mut state)?;
         recover_pending_inherited_acl_release(&mut state)?;
         let materialized = MaterializedMissingPaths::apply(filesystem, &mut state)?;
+        let observation = cache.zip(state.verified_index());
         let authorities =
-            FilesystemAuthorities::load(filesystem, &mut state, uses_file_capability)?;
+            FilesystemAuthorities::load(filesystem, &mut state, uses_file_capability, session)?;
         let project = ValidatedPath::open_file_for_readback(directory)?;
-        state.track_project(crate::capability::state::ProjectUse {
+        let owner = crate::capability::state::ProjectUse {
             root: project.final_path().to_path_buf(),
             identity: persisted_identity(&project),
             profile: filesystem.profile_sha256().to_owned(),
             package: filesystem.package_policy_sha256().to_owned(),
             capability: uses_file_capability,
-        })?;
+        };
+        for root in authorities.read_roots.values() {
+            state.track_project(crate::capability::state::ProjectUse {
+                package: root.package.clone(),
+                capability: true,
+                ..owner.clone()
+            })?;
+        }
+        state.track_project(owner)?;
         let prepared = PreparedAclPlan::build(
             filesystem,
             &materialized.directories,
             &authorities,
             group_sid,
             &state,
-            cache,
+            observation,
         )?;
         let large_read_root = prepared.large_read_root;
         let (mut retained_paths, watch) = prepared.apply(&mut state)?;
         retained_paths.extend(materialized.retained_paths);
         let warm_after_checkpoint = large_read_root && state.has_writes();
-        let unchanged = state.verified_index().is_some();
-        state.finish()?;
-        if unchanged && let (Some(cache), Some(watch)) = (cache, watch) {
-            cache.publish(watch);
+        let proof = state.finish_observed()?;
+        if let (Some(cache), Some(watch), Some(proof)) = (cache, watch, proof) {
+            cache.publish(watch, proof);
         }
         Ok((
             Self {
@@ -1080,6 +1101,17 @@ impl FilesystemAclEnforcement {
 
     pub(crate) fn token_sids(&self) -> &[String] {
         self.authorities.token_sids()
+    }
+
+    pub(crate) fn file_tags(&self) -> Vec<String> {
+        let mut tags: Vec<_> = self
+            .authorities
+            .read_roots
+            .values()
+            .map(|root| root.tag.clone())
+            .collect();
+        tags.sort_unstable();
+        tags
     }
 
     pub(crate) fn package_tag(&self) -> &str {
@@ -1161,6 +1193,7 @@ impl FilesystemAuthorities {
         filesystem: &FilesystemPlan,
         state: &mut CapabilityStateSession<'_>,
         uses_file_capability: bool,
+        session: bool,
     ) -> Result<Self, FilesystemAclError> {
         let mut declarations = vec![(
             filesystem.profile_anchor().to_path_buf(),
@@ -1188,6 +1221,13 @@ impl FilesystemAuthorities {
             write_root_sids.insert(NativePathKey::new(&path), sid);
         }
         let read_base_sid = state.read_base_sid()?;
+        let mut read_roots = BTreeMap::new();
+        if session {
+            for (key, package) in filesystem.read_packages() {
+                let (tag, sid) = Self::file_identity(&read_base_sid, &package, true)?;
+                read_roots.insert(key, ReadAuthority { package, tag, sid });
+            }
+        }
         let (package_tag, file_access_sid) = Self::file_identity(
             &read_base_sid,
             filesystem.package_policy_sha256(),
@@ -1198,6 +1238,7 @@ impl FilesystemAuthorities {
         token_sids.sort_unstable();
         token_sids.dedup();
         Ok(Self {
+            read_roots,
             package_tag,
             file_access_sid,
             read_base_sid,

@@ -191,13 +191,14 @@ outside the sandbox. A changed identity or permission set requires a new decisio
 Keep grants separate from TOML.
 See [how to look up and save a grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application) in a host application.
 
-### Requesting additional access for a new sandbox
+### Requesting access for a command or a session
 
-Use an [on-demand profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml) with a host application.
-The host asks for more access, obtains a grant and starts a new sandbox.
-The original process keeps its original permissions.
-The CLI supports preflight approval. It can preview an on-demand profile but cannot run it.
-See the [relaunch methods](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#binding-contract) for Rust, Python and the JVM.
+Use an [on-demand profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml)
+to run commands within the policy and ask for additions. A host can approve
+a new command or extend one session. Existing processes keep their rights.
+The CLI can request access for one command with `--request-read PATH`,
+`--request-read-write PATH` or `--request-net DOMAIN`.
+See [approval scopes](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#binding-contract).
 
 ## Use the profile in an application
 

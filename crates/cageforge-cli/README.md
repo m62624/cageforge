@@ -220,8 +220,10 @@ On Windows, [set up auditing](https://github.com/m62624/cageforge/blob/main/spec
 
 For [approval before launch](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#preflight-approval-and-the-permission-request),
 review the request before you grant access.
-A profile that requests more permissions during execution needs a host application.
-The CLI can explain that profile, but `check` and `run` reject it.
+For an on-demand profile, add `--request-read PATH`, `--request-read-write PATH`
+or `--request-net DOMAIN` to one command. Use `--reason TEXT` for an optional
+explanation. Review the result with `check` or `explain`. The `--approve` flag
+covers only the base preflight. Extra access requires a separate decision.
 
 Use `cageforge-cli permissions list` to find a saved grant.
 Use `cageforge-cli permissions revoke --id GRANT_ID` to remove it for future launches.

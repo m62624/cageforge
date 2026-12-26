@@ -18,7 +18,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("Path base {}", root.display());
     }
 
-    let launch = plan.into_authorized(None)?;
+    let launch = plan.into_authorized()?;
     for capability in launch.request().required_capabilities().iter() {
         println!("Requires {capability:?}");
     }

@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Keep a parent alive while the host publishes a new filesystem policy.
+//! Both the parent and its later children must retain the original rights.
+
+use std::{fs, time::Duration};
+
+use cageforge::{
+    Access, Child, Config, GrantAuthority, PermissionScope, PlatformId, RunError, Sandbox, Session,
+    WindowsBackendMode,
+};
+
+fn signal(child: &mut Child, value: u8) {
+    child.stdin().unwrap().write_all(&[value]).unwrap();
+    if value == 0 {
+        return;
+    }
+    let mut ack = [0];
+    if let Err(error) = child.stdout().unwrap().read_exact(&mut ack) {
+        let mut reason = String::new();
+        child.stderr().unwrap().read_to_string(&mut reason).unwrap();
+        panic!("missing acknowledgement for {value}: {error} {reason}");
+    }
+    assert_eq!(ack[0], value);
+}
+
+pub(super) fn check(mode: WindowsBackendMode) {
+    let root = tempfile::tempdir().unwrap();
+    let dirs = ["project", "extra", "private"].map(|key| root.path().join(key));
+    let files = dirs.each_ref().map(|path| path.join("report.txt"));
+    for (i, dir) in dirs.iter().enumerate() {
+        fs::create_dir(dir).unwrap();
+        fs::write(&files[i], i.to_string()).unwrap();
+    }
+    let tool = dirs[0].join("reader.exe");
+    fs::copy(
+        std::env::var_os("CAGEFORGE_WINDOWS_TEST_FIXTURE").unwrap(),
+        &tool,
+    )
+    .unwrap();
+    let profile = Config::from_toml(&format!(
+        r#"
+        default_profile = "review"
+        [profiles.review.approval]
+        mode = "on-demand"
+        [profiles.review.command]
+        program = "reader.exe"
+        stdio.stdin = "pipe"
+        [profiles.review.filesystem]
+        system = "minimal"
+        paths = [{{path = ".", access = "read"}}]
+        [profiles.review.platforms.windows]
+        backend = "{}"
+        [profiles.review.platforms.windows.local_ipc]
+        windows_named_pipe_mode = "os_policy"
+    "#,
+        match mode {
+            WindowsBackendMode::Mxc => "mxc",
+            WindowsBackendMode::Acl => "acl",
+            _ => unreachable!(),
+        }
+    ))
+    .unwrap()
+    .resolve_for_platform("review", PlatformId::Windows)
+    .unwrap();
+    let sandbox = Sandbox::from_profile(&profile, &dirs[0], None).unwrap();
+    let session = sandbox.start().unwrap();
+    let sibling = sandbox.start().unwrap();
+    let host = GrantAuthority::new();
+    let probe = |scope: &Session, count: &str| {
+        scope
+            .command(&tool)
+            .args(["--tree-child", count])
+            .args(&files)
+    };
+    let verify = |scope: &Session, count: &str| {
+        let output = probe(scope, count).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    let mut parent = session
+        .command(&tool)
+        .args(["--tree-reader", "1"])
+        .args(&files)
+        .spawn()
+        .unwrap();
+    // Reopen the same file in this live process before and after publication.
+    // Signal 2 separately checks a newly spawned descendant of that process.
+    signal(&mut parent, 1);
+    signal(&mut parent, 2);
+    assert!(!session.is_idle().unwrap());
+    let single = probe(&session, "2")
+        .request()
+        .path(&dirs[1], Access::Read)
+        .build()
+        .unwrap();
+    let grant = host.approve(&single, PermissionScope::Launch).unwrap();
+    let output = single.run(grant).unwrap();
+    assert!(output.status.success(), "{output:?}");
+    signal(&mut parent, 1);
+    verify(&session, "1");
+    let request = session
+        .request()
+        .path(&dirs[1], Access::Read)
+        .build()
+        .unwrap();
+    let stale = session
+        .request()
+        .path(&dirs[2], Access::Read)
+        .build()
+        .unwrap();
+    let pending = host.approve(&stale, PermissionScope::Session).unwrap();
+    session
+        .extend(host.approve(&request, PermissionScope::Session).unwrap())
+        .unwrap();
+    assert!(matches!(
+        session.extend(pending),
+        Err(RunError::StaleRequest)
+    ));
+    verify(&session, "2");
+    verify(&sibling, "1");
+    signal(&mut parent, 1);
+    signal(&mut parent, 2);
+    assert!(matches!(
+        session.close(Duration::ZERO),
+        Err(RunError::CloseTimeout)
+    ));
+    assert!(matches!(
+        probe(&session, "2").spawn(),
+        Err(RunError::SessionClosed)
+    ));
+    signal(&mut parent, 2);
+    signal(&mut parent, 0);
+    session.close(Duration::from_secs(30)).unwrap();
+    assert!(parent.wait().unwrap().success());
+    session.shutdown().unwrap();
+    verify(&sibling, "1");
+    sibling.shutdown().unwrap();
+}
+
+#[test]
+#[ignore = "requires ACL setup and the native Windows fixture"]
+fn acl_session_access() {
+    check(WindowsBackendMode::Acl);
+}

@@ -250,10 +250,29 @@ def check_network_denials(workspace, service, profile):
 def check_missing_executable(workspace, profile, runtime):
     missing = runtime / ("missing-command.exe" if OS == "windows" else "missing-command")
     assert not missing.exists()
+    # Preflight must reject an unresolved program before it can save a grant
+    # or start the native launcher, even with explicit confirmation.
+    store = workspace / "missing-program-store.json"
     result = subprocess.run(
         [CLI, "--diagnostic-trace", "--diagnostic-format", "json", "run", "--config",
-         profile, "--permission-store", workspace / "missing-program-store.json",
-         "--approve", "--", missing],
+         profile, "--permission-store", store, "--approve", "--", missing],
+        cwd=workspace, capture_output=True, timeout=60,
+    )
+    assert result.returncode != 0 and not result.stdout and not store.exists(), result
+    report = json.loads(result.stderr.splitlines()[-1])
+    assert report["stage"] == "authorize" and report["code"] == "approval_program_not_found", report
+    assert all(e["operation"] not in {"prepare_backend", "spawn_workload", "workload_exit"}
+               for e in report["trace"]["events"]), report
+
+    # Exercise the native failure separately with the same filesystem and
+    # network rules. A base command in on-demand mode needs no preflight.
+    template = profile.read_text(encoding="utf-8")
+    assert template.count('mode = "preflight"') == 1
+    native = workspace / "native-failure.toml"
+    native.write_text(template.replace('mode = "preflight"', 'mode = "on-demand"'), encoding="utf-8")
+    result = subprocess.run(
+        [CLI, "--diagnostic-trace", "--diagnostic-format", "json", "run", "--config",
+         native, "--", missing],
         cwd=workspace, capture_output=True, timeout=60,
     )
     assert result.returncode != 0 and not result.stdout, (result.returncode, result.stdout)
@@ -271,7 +290,7 @@ def check_missing_executable(workspace, profile, runtime):
             assert any(c["code"] == "linux_helper_command_start_failed" for c in report["causes"])
             assert {"domain": "errno", "code": 2} in report["native"]
             compact = subprocess.run(
-                [CLI, "--diagnostic-trace", "run", "--config", profile, "--approve", "--", missing],
+                [CLI, "--diagnostic-trace", "run", "--config", native, "--", missing],
                 cwd=workspace, capture_output=True, timeout=60,
             )
             assert compact.returncode == result.returncode and not compact.stdout

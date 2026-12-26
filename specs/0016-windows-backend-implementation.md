@@ -882,8 +882,19 @@ OneShot, traced commands and network routes use separate runners.
 
 The frozen `workspace_acl.rs` protects selected subdirectories. Rebuild the
 full Cageforge policy and check root handles and ACLs on every command.
-For one read root on fixed NTFS, start recursive change notification and
-record the USN journal position before scanning. Require one link per file.
+The frozen common read capability in `cap.rs` cannot distinguish two
+versions of a live policy. For independent read directories, derive one
+capability per validated root from the installation, volume, file ID and
+canonical path. Only a new token receives the added capability. A service
+and the children it starts later retain their original capabilities. Verify
+the exact capability set before resume. Keep both existing ACL accounts.
+
+For fixed NTFS read trees, start recursive change notification and record
+the USN journal position before scanning each tree. Keep at most 32 roots
+and 4 MiB of directory indexes in session memory. Do not cache file contents.
+If the plan has writes, overlaps, globs, exceptions, unresolved paths or too
+many roots, use full policy verification. Eviction releases only cached
+evidence. A fresh token still requires current root and database checks. Require one link per file.
 Track the verified directory IDs on that volume. Check both the object and
 parent IDs in each event. Skip reuse for an incomplete scan, a reparse point,
 an ambiguous path, additional restrictions or a full directory index.
@@ -896,6 +907,10 @@ unbroken interval and a quiet notification. A name, attribute or security
 change invalidates observation. Repeat the full scan on missing evidence,
 journal gaps, unknown formats or expiry. A content edit requires no cache
 of the old data. The new child opens the file with current Windows permissions.
+
+On MXC, prepare a new native policy for the new command. Never change the
+policy of a running container. Keep the selected backend when validation
+fails. See [session lifetime](0018-cageforge-facade.md#session-lifetime).
 
 ### ACL journal
 

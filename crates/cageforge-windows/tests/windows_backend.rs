@@ -247,6 +247,28 @@ fn request_with_filesystem_environment(
 ) {
     let minimal = workspace.join(".cageforge-test-runtime");
     fs::create_dir_all(&minimal).expect("minimal runtime fixture directory");
+    request_with_runtime(
+        workspace,
+        filesystem,
+        network,
+        command,
+        environment,
+        minimal,
+    )
+}
+
+fn request_with_runtime(
+    workspace: &Path,
+    filesystem: FilesystemPolicy,
+    network: NetworkPolicy,
+    command: CommandSpec,
+    environment: EnvironmentSpec,
+    minimal: PathBuf,
+) -> (
+    CommandRequest,
+    cageforge_policy_compose::EffectiveSandbox,
+    PathResolutionContext,
+) {
     let policy = SandboxPolicy::new(filesystem, network);
     let ceiling = PolicyCeiling::new(
         SandboxPolicy::full_access()

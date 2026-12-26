@@ -28,25 +28,21 @@ material.
 
 ## Using grants in an application
 
-Keep the profile bytes and runtime context that you reviewed. Check the
-final program and its arguments before you approve a request. A grant for
-a program does not restrict its arguments.
+Use the exact launch request for lookup, approval and execution.
+Open `PermissionStore` at an absolute path outside the writable sandbox.
+Only a profile with `persistence = "persistent"` can save a command decision.
 
-| Host | Get the request | Issue a persistent grant after approval |
-| --- | --- | --- |
-| Rust | `PreflightPlan::request` after `plan.preflight(identity.clone())` | `GrantAuthority::approve_with` with `PermissionScope::Persistent` |
-| Python | `Cageforge.permission_request` | `PermissionApprover().approve(request, scope="persistent")` |
-| Java or Kotlin | `Cageforge.permissionRequest` | Call `approve(request, "persistent")` on a `PermissionApprover` instance |
+1. Build a request for the final command. Call `store.get(request)`.
+2. On a miss, review the program, arguments, rules and scope. Refuse or
+   call `approve(request, Persistent)`. Use the typed scope for your language.
+3. To save this decision, call `store.put(grant, request)` before launch.
+4. Use `request.run(grant)` or `request.spawn(grant)`. Each launch consumes
+   its own grant. A later lookup binds a fresh grant to a matching request.
 
-Open `PermissionStore` at an absolute path outside the writable workspace.
-Call `get(request)`. If no valid grant exists, ask the owner or stop.
-Save only an explicitly persistent decision with `put(grant, request)`.
-Keep session grants in memory.
-
-In Rust, pass the same identity and the grant to
-`plan.into_authorized(Some((identity, grant)))`. In Python or on the JVM,
-pass the request and grant to `from_toml` or `fromToml` with the same input.
-For extra access after launch, follow the [relaunch procedure](0025-dynamic-permission-escalation.md#binding-contract).
+Check the executable, effective policy, host, platform, arguments, environment
+and expiry before reuse. Never store raw arguments or environment values.
+The explanation and live request ID do not affect a persistent lookup.
+Revocation stops future lookups. See [approval scopes](0025-dynamic-permission-escalation.md).
 
 ## Storage
 

@@ -181,8 +181,8 @@ def test_missing_preflight_grant_report_does_not_infer_owner_denial(tmp_path: Pa
     [profiles.smoke.network]
     mode = "disabled"
     """
-    with pytest.raises(cageforge.CageforgePermissionError) as caught:
-        cageforge.Cageforge.from_toml(toml, context=context)
+    with cageforge.Cageforge.from_toml(toml, context=context) as sandbox, pytest.raises(cageforge.CageforgePermissionError) as caught:
+        sandbox.launch()
     diagnostic = caught.value.diagnostic_json
     assert diagnostic is not None
     assert json.loads(diagnostic) == {

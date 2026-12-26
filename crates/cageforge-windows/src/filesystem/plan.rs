@@ -31,6 +31,7 @@ pub(crate) struct FilesystemPlan {
     targets: Vec<FilesystemPlanTarget>,
     missing: Vec<MissingFilesystemTarget>,
     profile_anchor: PathBuf,
+    independent_reads: bool,
 }
 
 struct FilesystemPlanCollector<'scope, 'request, B: SandboxBackend> {
@@ -189,17 +190,77 @@ impl FilesystemPlan {
         for layer in lowering.layers() {
             collector.collect_layer(layer)?;
         }
+        let mut has_glob = false;
         for scan in lowering.glob_scans(context) {
+            has_glob = true;
             collector.collect_glob(&scan)?;
         }
         let opened = std::mem::take(&mut collector.opened);
-        let plan = collector.finish()?;
+        let mut plan = collector.finish()?;
+        plan.independent_reads = !has_glob && plan.plain_read_directories();
         if let Some(scopes) = cache
             && scopes.0.get().is_none()
         {
             let _ = scopes.0.set((context.clone(), opened));
         }
         Ok(plan)
+    }
+
+    // A per-root allow must never survive a new exclusion. Mixed policies,
+    // unresolved boundaries and overlapping or aliased scopes keep the
+    // complete policy SID and take the ordinary verification path.
+    fn plain_read_directories(&self) -> bool {
+        if !self.missing.is_empty() {
+            return false;
+        }
+        let mut roots = Vec::<&ValidatedPath>::new();
+        for target in &self.targets {
+            if target.access == FilesystemPlanAccess::PlatformReadRoot {
+                continue;
+            }
+            let path = &target.path;
+            if roots.len() >= crate::runner::protocol::MAX_FILE_TAGS
+                || target.access != FilesystemPlanAccess::ReadRoot
+                || target.origins.glob
+                || target.origins.read_only
+                || target.origins.protected
+                || !path.is_fixed_directory()
+                || roots.iter().any(|prior| {
+                    prior.identity() == path.identity()
+                        || cageforge_path::is_within(path.final_path(), prior.final_path())
+                        || cageforge_path::is_within(prior.final_path(), path.final_path())
+                })
+            {
+                return false;
+            }
+            roots.push(path);
+        }
+        !roots.is_empty()
+    }
+
+    pub(crate) fn read_packages(&self) -> impl Iterator<Item = (NativePathKey, String)> + '_ {
+        self.targets
+            .iter()
+            .filter(|target| {
+                self.independent_reads && target.access == FilesystemPlanAccess::ReadRoot
+            })
+            .map(|target| {
+                let path = &target.path;
+                let mut hash = Sha256::new();
+                hash.update(b"cageforge-windows-read-tree-v1\0");
+                hash.update(path.identity().volume_serial_number().to_le_bytes());
+                hash.update(path.identity().file_id());
+                for unit in canonical_path_units(path.final_path()) {
+                    hash.update(unit.to_le_bytes());
+                }
+                (
+                    NativePathKey::new(path.final_path()),
+                    hash.finalize()
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect(),
+                )
+            })
     }
 
     pub(crate) fn profile_sha256(&self) -> &str {
@@ -578,6 +639,7 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
             targets,
             missing,
             profile_anchor,
+            independent_reads: false,
         })
     }
 

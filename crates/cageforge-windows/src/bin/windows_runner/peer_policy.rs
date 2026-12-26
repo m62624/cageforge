@@ -37,23 +37,32 @@ impl Push for Version {
     }
 }
 
-fn valid_launch_tags(desktop: &str, file: &str) -> bool {
+fn file_names(desktop: &str, files: &[String]) -> Option<String> {
     let valid = |tag: &str| tag.len() == 32 && tag.bytes().all(|b| b.is_ascii_hexdigit());
-    desktop.strip_prefix("Cageforge-").is_some_and(valid) && valid(file)
+    if !desktop.strip_prefix("Cageforge-").is_some_and(valid)
+        || files.is_empty()
+        || files.len() > crate::runner_protocol::MAX_FILE_TAGS
+        || !files.iter().all(|file| valid(file))
+    {
+        return None;
+    }
+    Some(
+        files
+            .iter()
+            .map(|file| format!("Cageforge-Files-{file}"))
+            .collect::<Vec<_>>()
+            .join(","),
+    )
 }
 
 pub(super) fn unrestricted_policy(
     desktop: &str,
-    file_tag: &str,
+    file_tags: &[String],
     volume_sync: &str,
 ) -> Option<Vec<u8>> {
-    if !valid_launch_tags(desktop, file_tag) {
-        return None;
-    }
+    let files = file_names(desktop, file_tags)?;
     let mut builder = FlatBufferBuilder::with_capacity(256);
-    let caps = builder.create_string(&format!(
-        "internetClient,{desktop},Cageforge-Files-{file_tag},{volume_sync}"
-    ));
+    let caps = builder.create_string(&format!("internetClient,{desktop},{files},{volume_sync}"));
     let table = builder.start_table();
     builder.push_slot(schema::DEFAULT_ACTION, 1i8, 0);
     let egress = builder.end_table(table);
@@ -77,11 +86,11 @@ pub(super) fn named_peer_policy(
     peer: &str,
     port: NonZeroU16,
     desktop: &str,
-    file_tag: &str,
+    file_tags: &[String],
     volume_sync: &str,
 ) -> Option<Vec<u8>> {
-    if !valid_launch_tags(desktop, file_tag)
-        || !peer.starts_with("Cageforge.")
+    let files = file_names(desktop, file_tags)?;
+    if !peer.starts_with("Cageforge.")
         || peer.len() > 64
         || !peer
             .bytes()
@@ -91,7 +100,7 @@ pub(super) fn named_peer_policy(
     }
     let mut builder = FlatBufferBuilder::with_capacity(256);
     let capabilities = builder.create_string(&format!(
-        "privateNetworkClientServer,{desktop},Cageforge-Files-{file_tag},{volume_sync}"
+        "privateNetworkClientServer,{desktop},{files},{volume_sync}"
     ));
     let name = builder.create_string(peer);
     let address = builder.create_string(&format!("http://127.0.0.1:{port}"));

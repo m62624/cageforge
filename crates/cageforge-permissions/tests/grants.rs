@@ -32,7 +32,9 @@ fn request_with_id(tool_id: &str) -> PermissionRequest {
 fn subset_grants_are_bound_to_request() {
     let request = request();
     let authority = GrantAuthority::new();
-    let grant = authority.approve(&request);
+    let grant = authority
+        .approve(&request, PermissionScope::Session)
+        .unwrap();
     assert!(grant.matches(&request));
     let changed = PermissionRequest::new(
         "other",
@@ -55,14 +57,17 @@ fn escalation_has_a_new_identity_and_retains_base_capabilities() {
     let escalation = PermissionEscalationRequest::new(
         base.clone(),
         additional.clone(),
-        "download an approved artifact",
+        Some("download an approved artifact"),
     )
     .unwrap();
     assert_ne!(base.grant_id(), escalation.grant_id());
     assert_eq!(escalation.additional(), &additional);
 
     let grant = GrantAuthority::new()
-        .approve_escalation(&escalation, additional, PermissionScope::Session, None)
+        .approve(
+            escalation.narrow(additional).unwrap(),
+            PermissionScope::Session,
+        )
         .unwrap();
     assert!(grant.matches(escalation.request()));
     assert!(
@@ -74,10 +79,48 @@ fn escalation_has_a_new_identity_and_retains_base_capabilities() {
 }
 
 #[test]
+fn optional_reason_never_selects_an_authority_or_changes_its_identity() {
+    let additional =
+        PermissionSet::new().with_network(NetworkCapability::new("example.com").unwrap());
+    let build = |text| PermissionEscalationRequest::new(request(), additional.clone(), text);
+    let id = build(None).unwrap().grant_id();
+    for text in [None, Some(""), Some("   ")] {
+        let plan = build(text).unwrap();
+        assert_eq!(plan.reason(), None);
+        assert_eq!(plan.grant_id(), id);
+        assert!(serde_json::to_value(plan).unwrap().get("reason").is_none());
+    }
+    let limit = "я".repeat(160);
+    let padded = format!(" {limit} ");
+    let plan = build(Some(&padded)).unwrap();
+    assert_eq!(plan.reason(), Some(limit.as_str()));
+    assert_eq!(plan.grant_id(), id);
+    for bad in [
+        "\n",
+        "a\r",
+        "\t",
+        "\0",
+        "\u{2028}",
+        "\u{202e}",
+        "\u{2066}",
+        &"я".repeat(161),
+    ] {
+        assert!(matches!(
+            build(Some(bad)),
+            Err(PermissionError::InvalidEscalationReason)
+        ));
+    }
+}
+
+#[test]
 fn escalation_rejects_a_request_without_new_capabilities() {
     let base = request();
     assert!(matches!(
-        PermissionEscalationRequest::new(base.clone(), base.capabilities().clone(), "nothing new",),
+        PermissionEscalationRequest::new(
+            base.clone(),
+            base.capabilities().clone(),
+            Some("nothing new"),
+        ),
         Err(PermissionError::EmptyEscalation)
     ));
 }
@@ -106,12 +149,7 @@ fn store_loads_and_indexes_grants() {
     let store = PermissionStore::open(&path).unwrap();
     let request = request();
     let grant = GrantAuthority::new()
-        .approve_with(
-            &request,
-            request.capabilities().clone(),
-            PermissionScope::Persistent,
-            None,
-        )
+        .approve(&request, PermissionScope::Persistent)
         .unwrap();
     store.put(&grant, &request).unwrap();
     let reopened = PermissionStore::open(&path).unwrap();
@@ -132,7 +170,9 @@ fn store_rejects_nonpersistent_grants_without_creating_a_file() {
     let path = directory.path().join("permissions.json");
     let store = PermissionStore::open(&path).unwrap();
     let request = request();
-    let grant = GrantAuthority::new().approve(&request);
+    let grant = GrantAuthority::new()
+        .approve(&request, PermissionScope::Session)
+        .unwrap();
 
     assert!(matches!(
         store.put(&grant, &request),
@@ -150,12 +190,7 @@ fn get_refreshes_a_store_opened_by_another_host_instance() {
     let reader = PermissionStore::open(&path).unwrap();
     let request = request();
     let grant = GrantAuthority::new()
-        .approve_with(
-            &request,
-            request.capabilities().clone(),
-            PermissionScope::Persistent,
-            None,
-        )
+        .approve(&request, PermissionScope::Persistent)
         .unwrap();
 
     writer.put(&grant, &request).unwrap();
@@ -175,12 +210,7 @@ fn concurrent_writers_preserve_a_thousand_indexed_records() {
             for offset in 0..250 {
                 let request = request_with_id(&format!("tool-{worker}-{offset}"));
                 let grant = GrantAuthority::new()
-                    .approve_with(
-                        &request,
-                        request.capabilities().clone(),
-                        PermissionScope::Persistent,
-                        None,
-                    )
+                    .approve(&request, PermissionScope::Persistent)
                     .unwrap();
                 store.put(&grant, &request).unwrap();
             }
@@ -206,12 +236,7 @@ fn listing_is_bounded_and_cursor_continues_the_same_snapshot() {
     for id in ["tool-a", "tool-b", "tool-c"] {
         let request = request_with_id(id);
         let grant = GrantAuthority::new()
-            .approve_with(
-                &request,
-                request.capabilities().clone(),
-                PermissionScope::Persistent,
-                None,
-            )
+            .approve(&request, PermissionScope::Persistent)
             .unwrap();
         store.put(&grant, &request).unwrap();
     }
@@ -236,12 +261,7 @@ fn changed_store_rejects_an_old_listing_cursor() {
     for id in ["tool-a", "tool-b"] {
         let request = request_with_id(id);
         let grant = GrantAuthority::new()
-            .approve_with(
-                &request,
-                request.capabilities().clone(),
-                PermissionScope::Persistent,
-                None,
-            )
+            .approve(&request, PermissionScope::Persistent)
             .unwrap();
         store.put(&grant, &request).unwrap();
     }
@@ -252,12 +272,7 @@ fn changed_store_rejects_an_old_listing_cursor() {
 
     let request = request_with_id("tool-c");
     let grant = GrantAuthority::new()
-        .approve_with(
-            &request,
-            request.capabilities().clone(),
-            PermissionScope::Persistent,
-            None,
-        )
+        .approve(&request, PermissionScope::Persistent)
         .unwrap();
     store.put(&grant, &request).unwrap();
 
@@ -276,12 +291,7 @@ fn revoke_removes_one_grant_and_retains_the_store() {
     let second_request = request_with_id("tool-b");
     for request in [&first_request, &second_request] {
         let grant = GrantAuthority::new()
-            .approve_with(
-                request,
-                request.capabilities().clone(),
-                PermissionScope::Persistent,
-                None,
-            )
+            .approve(request, PermissionScope::Persistent)
             .unwrap();
         store.put(&grant, request).unwrap();
     }
@@ -306,12 +316,7 @@ fn deleting_the_store_does_not_resurrect_cached_grants() {
     let store = PermissionStore::open(&path).unwrap();
     let request = request();
     let grant = GrantAuthority::new()
-        .approve_with(
-            &request,
-            request.capabilities().clone(),
-            PermissionScope::Persistent,
-            None,
-        )
+        .approve(&request, PermissionScope::Persistent)
         .unwrap();
     store.put(&grant, &request).unwrap();
     assert!(store.get(&request).unwrap().is_some());

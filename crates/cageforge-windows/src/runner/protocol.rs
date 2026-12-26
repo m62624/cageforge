@@ -12,7 +12,8 @@ pub(crate) const STDIN_NAME: &str = "stdin";
 pub(crate) const STDOUT_NAME: &str = "stdout";
 pub(crate) const STDERR_NAME: &str = "stderr";
 
-pub(crate) const RUNNER_PROTOCOL_VERSION: u32 = 3;
+pub(crate) const RUNNER_PROTOCOL_VERSION: u32 = 4;
+pub(crate) const MAX_FILE_TAGS: usize = 32;
 pub(crate) const MAX_RUNNER_FRAME_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -88,6 +89,7 @@ pub(crate) struct RunnerSpawnRequest {
     pub(crate) working_directory: Vec<u16>,
     pub(crate) environment_block: Vec<u16>,
     pub(crate) package_tag: String,
+    pub(crate) file_tags: Vec<String>,
     pub(crate) capability_sids: Vec<String>,
     pub(crate) proxy: Option<RunnerProxyRoute>,
     pub(crate) account: RunnerAccount,
@@ -396,6 +398,7 @@ mod tests {
             working_directory: r"C:\workspace".encode_utf16().collect(),
             environment_block: "Path=value\0\0".encode_utf16().collect(),
             package_tag: "0".repeat(32),
+            file_tags: Vec::new(),
             capability_sids: vec!["S-1-5-21-1-2-3-4".to_string()],
             proxy: Some(RunnerProxyRoute {
                 sid: "S-1-5-21-5-6-7-8".into(),

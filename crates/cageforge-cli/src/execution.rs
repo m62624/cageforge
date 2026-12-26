@@ -285,7 +285,7 @@ fn execute_run(
         return Err(CliError::InvalidOptions);
     }
     let platform = cageforge::PlatformId::current().map_err(cageforge::PreflightError::from)?;
-    let (runtime, source, digest) = if let Some(path) = &args.config {
+    let (runtime, source) = if let Some(path) = &args.config {
         // Enforce this at the adapter boundary as well as in clap. Embedders
         // can construct RunArgs directly without using the process parser.
         if crate::inspection::has_overrides(&args) {
@@ -319,9 +319,7 @@ fn execute_run(
         let runtime = observe(&mut trace, TraceOperation::ComposePolicy, || {
             Sandbox::from_profile(&profile, &cwd, None)
         })?;
-        let digest = (profile.approval().mode() == PermissionMode::Preflight)
-            .then(|| config.source_fingerprint(cageforge::sha256_digest));
-        (runtime, Some(profile), digest)
+        (runtime, Some(profile))
     } else {
         if args.profile.is_some() {
             return Err(CliError::InvalidOptions);
@@ -329,7 +327,7 @@ fn execute_run(
         let runtime = observe(&mut trace, TraceOperation::ComposePolicy, || {
             crate::inspection::builtin(&args)
         })?;
-        (runtime, None, None)
+        (runtime, None)
     };
     let mut argv = args.command;
     let missing = argv.is_empty() && runtime.template().is_none();
@@ -352,8 +350,40 @@ fn execute_run(
     {
         return Err(cageforge::WindowsBackendError::MxcGlobUnsupported.into());
     }
+    let settings = launch.approval();
+    let preflight = matches!(
+        settings.mode(),
+        PermissionMode::Preflight | PermissionMode::PreflightAndOnDemand
+    );
+    let additions = !args.request_read.is_empty()
+        || !args.request_read_write.is_empty()
+        || !args.request_net.is_empty();
+    let request = if additions || preflight {
+        let mut request = launch
+            .clone()
+            .request()
+            .paths(args.request_read, cageforge::Access::Read)
+            .paths(args.request_read_write, cageforge::Access::ReadWrite);
+        for domain in args.request_net {
+            request = request.net(domain);
+        }
+        if let Some(reason) = args.reason {
+            request = request.reason(reason);
+        }
+        Some(request.build()?)
+    } else if args.reason.is_some() {
+        return Err(CliError::InvalidOptions);
+    } else {
+        None
+    };
     if action == Action::Explain {
-        return crate::inspection::explain(&launch, missing, source.as_ref(), presentation);
+        return crate::inspection::explain(
+            &launch,
+            request.as_ref(),
+            missing,
+            source.as_ref(),
+            presentation,
+        );
     }
     let source = source.map(|s| {
         s.source_context().clone().with_command(
@@ -365,78 +395,72 @@ fn execute_run(
                 .into_owned(),
         )
     });
-    let settings = launch.approval();
-    if !matches!(
-        settings.mode(),
-        PermissionMode::Disabled | PermissionMode::Preflight
-    ) {
-        return Err(cageforge::PreflightError::UnsupportedMode(settings.mode()).into());
-    }
     if action == Action::Check {
-        return crate::inspection::check(&launch, missing, presentation).map_err(|error| {
-            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-            if let Some(source) = source {
-                return enrich_native_error(source, error);
-            }
-            error
-        });
-    }
-    let approval = if let Some(digest) = digest {
-        let executable_bytes = std::fs::read(std::env::current_exe()?)?;
-        let identity = cageforge::PreflightIdentity::new(
-            crate::CLI_NAME,
-            env!("CARGO_PKG_VERSION"),
-            cageforge::sha256_digest(&executable_bytes),
-            digest,
-            platform,
-            std::env::consts::ARCH,
-        );
-        let plan = launch.preflight(identity.clone())?;
-        let store_path = permission_store_path(args.permission_store.as_deref())?;
-        let store = cageforge::PermissionStore::open(store_path)?;
-        let grant = match store.get(plan.request())? {
-            Some(grant) => grant,
-            None => {
-                if args.approve
-                    || prompt_for_approval(plan.request(), settings.timeout_ms(), presentation)?
-                {
-                    let scope = match settings.persistence() {
-                        cageforge::ApprovalPersistence::Launch => {
-                            cageforge::PermissionScope::Launch
-                        }
-                        cageforge::ApprovalPersistence::Session => {
-                            cageforge::PermissionScope::Session
-                        }
-                        cageforge::ApprovalPersistence::Persistent => {
-                            cageforge::PermissionScope::Persistent
-                        }
-                    };
-                    let grant = cageforge::GrantAuthority::new()
-                        .approve_with(
-                            plan.request(),
-                            plan.request().capabilities().clone(),
-                            scope,
-                            None,
-                        )
-                        .map_err(cageforge::PreflightError::from)?;
-                    if scope == cageforge::PermissionScope::Persistent {
-                        store.put(&grant, plan.request())?;
-                    }
-                    grant
-                } else {
-                    return Err(CliError::PermissionDenied);
+        return crate::inspection::check(&launch, request.as_ref(), missing, presentation).map_err(
+            |error| {
+                #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+                if let Some(source) = source {
+                    return enrich_native_error(source, error);
                 }
-            }
-        };
-        Some((identity, grant))
+                error
+            },
+        );
+    }
+    let launch = if let Some(request) = request {
+        authorize_command(
+            request,
+            settings,
+            args.approve,
+            args.permission_store.as_deref(),
+            presentation,
+        )?
+    } else {
+        launch.into_authorized()?
+    };
+    let invocation = Invocation { launch, source };
+    execute_native(invocation, trace, presentation)
+}
+
+#[cfg(feature = "config")]
+fn authorize_command(
+    request: cageforge::LaunchRequest,
+    settings: cageforge::ApprovalConfig,
+    approve_base: bool,
+    path: Option<&Path>,
+    presentation: &Presentation,
+) -> Result<cageforge::AuthorizedLaunch, CliError> {
+    use cageforge::{ApprovalPersistence, GrantAuthority, PermissionScope, PermissionStore};
+    let additions = !request.additional().is_empty();
+    let persistent = settings.persistence() == ApprovalPersistence::Persistent;
+    let store = if persistent && request.can_remember() {
+        Some(PermissionStore::open(permission_store_path(path)?)?)
     } else {
         None
     };
-    let invocation = Invocation {
-        launch: launch.into_authorized(approval)?,
-        source,
+    if let Some(store) = &store
+        && let Some(grant) = store.get(&request)?
+    {
+        return Ok(request.authorize(grant)?);
+    }
+    // A CLI invocation does not own a lasting session. Store an exact
+    // decision only if the host explicitly selected a store and policy.
+    let scope = if store.is_some() && path.is_some() {
+        PermissionScope::Persistent
+    } else {
+        PermissionScope::Launch
     };
-    execute_native(invocation, trace, presentation)
+    if (additions || !approve_base)
+        && !prompt_for_approval(&request, scope, settings.timeout_ms(), presentation)?
+    {
+        return Err(CliError::PermissionDenied);
+    }
+    let grant = GrantAuthority::new().approve(&request, scope)?;
+    if scope == PermissionScope::Persistent
+        && let Some(store) = &store
+    {
+        store.put(&grant, &request)?;
+    }
+    Ok(request.authorize(grant)?)
 }
 
 #[cfg(feature = "config")]
@@ -515,7 +539,8 @@ fn store_path_in(state_directory: PathBuf) -> PathBuf {
 
 #[cfg(feature = "config")]
 fn prompt_for_approval(
-    request: &cageforge::PermissionRequest,
+    review: &cageforge::LaunchRequest,
+    scope: cageforge::PermissionScope,
     timeout_ms: u64,
     presentation: &Presentation,
 ) -> Result<bool, CliError> {
@@ -523,6 +548,7 @@ fn prompt_for_approval(
         return Err(CliError::PermissionApprovalUnavailable);
     }
     let mut stderr = presentation.terminal_stderr().lock();
+    let request = review.permissions();
     writeln!(
         stderr,
         "{} for {} {} on {}:",
@@ -531,19 +557,27 @@ fn prompt_for_approval(
         request.tool_version(),
         request.platform()
     )?;
+    writeln!(stderr, "  scope: {scope:?}")?;
+    writeln!(
+        stderr,
+        "  command: {:?} {:?}",
+        review.command().command().program(),
+        review.command().command().args()
+    )?;
+    crate::inspection::describe_request(&mut stderr, review)?;
     for capability in request.capabilities().filesystem() {
         writeln!(
             stderr,
-            "  filesystem {:?}: {}",
+            "  filesystem {:?}: {:?}",
             capability.operation(),
             capability.path()
         )?;
     }
     for capability in request.capabilities().network() {
-        writeln!(stderr, "  network: {}", capability.endpoint())?;
+        writeln!(stderr, "  network: {:?}", capability.endpoint())?;
     }
     for capability in request.capabilities().child_processes() {
-        writeln!(stderr, "  child process: {}", capability.program())?;
+        writeln!(stderr, "  child process: {:?}", capability.program())?;
     }
     write!(
         stderr,
