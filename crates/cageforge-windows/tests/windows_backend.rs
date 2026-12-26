@@ -3320,7 +3320,11 @@ fn uninstall_does_not_propagate_the_parent_acl_into_a_replaced_cache() {
     // Model a cache built elsewhere with a private, unprotected DACL. Moving
     // the tree on the same volume preserves the explicit permissions.
     let output = Command::new(POWERSHELL_COMMAND)
-        .args(["-NoProfile", "-NonInteractive", "-Command", r#"
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            r#"
             $ErrorActionPreference = 'Stop'
             $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
             $base = Get-Item -LiteralPath $env:STAGING
@@ -3343,9 +3347,10 @@ fn uninstall_does_not_propagate_the_parent_acl_into_a_replaced_cache() {
                 }
                 $acl.SetOwner($owner)
                 $item.SetAccessControl($acl)
-                if ((Get-Acl -LiteralPath $path).AreAccessRulesProtected) {throw 'protected fixture'}
+                if ($item.GetAccessControl().AreAccessRulesProtected) {throw 'protected fixture'}
             }
-        "#])
+        "#,
+        ])
         .env("STAGING", staging.path())
         .output()
         .unwrap();
