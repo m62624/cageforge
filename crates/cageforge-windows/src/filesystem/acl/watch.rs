@@ -233,6 +233,40 @@ impl Cursor {
     }
 }
 
+#[allow(unsafe_code)]
+impl Notification {
+    fn start(path: &ValidatedPath) -> Option<Self> {
+        let name = path
+            .final_path()
+            .as_os_str()
+            .encode_wide()
+            .chain([0])
+            .collect::<Vec<_>>();
+        let mask = FILE_NOTIFY_CHANGE_ATTRIBUTES
+            | FILE_NOTIFY_CHANGE_SECURITY
+            | FILE_NOTIFY_CHANGE_FILE_NAME
+            | FILE_NOTIFY_CHANGE_DIR_NAME;
+        // SAFETY: a pinned, verified, NUL-terminated local directory path.
+        let raw = unsafe { FindFirstChangeNotificationW(name.as_ptr(), 1, mask) };
+        (!raw.is_null() && raw != INVALID_HANDLE_VALUE).then(|| Self(raw as usize))
+    }
+
+    fn quiet(&self) -> bool {
+        // SAFETY: this unique owner keeps the wait handle live until drop.
+        unsafe { WaitForSingleObject(self.0 as _, 0) == WAIT_TIMEOUT }
+    }
+}
+
+#[allow(unsafe_code)]
+impl Drop for Notification {
+    fn drop(&mut self) {
+        // SAFETY: one successful FindFirstChangeNotificationW, one close.
+        unsafe {
+            FindCloseChangeNotification(self.0 as _);
+        }
+    }
+}
+
 fn unrelated(mut events: &[u8], directories: &[u64]) -> bool {
     while !events.is_empty() {
         let Some((size, _)) = events.split_first_chunk::<4>() else {
@@ -295,40 +329,6 @@ fn journal_volume(path: &ValidatedPath) -> Option<File> {
         return None;
     }
     path.journal_reader()
-}
-
-#[allow(unsafe_code)]
-impl Notification {
-    fn start(path: &ValidatedPath) -> Option<Self> {
-        let name = path
-            .final_path()
-            .as_os_str()
-            .encode_wide()
-            .chain([0])
-            .collect::<Vec<_>>();
-        let mask = FILE_NOTIFY_CHANGE_ATTRIBUTES
-            | FILE_NOTIFY_CHANGE_SECURITY
-            | FILE_NOTIFY_CHANGE_FILE_NAME
-            | FILE_NOTIFY_CHANGE_DIR_NAME;
-        // SAFETY: a pinned, verified, NUL-terminated local directory path.
-        let raw = unsafe { FindFirstChangeNotificationW(name.as_ptr(), 1, mask) };
-        (!raw.is_null() && raw != INVALID_HANDLE_VALUE).then(|| Self(raw as usize))
-    }
-
-    fn quiet(&self) -> bool {
-        // SAFETY: this unique owner keeps the wait handle live until drop.
-        unsafe { WaitForSingleObject(self.0 as _, 0) == WAIT_TIMEOUT }
-    }
-}
-
-#[allow(unsafe_code)]
-impl Drop for Notification {
-    fn drop(&mut self) {
-        // SAFETY: one successful FindFirstChangeNotificationW, one close.
-        unsafe {
-            FindCloseChangeNotification(self.0 as _);
-        }
-    }
 }
 
 #[cfg(test)]

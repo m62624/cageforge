@@ -13,68 +13,6 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 
-/// Read-only files for the system runtime. A custom list replaces both built-in sets.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum SystemPaths {
-    /// Use the minimum runtime for the platform.
-    Minimal,
-    /// Include system tools and libraries.
-    #[default]
-    Standard,
-    /// Use only these absolute paths, subject to mandatory OS requirements.
-    Custom(Vec<PathBuf>),
-}
-
-/// Lifetime of a writable scratch directory.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Temp {
-    /// Do not add any temporary directory to the policy.
-    #[default]
-    Disabled,
-    /// Create a directory for one session or one standalone execution.
-    /// Programs must use TEMP, TMP or TMPDIR. This does not grant the whole host temp path.
-    /// MXC requires explicit OS socket access for this writable directory.
-    /// Use ACL for Proxy with private storage. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
-    Private,
-}
-
-/// Windows execution engine chosen before validating the request.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum WindowsBackendMode {
-    /// Use [MXC](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) when available. Otherwise use ACL.
-    /// A rejected policy stops the launch. Auto never retries it with ACL.
-    #[default]
-    Auto,
-    /// Run a [ProcessContainer](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) as the current user.
-    /// Use exact paths. Only the command process can use MXC Proxy, which requires setup.
-    Mxc,
-    /// Use two installed accounts and the ACL journal. Supports globs and child proxy clients.
-    ///
-    /// **Warning:** Large projects can start more slowly than with MXC.
-    /// See [ACL setup and warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
-    Acl,
-}
-
-impl SystemPaths {
-    /// Collect individual paths without splitting their contents.
-    /// The host validates each path when it binds the configuration.
-    pub fn custom(paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Self {
-        Self::Custom(paths.into_iter().map(|p| p.as_ref().to_owned()).collect())
-    }
-}
-
-impl WindowsBackendMode {
-    /// Parse a Windows backend name from a CLI or binding.
-    pub fn named(name: &str) -> Option<Self> {
-        match name {
-            "auto" => Some(Self::Auto),
-            "acl" => Some(Self::Acl),
-            "mxc" => Some(Self::Mxc),
-            _ => None,
-        }
-    }
-}
-
 /// Runtime paths needed to resolve platform-independent policy selectors.
 ///
 /// The context is supplied by a harness or a platform backend. Constructing it
@@ -93,6 +31,48 @@ pub struct PathResolutionContext {
     tmpdir: Option<PathBuf>,
     slash_tmp: Option<PathBuf>,
     current_directory: Option<PathBuf>,
+}
+
+/// Lifetime of a writable scratch directory.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Temp {
+    /// Do not add any temporary directory to the policy.
+    #[default]
+    Disabled,
+    /// Create a directory for one session or one standalone execution.
+    /// Programs must use TEMP, TMP or TMPDIR. This does not grant the whole host temp path.
+    /// MXC requires explicit OS socket access for this writable directory.
+    /// Use ACL for Proxy with private storage. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+    Private,
+}
+
+/// Read-only files for the system runtime. A custom list replaces both built-in sets.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SystemPaths {
+    /// Use the minimum runtime for the platform.
+    Minimal,
+    /// Include system tools and libraries.
+    #[default]
+    Standard,
+    /// Use only these absolute paths, subject to mandatory OS requirements.
+    Custom(Vec<PathBuf>),
+}
+
+/// Windows execution engine chosen before validating the request.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WindowsBackendMode {
+    /// Use [MXC](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) when available. Otherwise use ACL.
+    /// A rejected policy stops the launch. Auto never retries it with ACL.
+    #[default]
+    Auto,
+    /// Run a [ProcessContainer](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) as the current user.
+    /// Use exact paths. Only the command process can use MXC Proxy, which requires setup.
+    Mxc,
+    /// Use two installed accounts and the ACL journal. Supports globs and child proxy clients.
+    ///
+    /// **Warning:** Large projects can start more slowly than with MXC.
+    /// See [ACL setup and warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
+    Acl,
 }
 
 impl PathResolutionContext {
@@ -226,6 +206,26 @@ impl PathResolutionContext {
     /// values and for commands that inherit their cwd.
     pub fn current_directory(&self) -> Option<&Path> {
         self.current_directory.as_deref()
+    }
+}
+
+impl SystemPaths {
+    /// Collect individual paths without splitting their contents.
+    /// The host validates each path when it binds the configuration.
+    pub fn custom(paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Self {
+        Self::Custom(paths.into_iter().map(|p| p.as_ref().to_owned()).collect())
+    }
+}
+
+impl WindowsBackendMode {
+    /// Parse a Windows backend name from a CLI or binding.
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "auto" => Some(Self::Auto),
+            "acl" => Some(Self::Acl),
+            "mxc" => Some(Self::Mxc),
+            _ => None,
+        }
     }
 }
 

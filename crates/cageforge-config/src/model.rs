@@ -65,22 +65,6 @@ pub(crate) struct RawPlatformProfile {
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
-pub(crate) struct RawFilesystem {
-    pub(crate) mode: Option<RawFilesystemMode>,
-    #[schemars(range(min = 1))]
-    pub(crate) glob_scan_max_depth: Option<usize>,
-    #[serde(default)]
-    pub(crate) additional_protected_paths: Vec<String>,
-    pub(crate) security: Option<RawFilesystemSecurity>,
-    #[serde(default)]
-    pub(crate) paths: Vec<RawFilesystemRule>,
-    pub(crate) system: Option<RawSystemPaths>,
-    pub(crate) temp: Option<RawTemp>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
 pub(crate) struct RawNetwork {
     pub(crate) mode: Option<RawNetworkMode>,
     pub(crate) domain_mode: Option<RawDomainMode>,
@@ -93,17 +77,20 @@ pub(crate) struct RawNetwork {
     pub(crate) unix_sockets: Vec<RawUnixSocketRule>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
-pub(crate) struct RawFilesystemRule {
-    pub(crate) path: Option<String>,
-    pub(crate) glob: Option<String>,
+pub(crate) struct RawFilesystem {
+    pub(crate) mode: Option<RawFilesystemMode>,
+    #[schemars(range(min = 1))]
+    pub(crate) glob_scan_max_depth: Option<usize>,
     #[serde(default)]
-    pub(crate) access: RawAccessMode,
-    pub(crate) missing_path: Option<RawMissingPathBehavior>,
+    pub(crate) additional_protected_paths: Vec<String>,
+    pub(crate) security: Option<RawFilesystemSecurity>,
     #[serde(default)]
-    pub(crate) read_only_subpaths: Vec<String>,
+    pub(crate) paths: Vec<RawFilesystemRule>,
+    pub(crate) system: Option<RawSystemPaths>,
+    pub(crate) temp: Option<RawTemp>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
@@ -141,6 +128,19 @@ pub(crate) struct RawCommand {
     pub(crate) environment: Option<RawEnvironment>,
     pub(crate) stdio: Option<RawStdio>,
     pub(crate) timeout: Option<RawTimeout>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub(crate) struct RawFilesystemRule {
+    pub(crate) path: Option<String>,
+    pub(crate) glob: Option<String>,
+    #[serde(default)]
+    pub(crate) access: RawAccessMode,
+    pub(crate) missing_path: Option<RawMissingPathBehavior>,
+    #[serde(default)]
+    pub(crate) read_only_subpaths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
@@ -207,6 +207,13 @@ pub(crate) struct RawStdio {
 pub(crate) struct RawTimeout {
     pub(crate) mode: Option<RawTimeoutMode>,
     pub(crate) milliseconds: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub(crate) enum RawSystemPaths {
+    Builtin(RawSystemSet),
+    Custom(Vec<String>),
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq, Hash)]
@@ -325,13 +332,6 @@ pub(crate) enum RawWindowsBackend {
     Acl,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub(crate) enum RawSystemPaths {
-    Builtin(RawSystemSet),
-    Custom(Vec<String>),
-}
-
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum RawSystemSet {
@@ -344,25 +344,6 @@ pub(crate) enum RawSystemSet {
 pub(crate) enum RawTemp {
     Disabled,
     Private,
-}
-
-impl From<&RawSystemPaths> for cageforge_policy::SystemPaths {
-    fn from(value: &RawSystemPaths) -> Self {
-        match value {
-            RawSystemPaths::Builtin(RawSystemSet::Minimal) => Self::Minimal,
-            RawSystemPaths::Builtin(RawSystemSet::Standard) => Self::Standard,
-            RawSystemPaths::Custom(paths) => Self::custom(paths),
-        }
-    }
-}
-
-impl From<RawTemp> for cageforge_policy::Temp {
-    fn from(value: RawTemp) -> Self {
-        match value {
-            RawTemp::Private => Self::Private,
-            RawTemp::Disabled => Self::Disabled,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
@@ -395,5 +376,24 @@ impl RawProfile {
             .and_then(|id| self.platforms.get(&id))
             .and_then(|overlay| overlay.description.as_deref())
             .or(self.description.as_deref())
+    }
+}
+
+impl From<&RawSystemPaths> for cageforge_policy::SystemPaths {
+    fn from(value: &RawSystemPaths) -> Self {
+        match value {
+            RawSystemPaths::Builtin(RawSystemSet::Minimal) => Self::Minimal,
+            RawSystemPaths::Builtin(RawSystemSet::Standard) => Self::Standard,
+            RawSystemPaths::Custom(paths) => Self::custom(paths),
+        }
+    }
+}
+
+impl From<RawTemp> for cageforge_policy::Temp {
+    fn from(value: RawTemp) -> Self {
+        match value {
+            RawTemp::Private => Self::Private,
+            RawTemp::Disabled => Self::Disabled,
+        }
     }
 }

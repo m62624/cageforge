@@ -27,7 +27,11 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_READ_DATA, FILE_WRITE_DATA, SECURITY_IMPERSONATION, SECURITY_SQOS_PRESENT, SYNCHRONIZE,
 };
 use windows_sys::Win32::System::Pipes::{GetNamedPipeServerProcessId, PeekNamedPipe};
-use windows_sys::Win32::System::Services::*;
+use windows_sys::Win32::System::Services::{
+    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_HANDLE,
+    SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
+    SERVICE_START, SERVICE_STATUS_PROCESS, SERVICE_WIN32_OWN_PROCESS, StartServiceW,
+};
 use windows_sys::Win32::System::Threading::{GetProcessId, GetProcessTimes, OpenProcess};
 
 const POLL: Duration = Duration::from_millis(10);

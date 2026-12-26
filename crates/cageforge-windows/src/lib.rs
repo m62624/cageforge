@@ -37,6 +37,7 @@ mod psec;
 mod runner;
 mod setup;
 mod volume_acl;
+mod wfp_condition;
 mod win;
 
 pub(crate) use setup::pinned::file as setup_pinned_file;

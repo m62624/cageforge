@@ -11,6 +11,7 @@ use windows_sys::Win32::System::LibraryLoader::{
 pub(crate) struct SystemModule(HMODULE);
 
 pub(crate) type Create = unsafe extern "system" fn(*const c_void, u32, u32, *mut HANDLE) -> i32;
+
 pub(crate) type Close = unsafe extern "system" fn(HANDLE);
 
 impl SystemModule {

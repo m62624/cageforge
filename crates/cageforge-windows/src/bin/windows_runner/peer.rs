@@ -200,7 +200,15 @@ pub(super) fn supervise(
             CreateWellKnownSid, SE_SID, SID_AND_ATTRIBUTES,
             WinCapabilityPrivateNetworkClientServerSid,
         },
-        System::{SystemServices::SE_GROUP_ENABLED, Threading::*},
+        System::{
+            SystemServices::SE_GROUP_ENABLED,
+            Threading::{
+                CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
+                EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE,
+                PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, STARTUPINFOEXW,
+                UpdateProcThreadAttribute, WaitForSingleObject,
+            },
+        },
     };
     if !port_valid(port) || commands == events || commands == job || events == job || job == 0 {
         return Err(io::Error::other("invalid proxy startup arguments"));

@@ -22,10 +22,11 @@ use super::state::{
     storage::ProtectedDatabase,
 };
 
-/// Only sessions pin a cache key. The last session closes its slot.
-#[derive(Default)]
-pub(crate) struct SessionCache(Mutex<Weak<CacheKey>>);
-pub(crate) struct CacheKey;
+static CACHE: Mutex<VecDeque<Cached>> = Mutex::new(VecDeque::new());
+
+const CACHE_LIMIT: usize = 192 * 1024 * 1024;
+
+const MAX_IDLE: Duration = Duration::from_secs(60);
 
 struct Cached {
     owner: Weak<CacheKey>,
@@ -34,16 +35,16 @@ struct Cached {
     snapshot: LaunchSnapshot,
 }
 
-static CACHE: Mutex<VecDeque<Cached>> = Mutex::new(VecDeque::new());
-const CACHE_LIMIT: usize = 192 * 1024 * 1024;
-const MAX_IDLE: Duration = Duration::from_secs(60);
-
 pub(crate) struct LaunchSnapshot {
     file: (u32, u32, u32),
     digest: [u8; 32],
     header: CapabilityState,
     index: AclIndex,
 }
+
+/// Only sessions pin a cache key. The last session closes its slot.
+#[derive(Default)]
+pub(crate) struct SessionCache(Mutex<Weak<CacheKey>>);
 
 /// Objects are ordered by the database's serialized volume and file ID.
 /// Only touched rows acquire an owned path and descriptor pair.
@@ -59,6 +60,8 @@ pub(crate) struct AclIndex {
     proof: Option<((u32, u32, u32), [u8; 32])>,
 }
 
+pub(crate) struct CacheKey;
+
 enum DatabaseImage {
     Bytes(Vec<u8>),
     Digest([u8; 32]),
@@ -72,104 +75,6 @@ struct IndexedObject {
 }
 
 type Result<T> = std::result::Result<T, DatabaseError>;
-
-fn cache_budget(total: u64, available: u64) -> usize {
-    (total / 16).min(available / 8).min(CACHE_LIMIT as u64) as usize
-}
-
-#[allow(unsafe_code)]
-fn available_budget() -> usize {
-    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    let mut memory = MEMORYSTATUSEX {
-        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: Windows receives a writable structure with its exact byte length.
-    if unsafe { GlobalMemoryStatusEx(&mut memory) } == 0 {
-        return 0;
-    }
-    cache_budget(memory.ullTotalPhys, memory.ullAvailPhys)
-}
-
-impl SessionCache {
-    pub(crate) fn enter(&self) -> Arc<CacheKey> {
-        let mut key = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(pin) = key.upgrade() {
-            return pin;
-        }
-        let pin = Arc::new(CacheKey);
-        *key = Arc::downgrade(&pin);
-        pin
-    }
-
-    pub(crate) fn pin(&self) -> Option<Arc<CacheKey>> {
-        self.0.lock().ok()?.upgrade()
-    }
-}
-
-impl CacheKey {
-    pub(crate) fn take(self: &Arc<Self>) -> Option<LaunchSnapshot> {
-        let mut entries = CACHE.lock().ok()?;
-        let i = entries
-            .iter()
-            .position(|entry| std::ptr::eq(entry.owner.as_ptr(), self.as_ref()))?;
-        let hit = entries.remove(i)?;
-        drop(entries);
-        (hit.last.elapsed() <= MAX_IDLE).then_some(hit.snapshot)
-    }
-
-    pub(crate) fn put(self: &Arc<Self>, mut snapshot: LaunchSnapshot) {
-        let limit = available_budget();
-        let bytes = snapshot.fit(limit);
-        let mut retired = Vec::new();
-        let Ok(mut entries) = CACHE.lock() else {
-            return;
-        };
-        if let Some(i) = entries
-            .iter()
-            .position(|entry| std::ptr::eq(entry.owner.as_ptr(), self.as_ref()))
-        {
-            retired.extend(entries.remove(i));
-        }
-        let mut total = entries.iter().map(|e| e.bytes).sum::<usize>() + bytes.unwrap_or(0);
-        while total > limit || entries.front().is_some_and(|e| e.last.elapsed() > MAX_IDLE) {
-            let Some(entry) = entries.pop_front() else {
-                break;
-            };
-            total -= entry.bytes;
-            retired.push(entry);
-        }
-        let Some(bytes) = bytes else {
-            drop(entries);
-            return;
-        };
-        entries.push_back(Cached {
-            owner: Arc::downgrade(self),
-            last: Instant::now(),
-            bytes,
-            snapshot,
-        });
-        drop(entries);
-        drop(retired);
-    }
-}
-
-impl Drop for CacheKey {
-    fn drop(&mut self) {
-        if let Ok(mut entries) = CACHE.lock()
-            && let Some(i) = entries
-                .iter()
-                .position(|entry| std::ptr::eq(entry.owner.as_ptr(), self))
-        {
-            let retired = entries.remove(i);
-            drop(entries);
-            drop(retired);
-        }
-    }
-}
 
 impl LaunchSnapshot {
     pub(crate) fn read(db: &ProtectedDatabase) -> Result<Option<Self>> {
@@ -351,6 +256,25 @@ impl LaunchSnapshot {
     }
 }
 
+impl SessionCache {
+    pub(crate) fn enter(&self) -> Arc<CacheKey> {
+        let mut key = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(pin) = key.upgrade() {
+            return pin;
+        }
+        let pin = Arc::new(CacheKey);
+        *key = Arc::downgrade(&pin);
+        pin
+    }
+
+    pub(crate) fn pin(&self) -> Option<Arc<CacheKey>> {
+        self.0.lock().ok()?.upgrade()
+    }
+}
+
 impl AclIndex {
     pub(super) fn verification(&self) -> Option<((u32, u32, u32), [u8; 32])> {
         self.proof
@@ -424,6 +348,67 @@ impl AclIndex {
     }
 }
 
+impl CacheKey {
+    pub(crate) fn take(self: &Arc<Self>) -> Option<LaunchSnapshot> {
+        let mut entries = CACHE.lock().ok()?;
+        let i = entries
+            .iter()
+            .position(|entry| std::ptr::eq(entry.owner.as_ptr(), self.as_ref()))?;
+        let hit = entries.remove(i)?;
+        drop(entries);
+        (hit.last.elapsed() <= MAX_IDLE).then_some(hit.snapshot)
+    }
+
+    pub(crate) fn put(self: &Arc<Self>, mut snapshot: LaunchSnapshot) {
+        let limit = available_budget();
+        let bytes = snapshot.fit(limit);
+        let mut retired = Vec::new();
+        let Ok(mut entries) = CACHE.lock() else {
+            return;
+        };
+        if let Some(i) = entries
+            .iter()
+            .position(|entry| std::ptr::eq(entry.owner.as_ptr(), self.as_ref()))
+        {
+            retired.extend(entries.remove(i));
+        }
+        let mut total = entries.iter().map(|e| e.bytes).sum::<usize>() + bytes.unwrap_or(0);
+        while total > limit || entries.front().is_some_and(|e| e.last.elapsed() > MAX_IDLE) {
+            let Some(entry) = entries.pop_front() else {
+                break;
+            };
+            total -= entry.bytes;
+            retired.push(entry);
+        }
+        let Some(bytes) = bytes else {
+            drop(entries);
+            return;
+        };
+        entries.push_back(Cached {
+            owner: Arc::downgrade(self),
+            last: Instant::now(),
+            bytes,
+            snapshot,
+        });
+        drop(entries);
+        drop(retired);
+    }
+}
+
+impl Drop for CacheKey {
+    fn drop(&mut self) {
+        if let Ok(mut entries) = CACHE.lock()
+            && let Some(i) = entries
+                .iter()
+                .position(|entry| std::ptr::eq(entry.owner.as_ptr(), self))
+        {
+            let retired = entries.remove(i);
+            drop(entries);
+            drop(retired);
+        }
+    }
+}
+
 impl DatabaseImage {
     fn capture(db: &ProtectedDatabase) -> Option<Self> {
         // Bound the temporary copy too. Large or fragmented journals keep
@@ -487,6 +472,24 @@ impl IndexedObject {
             restore_parent: restore_parent.clone(),
         }
     }
+}
+
+fn cache_budget(total: u64, available: u64) -> usize {
+    (total / 16).min(available / 8).min(CACHE_LIMIT as u64) as usize
+}
+
+#[allow(unsafe_code)]
+fn available_budget() -> usize {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut memory = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Windows receives a writable structure with its exact byte length.
+    if unsafe { GlobalMemoryStatusEx(&mut memory) } == 0 {
+        return 0;
+    }
+    cache_budget(memory.ullTotalPhys, memory.ullAvailPhys)
 }
 
 #[cfg(test)]

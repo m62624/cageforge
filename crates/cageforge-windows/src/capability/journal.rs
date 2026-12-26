@@ -106,18 +106,6 @@ impl Record {
     }
 }
 
-pub(crate) fn digest(bytes: &[u8]) -> [u8; 32] {
-    Sha256::digest(bytes).into()
-}
-
-fn chained(previous: &[u8; 32], payload: &[u8]) -> [u8; 32] {
-    Sha256::new()
-        .chain_update(previous)
-        .chain_update(payload)
-        .finalize()
-        .into()
-}
-
 impl CapabilityState {
     pub(super) fn replay(bytes: &[u8]) -> Result<Self, CapabilityStateError> {
         let mut chunks = bytes.split(|b| *b == 0);
@@ -354,6 +342,18 @@ impl CapabilityState {
         }
         Ok(())
     }
+}
+
+pub(crate) fn digest(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
+fn chained(previous: &[u8; 32], payload: &[u8]) -> [u8; 32] {
+    Sha256::new()
+        .chain_update(previous)
+        .chain_update(payload)
+        .finalize()
+        .into()
 }
 
 fn hex(digest: &[u8; 32]) -> String {

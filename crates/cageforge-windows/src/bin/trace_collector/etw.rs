@@ -1,16 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Pair Kernel-File create and completion records by IRP within the active session.
-use super::authority::Scope;
-use cageforge_backend_api::WindowsFileOpen;
 use std::collections::HashMap;
 use std::io;
 use std::mem::{offset_of, size_of};
 use std::ptr;
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::{self, JoinHandle};
-use windows_sys::Win32::System::Diagnostics::Etw::*;
+
+use cageforge_backend_api::WindowsFileOpen;
+use windows_sys::Win32::System::Diagnostics::Etw::{
+    CONTROLTRACE_HANDLE, CloseTrace, ControlTraceW, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+    EVENT_RECORD, EVENT_TRACE_CONTROL_FLUSH, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW,
+    EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE, EnableTraceEx2, OpenTraceW,
+    PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, PROPERTY_DATA_DESCRIPTOR,
+    ProcessTrace, StartTraceW, TRACE_LEVEL_VERBOSE, TdhGetProperty, TdhGetPropertySize,
+    WNODE_FLAG_TRACED_GUID,
+};
 use windows_sys::core::{GUID, PCWSTR, w};
+
+use super::authority::Scope;
 
 const PROVIDER: GUID = GUID::from_u128(0xedd08927_9cc4_4e65_b970_c2560fb5c289);
 const MAX_PENDING: usize = 8192;

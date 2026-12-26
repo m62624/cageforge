@@ -30,6 +30,50 @@ struct Profile<'a> {
     path: PathBuf,
 }
 
+impl Profile<'_> {
+    #[allow(unsafe_code)]
+    fn remove(&self) -> NativeSetupResult<()> {
+        let sid = wide(&self.sid);
+        // Profile Service can finish unloading just after the runner exits.
+        // Do not force an unload or delete a profile still in use.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while hive_loaded(&sid)? {
+            if Instant::now() >= deadline {
+                return Err(failure("sandbox profile is still loaded", None));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if accounts::local_user_sid(self.name)?.as_ref() != Some(&self.sid)
+            || registered_path(&self.sid)?.as_ref() != Some(&self.path)
+        {
+            return Err(failure("sandbox profile changed during cleanup", None));
+        }
+        let _directory = crate::setup_pinned_file::open_with_options(
+            &self.path,
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            true,
+            true,
+        )
+        .map_err(|_| failure("cannot verify sandbox profile directory", None))?;
+        // Pass no path override. Only the local Windows registration for this SID is eligible.
+        if unsafe { DeleteProfileW(sid.as_ptr(), null(), null()) } == 0 {
+            return Err(failure(
+                "Windows could not remove the sandbox profile",
+                Some(unsafe { GetLastError() }),
+            ));
+        }
+        drop(_directory);
+        if registered_path(&self.sid)?.is_some() {
+            return Err(failure(
+                "Windows retained the sandbox profile registration",
+                None,
+            ));
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn remove(lease: &OwnerSetupLease, owner: &str) -> NativeSetupResult<()> {
     let names = ManagedAccountNames::for_owner(owner);
     let mut profiles = Vec::new();
@@ -74,50 +118,6 @@ pub(super) fn remove(lease: &OwnerSetupLease, owner: &str) -> NativeSetupResult<
         profile.remove()?;
     }
     Ok(())
-}
-
-impl Profile<'_> {
-    #[allow(unsafe_code)]
-    fn remove(&self) -> NativeSetupResult<()> {
-        let sid = wide(&self.sid);
-        // Profile Service can finish unloading just after the runner exits.
-        // Do not force an unload or delete a profile still in use.
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while hive_loaded(&sid)? {
-            if Instant::now() >= deadline {
-                return Err(failure("sandbox profile is still loaded", None));
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        if accounts::local_user_sid(self.name)?.as_ref() != Some(&self.sid)
-            || registered_path(&self.sid)?.as_ref() != Some(&self.path)
-        {
-            return Err(failure("sandbox profile changed during cleanup", None));
-        }
-        let _directory = crate::setup_pinned_file::open_with_options(
-            &self.path,
-            FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            true,
-            true,
-        )
-        .map_err(|_| failure("cannot verify sandbox profile directory", None))?;
-        // Pass no path override. Only the local Windows registration for this SID is eligible.
-        if unsafe { DeleteProfileW(sid.as_ptr(), null(), null()) } == 0 {
-            return Err(failure(
-                "Windows could not remove the sandbox profile",
-                Some(unsafe { GetLastError() }),
-            ));
-        }
-        drop(_directory);
-        if registered_path(&self.sid)?.is_some() {
-            return Err(failure(
-                "Windows retained the sandbox profile registration",
-                None,
-            ));
-        }
-        Ok(())
-    }
 }
 
 fn matches_account(root: &Path, path: &Path, name: &str) -> bool {

@@ -25,14 +25,6 @@ use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 use crate::ValidatedPathError;
 use crate::filesystem::path::ValidatedPath;
 
-// The context owns an opaque composition identity as well as all resolved
-// roots. Cache exactly one policy per session. Never retain native handles,
-// path existence, ACLs, SDK probe results or user-provided file contents.
-#[derive(Default)]
-pub(crate) struct ContainerScopes(OnceLock<(EffectivePathContext, ScopeDecisions)>);
-
-type ScopeDecisions = BTreeMap<OsString, FilesystemDecision>;
-
 pub(crate) struct FilesystemPlan {
     profile_sha256: String,
     package_policy_sha256: String,
@@ -55,6 +47,12 @@ struct FilesystemPlanCollector<'scope, 'request, B: SandboxBackend> {
     readable_platform_base: bool,
 }
 
+// The context owns an opaque composition identity as well as all resolved
+// roots. Cache exactly one policy per session. Never retain native handles,
+// path existence, ACLs, SDK probe results or user-provided file contents.
+#[derive(Default)]
+pub(crate) struct ContainerScopes(OnceLock<(EffectivePathContext, ScopeDecisions)>);
+
 pub(crate) struct FilesystemPlanTarget {
     path: ValidatedPath,
     access: FilesystemPlanAccess,
@@ -74,6 +72,8 @@ struct PendingFilesystemTarget {
     decision: FilesystemDecision,
     origins: TargetOrigins,
 }
+
+type ScopeDecisions = BTreeMap<OsString, FilesystemDecision>;
 
 #[derive(Debug, Clone, Copy, Default)]
 struct TargetOrigins {

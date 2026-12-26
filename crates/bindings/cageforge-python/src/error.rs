@@ -2,7 +2,20 @@
 
 //! Translate typed failures and related diagnostics at the Python boundary.
 
-use super::*;
+use cageforge::{BackendDiagnostic, ProcessAccessError};
+use pyo3::prelude::{PyAnyMethods, PyErr, PyResult, Python};
+
+#[cfg(target_os = "windows")]
+use super::CageforgeWindowsSetupError;
+use super::{
+    CageforgeConfigurationError, CageforgeEscalationError, CageforgeGrantNotFoundError,
+    CageforgeInitializationError, CageforgeInvalidCursorError, CageforgeInvalidGrantIdError,
+    CageforgeInvalidPageSizeError, CageforgeLaunchError, CageforgeListingSnapshotExpiredError,
+    CageforgePermissionError, CageforgeProcessError, CageforgeStoreError,
+    CageforgeStoreFormatError, CageforgeStoreLockedError, CageforgeStorePathError,
+    CageforgeStoreReadError, CageforgeStoreWriteError, CageforgeStreamError, ProcessCallError,
+    display_command,
+};
 
 pub(super) fn configuration_error(error: impl ToString) -> PyErr {
     CageforgeConfigurationError::new_err(error.to_string())

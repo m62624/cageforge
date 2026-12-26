@@ -16,6 +16,12 @@ use crate::{
     SandboxExecutionError, Temp, open_owner_directory,
 };
 
+const LEASE: &str = "lease";
+
+const MARKER: &[u8] = b"Cageforge private temp v1\n";
+
+const PREFIX: &str = "run-";
+
 /// An admission holds a reference until the backend has finished launching.
 /// A session keeps its own reference through the last child termination.
 #[derive(Default)]
@@ -33,22 +39,6 @@ pub(crate) struct PrivateTemp {
     _entry: File,
     _lock: File,
     directory: TempDir,
-}
-
-const LEASE: &str = "lease";
-const MARKER: &[u8] = b"Cageforge private temp v1\n";
-const PREFIX: &str = "run-";
-
-impl BoundTemp<'_> {
-    /// Keep the original request for authorization. Change only the native
-    /// argv after binding the scratch directory to this particular launch.
-    pub(crate) fn request<'a>(&'a self, request: BackendRequest<'a>) -> BackendRequest<'a> {
-        #[cfg(windows)]
-        if let Some(entry) = &self.entry {
-            return BackendRequest::new(entry, request.sandbox());
-        }
-        request
-    }
 }
 
 impl TempStorage {
@@ -122,6 +112,18 @@ impl TempStorage {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         drop(retired);
+    }
+}
+
+impl BoundTemp<'_> {
+    /// Keep the original request for authorization. Change only the native
+    /// argv after binding the scratch directory to this particular launch.
+    pub(crate) fn request<'a>(&'a self, request: BackendRequest<'a>) -> BackendRequest<'a> {
+        #[cfg(windows)]
+        if let Some(entry) = &self.entry {
+            return BackendRequest::new(entry, request.sandbox());
+        }
+        request
     }
 }
 

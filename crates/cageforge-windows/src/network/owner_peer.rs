@@ -26,8 +26,15 @@ use windows_sys::Win32::{
         WinCapabilityPrivateNetworkClientServerSid,
     },
     System::{
-        SystemInformation::GetSystemWindowsDirectoryW, SystemServices::SE_GROUP_ENABLED,
-        Threading::*,
+        SystemInformation::GetSystemWindowsDirectoryW,
+        SystemServices::SE_GROUP_ENABLED,
+        Threading::{
+            CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
+            DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
+            InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+            PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+            PROCESS_INFORMATION, ResumeThread, STARTUPINFOEXW, UpdateProcThreadAttribute,
+        },
     },
 };
 
@@ -38,7 +45,9 @@ pub(super) struct Launch {
 }
 
 struct Registration(Option<Vec<u16>>);
+
 struct Sid(*mut std::ffi::c_void);
+
 struct Attributes(Vec<usize>);
 
 impl Registration {

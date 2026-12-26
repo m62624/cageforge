@@ -1,27 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::ffi::c_void;
-use std::mem::{align_of, offset_of, size_of, zeroed};
+use std::mem::zeroed;
 
-use windows_sys::Win32::Foundation::{HANDLE, HLOCAL, LocalFree};
+use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
-    FWP_ACTION_BLOCK, FWP_ACTION_PERMIT, FWP_ACTRL_MATCH_FILTER, FWP_MATCH_EQUAL,
-    FWP_SECURITY_DESCRIPTOR_TYPE, FWP_UINT8, FWP_UINT16, FWP_UINT32, FWPM_CONDITION_ALE_USER_ID,
-    FWPM_CONDITION_IP_PROTOCOL, FWPM_CONDITION_IP_REMOTE_ADDRESS, FWPM_CONDITION_IP_REMOTE_PORT,
-    FWPM_FILTER_CONDITION0, FWPM_FILTER_FLAG_PERSISTENT, FWPM_FILTER0,
+    FWP_ACTION_BLOCK, FWP_ACTION_PERMIT, FWP_UINT8, FWPM_FILTER_FLAG_PERSISTENT, FWPM_FILTER0,
     FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6, FWPM_PROVIDER_FLAG_PERSISTENT,
     FWPM_SESSION0, FWPM_SUBLAYER_FLAG_PERSISTENT, FwpmEngineClose0, FwpmEngineOpen0,
     FwpmFilterGetByKey0, FwpmFreeMemory0, FwpmProviderGetByKey0, FwpmSubLayerGetByKey0,
 };
 use windows_sys::Win32::Networking::WinSock::IPPROTO_TCP;
-use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
-use windows_sys::Win32::Security::{
-    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation, EqualSid,
-    GetAce, GetAclInformation, GetSecurityDescriptorDacl, GetSecurityDescriptorLength,
-    IsValidSecurityDescriptor, IsValidSid, PSID,
-};
 use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_DEFAULT;
-use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
 use windows_sys::core::GUID;
 
 use crate::error::WindowsSetupVerificationError;
@@ -33,6 +23,7 @@ use crate::firewall_contract::{
     wfp_wide as wide,
 };
 use crate::setup::WindowsSetupDetails;
+use crate::wfp_condition::{ConditionSpec, condition_matches};
 
 struct FilterExpectation {
     key: GUID,
@@ -40,27 +31,12 @@ struct FilterExpectation {
     layer_key: GUID,
     action: u32,
     weight: u8,
-    conditions: Vec<ConditionExpectation>,
-}
-
-enum ConditionExpectation {
-    User,
-    Protocol(u8),
-    RemoteAddressV4(u32),
-    RemotePort(u16),
+    conditions: Vec<ConditionSpec>,
 }
 
 struct Engine(HANDLE);
 
-struct LocalSid(PSID);
-
 struct WfpAllocation<T>(*mut T);
-
-#[derive(Clone, Copy)]
-struct AclBounds {
-    start: usize,
-    end: usize,
-}
 
 impl Engine {
     #[allow(unsafe_code)]
@@ -91,30 +67,6 @@ impl Drop for Engine {
     fn drop(&mut self) {
         unsafe {
             FwpmEngineClose0(self.0);
-        }
-    }
-}
-
-impl LocalSid {
-    #[allow(unsafe_code)]
-    fn parse(value: &str) -> Option<Self> {
-        let value = wide(value);
-        let mut sid = std::ptr::null_mut();
-        if unsafe { ConvertStringSidToSidW(value.as_ptr(), &mut sid) } == 0 {
-            None
-        } else {
-            Some(Self(sid))
-        }
-    }
-}
-
-#[allow(unsafe_code)]
-impl Drop for LocalSid {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                LocalFree(self.0 as HLOCAL);
-            }
         }
     }
 }
@@ -231,7 +183,8 @@ fn verify_filter(
     if conditions
         .iter()
         .zip(&expected.conditions)
-        .all(|(actual, expected)| condition_matches(actual, expected, offline_sid))
+        // The filter allocation owns the condition data for this iteration.
+        .all(|(actual, expected)| unsafe { condition_matches(actual, expected, offline_sid) })
     {
         Ok(())
     } else {
@@ -240,147 +193,6 @@ fn verify_filter(
             code: 0,
         })
     }
-}
-
-#[allow(unsafe_code)]
-fn condition_matches(
-    actual: &FWPM_FILTER_CONDITION0,
-    expected: &ConditionExpectation,
-    offline_sid: &str,
-) -> bool {
-    if actual.matchType != FWP_MATCH_EQUAL {
-        return false;
-    }
-    match expected {
-        ConditionExpectation::User => user_condition_matches(actual, offline_sid),
-        ConditionExpectation::Protocol(protocol) => {
-            guid_eq(actual.fieldKey, FWPM_CONDITION_IP_PROTOCOL)
-                && actual.conditionValue.r#type == FWP_UINT8
-                && unsafe { actual.conditionValue.Anonymous.uint8 } == *protocol
-        }
-        ConditionExpectation::RemoteAddressV4(address) => {
-            guid_eq(actual.fieldKey, FWPM_CONDITION_IP_REMOTE_ADDRESS)
-                && actual.conditionValue.r#type == FWP_UINT32
-                && unsafe { actual.conditionValue.Anonymous.uint32 } == *address
-        }
-        ConditionExpectation::RemotePort(port) => {
-            guid_eq(actual.fieldKey, FWPM_CONDITION_IP_REMOTE_PORT)
-                && actual.conditionValue.r#type == FWP_UINT16
-                && unsafe { actual.conditionValue.Anonymous.uint16 } == *port
-        }
-    }
-}
-
-#[allow(unsafe_code)]
-fn user_condition_matches(actual: &FWPM_FILTER_CONDITION0, offline_sid: &str) -> bool {
-    if !guid_eq(actual.fieldKey, FWPM_CONDITION_ALE_USER_ID)
-        || actual.conditionValue.r#type != FWP_SECURITY_DESCRIPTOR_TYPE
-    {
-        return false;
-    }
-    let Some(blob) = (unsafe { actual.conditionValue.Anonymous.sd.as_ref() }) else {
-        return false;
-    };
-    if blob.size == 0 || blob.data.is_null() {
-        return false;
-    }
-    let descriptor = blob.data.cast::<c_void>();
-    if unsafe { IsValidSecurityDescriptor(descriptor) } == 0 {
-        return false;
-    }
-    let descriptor_length = unsafe { GetSecurityDescriptorLength(descriptor) } as usize;
-    if descriptor_length == 0 || descriptor_length > blob.size as usize {
-        return false;
-    }
-    let Some(expected_sid) = LocalSid::parse(offline_sid) else {
-        return false;
-    };
-    let mut dacl_present = 0;
-    let mut dacl = std::ptr::null_mut();
-    let mut dacl_defaulted = 0;
-    if unsafe {
-        GetSecurityDescriptorDacl(
-            descriptor,
-            &mut dacl_present,
-            &mut dacl,
-            &mut dacl_defaulted,
-        )
-    } == 0
-        || dacl_present == 0
-        || dacl.is_null()
-    {
-        return false;
-    }
-    let Some(bounds) = acl_bounds(dacl) else {
-        return false;
-    };
-    if unsafe { (*dacl).AceCount } != 1 {
-        return false;
-    }
-    let mut raw_ace = std::ptr::null_mut();
-    if unsafe { GetAce(dacl, 0, &mut raw_ace) } == 0 || raw_ace.is_null() {
-        return false;
-    }
-    let Some(ace_size) = ace_size(raw_ace, bounds) else {
-        return false;
-    };
-    if ace_size < size_of::<ACCESS_ALLOWED_ACE>()
-        || !crate::acl_contract::sid_fits_ace(
-            raw_ace.cast(),
-            ace_size,
-            offset_of!(ACCESS_ALLOWED_ACE, SidStart),
-        )
-    {
-        return false;
-    }
-    let ace = raw_ace.cast::<ACCESS_ALLOWED_ACE>();
-    if unsafe { (*ace).Header.AceType } != ACCESS_ALLOWED_ACE_TYPE as u8
-        || unsafe { (*ace).Header.AceFlags } != 0
-        || unsafe { (*ace).Mask } != FWP_ACTRL_MATCH_FILTER
-    {
-        return false;
-    }
-    let actual_sid = unsafe { (&raw mut (*ace).SidStart).cast::<c_void>() };
-    unsafe { IsValidSid(actual_sid) != 0 && EqualSid(actual_sid, expected_sid.0) != 0 }
-}
-
-#[allow(unsafe_code)]
-fn acl_bounds(dacl: *mut ACL) -> Option<AclBounds> {
-    let mut information = ACL_SIZE_INFORMATION::default();
-    if unsafe {
-        GetAclInformation(
-            dacl,
-            (&raw mut information).cast(),
-            size_of::<ACL_SIZE_INFORMATION>() as u32,
-            AclSizeInformation,
-        )
-    } == 0
-        || information.AclBytesInUse < size_of::<ACL>() as u32
-    {
-        return None;
-    }
-    let start = dacl as usize;
-    let end = start.checked_add(information.AclBytesInUse as usize)?;
-    Some(AclBounds { start, end })
-}
-
-#[allow(unsafe_code)]
-fn ace_size(raw: *mut c_void, bounds: AclBounds) -> Option<usize> {
-    let start = raw as usize;
-    let header_end = start.checked_add(size_of::<ACE_HEADER>())?;
-    if !start.is_multiple_of(align_of::<ACE_HEADER>())
-        || start < bounds.start
-        || header_end > bounds.end
-    {
-        return None;
-    }
-    let header = unsafe { &*raw.cast::<ACE_HEADER>() };
-    let size = usize::from(header.AceSize);
-    let end = start.checked_add(size)?;
-    if !start.is_multiple_of(align_of::<ACCESS_ALLOWED_ACE>()) || end > bounds.end {
-        return None;
-    }
-    Some(size)
 }
 
 fn filter_expectations(owner_sid: &str, [ingress, retired]: [u16; 2]) -> Vec<FilterExpectation> {
@@ -393,12 +205,10 @@ fn filter_expectations(owner_sid: &str, [ingress, retired]: [u16; 2]) -> Vec<Fil
             action: FWP_ACTION_BLOCK,
             weight: 1,
             conditions: vec![
-                ConditionExpectation::User,
+                ConditionSpec::User,
                 match spec.condition {
-                    WfpBaseCondition::Protocol(protocol) => {
-                        ConditionExpectation::Protocol(protocol)
-                    }
-                    WfpBaseCondition::RemotePort(port) => ConditionExpectation::RemotePort(port),
+                    WfpBaseCondition::Protocol(protocol) => ConditionSpec::Protocol(protocol),
+                    WfpBaseCondition::RemotePort(port) => ConditionSpec::RemotePort(port),
                 },
             ],
         })
@@ -415,10 +225,10 @@ fn filter_expectations(owner_sid: &str, [ingress, retired]: [u16; 2]) -> Vec<Fil
             action,
             weight,
             conditions: vec![
-                ConditionExpectation::User,
-                ConditionExpectation::Protocol(IPPROTO_TCP as u8),
-                ConditionExpectation::RemoteAddressV4(IPV4_LOOPBACK_HOST_ORDER),
-                ConditionExpectation::RemotePort(port),
+                ConditionSpec::User,
+                ConditionSpec::Protocol(IPPROTO_TCP as u8),
+                ConditionSpec::RemoteAddressV4(IPV4_LOOPBACK_HOST_ORDER),
+                ConditionSpec::RemotePort(port),
             ],
         });
     }
@@ -433,7 +243,7 @@ fn filter_expectations(owner_sid: &str, [ingress, retired]: [u16; 2]) -> Vec<Fil
             layer_key,
             action: FWP_ACTION_BLOCK,
             weight: 1,
-            conditions: vec![ConditionExpectation::User],
+            conditions: vec![ConditionSpec::User],
         });
     }
     filters
@@ -446,7 +256,7 @@ mod tests {
     };
     use windows_sys::Win32::Networking::WinSock::IPPROTO_TCP;
 
-    use super::{ConditionExpectation, IPV4_LOOPBACK_HOST_ORDER, filter_expectations};
+    use super::{ConditionSpec, IPV4_LOOPBACK_HOST_ORDER, filter_expectations};
 
     #[test]
     fn malformed_wfp_user_ace_sid_is_rejected_before_native_validation() {
@@ -471,7 +281,7 @@ mod tests {
         assert_eq!(retired.action, FWP_ACTION_BLOCK);
         assert!(matches!(
             retired.conditions.last(),
-            Some(ConditionExpectation::RemotePort(40_001))
+            Some(ConditionSpec::RemotePort(40_001))
         ));
 
         assert_eq!(specs.len(), 16);
@@ -504,10 +314,10 @@ mod tests {
                         && matches!(
                             spec.conditions.as_slice(),
                             [
-                                ConditionExpectation::User,
-                                ConditionExpectation::Protocol(protocol),
-                                ConditionExpectation::RemoteAddressV4(address),
-                                ConditionExpectation::RemotePort(40_000),
+                                ConditionSpec::User,
+                                ConditionSpec::Protocol(protocol),
+                                ConditionSpec::RemoteAddressV4(address),
+                                ConditionSpec::RemotePort(40_000),
                             ] if *protocol == IPPROTO_TCP as u8
                                 && *address == IPV4_LOOPBACK_HOST_ORDER
                         )

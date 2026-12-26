@@ -5,8 +5,23 @@
 //! which of the two compiled ACE lists (file or directory) applies.
 
 use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::rc::Rc;
 
-use super::*;
+use cageforge_path::{NativePathKey, paths_equal};
+
+use super::{
+    AclAccessMode, AclEntry, AclOperation, AclOperationPath, AclPlanBuilder, CompiledAcl,
+    FilesystemAclError, FilesystemAuthorities, LocalSid, PendingAclOperation, PreparedAclEntry,
+    PreparedAclOperation, PreparedAclPlan, SecurityDescriptor, TreeCache,
+    entries_for_existing_path, nested_acl_boundaries, open_discovered_acl_path, readers,
+    visit_subtree,
+};
+use crate::capability::state_runtime::CapabilityStateTransitionError;
+use crate::capability::store::CapabilityStateSession;
+use crate::filesystem::path::{PathBuffers, ValidatedPath};
+use crate::filesystem::plan::{FilesystemPlan, FilesystemPlanAccess};
 
 #[derive(Default)]
 struct Descendants {

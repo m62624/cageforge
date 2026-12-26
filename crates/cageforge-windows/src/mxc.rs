@@ -41,6 +41,19 @@ pub enum WindowsMxcSupport {
     MissingPathDenials,
 }
 
+pub(super) struct Prepared {
+    request: v1::ContainerRequest,
+    stdio: StdioSpec,
+    options: v1::SpawnExtendedOptions,
+    // Keep all file and directory handles pinned until the SDK takes ownership.
+    _plan: FilesystemPlan,
+    proxy: Option<proxy::Peer>,
+}
+
+type Error = WindowsBackendError;
+
+type Request<'a> = PreparedBackendRequest<'a, WindowsBackend>;
+
 impl WindowsMxcSupport {
     /// Explains why this host needs the legacy implementation.
     pub const fn legacy_reason(self) -> Option<&'static str> {
@@ -49,6 +62,22 @@ impl WindowsMxcSupport {
             Self::UnsupportedWindows => Some("This Windows edition or build does not support MXC."),
             Self::MissingApi => Some("The ProcessContainer API is unavailable."),
             Self::MissingPathDenials => Some("Windows cannot enforce MXC path denials."),
+        }
+    }
+}
+
+impl WindowsMxcSupport {
+    /// Returns a concrete backend, or rejects an unavailable explicit request.
+    pub fn select(
+        self,
+        mode: WindowsBackendMode,
+    ) -> Result<WindowsBackendMode, WindowsBackendError> {
+        use WindowsBackendMode::{Acl, Auto, Mxc};
+        match (mode, self) {
+            (Acl, _) => Ok(Acl),
+            (_, Self::Available) => Ok(Mxc),
+            (Auto, _) => Ok(Acl),
+            _ => Err(WindowsBackendError::MxcUnavailable),
         }
     }
 }
@@ -80,6 +109,18 @@ impl WindowsBackend {
             return Err(WindowsBackendError::MxcProbe);
         }
         Ok(WindowsMxcSupport::Available)
+    }
+}
+
+impl WindowsBackend {
+    /// Resolve the requested engine once. A policy cannot change this choice.
+    pub fn select_mode(
+        mode: WindowsBackendMode,
+    ) -> Result<WindowsBackendMode, WindowsBackendError> {
+        if mode == WindowsBackendMode::Acl {
+            return Ok(mode);
+        }
+        Self::probe_mxc_support()?.select(mode)
     }
 }
 
@@ -145,46 +186,6 @@ fn volume_denials() -> Result<Vec<String>, WindowsBackendError> {
         .map(|i| format!("{}:\\", char::from(b'A' + i)))
         .collect())
 }
-
-impl WindowsBackend {
-    /// Resolve the requested engine once. A policy cannot change this choice.
-    pub fn select_mode(
-        mode: WindowsBackendMode,
-    ) -> Result<WindowsBackendMode, WindowsBackendError> {
-        if mode == WindowsBackendMode::Acl {
-            return Ok(mode);
-        }
-        Self::probe_mxc_support()?.select(mode)
-    }
-}
-
-impl WindowsMxcSupport {
-    /// Returns a concrete backend, or rejects an unavailable explicit request.
-    pub fn select(
-        self,
-        mode: WindowsBackendMode,
-    ) -> Result<WindowsBackendMode, WindowsBackendError> {
-        use WindowsBackendMode::{Acl, Auto, Mxc};
-        match (mode, self) {
-            (Acl, _) => Ok(Acl),
-            (_, Self::Available) => Ok(Mxc),
-            (Auto, _) => Ok(Acl),
-            _ => Err(WindowsBackendError::MxcUnavailable),
-        }
-    }
-}
-
-pub(super) struct Prepared {
-    request: v1::ContainerRequest,
-    stdio: StdioSpec,
-    options: v1::SpawnExtendedOptions,
-    // Keep all file and directory handles pinned until the SDK takes ownership.
-    _plan: FilesystemPlan,
-    proxy: Option<proxy::Peer>,
-}
-
-type Error = WindowsBackendError;
-type Request<'a> = PreparedBackendRequest<'a, WindowsBackend>;
 
 fn text(value: &OsStr) -> Result<&str, Error> {
     value

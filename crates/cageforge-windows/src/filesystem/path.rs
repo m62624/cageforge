@@ -22,6 +22,11 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 use windows_sys::Win32::System::WindowsProgramming::DRIVE_FIXED;
 
+enum BatchTarget<'a> {
+    Child(&'a ValidatedPath),
+    Ancestor(&'a ValidatedPath),
+}
+
 pub(crate) struct ValidatedPath {
     handle: OwnedHandle,
     final_path: PathBuf,
@@ -29,9 +34,10 @@ pub(crate) struct ValidatedPath {
     is_directory: bool,
 }
 
-enum BatchTarget<'a> {
-    Child(&'a ValidatedPath),
-    Ancestor(&'a ValidatedPath),
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct FilesystemObjectIdentity {
+    volume_serial_number: u64,
+    file_id: [u8; 16],
 }
 
 /// Reused only for encoding names. The handle, identity and resolved name
@@ -41,12 +47,6 @@ pub(super) struct PathBuffers {
     input: Vec<u16>,
     output: Vec<u16>,
     pub(super) nt_base: Option<Vec<u16>>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct FilesystemObjectIdentity {
-    volume_serial_number: u64,
-    file_id: [u8; 16],
 }
 
 impl ValidatedPath {
@@ -337,6 +337,16 @@ impl ValidatedPath {
     }
 }
 
+impl FilesystemObjectIdentity {
+    pub(crate) const fn volume_serial_number(&self) -> u64 {
+        self.volume_serial_number
+    }
+
+    pub(crate) const fn file_id(&self) -> &[u8; 16] {
+        &self.file_id
+    }
+}
+
 impl PathBuffers {
     fn encode(&mut self, path: &Path) -> Result<(), ValidatedPathError> {
         if !path.is_absolute() {
@@ -415,16 +425,6 @@ impl PathBuffers {
             capacity = length.checked_add(1).ok_or_else(invalid_length)? as usize;
         }
         Err(invalid_length())
-    }
-}
-
-impl FilesystemObjectIdentity {
-    pub(crate) const fn volume_serial_number(&self) -> u64 {
-        self.volume_serial_number
-    }
-
-    pub(crate) const fn file_id(&self) -> &[u8; 16] {
-        &self.file_id
     }
 }
 

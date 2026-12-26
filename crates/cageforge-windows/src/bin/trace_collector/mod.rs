@@ -6,7 +6,6 @@ mod authority;
 mod etw;
 mod pipe;
 
-use crate::native_strings::wide;
 use std::ffi::c_void;
 use std::io;
 use std::ptr;
@@ -14,11 +13,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::Security::Authorization::*;
-use windows_sys::Win32::Security::*;
-use windows_sys::Win32::System::Services::*;
+
+use windows_sys::Win32::Foundation::LocalFree;
+use windows_sys::Win32::Security::Authorization::{
+    BuildTrusteeWithSidW, ConvertStringSidToSidW, EXPLICIT_ACCESS_W, GRANT_ACCESS, GetSecurityInfo,
+    SE_KERNEL_OBJECT, SetEntriesInAclW, SetSecurityInfo,
+};
+use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, GetLengthSid};
+use windows_sys::Win32::System::Services::{
+    RegisterServiceCtrlHandlerExW, SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP,
+    SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_STOP, SERVICE_RUNNING, SERVICE_START_PENDING,
+    SERVICE_STATUS, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
+    SetServiceStatus, StartServiceCtrlDispatcherW,
+};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+use crate::native_strings::wide;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 const IDLE: Duration = Duration::from_secs(4);

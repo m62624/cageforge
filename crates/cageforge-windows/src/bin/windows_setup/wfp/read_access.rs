@@ -3,14 +3,8 @@
 //! Grant read-back on the exact objects checked by this owner's backend.
 #![allow(unsafe_code)]
 
-use super::super::{
-    NativeSetupResult,
-    read_access::{self, Dacl},
-    registry::OwnerSetupLease,
-};
-use super::{Engine, LocalSid, PROVIDER_KEY, SUBLAYER_KEY, WfpAllocation, wfp_status};
-use crate::setup_protocol::{SetupFailureCode, SetupStage};
 use std::ptr;
+
 use windows_sys::Win32::Foundation::{
     FWP_E_NOT_FOUND, FWP_E_PROVIDER_NOT_FOUND, FWP_E_SUBLAYER_NOT_FOUND, HANDLE,
 };
@@ -23,6 +17,15 @@ use windows_sys::Win32::Security::{
     ACL, DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SID,
 };
 use windows_sys::core::GUID;
+
+use super::super::{
+    NativeSetupResult,
+    read_access::{self, Dacl},
+    registry::OwnerSetupLease,
+};
+use super::{Engine, PROVIDER_KEY, SUBLAYER_KEY, WfpAllocation, wfp_status};
+use crate::setup_protocol::{SetupFailureCode, SetupStage};
+use crate::wfp_condition::LocalSid;
 
 struct Object {
     key: GUID,
@@ -153,7 +156,7 @@ pub(super) fn reconcile(
 ) -> NativeSetupResult<()> {
     let _guard = super::super::registry::volume_lease()?;
     let sid = LocalSid::parse(owner).ok_or_else(|| super::wfp_mismatch("owner SID"))?;
-    let ace = unsafe { read_access::owner_ace(sid.0, FWPM_ACTRL_READ) };
+    let ace = unsafe { read_access::owner_ace(sid.as_ptr(), FWPM_ACTRL_READ) };
     for object in [
         Object {
             key: PROVIDER_KEY,
