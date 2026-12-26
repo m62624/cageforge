@@ -87,6 +87,18 @@ pub(super) fn check() {
         .unwrap();
     assert!(pending.request().path(&file, Access::Read).build().is_err());
     assert_eq!(read().output().unwrap().stdout, b"approved");
+    #[cfg(target_os = "macos")]
+    {
+        // Reading a report does not make its directory an executable root.
+        let plan = session.command(&file).plan().unwrap();
+        assert!(plan.context().executable_roots().is_empty());
+        let backend = cageforge::MacosBackend::new(cageforge::NativeSandboxConfig::new()).unwrap();
+        let error = plan.check(&backend).unwrap_err();
+        assert_eq!(
+            cageforge::native_diagnostic_report(&error).code,
+            "macos_program_requires_executable_root"
+        );
+    }
     let independent = || sibling.command("/bin/cat").arg(&file).output().unwrap();
     assert!(!independent().status.success());
 

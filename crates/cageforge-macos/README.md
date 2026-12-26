@@ -31,6 +31,14 @@ session.shutdown()?;
 sandbox.one_shot().command("/usr/bin/grep").args(["error", "job.log"]).status()?;
 ```
 
+### Change access during a session
+
+With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md),
+`session.extend(grant)` changes access for future commands. A running
+service and its children keep their Seatbelt profile. Restart the service
+from the updated session when safe. To run a tool outside the system
+directories, set its executable root separately.
+
 ## Prepare a backend
 
 If you use [cageforge-macos](https://crates.io/crates/cageforge-macos) directly, embedding is off by default.

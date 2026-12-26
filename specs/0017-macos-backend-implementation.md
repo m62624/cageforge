@@ -26,8 +26,18 @@ Like `sandboxing/src/seatbelt.rs` in the baseline, build a new policy for
 each command. Share backend configuration only within one Sandbox. Recheck
 the configured Seatbelt path at launch. Verify and stage the managed helper
 for every new service. Keep its authenticated connection, coalition, gateway
-and descriptors independent. A Session closes admission and stops its own
-trees. A separate approved launch keeps its own lifetime.
+and descriptors independent.
+
+As in the baseline `sandboxing/src/seatbelt_base_policy.sbpl`, a shell and
+its children inherit the same profile. This includes children the shell
+starts after it waits for input. A [session grant](0025-dynamic-permission-escalation.md)
+changes the profile for future host commands only. Read access does not
+add an executable root. A launch grant applies to one command tree.
+
+Keep each launchd service until its tree has finished. A waiting shell
+keeps the session busy. Close stops admission and waits for cleanup.
+Shutdown also terminates the session's own trees. Confirm removal of the
+job and its coalition before reporting idle.
 
 The read defaults in `seatbelt_read_only_platform_defaults.sbpl` inform
 Standard. Include existing system tool and library directories, system

@@ -4,7 +4,13 @@
 
 #[path = "launch/approvals.rs"]
 mod approvals;
-#[cfg(all(feature = "config", feature = "embedded-helpers", target_os = "linux"))]
+#[cfg(all(
+    feature = "config",
+    any(
+        target_os = "macos",
+        all(feature = "embedded-helpers", target_os = "linux")
+    )
+))]
 #[path = "launch/session_access.rs"]
 mod session_access;
 #[cfg(all(feature = "config", target_os = "windows"))]
@@ -728,6 +734,7 @@ fn macos_session_lifetime() {
     use cageforge::{Config, Sandbox, SystemPaths};
     use std::fs;
 
+    session_access::check();
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let project = root.join("project");
