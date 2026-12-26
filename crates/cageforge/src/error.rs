@@ -110,8 +110,8 @@ pub enum RuntimeInputError {
     /// A user rule could change a file in the selected system set.
     #[error("Select a writable directory outside the read-only system paths.")]
     SystemWrite,
-    /// Lexical validation of a workspace root failed.
-    #[error("workspace root: {0}")]
+    /// A relative permission path could not be resolved against the host base.
+    #[error("filesystem path: {0}")]
     WorkspaceRoot(#[from] cageforge_path::PathResolutionError),
     /// The caller's runtime context failed a policy input invariant.
     #[error("runtime context: {0}")]
@@ -236,8 +236,7 @@ impl RunError {
 }
 
 impl RuntimeInputError {
-    /// Returns the owning domain's portable report, with the workspace field
-    /// attached only when that operation actually identified it.
+    /// Return the owning domain's report with the affected policy field.
     pub fn diagnostic_report(&self) -> DiagnosticReport {
         match self {
             #[cfg(target_os = "windows")]

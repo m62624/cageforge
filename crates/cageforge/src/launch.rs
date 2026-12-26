@@ -5,13 +5,6 @@
 
 mod access;
 
-use crate::BackendSession;
-#[cfg(target_os = "linux")]
-use crate::LinuxBackend as HostBackend;
-#[cfg(target_os = "macos")]
-use crate::MacosBackend as HostBackend;
-#[cfg(target_os = "windows")]
-use crate::WindowsBackend as HostBackend;
 pub use access::{
     ApprovalRequest, GrantAuthority, LaunchGrant, LaunchRequest, PermissionStore, RequestBuilder,
     SessionGrant, SessionRequest,
@@ -25,11 +18,11 @@ use std::thread;
 
 use crate::runtime::{bind_policy, checked_context, runtime_context};
 use crate::{
-    Access, ApprovalConfig, Backend, BackendRequest, CommandRequest, DomainAccess, DomainMode,
-    EffectiveSandbox, EnvironmentSpec, FilesystemPolicy, FilesystemRule, GatewayConfig,
-    NetworkPolicy, PathResolutionContext, PathSelector, PermissionMode, PolicyCeiling,
-    PreflightAccessError, RunError, RuntimeInputError, SandboxChild, SandboxExecutionError,
-    SandboxPolicy, StdioSpec, SystemPaths, Temp, resolve_lexical_path,
+    Access, ApprovalConfig, Backend, BackendRequest, BackendSession, CommandError, CommandRequest,
+    DomainAccess, DomainMode, EffectiveSandbox, EnvironmentSpec, FilesystemPolicy, FilesystemRule,
+    GatewayConfig, NetworkPolicy, PathResolutionContext, PathResolutionError, PathSelector,
+    PermissionMode, PolicyCeiling, PreflightAccessError, RunError, SandboxChild,
+    SandboxExecutionError, SandboxPolicy, StdioSpec, SystemPaths, Temp, resolve_lexical_path,
 };
 #[cfg(feature = "config")]
 use crate::{Config, ProfileFile, ProfileInputs, ResolvedProfile, StdioMode};
@@ -446,7 +439,7 @@ impl LaunchPlan {
     /// Invokes native preparation without exposing the effective policy or spawning.
     /// This checks host compatibility and never issues a grant.
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    pub fn check(&self, backend: &HostBackend) -> Result<(), SandboxExecutionError> {
+    pub fn check(&self, backend: &crate::NativeBackend) -> Result<(), SandboxExecutionError> {
         let request = BackendRequest::new(&self.command, &self.runtime.0.effective);
         let bound = crate::temp::TempStorage::default().bind(request, self.context())?;
         backend
@@ -495,19 +488,20 @@ impl Sandbox {
         SandboxBuilder::default()
     }
 
-    pub(crate) fn scoped_command(&self, program: OsString, scope: Weak<BackendSession>) -> Command {
+    pub(crate) fn bound_command(
+        self,
+        program: OsString,
+        scope: Option<Weak<BackendSession>>,
+    ) -> Command {
         Command {
-            source: CommandSource::Bound(self.clone(), Some(scope)),
+            source: CommandSource::Bound(self, scope),
             argv: vec![program],
         }
     }
 
     /// Builds a command using the immutable host policy.
     pub fn command(&self, program: impl Into<OsString>) -> Command {
-        Command {
-            source: CommandSource::Bound(self.clone(), None),
-            argv: vec![program.into()],
-        }
+        self.clone().bound_command(program.into(), None)
     }
 
     /// The command template from a trusted profile, if any.
@@ -773,10 +767,16 @@ impl SandboxBuilder {
         let roots = [cwd.clone()];
         let directory = self
             .current_dir
-            .as_deref()
-            .map(|dir| resolve_lexical_path(&cwd, dir))
-            .transpose()
-            .map_err(RuntimeInputError::from)?;
+            .map(|path| {
+                resolve_lexical_path(&cwd, &path).map_err(|error| match error {
+                    PathResolutionError::Empty => CommandError::EmptyWorkingDirectory,
+                    PathResolutionError::ContainsNul => CommandError::WorkingDirectoryContainsNul,
+                    PathResolutionError::ParentTraversal => {
+                        CommandError::WorkingDirectoryParentTraversal { path }
+                    }
+                })
+            })
+            .transpose()?;
         let context = runtime_context(
             directory.as_deref().unwrap_or(&cwd),
             &roots,
@@ -870,7 +870,8 @@ impl Cageforge {
         crate::helpers()
     }
 
-    /// Starts with offline, read-only access to the current workspace.
+    /// Start offline with standard system paths. Grant project access explicitly.
+    /// For example, `.path(".", Access::Read)` allows reads in the launch directory.
     pub fn command(program: impl Into<OsString>) -> Command {
         Command {
             source: CommandSource::Inline(Self::builder()),
@@ -880,7 +881,7 @@ impl Cageforge {
 
     /// Starts a reusable policy with core environment variables only.
     pub fn builder() -> SandboxBuilder {
-        SandboxBuilder::default()
+        Sandbox::builder()
     }
 
     /// Reads the selected trusted document exactly once.
