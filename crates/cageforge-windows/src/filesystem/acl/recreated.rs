@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Uninstall-only revocation for a regular file that copied the exact
-//! protected read ACL of a deleted file. Never restore by pathname.
+//! Uninstall-only checks for replacements. Never restore by pathname.
+//! Separate untouched private objects from files with copied read grants.
 
 use std::collections::BTreeSet;
 use std::mem::size_of;
@@ -77,7 +77,7 @@ impl ReadGrants<'_> {
     }
 }
 
-pub(super) fn revoke_copied_reads(
+pub(super) fn recover_replacement(
     state: &mut CapabilityStateSession<'_>,
     object: &ManagedAclObject,
     file: &ValidatedPath,
@@ -86,18 +86,14 @@ pub(super) fn revoke_copied_reads(
     let mismatch = || CapabilityStateTransitionError::AclObjectIdentityMismatch {
         path: object.path().to_owned(),
     };
-    let parent = state.managed_ancestor(object.path()).ok_or_else(mismatch)?;
+    let parent = state.managed_ancestor(object.path());
     if object.restore_parent().is_some()
-        || parent.restore_parent().is_some()
-        || object.path().parent() != Some(parent.path())
         || file.final_path().as_os_str() != object.path().as_os_str()
-        || file.is_directory()
-        || !single_link(file)
+        || (!file.is_directory() && !single_link(file))
         || identity.volume_serial_number != object.identity().volume_serial_number
-        || identity.volume_serial_number != parent.identity().volume_serial_number
         || state.managed_identity(identity).is_some()
         || state.materialized_objects().iter().any(|item| {
-            paths_equal(item.path(), parent.path())
+            parent.is_some_and(|parent| paths_equal(item.path(), parent.path()))
                 || paths_equal(item.path(), object.path())
                 || paths_equal(item.marker_path(), object.path())
                 || item.identity() == identity
@@ -107,9 +103,56 @@ pub(super) fn revoke_copied_reads(
     {
         return Err(mismatch().into());
     }
-
-    let directory = ValidatedPath::open_for_acl(parent.path())?;
     let owner = LocalSid::parse("setup owner", state.owner_sid())?;
+    let descriptor = SecurityDescriptor::read(file)?;
+    if descriptor.verify_owner(file, &owner).is_err() {
+        return Err(mismatch().into());
+    }
+    let actual = descriptor.snapshot(file)?;
+    let names = ManagedAccountNames::for_owner(state.owner_sid());
+    let group = crate::win::account_sid(&names.group).map_err(|_| mismatch())?;
+    let group = LocalSid::parse("setup group", &group)?;
+    let base_sid = state.read_base_sid()?;
+    let base = LocalSid::parse("read authority", &base_sid)?;
+    let flags = if file.is_directory() {
+        SUBTREE_INHERITANCE as u8
+    } else {
+        0
+    };
+    let (grants, after) =
+        read_delta(object, flags, group.bytes(), base.bytes()).ok_or_else(mismatch)?;
+
+    // A cache can replace the whole tree. A deleted object's ACL is not
+    // authority to write to its replacement, even if the path is identical.
+    if !actual.is_protected() {
+        if (file.is_directory() && !file.is_fixed_directory())
+            || !clean_replacement(&actual, object.original(), &owner)?
+        {
+            return Err(mismatch().into());
+        }
+        let live = SecurityDescriptor::read(file)?;
+        if live.verify_owner(file, &owner).is_err()
+            || live.snapshot(file)? != actual
+            || (!file.is_directory() && !single_link(file))
+        {
+            return Err(mismatch().into());
+        }
+        state.retire_deleted_acl(object)?;
+        return Ok(AclRestoreOutcome::Restored);
+    }
+
+    // Only the copied-grant case can write a DACL. It still requires
+    // the exact live parent and the same verified read policy.
+    let parent = parent.ok_or_else(mismatch)?;
+    if file.is_directory()
+        || parent.restore_parent().is_some()
+        || object.path().parent() != Some(parent.path())
+        || identity.volume_serial_number != parent.identity().volume_serial_number
+        || (&actual != object.current() && actual != after)
+    {
+        return Err(mismatch().into());
+    }
+    let directory = ValidatedPath::open_for_acl(parent.path())?;
     let parent_acl = SecurityDescriptor::read(&directory)?;
     let parent_before = parent_acl.snapshot(&directory)?;
     if !directory.is_fixed_directory()
@@ -121,13 +164,6 @@ pub(super) fn revoke_copied_reads(
         return Err(mismatch().into());
     }
 
-    let names = ManagedAccountNames::for_owner(state.owner_sid());
-    let group = crate::win::account_sid(&names.group).map_err(|_| mismatch())?;
-    let group = LocalSid::parse("setup group", &group)?;
-    let base_sid = state.read_base_sid()?;
-    let base = LocalSid::parse("read authority", &base_sid)?;
-    let (grants, after) =
-        read_delta(object, 0, group.bytes(), base.bytes()).ok_or_else(mismatch)?;
     let (parent_grants, _) = read_delta(
         parent,
         SUBTREE_INHERITANCE as u8,
@@ -136,13 +172,6 @@ pub(super) fn revoke_copied_reads(
     )
     .ok_or_else(mismatch)?;
     if grants != parent_grants || !grants.verified(state.metadata(), parent, &base_sid)? {
-        return Err(mismatch().into());
-    }
-    let descriptor = SecurityDescriptor::read(file)?;
-    let actual = descriptor.snapshot(file)?;
-    if descriptor.verify_owner(file, &owner).is_err()
-        || (&actual != object.current() && actual != after)
-    {
         return Err(mismatch().into());
     }
     state.begin_read_revocation(object, identity, &after)?;
@@ -175,6 +204,32 @@ pub(super) fn revoke_copied_reads(
     }
     state.finish_read_revocation(object)?;
     Ok(AclRestoreOutcome::Restored)
+}
+
+// read_delta has already proved that the original contains none of
+// the added trustees. Other ACLs must contain only private local grants.
+fn clean_replacement(
+    actual: &PersistedDacl,
+    original: &PersistedDacl,
+    owner: &LocalSid,
+) -> Result<bool, FilesystemAclError> {
+    if actual.is_protected() {
+        return Ok(false);
+    }
+    if actual == original {
+        return Ok(true);
+    }
+    let system = LocalSid::parse("Local System", "S-1-5-18")?;
+    let admins = LocalSid::parse("Administrators", "S-1-5-32-544")?;
+    let trusted = [owner.bytes(), system.bytes(), admins.bytes()];
+    Ok(simple_entries(actual).is_some_and(|entries| {
+        !entries.is_empty()
+            && entries.iter().all(|entry| {
+                entry[0] == ACCESS_ALLOWED_ACE_TYPE
+                    && entry[1] & !(SUBTREE_INHERITANCE as u8) == 0
+                    && trusted.contains(&&entry[8..])
+            })
+    }))
 }
 
 #[allow(unsafe_code)]
@@ -292,6 +347,33 @@ mod tests {
         let size = bytes.len() as u16;
         bytes[2..4].copy_from_slice(&size.to_le_bytes());
         PersistedDacl::new(bytes, protected).unwrap()
+    }
+
+    #[test]
+    fn clean_replacements_exclude_inherited_or_partial_grants() {
+        let owner = LocalSid::parse("owner", "S-1-5-21-1-2-3-1000").unwrap();
+        let system = LocalSid::parse("system", "S-1-5-18").unwrap();
+        let admins = LocalSid::parse("admins", "S-1-5-32-544").unwrap();
+        let package = LocalSid::parse("package", "S-1-15-2-1-2-3-4-5-6-7").unwrap();
+        let allow = |flags, sid| (ACCESS_ALLOWED_ACE_TYPE, flags, READ_ALLOW_MASK, sid);
+        let original = acl(&[allow(INHERITED_ACE as u8, owner.bytes())], false);
+        let accepts = |dacl| clean_replacement(&dacl, &original, &owner).unwrap();
+        assert!(accepts(original.clone()));
+        for flags in [0, SUBTREE_INHERITANCE as u8] {
+            let mut entries = vec![
+                allow(flags, owner.bytes()),
+                allow(flags, system.bytes()),
+                allow(flags, admins.bytes()),
+            ];
+            assert!(accepts(acl(&entries, false)));
+            assert!(!accepts(acl(&entries, true)));
+            entries.push(allow(flags, package.bytes()));
+            assert!(!accepts(acl(&entries, false)));
+        }
+        assert!(!accepts(acl(
+            &[allow(INHERITED_ACE as u8, system.bytes())],
+            false
+        )));
     }
 
     #[test]

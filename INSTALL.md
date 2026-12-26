@@ -144,7 +144,9 @@ If an earlier version stopped with `windows_setup_uninstall_filesystem_cleanup`,
 keep the permission journal and update the CLI. Close apps using managed
 files. Restore moved originals without overwriting other files. Open an
 elevated terminal as the same Windows user and retry
-`cageforge-cli setup uninstall`. Leave recreated files in place.
+`cageforge-cli setup uninstall`. Leave recreated files and directories in
+place. You can retry even if a previous attempt converted the journal to
+SQLite. Keep both local accounts until Cageforge removes them.
 
 If the cached helpers belong to a different build, verify that the updated
 CLI came from a trusted source. Refresh its default cache and retry.
