@@ -17,6 +17,10 @@ Discard a denied request. Ask again if the request expires.
 
 ## Binding contract
 
+Python and JVM bindings must use the [public Rust API](https://docs.rs/cageforge/latest/cageforge/)
+for every permission decision. They can adapt names and return types.
+They must preserve the target, available scopes, denial and grant lifetime.
+
 1. Build the immutable request. Review the target, command, paths, domains,
    restrictions and scope. Use `narrow` to remove additions before approval.
    Show the revised request again. Keep the executable and explicit denies.

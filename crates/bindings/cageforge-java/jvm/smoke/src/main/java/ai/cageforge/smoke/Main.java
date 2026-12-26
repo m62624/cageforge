@@ -294,6 +294,7 @@ public final class Main {
             }
             System.out.println("missing-preflight-grant-report=ok");
         }
+        SessionAccess.verifyPreflight(context, command);
         System.out.println("toml-validation=ok");
         System.out.println("native-target=" + Cageforge.nativeTarget());
         String support = Cageforge.traceSupportJson();

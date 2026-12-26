@@ -16,6 +16,32 @@ import java.util.List;
 public final class SessionAccess {
     private SessionAccess() {}
 
+    static void verifyPreflight(RuntimeContext context, Path program) {
+        String policy = """
+                default_profile = "review"
+                [profiles.review.approval]
+                mode = "preflight"
+                persistence = "persistent"
+                """;
+        var host = new PermissionApprover();
+        try (var sandbox = Cageforge.fromToml(policy, null, context);
+             var name = sandbox.command(List.of("reader")).request().build();
+             var exact = sandbox.command(List.of(program.toString())).request().build()) {
+            if (name.canRemember() || !exact.canRemember()) throw new AssertionError("wrong program identity");
+            try (var unexpected = host.approve(name, PermissionScope.PERSISTENT)) {
+                throw new AssertionError("a name alone cannot identify a persistent grant");
+            } catch (CageforgePermissionException expected) {
+                if (!expected.getMessage().contains("approval_scope_mismatch")) throw expected;
+            }
+            try (var once = host.approve(name, PermissionScope.LAUNCH);
+                 var saved = host.approve(exact, PermissionScope.PERSISTENT)) {
+                if (!"launch".equals(once.getScope()) || !"persistent".equals(saved.getScope())) {
+                    throw new AssertionError("wrong approval scope");
+                }
+            }
+        }
+    }
+
     private static void read(Session session, List<String> argv, boolean allowed) throws Exception {
         try (var child = session.launchProcess(argv)) {
             String text = new String(child.getInputStream().readAllBytes()).trim();
