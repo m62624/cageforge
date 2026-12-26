@@ -156,12 +156,7 @@ the same Windows account for both steps.
 2. Run `cageforge-cli setup install --windows-backend mxc` for MXC Proxy.
    MXC Offline and Direct need no setup.
 
-Cageforge automatically imports the existing Windows permissions journal
-into `capabilities.db` during setup or the first operation that needs to
-update or recover state. It verifies the transfer before removing the
-legacy JSON. SQLite is included. Keep the database and its recovery files
-together until uninstall succeeds. Use the updated CLI and matching helpers
-for removal because older builds cannot read the database.
+Cageforge updates its records automatically. Use the new CLI for removal.
 
 ## Native helpers
 
@@ -195,16 +190,21 @@ or [run a command from Rust](https://docs.rs/cageforge/latest/cageforge/#run-a-c
 
 ## Uninstall
 
-Stop all sandboxed commands. Close applications that use the backend.
+Stop all sandboxed commands.
 
-1. On Windows, run `cageforge-cli setup uninstall` before you remove the CLI.
-   Check for `setup was removed` before you continue.
-   If cleanup fails, keep the CLI and record the error code.
-   This step removes your sandbox accounts, firewall rules and protected copies.
-   Removing the MSI alone leaves these resources in place.
-2. To remove the current helper cache, run `cageforge-cli helpers remove --yes`.
-   An application can create the cache again on its next run.
-3. Remove the program with the method you used to install it.
+**On Windows**, run this command before you remove the CLI or the MSI.
+
+```powershell
+cageforge-cli setup uninstall
+```
+
+The command restores file permissions and removes the installed backends,
+their firewall rules and their helpers. If you used ACL, it also removes
+the two Cageforge accounts and their profiles. It keeps your project files.
+If the command fails, keep the CLI installed and follow the error message.
+
+**On all systems**, run `cageforge-cli helpers remove --yes` to clear the
+current helper cache. Then remove the CLI.
 
 | Method | Removal |
 | --- | --- |
@@ -214,27 +214,3 @@ Stop all sandboxed commands. Close applications that use the backend.
 | Cargo or cargo-binstall | Run `cargo uninstall cageforge-cli`. |
 
 Keep any system installation of Bubblewrap that other programs use.
-
-### Retry Windows removal
-
-If an earlier version stopped with `windows_setup_uninstall_filesystem_cleanup`,
-keep the permission journal and update the CLI. Close apps using managed
-files. Restore moved originals without overwriting other files. Open an
-elevated terminal as the same Windows user and retry
-`cageforge-cli setup uninstall`. Leave recreated files and directories in
-place. You can retry even if a previous attempt converted the journal to
-SQLite. Keep both local accounts until Cageforge removes them.
-If other files still inherit sandbox permissions, cleanup can stop to
-protect the new files. Keep the journal. Do not reset permissions on the
-whole directory.
-
-If the cached helpers belong to a different build, verify that the updated
-CLI came from a trusted source. Refresh its default cache and retry.
-
-```powershell
-cageforge-cli helpers embedded --replace
-cageforge-cli setup uninstall
-```
-
-Wait for `setup was removed` before continuing with step 2. If removal still
-fails, keep the journal and record the error code.
