@@ -48,7 +48,12 @@ python3 ci/cli/cli-manual.py
 python3 ci/routing/test-ci-routing.py
 python3 ci/routing/test-reuse.py
 python3 ci/routing/test-artifacts.py
+python3 ci/dist/test-binding-resources.py
 ```
+
+Select the `python` scope in a manual CI run to test the installed wheels
+on Linux, macOS and Windows. Each host checks ordinary CPython 3.10 and
+free-threaded CPython 3.14t. Linux also tests the `abi3` wheel in QEMU.
 
 The common component job runs the helper tests after preparing the native
 archive. For each test binary, [the group check](https://github.com/m62624/cageforge/blob/main/ci/checks/test-ignored-group.sh)

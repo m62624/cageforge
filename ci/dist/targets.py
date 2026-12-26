@@ -10,10 +10,10 @@ PLATFORMS = {
 TARGETS = {f"{arch}-{suffix}": info for suffix, info in PLATFORMS.items() for arch in ARCHES}
 SYSTEMS = {system: helpers for system, helpers in PLATFORMS.values()}
 WINDOWS_EXES = ["cageforge-cli.exe", *SYSTEMS["windows"]]
-LIBRARIES = {
-    "linux": ("lib_cageforge.so", "libcageforge_java.so"),
-    "macos": ("lib_cageforge.dylib", "libcageforge_java.dylib"),
-    "windows": ("_cageforge.dll", "cageforge_java.dll"),
+JVM_LIBRARIES = {
+    "linux": "libcageforge_java.so",
+    "macos": "libcageforge_java.dylib",
+    "windows": "cageforge_java.dll",
 }
 
 
