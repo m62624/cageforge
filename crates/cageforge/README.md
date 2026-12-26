@@ -9,30 +9,28 @@ Run a program in a native sandbox from Rust with [Cageforge](https://github.com/
 
 Add [cageforge](https://crates.io/crates/cageforge) to your application with `cargo add cageforge`.
 The default features include the [native helpers](https://github.com/m62624/cageforge/blob/main/INSTALL.md#native-helpers).
-For the Windows ACL backend, [check setup](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-requirements-and-setup) first.
+On Windows, [check setup](#check-windows-setup) before you use ACL or MXC Proxy.
 
 Start in the directory with [job.log](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log).
 The command can read the directory. It cannot change the files or use the network.
-On Windows, check the path to System32. Use `windows_os_pipes` only if you accept Windows pipe permissions.
+For the Windows examples, check the path to System32. Use `windows_os_pipes` only if you accept Windows pipe permissions.
 
-Use a `Session` for commands that share a policy. Each command has its own process tree and streams.
+Use a `Session` for commands that share a policy. Call `search_log()` to run both searches. Each command has its own process tree and streams.
+
+### Session on Linux and macOS
 
 ```rust,no_run
-use cageforge::{RunError, Sandbox};
+#[cfg(unix)]
+fn search_log() -> Result<(), cageforge::RunError> {
+    use cageforge::{Access, Sandbox};
 
-fn main() -> Result<(), RunError> {
-    let builder = Sandbox::builder();
-    #[cfg(windows)]
-    let builder = builder.windows_os_pipes();
-    let sandbox = builder.build()?;
+    let sandbox = Sandbox::builder().path(".", Access::Read).build()?;
     let session = sandbox.start()?;
-    #[cfg(windows)]
-    let (tool, flag) = (r"C:\Windows\System32\findstr.exe", "/n");
-    #[cfg(not(windows))]
-    let (tool, flag) = ("/usr/bin/grep", "-n");
-
     for term in ["error", "stop"] {
-        let result = session.command(tool).args([flag, term, "job.log"]).output()?;
+        let result = session
+            .command("/usr/bin/grep")
+            .args(["-n", term, "job.log"])
+            .output()?;
         print!("{}", String::from_utf8_lossy(&result.stdout));
     }
     session.shutdown()?;
@@ -40,7 +38,31 @@ fn main() -> Result<(), RunError> {
 }
 ```
 
-Expect `2:error: missing input`. A search with no matches returns a nonzero status.
+### Session on Windows
+
+```rust,no_run
+#[cfg(windows)]
+fn search_log() -> Result<(), cageforge::RunError> {
+    use cageforge::{Access, Sandbox};
+
+    let sandbox = Sandbox::builder()
+        .path(".", Access::Read)
+        .windows_os_pipes()
+        .build()?;
+    let session = sandbox.start()?;
+    for term in ["error", "stop"] {
+        let result = session
+            .command(r"C:\Windows\System32\findstr.exe")
+            .args(["/n", term, "job.log"])
+            .output()?;
+        print!("{}", String::from_utf8_lossy(&result.stdout));
+    }
+    session.shutdown()?;
+    Ok(())
+}
+```
+
+Expect `2:error: missing input` and `3:stop`. A search with no matches returns a nonzero status.
 An invalid request or a launch failure returns `RunError`.
 
 | Method | Use |
@@ -49,7 +71,7 @@ An invalid request or a launch failure returns `RunError`.
 | `status()` | Use the terminal and wait for the exit status. |
 | `spawn()` | Manage the pipes and the child. For large results, read both output streams concurrently. |
 
-For a single command, use `.read(path)` for an extra input or `.write(path)` for an output directory.
+Use `.path(path, Access::Read)` for input or `.path(path, Access::ReadWrite)` for output.
 Create the directory first. Use `.net("example.org:443")` to allow one destination.
 On Windows, [check the network and socket requirements](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access) first.
 
@@ -57,30 +79,170 @@ On Windows, [check the network and socket requirements](https://docs.rs/cageforg
 
 Use `OneShot` for a single command. It can run while a session is open.
 
-```rust,no_run
-use cageforge::{RunError, Sandbox};
+### OneShot on Linux and macOS
 
-fn main() -> Result<(), RunError> {
-    let builder = Sandbox::builder();
-    #[cfg(windows)]
-    let builder = builder.windows_os_pipes();
-    let sandbox = builder.build()?;
-    #[cfg(windows)]
-    let tool = r"C:\Windows\System32\findstr.exe";
-    #[cfg(not(windows))]
-    let tool = "/usr/bin/grep";
-    let result = sandbox.one_shot().command(tool).args(["error", "job.log"]).output()?;
+```rust,no_run
+#[cfg(unix)]
+fn find_error() -> Result<(), cageforge::RunError> {
+    use cageforge::{Access, Sandbox};
+
+    let sandbox = Sandbox::builder().path(".", Access::Read).build()?;
+    let result = sandbox
+        .one_shot()
+        .command("/usr/bin/grep")
+        .args(["error", "job.log"])
+        .output()?;
     assert!(result.status.success());
     Ok(())
 }
 ```
 
-The default `SystemAccess::Standard` includes system tools and libraries.
-Use `Minimal` for fewer paths or `Custom` to select all paths yourself.
-Add a read path with `.system_read(path)` in any mode.
-With the `config` feature, use `Preset::configured_toml` to export a preset with these settings.
-On Windows, `.windows_backend(WindowsBackendMode::Auto)` selects MXC when available.
-ACL and the MXC proxy require setup. Each engine rejects unsupported policies before launch.
+### OneShot on Windows
+
+```rust,no_run
+#[cfg(windows)]
+fn find_error() -> Result<(), cageforge::RunError> {
+    use cageforge::{Access, Sandbox};
+
+    let sandbox = Sandbox::builder()
+        .path(".", Access::Read)
+        .windows_os_pipes()
+        .build()?;
+    let result = sandbox
+        .one_shot()
+        .command(r"C:\Windows\System32\findstr.exe")
+        .args(["error", "job.log"])
+        .output()?;
+    assert!(result.status.success());
+    Ok(())
+}
+```
+
+## Select paths
+
+The default `SystemPaths::Standard` grants read access to system tools and libraries.
+`Minimal` uses a smaller set. Neither grants project access.
+Use `SystemPaths::custom(paths)` to supply your own read-only system paths.
+An empty list removes optional system paths. Each program still needs its runtime.
+
+### Paths on Linux and macOS
+
+```rust,no_run
+#[cfg(unix)]
+fn project_sandbox() -> Result<cageforge::Sandbox, cageforge::RunError> {
+    use cageforge::{Access, Sandbox, SystemPaths, Temp};
+
+    Sandbox::builder()
+        .system(SystemPaths::Standard)
+        .path(".", Access::ReadWrite)
+        .path("secrets", Access::Deny)
+        .paths(["/opt/sdk", "/data/shared"], Access::Read)
+        .temp(Temp::Private)
+        .build()
+}
+```
+
+### Paths on Windows
+
+MXC requires `.windows_os_sockets()` for writable paths, including private temp.
+Use ACL for [Proxy with private temp](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+An unsupported policy stops the launch.
+
+```rust,no_run
+#[cfg(windows)]
+fn project_sandbox() -> Result<cageforge::Sandbox, cageforge::RunError> {
+    use cageforge::{Access, Sandbox, SystemPaths, Temp};
+
+    Sandbox::builder()
+        .system(SystemPaths::Standard)
+        .path(".", Access::ReadWrite)
+        .path("secrets", Access::Deny)
+        .paths([r"C:\Tools\sdk", r"D:\shared"], Access::Read)
+        .temp(Temp::Private)
+        .windows_os_pipes()
+        .windows_os_sockets()
+        .build()
+}
+```
+
+A relative path uses the launch base. A command's working directory cannot change that base.
+A deny rule also blocks descendants. Each path is one value, even if it contains spaces.
+Private storage sets `TEMP`, `TMP` and `TMPDIR`. Each session or standalone command gets its own directory.
+If a tool always uses `/tmp`, you can grant `.path("/tmp", Access::ReadWrite)` instead.
+This exposes other files there. Prefer a dedicated directory.
+
+## Check Windows setup
+
+Pass the same backend mode to `ensure_setup` and `.windows_backend()`.
+Set `uses_proxy` to `true` only for Proxy. MXC Offline and Direct skip setup.
+ACL needs setup for all network modes. It uses two local users and can start
+large projects more slowly than MXC.
+
+Call this from your installer with the user's approval. `status()` is read-only.
+A ready installation may contain only the other backend. Add the missing
+component before you start a session. Stop on a stale installation or an error.
+
+```rust,no_run
+#[cfg(windows)]
+fn ensure_setup(
+    requested: cageforge::WindowsBackendMode,
+    uses_proxy: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use cageforge::{
+        WindowsBackend, WindowsBackendMode::{Acl, Auto, Mxc}, WindowsSetup,
+        WindowsSetupConfig, WindowsSetupStatus::{Missing, Ready, Stale}, WindowsSetupTarget,
+    };
+
+    let selected = WindowsBackend::select_mode(requested)?;
+    if selected == Mxc && !uses_proxy {
+        return Ok(());
+    }
+
+    let setup = WindowsSetup::new(WindowsSetupConfig::new());
+    match setup.status()? {
+        Ready(info) if selected == Acl && info.backends().includes_acl() => return Ok(()),
+        Ready(info) if selected == Mxc && info.backends().includes_mxc() => return Ok(()),
+        Stale { reason, .. } => return Err(format!("Check Windows setup ({reason:?})").into()),
+        Missing { .. } | Ready(_) => {}
+    }
+
+    match requested {
+        Auto => setup.install()?,
+        Acl => setup.install_for(WindowsSetupTarget::Acl)?,
+        Mxc => setup.install_for(WindowsSetupTarget::Mxc)?,
+    };
+    Ok(())
+}
+```
+
+For the offline examples, call `ensure_setup(WindowsBackendMode::Auto, false)?`.
+For the MXC proxy profile below, call `ensure_setup(WindowsBackendMode::Mxc, true)?`.
+See [setup options](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection)
+and [CLI warning settings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
+
+### Windows proxy profile
+
+With `config`, load [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml) on Windows.
+Use `mxc-proxy` for a direct client or `acl-proxy` if a child needs the proxy.
+
+```rust,no_run
+# #[cfg(all(target_os = "windows", feature = "config"))]
+# fn run() -> Result<(), Box<dyn std::error::Error>> {
+let sandbox = cageforge::Cageforge::from_file("network.toml")?.profile("mxc-proxy")?;
+let session = sandbox.start()?;
+let curl = cageforge::windows_runtime_roots()[0].join("curl.exe");
+let result = session
+    .command(curl)
+    .args(["-q", "-fsS", "http://127.0.0.1:8080/probe"])
+    .output()?;
+session.shutdown()?;
+assert!(result.status.success());
+# Ok(())
+# }
+```
+
+### Load a log profile
+
 For [log.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml), enable the `config` feature.
 Use `Cageforge::from_file("log.toml")?.profile("errors")?` to make the runtime.
 The [profile example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs) shows how to inspect the selected command.
@@ -88,22 +250,43 @@ The [profile example](https://github.com/m62624/cageforge/blob/main/crates/cagef
 ## Unified execution API
 
 Use a launch plan to inspect a request before you start the program.
-The following example uses the same log and the terminal.
+Both examples print the log in the terminal.
 If a profile requires approval, supply the [host grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application).
 `None` cannot approve a request.
+For a single extra file, see [approve access for one command](https://docs.rs/cageforge/latest/cageforge/struct.LaunchPlan.html#method.into_escalated).
+
+### Launch plan on Linux and macOS
 
 ```rust,no_run
-use cageforge::Cageforge;
+#[cfg(unix)]
+fn print_log() -> Result<(), Box<dyn std::error::Error>> {
+    use cageforge::{Access, Cageforge};
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(unix)]
-    let command = Cageforge::command("/usr/bin/wc").args(["-l", "job.log"]);
-    #[cfg(windows)]
-    let command = Cageforge::command(r"C:\Windows\System32\cmd.exe")
+    let plan = Cageforge::command("/bin/cat")
+        .arg("job.log")
+        .path(".", Access::Read)
+        .plan()?
+        .terminal();
+    println!("Program {:?}", plan.command().command().program());
+    let mut child = plan.into_authorized(None)?.launch()?;
+    println!("Result {}", child.wait()?);
+    Ok(())
+}
+```
+
+### Launch plan on Windows
+
+```rust,no_run
+#[cfg(windows)]
+fn print_log() -> Result<(), Box<dyn std::error::Error>> {
+    use cageforge::{Access, Cageforge};
+
+    let plan = Cageforge::command(r"C:\Windows\System32\cmd.exe")
         .windows_os_pipes()
-        .args(["/d", "/c", "type", "job.log"]);
-
-    let plan = command.plan()?.terminal();
+        .args(["/d", "/c", "type", "job.log"])
+        .path(".", Access::Read)
+        .plan()?
+        .terminal();
     println!("Program {:?}", plan.command().command().program());
     let mut child = plan.into_authorized(None)?.launch()?;
     println!("Result {}", child.wait()?);

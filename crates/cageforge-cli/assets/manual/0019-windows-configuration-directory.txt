@@ -1,1 +1,0 @@
-Saved files live in %LOCALAPPDATA%\Cageforge\profiles.

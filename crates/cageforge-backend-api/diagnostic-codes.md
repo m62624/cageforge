@@ -182,6 +182,8 @@ may have a known file path without a source excerpt or native error number.
 | windows_mxc_probe | setup | prepare |
 | windows_mxc_glob_unsupported | unsupported | prepare |
 | windows_mxc_policy | unsupported | prepare |
+| windows_mxc_private_temp_proxy | unsupported | prepare |
+| windows_mxc_private_temp_sockets | unsupported | prepare |
 | windows_mxc_process | runtime | unknown |
 | windows_filesystem_shape | unsupported | prepare |
 | windows_network_combination | unsupported | prepare |

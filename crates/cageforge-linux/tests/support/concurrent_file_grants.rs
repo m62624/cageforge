@@ -11,7 +11,7 @@ use cageforge_backend_api::BackendRequest;
 use cageforge_command::{CommandSpec, StdioMode, StdioSpec};
 use cageforge_linux::{LinuxBackend, LinuxChild};
 use cageforge_policy::{
-    AccessMode, FilesystemPolicy, FilesystemRule, NetworkPolicy, PathSelector, SandboxPolicy,
+    Access, FilesystemPolicy, FilesystemRule, NetworkPolicy, PathSelector, SandboxPolicy,
 };
 use tempfile::TempDir;
 
@@ -48,11 +48,11 @@ fn launch_reader(
     index: usize,
 ) -> LinuxChild {
     let filesystem = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Read),
+        FilesystemRule::new(PathSelector::runtime(), Access::Read),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::Read),
         FilesystemRule::new(
             PathSelector::absolute(files.join(index.to_string())).expect("file selector"),
-            AccessMode::Read,
+            Access::Read,
         ),
     ]);
     let command = CommandSpec::new("/bin/sh")

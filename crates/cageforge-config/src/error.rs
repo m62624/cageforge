@@ -389,6 +389,9 @@ impl ConfigError {
     }
 }
 
+pub(crate) const DESCRIPTION_LIMIT: &str =
+    "Use one line with up to 160 characters. Remove control characters.";
+
 pub(crate) fn invalid_value(profile: &str, field: &str, value: impl Into<String>) -> ConfigError {
     ConfigError::InvalidValue {
         profile: profile.to_owned(),

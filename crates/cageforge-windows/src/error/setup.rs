@@ -13,6 +13,15 @@ use thiserror::Error;
 /// Provisioning, marker, account, firewall, or WFP verification failure.
 #[derive(Debug, Error)]
 pub enum WindowsSetupError {
+    /// The requested MXC installation requires a working ProcessContainer API.
+    #[error("Windows cannot confirm MXC support for this installation.")]
+    MxcUnavailable,
+    /// The installation does not include a required component.
+    #[error("Windows setup does not include {backend}.")]
+    BackendMissing {
+        /// Component required for this operation.
+        backend: &'static str,
+    },
     /// A managed helper failed authentication or installation.
     #[error(transparent)]
     NativeHelpers(#[from] crate::HelperError),

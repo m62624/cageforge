@@ -3,15 +3,13 @@
 default_profile = "metadata-writer"
 
 [profiles.metadata-writer]
-workspace_roots = { "." = true }
 description = "Trusted metadata maintenance workflow"
 
 [profiles.metadata-writer.filesystem]
-mode = "restricted"
+system = "standard"
 additional_protected_paths = [".cargo", ".env"]
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "write" },
+paths = [
+  { path = ".", access = "read-write" },
 ]
 
 [profiles.metadata-writer.filesystem.security]
@@ -20,6 +18,10 @@ dangerously_allow_git_write = true
 
 [profiles.metadata-writer.network]
 mode = "disabled"
+
+# ACL permits offline writes without delegating Unix sockets to Windows.
+[profiles.metadata-writer.platforms.windows]
+backend = "acl"
 
 # The Windows sandbox token and each pipe ACL govern named-pipe access.
 [profiles.metadata-writer.platforms.windows.local_ipc]

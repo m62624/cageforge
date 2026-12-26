@@ -120,7 +120,7 @@ class JavaApiTest {
         Consumer<SandboxProcess> closeProcess = SandboxProcess::close;
         Supplier<Boolean> windows = WindowsSetup::isSupported;
         Runnable install = WindowsSetup::install;
-        Supplier<WindowsSetupState> status = WindowsSetup::status;
+        Supplier<WindowsSetupStatus> status = WindowsSetup::status;
         Runnable verify = WindowsSetup::verify;
         Runnable uninstall = WindowsSetup::uninstall;
 

@@ -110,7 +110,7 @@ fn runnable_examples_allow_the_platform_minimal_runtime() {
                 .filesystem()
                 .entries()
                 .iter()
-                .any(|entry| entry.access() == cageforge_policy::AccessMode::Read && matches!(entry.target(), FilesystemTarget::Scope(selector) if selector.is_runtime_scope())),
+                .any(|entry| entry.access() == cageforge_policy::Access::Read && matches!(entry.target(), FilesystemTarget::Scope(selector) if selector.is_runtime_scope())),
             "{} must explicitly allow the platform minimal runtime",
             path.display()
         );
@@ -119,30 +119,86 @@ fn runnable_examples_allow_the_platform_minimal_runtime() {
 }
 
 #[test]
-fn windows_smoke_uses_acl_for_workspace_writes_with_unix_sockets_disabled() {
+fn windows_offline_write_examples_use_acl_with_unix_sockets_disabled() {
+    use cageforge_policy::{Access, NetworkMode, PathSelector, UnixSocketMode, WindowsBackendMode};
+
+    for name in [
+        "runnable/windows/smoke",
+        "local-ipc-platforms",
+        "permission-on-demand",
+        // This example also validates a drive-qualified Windows path.
+        #[cfg(windows)]
+        "permission-preflight",
+        "permission-session",
+        "trusted-metadata-write",
+        "workspace-development",
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("examples/{name}.toml"));
+        let profile = Config::from_toml(&fs::read_to_string(path).unwrap())
+            .unwrap()
+            .resolve_default_for_platform(PlatformId::Windows)
+            .unwrap();
+        assert_eq!(profile.windows_backend(), WindowsBackendMode::Acl, "{name}");
+        let policy = profile.policy();
+        assert_eq!(policy.network().mode(), NetworkMode::Disabled);
+        assert_eq!(
+            policy.network().unix_socket_mode(),
+            UnixSocketMode::Disabled
+        );
+        let workspace = FilesystemTarget::Scope(PathSelector::workspace_root());
+        assert!(
+            policy
+                .filesystem()
+                .entries()
+                .iter()
+                .any(|entry| entry.target() == &workspace && entry.access() == Access::ReadWrite)
+        );
+    }
+}
+
+#[test]
+fn windows_network_profiles_share_one_proxy_allowlist() {
     use cageforge_policy::{
-        AccessMode, NetworkMode, PathSelector, UnixSocketMode, WindowsBackendMode,
+        NetworkDecision::{Allow, Deny},
+        NetworkMode, UnixSocketMode, WindowsBackendMode, WindowsNamedPipeMode,
     };
 
-    let profile = Config::from_toml(include_str!("../examples/runnable/windows/smoke.toml"))
-        .unwrap()
-        .resolve_default_for_platform(PlatformId::Windows)
-        .unwrap();
-    assert_eq!(profile.windows_backend(), WindowsBackendMode::Acl);
-    let policy = profile.policy();
-    assert_eq!(policy.network().mode(), NetworkMode::Disabled);
-    assert_eq!(
-        policy.network().unix_socket_mode(),
-        UnixSocketMode::Disabled
-    );
-    let workspace = FilesystemTarget::Scope(PathSelector::workspace_root());
-    assert!(
-        policy
-            .filesystem()
-            .entries()
-            .iter()
-            .any(|entry| entry.target() == &workspace && entry.access() == AccessMode::Write)
-    );
+    let config =
+        Config::from_toml(include_str!("../examples/runnable/windows/network.toml")).unwrap();
+    assert_eq!(config.default_profile_name(), Some("offline"));
+    let profiles = [
+        ("acl-proxy", WindowsBackendMode::Acl),
+        ("direct", WindowsBackendMode::Auto),
+        ("mxc-proxy", WindowsBackendMode::Mxc),
+        ("offline", WindowsBackendMode::Auto),
+        ("proxy", WindowsBackendMode::Auto),
+    ];
+    assert!(config.profile_names().eq(profiles.map(|(name, _)| name)));
+    for (name, engine) in profiles {
+        let profile = config
+            .resolve_for_platform(name, PlatformId::Windows)
+            .unwrap();
+        assert_eq!(profile.windows_backend(), engine, "{name}");
+        let net = profile.policy().network();
+        assert_eq!(
+            net.windows_named_pipe_mode(),
+            WindowsNamedPipeMode::OsPolicy
+        );
+        let online = name != "offline";
+        assert_eq!(net.mode() == NetworkMode::Enabled, online);
+        assert_eq!(net.unix_socket_mode() == UnixSocketMode::Enabled, online);
+        for (target, allowed) in [
+            ("127.0.0.1:8080", online),
+            ("127.0.0.1:8081", name == "direct"),
+            ("example.org:443", name == "direct"),
+        ] {
+            assert_eq!(
+                net.decision_for_domain(target).unwrap(),
+                if allowed { Allow } else { Deny },
+                "{name}: {target}"
+            );
+        }
+    }
 }
 
 #[test]

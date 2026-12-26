@@ -2,22 +2,18 @@
 
 //! Pulls each subscription through a single persistent cursor. The held
 //! verified process handle pins its PID throughout collection.
-use super::{EventHandle, file, lifetime, network, notification, subscribe};
+use super::{AuditStart, cursor::Cursor, file, identity, network};
 use cageforge_backend_api::{
     DiagnosticTraceOptions, DiagnosticTraceRecorder, TraceOperation, TraceOutcome, TraceSink,
 };
 use std::io;
-use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, OwnedHandle};
+use std::os::windows::io::{AsHandle, BorrowedHandle};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
 use std::thread;
 use std::time::Duration;
-use windows_sys::Win32::{
-    Foundation::{ERROR_INVALID_DATA, ERROR_NO_MORE_ITEMS, ERROR_TIMEOUT, GetLastError},
-    System::{EventLog::EvtNext, Threading::GetProcessId},
-};
 
 pub(in crate::process) struct LiveAudit {
     stop: Arc<AtomicBool>,
@@ -26,8 +22,8 @@ pub(in crate::process) struct LiveAudit {
 
 enum Stream {
     File {
-        stream: EventHandle,
-        _signal: OwnedHandle,
+        event_id: u16,
+        stream: Cursor,
         operation: TraceOperation,
         outcome: TraceOutcome,
     },
@@ -37,6 +33,7 @@ enum Stream {
 impl LiveAudit {
     pub(in crate::process) fn start(
         process: BorrowedHandle<'_>,
+        start: AuditStart,
         sink: Arc<dyn TraceSink>,
     ) -> io::Result<Self> {
         let process = process.try_clone_to_owned()?;
@@ -47,16 +44,23 @@ impl LiveAudit {
             .spawn(move || {
                 let mut recorder =
                     DiagnosticTraceRecorder::new(DiagnosticTraceOptions::new(0, 0)).with_sink(sink);
-                let mut streams = sources(process.as_handle()).unwrap_or_default();
+                let mut streams = sources(process.as_handle(), &start, &mut recorder);
                 while !streams.is_empty() {
                     let stopping = done.load(Ordering::Acquire);
                     let mut busy = false;
-                    streams.retain(|stream| {
+                    streams.retain_mut(|stream| {
                         for _ in 0..32 {
                             match stream.poll(&mut recorder) {
                                 Ok(true) => busy = true,
                                 Ok(false) => break,
-                                Err(_) => return false,
+                                Err(code) => {
+                                    let id = match stream {
+                                        Stream::File { event_id, .. } => *event_id,
+                                        Stream::Network(_) => 5157,
+                                    };
+                                    unavailable(&mut recorder, id, code);
+                                    return false;
+                                }
                             }
                         }
                         true
@@ -87,29 +91,14 @@ impl Drop for LiveAudit {
 }
 
 impl Stream {
-    #[allow(unsafe_code)]
-    fn poll(&self, recorder: &mut DiagnosticTraceRecorder) -> Result<bool, u32> {
+    fn poll(&mut self, recorder: &mut DiagnosticTraceRecorder) -> Result<bool, u32> {
         let stream = match self {
             Self::File { stream, .. } => stream,
-            Self::Network(n) => &n.stream,
+            Self::Network(n) => &mut n.stream,
         };
-        let mut raw = 0;
-        let mut count = 0;
-        if unsafe { EvtNext(stream.0, 1, &mut raw, 0, 0, &mut count) } == 0 {
-            let code = unsafe { GetLastError() };
-            return if matches!(code, ERROR_NO_MORE_ITEMS | ERROR_TIMEOUT) {
-                Ok(false)
-            } else {
-                Err(code)
-            };
-        }
-        if raw == 0 {
-            return Err(ERROR_INVALID_DATA);
-        }
-        let event = EventHandle(raw);
-        if count != 1 {
-            return Err(ERROR_INVALID_DATA);
-        }
+        let Some(event) = stream.poll()? else {
+            return Ok(false);
+        };
         match self {
             Self::File {
                 operation, outcome, ..
@@ -120,45 +109,64 @@ impl Stream {
     }
 }
 
-#[allow(unsafe_code)]
-fn sources(process: BorrowedHandle<'_>) -> Result<Vec<Stream>, u32> {
-    let pid = unsafe { GetProcessId(process.as_raw_handle()) };
-    if pid == 0 {
-        return Err(unsafe { GetLastError() });
-    }
-    let (created, exited) = lifetime(process)?;
-    let upper = exited
-        .map(|v| format!(" and @SystemTime<='{v}'"))
-        .unwrap_or_default();
-    let system = format!(
-        "Provider[@Name='Microsoft-Windows-Security-Auditing'] and TimeCreated[@SystemTime>='{created}'{upper}]"
+fn unavailable(recorder: &mut DiagnosticTraceRecorder, event_id: u16, win32_error: u32) {
+    recorder.record(
+        TraceOperation::WindowsAuditUnavailable {
+            event_id,
+            win32_error,
+        },
+        TraceOutcome::Failed,
     );
+}
+
+fn sources(
+    process: BorrowedHandle<'_>,
+    start: &AuditStart,
+    recorder: &mut DiagnosticTraceRecorder,
+) -> Vec<Stream> {
     let mut streams = Vec::new();
-    if let Ok(filters) = file::filters(process, pid, &system) {
-        for (filter, (operation, outcome)) in filters.iter().zip([
-            (
-                TraceOperation::WindowsFileHandleRequest,
-                TraceOutcome::Failed,
-            ),
-            (
-                TraceOperation::WindowsFileReadAccess,
-                TraceOutcome::Completed,
-            ),
-        ]) {
-            if let Ok(signal) = notification()
-                && let Ok(stream) = subscribe(filter, &signal)
-            {
-                streams.push(Stream::File {
-                    stream,
-                    _signal: signal,
-                    operation,
-                    outcome,
-                });
+    let (pid, window) = match identity(process, false, start) {
+        Ok(identity) => identity,
+        Err(code) => {
+            for id in [4656, 4663, 5157] {
+                unavailable(recorder, id, code);
+            }
+            return streams;
+        }
+    };
+    match file::filters(process, pid, &window) {
+        Ok(filters) => {
+            for (filter, (event_id, operation, outcome)) in filters.iter().zip([
+                (
+                    4656,
+                    TraceOperation::WindowsFileHandleRequest,
+                    TraceOutcome::Failed,
+                ),
+                (
+                    4663,
+                    TraceOperation::WindowsFileReadAccess,
+                    TraceOutcome::Completed,
+                ),
+            ]) {
+                match Cursor::open(filter, &window.start) {
+                    Ok(stream) => streams.push(Stream::File {
+                        event_id,
+                        stream,
+                        operation,
+                        outcome,
+                    }),
+                    Err(code) => unavailable(recorder, event_id, code),
+                }
             }
         }
+        Err(code) => {
+            unavailable(recorder, 4656, code);
+            unavailable(recorder, 4663, code);
+        }
     }
-    if let Ok(network) = network::Subscription::open(pid, &system) {
-        streams.push(Stream::Network(network));
+    match network::Subscription::open(pid, &window) {
+        Ok(network) => streams.push(Stream::Network(network)),
+        Err(code) => unavailable(recorder, 5157, code),
     }
-    Ok(streams)
+    streams
 }

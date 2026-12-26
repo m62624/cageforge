@@ -4,7 +4,7 @@
 
 use crate::error::{ConfigError, invalid_value};
 use crate::merge::{environment_filter_key, filesystem_rule_key};
-use crate::model::{RawApproval, RawConfig, RawRuntime};
+use crate::model::{RawApproval, RawConfig, RawSystemPaths};
 use cageforge_command::EnvironmentNameKey;
 use cageforge_path::{
     PathDialect, PlatformPathKey, contains_parent_traversal_text, is_absolute_text,
@@ -27,6 +27,7 @@ pub(super) fn validate_raw_config(config: &RawConfig) -> Result<(), ConfigError>
     let native_dialect = PathDialect::native();
     for (name, profile) in &config.profiles {
         validate_profile_name(name)?;
+        validate_description(name, profile.description.as_deref())?;
         validate_policy_duplicates(
             name,
             profile.filesystem.as_ref(),
@@ -34,9 +35,16 @@ pub(super) fn validate_raw_config(config: &RawConfig) -> Result<(), ConfigError>
             native_dialect,
         )?;
         validate_approval(name, profile.approval.as_ref())?;
-        validate_runtime(name, profile.runtime.as_ref(), None)?;
-        validate_workspace_roots(name, &profile.workspace_roots, native_dialect)?;
+        if let Some(runtime) = &profile.runtime {
+            validate_absolute_paths(
+                name,
+                "runtime.executable_roots",
+                &runtime.executable_roots,
+                path_dialect(None),
+            )?;
+        }
         for (platform, overlay) in &profile.platforms {
+            validate_description(name, overlay.description.as_deref())?;
             if overlay.backend.is_some() && *platform != PlatformId::Windows {
                 return Err(invalid_value(
                     name,
@@ -52,8 +60,14 @@ pub(super) fn validate_raw_config(config: &RawConfig) -> Result<(), ConfigError>
                 dialect,
             )?;
             validate_approval(name, overlay.approval.as_ref())?;
-            validate_runtime(name, overlay.runtime.as_ref(), Some(*platform))?;
-            validate_workspace_roots(name, &overlay.workspace_roots, dialect)?;
+            if let Some(runtime) = &overlay.runtime {
+                validate_absolute_paths(
+                    name,
+                    "runtime.executable_roots",
+                    &runtime.executable_roots,
+                    path_dialect(Some(*platform)),
+                )?;
+            }
         }
         let mut inherited = BTreeSet::new();
         for parent in &profile.inherits {
@@ -155,12 +169,22 @@ fn validate_policy_duplicates(
     dialect: PathDialect,
 ) -> Result<(), ConfigError> {
     if let Some(filesystem) = filesystem {
-        let mut rules = HashSet::with_capacity(filesystem.rules.len());
-        for rule in &filesystem.rules {
+        if let Some(RawSystemPaths::Custom(paths)) = &filesystem.system {
+            validate_absolute_paths(name, "filesystem.system", paths, dialect)?;
+        }
+        let mut rules = HashSet::with_capacity(filesystem.paths.len());
+        for rule in &filesystem.paths {
+            if rule.path.is_some() == rule.glob.is_some() {
+                return Err(invalid_value(
+                    name,
+                    "filesystem.paths",
+                    "specify exactly one path or glob",
+                ));
+            }
             if !rules.insert(filesystem_rule_key(rule, dialect)) {
                 return Err(invalid_value(
                     name,
-                    "filesystem.rules",
+                    "filesystem.paths",
                     "duplicate target under native path semantics",
                 ));
             }
@@ -204,6 +228,22 @@ fn validate_policy_duplicates(
     Ok(())
 }
 
+fn validate_description(name: &str, description: Option<&str>) -> Result<(), ConfigError> {
+    if let Some(value) = description
+        && (value.chars().nth(crate::MAX_DESCRIPTION_CHARS).is_some()
+            || value.chars().any(|c| {
+                c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            }))
+    {
+        return Err(invalid_value(
+            name,
+            "description",
+            crate::error::DESCRIPTION_LIMIT,
+        ));
+    }
+    Ok(())
+}
+
 fn validate_profile_name(name: &str) -> Result<(), ConfigError> {
     let valid = !name.is_empty()
         && name
@@ -223,106 +263,44 @@ fn validate_profile_name(name: &str) -> Result<(), ConfigError> {
     }
 }
 
-fn validate_workspace_roots(
+fn validate_absolute_paths(
     profile: &str,
-    values: &std::collections::BTreeMap<String, bool>,
+    field: &'static str,
+    paths: &[String],
     dialect: PathDialect,
 ) -> Result<(), ConfigError> {
-    let mut roots = HashSet::with_capacity(values.len());
-    for root in values.keys() {
-        validate_workspace_root(profile, root, dialect)?;
+    let mut roots = HashSet::with_capacity(paths.len());
+    for root in paths {
+        if root.is_empty() {
+            return Err(invalid_value(profile, field, "path must not be empty"));
+        }
+        if root.contains('\0') {
+            return Err(invalid_value(
+                profile,
+                field,
+                "path must not contain a NUL character",
+            ));
+        }
+        if !is_absolute_text(root, dialect) {
+            return Err(invalid_value(
+                profile,
+                field,
+                format!("path must be absolute: {root:?}"),
+            ));
+        }
+        if contains_parent_traversal_text(root, dialect) {
+            return Err(invalid_value(
+                profile,
+                field,
+                format!("path must not contain parent traversal: {root:?}"),
+            ));
+        }
         if !roots.insert(PlatformPathKey::new(root, dialect)) {
             return Err(invalid_value(
                 profile,
-                "workspace_roots",
-                format!("duplicate path under target path semantics {root:?}"),
+                field,
+                format!("duplicate path under native semantics: {root:?}"),
             ));
-        }
-    }
-    Ok(())
-}
-
-fn validate_workspace_root(
-    profile: &str,
-    root: &str,
-    dialect: PathDialect,
-) -> Result<(), ConfigError> {
-    if root.is_empty() {
-        return Err(invalid_value(
-            profile,
-            "workspace_roots",
-            "path must not be empty",
-        ));
-    }
-    if root.contains('\0') {
-        return Err(invalid_value(
-            profile,
-            "workspace_roots",
-            "path must not contain a NUL character",
-        ));
-    }
-    if contains_parent_traversal_text(root, dialect) {
-        return Err(invalid_value(
-            profile,
-            "workspace_roots",
-            "path must not contain parent traversal",
-        ));
-    }
-    Ok(())
-}
-
-fn validate_runtime(
-    profile: &str,
-    runtime: Option<&RawRuntime>,
-    platform: Option<PlatformId>,
-) -> Result<(), ConfigError> {
-    let Some(runtime) = runtime else {
-        return Ok(());
-    };
-    for (field, paths) in [
-        (
-            "runtime.executable_roots",
-            runtime.executable_roots.as_slice(),
-        ),
-        (
-            "runtime.system_paths",
-            runtime.system_paths.as_deref().unwrap_or_default(),
-        ),
-    ] {
-        let mut roots = HashSet::with_capacity(paths.len());
-        for root in paths {
-            if root.is_empty() {
-                return Err(invalid_value(profile, field, "path must not be empty"));
-            }
-            if root.contains('\0') {
-                return Err(invalid_value(
-                    profile,
-                    field,
-                    "path must not contain a NUL character",
-                ));
-            }
-            let dialect = path_dialect(platform);
-            if !is_absolute_text(root, dialect) {
-                return Err(invalid_value(
-                    profile,
-                    field,
-                    format!("path must be absolute: {root:?}"),
-                ));
-            }
-            if contains_parent_traversal_text(root, dialect) {
-                return Err(invalid_value(
-                    profile,
-                    field,
-                    format!("path must not contain parent traversal: {root:?}"),
-                ));
-            }
-            if !roots.insert(PlatformPathKey::new(root, dialect)) {
-                return Err(invalid_value(
-                    profile,
-                    field,
-                    format!("duplicate path under native semantics: {root:?}"),
-                ));
-            }
         }
     }
     Ok(())

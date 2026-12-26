@@ -6,22 +6,18 @@ import java.io.Closeable
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** AUTO selects MXC when available. A rejected policy stops the launch. */
+/**
+ * AUTO selects MXC when available. A rejected policy stops the launch.
+ * See [Windows backends](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+ */
 enum class WindowsBackendMode {
     AUTO,
 
     /** Use exact paths. The proxy requires setup and serves only the command process. */
     MXC,
 
-    /** Use the installed sandbox accounts. This engine also supports file globs. */
+    /** Use two installed accounts and support globs. Large projects can start more slowly than with MXC. */
     ACL,
-}
-
-/** Choose system files independently of workspace and IP permissions. */
-enum class SystemAccess {
-    STANDARD,
-    MINIMAL,
-    CUSTOM,
 }
 
 /** JVM facade over one reusable native Cageforge backend and resolved profile. */
@@ -143,44 +139,27 @@ class Cageforge private constructor(
             return NativeBridge.nativeTraceSupportJson()
         }
 
-        /** Export a built-in profile without opening a sandbox. */
+        /** Start an offline policy with no project access. */
         @JvmStatic
-        @JvmOverloads
-        fun presetToml(
-            name: String = "standard",
-            windowsBackend: WindowsBackendMode = WindowsBackendMode.AUTO,
-            windowsOsPipes: Boolean = false,
-            windowsOsSockets: Boolean = false,
-            systemAccess: SystemAccess? = null,
-            systemPaths: List<Path> = emptyList(),
-        ): String {
+        fun builder(): SandboxBuilder = SandboxBuilder()
+
+        /** Read a template without starting a sandbox. */
+        @JvmStatic
+        fun templateToml(name: String): String {
             NativeLoader.load()
-            return NativeBridge.nativeConfiguredPresetToml(
-                name,
-                windowsBackend.name.lowercase(),
-                windowsOsPipes,
-                windowsOsSockets,
-                systemAccess?.name?.lowercase(),
-                systemPaths.map { it.toString() }.toTypedArray(),
-            )
+            return NativeBridge.nativeTemplateToml(name)
         }
 
-        /** Open a built-in profile. The default is offline. */
+        /** Read one profile description. Omit the name to select default_profile. */
         @JvmStatic
         @JvmOverloads
-        fun fromPreset(
-            name: String = "standard",
-            context: RuntimeContext = RuntimeContext(),
-            windowsBackend: WindowsBackendMode = WindowsBackendMode.AUTO,
-            windowsOsPipes: Boolean = false,
-            windowsOsSockets: Boolean = false,
-            systemAccess: SystemAccess? = null,
-            systemPaths: List<Path> = emptyList(),
-        ): Cageforge =
-            fromToml(
-                presetToml(name, windowsBackend, windowsOsPipes, windowsOsSockets, systemAccess, systemPaths),
-                context = context,
-            )
+        fun profileDescription(
+            toml: String,
+            profileName: String? = null,
+        ): String? {
+            NativeLoader.load()
+            return NativeBridge.nativeProfileDescription(toml, profileName)
+        }
 
         /** Returns validated profile names in deterministic lexical order. */
         @JvmStatic

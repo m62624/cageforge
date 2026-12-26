@@ -52,6 +52,8 @@ pub(crate) enum SetupOutcome {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SetupOperation {
     Install,
+    InstallAcl,
+    InstallMxc,
     Uninstall,
 }
 

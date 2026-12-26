@@ -1,6 +1,6 @@
-# A conventional development profile.
+# Create project and generated under the launch directory before running Cargo.
 #
-# The profile can write in all declared workspace roots, but the policy crate
+# The profile can edit the project. It cannot read project/secrets. The policy crate
 # protects .git by default. The extra protected paths make generated metadata
 # read-only as well. `core` is intentionally selected instead of inheriting
 # every variable from the launcher.
@@ -9,18 +9,13 @@ default_profile = "workspace-dev"
 [profiles.workspace-dev]
 description = "Writable workspace for local development"
 
-[profiles.workspace-dev.workspace_roots]
-"/work/shared" = true
-"/work/generated" = true
-"/work/disabled" = false
-
 [profiles.workspace-dev.filesystem]
-mode = "restricted"
+system = "standard"
 glob_scan_max_depth = 8
 additional_protected_paths = [".cargo", ".env"]
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "write" },
+paths = [
+  { path = ".", access = "read-write" },
+  { path = "project/secrets", access = "deny" },
 ]
 
 [profiles.workspace-dev.network]

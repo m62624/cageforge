@@ -184,7 +184,7 @@ impl RunnerLaunch {
             && launch.boundary.wait_runner(Duration::ZERO)?.is_none()
             && let Some(boundary) = Arc::get_mut(&mut launch.boundary)
         {
-            resources.verify_launch_security(setup.owner_sid(), setup.accounts().group_sid())?;
+            resources.verify_launch_security(setup.owner_sid(), setup.runner_reader())?;
             let _credentials = open_verified_credentials(setup)?;
             launch.idle = false;
             launch.job_handle = boundary.renew_job()?;
@@ -248,7 +248,7 @@ impl RunnerLaunch {
         working_directory: &Path,
         account: RunnerAccount,
     ) -> Result<Self, RunnerLaunchError> {
-        runner_resources.verify_launch_security(setup.owner_sid(), setup.accounts().group_sid())?;
+        runner_resources.verify_launch_security(setup.owner_sid(), setup.runner_reader())?;
         let names = RunnerPipeNames::generate()?;
         let job = ParentJob::new()?;
         let _credentials = open_verified_credentials(setup)?;
@@ -263,8 +263,8 @@ impl RunnerLaunch {
             ParentPipeDirection::Response,
         )?;
         let account_name = match account {
-            RunnerAccount::Offline => setup.accounts().offline_name(),
-            RunnerAccount::Online => setup.accounts().online_name(),
+            RunnerAccount::Offline => setup.acl_accounts()?.offline_name(),
+            RunnerAccount::Online => setup.acl_accounts()?.online_name(),
         };
         let bootstrap = BootstrapResult::start(
             runner_resources.command_runner_path(),

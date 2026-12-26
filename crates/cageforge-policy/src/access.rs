@@ -2,7 +2,7 @@
 
 //! Shared access results for the filesystem and network policy modules.
 //!
-//! [`crate::AccessMode`] expresses a filesystem rule, while
+//! [`crate::Access`] expresses a filesystem rule, while
 //! [`crate::FilesystemDecision`] preserves whether a result is local or
 //! externally enforced. The network module has its own [`crate::NetworkDecision`]
 //! because connection authorization also carries an exact socket address.
@@ -13,18 +13,18 @@
 /// [`Self::most_restrictive`] when combining access modes; declaration order
 /// is not an authorization rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum AccessMode {
+pub enum Access {
     /// Permit reads but not modifications.
     Read,
     /// Permit reads and modifications.
-    Write,
+    ReadWrite,
     /// Permit neither reads nor modifications.
     Deny,
 }
 
 /// The result of evaluating a filesystem request against a policy.
 ///
-/// `ExternallyEnforced` is intentionally distinct from [`AccessMode::Deny`].
+/// `ExternallyEnforced` is intentionally distinct from [`Access::Deny`].
 /// It tells a backend that Cageforge does not make the local decision because
 /// another trusted sandbox owns the filesystem boundary.
 ///
@@ -44,15 +44,15 @@ pub enum FilesystemDecision {
     ExternallyEnforced,
 }
 
-impl AccessMode {
+impl Access {
     /// Returns whether this mode permits a read.
     pub const fn can_read(self) -> bool {
-        matches!(self, Self::Read | Self::Write)
+        matches!(self, Self::Read | Self::ReadWrite)
     }
 
     /// Returns whether this mode permits a modification.
     pub const fn can_write(self) -> bool {
-        matches!(self, Self::Write)
+        matches!(self, Self::ReadWrite)
     }
 
     /// Returns the more restrictive capability for two conflicting grants.
@@ -63,7 +63,7 @@ impl AccessMode {
         match (self, other) {
             (Self::Deny, _) | (_, Self::Deny) => Self::Deny,
             (Self::Read, _) | (_, Self::Read) => Self::Read,
-            (Self::Write, Self::Write) => Self::Write,
+            (Self::ReadWrite, Self::ReadWrite) => Self::ReadWrite,
         }
     }
 
@@ -71,7 +71,7 @@ impl AccessMode {
     pub const fn permits(self, requested: Self) -> bool {
         matches!(
             (self, requested),
-            (Self::Write, Self::Read | Self::Write)
+            (Self::ReadWrite, Self::Read | Self::ReadWrite)
                 | (Self::Read, Self::Read)
                 | (Self::Deny, Self::Deny)
         )
@@ -80,11 +80,11 @@ impl AccessMode {
 
 impl FilesystemDecision {
     /// Returns the local access mode, or `None` when another sandbox enforces it.
-    pub const fn as_access_mode(self) -> Option<AccessMode> {
+    pub const fn as_access_mode(self) -> Option<Access> {
         match self {
-            Self::Read => Some(AccessMode::Read),
-            Self::Write => Some(AccessMode::Write),
-            Self::Deny => Some(AccessMode::Deny),
+            Self::Read => Some(Access::Read),
+            Self::Write => Some(Access::ReadWrite),
+            Self::Deny => Some(Access::Deny),
             Self::ExternallyEnforced => None,
         }
     }
@@ -95,12 +95,12 @@ impl FilesystemDecision {
     }
 }
 
-impl From<AccessMode> for FilesystemDecision {
-    fn from(access: AccessMode) -> Self {
+impl From<Access> for FilesystemDecision {
+    fn from(access: Access) -> Self {
         match access {
-            AccessMode::Read => Self::Read,
-            AccessMode::Write => Self::Write,
-            AccessMode::Deny => Self::Deny,
+            Access::Read => Self::Read,
+            Access::ReadWrite => Self::Write,
+            Access::Deny => Self::Deny,
         }
     }
 }

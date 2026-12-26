@@ -75,57 +75,60 @@ pub(super) fn verify(details: &WindowsSetupDetails) -> Result<(), WindowsSetupVe
             code: error.code().0,
         }
     })?;
-    let offline_sid = details.accounts().offline_sid().to_string();
-    let specs = [
-        RuleExpectation {
-            name: format!("{expected_policy_id}.non-loopback"),
-            description: "Cageforge offline sandbox - block non-loopback outbound",
-            protocol: NET_FW_IP_PROTOCOL_ANY.0,
-            remote_addresses: NON_LOOPBACK_ADDRESSES,
-            remote_ports: None,
-            offline_sid: offline_sid.clone(),
-        },
-        RuleExpectation {
-            name: format!("{expected_policy_id}.loopback-udp"),
-            description: "Cageforge offline sandbox - block loopback UDP",
-            protocol: NET_FW_IP_PROTOCOL_UDP.0,
-            remote_addresses: LOOPBACK_ADDRESSES,
-            remote_ports: None,
-            offline_sid: offline_sid.clone(),
-        },
-        RuleExpectation {
-            name: format!("{expected_policy_id}.loopback-tcp"),
-            description: "Cageforge offline sandbox - block loopback TCP except ingress",
-            protocol: NET_FW_IP_PROTOCOL_TCP.0,
-            remote_addresses: LOOPBACK_ADDRESSES,
-            remote_ports: Some(blocked_port_complement(details.proxy_ports())),
-            offline_sid,
-        },
-    ];
-    for spec in &specs {
-        let rule = unsafe { rules.Item(&BSTR::from(spec.name.as_str())) }
-            .map_err(
-                |error| WindowsSetupVerificationError::FirewallRuleLookupFailed {
-                    name: spec.name.clone(),
-                    code: error.code().0,
-                },
-            )?
-            .cast::<INetFwRule3>()
-            .map_err(
-                |error| WindowsSetupVerificationError::FirewallRuleInterface {
-                    name: spec.name.clone(),
-                    code: error.code().0,
-                },
-            )?;
-        verify_rule(&rule, spec)?;
+    if let Some(accounts) = details.accounts() {
+        let offline_sid = accounts.offline_sid().to_string();
+        let specs = [
+            RuleExpectation {
+                name: format!("{expected_policy_id}.non-loopback"),
+                description: "Cageforge offline sandbox - block non-loopback outbound",
+                protocol: NET_FW_IP_PROTOCOL_ANY.0,
+                remote_addresses: NON_LOOPBACK_ADDRESSES,
+                remote_ports: None,
+                offline_sid: offline_sid.clone(),
+            },
+            RuleExpectation {
+                name: format!("{expected_policy_id}.loopback-udp"),
+                description: "Cageforge offline sandbox - block loopback UDP",
+                protocol: NET_FW_IP_PROTOCOL_UDP.0,
+                remote_addresses: LOOPBACK_ADDRESSES,
+                remote_ports: None,
+                offline_sid: offline_sid.clone(),
+            },
+            RuleExpectation {
+                name: format!("{expected_policy_id}.loopback-tcp"),
+                description: "Cageforge offline sandbox - block loopback TCP except ingress",
+                protocol: NET_FW_IP_PROTOCOL_TCP.0,
+                remote_addresses: LOOPBACK_ADDRESSES,
+                remote_ports: Some(blocked_port_complement(details.proxy_ports())),
+                offline_sid,
+            },
+        ];
+        for spec in &specs {
+            let rule = unsafe { rules.Item(&BSTR::from(spec.name.as_str())) }
+                .map_err(
+                    |error| WindowsSetupVerificationError::FirewallRuleLookupFailed {
+                        name: spec.name.clone(),
+                        code: error.code().0,
+                    },
+                )?
+                .cast::<INetFwRule3>()
+                .map_err(
+                    |error| WindowsSetupVerificationError::FirewallRuleInterface {
+                        name: spec.name.clone(),
+                        code: error.code().0,
+                    },
+                )?;
+            verify_rule(&rule, spec)?;
+        }
     }
     let program = details
         .state_directory()
         .join("bin")
         .join(crate::runner::installation::COMMAND_RUNNER_NAME);
-    crate::peer_firewall::PeerRule::both(
+    crate::peer_firewall::PeerRule::selected(
         details.owner_sid(),
-        details.accounts().offline_sid(),
+        details.accounts().map(|a| a.offline_sid()),
+        details.backends().includes_mxc(),
         details.proxy_ports(),
         program,
     )

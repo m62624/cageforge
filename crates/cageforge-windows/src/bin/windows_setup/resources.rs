@@ -65,11 +65,23 @@ pub(super) fn verify(request: &SetupRequest) -> NativeSetupResult<VerifiedResour
 
 pub(super) fn stage(
     request: &SetupRequest,
-    accounts: &ProvisionedAccounts,
+    accounts: Option<&ProvisionedAccounts>,
     resources: &VerifiedResources,
 ) -> NativeSetupResult<String> {
     let bin_directory = request.state_directory.join("bin");
-    security::prepare_runner_directory(&bin_directory, &request.owner_sid, &accounts.group_sid)
+    let receiver_sid =
+        crate::peer_firewall::mxc_receiver_sid(&request.owner_sid, &request.proxy_ports).map_err(
+            |e| {
+                NativeSetupFailure::new(
+                    SetupStage::StateDirectory,
+                    SetupFailureCode::DirectoryAcl,
+                    None,
+                    e.to_string(),
+                )
+            },
+        )?;
+    let reader = accounts.map_or(receiver_sid.as_str(), |a| a.group_sid.as_str());
+    security::prepare_runner_directory(&bin_directory, &request.owner_sid, reader, &receiver_sid)
         .map_err(resource_install_failure)?;
     stage_private_resource(
         &bin_directory.join(SETUP_HELPER_NAME),
@@ -80,9 +92,9 @@ pub(super) fn stage(
         &bin_directory.join(COMMAND_RUNNER_NAME),
         &resources.runner_bytes,
         request,
-        &accounts.group_sid,
+        reader,
     )?;
-    write_runner_manifest(request, accounts, &bin_directory)
+    write_runner_manifest(request, accounts, &bin_directory, reader)
 }
 
 fn stage_private_resource(
@@ -125,21 +137,31 @@ fn stage_runner_resource(
 
 fn write_runner_manifest(
     request: &SetupRequest,
-    accounts: &ProvisionedAccounts,
+    accounts: Option<&ProvisionedAccounts>,
     bin_directory: &std::path::Path,
+    reader: &str,
 ) -> NativeSetupResult<String> {
-    let manifest = RunnerManifest {
-        version: RUNNER_MANIFEST_VERSION,
-        owner_sid: request.owner_sid.clone(),
-        group_name: accounts.group_name.clone(),
-        group_sid: accounts.group_sid.clone(),
-        offline_name: accounts.offline_name.clone(),
-        offline_sid: accounts.offline_sid.clone(),
-        online_name: accounts.online_name.clone(),
-        online_sid: accounts.online_sid.clone(),
-        command_runner_sha256: request.command_runner_sha256.clone(),
-    };
-    let encoded = serde_json::to_vec(&manifest).map_err(|error| {
+    let encoded = if let Some(accounts) = accounts {
+        serde_json::to_vec(&RunnerManifest {
+            version: RUNNER_MANIFEST_VERSION,
+            owner_sid: request.owner_sid.clone(),
+            group_name: accounts.group_name.clone(),
+            group_sid: accounts.group_sid.clone(),
+            offline_name: accounts.offline_name.clone(),
+            offline_sid: accounts.offline_sid.clone(),
+            online_name: accounts.online_name.clone(),
+            online_sid: accounts.online_sid.clone(),
+            command_runner_sha256: request.command_runner_sha256.clone(),
+        })
+    } else {
+        serde_json::to_vec(&crate::setup_state::MxcManifest {
+            version: RUNNER_MANIFEST_VERSION,
+            owner_sid: request.owner_sid.clone(),
+            receiver_sid: reader.into(),
+            command_runner_sha256: request.command_runner_sha256.clone(),
+        })
+    }
+    .map_err(|error| {
         NativeSetupFailure::new(
             SetupStage::StateDirectory,
             SetupFailureCode::CommandRunnerInstall,
@@ -151,7 +173,7 @@ fn write_runner_manifest(
     security::replace_runner_manifest(
         &path,
         &request.owner_sid,
-        &accounts.group_sid,
+        reader,
         &encoded,
         security::ProtectedFileWriteContext::new(
             SetupStage::StateDirectory,

@@ -8,12 +8,12 @@ mod target;
 
 use cageforge_command::{EnvironmentFilterAction, EnvironmentInput, EnvironmentSpec};
 use cageforge_config::{Config, ConfigError};
-use cageforge_policy::AccessMode;
+use cageforge_policy::Access;
 use proptest::prelude::*;
 use std::ffi::OsString;
 
 fn access_mode() -> impl Strategy<Value = &'static str> {
-    prop_oneof![Just("read"), Just("write"), Just("deny")]
+    prop_oneof![Just("read"), Just("read-write"), Just("deny")]
 }
 
 fn filter_action() -> impl Strategy<Value = &'static str> {
@@ -28,11 +28,11 @@ fn filter_action_value(value: &str) -> EnvironmentFilterAction {
     }
 }
 
-fn access_mode_value(value: &str) -> AccessMode {
+fn access_mode_value(value: &str) -> Access {
     match value {
-        "read" => AccessMode::Read,
-        "write" => AccessMode::Write,
-        "deny" => AccessMode::Deny,
+        "read" => Access::Read,
+        "read-write" => Access::ReadWrite,
+        "deny" => Access::Deny,
         _ => unreachable!("strategy only produces known access modes"),
     }
 }
@@ -45,6 +45,11 @@ fn render_bounded_config(
     root_enabled: bool,
 ) -> String {
     let last_profile = profile_count - 1;
+    let extra = if root_enabled {
+        r#", {path = "extra", access = "read"}"#
+    } else {
+        ""
+    };
     let mut source = format!("default_profile = \"p{last_profile}\"\n\n");
 
     for index in 0..profile_count {
@@ -53,7 +58,7 @@ fn render_bounded_config(
             source.push_str(&format!("inherits = [\"p{}\"]\n", index - 1));
         }
         source.push_str(&format!(
-            "\n[profiles.p{index}.filesystem]\nmode = \"restricted\"\nrules = [{{ target = \"workspace-root\", access = \"{access}\" }}]\n"
+            "\n[profiles.p{index}.filesystem]\nmode = \"restricted\"\npaths = [{{ path = \".\", access = \"{access}\" }}{extra}]\n"
         ));
 
         if network_enabled && index == last_profile {
@@ -69,9 +74,6 @@ fn render_bounded_config(
         }
     }
 
-    source.push_str(&format!(
-        "\n[profiles.p{last_profile}.workspace_roots]\n\"/workspace/enabled\" = {root_enabled}\n\"relative/workspace\" = true\n"
-    ));
     source
 }
 
@@ -128,8 +130,8 @@ proptest! {
 
         prop_assert_eq!(&first, &second);
         prop_assert_eq!(config.profile_names().count(), profile_count);
-        prop_assert_eq!(first.workspace_roots().len(), 1 + usize::from(root_enabled));
-        prop_assert_eq!(first.policy().filesystem().entries()[0].access(), access_mode_value(access));
+        prop_assert_eq!(first.policy().filesystem().entries().len(), 2 + usize::from(root_enabled));
+        prop_assert_eq!(first.policy().filesystem().entries()[1].access(), access_mode_value(access));
         prop_assert_eq!(first.command().is_some(), command_enabled);
         prop_assert_eq!(first.policy().network().mode(), if network_enabled {
             cageforge_policy::NetworkMode::Enabled

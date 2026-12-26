@@ -8,11 +8,14 @@ Use the [CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-
 For your own program, start with the closest example below.
 Replace sample paths and server names before you run it.
 
+See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for file permissions, private temp and network modes.
+
 ## Files and programs
 
 | Example | What to change or check |
 | --- | --- |
 | [Read-only workspace](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/minimal-policy.toml) | Supply your program after `--`. Check that it can read the input and cannot change it. |
+| [Private temp](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/private-temp.toml) | Read one input. Write temporary output in the private directory. |
 | [Development workspace](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/workspace-development.toml) | Set the workspace paths. Create `project` for the working directory. |
 | [Runtime files](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/additional-runtime-paths.toml) | Give the program access to one extra file or installation directory. |
 | [Git metadata](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/trusted-metadata-write.toml) | Use a disposable directory. This profile permits writes to `.git`. |
@@ -27,6 +30,7 @@ Replace sample paths and server names before you run it.
 | [Approval inheritance](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-inheritance.toml) | Check how the Windows section changes a child profile. |
 | [On demand](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml) | Request access for a [new sandbox](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#requesting-additional-access-for-a-new-sandbox) from a host application. |
 | [Gateway](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml) | Limit destinations and ports. The local example excludes port 9005. |
+| [Windows network profiles](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml) | Compare offline, Proxy and Direct. Use `acl-proxy` if a child process needs the proxy. |
 | [Direct network](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/direct-network.toml) | Permit unrestricted IP access, including localhost. |
 | [Local services](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/local-ipc-platforms.toml) | Select socket paths or Windows pipe permissions with IP disabled. |
 

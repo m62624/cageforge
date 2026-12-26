@@ -56,6 +56,35 @@ impl BackendDiagnostic for WindowsSetupError {
                 VERIFY_SETUP,
                 "The current Windows user identity could not be read.",
             ),
+            Self::MxcUnavailable => windows_report(
+                "windows_setup_mxc_unavailable",
+                Category::Setup,
+                Stage::Prepare,
+                VERIFY_SETUP,
+                "Windows cannot confirm MXC support. Check the host or select ACL explicitly.",
+            ),
+            Self::BackendMissing { backend: "acl" } => windows_report(
+                "windows_setup_acl_missing",
+                Category::Setup,
+                Stage::Prepare,
+                VERIFY_SETUP,
+                "Windows setup does not include ACL.",
+            )
+            .with_guidance(
+                "setup",
+                "Stop active sandboxes and call setup.install_for(WindowsSetupTarget::Acl).",
+            ),
+            Self::BackendMissing { .. } => windows_report(
+                "windows_setup_mxc_missing",
+                Category::Setup,
+                Stage::Prepare,
+                VERIFY_SETUP,
+                "Windows setup does not include MXC Proxy.",
+            )
+            .with_guidance(
+                "setup",
+                "Stop active sandboxes and call setup.install_for(WindowsSetupTarget::Mxc).",
+            ),
             Self::Missing { .. } => windows_report(
                 "windows_setup_missing",
                 Category::Setup,

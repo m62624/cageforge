@@ -1,18 +1,20 @@
-The standard-online and workspace-online profiles delegate named pipes and
-Unix sockets to Windows. Both profiles allow direct IP access. MXC enables
-both directions of private network communication in Direct mode. On Windows,
+The direct network template delegates named pipes and Unix sockets to
+Windows. Use it only when you need direct IP access. MXC enables both
+directions of private network communication in Direct mode. On Windows,
 --windows-backend auto checks the host first. It selects MXC when supported
 and ACL otherwise. Use mxc or acl to require an engine. A policy error stops
-the launch. MXC requires exact paths for filesystem rules. Only ACL supports
-filesystem glob patterns. Use --acl-warning never to hide the automatic ACL
-performance warning.
+the launch. Use ACL for Proxy with private temp. MXC requires OS control of
+Unix sockets for writable paths, including private temp. See
+https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility
+MXC requires exact paths for filesystem rules. Only ACL supports filesystem
+glob patterns.
 
-Installing the CLI with MSI, PowerShell or a ZIP puts the programs on disk.
-For ACL or the MXC proxy, run {cli} setup install once as the
-Windows user who will launch sandboxes. Check the administrator prompt
-before approving it. Setup creates or repairs local accounts, file
-permissions, firewall rules, protected resources and the installation marker
-for that user.
+Run {cli} setup install for MXC Proxy or ACL. Setup selects MXC when
+supported. To choose, add --windows-backend mxc, acl or both. A repeat keeps
+the first backend. MXC uses your account. ACL can start large projects more
+slowly. It creates two local users. Check their names before you approve
+setup. Set CAGEFORGE_ACL_WARNING=never to hide the performance warning. Use
+auto to restore it.
 
 Both {cli} setup status and {cli} doctor inspect the
 installation without elevation or recovery. A successful status query can
@@ -28,8 +30,10 @@ the protected copies unchanged.
 
 To remove the sandbox resources, stop children and close applications that
 still hold a backend. Run {cli} setup uninstall before removing the
-CLI. This removes the protected copies, accounts and rules. If the state
-directory is already absent, removal succeeds.
+CLI. This removes the protected copies, accounts and rules. It also removes
+the Windows profiles used by this ACL installation, including their local
+settings. MXC alone creates no ACL users. If the state directory is already
+absent, removal succeeds.
 
 For a full removal, run setup uninstall first. Next use helpers remove --yes
 for the current cache. Finally uninstall the MSI to remove its three

@@ -29,7 +29,7 @@ pub enum CliError {
     #[error("{0}")]
     Execution(#[from] cageforge::SandboxExecutionError),
     /// Invalid selection of a built-in profile or additional grants.
-    #[error("invalid preset or incompatible launch options")]
+    #[error("invalid template or incompatible launch options")]
     InvalidOptions,
     /// A high-level command rejected the requested combination.
     #[error(transparent)]
@@ -54,10 +54,6 @@ pub enum CliError {
     /// A typed workspace or runtime-input validation error.
     #[error("{0}")]
     RuntimeInput(#[from] cageforge::RuntimeInputError),
-    /// A named configuration could not be saved, found or safely opened.
-    #[cfg(feature = "config")]
-    #[error(transparent)]
-    SavedConfig(#[from] SavedConfigError),
     /// The public config resolver rejected the document or profile.
     #[cfg(feature = "config")]
     #[error("configuration: {0}")]
@@ -151,51 +147,31 @@ pub enum CliError {
     MacosConfig(#[from] cageforge::MacosBackendConfigError),
 }
 
-/// User-facing failures specific to the CLI's saved TOML directory.
-#[cfg(feature = "config")]
-#[derive(Debug, Error)]
-pub enum SavedConfigError {
-    /// The alias cannot be used as a portable file stem.
-    #[error(
-        "Use a name starting with an ASCII letter or digit. Only letters, digits, - and _ are allowed. Use --config PATH for a file path."
-    )]
-    InvalidName,
-    /// A built-in policy owns this name.
-    #[error(
-        "This name is reserved for a built-in profile. Use --preset for the built-in or save the file under another name, for example `profile save build.toml --name work`."
-    )]
-    ReservedName,
-    /// Reserved device names are excluded on all platforms.
-    #[error(
-        "This name is reserved for a Windows device. Choose another saved name with --name NAME."
-    )]
-    DeviceName,
-    /// Saving without explicit replacement would overwrite another document.
-    #[error(
-        "This saved name is taken. Nothing was changed. Use --name to keep both copies or --replace to update the saved copy."
-    )]
-    Exists,
-    /// The supplied document could not be read as text.
-    #[error("Cannot read the source file. Use profile save PATH with a readable UTF-8 TOML file.")]
-    Source,
-    /// The requested name did not resolve to a saved document.
-    #[error(
-        "No saved configuration has this name. Use `profile list --saved` to see names or `profile save FILE.toml` to add a file."
-    )]
-    Missing,
-    /// The platform's configuration root is unset, relative or unsafe.
-    #[error(
-        "The saved configuration directory must be under an absolute user configuration path. Check the path and directory permissions or use --config PATH."
-    )]
-    Directory,
-    /// The path is a link, a device, or another unsupported entry.
-    #[error(
-        "Expected a regular TOML file. Links and special files cannot be used as saved configurations."
-    )]
-    UnsafeFile,
-    /// No profile could be selected from the document.
-    #[error("The file contains no profiles. Define a profile before saving it.")]
-    Empty,
+// Keep command-line switches out of native errors and the language bindings.
+fn windows_advice(report: &mut DiagnosticReport) {
+    let configured = report.profile.is_some() || report.config_path.is_some();
+    let hint = match (report.code.as_str(), configured) {
+        ("windows_setup_acl_missing", _) => {
+            "Stop active sandboxes and run cageforge-cli setup install --windows-backend acl"
+        }
+        ("windows_setup_mxc_missing", _) => {
+            "Stop active sandboxes and run cageforge-cli setup install --windows-backend mxc"
+        }
+        ("windows_mxc_private_temp_proxy", false) => {
+            "Use --windows-backend acl (slower) to keep both. Or use --temp disabled or remove --net for offline use."
+        }
+        ("windows_mxc_private_temp_proxy", true) => {
+            "Use --windows-backend acl (slower) to keep both. Or set temp = \"disabled\" or disable networking in the profile."
+        }
+        ("windows_mxc_private_temp_sockets", false) => {
+            "Use --windows-backend acl (slower) for offline use. Or allow OS socket access with --windows-os-sockets. To keep MXC and block sockets, use --temp disabled and remove all writable paths."
+        }
+        ("windows_mxc_private_temp_sockets", true) => {
+            "Use --windows-backend acl (slower) for offline use. Or set unix_socket_mode = \"enabled\" to allow OS socket access. To keep MXC and block sockets, disable private temp and remove all writable paths."
+        }
+        _ => return,
+    };
+    report.hint = Some(hint.to_owned());
 }
 
 impl CliError {
@@ -206,19 +182,16 @@ impl CliError {
     /// Produces a version-one report with conservative classifications for
     /// failures that do not yet have a detailed domain-owned report.
     pub fn diagnostic_report(&self) -> DiagnosticReport {
+        let mut report = self.source_report();
+        windows_advice(&mut report);
+        report
+    }
+
+    fn source_report(&self) -> DiagnosticReport {
         use DiagnosticCategory as Category;
         use DiagnosticStage as Stage;
 
         let (category, code, stage, message) = match self {
-            #[cfg(feature = "config")]
-            Self::SavedConfig(error) => {
-                return DiagnosticReport::new(
-                    Category::Configuration,
-                    error.code(),
-                    Stage::ConfigLoad,
-                    error.to_string(),
-                );
-            }
             #[cfg(feature = "config")]
             Self::Config(error) => return error.diagnostic_report(),
             #[cfg(feature = "config")]
@@ -263,7 +236,7 @@ impl CliError {
                 Category::Configuration,
                 "cli_invalid_options",
                 Stage::ConfigResolve,
-                "Check the preset name and launch options. Extra grants require a built-in profile.",
+                "Check the template name and launch options. Set file permissions in the TOML or on the command line.",
             ),
             Self::Run(_) => (
                 Category::Configuration,
@@ -387,12 +360,6 @@ impl CliError {
 
     pub(crate) fn render(&self) -> String {
         match self {
-            #[cfg(feature = "config")]
-            Self::SavedConfig(SavedConfigError::Exists) => format!(
-                "{}\n\n  Keep both    {cli} profile save FILE.toml --name NEW_NAME\n  Replace      {cli} profile save FILE.toml --name NAME --replace",
-                self.diagnostic_report().render_human(),
-                cli = crate::CLI_NAME,
-            ),
             Self::Preflight(cageforge::PreflightError::UnsupportedMode(_)) => format!(
                 "{}\n  Use explain to inspect the policy. On-demand approval needs a host application.",
                 self.diagnostic_report().render_human()
@@ -426,22 +393,6 @@ impl From<cageforge::RunError> for CliError {
             #[cfg(feature = "config")]
             RunError::Config(e) => Self::Config(e),
             other => Self::Run(Box::new(other)),
-        }
-    }
-}
-
-#[cfg(feature = "config")]
-impl SavedConfigError {
-    fn code(&self) -> &'static str {
-        match self {
-            Self::InvalidName => "cli_saved_config_invalid_name",
-            Self::ReservedName | Self::DeviceName => "cli_saved_config_reserved",
-            Self::Exists => "cli_saved_config_exists",
-            Self::Source => "cli_saved_config_source",
-            Self::Missing => "cli_saved_config_missing",
-            Self::Directory => "cli_saved_config_directory",
-            Self::UnsafeFile => "cli_saved_config_unsafe_file",
-            Self::Empty => "cli_saved_config_empty",
         }
     }
 }
@@ -485,4 +436,84 @@ pub(crate) fn usage_report(kind: clap::error::ErrorKind) -> DiagnosticReport {
     );
     report.operation = Some("parse_arguments".to_owned());
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_backend_help_matches_the_cli_in_text_and_json() {
+        let mut rendered = String::new();
+        for mode in ["acl", "mxc"] {
+            let mut report = DiagnosticReport::new(
+                DiagnosticCategory::Setup,
+                format!("windows_setup_{mode}_missing"),
+                DiagnosticStage::Prepare,
+                "Missing component.",
+            );
+            report.hint = Some("WindowsSetupTarget::Acl".into());
+            windows_advice(&mut report);
+            let hint = report.hint.as_deref().unwrap();
+            assert!(hint.ends_with(&format!("--windows-backend {mode}")));
+            assert!(
+                report.render_human().contains(hint) && report.to_json().unwrap().contains(hint)
+            );
+            rendered.push_str(hint);
+            rendered.push('\n');
+        }
+        insta::assert_snapshot!("setup_component_help", rendered);
+    }
+
+    #[test]
+    fn private_temp_advice_distinguishes_inline_and_profile_fixes() {
+        for (code, message) in [
+            (
+                "windows_mxc_private_temp_proxy",
+                "MXC cannot combine Proxy with private temporary storage.",
+            ),
+            (
+                "windows_mxc_private_temp_sockets",
+                "MXC needs Windows control of Unix sockets for private temporary storage.",
+            ),
+        ] {
+            for configured in [false, true] {
+                let mut report = DiagnosticReport::new(
+                    DiagnosticCategory::Unsupported,
+                    code,
+                    DiagnosticStage::Prepare,
+                    message,
+                );
+                report.platform = Some("windows".into());
+                report.operation = Some("prepare_private_temp".into());
+                report.field = Some("filesystem.temp".into());
+                report.decision_source = Some(DiagnosticDecisionSource::Unknown);
+                report.hint = Some("Temp::Disabled".into());
+                if configured {
+                    report.profile = Some("build".into());
+                }
+                windows_advice(&mut report);
+                let hint = report.hint.as_deref().unwrap();
+                assert!(!hint.contains("::"));
+                assert!(hint.contains("--windows-backend acl (slower)"));
+                let source = if configured { "profile" } else { "inline" };
+                let rendered =
+                    format!("{}\n\n{}", report.render_human(), report.to_json().unwrap());
+                insta::assert_snapshot!(format!("{code}_{source}"), rendered);
+                #[cfg(target_os = "windows")]
+                if !configured {
+                    let error = match code {
+                        "windows_mxc_private_temp_proxy" => {
+                            cageforge::WindowsBackendError::MxcPrivateTempProxy
+                        }
+                        _ => cageforge::WindowsBackendError::MxcPrivateTempSockets,
+                    };
+                    let native = error.diagnostic_report();
+                    assert_eq!(native.code, code);
+                    assert!(!native.hint.as_ref().unwrap().contains("--"));
+                    assert_eq!(CliError::Windows(error).diagnostic_report(), report);
+                }
+            }
+        }
+    }
 }

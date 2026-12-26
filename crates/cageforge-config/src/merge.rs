@@ -9,23 +9,21 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
-use std::path::PathBuf;
 
 use cageforge_command::{EnvironmentNameKey, EnvironmentPattern};
 use cageforge_path::{PathDialect, PlatformPathKey};
 use cageforge_permissions::PlatformId;
-use cageforge_policy::{DomainAccess, DomainRule, PathPattern, PathSelector};
+use cageforge_policy::{DomainAccess, DomainRule};
 
 use crate::model::{
-    RawApproval, RawCommand, RawEnvironment, RawFilesystem, RawFilesystemMode, RawFilesystemRule,
-    RawFilesystemTarget, RawGatewayConfig, RawLocalIpc, RawNetwork, RawNetworkMode,
+    RawAccessMode, RawApproval, RawCommand, RawEnvironment, RawFilesystem, RawFilesystemMode,
+    RawFilesystemRule, RawGatewayConfig, RawLocalIpc, RawNetwork, RawNetworkMode,
     RawPlatformProfile, RawProfile, RawRuntime, RawStdio, RawTimeout,
 };
 
 pub(crate) struct ProfileMerger {
     dialect: PathDialect,
     merged: MergedProfile,
-    workspace_roots: HashMap<PlatformPathKey, String>,
     protected_paths: HashSet<PlatformPathKey>,
     filesystem_rules: HashMap<FilesystemRuleKey, usize>,
     domain_rules: HashMap<String, usize>,
@@ -38,35 +36,20 @@ pub(crate) struct ProfileMerger {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum FilesystemRuleKey {
-    Selector(RawFilesystemTarget, SelectorKey),
-    Glob(RawFilesystemTarget, GlobKey),
+    Path(PlatformPathKey),
+    Glob(PlatformPathKey),
 }
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MergedProfile {
     pub(crate) windows_backend: cageforge_policy::WindowsBackendMode,
     pub(crate) description: Option<String>,
-    pub(crate) workspace_roots: BTreeMap<String, bool>,
     pub(crate) filesystem: Option<RawFilesystem>,
     pub(crate) network: Option<RawNetwork>,
     pub(crate) local_ipc: Option<RawLocalIpc>,
     pub(crate) command: Option<RawCommand>,
     pub(crate) approval: Option<RawApproval>,
     pub(crate) runtime: Option<RawRuntime>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) enum SelectorKey {
-    Valid(PathSelector),
-    Platform(PlatformPathKey),
-    Missing,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) enum GlobKey {
-    Valid { path: PlatformPathKey },
-    Raw { path: PlatformPathKey },
-    Missing,
 }
 
 #[derive(PartialEq, Eq, Hash)]
@@ -80,7 +63,6 @@ impl ProfileMerger {
         Self {
             dialect,
             merged: MergedProfile::default(),
-            workspace_roots: HashMap::new(),
             protected_paths: HashSet::new(),
             filesystem_rules: HashMap::new(),
             domain_rules: HashMap::new(),
@@ -95,8 +77,7 @@ impl ProfileMerger {
 
 impl ProfileMerger {
     pub(crate) fn apply(&mut self, profile: &RawProfile, platform: Option<PlatformId>) {
-        self.merged.description = profile.description.clone();
-        self.merge_workspace_roots(&profile.workspace_roots);
+        self.merged.description = profile.description_for(platform).map(str::to_owned);
         if let Some(filesystem) = &profile.filesystem {
             self.merge_filesystem(filesystem);
         }
@@ -132,10 +113,6 @@ impl ProfileMerger {
                 RawWindowsBackend::Acl => WindowsBackendMode::Acl,
             };
         }
-        if overlay.description.is_some() {
-            self.merged.description = overlay.description.clone();
-        }
-        self.merge_workspace_roots(&overlay.workspace_roots);
         if let Some(filesystem) = &overlay.filesystem {
             self.merge_filesystem(filesystem);
         }
@@ -158,14 +135,6 @@ impl ProfileMerger {
 
     fn merge_runtime(&mut self, child: &RawRuntime) {
         let merged = self.merged.runtime.get_or_insert_with(RawRuntime::default);
-        if child.system_access.is_some() {
-            merged.system_access = child.system_access;
-        }
-        // An explicit list replaces inherited roots. A new access mode
-        // also drops inherited extras unless this layer names them again.
-        if child.system_paths.is_some() || child.system_access.is_some() {
-            merged.system_paths.clone_from(&child.system_paths);
-        }
         for path in &child.executable_roots {
             let key = PlatformPathKey::new(path, self.dialect);
             if let Some(&index) = self.executable_roots.get(&key) {
@@ -241,16 +210,6 @@ impl ProfileMerger {
         self.merged
     }
 
-    fn merge_workspace_roots(&mut self, values: &BTreeMap<String, bool>) {
-        for (path, enabled) in values {
-            let key = PlatformPathKey::new(path, self.dialect);
-            if let Some(existing) = self.workspace_roots.insert(key, path.clone()) {
-                self.merged.workspace_roots.remove(&existing);
-            }
-            self.merged.workspace_roots.insert(path.clone(), *enabled);
-        }
-    }
-
     fn merge_filesystem(&mut self, child: &RawFilesystem) {
         let merged = self
             .merged
@@ -258,7 +217,7 @@ impl ProfileMerger {
             .get_or_insert_with(RawFilesystem::default);
         if let Some(mode) = child.mode {
             if mode != RawFilesystemMode::Restricted {
-                merged.rules.clear();
+                merged.paths.clear();
                 merged.additional_protected_paths.clear();
                 merged.glob_scan_max_depth = None;
                 merged.security = None;
@@ -266,6 +225,12 @@ impl ProfileMerger {
                 self.protected_paths.clear();
             }
             merged.mode = Some(mode);
+        }
+        if child.system.is_some() {
+            merged.system.clone_from(&child.system);
+        }
+        if child.temp.is_some() {
+            merged.temp = child.temp;
         }
         if child.glob_scan_max_depth.is_some() {
             merged.glob_scan_max_depth = child.glob_scan_max_depth;
@@ -284,13 +249,16 @@ impl ProfileMerger {
                 merged_security.dangerously_allow_git_write = security.dangerously_allow_git_write;
             }
         }
-        for rule in &child.rules {
+        for rule in &child.paths {
             let key = filesystem_rule_key(rule, self.dialect);
             if let Some(&index) = self.filesystem_rules.get(&key) {
-                merged.rules[index] = rule.clone();
+                // Neither an inherited profile nor an OS overlay can undo a deny.
+                if merged.paths[index].access != RawAccessMode::Deny {
+                    merged.paths[index] = rule.clone();
+                }
             } else {
-                self.filesystem_rules.insert(key, merged.rules.len());
-                merged.rules.push(rule.clone());
+                self.filesystem_rules.insert(key, merged.paths.len());
+                merged.paths.push(rule.clone());
             }
         }
     }
@@ -399,62 +367,13 @@ pub(crate) fn filesystem_rule_key(
     rule: &RawFilesystemRule,
     dialect: PathDialect,
 ) -> FilesystemRuleKey {
-    match rule.target {
-        RawFilesystemTarget::Absolute => FilesystemRuleKey::Selector(
-            rule.target,
-            selector_key(rule.path.as_deref(), PathSelector::absolute, dialect),
-        ),
-        RawFilesystemTarget::Workspace => FilesystemRuleKey::Selector(
-            rule.target,
-            selector_key(rule.path.as_deref(), PathSelector::workspace, dialect),
-        ),
-        RawFilesystemTarget::WorkspaceRoot
-        | RawFilesystemTarget::Root
-        | RawFilesystemTarget::Runtime
-        | RawFilesystemTarget::Tmpdir
-        | RawFilesystemTarget::SlashTmp => {
-            FilesystemRuleKey::Selector(rule.target, SelectorKey::Missing)
-        }
-        RawFilesystemTarget::AbsoluteGlob => FilesystemRuleKey::Glob(
-            rule.target,
-            glob_key(rule.pattern.as_deref(), PathPattern::absolute, dialect),
-        ),
-        RawFilesystemTarget::WorkspaceGlob => FilesystemRuleKey::Glob(
-            rule.target,
-            glob_key(rule.pattern.as_deref(), PathPattern::workspace, dialect),
-        ),
-    }
-}
-
-fn selector_key(
-    path: Option<&str>,
-    constructor: impl FnOnce(PathBuf) -> Result<PathSelector, cageforge_policy::PolicyError>,
-    dialect: PathDialect,
-) -> SelectorKey {
-    let Some(path) = path else {
-        return SelectorKey::Missing;
-    };
-    constructor(PathBuf::from(path)).map_or_else(
-        |_| SelectorKey::Platform(PlatformPathKey::new(path, dialect)),
-        SelectorKey::Valid,
-    )
-}
-
-fn glob_key(
-    pattern: Option<&str>,
-    constructor: impl FnOnce(String) -> Result<PathPattern, cageforge_policy::PolicyError>,
-    dialect: PathDialect,
-) -> GlobKey {
-    let Some(pattern) = pattern else {
-        return GlobKey::Missing;
-    };
-    if constructor(pattern.to_owned()).is_err() {
-        return GlobKey::Raw {
-            path: PlatformPathKey::new(pattern, dialect),
-        };
-    }
-    GlobKey::Valid {
-        path: PlatformPathKey::new(pattern, dialect),
+    if let Some(pattern) = &rule.glob {
+        FilesystemRuleKey::Glob(PlatformPathKey::new(pattern, dialect))
+    } else {
+        FilesystemRuleKey::Path(PlatformPathKey::new(
+            rule.path.as_deref().unwrap_or_default(),
+            dialect,
+        ))
     }
 }
 
@@ -546,15 +465,14 @@ mod tests {
     #[test]
     fn windows_glob_keys_use_target_separator_and_case_rules() {
         let first = RawFilesystemRule {
-            target: RawFilesystemTarget::AbsoluteGlob,
             path: None,
-            pattern: Some("C:/Runtime/**/*.DLL".to_owned()),
+            glob: Some("C:/Runtime/**/*.DLL".to_owned()),
             access: RawAccessMode::Deny,
             missing_path: None,
             read_only_subpaths: Vec::new(),
         };
         let second = RawFilesystemRule {
-            pattern: Some(r"c:\runtime\**\*.dll".to_owned()),
+            glob: Some(r"c:\runtime\**\*.dll".to_owned()),
             ..first.clone()
         };
 

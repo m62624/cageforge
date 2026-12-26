@@ -56,9 +56,19 @@ The Windows 11 ARM64 job requires MXC in the all-features run. Before ACL
 setup, it checks the selected backend and runs every ignored `windows_mxc::`
 test in the [launch suite](../crates/cageforge/tests/launch/windows_mxc.rs).
 An unavailable MXC backend or an empty test group fails this step.
+After setup, `windows_network::` tests the facade and native profiles.
+The CLI checks the [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) rules
+with a local HTTP server and checks that rejected commands make no request.
 For the argument tests, set `CAGEFORGE_WINDOWS_TEST_FIXTURE` to the built
 `cageforge-windows-test-fixture.exe`. The child reports its arguments
 directly to the test through stdout.
+
+Windows Server 2025 runs the offline [network profile](../crates/cageforge-config/examples/runnable/windows/network.toml)
+with ACL. After setup, Windows 11 ARM64 runs the same file through the CLI,
+the Rust facade and the Windows backend. A local HTTP server checks allowed requests.
+The CLI also checks offline denial and rejected proxy destinations.
+[The example suite](cli/config-examples.py) fails for an untested TOML file.
+Build, local IPC, on-demand approval and the macOS runtime use dedicated native tests.
 
 To inspect the log profile without running its command, use the Rust example.
 

@@ -4,14 +4,10 @@
 # working directory, executable runtime files, or unrelated filesystem access.
 default_profile = "tool"
 
-[profiles.tool]
-workspace_roots = { "." = true }
-
 [profiles.tool.filesystem]
-mode = "restricted"
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "write" },
+system = "standard"
+paths = [
+  { path = ".", access = "read-write" },
 ]
 
 [profiles.tool.platforms.linux.local_ipc]
@@ -19,6 +15,10 @@ unix_sockets = ["/run/tool/service.sock"]
 
 [profiles.tool.platforms.macos.local_ipc]
 unix_sockets = ["/var/run/tool/service.sock"]
+
+# ACL permits offline writes without delegating Unix sockets to Windows.
+[profiles.tool.platforms.windows]
+backend = "acl"
 
 [profiles.tool.platforms.windows.local_ipc]
 windows_named_pipe_mode = "os_policy"

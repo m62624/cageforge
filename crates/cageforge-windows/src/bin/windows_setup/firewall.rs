@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use windows::Win32::Foundation::VARIANT_TRUE;
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, VARIANT_TRUE};
 use windows::Win32::NetworkManagement::WindowsFirewall::{
     INetFwPolicy2, INetFwRule, INetFwRule3, INetFwRules, NET_FW_ACTION_BLOCK,
     NET_FW_IP_PROTOCOL_ANY, NET_FW_IP_PROTOCOL_TCP, NET_FW_IP_PROTOCOL_UDP, NET_FW_MODIFY_STATE_OK,
@@ -46,7 +46,8 @@ impl Drop for ComApartment {
 #[allow(unsafe_code)]
 pub(super) fn install_and_verify(
     request: &SetupRequest,
-    offline_sid: &str,
+    offline_sid: Option<&str>,
+    include_mxc: bool,
     progress: &mut dyn FnMut(SetupStage, &str),
 ) -> NativeSetupResult<String> {
     progress(SetupStage::Firewall, "initializing firewall COM apartment");
@@ -91,48 +92,56 @@ pub(super) fn install_and_verify(
     })?;
 
     let policy_id = firewall_policy_id(&request.owner_sid);
-    let local_user_sddl = format!("O:LSD:(A;;CC;;;{offline_sid})");
-    let blocked_ports = blocked_port_complement(&request.proxy_ports);
-    let specs = [
-        RuleSpec {
-            name: format!("{policy_id}.non-loopback"),
-            description: "Cageforge offline sandbox - block non-loopback outbound".to_string(),
-            protocol: NET_FW_IP_PROTOCOL_ANY.0,
-            remote_addresses: NON_LOOPBACK_ADDRESSES,
-            remote_ports: None,
-            local_user_sddl: local_user_sddl.clone(),
-            offline_sid: offline_sid.to_string(),
-        },
-        RuleSpec {
-            name: format!("{policy_id}.loopback-udp"),
-            description: "Cageforge offline sandbox - block loopback UDP".to_string(),
-            protocol: NET_FW_IP_PROTOCOL_UDP.0,
-            remote_addresses: LOOPBACK_ADDRESSES,
-            remote_ports: None,
-            local_user_sddl: local_user_sddl.clone(),
-            offline_sid: offline_sid.to_string(),
-        },
-        RuleSpec {
-            name: format!("{policy_id}.loopback-tcp"),
-            description: "Cageforge offline sandbox - block loopback TCP except ingress"
-                .to_string(),
-            protocol: NET_FW_IP_PROTOCOL_TCP.0,
-            remote_addresses: LOOPBACK_ADDRESSES,
-            remote_ports: Some(blocked_ports),
-            local_user_sddl,
-            offline_sid: offline_sid.to_string(),
-        },
-    ];
-    for spec in &specs {
-        ensure_rule(&rules, spec, progress)?;
+    if let Some(offline_sid) = offline_sid {
+        let local_user_sddl = format!("O:LSD:(A;;CC;;;{offline_sid})");
+        let blocked_ports = blocked_port_complement(&request.proxy_ports);
+        let specs = [
+            RuleSpec {
+                name: format!("{policy_id}.non-loopback"),
+                description: "Cageforge offline sandbox - block non-loopback outbound".to_string(),
+                protocol: NET_FW_IP_PROTOCOL_ANY.0,
+                remote_addresses: NON_LOOPBACK_ADDRESSES,
+                remote_ports: None,
+                local_user_sddl: local_user_sddl.clone(),
+                offline_sid: offline_sid.to_string(),
+            },
+            RuleSpec {
+                name: format!("{policy_id}.loopback-udp"),
+                description: "Cageforge offline sandbox - block loopback UDP".to_string(),
+                protocol: NET_FW_IP_PROTOCOL_UDP.0,
+                remote_addresses: LOOPBACK_ADDRESSES,
+                remote_ports: None,
+                local_user_sddl: local_user_sddl.clone(),
+                offline_sid: offline_sid.to_string(),
+            },
+            RuleSpec {
+                name: format!("{policy_id}.loopback-tcp"),
+                description: "Cageforge offline sandbox - block loopback TCP except ingress"
+                    .to_string(),
+                protocol: NET_FW_IP_PROTOCOL_TCP.0,
+                remote_addresses: LOOPBACK_ADDRESSES,
+                remote_ports: Some(blocked_ports),
+                local_user_sddl,
+                offline_sid: offline_sid.to_string(),
+            },
+        ];
+        for spec in &specs {
+            ensure_rule(&rules, spec, progress)?;
+        }
+    }
+    // Add allows multiple rules with the same name. Replace the receiver
+    // rules while the installation lock excludes every running client.
+    for suffix in ["proxy-peer", "mxc-peer"] {
+        remove_named_rules(&rules, &format!("{policy_id}.{suffix}"))?;
     }
     let program = request
         .state_directory
         .join("bin")
         .join(crate::runner_installation::COMMAND_RUNNER_NAME);
-    crate::peer_firewall::PeerRule::both(
+    crate::peer_firewall::PeerRule::selected(
         &request.owner_sid,
         offline_sid,
+        include_mxc,
         &request.proxy_ports,
         program,
     )
@@ -223,19 +232,37 @@ pub(super) fn remove(owner_sid: &str) -> NativeSetupResult<()> {
         "proxy-peer",
         "mxc-peer",
     ] {
-        let name = format!("{policy_id}.{suffix}");
-        let name_bstr = BSTR::from(name.as_str());
-        if unsafe { rules.Item(&name_bstr) }.is_ok() {
-            unsafe { rules.Remove(&name_bstr) }.map_err(|error| {
-                firewall_error(
-                    SetupFailureCode::Cleanup,
-                    error.code().0 as u32,
-                    format!("failed to remove Windows Firewall rule {name:?}: {error}"),
-                )
-            })?;
-        }
+        remove_named_rules(&rules, &format!("{policy_id}.{suffix}"))?;
     }
     Ok(())
+}
+
+// Older repeated installs could leave several copies. Remove only the exact
+// owner-scoped name. Bound the loop if an external policy keeps restoring it.
+#[allow(unsafe_code)]
+fn remove_named_rules(rules: &INetFwRules, name: &str) -> NativeSetupResult<()> {
+    let failed = |error: windows::core::Error| {
+        firewall_error(
+            SetupFailureCode::Cleanup,
+            error.code().0 as u32,
+            format!("failed to reconcile Windows Firewall rule {name:?}: {error}"),
+        )
+    };
+    let key = BSTR::from(name);
+    let count = unsafe { rules.Count() }.map_err(failed)?;
+    for remaining in (0..=count).rev() {
+        match unsafe { rules.Item(&key) } {
+            Err(error) if error.code() == ERROR_FILE_NOT_FOUND.to_hresult() => return Ok(()),
+            Err(error) => return Err(failed(error)),
+            Ok(_) if remaining == 0 => break,
+            Ok(_) => unsafe { rules.Remove(&key) }.map_err(failed)?,
+        }
+    }
+    Err(firewall_error(
+        SetupFailureCode::Cleanup,
+        0,
+        format!("Windows Firewall rule {name:?} is still present"),
+    ))
 }
 
 #[allow(unsafe_code)]

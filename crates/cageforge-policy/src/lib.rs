@@ -31,9 +31,9 @@ mod network;
 mod path;
 mod policy;
 
-pub use access::AccessMode;
+pub use access::Access;
 pub use access::FilesystemDecision;
-pub use context::{PathResolutionContext, SystemAccess, WindowsBackendMode};
+pub use context::{PathResolutionContext, SystemPaths, Temp, WindowsBackendMode};
 pub use error::{PolicyDiagnosticMetadata, PolicyError};
 pub use filesystem::FilesystemMode;
 pub use filesystem::FilesystemPolicy;

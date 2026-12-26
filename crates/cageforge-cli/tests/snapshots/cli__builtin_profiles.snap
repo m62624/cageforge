@@ -2,9 +2,8 @@
 source: crates/cageforge-cli/tests/cli.rs
 expression: list
 ---
-standard         Read the workspace and platform runtime
-standard-online  Read the workspace with full IP access, including localhost and LAN
-minimal          Read only the platform runtime
-workspace        Edit the workspace with protected Git metadata
-workspace-online Edit the workspace with full IP access, including localhost and LAN
-build            Write build artifacts under dist
+read-only        Read project files and deny outbound networking
+development      Writable workspace for local development
+build            Build in a writable directory. Restrict HTTPS destinations.
+direct           Read project files and allow direct IP access.
+proxy            Restricted network with a shorter DNS deadline

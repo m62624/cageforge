@@ -140,6 +140,7 @@ fn independent(state: Arc<RuntimeState>) -> Cageforge {
 }
 
 fn session_error(error: cageforge::SandboxExecutionError) -> PyErr {
-    let report = cageforge::native_diagnostic_report(&error);
+    let mut report = cageforge::native_diagnostic_report(&error);
+    super::error::windows_advice(&mut report);
     attach_diagnostic_report(launch_error(report.render_human()), &report)
 }

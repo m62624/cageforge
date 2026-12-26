@@ -28,6 +28,31 @@ pub(super) fn verify(
             actual: actual_digest,
         });
     }
+    let Some(accounts) = details.accounts() else {
+        let manifest: crate::setup::state::MxcManifest =
+            serde_json::from_slice(&encoded).map_err(|source| {
+                WindowsSetupVerificationError::RunnerManifestDecode {
+                    path: path.to_path_buf(),
+                    source,
+                }
+            })?;
+        verify_field(
+            "version",
+            &RUNNER_MANIFEST_VERSION.to_string(),
+            &manifest.version.to_string(),
+        )?;
+        verify_field("owner_sid", details.owner_sid(), &manifest.owner_sid)?;
+        verify_field(
+            "receiver_sid",
+            details.runner_reader(),
+            &manifest.receiver_sid,
+        )?;
+        return verify_field(
+            "command_runner_sha256",
+            details.command_runner_sha256(),
+            &manifest.command_runner_sha256,
+        );
+    };
     let manifest: RunnerManifest = serde_json::from_slice(&encoded).map_err(|source| {
         WindowsSetupVerificationError::RunnerManifestDecode {
             path: path.to_path_buf(),
@@ -40,36 +65,16 @@ pub(super) fn verify(
         &manifest.version.to_string(),
     )?;
     verify_field("owner_sid", details.owner_sid(), &manifest.owner_sid)?;
-    verify_field(
-        "group_name",
-        details.accounts().group_name(),
-        &manifest.group_name,
-    )?;
-    verify_field(
-        "group_sid",
-        details.accounts().group_sid(),
-        &manifest.group_sid,
-    )?;
+    verify_field("group_name", accounts.group_name(), &manifest.group_name)?;
+    verify_field("group_sid", accounts.group_sid(), &manifest.group_sid)?;
     verify_field(
         "offline_name",
-        details.accounts().offline_name(),
+        accounts.offline_name(),
         &manifest.offline_name,
     )?;
-    verify_field(
-        "offline_sid",
-        details.accounts().offline_sid(),
-        &manifest.offline_sid,
-    )?;
-    verify_field(
-        "online_name",
-        details.accounts().online_name(),
-        &manifest.online_name,
-    )?;
-    verify_field(
-        "online_sid",
-        details.accounts().online_sid(),
-        &manifest.online_sid,
-    )?;
+    verify_field("offline_sid", accounts.offline_sid(), &manifest.offline_sid)?;
+    verify_field("online_name", accounts.online_name(), &manifest.online_name)?;
+    verify_field("online_sid", accounts.online_sid(), &manifest.online_sid)?;
     verify_field(
         "command_runner_sha256",
         details.command_runner_sha256(),

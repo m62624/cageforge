@@ -2,9 +2,6 @@
 # an explicit additional capability for a separate sandbox relaunch.
 default_profile = "tool"
 
-[profiles.tool]
-workspace_roots = { "." = true }
-
 [profiles.tool.approval]
 mode = "on-demand"
 timeout_ms = 10000
@@ -12,14 +9,17 @@ on_timeout = "deny"
 persistence = "session"
 
 [profiles.tool.filesystem]
-mode = "restricted"
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "write" },
+system = "standard"
+paths = [
+  { path = ".", access = "read-write" },
 ]
 
 [profiles.tool.network]
 mode = "disabled"
+
+# ACL permits offline writes without delegating Unix sockets to Windows.
+[profiles.tool.platforms.windows]
+backend = "acl"
 
 # The Windows sandbox token and each pipe ACL govern named-pipe access.
 [profiles.tool.platforms.windows.local_ipc]

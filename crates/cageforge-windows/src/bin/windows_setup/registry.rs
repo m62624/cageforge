@@ -113,9 +113,7 @@ pub(super) fn claim(request: &SetupRequest) -> NativeSetupResult<OwnerSetupLease
             // Reclaim only a root that is demonstrably absent. Existing roots
             // (including reparse points) remain a hard conflict so a live or
             // ambiguous setup can never be silently replaced.
-            if matches!(request.operation, SetupOperation::Install)
-                && !state_root_exists(&existing)?
-            {
+            if request.operation != SetupOperation::Uninstall && !state_root_exists(&existing)? {
                 super::wfp::remove_proxy_filters(
                     &request.owner_sid,
                     &crate::firewall_contract::proxy_port_pair_for_state_directory(&existing),

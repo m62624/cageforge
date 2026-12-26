@@ -1,15 +1,15 @@
 # Choose this profile only when the command may contact any IP destination,
 # including localhost and the local network. It has no destination allowlist.
+# MXC also permits incoming private network traffic. To limit hosts, use network-gateway.toml.
 default_profile = "direct"
 
 [profiles.direct]
-workspace_roots = { "." = true }
+description = "Read project files and allow direct IP access."
 
 [profiles.direct.filesystem]
-mode = "restricted"
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "read" },
+system = "standard"
+paths = [
+  { path = ".", access = "read" },
 ]
 
 [profiles.direct.network]

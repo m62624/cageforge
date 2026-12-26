@@ -54,6 +54,16 @@ pub enum WindowsBackendError {
     /// MXC requires explicit path boundaries.
     #[error("{MXC_GLOB_HINT}")]
     MxcGlobUnsupported,
+    /// Only the initial process has access to the MXC proxy.
+    #[error(
+        "MXC cannot combine Proxy with private temporary storage. Select the slower ACL backend, disable private storage, or use offline mode."
+    )]
+    MxcPrivateTempProxy,
+    /// Private scratch space adds a writable directory to the policy.
+    #[error(
+        "MXC needs Windows control of Unix sockets for private temporary storage. Select the slower ACL backend or disable private storage."
+    )]
+    MxcPrivateTempSockets,
     /// The native container cannot enforce a requested guarantee.
     #[error("The Windows MXC backend cannot enforce this policy. {0}")]
     MxcPolicy(&'static str),

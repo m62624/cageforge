@@ -15,7 +15,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("Search program {:?}", program.program());
     println!("Network {:?}", plan.policy().network().mode());
     for root in plan.context().workspace_roots() {
-        println!("Workspace {}", root.display());
+        println!("Path base {}", root.display());
     }
 
     let launch = plan.into_authorized(None)?;

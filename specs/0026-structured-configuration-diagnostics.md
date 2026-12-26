@@ -130,6 +130,13 @@ policy for the account. For files, check the audit entry too.
 `delivery_timed_out` means the wait ended before a matching event arrived.
 An empty result does not prove that Windows allowed access.
 
+Cageforge saves the log position before a traced ACL command starts.
+If Windows invalidates a read, Cageforge retries it once from the last
+confirmed position. The command runs only once and keeps its exit status.
+If recovery fails, the report keeps the Win32 error and earlier observations.
+In a live log, `windows_audit_unavailable` identifies the affected
+`event_id` and `win32_error`. Other streams can continue.
+
 After a temporary check, remove only the audit entries you added and
 restore the previous policy settings.
 
@@ -404,7 +411,7 @@ command profile. A successful file open does not create a denial. The host
 reads the unified log under its existing user identity. If the stream cannot be
 read, `macos_sandbox_log_unavailable` describes the loss of that source.
 
-Windows setup installs an on-demand Kernel-File service for the installation owner. A traced run can stream file opens from the command and verified descendants to JSONL, including the path and completion NTSTATUS. Paths on mapped local volumes use drive letters. Other paths retain their native spelling. Short-lived descendants can exit before attribution. Ordinary runs leave the service idle. Setup uninstall removes the service and its executable.
+Windows ACL setup installs an on-demand Kernel-File service for the installation owner. A traced run can stream file opens from the command and verified descendants to JSONL, including the path and completion NTSTATUS. Paths on mapped local volumes use drive letters. Other paths retain their native spelling. Short-lived descendants can exit before attribution. Ordinary runs leave the service idle. Setup uninstall removes the service and its executable.
 
 The Windows collector may query existing Security records for a completed
 process. Event 4656 with the failure keyword records a denied file-object

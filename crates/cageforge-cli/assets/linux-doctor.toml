@@ -1,12 +1,5 @@
-[profiles.probe]
-workspace_roots = { "." = true }
-
 [profiles.probe.filesystem]
-mode = "restricted"
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "read" },
-]
+system = "standard"
 
 [profiles.probe.network]
 mode = "disabled"

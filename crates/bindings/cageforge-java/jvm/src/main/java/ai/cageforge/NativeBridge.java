@@ -14,13 +14,13 @@ final class NativeBridge {
             long grant,
             long request);
 
-    static native String nativeConfiguredPresetToml(
-            String name,
-            String backend,
-            boolean osPipes,
-            boolean osSockets,
-            String systemAccess,
-            String[] systemPaths);
+    static native String nativeTemplateToml(String name);
+
+    static native String nativeProfileDescription(String toml, String profile);
+
+    static native String nativeConfigToml(
+            String[] paths, String[] accesses, String system, String[] systemPaths,
+            String temp, String description, String backend, boolean osPipes, boolean osSockets);
 
     static native String[] nativeProfileNames(String toml);
 
@@ -145,9 +145,10 @@ final class NativeBridge {
 
     static native void nativeCloseProcess(long process);
 
-    static native void nativeWindowsInstall(String nativeDirectory);
+    static native void nativeWindowsInstall(String nativeDirectory, String target);
 
-    static native int nativeWindowsStatus(String nativeDirectory);
+    static native String[] nativeWindowsSetupStatus(
+            String nativeDirectory, String backend, boolean usesProxy);
 
     static native void nativeWindowsVerify(String nativeDirectory);
 

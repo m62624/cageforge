@@ -73,15 +73,18 @@ impl BindingError {
     }
 
     #[cfg(target_os = "windows")]
-    pub(crate) fn setup_check(error: cageforge::WindowsSetupError) -> Self {
-        use cageforge::BackendDiagnostic;
+    pub(crate) fn setup_check(error: impl cageforge::BackendDiagnostic) -> Self {
         Self::with_report(
             BindingErrorKind::WindowsSetup,
             checked_setup_report(error.diagnostic_report()),
         )
     }
 
-    pub(crate) fn with_report(kind: BindingErrorKind, report: cageforge::DiagnosticReport) -> Self {
+    pub(crate) fn with_report(
+        kind: BindingErrorKind,
+        mut report: cageforge::DiagnosticReport,
+    ) -> Self {
+        windows_advice(&mut report);
         Self {
             kind,
             message: report.render_human(),
@@ -240,11 +243,12 @@ impl BindingDiagnostic {
         command: &cageforge::CommandRequest,
         error: &(dyn std::error::Error + 'static),
     ) -> (Self, String) {
-        let report = cageforge::native_diagnostic_report_with_source(
+        let mut report = cageforge::native_diagnostic_report_with_source(
             source,
             Some(command.command().program()),
             error,
         );
+        windows_advice(&mut report);
         let command = display_command(command);
         let diagnostic =
             cageforge::config_diagnostic_for_runtime_failure(source, Some(&command), error);
@@ -254,7 +258,11 @@ impl BindingDiagnostic {
                 json: report.to_json().ok(),
                 code: diagnostic.code().to_owned(),
                 category: diagnostic.category().map(str::to_owned),
-                hint: diagnostic.hint().map(str::to_owned),
+                hint: report
+                    .hint
+                    .as_deref()
+                    .or(diagnostic.hint())
+                    .map(str::to_owned),
                 config_path: diagnostic
                     .config_path()
                     .map(|path| path.display().to_string()),
@@ -327,14 +335,39 @@ impl From<BindingError> for String {
     }
 }
 
+// Adapt both the structured report and the exception to the caller's API.
+pub(super) fn windows_advice(report: &mut cageforge::DiagnosticReport) {
+    if let Some(hint) = cageforge::BindingWindowsSetupStatus::stale_hint(report) {
+        report.hint = Some(hint.into());
+        return;
+    }
+    let hint = match report.code.as_str() {
+        "windows_setup_acl_missing" => {
+            r#"Stop active sandboxes and call WindowsSetup.install(WindowsSetupTarget.ACL)."#
+        }
+        "windows_setup_mxc_missing" => {
+            r#"Stop active sandboxes and call WindowsSetup.install(WindowsSetupTarget.MXC)."#
+        }
+        "windows_mxc_private_temp_proxy" => {
+            r#"Set backend = "acl" in the Windows profile (slower) to keep both. Or set temp = "disabled" or disable networking in the profile."#
+        }
+        "windows_mxc_private_temp_sockets" => {
+            r#"For offline use, select .windowsBackend(WindowsBackendMode.ACL) (slower). Or allow OS socket access with .windowsOsSockets(). To keep MXC and block sockets, use .temp(Temp.DISABLED) and remove all writable paths."#
+        }
+        _ => return,
+    };
+    report.hint = Some(hint.to_owned());
+}
+
 // During status, verify and runtime initialization the digests come from
 // the protected installation. Install and uninstall check the package itself.
 fn checked_setup_report(mut report: cageforge::DiagnosticReport) -> cageforge::DiagnosticReport {
     if report.platform.as_deref() != Some("windows") {
         return report;
     }
+    windows_advice(&mut report);
     match (report.operation.as_deref(), report.code.as_str()) {
-        (Some("verify_setup"), "windows_setup_missing" | "windows_setup_version_mismatch") => {}
+        (Some("verify_setup"), "windows_setup_missing") => {}
         (Some("verify_native_helpers"), "helper_checksum_mismatch") => {
             report.message = "Windows sandbox setup requires an update.".into();
         }
@@ -483,6 +516,88 @@ pub(crate) fn ffi_call_kind<'local, T: Default>(
 mod tests {
     use super::checked_setup_report;
     use cageforge::{DiagnosticCategory, DiagnosticReport, DiagnosticStage};
+
+    #[test]
+    fn private_temp_hints_use_the_binding_api_and_preserve_codes() {
+        for (code, option) in [
+            ("windows_mxc_private_temp_proxy", r#"backend = "acl""#),
+            ("windows_mxc_private_temp_sockets", r#".windowsOsSockets()"#),
+        ] {
+            let mut report = DiagnosticReport::new(
+                DiagnosticCategory::Unsupported,
+                code,
+                DiagnosticStage::Prepare,
+                "Rejected.",
+            );
+            report.hint = Some("Temp::Private".into());
+            super::windows_advice(&mut report);
+            assert_eq!(report.code, code);
+            let hint = report.hint.as_deref().unwrap();
+            assert!(hint.contains(option) && hint.contains("slower"));
+            assert!(!hint.contains("--") && !hint.contains("::"));
+            assert!(report.render_human().contains(hint));
+            assert!(!report.to_json().unwrap().contains("Temp::"));
+        }
+    }
+
+    #[test]
+    fn missing_backend_advice_uses_the_binding_api() {
+        for (code, expected) in [
+            (
+                "windows_setup_acl_missing",
+                r#"WindowsSetup.install(WindowsSetupTarget.ACL)"#,
+            ),
+            (
+                "windows_setup_mxc_missing",
+                r#"WindowsSetup.install(WindowsSetupTarget.MXC)"#,
+            ),
+        ] {
+            let mut report = DiagnosticReport::new(
+                DiagnosticCategory::Setup,
+                code,
+                DiagnosticStage::Prepare,
+                "Missing component.",
+            );
+            report.platform = Some("windows".into());
+            report.operation = Some("verify_setup".into());
+            report.hint = Some("WindowsSetupTarget::Acl".into());
+            let report = checked_setup_report(report);
+            assert_eq!(
+                report.hint.unwrap(),
+                format!("Stop active sandboxes and call {expected}.")
+            );
+        }
+    }
+
+    #[test]
+    fn stale_setup_advice_is_specific_and_does_not_reinstall_on_identity_errors() {
+        for (reason, action) in [
+            ("version", "WindowsSetup.install()"),
+            ("owner", "Sign in with the Windows account"),
+            ("account_identity", "administrator"),
+        ] {
+            let code = format!("windows_setup_{reason}_mismatch");
+            let mut report = DiagnosticReport::new(
+                DiagnosticCategory::Setup,
+                &code,
+                DiagnosticStage::Prepare,
+                "Stale.",
+            );
+            report.platform = Some("windows".into());
+            report.operation = Some("verify_setup".into());
+            let checked = checked_setup_report(report.clone());
+            let hint = checked.hint.as_deref().unwrap();
+            assert!(hint.contains(action));
+            assert_eq!(hint.contains("WindowsSetup.install"), reason == "version");
+            assert!(checked.render_human().contains(hint));
+            let json: serde_json::Value =
+                serde_json::from_str(&checked.to_json().unwrap()).unwrap();
+            assert_eq!(json["code"], code);
+            assert_eq!(json["hint"], hint);
+            report.operation = Some("install_setup".into());
+            assert_eq!(checked_setup_report(report.clone()), report);
+        }
+    }
 
     #[test]
     fn helper_mismatch_suggests_install_only_for_the_windows_setup_check() {

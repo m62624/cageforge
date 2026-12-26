@@ -29,7 +29,7 @@ can reach.
 
 The public policy types include:
 
-- `AccessMode`: `Read`, `Write`, and `Deny`;
+- `Access`: `Read`, `Write`, and `Deny`;
 - `PathSelector`: native absolute paths, workspace-relative paths, and
   platform-defined scopes for minimal runtime files, the platform temporary
   directory, and `/tmp`;

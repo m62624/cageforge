@@ -7,8 +7,8 @@ mod argv;
 
 use super::{check_minimal_session, read_with_launch_grant};
 use cageforge::{
-    Config, LaunchPlan, PlatformId, Preset, ProfileInputs, RunError, RuntimeInputError, Sandbox,
-    Session, WindowsBackend, WindowsBackendConfig, WindowsBackendError, WindowsBackendMode,
+    Config, LaunchPlan, PlatformId, ProfileInputs, RunError, RuntimeInputError, Sandbox, Session,
+    WindowsBackend, WindowsBackendConfig, WindowsBackendError, WindowsBackendMode,
     WindowsMxcSupport,
 };
 use std::fs;
@@ -33,7 +33,8 @@ impl Project {
 
     fn sandbox(&self) -> Sandbox {
         Sandbox::builder()
-            .workspace(&self.root)
+            .current_dir(&self.root)
+            .path(&self.root, cageforge::Access::Read)
             .windows_backend(WindowsBackendMode::Mxc)
             .windows_os_pipes()
             .build()
@@ -49,9 +50,10 @@ impl Project {
     fn reader(&self, file: &Path) -> Session {
         Sandbox::builder()
             .windows_backend(WindowsBackendMode::Auto)
-            .workspace(&self.root)
+            .current_dir(&self.root)
+            .path(&self.root, cageforge::Access::Read)
             .windows_os_pipes()
-            .read(file)
+            .path(file, cageforge::Access::Read)
             .build()
             .unwrap()
             .start()
@@ -63,7 +65,6 @@ impl Project {
             r#"
         default_profile = "review"
         [profiles.review]
-        workspace_roots = { "." = true }
         [profiles.review.approval]
         mode = "on-demand"
         [profiles.review.command]
@@ -71,9 +72,8 @@ impl Project {
         stdio.stdin = "pipe"
         [profiles.review.filesystem]
         mode = "restricted"
-        rules = [
-          { target = "runtime", access = "read" },
-          { target = "workspace-root", access = "read" },
+        paths = [
+          { path = ".", access = "read" },
         ]
         [profiles.review.network]
         mode = "disabled"
@@ -147,13 +147,11 @@ fn inherited_globs_do_not_switch_auto_to_acl() {
     let source = r#"
 default_profile = "child"
 [profiles.base]
-workspace_roots = { "." = true }
 [profiles.base.filesystem]
 mode = "restricted"
-rules = [
-    { target = "runtime", access = "read" },
-    { target = "workspace-root", access = "read" },
-    { target = "workspace-glob", pattern = "**/*.secret", access = "deny" },
+paths = [
+    { path = ".", access = "read" },
+    { glob = "**/*.secret", access = "deny" },
 ]
 [profiles.base.network]
 mode = "disabled"
@@ -293,16 +291,14 @@ fn mixed_terminal_streams_are_rejected_before_launch() {
     let profile = Config::from_toml(
         r#"
         [profiles.read]
-        workspace_roots = { "." = true }
         [profiles.read.command]
         program = "cmd.exe"
         args = ["/d", "/c", "echo", "ready"]
         stdio.stdin = "null"
         [profiles.read.filesystem]
         mode = "restricted"
-        rules = [
-            { target = "runtime", access = "read" },
-            { target = "workspace-root", access = "read" },
+        paths = [
+            { path = ".", access = "read" },
         ]
         [profiles.read.network]
         mode = "disabled"
@@ -335,7 +331,8 @@ fn missing_startup_variables_are_reported_before_launch() {
     let project = Project::new();
     for name in ["SystemRoot", "LOCALAPPDATA"] {
         let plan = Sandbox::builder()
-            .workspace(&project.root)
+            .current_dir(&project.root)
+            .path(&project.root, cageforge::Access::Read)
             .windows_os_pipes()
             .env(name, "")
             .build()
@@ -358,8 +355,8 @@ fn workspace_writes_require_explicit_socket_delegation() {
     let project = Project::new();
     let workspace = || {
         Sandbox::builder()
-            .workspace(&project.root)
-            .preset(Preset::Workspace)
+            .current_dir(&project.root)
+            .path(&project.root, cageforge::Access::ReadWrite)
             .windows_os_pipes()
             .windows_backend(WindowsBackendMode::Mxc)
     };
@@ -393,6 +390,67 @@ fn workspace_writes_require_explicit_socket_delegation() {
     assert!(target.is_dir());
     writer.shutdown().unwrap();
     reader.shutdown().unwrap();
+}
+
+#[test]
+#[ignore = "requires Windows 11 with MXC"]
+fn private_temp_is_local_to_one_mxc_session() {
+    check_private_temp(WindowsBackendMode::Mxc);
+}
+
+pub(super) fn check_private_temp(mode: WindowsBackendMode) {
+    let mut builder = Sandbox::builder()
+        .temp(cageforge::Temp::Private)
+        .windows_os_pipes()
+        .windows_backend(mode);
+    if mode == WindowsBackendMode::Mxc {
+        builder = builder.windows_os_sockets();
+    }
+    let sandbox = builder.build().unwrap();
+    let directory = |session: &Session| {
+        let output = session
+            .command(system_tool("cmd.exe"))
+            .args(["/d", "/c", "echo", "%TMPDIR%"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let path = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
+        assert!(path.is_absolute() && path.is_dir());
+        path
+    };
+    let a = sandbox.start().unwrap();
+    let b = sandbox.start().unwrap();
+    let first = directory(&a);
+    let second = directory(&b);
+    assert_ne!(first, second);
+    // The real child must use the lease, including on a second launch.
+    let status = a
+        .command(system_tool("cmd.exe"))
+        .args([
+            "/d",
+            "/c",
+            "echo",
+            "private",
+            ">%TEMP%\\marker.txt",
+            "&&",
+            "exit",
+            "/b",
+            "37",
+        ])
+        .output()
+        .unwrap()
+        .status;
+    assert_eq!(status.code(), Some(37));
+    let marker = first.join("marker.txt");
+    assert!(marker.is_file());
+    assert!(fs::write(first.join("cageforge-temp.exe"), b"busy").is_err());
+    assert_read(read_file(&a, &marker), "private");
+    assert_denied(read_file(&b, &marker));
+    a.shutdown().unwrap();
+    assert!(!first.exists());
+    assert_eq!(directory(&b), second);
+    b.shutdown().unwrap();
+    assert!(!second.exists());
 }
 
 #[test]

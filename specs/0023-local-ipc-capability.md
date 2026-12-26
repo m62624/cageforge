@@ -18,6 +18,8 @@ The native implementations use [Linux socket controls](0014-linux-backend-implem
 and [Windows token and ACL checks](0016-windows-backend-implementation.md). The OS contracts for
 [Unix sockets](https://man7.org/linux/man-pages/man7/unix.7.html) and [named-pipe security descriptors](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights) differ.
 
+See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
+
 ## Linux sockets
 
 For local services, name the exact absolute Unix socket path in your

@@ -28,7 +28,7 @@ use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec};
 use cageforge_config::Config;
 use cageforge_permissions::PlatformId;
 use cageforge_policy::{
-    AccessMode, DomainAccess, DomainMode, FilesystemPolicy, FilesystemRule, NetworkPolicy,
+    Access, DomainAccess, DomainMode, FilesystemPolicy, FilesystemRule, NetworkPolicy,
     PathResolutionContext, PathSelector, SandboxPolicy, UnixSocketMode,
 };
 use cageforge_policy_compose::{CompositionRequest, PolicyCeiling, compose};
@@ -196,8 +196,8 @@ fn request_with_environment(
     let minimal = workspace.join(".cageforge-test-runtime");
     fs::create_dir_all(&minimal).expect("minimal runtime fixture directory");
     let filesystem = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+        FilesystemRule::new(PathSelector::runtime(), Access::Read),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
     ])
     .with_additional_protected_relative_path(".cageforge-test-protected")
     .expect("protected test path");
@@ -225,8 +225,8 @@ fn request_with_full_filesystem_environment(
     request_with_filesystem_environment(
         workspace,
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
         ]),
         network,
         command,
@@ -298,7 +298,9 @@ fn with_test_setup(timeout: Duration, check: impl FnOnce(WindowsBackend, &Path, 
         setup: &setup,
         armed: true,
     };
-    setup.install().unwrap();
+    setup
+        .install_for(cageforge_windows::WindowsSetupTarget::Acl)
+        .unwrap();
     let backend = WindowsBackend::new(
         WindowsBackendConfig::new()
             .with_backend(cageforge_policy::WindowsBackendMode::Acl)
@@ -554,7 +556,9 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
         setup: &setup,
         armed: true,
     };
-    let installed = setup.install().expect("install native Windows setup");
+    let installed = setup
+        .install_for(cageforge_windows::WindowsSetupTarget::Acl)
+        .expect("install native Windows setup");
     let backend_config = WindowsBackendConfig::new()
         .with_backend(cageforge_policy::WindowsBackendMode::Acl)
         .with_setup(setup.config().clone())
@@ -641,7 +645,7 @@ fn strict_named_pipes_refuse_launch_and_os_policy_uses_windows_permissions() {
     let mut child = backend.spawn(prepared).expect("spawn named-pipe probe");
     let package = child_package_sid(child.id());
     let owner = installed.owner_sid();
-    let account = installed.accounts().offline_sid();
+    let account = installed.accounts().expect("ACL identities").offline_sid();
     // Only the test server owns these objects. Both DACLs admit the server owner;
     // the readable pipe additionally admits this sandbox account and package.
     let server_acl = format!("D:P(A;;GA;;;SY)(A;;GA;;;{owner})");
@@ -1617,7 +1621,9 @@ fn both_helper_hashes_are_checked_before_elevation() {
             .with_command_runner_path(&runner)
             .unwrap()
             .with_helper_digests(first, second);
-        let error = WindowsSetup::new(config).install().expect_err("bad pin");
+        let error = WindowsSetup::new(config)
+            .install_for(cageforge_windows::WindowsSetupTarget::Acl)
+            .expect_err("bad pin");
         assert!(
             matches!(error, WindowsSetupError::NativeHelpers(cageforge_windows::HelperError::Checksum(actual)) if actual == name)
         );
@@ -1716,7 +1722,9 @@ fn check_concurrent_native_commands(network: NetworkPolicy) {
         setup: &setup,
         armed: true,
     };
-    let details = setup.install().expect("native runtime setup");
+    let details = setup
+        .install_for(cageforge_windows::WindowsSetupTarget::Acl)
+        .expect("native runtime setup");
     let backend = WindowsBackend::new(
         WindowsBackendConfig::new()
             .with_backend(cageforge_policy::WindowsBackendMode::Acl)
@@ -1733,8 +1741,8 @@ fn check_concurrent_native_commands(network: NetworkPolicy) {
     let environment = EnvironmentSpec::inherit_core();
     let policy = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
         ]),
         network
             .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
@@ -1836,9 +1844,9 @@ fn check_directory_listing(network: NetworkPolicy) {
                 ])
                 .unwrap();
             let filesystem = FilesystemPolicy::restricted([
-                FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-                FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
-                FilesystemRule::new(PathSelector::absolute(root).unwrap(), AccessMode::Read),
+                FilesystemRule::new(PathSelector::runtime(), Access::Read),
+                FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
+                FilesystemRule::new(PathSelector::absolute(root).unwrap(), Access::Read),
             ]);
             let (request, effective, context) = request_with_filesystem_environment(
                 workspace,
@@ -1895,7 +1903,9 @@ fn check_read_file_root_and_cleanup(network: NetworkPolicy) {
         setup: &setup,
         armed: true,
     };
-    setup.install().expect("install file-root setup");
+    setup
+        .install_for(cageforge_windows::WindowsSetupTarget::Acl)
+        .expect("install file-root setup");
     let backend = WindowsBackend::new(
         WindowsBackendConfig::new()
             .with_backend(cageforge_policy::WindowsBackendMode::Acl)
@@ -1985,21 +1995,21 @@ fn check_read_file_root_and_cleanup(network: NetworkPolicy) {
         );
         let environment = EnvironmentSpec::inherit_core();
         let mut rules = vec![
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
             FilesystemRule::new(
                 PathSelector::absolute(&file).expect("absolute file"),
-                AccessMode::Read,
+                Access::Read,
             ),
             FilesystemRule::new(
                 PathSelector::absolute(&spaced_file).expect("absolute spaced file"),
-                AccessMode::Read,
+                Access::Read,
             ),
         ];
         if allow_parent {
             rules.push(FilesystemRule::new(
                 PathSelector::absolute(resources.path()).expect("absolute resource directory"),
-                AccessMode::Read,
+                Access::Read,
             ));
         }
         let filesystem = FilesystemPolicy::restricted(rules);
@@ -2085,7 +2095,9 @@ fn runnable_windows_profile_launches_through_the_native_backend_api() {
         setup: &setup,
         armed: true,
     };
-    setup.install().expect("install native Windows setup");
+    setup
+        .install_for(cageforge_windows::WindowsSetupTarget::Acl)
+        .expect("install native Windows setup");
     let backend = WindowsBackend::new(
         WindowsBackendConfig::new()
             .with_backend(cageforge_policy::WindowsBackendMode::Acl)
@@ -2172,12 +2184,14 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
     let windows = PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot"));
     let volume = windows.ancestors().last().expect("system volume root");
     let original_acl = volume_dacl::Snapshot::read(volume);
-    let first = setup.install().expect("first elevated setup");
+    let first = setup
+        .install_for(cageforge_windows::WindowsSetupTarget::Acl)
+        .expect("first elevated setup");
     let installed_acl = volume_dacl::Snapshot::read(volume);
     installed_acl.assert_install_delta(&original_acl);
     assert_ne!(
-        first.accounts().offline_sid(),
-        first.accounts().online_sid()
+        first.accounts().expect("ACL identities").offline_sid(),
+        first.accounts().expect("ACL identities").online_sid()
     );
     assert_eq!(first.proxy_ports().len(), 1);
     assert!(matches!(
@@ -2240,7 +2254,9 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
     std::os::windows::fs::symlink_file(&credential_reparse_target, &credential_path)
         .expect("credential file symlink");
 
-    let second = setup.install().expect("idempotent elevated setup");
+    let second = setup
+        .install_for(cageforge_windows::WindowsSetupTarget::Acl)
+        .expect("idempotent elevated setup");
     assert_eq!(volume_dacl::Snapshot::read(volume), installed_acl);
     assert_eq!(
         fs::read(&credential_reparse_target).expect("read credential reparse target"),
@@ -2642,8 +2658,10 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
     let workspace_raw_acl_before_descendant = raw_acl_diagnostic(workspace.path());
     let access_progress_acl_before_descendant = acl_diagnostic(&access_progress);
     let access_progress_raw_acl_before_descendant = raw_acl_diagnostic(&access_progress);
-    let filesystem_authorities_before_descendant =
-        checkpoint::diagnostic(&capability_state, first.accounts().group_sid());
+    let filesystem_authorities_before_descendant = checkpoint::diagnostic(
+        &capability_state,
+        first.accounts().expect("ACL identities").group_sid(),
+    );
 
     let descendant_ready = workspace.path().join("descendant-ready.txt");
     let descendant_marker = workspace.path().join("descendant-escaped.txt");
@@ -3008,6 +3026,53 @@ fn missing_process_security_environment_rejects_network_before_launch() {
 }
 
 #[test]
+fn uninstall_requires_both_protected_directory_and_marker_to_be_gone() {
+    let workspace = tempfile::tempdir().unwrap();
+    with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, temp, setup| {
+        let root = workspace.path();
+        let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
+        let cmd = CommandSpec::new(shell)
+            .unwrap()
+            .with_args(["/d", "/c", "exit 0"])
+            .unwrap();
+        let (command, effective, context) =
+            restricted_request_with_environment(root, cmd, EnvironmentSpec::inherit_core());
+        let prepared = backend
+            .prepare(BackendRequest::new(&command, &effective), &context)
+            .unwrap();
+        let mut child = backend.spawn(prepared).unwrap();
+        assert!(child.wait().unwrap().success());
+        drop(child);
+        drop(backend);
+
+        let protected = root.join(".cageforge-test-protected");
+        let marker = protected.join(".cageforge-materialized-path");
+        let moved = temp.join("retained-marker");
+        let blocked = || {
+            assert!(matches!(
+                setup.uninstall(),
+                Err(WindowsSetupError::UninstallFilesystemCleanup { .. })
+            ));
+        };
+        fs::rename(&marker, &moved).unwrap();
+        blocked();
+        assert!(protected.is_dir());
+        fs::remove_dir(&protected).unwrap();
+        blocked();
+        assert!(moved.is_file());
+        fs::remove_file(&moved).unwrap();
+
+        // A private temp lease removes its entire tree before uninstall.
+        workspace.close().unwrap();
+        setup.uninstall().expect("both NTFS identities are gone");
+        assert!(matches!(
+            setup.status().unwrap(),
+            WindowsSetupStatus::Missing { .. }
+        ));
+    });
+}
+
+#[test]
 fn uninstall_distinguishes_deleted_files_from_live_ids_and_replacements() {
     let workspace = tempfile::tempdir().unwrap();
     let root = workspace.path();
@@ -3065,6 +3130,34 @@ fn uninstall_distinguishes_deleted_files_from_live_ids_and_replacements() {
     assert!(!file.exists());
 }
 
+#[allow(unsafe_code)]
+fn profile_registered(sid: &str) -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{
+        HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, RegCloseKey, RegOpenKeyExW,
+    };
+    let key: Vec<_> = format!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid}")
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let mut handle = std::ptr::null_mut();
+    let result = unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            0,
+            KEY_READ | KEY_WOW64_64KEY,
+            &mut handle,
+        )
+    };
+    if result == ERROR_FILE_NOT_FOUND {
+        return false;
+    }
+    assert_eq!(result, ERROR_SUCCESS);
+    unsafe { RegCloseKey(handle) };
+    true
+}
+
 #[test]
 fn uninstall_revokes_only_copied_reads_on_a_recreated_ntfs_file() {
     let workspace = tempfile::tempdir().unwrap();
@@ -3109,9 +3202,9 @@ fn uninstall_revokes_only_copied_reads_on_a_recreated_ntfs_file() {
     let parent = volume_dacl::Snapshot::read(root);
     with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, temp, setup| {
         let filesystem = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
-            FilesystemRule::new(PathSelector::absolute(root).unwrap(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
+            FilesystemRule::new(PathSelector::absolute(root).unwrap(), Access::Read),
         ]);
         let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
         let (command, effective, context) = request_with_filesystem_environment(
@@ -3134,6 +3227,11 @@ fn uninstall_revokes_only_copied_reads_on_a_recreated_ntfs_file() {
         drop(child);
         drop(backend);
 
+        let WindowsSetupStatus::Ready(details) = setup.status().unwrap() else {
+            panic!("the setup should be ready after a successful launch");
+        };
+        let offline_sid = details.accounts().unwrap().offline_sid();
+        assert!(profile_registered(offline_sid));
         let managed = volume_dacl::Snapshot::read(&file);
         assert_ne!(managed, original);
         let backup = temp.join("backup");
@@ -3189,8 +3287,13 @@ fn uninstall_revokes_only_copied_reads_on_a_recreated_ntfs_file() {
         ));
         let expected = original.into_protected();
         assert_eq!(volume_dacl::Snapshot::read(&file), expected);
+        assert!(
+            profile_registered(offline_sid),
+            "blocked uninstall removed a live setup profile"
+        );
         fs::rename(&moved, &sibling).unwrap();
         setup.uninstall().expect("resume after verified revocation");
+        assert!(!profile_registered(offline_sid));
         assert_eq!(volume_dacl::Snapshot::read(&file), expected);
         assert_eq!(fs::read(sibling).unwrap(), b"keep");
         assert_eq!(volume_dacl::Snapshot::read(root), parent);
@@ -3213,14 +3316,11 @@ fn existing_read_only_subtrees_preserve_reads_and_nested_denials() {
     with_test_backend(END_TO_END_PROBE_TIMEOUT, |backend, _| {
         let run = |script: &str| {
             let filesystem = FilesystemPolicy::restricted([
-                FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-                FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write)
+                FilesystemRule::new(PathSelector::runtime(), Access::Read),
+                FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite)
                     .with_read_only_subpath(PathSelector::workspace("ro").unwrap())
                     .unwrap(),
-                FilesystemRule::new(
-                    PathSelector::workspace("ro/hidden").unwrap(),
-                    AccessMode::Deny,
-                ),
+                FilesystemRule::new(PathSelector::workspace("ro/hidden").unwrap(), Access::Deny),
             ]);
             let cmd = CommandSpec::new(&shell)
                 .unwrap()
@@ -3525,10 +3625,10 @@ fn project_prune_preserves_other_readers_and_excludes_idle_sessions() {
             Err(WindowsSetupError::ActiveSandboxes)
         ));
         drop(second);
-        let launch = |workspace: &Path, mode: AccessMode, check: &str| {
+        let launch = |workspace: &Path, mode: Access, check: &str| {
             let fs = FilesystemPolicy::restricted([
-                FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-                FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Read),
+                FilesystemRule::new(PathSelector::runtime(), Access::Read),
+                FilesystemRule::new(PathSelector::workspace_root(), Access::Read),
                 FilesystemRule::new(PathSelector::absolute(shared.path()).unwrap(), mode),
             ]);
             let net = NetworkPolicy::disabled()
@@ -3555,8 +3655,8 @@ fn project_prune_preserves_other_readers_and_excludes_idle_sessions() {
             let mut child = backend.spawn(prepared).unwrap();
             child.wait().unwrap().success()
         };
-        assert!(launch(writer.path(), AccessMode::Write, "append"));
-        assert!(launch(reader.path(), AccessMode::Read, "reader"));
+        assert!(launch(writer.path(), Access::ReadWrite, "append"));
+        assert!(launch(reader.path(), Access::Read, "reader"));
         let stats = setup.stats().unwrap();
         assert_eq!(stats.projects.len(), 2);
         let id = &stats
@@ -3579,7 +3679,7 @@ fn project_prune_preserves_other_readers_and_excludes_idle_sessions() {
         assert_eq!(volume_dacl::Snapshot::read(&sample), acl);
         assert_eq!(setup.prune(Some(id), false).unwrap(), preview);
         assert_eq!(setup.stats().unwrap().projects.len(), 1);
-        assert!(launch(reader.path(), AccessMode::Read, "reader"));
+        assert!(launch(reader.path(), Access::Read, "reader"));
         let contents = fs::read(&sample).unwrap();
         setup.prune(None, false).unwrap();
         let stats = setup.stats().unwrap();
@@ -3616,8 +3716,8 @@ fn session_commands_recheck_files_and_do_not_share_child_controls() {
     with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, _, setup| {
         let session = backend.session_instance().unwrap().unwrap();
         let filesystem = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), AccessMode::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Read),
+            FilesystemRule::new(PathSelector::runtime(), Access::Read),
+            FilesystemRule::new(PathSelector::workspace_root(), Access::Read),
         ]);
         let network = NetworkPolicy::disabled()
             .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)

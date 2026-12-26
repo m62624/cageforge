@@ -17,13 +17,15 @@ without starting a child.
 | [`cageforge/launch.rs`](../crates/cageforge/src/launch.rs) | Commands, plans and synchronous launches |
 | [`cageforge/session.rs`](../crates/cageforge/src/session.rs) | Session lifecycle and one-shot commands |
 | [`cageforge/runtime.rs`](../crates/cageforge/src/runtime.rs) | Host paths and composition |
-| [`cageforge/preset.rs`](../crates/cageforge/src/preset.rs) | Built-in policies and file selection |
-| [Built-in TOML profiles](../crates/cageforge/assets/profiles/) | Static inputs for export and policy resolution |
+| [`cageforge/temp.rs`](../crates/cageforge/src/temp.rs) | Private storage and lease cleanup |
+| [`CONFIG_TEMPLATES`](../crates/cageforge-config/src/lib.rs) | Names and TOML examples for profile export |
 | [`cageforge/profile.rs`](../crates/cageforge/src/profile.rs) | Profile context and ceiling |
 | [`cageforge/preflight.rs`](../crates/cageforge/src/preflight.rs) | Approval and relaunch |
 | [`cageforge/native.rs`](../crates/cageforge/src/native.rs) | Selection and packaged resources |
 | [`cageforge/journal_launch.rs`](../crates/cageforge/src/journal_launch.rs) | Launch with diagnostics |
 | [`cageforge/error.rs`](../crates/cageforge/src/error.rs) | Profile, preflight and initialization failures |
+
+See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
 
 ## One command or a reusable policy
 
@@ -39,30 +41,22 @@ Use `sandbox.one_shot()` for a single independent command. Its launch consumes
 the selection. `Command::spawn` returns `Child`. `Command::output` returns `Output`.
 `NativeBackend` selects the implementation for this OS.
 
-The default `SystemAccess::Standard` includes system tools. `Minimal` keeps only the basic runtime roots. `Custom` starts with no implicit system paths. Add absolute
-paths with `system_read`. Profiles select the same set through
-`runtime.system_access` and `runtime.system_paths`. A new mode or a new list
-resets inherited additions. The runtime selector must grant read access.
-Keep workspace rules, executable mapping, network access and explicit denials
-separate. Never infer more access from program arguments.
-Use `Preset::configured_toml` to apply runtime options to the selected
-preset. Preserve the base profiles and validate the result before export.
-If a profile grants only runtime reads and sets no working directory,
-start in the runtime directory. Keep the original workspace roots. An explicit
-command directory must pass the usual access check.
+The default `SystemPaths::Standard` includes system tools. `Minimal` selects the basic runtime.
+`SystemPaths::custom(paths)` replaces the read-only set with absolute paths.
+Reject overlapping write grants, including those in an additional permission request.
+Use `path(path, access)` for one input or `paths(iterable, access)` for several inputs.
+Relative rules use the host launch base. A working directory or argument grants no access.
+If the base is unreadable and the caller omitted the working directory, select a runtime directory.
+Keep network access disabled unless the caller requests it.
 
-`Cageforge::command` starts with core environment variables, read access to
-the platform runtime and current workspace, no writes and no network access.
-Relative rules resolve against the selected workspace. A builder creates an
-immutable sandbox. Commands on that sandbox can replace argv but cannot add
-permissions. Keep policy, context, command and gateway together for launch.
+`Temp::Disabled` is the default. With `Temp::Private`, bind a host-owned lease on first use.
+Only the data directory is writable. Set `TEMP`, `TMP` and `TMPDIR` after filtering the environment.
+Hold the lease until session shutdown or standalone child completion.
+Reclaim only recognized abandoned directories. Never remove a locked lease.
+A shared temp path requires an explicit rule and exposes other files there.
 
-With the `config` feature, `Preset` selects a built-in policy. The CLI defaults
-to `Standard`. It disables IP access, as do `Minimal`, `Workspace` and `Build`.
-`StandardOnline` and `WorkspaceOnline` allow IP access, including localhost
-and the local network. Built-ins supply no command template. To specify a
-program and its environment, use a trusted TOML file and select a profile
-with `Cageforge::from_file(path)?.profile(name)?`.
+With `config`, use `CONFIG_TEMPLATES` for sample documents. Select a trusted file with
+`Cageforge::from_file(path)?.default_profile()?` or specify a name with `.profile(name)?`.
 
 `output` closes stdin, drains both pipes concurrently and retains at most
 1 MiB per stream. Report truncation separately for each stream. `status` uses

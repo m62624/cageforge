@@ -2,12 +2,9 @@
 # directory that contains the executable and its runtime libraries.
 default_profile = "runtime"
 
-[profiles.runtime]
-workspace_roots = { "." = true }
-
 [profiles.runtime.filesystem]
-mode = "restricted"
-rules = [{ target = "workspace-root", access = "write" }]
+system = "standard"
+paths = [{ path = ".", access = "read-write" }]
 
 [profiles.runtime.network]
 mode = "disabled"
@@ -17,9 +14,8 @@ program = "/tmp/cageforge-runtime-executable-root/echo"
 args = ["cageforge-runtime-root-smoke"]
 
 [profiles.runtime.platforms.macos.filesystem]
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "absolute", path = "/tmp/cageforge-runtime-executable-root", access = "read" },
+paths = [
+  { path = "/tmp/cageforge-runtime-executable-root", access = "read" },
 ]
 
 [profiles.runtime.platforms.macos.runtime]

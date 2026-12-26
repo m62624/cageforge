@@ -37,6 +37,13 @@ fn render_profile_config(
     let description = description.map_or_else(String::new, |description| {
         format!("description = \"{description}\"\n")
     });
+    let absolute_root = if absolute_root { "read" } else { "deny" };
+    let relative_root = if relative_root { "read" } else { "deny" };
+    let absolute = if cfg!(windows) {
+        "C:/workspace/root"
+    } else {
+        "/workspace/root"
+    };
     format!(
         r#"
 default_profile = "{name}"
@@ -44,9 +51,11 @@ default_profile = "{name}"
 [profiles.{name}]
 {description}
 
-[profiles.{name}.workspace_roots]
-"/workspace/root" = {absolute_root}
-"relative/workspace" = {relative_root}
+[profiles.{name}.filesystem]
+paths = [
+ {{ path = "{absolute}", access = "{absolute_root}" }},
+ {{ path = "relative/workspace", access = "{relative_root}" }},
+]
 
 [profiles.other]
 "#
@@ -103,8 +112,8 @@ fn diagnostic_case(kind: u8) -> (ConfigError, &'static str) {
 fn invalid_value_fragment(field: u8, value: &str) -> String {
     match field {
         0 => "[profiles.invalid.filesystem]\nmode = \"VALUE\"\n",
-        1 => "[profiles.invalid.filesystem]\nrules = [{ target = \"workspace-root\", access = \"VALUE\" }]\n",
-        2 => "[profiles.invalid.filesystem]\nrules = [{ target = \"VALUE\", access = \"deny\" }]\n",
+        1 => "[profiles.invalid.filesystem]\npaths = [{ path = \".\", access = \"VALUE\" }]\n",
+        2 => "[profiles.invalid.filesystem]\npaths = [{ target = \"VALUE\", access = \"deny\" }]\n",
         3 => "[profiles.invalid.network]\nmode = \"VALUE\"\n",
         4 => "[profiles.invalid.network]\ndomain_mode = \"VALUE\"\n",
         5 => "[profiles.invalid.network]\nunix_socket_mode = \"VALUE\"\n",
@@ -113,7 +122,7 @@ fn invalid_value_fragment(field: u8, value: &str) -> String {
         8 => "[profiles.invalid.command]\nprogram = \"runner\"\n[profiles.invalid.command.stdio]\nstdin = \"VALUE\"\n",
         9 => "[profiles.invalid.command]\nprogram = \"runner\"\n[profiles.invalid.command.timeout]\nmode = \"VALUE\"\n",
         10 => "[profiles.invalid.command]\nprogram = \"runner\"\n[profiles.invalid.command.environment]\nfilters = { \"TOKEN\" = \"VALUE\" }\n",
-        11 => "[profiles.invalid.filesystem]\nrules = [{ target = \"workspace-root\", missing_path = \"VALUE\", access = \"write\" }]\n",
+        11 => "[profiles.invalid.filesystem]\npaths = [{ path = \".\", missing_path = \"VALUE\", access = \"read-write\" }]\n",
         _ => unreachable!("strategy only produces known invalid fields"),
     }
     .replace("VALUE", value)
@@ -139,7 +148,7 @@ proptest! {
         prop_assert!(parsed.profile_names().any(|profile| profile == name));
         prop_assert_eq!(resolved_default.description(), text.as_deref());
         prop_assert_eq!(
-            resolved_default.workspace_roots().len(),
+            resolved_default.policy().filesystem().entries()[1..].iter().filter(|r| r.access().can_read()).count(),
             usize::from(absolute_root) + usize::from(relative_root)
         );
 

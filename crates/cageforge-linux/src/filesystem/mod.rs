@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use cageforge_backend_api::{BackendCapability, PreparedBackendRequest};
 use cageforge_path::{is_within, normalize_lexical_path};
 use cageforge_policy::{
-    AccessMode, FilesystemDecision, FilesystemMode, FilesystemTarget, MissingPathBehavior,
+    Access, FilesystemDecision, FilesystemMode, FilesystemTarget, MissingPathBehavior,
 };
 use cageforge_policy_compose::{EffectiveFilesystemLayer, EffectiveSandbox};
 
@@ -123,17 +123,17 @@ impl Mount {
         matches!(self, Self::ReadOnly | Self::Deny)
     }
 
-    fn access(self) -> AccessMode {
+    fn access(self) -> Access {
         match self {
-            Self::Read | Self::ReadOnly | Self::Deny => AccessMode::Read,
-            Self::Write => AccessMode::Write,
+            Self::Read | Self::ReadOnly | Self::Deny => Access::Read,
+            Self::Write => Access::ReadWrite,
         }
     }
 
-    fn effective_bind_access(self) -> Option<AccessMode> {
+    fn effective_bind_access(self) -> Option<Access> {
         match self {
-            Self::Read | Self::ReadOnly => Some(AccessMode::Read),
-            Self::Write => Some(AccessMode::Write),
+            Self::Read | Self::ReadOnly => Some(Access::Read),
+            Self::Write => Some(Access::ReadWrite),
             Self::Deny => None,
         }
     }
@@ -226,7 +226,7 @@ pub(crate) fn lower<'a>(
         add_bind(
             &mut args,
             Path::new("/"),
-            AccessMode::Write,
+            Access::ReadWrite,
             &mut preserved_files,
         )?;
         append_dev(&mut args, true);
@@ -316,7 +316,7 @@ pub(crate) fn lower<'a>(
             Mount::ReadOnly => add_bind(
                 &mut args,
                 Path::new("/"),
-                AccessMode::Read,
+                Access::Read,
                 &mut preserved_files,
             )?,
             Mount::Deny => {}
@@ -758,10 +758,10 @@ fn append_private_runtime(
 fn add_bind(
     args: &mut Vec<OsString>,
     path: &Path,
-    access: AccessMode,
+    access: Access,
     preserved_files: &mut Vec<File>,
 ) -> Result<(), LinuxBackendError> {
-    if access == AccessMode::Deny {
+    if access == Access::Deny {
         return Err(LinuxBackendError::FilesystemLoweringFailed {
             path: path.to_owned(),
             source: FilesystemLoweringError::DenyCanonicalBind,
@@ -774,7 +774,7 @@ fn add_bind(
         })?;
     if canonical == path {
         add_bind_fd(args, path, path, access, preserved_files)
-    } else if access == AccessMode::Write {
+    } else if access == Access::ReadWrite {
         Err(LinuxBackendError::FilesystemLoweringFailed {
             path: path.to_owned(),
             source: FilesystemLoweringError::WritableSymlinkMount {
@@ -799,16 +799,16 @@ fn add_bind_fd(
     args: &mut Vec<OsString>,
     source: &Path,
     destination: &Path,
-    access: AccessMode,
+    access: Access,
     preserved_files: &mut Vec<File>,
 ) -> Result<(), LinuxBackendError> {
     let file = open_mount_source(source)?;
     let descriptor = file.as_raw_fd();
     args.extend([
         match access {
-            AccessMode::Read => BubblewrapFlag::ReadOnlyBindFd.as_str().into(),
-            AccessMode::Write => BubblewrapFlag::BindFd.as_str().into(),
-            AccessMode::Deny => {
+            Access::Read => BubblewrapFlag::ReadOnlyBindFd.as_str().into(),
+            Access::ReadWrite => BubblewrapFlag::BindFd.as_str().into(),
+            Access::Deny => {
                 return Err(LinuxBackendError::FilesystemLoweringFailed {
                     path: destination.to_path_buf(),
                     source: FilesystemLoweringError::DenyDescriptorBind,
@@ -923,7 +923,7 @@ fn add_mask(
         return Ok(());
     }
     if mount == Mount::ReadOnly {
-        add_bind(args, path, AccessMode::Read, preserved_files)?;
+        add_bind(args, path, Access::Read, preserved_files)?;
     } else if metadata.is_dir() {
         let descendant_targets = descendant_mount_directories(path, ordered_mounts)?;
         args.extend([

@@ -2,23 +2,24 @@
 
 //! Read-only Security log subscriptions for one held workload process and its lifetime.
 
+mod cursor;
 mod file;
 mod live;
 mod network;
+
+pub(crate) use cursor::AuditStart;
 pub(super) use live::LiveAudit;
 
 use cageforge_backend_api::{
     DiagnosticTraceRecorder, WindowsFileAuditResult, WindowsNetworkAuditResult,
 };
-use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, BorrowedHandle};
 use std::time::Instant;
 use windows_sys::Win32::{
     Foundation::{ERROR_INVALID_DATA, FILETIME, GetLastError, SYSTEMTIME},
     System::{
-        EventLog::{
-            EVT_HANDLE, EvtClose, EvtSubscribe, EvtSubscribeStartAtOldestRecord, EvtSubscribeStrict,
-        },
-        Threading::{CreateEventW, GetProcessId, GetProcessTimes},
+        EventLog::{EVT_HANDLE, EvtClose},
+        Threading::{GetProcessId, GetProcessTimes},
         Time::FileTimeToSystemTime,
     },
 };
@@ -26,6 +27,11 @@ use windows_sys::Win32::{
 const SCAN_LIMIT: u8 = 32;
 const DELIVERY_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
 const FAILURE_KEYWORD: u64 = 0x10_0000_0000_0000;
+
+struct Window {
+    start: AuditStart,
+    system: String,
+}
 
 struct EventHandle(EVT_HANDLE);
 
@@ -37,9 +43,13 @@ impl Drop for EventHandle {
     }
 }
 
-pub(super) fn collect(process: BorrowedHandle<'_>, recorder: &mut DiagnosticTraceRecorder) {
+pub(super) fn collect(
+    process: BorrowedHandle<'_>,
+    start: &AuditStart,
+    recorder: &mut DiagnosticTraceRecorder,
+) {
     let deadline = Instant::now() + DELIVERY_BUDGET;
-    let (pid, system) = match identity(process) {
+    let (pid, window) = match identity(process, true, start) {
         Ok(identity) => identity,
         Err(code) => {
             recorder.record_windows_file_audit(WindowsFileAuditResult {
@@ -53,11 +63,11 @@ pub(super) fn collect(process: BorrowedHandle<'_>, recorder: &mut DiagnosticTrac
             return;
         }
     };
-    let subscription = network::Subscription::open(pid, &system);
-    recorder.record_windows_file_audit(file::lookup(process, pid, &system));
+    let subscription = network::Subscription::open(pid, &window);
+    recorder.record_windows_file_audit(file::lookup(process, pid, &window));
     let mut status = WindowsNetworkAuditResult::default();
     if let Err(code) =
-        subscription.and_then(|stream| stream.collect(deadline, recorder, &mut status))
+        subscription.and_then(|mut stream| stream.collect(deadline, recorder, &mut status))
     {
         status.win32_error = Some(code);
     }
@@ -65,49 +75,32 @@ pub(super) fn collect(process: BorrowedHandle<'_>, recorder: &mut DiagnosticTrac
 }
 
 #[allow(unsafe_code)]
-fn identity(process: BorrowedHandle<'_>) -> Result<(u32, String), u32> {
+fn identity(
+    process: BorrowedHandle<'_>,
+    completed: bool,
+    start: &AuditStart,
+) -> Result<(u32, Window), u32> {
     let pid = unsafe { GetProcessId(process.as_raw_handle()) };
     if pid == 0 {
         return Err(unsafe { GetLastError() });
     }
     let (created, exited) = lifetime(process)?;
-    let exited = exited.ok_or(ERROR_INVALID_DATA)?;
+    if completed && exited.is_none() {
+        return Err(ERROR_INVALID_DATA);
+    }
+    let upper = exited
+        .map(|v| format!(" and @SystemTime<='{v}'"))
+        .unwrap_or_default();
     let system = format!(
-        "Provider[@Name='Microsoft-Windows-Security-Auditing'] and TimeCreated[@SystemTime>='{created}' and @SystemTime<='{exited}']"
+        "Provider[@Name='Microsoft-Windows-Security-Auditing'] and TimeCreated[@SystemTime>='{created}'{upper}]"
     );
-    Ok((pid, system))
-}
-
-#[allow(unsafe_code)]
-fn notification() -> Result<OwnedHandle, u32> {
-    // Drain the initial result set before waiting for new notifications.
-    let signal = unsafe { CreateEventW(std::ptr::null(), 1, 1, std::ptr::null()) };
-    if signal.is_null() {
-        return Err(unsafe { GetLastError() });
-    }
-    Ok(unsafe { OwnedHandle::from_raw_handle(signal) })
-}
-
-#[allow(unsafe_code)]
-fn subscribe(filter: &str, signal: &OwnedHandle) -> Result<EventHandle, u32> {
-    let wide: Vec<_> = filter.encode_utf16().chain([0]).collect();
-    let raw = unsafe {
-        EvtSubscribe(
-            0,
-            signal.as_raw_handle(),
-            windows_sys::core::w!("Security"),
-            wide.as_ptr(),
-            0,
-            std::ptr::null(),
-            None,
-            EvtSubscribeStartAtOldestRecord | EvtSubscribeStrict,
-        )
-    };
-    if raw == 0 {
-        Err(unsafe { GetLastError() })
-    } else {
-        Ok(EventHandle(raw))
-    }
+    Ok((
+        pid,
+        Window {
+            start: start.clone(),
+            system,
+        },
+    ))
 }
 
 #[allow(unsafe_code)]

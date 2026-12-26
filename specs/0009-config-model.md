@@ -4,7 +4,10 @@
 
 - Reject unknown fields and invalid inheritance graphs.
 - Linearize inheritance once. Apply the platform overlay and validate the profile.
-- Resolve workspace roots against an absolute directory with `ResolvedProfile::resolve_workspace_roots`.
+- Bind relative paths to one absolute host directory before launch. The directory grants no access.
+- Accept `filesystem.system` as `minimal`, `standard` (default), or a list of absolute read-only paths. A list replaces all inherited system paths.
+- Each `filesystem.paths` entry specifies one path or one deny glob. Omitted access means deny. An inherited denial cannot be widened.
+- Use `filesystem.temp = "private"` for a directory owned by one execution. The default is `disabled`.
 - Use one schema for the CLI and host integrations.
 
 | File or module | Responsibility |
@@ -16,20 +19,20 @@
 | [`cageforge-config/schema.rs`](../crates/cageforge-config/src/schema.rs) | JSON Schema |
 | [`cageforge-config/error.rs`](../crates/cageforge-config/src/error.rs) | Typed failures and source context |
 
+See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
+
 ## Choosing a profile
 
-If you supply only a command, `cageforge-cli run -- PROGRAM` uses the
-built-in `standard` profile. Select another with `--preset NAME`. The CLI
-never searches the project for configuration files.
+The default command can read standard system files. Grant project paths explicitly.
+Use `cageforge-cli profile list` to see the available templates.
+Use `cageforge-cli profile export read-only` to print one as TOML.
+The CLI never searches the project for configuration files.
 
 Point `--config PATH` at a trusted TOML file. You can set `CAGEFORGE_CONFIG`
-instead. A command-line path takes priority. To choose a saved copy,
-unset `CAGEFORGE_CONFIG` and use `--saved NAME`. Select a profile inside
-either file with `--profile NAME`. If you omit the profile name, the file
+instead. A command-line path takes priority. Select a profile inside the file with `--profile NAME`. If you omit the profile name, the file
 must set `default_profile`.
 
-A file supplies the entire policy. You cannot combine it with a preset,
-additional paths, network destinations or environment overrides on the
+A file supplies the entire policy. You cannot combine it with additional paths, network destinations or environment overrides on the
 command line. This also applies when `CAGEFORGE_CONFIG` selects the file.
 
 Use `cageforge-cli schema` to get the JSON Schema for your installed version.
@@ -39,75 +42,32 @@ the host can enforce the selected policy.
 ## TOML shape
 
 ```toml
-default_profile = "workspace"
+default_profile = "development"
 
-[profiles.workspace]
-inherits = ["base"]
-description = "Workspace development profile"
+[profiles.development]
+description = "Edit the project and keep secrets private"
 
-[profiles.workspace.workspace_roots]
-"/work/shared" = true
-"/work/generated" = false
-
-[profiles.workspace.filesystem]
-mode = "restricted"
-glob_scan_max_depth = 8
-additional_protected_paths = [".cargo"]
-rules = [
-  { target = "workspace-root", access = "write" },
+[profiles.development.filesystem]
+system = "standard"
+temp = "private"
+paths = [
+  { path = ".", access = "read-write" },
+  { path = "secrets", access = "deny" },
+  { path = ".env" }, # Omitted access means deny.
 ]
 
-[profiles.workspace.filesystem.security]
-dangerously_allow_git_write = false
-
-[profiles.workspace.network]
-mode = "enabled"
-domain_mode = "restricted"
-local_network_access = "deny"
-domains = [
-  { pattern = "api.example.com:443", access = "allow" },
-  { pattern = "[2001:db8::1]:443", access = "deny" },
-]
-
-[profiles.workspace.network.gateway]
-handshake_timeout_ms = 10000
-dns_timeout_ms = 10000
-connect_timeout_ms = 10000
-response_header_timeout_ms = 30000
-relay_idle_timeout_ms = 300000
-max_concurrent_connections = 128
-max_requests_per_connection = 64
-max_resolved_addresses = 64
-http_header_bytes = 32768
-relay_byte_limit = 1073741824
-
-[profiles.workspace.command]
-program = "cargo"
-args = ["test", "--workspace"]
-
-[profiles.workspace.command.environment]
-inherit = "core"
-set = { RUST_BACKTRACE = "1" }
-remove = ["CARGO_TERM_COLOR"]
-
-[profiles.workspace.command.environment.filters]
-"CARGO_*" = "include"
-"RUST_*" = "include"
-"TOKEN_*" = "exclude"
-
-[profiles.workspace.command.stdio]
-stdin = "null"
-stdout = "pipe"
-stderr = "pipe"
-
-[profiles.workspace.command.timeout]
-mode = "limit"
-milliseconds = 60000
+[profiles.development.network]
+mode = "disabled"
 ```
 
-Filesystem rule targets are `absolute`, `workspace`, `workspace-root`, `root`,
-`minimal`, `tmpdir`, `slash-tmp`, `absolute-glob`, and `workspace-glob`.
-Absolute and workspace paths are still validated by `cageforge-policy`.
+Each rule selects one `path` or one deny-only `glob`. Use `read`, `read-write` or `deny`.
+A relative path uses the host launch base, independent of the command directory.
+A deny rule covers descendants. No rule can grant access to a filesystem root.
+The system set is read-only. Select `standard` (default), `minimal`, or an array of absolute paths.
+An array replaces the entire set. Use `[]` for no optional paths. Native requirements still apply.
+Use `temp = "private"` for private temporary storage. The default is `disabled`.
+A profile can have a one-line `description` with at most 160 Unicode scalar values. Control characters are invalid.
+
 macOS runtime mapping is an additional explicit `runtime.executable_roots`
 declaration described in [Specification 0024](0024-macos-executable-runtime-roots.md);
 it is not implied by a readable filesystem rule.
@@ -135,14 +95,14 @@ empty, NUL-containing, and parent-traversing paths before backend resolution.
 - `inherits` is an ordered list. Parent profiles are merged from left to right
   using a stack-local cycle detector; shared ancestors are legal, while a
   repeated profile on the current resolution chain is rejected with the full
-  cycle. A child overrides scalar values and an exact canonical rule target,
+  cycle. A child overrides scalar values and an exact canonical allow rule,
   while distinct rules remain available for specificity-based evaluation.
 - Filesystem, domain, and local-IPC rules use deterministic canonical target
   keys. Filesystem selectors and glob declarations in a platform overlay use
   the selected `PathDialect` from `cageforge-path`; domain keys use the policy
   crate's host normalization, including ports, trailing dots, bracketed IP
   literals, and supported globs. An exact
-  child target replaces an inherited target; overlapping but distinct targets
+  child target can replace an inherited allow rule. A filesystem deny always wins. Overlapping but distinct allow rules
   are evaluated by specificity, and equal-specificity capability conflicts are
   resolved conservatively.
 - Semantically duplicate filesystem targets, domains, protected paths, and
@@ -154,15 +114,8 @@ empty, NUL-containing, and parent-traversing paths before backend resolution.
 - `description` is metadata for the selected profile. A child description
   replaces inherited metadata; an inherited description is not copied into a
   child that does not define one.
-- `workspace_roots` is an inheritable path-to-enabled map. A child can disable
-  an inherited declaration with `false`. Inheritance compares declarations
-  using the selected target dialect from `cageforge-path`, including Windows
-  case rules, before applying the child value. Resolution returns enabled path
-  declarations in deterministic lexical order. A single profile rejects
-  duplicate keys under the same target dialect; this preserves case-sensitive
-  POSIX behavior while refusing ambiguous case-only duplicates on Windows. The
-  backend resolves relative paths and registers absolute roots in its execution
-  context.
+- A profile can replace the inherited system set. Each path keeps its own
+  access rule. An inherited deny remains in force after an override.
 - Gateway settings merge field by field. Omitted settings use secure
   `GatewayConfig` defaults, numeric settings must be positive and representable
   on the target, and the relay byte ceiling can be removed only through the
@@ -206,8 +159,8 @@ empty, NUL-containing, and parent-traversing paths before backend resolution.
   policy.
 - Unknown profiles, invalid profile names, missing command programs, inheritance
   cycles, invalid enum values, and invalid policy/command values are errors.
-- A profile without a filesystem section resolves to an empty restricted policy;
-  a profile without a network section resolves to disabled networking.
+- A profile without a filesystem section resolves to a restricted policy with standard system reads.
+  A profile without a network section resolves to disabled networking.
 - A profile may omit `command`; this is useful for policy-only consumers.
 - Composition with an outer safety limit is performed after resolution by
   `cageforge-policy-compose`; config never assumes that the requested profile
@@ -243,7 +196,7 @@ The crate exposes:
 - `profile_names`, `default_profile_name`, `resolve`, and `resolve_default`;
 - `ResolvedProfile::policy` and `ResolvedProfile::command`;
 - `ResolvedProfile::network_gateway`;
-- `ResolvedProfile::description` and `ResolvedProfile::workspace_roots`;
+- `ResolvedProfile::description` and `ResolvedProfile::system` and `ResolvedProfile::temp`;
 - `ResolvedProfile::executable_roots` for selected native runtime roots;
 - `config_schema_json` for editor and preflight tooling;
 - `ConfigError::diagnostic` for stable JSON-ready diagnostics with parser

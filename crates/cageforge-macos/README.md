@@ -11,10 +11,12 @@ Set `runtime.executable_roots` separately for custom executables.
 
 Use the `cageforge` crate for both examples. Start in a directory that contains `job.log`.
 
-1. Start a `Session` for repeated commands.
+1. Start a `Session` for repeated commands. The path rule grants access to this directory.
 
 ```rust,ignore
-let sandbox = cageforge::Sandbox::builder().build()?;
+let sandbox = cageforge::Sandbox::builder()
+    .path(".", cageforge::Access::Read)
+    .build()?;
 let session = sandbox.start()?;
 for word in ["error", "stop"] {
     session.command("/usr/bin/grep").args([word, "job.log"]).status()?;
@@ -23,6 +25,7 @@ session.shutdown()?;
 ```
 
 2. Use `OneShot` for a single command with the same settings.
+   Add `.temp(cageforge::Temp::Private)` before `build()` if the program needs temporary files.
 
 ```rust,ignore
 sandbox.one_shot().command("/usr/bin/grep").args(["error", "job.log"]).status()?;

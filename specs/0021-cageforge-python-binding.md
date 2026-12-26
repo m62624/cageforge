@@ -6,9 +6,10 @@ to check a TOML profile with `Cageforge.check_toml`. For preflight, review
 context manager inside the sandbox context so the process closes first.
 The CPython package includes the native PyO3 adapter and TOML support.
 
-`from_preset` and `preset_toml` use the same preset and validation rules.
-Keep the preset defaults unless the caller sets `system_access` or adds
-absolute read paths with `system_paths`.
+Use `Cageforge.config_toml` for an inline policy. Use `template_toml` for a sample and `profile_description` for its description.
+Each path has an explicit access mode. The system list replaces the read-only defaults.
+A session can keep one private temporary directory. Each OneShot gets a separate directory.
+Resolve file, profile and inline policies through the same Rust validation.
 
 - Build one resource set per wheel target. Keep Linux Bubblewrap in the wheel resource directory, with no second copy in the CPython extension or adapter.
 - Release the GIL for blocking calls. Keep errors typed until the detached operation finishes.
@@ -22,6 +23,8 @@ absolute read paths with `system_paths`.
 | [`cageforge-python/process.rs`](../crates/bindings/cageforge-python/src/process.rs) | Operations and close |
 | [`cageforge-python/setup.rs`](../crates/bindings/cageforge-python/src/setup.rs) | Windows setup |
 | [`cageforge-python/bin/stub_gen.rs`](../crates/bindings/cageforge-python/src/bin/stub_gen.rs) | Type stub generation |
+
+See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
 
 ## Interpreter and ABI contract
 
@@ -82,10 +85,23 @@ inputs; it does not depend on a development checkout's resource path.
 
 ## Public error and lifecycle contract
 
-`WindowsSetup.status()` reports `"missing"`, `"stale"`, or `"ready"` without
-changing setup state. `WindowsSetup.verify()` can recover interrupted updates
-and raises `CageforgeWindowsSetupError` for a missing installation without
-creating one.
+`WindowsSetup.status(backend="auto", uses_proxy=False)` returns a read-only
+`WindowsSetupStatus`. Use `state` for `missing`, `stale` or `ready`. Only a
+ready installation lists verified `installed_backends`. A stale installation
+reports `stale_reason` as `version`, `owner` or `account_identity`.
+
+`selected_backend` is the result of native selection. Set `uses_proxy=True`
+only for Proxy. ACL always sets `requires_setup`. MXC sets it only for Proxy.
+`install_target` is `acl` or `mxc` when the required component is missing.
+It is `None` for stale state, an installed component or a mode that needs
+no setup. Read `hint` for the next step if setup is stale. Selection and verification
+errors raise `CageforgeWindowsSetupError`. Only an explicit install can request UAC.
+
+For stale state, `verify()` and initialization errors carry the same hint in
+the message and the JSON report. Only a version mismatch suggests an explicit
+update. For an owner or account mismatch, check the identities first.
+`WindowsSetup.verify()` can recover interrupted updates and reports a missing
+installation without creating one.
 
 Expected failures are exposed through the structured `CageforgeError`
 hierarchy: configuration, initialization, launch, permission, process,

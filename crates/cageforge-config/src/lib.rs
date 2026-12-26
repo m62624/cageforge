@@ -10,7 +10,7 @@
 //! Start with [`Config::from_toml`] or [`Config::from_file`], then choose
 //! [`Config::resolve_default`] or [`Config::resolve`]. The resulting
 //! [`ResolvedProfile`] exposes the policy, optional command, gateway settings,
-//! description, and workspace-root declarations. Use [`ConfigDiagnostic`] for
+//! description, system files and temporary storage. Use [`ConfigDiagnostic`] for
 //! a stable machine-readable error and [`config_schema_json`] for editor
 //! completion or structural preflight checks.
 //!
@@ -39,3 +39,18 @@ pub use schema::config_schema_json;
 pub use cageforge_command::CommandRequest;
 pub use cageforge_network_proxy::GatewayConfig;
 pub use cageforge_policy::SandboxPolicy;
+
+/// Maximum length of a profile description in Unicode scalar values.
+pub const MAX_DESCRIPTION_CHARS: usize = 160;
+
+/// Exportable example configurations. Each source is a complete TOML document.
+pub const CONFIG_TEMPLATES: &[(&str, &str)] = &[
+    ("read-only", include_str!("../examples/minimal-policy.toml")),
+    (
+        "development",
+        include_str!("../examples/workspace-development.toml"),
+    ),
+    ("build", include_str!("../examples/build.toml")),
+    ("direct", include_str!("../examples/direct-network.toml")),
+    ("proxy", include_str!("../examples/network-gateway.toml")),
+];

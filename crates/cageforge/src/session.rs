@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use crate::{
     Backend, BackendRequest, Child, ChildCompletion, Command, LaunchPlan, LaunchWarning,
     PathResolutionContext, RunError, Sandbox, SandboxChild, SandboxExecutionError, SharedChild,
-    TraceJournal, launch_with_journal,
+    TraceJournal, journal_launch::launch_managed, temp::TempStorage,
 };
 
 /// A reusable native environment with one immutable policy.
@@ -29,6 +29,7 @@ pub struct OneShot(Sandbox);
 pub struct BackendSession {
     state: Mutex<State>,
     changed: Condvar,
+    temp: TempStorage,
 }
 
 struct State {
@@ -100,6 +101,7 @@ impl BackendSession {
                 children: Vec::new(),
             }),
             changed: Condvar::new(),
+            temp: TempStorage::default(),
         })
     }
 
@@ -134,7 +136,13 @@ impl BackendSession {
         state.starting += 1;
         drop(state);
         let _admission = Admission(self);
-        let mut child = launch_with_journal(backend.as_ref(), request, context, journal)?;
+        let mut child = launch_managed(
+            backend.as_ref(),
+            request,
+            context,
+            journal,
+            Some(&self.temp),
+        )?;
         let stdin = child.take_stdin();
         let stdout = child.take_stdout();
         let stderr = child.take_stderr();
@@ -177,6 +185,7 @@ impl BackendSession {
             let resources = state.resources.take();
             drop(state);
             drop(resources);
+            self.temp.clear();
             state = self.lock();
         }
         state.draining = false;

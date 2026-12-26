@@ -51,20 +51,29 @@ pub(crate) enum PeerRuleError {
 impl<'a> PeerRule<'a> {
     /// The two receivers have different package identities and logon users.
     /// The offline user retains the WFP block on the owner's odd port.
-    pub(crate) fn both(
+    pub(crate) fn selected(
         owner_sid: &'a str,
-        offline_sid: &'a str,
+        offline_sid: Option<&'a str>,
+        include_mxc: bool,
         ports: &[u16],
         program: PathBuf,
-    ) -> Result<[Self; 2], PeerRuleError> {
-        let acl = Self::new(owner_sid, offline_sid, ports, program.clone())?;
-        let mxc = Self::new(
-            owner_sid,
-            owner_sid,
-            &[mxc_port(ports).ok_or(PeerRuleError::Port)?],
-            program,
-        )?;
-        Ok([acl, mxc])
+    ) -> Result<Vec<Self>, PeerRuleError> {
+        let mut peers = Vec::with_capacity(2);
+        if let Some(sid) = offline_sid {
+            peers.push(Self::new(owner_sid, sid, ports, program.clone())?);
+        }
+        if include_mxc {
+            peers.push(Self::new(
+                owner_sid,
+                owner_sid,
+                &[mxc_port(ports).ok_or(PeerRuleError::Port)?],
+                program,
+            )?);
+        }
+        if peers.is_empty() {
+            return Err(PeerRuleError::Port);
+        }
+        Ok(peers)
     }
 
     fn new(
@@ -268,6 +277,11 @@ impl<'a> PeerRule<'a> {
         }
         Ok(())
     }
+}
+
+pub(crate) fn mxc_receiver_sid(owner: &str, ports: &[u16]) -> Result<String, PeerRuleError> {
+    let port = mxc_port(ports).ok_or(PeerRuleError::Port)?;
+    package_sid(&proxy_peer_profile(owner, port))
 }
 
 pub(crate) fn mxc_port(ports: &[u16]) -> Option<u16> {

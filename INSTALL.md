@@ -32,6 +32,7 @@ Open a new terminal. Check the version with `cageforge-cli --version`.
 
 Run `cageforge-cli doctor` to check the selected backend. MXC runs as the current user in a ProcessContainer.
 For ACL or the MXC proxy, run setup once as the user who will run the commands.
+See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) before you choose a network or temporary storage mode.
 
 <details>
 <summary>Windows — install and check the sandbox in PowerShell</summary>
@@ -48,7 +49,10 @@ Both `setup status` and `doctor` leave the permissions journal and its recovery 
 
 </details>
 
-Setup creates two local accounts for each Windows user who completes this step.
+Setup selects MXC when available and ACL otherwise. To choose, use
+`cageforge-cli setup install --windows-backend acl`, `mxc` or `both`.
+A second install keeps the first backend. See [setup selection](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection).
+Only ACL creates two local users. It can start large projects more slowly than MXC.
 ACL uses `CgfOff_` for offline and proxy commands. It uses `CgfOn_` for direct access.
 MXC uses your account. Its proxy runs in a separate AppContainer. It needs no extra account.
 Setup also creates firewall rules and protected copies of the helpers under `%ProgramData%\Cageforge`.
@@ -76,7 +80,7 @@ The Windows ACL backend requires setup through the CLI or the library.
 
 | System | What the helpers do |
 | --- | --- |
-| Linux | The launcher uses a compatible system Bubblewrap or the verified copy in the package. The kernel must allow user namespaces. |
+| Linux | The launcher uses a compatible system Bubblewrap or the verified copy in the package. The kernel must allow user namespaces and `close_range` with `CLOSE_RANGE_CLOEXEC`. |
 | macOS | A temporary `launchd` service starts the command under Seatbelt. |
 | Windows | MXC starts a ProcessContainer. ACL uses two local accounts and a protected runner. |
 

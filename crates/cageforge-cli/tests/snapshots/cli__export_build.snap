@@ -2,19 +2,53 @@
 source: crates/cageforge-cli/tests/cli.rs
 expression: exported
 ---
+# Run from a dedicated writable build directory. Keep this policy outside it.
+# Replace the HTTPS destinations and add read-only installation paths for
+# your Git and Rust toolchain as described in the README.
 default_profile = "build"
 
 [profiles.build]
-description = "Write build artifacts under dist"
-workspace_roots = { "." = true }
+description = "Build in a writable directory. Restrict HTTPS destinations."
 
 [profiles.build.filesystem]
-mode = "restricted"
-rules = [
-  { target = "runtime", access = "read" },
-  { target = "workspace-root", access = "read" },
-  { target = "workspace", path = "dist", access = "write" },
+system = "standard"
+paths = [
+  { path = ".", access = "read-write" },
 ]
 
+[profiles.build.filesystem.security]
+# git clone must create repository metadata inside the disposable workspace.
+dangerously_allow_git_write = true
+
 [profiles.build.network]
-mode = "disabled"
+mode = "enabled"
+domain_mode = "restricted"
+local_network_access = "deny"
+unix_socket_mode = "disabled"
+domains = [
+  { pattern = "github.com:443", access = "allow" },
+  { pattern = "index.crates.io:443", access = "allow" },
+  { pattern = "static.crates.io:443", access = "allow" },
+]
+
+# Git uses a child process for HTTPS. Keep stdin closed during the build.
+[profiles.build.platforms.windows]
+backend = "acl"
+
+[profiles.build.platforms.windows.network]
+unix_socket_mode = "enabled"
+
+[profiles.build.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+
+[profiles.build.command]
+program = "cargo"
+args = ["build", "--locked"]
+
+# Keep host input private even when the CLI runs a replacement command.
+[profiles.build.command.stdio]
+stdin = "null"
+
+[profiles.build.command.environment]
+inherit = "core"
+set = { CARGO_HOME = ".cargo-home", GIT_CONFIG_NOSYSTEM = "1", GIT_TERMINAL_PROMPT = "0" }

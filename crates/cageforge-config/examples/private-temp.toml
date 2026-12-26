@@ -1,0 +1,21 @@
+# Create input.txt before launch. The command can read it but cannot change it.
+# Use TEMP, TMP or TMPDIR for output. A new Session gets a new directory.
+default_profile = "scratch"
+
+[profiles.scratch]
+description = "Read one input and write temporary output"
+
+[profiles.scratch.filesystem]
+temp = "private"
+paths = [{ path = "input.txt", access = "read" }]
+
+[profiles.scratch.network]
+mode = "disabled"
+
+# Use ACL for offline writes with Unix sockets disabled.
+# https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility
+[profiles.scratch.platforms.windows]
+backend = "acl"
+
+[profiles.scratch.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

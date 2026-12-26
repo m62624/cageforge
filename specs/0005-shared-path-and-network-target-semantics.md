@@ -66,8 +66,8 @@ native backend still owns policy construction and filesystem enforcement.
 
 `PathSelector` delegates its equality, hashing, and ordering identity to the
 same native component rules. Config profile inheritance applies those rules to
-`workspace_roots`, so a child cannot leave a semantically duplicate inherited
-root active by changing only Windows path case or equivalent lexical spelling.
+filesystem paths. Equivalent spellings of a path use one key.
+A child cannot replace an inherited deny with a grant.
 
 `PathPattern` follows the same contract for its public `Eq`, `Hash`, and `Ord`
 implementations. Its absolute/workspace root kind, native prefix, and path

@@ -8,8 +8,8 @@ use std::path::PathBuf;
 
 use cageforge_command::{EnvironmentFilterAction, EnvironmentSpec};
 use cageforge_policy::{
-    AccessMode, DomainAccess, DomainMode, FilesystemPolicy, FilesystemRule, NetworkPolicy,
-    PathPattern, PathResolutionContext, PathSelector, SandboxPolicy, UnixSocketMode,
+    Access, DomainAccess, DomainMode, FilesystemPolicy, FilesystemRule, NetworkPolicy, PathPattern,
+    PathResolutionContext, PathSelector, SandboxPolicy, UnixSocketMode,
 };
 use cageforge_policy_compose::{
     CompositionError, CompositionRequest, CoreEnvironment, EnvironmentInput, ExternalOwner,
@@ -37,7 +37,7 @@ fn requested_policy() -> SandboxPolicy {
     SandboxPolicy::new(
         FilesystemPolicy::restricted([FilesystemRule::new(
             PathSelector::workspace_root(),
-            AccessMode::Write,
+            Access::ReadWrite,
         )]),
         NetworkPolicy::enabled(),
     )
@@ -50,7 +50,7 @@ fn intersects_filesystem_and_network_decisions() {
         SandboxPolicy::new(
             FilesystemPolicy::restricted([FilesystemRule::new(
                 PathSelector::workspace_root(),
-                AccessMode::Read,
+                Access::Read,
             )]),
             NetworkPolicy::disabled(),
         ),
@@ -89,9 +89,8 @@ fn intersects_filesystem_and_network_decisions() {
 #[test]
 fn lowering_views_retain_every_filesystem_and_network_constraint_layer() {
     let requested_filesystem = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
-        FilesystemRule::workspace_glob("**/*.secret", AccessMode::Deny)
-            .expect("valid requested glob"),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
+        FilesystemRule::workspace_glob("**/*.secret", Access::Deny).expect("valid requested glob"),
     ])
     .with_additional_protected_relative_path(".secrets")
     .expect("valid requested protected path")
@@ -104,7 +103,7 @@ fn lowering_views_retain_every_filesystem_and_network_constraint_layer() {
     let requested = SandboxPolicy::new(requested_filesystem, requested_network);
     let ceiling_filesystem = FilesystemPolicy::restricted([FilesystemRule::absolute_glob(
         native_path("/workspace/**/private/**"),
-        AccessMode::Deny,
+        Access::Deny,
     )
     .expect("valid ceiling glob")]);
     let ceiling_network = NetworkPolicy::enabled()
@@ -226,8 +225,8 @@ fn composition_canonicalizes_duplicate_filesystem_targets_before_backend_handoff
     let target = PathSelector::workspace_root();
     let requested = SandboxPolicy::new(
         FilesystemPolicy::restricted([
-            FilesystemRule::new(target.clone(), AccessMode::Write),
-            FilesystemRule::new(target, AccessMode::Deny),
+            FilesystemRule::new(target.clone(), Access::ReadWrite),
+            FilesystemRule::new(target, Access::Deny),
         ]),
         NetworkPolicy::enabled(),
     );
@@ -701,15 +700,15 @@ fn rejects_empty_and_nul_workspace_roots() {
 fn preserves_glob_denials_and_uses_the_widest_required_scan_depth() {
     let root = absolute_root("glob");
     let requested_filesystem = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
-        FilesystemRule::absolute_glob(root.join("*.secret").to_string_lossy(), AccessMode::Deny)
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
+        FilesystemRule::absolute_glob(root.join("*.secret").to_string_lossy(), Access::Deny)
             .expect("valid requested glob"),
     ])
     .with_glob_scan_max_depth(NonZeroUsize::new(2).expect("non-zero depth"))
     .expect("valid requested glob depth");
     let ceiling_filesystem = FilesystemPolicy::restricted([
-        FilesystemRule::new(PathSelector::workspace_root(), AccessMode::Write),
-        FilesystemRule::absolute_glob(root.join("**/*.token").to_string_lossy(), AccessMode::Deny)
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
+        FilesystemRule::absolute_glob(root.join("**/*.token").to_string_lossy(), Access::Deny)
             .expect("valid ceiling glob"),
     ])
     .with_glob_scan_max_depth(NonZeroUsize::new(4).expect("non-zero depth"))
@@ -755,7 +754,7 @@ fn preserves_glob_denials_and_uses_the_widest_required_scan_depth() {
         SandboxPolicy::new(
             FilesystemPolicy::restricted([FilesystemRule::absolute_glob(
                 root.join("**/*.token").to_string_lossy(),
-                AccessMode::Deny,
+                Access::Deny,
             )
             .expect("valid unbounded glob")]),
             NetworkPolicy::disabled(),
@@ -845,7 +844,7 @@ fn custom_protected_paths_remain_read_only_after_composition() {
     let requested = SandboxPolicy::workspace();
     let ceiling_filesystem = FilesystemPolicy::restricted([FilesystemRule::new(
         PathSelector::workspace_root(),
-        AccessMode::Write,
+        Access::ReadWrite,
     )])
     .with_additional_protected_relative_path(".secrets")
     .expect("valid protected path");

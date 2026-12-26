@@ -14,16 +14,39 @@ Install the [Python package](https://pypi.org/project/cageforge/) for your syste
 python -m pip install cageforge
 ```
 
-Use `Cageforge.from_preset()` for the offline standard profile. Use `Cageforge.preset_toml()` to inspect it.
-Set `system_access` to select the runtime. Add absolute paths to `system_paths` for read access.
+Use `Cageforge.template_toml("read-only")` to inspect a sample profile.
+Use `system_paths` to replace the default system files with absolute read-only paths.
 On Windows, set `windows_os_pipes=True` to accept OS pipe permissions.
 MXC write access also needs `windows_os_sockets=True`.
-On Windows, `windows_backend="auto"` selects MXC when available. ACL and the MXC proxy require
-[setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup) before launch.
-In a Python installer, check `WindowsSetup.status()` first.
-Call `WindowsSetup.install()` for a missing installation with the user's approval.
-`WindowsSetup.status()` leaves setup state unchanged. Use `WindowsSetup.verify()`
-to require a ready installation and allow recovery from a protected backup.
+
+## Check Windows setup
+
+`WindowsSetup.status()` now returns a read-only snapshot. Read `status.state` for the previous string value.
+Auto selects MXC when available.
+ACL always needs [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
+MXC needs it only for Proxy. Pass the same backend as your profile.
+Call this example from an installer after the user approves installation.
+
+```python
+from cageforge import WindowsSetup
+
+
+def ensure_setup(backend: str = "auto", *, uses_proxy: bool = False) -> None:
+    status = WindowsSetup.status(backend=backend, uses_proxy=uses_proxy)
+    print(status.selected_backend, status.installed_backends)
+    if not status.requires_setup:
+        return
+    if status.state == "stale":
+        raise RuntimeError(status.hint)
+    if status.install_target is not None:
+        WindowsSetup.install(backend=status.install_target)
+```
+
+Use `ensure_setup()` for Auto with Offline or Direct. Use
+`ensure_setup("mxc", uses_proxy=True)` for MXC Proxy.
+A ready installation can lack the selected backend. To prepare both, call
+[`WindowsSetup.install(backend="both")`](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection).
+`WindowsSetup.verify()` can recover interrupted updates.
 After a package upgrade, the protected helpers may still belong to the previous
 release. If the setup check reports `helper_checksum_mismatch` with a
 `WindowsSetup.install()` hint, stop active sandboxes and call that method
@@ -73,6 +96,29 @@ In an async application, `wait_for_async` keeps the event loop free.
 
 Keep any [approval decision](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application)
 in the host. Catch `CageforgeConfigurationError` for invalid input.
+
+## Select paths
+
+```python
+from pathlib import Path
+from cageforge import Access, Cageforge, SystemPaths, Temp
+
+policy = Cageforge.config_toml(
+    paths=[(Path("."), Access.READ_WRITE), ("secrets", Access.DENY)],
+    system=SystemPaths.STANDARD,
+    temp=Temp.PRIVATE,
+    description="Edit the project offline",
+)
+print(Cageforge.profile_description(policy))
+```
+
+Pass the result to `Cageforge.from_toml(policy)`.
+On Windows, set `windows_os_pipes=True` if you accept OS pipe permissions.
+Offline writes with sockets disabled require `windows_backend="acl"`.
+A session shares one private directory. OneShot gets a new directory.
+For a tool that requires the shared directory, use `("/tmp", Access.READ_WRITE)` instead of private temp.
+On Windows, select ACL for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+This exposes other files in that directory.
 
 ## How it works
 

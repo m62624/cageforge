@@ -18,8 +18,6 @@ mod helpers;
 mod inspection;
 mod manual;
 mod presentation;
-#[cfg(feature = "config")]
-mod saved;
 
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
@@ -36,8 +34,6 @@ pub use cli::{
     TraceDetail,
 };
 pub use error::CliError;
-#[cfg(feature = "config")]
-pub use error::SavedConfigError;
 pub use execution::{execute, execute_with_trace};
 pub use helpers::HelpersCommand;
 

@@ -163,24 +163,16 @@ pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
             "Preview the default profile from a trusted file.",
         )?;
         page.entry(
-            &format!("{CLI_NAME} explain --preset build -- tool"),
+            &format!("{CLI_NAME} explain --read-write ./dist -- tool"),
             "Preview the build policy without running the program.",
         )?;
         page.entry(
-            &format!("{CLI_NAME} profile export standard > sandbox.toml"),
+            &format!("{CLI_NAME} profile export read-only > sandbox.toml"),
             "Save a starting policy for your own tools. Edit it before use.",
         )?;
         page.entry(
             &format!("{CLI_NAME} run --config sandbox.toml -- tool arg"),
-            "Run your program under the saved policy. Put its arguments after the program name.",
-        )?;
-        page.entry(
-            &format!("{CLI_NAME} profile save sandbox.toml --name work"),
-            "Copy the whole document. Use --replace only to update an existing copy.",
-        )?;
-        page.entry(
-            &format!("{CLI_NAME} explain --saved work"),
-            "Preview the copy. Run profile to find its directory.",
+            "Run your program with this file. Put its arguments after the program name.",
         )?;
         page.entry(
             &format!("{CLI_NAME} permissions list --page-size 10"),

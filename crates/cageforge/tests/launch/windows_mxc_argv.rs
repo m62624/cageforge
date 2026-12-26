@@ -16,7 +16,8 @@ fn probe(project: &Project) -> (PathBuf, Sandbox) {
     std::fs::copy(source, &exe).unwrap();
     // Select the probe through the environment so even an empty argv tail is testable.
     let sandbox = Sandbox::builder()
-        .workspace(&project.root)
+        .current_dir(&project.root)
+        .path(&project.root, cageforge::Access::Read)
         .windows_backend(WindowsBackendMode::Mxc)
         .windows_os_pipes()
         .env("CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_MODE", "echo-argv")
