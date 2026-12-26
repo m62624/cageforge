@@ -47,7 +47,7 @@ impl Subscription {
             return Err(unsafe { GetLastError() });
         }
         let context = EventHandle(raw);
-        let stream = Cursor::open(&filter, &window.created)?;
+        let stream = Cursor::open(&filter, &window.start)?;
         Ok(Self { stream, context })
     }
 

@@ -664,12 +664,13 @@ An optional lookup uses the pinned process ID, token authentication ID and
 creation and exit times. Count Security [4656](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4656) file handle denials and
 [4663](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4663) uses of ReadData/ListDirectory within one shared time and event
 budget. Never change the workload result, audit configuration or token rights.
-If a Security subscription becomes stale, close it and retry the same
-filter once. Resume after the last record with a strict Windows bookmark.
-Before the first match, require a retained position before process creation.
-Report a gap if Windows cannot confirm that position. The frozen Windows
-runner passes process handles to its caller. Cageforge adds this read-only
-diagnostic step and keeps the original process result.
+Before a traced ACL launch, bookmark the last record in the Security log.
+Each stream reads from this position until it has a match of its own.
+If a subscription becomes stale, retry the same filter once from its last
+confirmed position. Report a gap if Windows cannot confirm the bookmark.
+Keep the other streams active and preserve the process exit status.
+The frozen Windows runner passes process handles to its caller.
+Cageforge uses these handles for read-only diagnostics.
 See [Windows diagnostic auditing](0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing) for the file and connection settings.
 
 The Windows Server job exercises setup, offline behavior and refusal without

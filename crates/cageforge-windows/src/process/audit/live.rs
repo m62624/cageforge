@@ -2,7 +2,7 @@
 
 //! Pulls each subscription through a single persistent cursor. The held
 //! verified process handle pins its PID throughout collection.
-use super::{cursor::Cursor, file, identity, network};
+use super::{AuditStart, cursor::Cursor, file, identity, network};
 use cageforge_backend_api::{
     DiagnosticTraceOptions, DiagnosticTraceRecorder, TraceOperation, TraceOutcome, TraceSink,
 };
@@ -33,6 +33,7 @@ enum Stream {
 impl LiveAudit {
     pub(in crate::process) fn start(
         process: BorrowedHandle<'_>,
+        start: AuditStart,
         sink: Arc<dyn TraceSink>,
     ) -> io::Result<Self> {
         let process = process.try_clone_to_owned()?;
@@ -43,7 +44,7 @@ impl LiveAudit {
             .spawn(move || {
                 let mut recorder =
                     DiagnosticTraceRecorder::new(DiagnosticTraceOptions::new(0, 0)).with_sink(sink);
-                let mut streams = sources(process.as_handle(), &mut recorder);
+                let mut streams = sources(process.as_handle(), &start, &mut recorder);
                 while !streams.is_empty() {
                     let stopping = done.load(Ordering::Acquire);
                     let mut busy = false;
@@ -118,9 +119,13 @@ fn unavailable(recorder: &mut DiagnosticTraceRecorder, event_id: u16, win32_erro
     );
 }
 
-fn sources(process: BorrowedHandle<'_>, recorder: &mut DiagnosticTraceRecorder) -> Vec<Stream> {
+fn sources(
+    process: BorrowedHandle<'_>,
+    start: &AuditStart,
+    recorder: &mut DiagnosticTraceRecorder,
+) -> Vec<Stream> {
     let mut streams = Vec::new();
-    let (pid, window) = match identity(process, false) {
+    let (pid, window) = match identity(process, false, start) {
         Ok(identity) => identity,
         Err(code) => {
             for id in [4656, 4663, 5157] {
@@ -143,7 +148,7 @@ fn sources(process: BorrowedHandle<'_>, recorder: &mut DiagnosticTraceRecorder) 
                     TraceOutcome::Completed,
                 ),
             ]) {
-                match Cursor::open(filter, &window.created) {
+                match Cursor::open(filter, &window.start) {
                     Ok(stream) => streams.push(Stream::File {
                         event_id,
                         stream,

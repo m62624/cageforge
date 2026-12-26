@@ -4,6 +4,8 @@
 
 mod audit;
 
+pub(crate) use audit::AuditStart;
+
 use std::io::{Read, Write};
 use std::process::ExitStatus;
 use std::sync::Arc;
@@ -24,6 +26,7 @@ const BOUNDARY_RECOVERY_THREAD_NAME: &str = "cageforge-windows-boundary-recovery
 pub struct WindowsChild {
     container: Option<crate::mxc::Child>,
     live: Option<audit::LiveAudit>,
+    audit_start: AuditStart,
     session: Option<RunnerSession>,
     network_route: Option<WindowsProxyRoute>,
     filesystem_enforcement: Option<FilesystemAclEnforcement>,
@@ -45,12 +48,15 @@ impl WindowsChild {
         sink: std::sync::Arc<dyn cageforge_backend_api::TraceSink>,
     ) {
         if let Some(session) = self.session.as_ref() {
-            self.live = audit::LiveAudit::start(session.verified_process(), sink).ok();
+            self.live =
+                audit::LiveAudit::start(session.verified_process(), self.audit_start.clone(), sink)
+                    .ok();
         }
     }
 
     pub(crate) const fn new(
         session: RunnerSession,
+        audit_start: AuditStart,
         active_lease: CapabilityActiveLease,
         filesystem_enforcement: FilesystemAclEnforcement,
         network_route: Option<WindowsProxyRoute>,
@@ -58,6 +64,7 @@ impl WindowsChild {
         Self {
             container: None,
             live: None,
+            audit_start,
             session: Some(session),
             network_route,
             filesystem_enforcement: Some(filesystem_enforcement),
@@ -69,6 +76,7 @@ impl WindowsChild {
         Self {
             container: Some(child),
             live: None,
+            audit_start: AuditStart::EMPTY,
             session: None,
             network_route: None,
             filesystem_enforcement: None,
@@ -320,9 +328,11 @@ impl cageforge_backend_api::SandboxChild for WindowsChild {
         if let Some(session) = self.session.as_ref().filter(|session| session.finished()) {
             session.collect_kernel_file(recorder);
             if self.live.is_some() {
-                recorder.summary_only(|r| audit::collect(session.verified_process(), r));
+                recorder.summary_only(|r| {
+                    audit::collect(session.verified_process(), &self.audit_start, r)
+                });
             } else {
-                audit::collect(session.verified_process(), recorder);
+                audit::collect(session.verified_process(), &self.audit_start, recorder);
             }
         }
     }

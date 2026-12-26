@@ -7,6 +7,7 @@ mod file;
 mod live;
 mod network;
 
+pub(crate) use cursor::AuditStart;
 pub(super) use live::LiveAudit;
 
 use cageforge_backend_api::{
@@ -28,7 +29,7 @@ const DELIVERY_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
 const FAILURE_KEYWORD: u64 = 0x10_0000_0000_0000;
 
 struct Window {
-    created: String,
+    start: AuditStart,
     system: String,
 }
 
@@ -42,9 +43,13 @@ impl Drop for EventHandle {
     }
 }
 
-pub(super) fn collect(process: BorrowedHandle<'_>, recorder: &mut DiagnosticTraceRecorder) {
+pub(super) fn collect(
+    process: BorrowedHandle<'_>,
+    start: &AuditStart,
+    recorder: &mut DiagnosticTraceRecorder,
+) {
     let deadline = Instant::now() + DELIVERY_BUDGET;
-    let (pid, window) = match identity(process, true) {
+    let (pid, window) = match identity(process, true, start) {
         Ok(identity) => identity,
         Err(code) => {
             recorder.record_windows_file_audit(WindowsFileAuditResult {
@@ -70,7 +75,11 @@ pub(super) fn collect(process: BorrowedHandle<'_>, recorder: &mut DiagnosticTrac
 }
 
 #[allow(unsafe_code)]
-fn identity(process: BorrowedHandle<'_>, completed: bool) -> Result<(u32, Window), u32> {
+fn identity(
+    process: BorrowedHandle<'_>,
+    completed: bool,
+    start: &AuditStart,
+) -> Result<(u32, Window), u32> {
     let pid = unsafe { GetProcessId(process.as_raw_handle()) };
     if pid == 0 {
         return Err(unsafe { GetLastError() });
@@ -85,7 +94,13 @@ fn identity(process: BorrowedHandle<'_>, completed: bool) -> Result<(u32, Window
     let system = format!(
         "Provider[@Name='Microsoft-Windows-Security-Auditing'] and TimeCreated[@SystemTime>='{created}'{upper}]"
     );
-    Ok((pid, Window { created, system }))
+    Ok((
+        pid,
+        Window {
+            start: start.clone(),
+            system,
+        },
+    ))
 }
 
 #[allow(unsafe_code)]

@@ -28,7 +28,7 @@ use crate::filesystem::acl::FilesystemAclEnforcement;
 use crate::filesystem::plan::{ContainerScopes, FilesystemPlan, FilesystemPlanError};
 use crate::local_ipc::recover_named_pipe_acls;
 use crate::network::{WindowsProxyIngress, WindowsProxyRoute};
-use crate::process::{WindowsChild, recover_failed_session_start};
+use crate::process::{AuditStart, WindowsChild, recover_failed_session_start};
 use crate::runner::launch::{RunnerLaunch, SessionRunner};
 use crate::runner::protocol::RunnerAccount;
 use crate::runner::session::{PendingRunnerSpawnRequest, RunnerSession};
@@ -320,6 +320,13 @@ impl WindowsBackend {
             &request.package_tag,
         )
         .map_err(WindowsBackendError::runner_launch)?;
+        // Capture the log tail before the runner can create the workload.
+        // Untraced launches never open the Security channel.
+        let audit_start = if trace.is_some() {
+            AuditStart::capture()
+        } else {
+            AuditStart::EMPTY
+        };
         let session = match RunnerSession::start(
             launch,
             request,
@@ -342,6 +349,7 @@ impl WindowsBackend {
         };
         Ok(WindowsChild::new(
             session,
+            audit_start,
             active_lease,
             enforcement,
             network_route,

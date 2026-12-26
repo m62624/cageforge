@@ -448,7 +448,9 @@ def check_live_trace(workspace, service, profile, *, windows_audit=False, endpoi
                             seen = seen and any(e.get("linux_access", {}).get("target") == endpoint
                                                 and e["kind"] == "network" for e in events)
                     elif windows_audit:
-                        seen = any(e["operation"] == "windows_file_handle_request" for e in events)
+                        # The fixture opens the blocked file 256 times. Observe more
+                        # than one 32-event worker batch while the read stream is idle.
+                        seen = sum(e["operation"] == "windows_file_handle_request" for e in events) > 32
                     else:
                         seen = any(e["operation"] == "wait" and e["outcome"] == "started" for e in events)
                     if seen:
