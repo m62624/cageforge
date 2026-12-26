@@ -190,27 +190,164 @@ or [run a command from Rust](https://docs.rs/cageforge/latest/cageforge/#run-a-c
 
 ## Uninstall
 
-Stop all sandboxed commands.
+Stop all sandboxed commands. If other applications use Cageforge, check
+which backends and helpers they still need.
 
-**On Windows**, run this command before you remove the CLI or the MSI.
+### 1. Remove Windows setup
+
+On Linux and macOS, go to step 2. On Windows, use the account that ran
+setup. Run this command **before** you remove the CLI or the MSI.
 
 ```powershell
 cageforge-cli setup uninstall
 ```
 
-The command restores file permissions and removes the installed backends,
-their firewall rules and their helpers. If you used ACL, it also removes
-the two Cageforge accounts and their profiles. It keeps your project files.
-If the command fails, keep the CLI installed and follow the error message.
+This command removes both backends if you installed both. It restores file
+permissions and removes the setup files and firewall rules for your account.
+For ACL, it also removes the two sandbox accounts, their Windows profiles,
+the local group and the trace service.
 
-**On all systems**, run `cageforge-cli helpers remove --yes` to clear the
-current helper cache. Then remove the CLI.
+Your project files, CLI and user cache stay in place.
+**If removal fails, stop here.** Keep the CLI and the permissions journal.
+Follow the instructions in the error message.
 
-| Method | Removal |
+<details>
+<summary>Where Windows stores setup files</summary>
+
+Run `cageforge-cli setup status` before removal. If setup is ready, it shows
+the exact directory and the installed backends. `OWNER` identifies your Windows
+account. Let `setup uninstall` remove these resources.
+
+| Location | Contents |
 | --- | --- |
-| MSI | Remove **cageforge-cli** from **Installed apps**. Windows removes all three program files. |
-| Script or archive | Delete the installed files. On Windows, remove all three files listed above. |
-| Homebrew | Run `brew uninstall cageforge-cli`. Homebrew also removes its manual page. |
-| Cargo or cargo-binstall | Run `cargo uninstall cageforge-cli`. |
+| `%ProgramData%\Cageforge\windows-sandbox\OWNER` | `setup.json`, the permissions journal (`capabilities.db` or older `capabilities.json`), `capabilities.lock`, recovery files and, for ACL, `credentials.json.dpapi`. |
+| `%ProgramData%\Cageforge\windows-sandbox\OWNER\bin` | Protected helper programs and `runner-manifest.json`. |
+| `%ProgramData%\Cageforge\Cageforge.KernelFile.SID.exe` | ACL trace service program. `SID` is your Windows account ID. |
+| `HKLM\SOFTWARE\Cageforge\WindowsSandbox\Owners\OWNER` | Setup records. The registry key can remain after removal. |
 
-Keep any system installation of Bubblewrap that other programs use.
+The ACL group name starts with `CgfGrp_`. Windows chooses the profile paths
+for the `CgfOff_` and `CgfOn_` accounts. To see matching paths before removal,
+run this command in PowerShell.
+
+```powershell
+Get-CimInstance Win32_UserProfile |
+    Where-Object LocalPath -Match '\\Cgf(Off|On)_[0-9a-f]{12}(\.|$)' |
+    Select-Object LocalPath
+```
+
+Do not delete profiles, registry keys or the shared `%ProgramData%\Cageforge`
+directory by hand. Other users can have their own setup.
+
+</details>
+
+### 2. Clear user data if needed
+
+On all systems, choose what to remove before you uninstall the CLI.
+
+| Command | What it does |
+| --- | --- |
+| `cageforge-cli helpers status` | Shows the exact cache directory. |
+| `cageforge-cli helpers remove --yes` | Removes the helpers and `manifest.json` for this version and target. It keeps the directory, `.cageforge.lock` and other versions. |
+| `cageforge-cli permissions list` | Shows saved approvals. |
+| `cageforge-cli permissions revoke-all --yes` | Revokes all saved approvals in the selected store. It keeps the file. |
+
+For a custom directory, add `--directory PATH` to the helper commands
+or `--permission-store PATH` to the approval commands.
+Use the same absolute path as before.
+
+<details>
+<summary>Where to find caches, saved approvals and old profiles</summary>
+
+Use the `VERSION` and `TARGET` from the directory shown by `helpers status`.
+For example, a Linux cache can end in `0.16.0/x86_64-unknown-linux-gnu`.
+
+| System | Helper cache | Saved approvals |
+| --- | --- | --- |
+| Linux | `~/.local/share/cageforge/helpers/VERSION/TARGET` | `~/.local/state/cageforge/permissions.json` |
+| macOS | `~/Library/Application Support/Cageforge/helpers/VERSION/TARGET` | `~/Library/Application Support/cageforge/permissions.json` |
+| Windows | `%LOCALAPPDATA%\Cageforge\helpers\VERSION\TARGET` | `%LOCALAPPDATA%\cageforge\permissions.json` |
+
+On Linux, `XDG_DATA_HOME` can replace `~/.local/share` and `XDG_STATE_HOME`
+can replace `~/.local/state`.
+
+After all applications stop using the cache, you can delete unused
+`VERSION/TARGET` directories. To discard the empty approval store, delete
+`permissions.json` and `permissions.json.lock` when no application uses them.
+Keep the system copy of Bubblewrap on Linux.
+
+If you used `profile save` in 0.15.1, your TOML copies stay in these directories.
+You can delete individual `.toml` files that you no longer need.
+
+| Linux | macOS | Windows |
+| --- | --- | --- |
+| `~/.config/cageforge/profiles` | `~/Library/Application Support/Cageforge/profiles` | `%LOCALAPPDATA%\Cageforge\profiles` |
+
+On Linux, `XDG_CONFIG_HOME` can replace `~/.config`.
+Other TOML files and diagnostic logs stay at the paths you chose with
+`--config`, `CAGEFORGE_CONFIG`, `--diagnostic-file` or `--diagnostic-log`.
+Delete them only if you no longer need them.
+
+</details>
+
+<details>
+<summary>Temporary files that Cageforge cleans up</summary>
+
+Cageforge normally removes private temporary files when the command or
+session ends. After an interruption, the next use of private temp can
+clean up abandoned runs. Leave active directories in place.
+
+| System | Private temporary data |
+| --- | --- |
+| Linux and macOS | `TEMP/cageforge-temp-UID/run-ID/data` |
+| Windows | `TEMP\Cageforge-Temp\run-ID\data` |
+
+`TEMP` is the [system temporary directory](https://doc.rust-lang.org/std/env/fn.temp_dir.html)
+for the process. `UID` is the numeric user ID. Each run has its own `ID`.
+Linux can also create `.cageforge-network-*` there or in `/tmp`.
+macOS uses `cageforge-macos-launch-*` for the temporary service.
+Windows uses `cageforge-windows-setup-*` during setup.
+
+</details>
+
+### 3. Remove the CLI
+
+Find the installed program with `command -v cageforge-cli` on Linux or macOS.
+On Windows, run `where.exe cageforge-cli`. Follow the row for your installation.
+
+| Installation | Default program location | Removal |
+| --- | --- | --- |
+| Windows MSI | `%ProgramFiles%\cageforge-cli\bin` | Remove **cageforge-cli** from **Installed apps**. Windows removes all three programs. |
+| Homebrew on Linux | `/home/linuxbrew/.linuxbrew/bin/cageforge-cli` | `brew uninstall cageforge-cli` |
+| Homebrew on macOS | `/opt/homebrew/bin/cageforge-cli` on Apple silicon or `/usr/local/bin/cageforge-cli` on Intel | `brew uninstall cageforge-cli` |
+| Cargo or cargo-binstall | `~/.cargo/bin/cageforge-cli` on Linux and macOS, `%USERPROFILE%\.cargo\bin\cageforge-cli.exe` on Windows | `cargo uninstall cageforge-cli` |
+| Shell installer on Linux or macOS | `~/.cargo/bin/cageforge-cli` | Delete this file. |
+| PowerShell installer on Windows | `%USERPROFILE%\.cargo\bin` | Delete the three programs listed below. |
+| Portable archive | `cageforge-cli-TARGET/cageforge-cli` on Linux or macOS, the extraction directory on Windows | Delete the program or the three Windows programs. |
+
+The three Windows programs are `cageforge-cli.exe`, `cageforge-windows-setup.exe`
+and `cageforge-windows-command-runner.exe`.
+
+<details>
+<summary>Custom locations, installer files and PATH</summary>
+
+- [Homebrew](https://brew.sh/) also removes `$(brew --prefix)/share/man/man1/cageforge-cli.1`.
+  Run `brew list cageforge-cli` before removal to see all installed files.
+- For a custom [Cargo root](https://doc.rust-lang.org/cargo/commands/cargo-uninstall.html),
+  run `cargo uninstall --root PATH cageforge-cli`. If you used `--no-track`
+  or installed a prebuilt binary with `cargo binstall --install-path`,
+  delete the CLI file in the selected directory.
+- Cargo and the scripts can use `CARGO_HOME` instead of `~/.cargo`.
+  The scripts also accept `CAGEFORGE_CLI_INSTALL_DIR` as the installation root.
+- The scripts can leave a receipt at `~/.config/cageforge-cli/cageforge-cli-receipt.json`
+  on Linux and macOS or `%LOCALAPPDATA%\cageforge-cli\cageforge-cli-receipt.json` on Windows.
+  If you set `XDG_CONFIG_HOME`, look in its `cageforge-cli` directory instead.
+  You can delete the receipt after removal.
+- Remove a `PATH` entry only if no other tools need it. On Windows, check your
+  user `Path`. On Linux and macOS, check `~/.profile`, `~/.bashrc`,
+  `~/.bash_profile`, `~/.bash_login`, `~/.zshrc`, `~/.zshenv` and
+  `~/.config/fish/conf.d/cageforge-cli.env.fish`. Keep shared files such as
+  `~/.cargo/env` and `~/.cargo/env.fish`.
+- Delete downloaded installers, archives and manual pages you saved yourself
+  only if you no longer need them.
+
+</details>

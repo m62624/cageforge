@@ -250,5 +250,5 @@ cageforge-cli manual
 ```
 
 The manual describes the commands for your system.
-See [installation and removal](https://github.com/m62624/cageforge/blob/main/INSTALL.md) for the helper files and Windows accounts.
+See [Uninstall](https://github.com/m62624/cageforge/blob/main/INSTALL.md#uninstall) for file locations and cleanup commands on each system.
 Use the [Rust library](https://crates.io/crates/cageforge) to capture output in an application.
