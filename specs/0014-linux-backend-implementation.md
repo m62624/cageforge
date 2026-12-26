@@ -193,6 +193,22 @@ Select the Linux core variables before applying the prepared transformation.
 Use only the prepared cwd, native argv and stream routing. Apply proxy
 settings after environment filtering.
 
+## Access changes in a session
+
+Each command starts in a fresh Bubblewrap boundary. The session can reuse
+sealed helpers. It must resolve mounts and expand deny patterns for the
+current policy on each launch. Keep the previous namespace and temporary
+directory until the last command admitted under that policy has finished.
+
+A shell waiting for input still owns its namespace. Its next child inherits
+the same mounts. After [session approval](0025-dynamic-permission-escalation.md),
+only commands admitted by the host under the new policy get the new mounts.
+Use a separate session command for a long-running service.
+
+This retains the parent-death and PID namespace behavior of
+`linux-sandbox/src/bwrap.rs` and `launcher.rs` in the pinned baseline.
+Cageforge requires native completion and cleanup before it reports idle.
+
 ## Child lifecycle confirmation and recovery
 
 `LinuxChild::kill` is a confirming operation: it requests termination of the

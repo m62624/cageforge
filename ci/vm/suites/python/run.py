@@ -11,7 +11,17 @@ import threading
 import time
 from pathlib import Path
 
-from cageforge import Access, PermissionScope, Cageforge, CageforgeLaunchError, CageforgeProcessError, PermissionApprover, RuntimeContext, Temp
+from cageforge import (
+    Access,
+    Cageforge,
+    CageforgeLaunchError,
+    CageforgePermissionError,
+    CageforgeProcessError,
+    PermissionApprover,
+    PermissionScope,
+    RuntimeContext,
+    Temp,
+)
 
 
 smoke_directory = Path(tempfile.mkdtemp(prefix="cageforge-python-smoke-")).resolve()
@@ -188,4 +198,41 @@ with tempfile.TemporaryDirectory() as outside, ExitStack() as owned:
     process = request.spawn(grant)
     owned.callback(process.close)
     assert process.wait().exit_code == 0
+
+    # A session grant is limited to future commands of its owner.
+    host = PermissionApprover()
+    argv = ["/bin/cat", str(additional)]
+    session = owned.enter_context(runtime.start())
+    sibling = owned.enter_context(runtime.start())
+    missing = additional.with_name("missing-program")
+    try:
+        session.command([str(missing)]).request().path(additional, Access.READ).build()
+    except CageforgePermissionError as error:
+        assert "approval_program_not_found" in str(error)
+    else:
+        raise AssertionError("reviewed a missing program")
+    with session.launch(argv) as before:
+        assert before.wait().exit_code != 0
+    once = session.command(argv).request().path(additional, Access.READ).build()
+    assert json.loads(once.review_json())["target"] == "command"
+    single = host.approve(once, PermissionScope.LAUNCH)
+    assert once.run(single).stdout == b"approved"
+    try:
+        once.run(single)
+    except CageforgePermissionError as error:
+        assert "approval_grant_used" in str(error)
+    else:
+        raise AssertionError("reused launch grant")
+    with session.launch(argv) as after:
+        assert after.wait().exit_code != 0
+    request = session.request().path(additional, Access.READ).build()
+    session.extend(host.approve(request, PermissionScope.SESSION))
+    with session.launch(argv) as allowed:
+        assert allowed.wait().exit_code == 0
+        assert allowed.read_stdout(64) == b"approved"
+    assert session.wait_idle(30_000)
+    session.close(30_000)
+    with sibling.launch(argv) as denied:
+        assert denied.wait().exit_code != 0
+print("python-session-approval=ok")
 print("python-consumer-smoke=ok")
