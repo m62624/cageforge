@@ -56,8 +56,13 @@ lists the ignored tests with the same Cargo features and filter used for the
 run. The selection must be nonempty and every selected test must pass.
 New tests matching `helpers::` join their group automatically on supported targets.
 
-The Windows 11 ARM64 job requires MXC in the all-features run. Before ACL
-setup, it checks the selected backend and runs every ignored `windows_mxc::`
+Windows 11 ARM64 runs three parallel `all-features` jobs on separate machines.
+**Setup** checks installation, upgrades and removal. **Backend** runs the PSEC
+tests. **Integration** checks MXC, ACL sessions, builds and network profiles.
+When CI selects Windows, all three jobs must pass before the bindings, CLI
+builds and packages can start.
+
+Before ACL setup, **Integration** checks the selected backend and runs every ignored `windows_mxc::`
 test in the [launch suite](https://github.com/m62624/cageforge/blob/main/crates/cageforge/tests/launch/windows_mxc.rs).
 An unavailable MXC backend or an empty test group fails this step.
 After setup, `windows_network::` tests the facade and native profiles.
