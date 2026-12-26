@@ -121,6 +121,8 @@ A changed base, CI edits or missing evidence require another run.
 The release workflow tests each version candidate in full.
 The [packaging workflow](https://github.com/m62624/cageforge/blob/main/.github/workflows/cli-packages.yml) builds six native bundles.
 It checks the manifest, installers, checksums and standalone Rust applications.
+Each application runs the Session and OneShot examples from the packaged
+README for its operating system and checks the output.
 Python and JVM use those release bundles.
 Before publication, CI compares the Cargo packages with the tested registry.
 

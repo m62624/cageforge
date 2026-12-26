@@ -4,6 +4,10 @@
 
 use cageforge::Cageforge;
 
+fn run_readme() -> Result<(), cageforge::RunError> {
+    include!("readme.rs")
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manager = Cageforge::helpers();
     assert!(manager.has_embedded());
@@ -22,8 +26,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .output();
     #[cfg(unix)]
     let result = Cageforge::command("/bin/echo").arg("standalone").output();
+    let examples = run_readme();
     #[cfg(windows)]
     setup.uninstall()?;
+    examples?;
     let output = result?;
     assert!(output.status.success());
     assert_eq!(String::from_utf8(output.stdout)?.trim(), "standalone");

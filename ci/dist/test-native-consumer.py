@@ -6,9 +6,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 import native
@@ -45,6 +47,19 @@ def registry(staged, root):
     return index.as_uri()
 
 
+def backend_examples(staged, release):
+    # These two examples use the facade, which depends on the backend.
+    # Run them here to avoid adding a circular dependency to the backend crate.
+    system = {"linux": "linux", "darwin": "macos", "win32": "windows"}[sys.platform]
+    package = f"cageforge-{system}-{release}"
+    with tarfile.open(staged / f"{package}.crate") as archive:
+        readme = archive.extractfile(f"{package}/README.md").read().decode().splitlines()
+    blocks = re.findall(r"^```rust,ignore\n(.*?)^```$", "\n".join(readme), re.M | re.S)
+    if len(blocks) != 2:
+        raise ValueError(f"Expected Session and OneShot examples in {package}/README.md")
+    return "{\n" + "\n".join(blocks) + "\nOk(())\n}\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("registry", type=Path)
@@ -66,6 +81,7 @@ def main():
         shutil.copyfile(ROOT / "Cargo.lock", app / "Cargo.lock")
         (app / "src").mkdir()
         shutil.copyfile(ROOT / "ci/dist/native-consumer.rs", app / "src/main.rs")
+        (app / "src/readme.rs").write_text(backend_examples(staged, release), encoding="utf-8")
         build = root / "build"
         run(["cargo", "build", "--target-dir", build], app)
         metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--format-version", "1", "--locked"], cwd=app))
@@ -91,7 +107,12 @@ def main():
             shutil.which(tool, path=env["PATH"]) for tool in ("cageforge-cli", "cargo")
         ):
             env["PATH"] = str(isolated)
-        run([str(isolated / binary)], isolated, env=env, timeout=180)
+        project = root / "project"
+        project.mkdir()
+        (project / "job.log").write_text("start\nerror: missing input\nstop\n", encoding="ascii")
+        output = subprocess.check_output([isolated / binary], cwd=project, env=env, timeout=180)
+        if output.splitlines() != [b"error: missing input", b"stop", b"error: missing input"]:
+            raise ValueError(f"Unexpected README search results: {output!r}")
         if sys.platform == "linux":
             bwrap, = (home / "cageforge/helpers" / release).glob("*/bwrap")
             target = bwrap.parent.name
