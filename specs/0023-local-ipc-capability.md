@@ -37,11 +37,15 @@ alone does not authorize a socket connection.
 
 ## Windows pipes
 
-With built-in profiles, `--windows-os-pipes` explicitly delegates named pipes
-to the Windows token and pipe ACLs. Strict mode remains the default. A
-networked command also needs `--windows-os-sockets` to delegate pathname
-sockets to Windows. The latter option requires `--net`. Neither option
-can change a file-based profile.
+Use `--windows-os-pipes` to let Windows check named pipes.
+Use `--windows-os-sockets` to let Windows check Unix sockets.
+You can use this option without `--net`. IP access stays blocked.
+
+Proxy and Direct require Windows control of Unix sockets on both backends.
+MXC also requires it for offline writes and private temporary storage.
+With `--config`, use the Windows profile settings instead of these flags.
+To let Windows check Unix sockets, set `unix_socket_mode = "enabled"`
+in the Windows network section.
 
 The default `strict` mode blocks launch when the host cannot isolate
 named pipes. Only the policy owner can select
