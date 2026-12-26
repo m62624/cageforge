@@ -465,6 +465,7 @@ fn policy_errors_have_actionable_display_messages() {
 
 #[test]
 fn resolution_context_expands_all_runtime_scopes() {
+    let path = |name: &str| std::path::PathBuf::from(native_path(name));
     let context = PathResolutionContext::new()
         .with_root(native_path("/"))
         .expect("system root")
@@ -478,27 +479,24 @@ fn resolution_context_expands_all_runtime_scopes() {
         .expect("slash tmp")
         .with_current_directory(native_path("/workspace"))
         .expect("current directory");
-    assert_eq!(
-        PathSelector::root().resolve(&context),
-        vec![native_path("/")]
-    );
+    assert_eq!(PathSelector::root().resolve(&context), vec![path("/")]);
     assert_eq!(
         PathSelector::workspace("src")
             .expect("workspace selector")
             .resolve(&context),
-        vec![native_path("/workspace/src")]
+        vec![path("/workspace/src")]
     );
     assert_eq!(
         PathSelector::runtime().resolve(&context),
-        vec![native_path("/usr/bin")]
+        vec![path("/usr/bin")]
     );
     assert_eq!(
         PathSelector::tmpdir().resolve(&context),
-        vec![native_path("/tmp/runtime")]
+        vec![path("/tmp/runtime")]
     );
     assert_eq!(
         PathSelector::slash_tmp().resolve(&context),
-        vec![native_path("/tmp")]
+        vec![path("/tmp")]
     );
     assert_eq!(
         context.current_directory(),
@@ -508,11 +506,11 @@ fn resolution_context_expands_all_runtime_scopes() {
         PathSelector::absolute(native_path("/workspace"))
             .expect("absolute selector")
             .resolve(&context),
-        vec![native_path("/workspace")]
+        vec![path("/workspace")]
     );
-    assert_eq!(context.workspace_roots(), &[native_path("/workspace")]);
-    assert_eq!(context.root_paths(), &[native_path("/")]);
-    assert_eq!(context.minimal_paths(), &[native_path("/usr/bin")]);
+    assert_eq!(context.workspace_roots(), &[path("/workspace")]);
+    assert_eq!(context.root_paths(), &[path("/")]);
+    assert_eq!(context.minimal_paths(), &[path("/usr/bin")]);
     assert_eq!(
         context.tmpdir(),
         Some(Path::new(&native_path("/tmp/runtime")))

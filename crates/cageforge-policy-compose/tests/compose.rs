@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::net::IpAddr;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use cageforge_command::{EnvironmentFilterAction, EnvironmentSpec};
 use cageforge_policy::{
@@ -127,7 +127,7 @@ fn lowering_views_retain_every_filesystem_and_network_constraint_layer() {
         layer
             .protected_relative_paths()
             .iter()
-            .any(|path| path == ".secrets")
+            .any(|path| path == Path::new(".secrets"))
     }));
     assert!(
         filesystem_layers

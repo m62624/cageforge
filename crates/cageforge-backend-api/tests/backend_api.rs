@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cageforge_backend_api::{
@@ -232,7 +232,7 @@ fn prepared_request_exposes_complete_native_lowering_inputs() {
         layer
             .protected_relative_paths()
             .iter()
-            .any(|path| path == ".git")
+            .any(|path| path == Path::new(".git"))
     }));
     assert_eq!(
         prepared
