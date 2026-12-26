@@ -39,6 +39,25 @@ pub enum WindowsBackendMode {
     Acl,
 }
 
+/// Runtime paths needed to resolve platform-independent policy selectors.
+///
+/// The context is supplied by a harness or a platform backend. Constructing it
+/// never reads the filesystem, follows symlinks, or infers a workspace.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PathResolutionContext {
+    root_paths: Vec<PathBuf>,
+    root_keys: HashSet<NativePathKey>,
+    workspace_roots: Vec<PathBuf>,
+    workspace_root_keys: HashSet<NativePathKey>,
+    minimal_paths: Vec<PathBuf>,
+    minimal_path_keys: HashSet<NativePathKey>,
+    executable_roots: Vec<PathBuf>,
+    executable_root_keys: HashSet<NativePathKey>,
+    tmpdir: Option<PathBuf>,
+    slash_tmp: Option<PathBuf>,
+    current_directory: Option<PathBuf>,
+}
+
 impl SystemAccess {
     /// Parse the system path set used in TOML, the CLI and bindings.
     pub fn named(name: &str) -> Option<Self> {
@@ -61,25 +80,6 @@ impl WindowsBackendMode {
             _ => None,
         }
     }
-}
-
-/// Runtime paths needed to resolve platform-independent policy selectors.
-///
-/// The context is supplied by a harness or a platform backend. Constructing it
-/// never reads the filesystem, follows symlinks, or infers a workspace.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PathResolutionContext {
-    root_paths: Vec<PathBuf>,
-    root_keys: HashSet<NativePathKey>,
-    workspace_roots: Vec<PathBuf>,
-    workspace_root_keys: HashSet<NativePathKey>,
-    minimal_paths: Vec<PathBuf>,
-    minimal_path_keys: HashSet<NativePathKey>,
-    executable_roots: Vec<PathBuf>,
-    executable_root_keys: HashSet<NativePathKey>,
-    tmpdir: Option<PathBuf>,
-    slash_tmp: Option<PathBuf>,
-    current_directory: Option<PathBuf>,
 }
 
 impl PathResolutionContext {

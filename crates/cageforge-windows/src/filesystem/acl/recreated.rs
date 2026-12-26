@@ -3,11 +3,25 @@
 //! Uninstall-only revocation for a regular file that copied the exact
 //! protected read ACL of a deleted file. Never restore by pathname.
 
-use super::*;
-use crate::account_identity::ManagedAccountNames;
+use std::collections::BTreeSet;
+use std::mem::size_of;
+
+use cageforge_path::paths_equal;
+use windows_sys::Win32::Security::{ACL, INHERITED_ACE};
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
 };
+
+use super::{
+    ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE, AclRestoreOutcome, FilesystemAclError,
+    LocalSid, READ_ALLOW_MASK, SUBTREE_INHERITANCE, SecurityDescriptor, apply_persisted_dacl, ntfs,
+    persisted_identity,
+};
+use crate::account_identity::ManagedAccountNames;
+use crate::capability::state::{ManagedAclObject, PersistedDacl, PersistedFileIdentity};
+use crate::capability::state_runtime::CapabilityStateTransitionError;
+use crate::capability::store::CapabilityStateSession;
+use crate::filesystem::path::ValidatedPath;
 
 pub(super) fn revoke_copied_reads(
     state: &mut CapabilityStateSession<'_>,
@@ -202,7 +216,10 @@ fn simple_entries(acl: &PersistedDacl) -> Option<Vec<&[u8]>> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::WRITE_ALLOW_MASK;
     use super::*;
+    use std::path::PathBuf;
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
 
     fn acl(entries: &[(u8, u8, u32, &[u8])], protected: bool) -> PersistedDacl {
         let mut bytes = vec![2, 0, 0, 0, entries.len() as u8, 0, 0, 0];

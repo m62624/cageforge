@@ -2,7 +2,13 @@
 
 //! JNI process control, warnings and detached stream access.
 
-use super::*;
+use cageforge::{BackendDiagnostic, ProcessAccessError};
+use jni::EnvUnowned;
+use jni::objects::{JByteArray, JClass};
+use jni::sys::{jbyteArray, jint, jlong, jobjectArray};
+
+use super::{ChildState, java_string_array};
+use crate::error::{BindingError, BindingErrorKind, ffi_call_kind};
 
 #[derive(Clone, Copy)]
 enum StreamKind {

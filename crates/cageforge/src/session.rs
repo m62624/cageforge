@@ -21,8 +21,7 @@ pub struct Session {
     scope: Arc<BackendSession>,
 }
 
-/// A policy-bound launch consumed by its first command.
-pub struct OneShot(Sandbox);
+struct Admission<'a>(&'a BackendSession);
 
 /// Shared session supervision for native language adapters.
 #[doc(hidden)]
@@ -39,7 +38,8 @@ struct State {
     children: Vec<Weak<SharedChild>>,
 }
 
-struct Admission<'a>(&'a BackendSession);
+/// A policy-bound launch consumed by its first command.
+pub struct OneShot(Sandbox);
 
 struct SessionChild {
     control: Arc<SharedChild>,
@@ -75,15 +75,11 @@ impl Drop for Session {
     }
 }
 
-impl OneShot {
-    /// Consume this launch and set its program.
-    pub fn command(self, program: impl Into<OsString>) -> Command {
-        self.0.command(program)
-    }
-
-    /// Consume this launch to review the configured command or an argv override.
-    pub fn plan(self, argv: Vec<OsString>) -> Result<LaunchPlan, RunError> {
-        self.0.plan(argv)
+impl Drop for Admission<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.lock();
+        state.starting -= 1;
+        self.0.changed.notify_all();
     }
 }
 
@@ -191,11 +187,15 @@ impl Drop for BackendSession {
     }
 }
 
-impl Drop for Admission<'_> {
-    fn drop(&mut self) {
-        let mut state = self.0.lock();
-        state.starting -= 1;
-        self.0.changed.notify_all();
+impl OneShot {
+    /// Consume this launch and set its program.
+    pub fn command(self, program: impl Into<OsString>) -> Command {
+        self.0.command(program)
+    }
+
+    /// Consume this launch to review the configured command or an argv override.
+    pub fn plan(self, argv: Vec<OsString>) -> Result<LaunchPlan, RunError> {
+        self.0.plan(argv)
     }
 }
 
@@ -215,37 +215,48 @@ impl SessionChild {
 
 impl SandboxChild for SessionChild {
     type Error = SandboxExecutionError;
+
     fn id(&self) -> u32 {
         self.control.id()
     }
+
     fn warnings(&self) -> &[LaunchWarning] {
         self.control.warnings()
     }
+
     fn stdin(&mut self) -> Option<&mut dyn Write> {
         self.stdin.as_mut().map(|s| s.as_mut() as &mut dyn Write)
     }
+
     fn stdout(&mut self) -> Option<&mut dyn Read> {
         self.stdout.as_mut().map(|s| s.as_mut() as &mut dyn Read)
     }
+
     fn stderr(&mut self) -> Option<&mut dyn Read> {
         self.stderr.as_mut().map(|s| s.as_mut() as &mut dyn Read)
     }
+
     fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
         self.stdin.take()
     }
+
     fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
         self.stdout.take()
     }
+
     fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
         self.stderr.take()
     }
+
     fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
         self.stdin.take();
         Self::status(self.control.wait()?)
     }
+
     fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
         self.control.try_wait()?.map(Self::status).transpose()
     }
+
     fn kill(&mut self) -> Result<(), Self::Error> {
         self.control.kill()
     }
@@ -291,6 +302,7 @@ mod tests {
         fn identity(&self) -> &BackendIdentity {
             &self.identity
         }
+
         fn capabilities(&self) -> BackendCapabilities {
             BackendCapabilities::new()
         }
@@ -315,21 +327,27 @@ mod tests {
         fn id(&self) -> u32 {
             1
         }
+
         fn stdin(&mut self) -> Option<&mut dyn Write> {
             None
         }
+
         fn stdout(&mut self) -> Option<&mut dyn Read> {
             None
         }
+
         fn stderr(&mut self) -> Option<&mut dyn Read> {
             None
         }
+
         fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
             Ok(None)
         }
+
         fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
             unreachable!()
         }
+
         fn kill(&mut self) -> Result<(), Self::Error> {
             if self.0.fetch_add(1, Ordering::SeqCst) == 0 && self.1 {
                 return Err(SandboxExecutionError::Wait {

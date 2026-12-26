@@ -2,7 +2,41 @@
 
 //! Create, pin and verify missing paths. Cleanup checks the same marker and file identity.
 
-use super::*;
+use std::fs;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::mem::size_of;
+use std::os::windows::io::{FromRawHandle, RawHandle};
+use std::path::{Path, PathBuf};
+
+use cageforge_path::{is_within, paths_equal};
+use windows_sys::Win32::Foundation::{
+    ERROR_ALREADY_EXISTS, GetLastError, HLOCAL, INVALID_HANDLE_VALUE, LocalFree,
+};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows_sys::Win32::Security::{
+    GetSecurityDescriptorDacl, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_DISPOSITION_INFO,
+    FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo,
+    SetFileInformationByHandle,
+};
+
+use super::{
+    FilesystemAclError, LocalSid, MATERIALIZATION_MARKER_NAME, SecurityDescriptor,
+    persisted_identity, snapshot_acl_pointer,
+};
+use crate::capability::state::{MaterializationRemovalPhase, MaterializedObject, PersistedDacl};
+use crate::capability::state_runtime::{
+    CapabilityStateTransitionError, MaterializationEvidence, MaterializationRecovery,
+};
+use crate::capability::store::CapabilityStateSession;
+use crate::filesystem::path::ValidatedPath;
+use crate::filesystem::plan::{FilesystemPlan, MissingFilesystemTargetKind};
+use crate::native_strings::wide_path;
 
 struct CreationSecurityDescriptor {
     descriptor: LocalSecurityDescriptor,

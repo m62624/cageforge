@@ -36,3 +36,4 @@ missing_docs = "deny"
 
 [lints.clippy]
 all = "warn"
+wildcard_imports = "warn"

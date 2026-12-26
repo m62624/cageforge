@@ -5,13 +5,13 @@
 mod file;
 mod live;
 mod network;
-pub(super) use live::LiveAudit;
+
+use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
+use std::time::Instant;
 
 use cageforge_backend_api::{
     DiagnosticTraceRecorder, WindowsFileAuditResult, WindowsNetworkAuditResult,
 };
-use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
-use std::time::Instant;
 use windows_sys::Win32::{
     Foundation::{ERROR_INVALID_DATA, FILETIME, GetLastError, SYSTEMTIME},
     System::{
@@ -22,6 +22,8 @@ use windows_sys::Win32::{
         Time::FileTimeToSystemTime,
     },
 };
+
+pub(super) use live::LiveAudit;
 
 const SCAN_LIMIT: u8 = 32;
 const DELIVERY_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);

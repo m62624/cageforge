@@ -46,24 +46,6 @@ pub struct Cli {
     pub command: Command,
 }
 
-/// Read-only inspection. No native setup is required to select a profile.
-#[derive(Debug, clap::Args)]
-pub struct DoctorArgs {
-    /// Inspect the built-in runtime profile.
-    #[arg(long, conflicts_with = "config")]
-    pub preset: Option<String>,
-    /// Inspect a TOML configuration without preparing or launching a command.
-    #[arg(long)]
-    pub config: Option<PathBuf>,
-    /// Select a named profile inside the configuration.
-    #[arg(long, requires = "config")]
-    pub profile: Option<String>,
-    /// Select the Windows engine to inspect.
-    #[cfg(target_os = "windows")]
-    #[arg(long,value_parser=["auto","mxc","acl"])]
-    pub windows_backend: Option<String>,
-}
-
 /// Supported CLI operations.
 #[derive(Debug, Subcommand)]
 pub enum Command {
@@ -137,6 +119,42 @@ pub enum Command {
     Setup(SetupCommand),
 }
 
+/// Persistent permission-store management operations.
+#[derive(Debug, Subcommand)]
+pub enum PermissionsCommand {
+    /// List one page of safe grant summaries.
+    #[command(after_help = format!("Try: {CLI_NAME} permissions list --page-size 10"))]
+    List(PermissionsListArgs),
+    /// Revoke one grant for future launches.
+    #[command(
+        after_help = format!("Use permissions list to find the grant ID.\nThen use {CLI_NAME} permissions revoke --id GRANT_ID.")
+    )]
+    Revoke(PermissionsRevokeArgs),
+    /// Revoke every grant while retaining the store file.
+    #[command(
+        after_help = "Review permissions list first. Removing every approval requires --yes."
+    )]
+    RevokeAll(PermissionsRevokeAllArgs),
+}
+
+/// Read-only inspection. No native setup is required to select a profile.
+#[derive(Debug, clap::Args)]
+pub struct DoctorArgs {
+    /// Inspect the built-in runtime profile.
+    #[arg(long, conflicts_with = "config")]
+    pub preset: Option<String>,
+    /// Inspect a TOML configuration without preparing or launching a command.
+    #[arg(long)]
+    pub config: Option<PathBuf>,
+    /// Select a named profile inside the configuration.
+    #[arg(long, requires = "config")]
+    pub profile: Option<String>,
+    /// Select the Windows engine to inspect.
+    #[cfg(target_os = "windows")]
+    #[arg(long,value_parser=["auto","mxc","acl"])]
+    pub windows_backend: Option<String>,
+}
+
 /// Built-in policies and explicitly saved user configurations.
 #[derive(Debug, Subcommand)]
 pub enum ProfileCommand {
@@ -182,24 +200,6 @@ pub enum ProfileCommand {
         /// Built-in name.
         name: String,
     },
-}
-
-/// Persistent permission-store management operations.
-#[derive(Debug, Subcommand)]
-pub enum PermissionsCommand {
-    /// List one page of safe grant summaries.
-    #[command(after_help = format!("Try: {CLI_NAME} permissions list --page-size 10"))]
-    List(PermissionsListArgs),
-    /// Revoke one grant for future launches.
-    #[command(
-        after_help = format!("Use permissions list to find the grant ID.\nThen use {CLI_NAME} permissions revoke --id GRANT_ID.")
-    )]
-    Revoke(PermissionsRevokeArgs),
-    /// Revoke every grant while retaining the store file.
-    #[command(
-        after_help = "Review permissions list first. Removing every approval requires --yes."
-    )]
-    RevokeAll(PermissionsRevokeAllArgs),
 }
 
 /// Output format for the offline command reference.

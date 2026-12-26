@@ -2,7 +2,26 @@
 
 //! Parse and verify exact ACEs and build canonical ACLs from validated entries.
 
-use super::*;
+use std::collections::BTreeSet;
+use std::ffi::c_void;
+use std::mem::{align_of, offset_of, size_of};
+
+use windows_sys::Win32::Foundation::{ERROR_SUCCESS, GetLastError};
+use windows_sys::Win32::Security::Authorization::{
+    EXPLICIT_ACCESS_W, REVOKE_ACCESS, SetEntriesInAclW, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN,
+    TRUSTEE_W,
+};
+use windows_sys::Win32::Security::{
+    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation, EqualSid,
+    GetAce, GetAclInformation, INHERIT_ONLY_ACE, INHERITED_ACE, IsValidSid,
+};
+
+use super::{
+    ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE, AclAccessMode, AclEntry, AclInheritance,
+    FILE_POLICY_WRITE_DENY_MASK, FilesystemAclError, LocalAcl, LocalSid, OwnedAclBuffer,
+    PreparedAclEntry, READ_ALLOW_MASK, contains_bytes,
+};
+use crate::filesystem::path::ValidatedPath;
 
 #[allow(unsafe_code)]
 pub(super) fn filter_acl(
@@ -522,7 +541,9 @@ pub(super) fn ace(
 
 #[cfg(test)]
 mod tests {
+    use super::super::WRITE_ALLOW_MASK;
     use super::*;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
 
     #[test]
     fn shared_trustee_requires_the_exact_read_only_pair() {

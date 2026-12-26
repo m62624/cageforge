@@ -531,14 +531,6 @@ pub enum LinuxBackendError {
     BoundaryOwnedByRecovery,
 }
 
-/// Invalid Linux backend construction settings.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum LinuxBackendConfigError {
-    /// A zero default timeout would make default-timed commands expire immediately.
-    #[error("default command timeout must be greater than zero")]
-    ZeroDefaultTimeout,
-}
-
 /// Origin of the actual launcher used in a compatibility check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BubblewrapOrigin {
@@ -559,6 +551,14 @@ pub struct GlibcVersion {
     pub minor: u16,
     /// Patch release.
     pub patch: u16,
+}
+
+/// Invalid Linux backend construction settings.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum LinuxBackendConfigError {
+    /// A zero default timeout would make default-timed commands expire immediately.
+    #[error("default command timeout must be greater than zero")]
+    ZeroDefaultTimeout,
 }
 
 impl std::fmt::Display for BubblewrapOrigin {

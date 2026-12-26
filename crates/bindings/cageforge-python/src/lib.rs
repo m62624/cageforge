@@ -17,20 +17,29 @@ mod process;
 mod session;
 mod setup;
 
-use session::{OneShot, Session};
-
-use error::*;
-
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 
-use cageforge::{BackendDiagnostic, ProcessAccessError};
+use cageforge::ProcessAccessError;
 use pyo3::PyTypeInfo;
 use pyo3::exceptions::PyException;
-use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyModule};
+use pyo3::prelude::{
+    Bound, Py, PyAny, PyAnyMethods, PyErr, PyModuleMethods, PyRef, PyResult, PyStringMethods,
+    Python, pyclass, pyfunction, pymethods, pymodule, wrap_pyfunction,
+};
+use pyo3::types::PyModule;
 use pyo3_stub_gen::create_exception;
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
+
+use error::{
+    attach_diagnostic_report, configuration_diagnostic_error, configuration_error,
+    escalation_error, escalation_model_error, initialization_diagnostic_error,
+    initialization_error, launch_diagnostic_error, launch_error, permission_error,
+    preflight_escalation_access_error, preflight_escalation_error,
+    preflight_permission_access_error, preflight_permission_error, process_error,
+    runtime_input_error,
+};
+use session::{OneShot, Session};
 
 create_exception!(
     cageforge._cageforge,

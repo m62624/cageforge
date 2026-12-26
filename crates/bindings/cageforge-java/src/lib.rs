@@ -13,18 +13,64 @@ mod grants;
 mod process;
 mod setup;
 
-pub use grants::*;
-pub use process::*;
-pub use setup::*;
-
 use std::path::{Path, PathBuf};
 
-use cageforge::{BackendDiagnostic, ProcessAccessError};
-use jni::objects::{JByteArray, JClass, JObjectArray, JString};
-use jni::sys::{jbyteArray, jint, jlong, jobjectArray, jstring};
+use jni::objects::{JClass, JObjectArray, JString};
+use jni::sys::{jlong, jobjectArray, jstring};
 use jni::{Env, EnvUnowned};
 
 use crate::error::{BindingError, BindingErrorKind, ffi_call_kind};
+pub use grants::{
+    Java_ai_cageforge_NativeBridge_nativeApprovePermissionEscalation,
+    Java_ai_cageforge_NativeBridge_nativeApprovePermissionRequest,
+    Java_ai_cageforge_NativeBridge_nativeClosePermissionEscalation,
+    Java_ai_cageforge_NativeBridge_nativeClosePermissionGrant,
+    Java_ai_cageforge_NativeBridge_nativeClosePermissionRequest,
+    Java_ai_cageforge_NativeBridge_nativeClosePermissionStore,
+    Java_ai_cageforge_NativeBridge_nativeOpenPermissionStore,
+    Java_ai_cageforge_NativeBridge_nativePermissionEscalationFilesystem,
+    Java_ai_cageforge_NativeBridge_nativePermissionEscalationJson,
+    Java_ai_cageforge_NativeBridge_nativePermissionEscalationNetwork,
+    Java_ai_cageforge_NativeBridge_nativePermissionEscalationReason,
+    Java_ai_cageforge_NativeBridge_nativePermissionGrantExpiresAt,
+    Java_ai_cageforge_NativeBridge_nativePermissionGrantRequestDigest,
+    Java_ai_cageforge_NativeBridge_nativePermissionGrantScope,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequest,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestDigest,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestFilesystem,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestGrantId,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestJson,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestNetwork,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestPlatform,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestToolId,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestToolVersion,
+    Java_ai_cageforge_NativeBridge_nativePermissionStoreGet,
+    Java_ai_cageforge_NativeBridge_nativePermissionStoreListPage,
+    Java_ai_cageforge_NativeBridge_nativePermissionStorePut,
+    Java_ai_cageforge_NativeBridge_nativePermissionStoreRevoke,
+    Java_ai_cageforge_NativeBridge_nativePermissionStoreRevokeAll,
+    Java_ai_cageforge_NativeBridge_nativeRequestPermissionEscalation,
+    Java_ai_cageforge_NativeBridge_nativeVerifyOwnerDirectory,
+};
+pub use process::{
+    Java_ai_cageforge_NativeBridge_nativeCloseProcess,
+    Java_ai_cageforge_NativeBridge_nativeCloseStdin,
+    Java_ai_cageforge_NativeBridge_nativeClosedProcessError,
+    Java_ai_cageforge_NativeBridge_nativeHasStderr, Java_ai_cageforge_NativeBridge_nativeHasStdin,
+    Java_ai_cageforge_NativeBridge_nativeHasStdout, Java_ai_cageforge_NativeBridge_nativeId,
+    Java_ai_cageforge_NativeBridge_nativeKill, Java_ai_cageforge_NativeBridge_nativeReadStderr,
+    Java_ai_cageforge_NativeBridge_nativeReadStdout, Java_ai_cageforge_NativeBridge_nativeTryWait,
+    Java_ai_cageforge_NativeBridge_nativeWait, Java_ai_cageforge_NativeBridge_nativeWarnings,
+    Java_ai_cageforge_NativeBridge_nativeWriteStdin,
+};
+pub use setup::{
+    Java_ai_cageforge_NativeBridge_nativeWindowsInstall,
+    Java_ai_cageforge_NativeBridge_nativeWindowsPrune,
+    Java_ai_cageforge_NativeBridge_nativeWindowsStats,
+    Java_ai_cageforge_NativeBridge_nativeWindowsStatus,
+    Java_ai_cageforge_NativeBridge_nativeWindowsUninstall,
+    Java_ai_cageforge_NativeBridge_nativeWindowsVerify,
+};
 
 #[derive(Clone)]
 struct RuntimeState {

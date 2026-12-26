@@ -31,19 +31,10 @@ use crate::{Config, Preset, ProfileFile, ProfileInputs, ResolvedProfile, StdioMo
 
 const STREAM_LIMIT: usize = 1024 * 1024;
 
-/// Entry points for one command, a reusable sandbox, or a trusted TOML file.
-pub struct Cageforge;
-
 /// A command and literal arguments. Only a fresh inline policy accepts extra grants.
 pub struct Command {
     source: CommandSource,
     argv: Vec<OsString>,
-}
-
-enum CommandSource {
-    Inline(SandboxBuilder),
-    Bound(Sandbox, Option<Weak<BackendSession>>),
-    Rejected,
 }
 
 /// The reviewed command, effective policy and runtime context for one launch.
@@ -51,6 +42,12 @@ pub struct AuthorizedLaunch {
     expanded_context: Option<PathResolutionContext>,
     plan: LaunchPlan,
     effective: EffectiveSandbox,
+}
+
+enum CommandSource {
+    Inline(SandboxBuilder),
+    Bound(Sandbox, Option<Weak<BackendSession>>),
+    Rejected,
 }
 
 /// One command with the same policy and context used for review.
@@ -91,13 +88,6 @@ enum LauncherCache {
     Configured(Arc<dyn Backend>),
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-#[derive(Clone, Copy)]
-enum LauncherLifetime {
-    Session,
-    Configuration,
-}
-
 /// A host-owned policy. Validation and path resolution happen at `build`.
 #[derive(Default)]
 pub struct SandboxBuilder {
@@ -120,6 +110,16 @@ pub struct SandboxBuilder {
     preset: Option<Preset>,
 }
 
+/// Entry points for one command, a reusable sandbox, or a trusted TOML file.
+pub struct Cageforge;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[derive(Clone, Copy)]
+enum LauncherLifetime {
+    Session,
+    Configuration,
+}
+
 /// Completed workload with separately bounded captures of both output streams.
 #[derive(Debug)]
 pub struct Output {
@@ -137,44 +137,6 @@ pub struct Output {
 
 /// An owned native process returned by `spawn`.
 pub type Child = Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>;
-
-impl Cageforge {
-    /// Manage release resources for this process's target.
-    ///
-    /// Inspection never installs or downloads anything.
-    ///
-    /// ```no_run
-    /// # fn main() -> Result<(), cageforge::HelperError> {
-    /// let manager = cageforge::Cageforge::helpers();
-    /// let installed = manager.embedded()?;
-    /// assert_eq!(manager.resolve()?, installed);
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    pub fn helpers() -> crate::HelperManager {
-        crate::helpers()
-    }
-
-    /// Starts with offline, read-only access to the current workspace.
-    pub fn command(program: impl Into<OsString>) -> Command {
-        Command {
-            source: CommandSource::Inline(Self::builder()),
-            argv: vec![program.into()],
-        }
-    }
-
-    /// Starts a reusable policy with core environment variables only.
-    pub fn builder() -> SandboxBuilder {
-        SandboxBuilder::default()
-    }
-
-    /// Reads the selected trusted document exactly once.
-    #[cfg(feature = "config")]
-    pub fn from_file(path: impl AsRef<Path>) -> Result<ProfileFile, RunError> {
-        Ok(ProfileFile(Config::from_file(path)?))
-    }
-}
 
 impl Command {
     /// Use a verified set for this inline command only.
@@ -858,6 +820,44 @@ impl SandboxBuilder {
                 },
             ),
         ]))
+    }
+}
+
+impl Cageforge {
+    /// Manage release resources for this process's target.
+    ///
+    /// Inspection never installs or downloads anything.
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), cageforge::HelperError> {
+    /// let manager = cageforge::Cageforge::helpers();
+    /// let installed = manager.embedded()?;
+    /// assert_eq!(manager.resolve()?, installed);
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    pub fn helpers() -> crate::HelperManager {
+        crate::helpers()
+    }
+
+    /// Starts with offline, read-only access to the current workspace.
+    pub fn command(program: impl Into<OsString>) -> Command {
+        Command {
+            source: CommandSource::Inline(Self::builder()),
+            argv: vec![program.into()],
+        }
+    }
+
+    /// Starts a reusable policy with core environment variables only.
+    pub fn builder() -> SandboxBuilder {
+        SandboxBuilder::default()
+    }
+
+    /// Reads the selected trusted document exactly once.
+    #[cfg(feature = "config")]
+    pub fn from_file(path: impl AsRef<Path>) -> Result<ProfileFile, RunError> {
+        Ok(ProfileFile(Config::from_file(path)?))
     }
 }
 

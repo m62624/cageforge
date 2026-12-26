@@ -23,15 +23,15 @@ struct Scanner<'a> {
     ids: Vec<usize>,
 }
 
+enum Visit {
+    Enter(PathBuf, usize, DirectoryIdentity),
+    Leave(DirectoryIdentity),
+}
+
 struct Budget<'a> {
     pattern: &'a PathPattern,
     entries: usize,
     paths: BTreeSet<PathBuf>,
-}
-
-enum Visit {
-    Enter(PathBuf, usize, DirectoryIdentity),
-    Leave(DirectoryIdentity),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

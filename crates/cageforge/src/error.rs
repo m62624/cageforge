@@ -136,18 +136,6 @@ pub enum PreflightAccessError {
     EscalationDisabled,
 }
 
-/// Failure to locate a required native resource in a binding package.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum NativeResourceError {
-    /// The required package entry could not be identified as a regular file.
-    #[error("A required packaged native resource is unavailable.")]
-    Unavailable {
-        /// The known package resource, not a caller-supplied path.
-        resource: PackagedNativeResource,
-    },
-}
-
 /// Failure to construct the native backend selected for this host.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -163,6 +151,18 @@ pub enum NativeSandboxError {
     Initialization {
         /// The original backend error, available for downcasting.
         source: Box<dyn Error + Send + Sync>,
+    },
+}
+
+/// Failure to locate a required native resource in a binding package.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum NativeResourceError {
+    /// The required package entry could not be identified as a regular file.
+    #[error("A required packaged native resource is unavailable.")]
+    Unavailable {
+        /// The known package resource, not a caller-supplied path.
+        resource: PackagedNativeResource,
     },
 }
 

@@ -405,12 +405,6 @@ impl Drop for BoundaryTerminator {
     }
 }
 
-impl AsRawHandle for ParentJob {
-    fn as_raw_handle(&self) -> RawHandle {
-        self.handle.as_raw_handle()
-    }
-}
-
 impl ParentJob {
     #[allow(unsafe_code)]
     pub(crate) fn new() -> Result<Self, ParentJobError> {
@@ -584,5 +578,11 @@ impl ParentJob {
             }
             thread::sleep(Duration::from_millis(2));
         }
+    }
+}
+
+impl AsRawHandle for ParentJob {
+    fn as_raw_handle(&self) -> RawHandle {
+        self.handle.as_raw_handle()
     }
 }

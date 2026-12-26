@@ -6,12 +6,21 @@
 
 mod directories;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::path::Component;
+use std::path::{Component, Path};
+use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use super::readers::{FILES_PER_READER, ReaderBudget};
-use super::*;
+use super::{
+    AclEntry, AclOperation, AclOperationPath, AppliedAclOperation, CompiledAcl, FilesystemAclError,
+    persisted_identity, readers, watch,
+};
+use crate::capability::state::{ManagedAclObject, PersistedDacl};
+use crate::capability::store::CapabilityStateSession;
+use crate::filesystem::path::{PathBuffers, ValidatedPath};
 
 // Amortize directory binding across siblings, including short groups in
 // wide trees. The separate reader budget keeps small batches single-threaded.

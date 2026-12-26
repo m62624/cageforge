@@ -4,9 +4,24 @@
 //! sparse object index. Only the last owner can retire a trustee. Never use
 //! a path prefix to decide ownership or a cached descriptor to authorize a write.
 
-use super::*;
-use crate::capability::state::CapabilityState;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::mem::{offset_of, size_of};
+
+use windows_sys::Win32::Security::{ACCESS_ALLOWED_ACE, ACL};
+
+use super::recovery::{recover_pending_acl_mutation, recover_pending_inherited_acl_release};
+use super::{
+    ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE, FilesystemAclEnforcement, FilesystemAclError,
+    FilesystemAuthorities, LocalSid, SecurityDescriptor, apply_persisted_dacl, persisted_identity,
+    recovery,
+};
+
+use crate::capability::state::{
+    CapabilityState, CapabilityStateError, ManagedAclObject, PersistedDacl, PersistedFileIdentity,
+};
+use crate::capability::state_runtime::AclMutationRecovery;
+use crate::capability::store::{CapabilityStateSession, CapabilityStateStore};
+use crate::filesystem::path::ValidatedPath;
 
 struct Trustees {
     retired: HashSet<Vec<u8>>,
@@ -25,107 +40,6 @@ enum Change {
     Keep,
     Restore,
     Reduce(PersistedDacl),
-}
-
-impl FilesystemAclEnforcement {
-    pub(crate) fn prune(
-        store: &CapabilityStateStore,
-        image: CapabilityState,
-        group: &str,
-        project: Option<&str>,
-        dry_run: bool,
-    ) -> Result<(usize, usize), FilesystemAclError> {
-        let count = image.acl_objects.paths.len();
-        if let Some(id) = project {
-            let project = image
-                .projects
-                .iter()
-                .find(|p| project_id(&p.identity) == id)
-                .ok_or(FilesystemAclError::UnknownProject)?;
-            if image.unassigned {
-                return Err(FilesystemAclError::UnassignedProject);
-            }
-            let key = project.identity.clone();
-            if image.projects.iter().any(|p| p.identity != key) {
-                if dry_run {
-                    let plan = Plan::new(&image, group, &key)?;
-                    return Ok((plan.restore.len(), plan.shared.len()));
-                }
-                drop(image);
-                let mut state = store.begin()?;
-                recover_pending_acl_mutation(&mut state)?;
-                recover_pending_inherited_acl_release(&mut state)?;
-                let plan = Plan::new(state.metadata(), group, &key)?;
-                let counts = (plan.restore.len(), plan.shared.len());
-                for (object, after) in plan.shared {
-                    reduce(&mut state, &object, after)?;
-                }
-                recovery::restore_selected(&mut state, |identity| plan.restore.contains(identity))?;
-                state.forget_projects(Some(key))?;
-                state.finish()?;
-                return Ok(counts);
-            }
-        }
-        drop(image);
-        if !dry_run {
-            Self::cleanup_persistent(store)?;
-        }
-        Ok((count, 0))
-    }
-}
-
-pub(crate) fn project_id(identity: &PersistedFileIdentity) -> String {
-    identity.key().iter().map(|b| format!("{b:02x}")).collect()
-}
-
-impl Plan {
-    fn new(
-        state: &CapabilityState,
-        group: &str,
-        key: &PersistedFileIdentity,
-    ) -> Result<Self, FilesystemAclError> {
-        if state.unassigned
-            || state.pending_acl_mutation.is_some()
-            || state.pending_inherited_acl_release.is_some()
-            || state.pending_materialization.is_some()
-            || state.pending_materialization_removal.is_some()
-            || !state.named_pipe_acls.is_empty()
-            || !state.projects.iter().any(|p| &p.identity == key)
-        {
-            return Err(FilesystemAclError::UnassignedProject);
-        }
-        let trustees = Trustees::new(state, group, key)?;
-        let mut plan = Self::default();
-        let mut changes = HashMap::new();
-        for item in state.acl_objects.paths.values() {
-            // The descriptor pool interns equal pairs. Compare by value even on a collision.
-            let pair = (
-                item.original.bytes.as_ref(),
-                item.current.bytes.as_ref(),
-                item.current.protected,
-            );
-            let change = match changes.entry(pair) {
-                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                std::collections::hash_map::Entry::Vacant(e) => e.insert(trustees.project(item)?),
-            };
-            match change {
-                Change::Keep => {}
-                Change::Restore => {
-                    plan.restore.insert(item.identity.clone());
-                }
-                Change::Reduce(after) => plan.shared.push((item.clone(), after.clone())),
-            }
-        }
-        // A surviving child must be able to resume inheritance from its original parent.
-        for item in state.acl_objects.paths.values() {
-            if let Some(parent) = &item.restore_parent
-                && plan.restore.contains(&parent.identity) != plan.restore.contains(&item.identity)
-            {
-                return Err(FilesystemAclError::UnassignedProject);
-            }
-        }
-        Ok(plan)
-    }
 }
 
 impl Trustees {
@@ -236,6 +150,107 @@ impl Trustees {
         bytes[4..6].copy_from_slice(&count.to_le_bytes());
         Ok(Change::Reduce(PersistedDacl::new(bytes, true)?))
     }
+}
+
+impl Plan {
+    fn new(
+        state: &CapabilityState,
+        group: &str,
+        key: &PersistedFileIdentity,
+    ) -> Result<Self, FilesystemAclError> {
+        if state.unassigned
+            || state.pending_acl_mutation.is_some()
+            || state.pending_inherited_acl_release.is_some()
+            || state.pending_materialization.is_some()
+            || state.pending_materialization_removal.is_some()
+            || !state.named_pipe_acls.is_empty()
+            || !state.projects.iter().any(|p| &p.identity == key)
+        {
+            return Err(FilesystemAclError::UnassignedProject);
+        }
+        let trustees = Trustees::new(state, group, key)?;
+        let mut plan = Self::default();
+        let mut changes = HashMap::new();
+        for item in state.acl_objects.paths.values() {
+            // The descriptor pool interns equal pairs. Compare by value even on a collision.
+            let pair = (
+                item.original.bytes.as_ref(),
+                item.current.bytes.as_ref(),
+                item.current.protected,
+            );
+            let change = match changes.entry(pair) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => e.insert(trustees.project(item)?),
+            };
+            match change {
+                Change::Keep => {}
+                Change::Restore => {
+                    plan.restore.insert(item.identity.clone());
+                }
+                Change::Reduce(after) => plan.shared.push((item.clone(), after.clone())),
+            }
+        }
+        // A surviving child must be able to resume inheritance from its original parent.
+        for item in state.acl_objects.paths.values() {
+            if let Some(parent) = &item.restore_parent
+                && plan.restore.contains(&parent.identity) != plan.restore.contains(&item.identity)
+            {
+                return Err(FilesystemAclError::UnassignedProject);
+            }
+        }
+        Ok(plan)
+    }
+}
+
+impl FilesystemAclEnforcement {
+    pub(crate) fn prune(
+        store: &CapabilityStateStore,
+        image: CapabilityState,
+        group: &str,
+        project: Option<&str>,
+        dry_run: bool,
+    ) -> Result<(usize, usize), FilesystemAclError> {
+        let count = image.acl_objects.paths.len();
+        if let Some(id) = project {
+            let project = image
+                .projects
+                .iter()
+                .find(|p| project_id(&p.identity) == id)
+                .ok_or(FilesystemAclError::UnknownProject)?;
+            if image.unassigned {
+                return Err(FilesystemAclError::UnassignedProject);
+            }
+            let key = project.identity.clone();
+            if image.projects.iter().any(|p| p.identity != key) {
+                if dry_run {
+                    let plan = Plan::new(&image, group, &key)?;
+                    return Ok((plan.restore.len(), plan.shared.len()));
+                }
+                drop(image);
+                let mut state = store.begin()?;
+                recover_pending_acl_mutation(&mut state)?;
+                recover_pending_inherited_acl_release(&mut state)?;
+                let plan = Plan::new(state.metadata(), group, &key)?;
+                let counts = (plan.restore.len(), plan.shared.len());
+                for (object, after) in plan.shared {
+                    reduce(&mut state, &object, after)?;
+                }
+                recovery::restore_selected(&mut state, |identity| plan.restore.contains(identity))?;
+                state.forget_projects(Some(key))?;
+                state.finish()?;
+                return Ok(counts);
+            }
+        }
+        drop(image);
+        if !dry_run {
+            Self::cleanup_persistent(store)?;
+        }
+        Ok((count, 0))
+    }
+}
+
+pub(crate) fn project_id(identity: &PersistedFileIdentity) -> String {
+    identity.key().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn trustee(entry: &[u8]) -> Option<&[u8]> {

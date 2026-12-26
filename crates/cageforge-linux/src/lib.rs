@@ -22,9 +22,8 @@ mod environment_transport;
 mod error;
 mod filesystem;
 mod hardening;
-mod helpers;
-
 mod helper_protocol;
+mod helpers;
 mod local_ipc;
 mod network;
 mod process;

@@ -19,7 +19,17 @@ macro_rules! permission_request_string_getter {
     };
 }
 
-use super::*;
+use std::path::{Path, PathBuf};
+
+use jni::objects::{JClass, JObjectArray, JString};
+use jni::sys::{jint, jlong, jobjectArray, jstring};
+use jni::{Env, EnvUnowned};
+
+use super::{
+    escalation_ref, grant_ref, java_string, java_string_array, optional_path, optional_profile,
+    path, permission_request_from_toml, request_ref, runtime_ref,
+};
+use crate::error::{BindingError, BindingErrorKind, ffi_call_kind};
 
 fn permission_set_from_arrays<'local>(
     env: &mut Env<'local>,

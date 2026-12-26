@@ -34,41 +34,9 @@ use crate::setup::protocol::{
 use crate::setup::state::{SETUP_STATE_VERSION, SetupMarker};
 use crate::setup::verification::Verification;
 
-/// Project metadata from the protected installation journal.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WindowsProject {
-    /// Stable volume and file ID of the working directory.
-    pub id: String,
-    /// Directory path for display only.
-    pub root: PathBuf,
-    /// Number of distinct policy registrations.
-    pub profiles: usize,
-}
-
-/// Persistent filesystem state. Reading statistics never starts recovery.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WindowsSetupStats {
-    /// Length of the primary SQLite file in bytes.
-    pub database_bytes: u64,
-    /// Number of distinct objects with saved permissions.
-    pub objects: usize,
-    /// Project associations, ordered by ID.
-    pub projects: Vec<WindowsProject>,
-    /// An imported journal needs full cleanup before selective pruning.
-    pub unassigned: bool,
-}
-
-/// Number of ACL changes planned or verified by cleanup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WindowsPruneReport {
-    /// Objects released from management.
-    pub restored: usize,
-    /// Objects with remaining owners and narrower permissions.
-    pub shared: usize,
-}
-
 /// Current on-disk Windows setup contract version.
 pub const WINDOWS_SETUP_VERSION: u32 = SETUP_STATE_VERSION;
+
 const RESOURCES_DIRNAME: &str = "cageforge-resources";
 
 /// Current state of elevated Windows provisioning.
@@ -90,6 +58,19 @@ pub enum WindowsSetupStatus {
     Ready(Box<WindowsSetupDetails>),
 }
 
+/// Persistent filesystem state. Reading statistics never starts recovery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowsSetupStats {
+    /// Length of the primary SQLite file in bytes.
+    pub database_bytes: u64,
+    /// Number of distinct objects with saved permissions.
+    pub objects: usize,
+    /// Project associations, ordered by ID.
+    pub projects: Vec<WindowsProject>,
+    /// An imported journal needs full cleanup before selective pruning.
+    pub unassigned: bool,
+}
+
 /// Read-back details for one current elevated Windows installation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowsSetupDetails {
@@ -104,6 +85,17 @@ pub struct WindowsSetupDetails {
     command_runner_sha256: String,
     runner_manifest_sha256: String,
     credential_sha256: String,
+}
+
+/// Project metadata from the protected installation journal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowsProject {
+    /// Stable volume and file ID of the working directory.
+    pub id: String,
+    /// Directory path for display only.
+    pub root: PathBuf,
+    /// Number of distinct policy registrations.
+    pub profiles: usize,
 }
 
 /// Dedicated local identities used by the elevated Windows boundary.
@@ -136,6 +128,15 @@ pub enum WindowsSetupStaleReason {
     },
     /// Stored deterministic account names do not match the owner SID.
     AccountIdentity,
+}
+
+/// Number of ACL changes planned or verified by cleanup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowsPruneReport {
+    /// Objects released from management.
+    pub restored: usize,
+    /// Objects with remaining owners and narrower permissions.
+    pub shared: usize,
 }
 
 /// Windows setup inspection, verification and explicit provisioning.

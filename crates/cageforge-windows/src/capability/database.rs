@@ -33,10 +33,28 @@ pub(crate) struct Image {
     pub(crate) migration: Option<Migration>,
 }
 
+type Result<T> = std::result::Result<T, DatabaseError>;
+
 #[derive(serde::Deserialize, Serialize, PartialEq, Eq, Debug)]
 pub(crate) struct Migration {
     pub(crate) backup: bool,
     pub(crate) digest: [u8; 32],
+}
+
+#[derive(Debug, Error)]
+pub(crate) enum DatabaseError {
+    #[error(transparent)]
+    State(#[from] CapabilityStateError),
+    #[error("invalid capability database or log")]
+    Invalid,
+    #[error("capability database I/O failed: {0}")]
+    Io(#[from] io::Error),
+    #[error("invalid protected capability file: {0}")]
+    Pin(#[from] crate::SetupPinnedFileError),
+    #[error("invalid capability database value: {0}")]
+    Codec(#[from] postcard::Error),
+    #[error(transparent)]
+    Engine(#[from] rusqlite::Error),
 }
 
 pub(crate) enum StoredRow<'a> {
@@ -59,24 +77,6 @@ struct Template {
 }
 
 pub(crate) type Descriptors = (PersistedDacl, PersistedDacl, Option<ManagedAclParent>);
-
-#[derive(Debug, Error)]
-pub(crate) enum DatabaseError {
-    #[error(transparent)]
-    State(#[from] CapabilityStateError),
-    #[error("invalid capability database or log")]
-    Invalid,
-    #[error("capability database I/O failed: {0}")]
-    Io(#[from] io::Error),
-    #[error("invalid protected capability file: {0}")]
-    Pin(#[from] crate::SetupPinnedFileError),
-    #[error("invalid capability database value: {0}")]
-    Codec(#[from] postcard::Error),
-    #[error(transparent)]
-    Engine(#[from] rusqlite::Error),
-}
-
-type Result<T> = std::result::Result<T, DatabaseError>;
 
 impl PersistedFileIdentity {
     pub(crate) fn key(&self) -> [u8; 24] {

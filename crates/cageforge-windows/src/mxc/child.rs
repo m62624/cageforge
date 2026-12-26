@@ -69,6 +69,7 @@ impl Child {
             proxy,
         })
     }
+
     pub(crate) fn id(&self) -> u32 {
         self.process.id()
     }
@@ -156,6 +157,7 @@ pub(super) fn command_line(program: &OsStr, args: &[OsString]) -> Result<String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn preserve_arguments() {
         let args = ["", "ab", "ends with\\", "a\"b"].map(OsString::from);

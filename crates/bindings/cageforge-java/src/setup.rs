@@ -2,7 +2,16 @@
 
 //! Owner-scoped setup and the unsupported-platform replies for other hosts.
 
-use super::*;
+#[cfg(target_os = "windows")]
+use std::path::Path;
+
+use jni::EnvUnowned;
+use jni::objects::{JClass, JString};
+use jni::sys::{jint, jobjectArray};
+
+#[cfg(target_os = "windows")]
+use super::{java_string, java_string_array, path};
+use crate::error::{BindingError, BindingErrorKind, ffi_call_kind};
 
 #[cfg(target_os = "windows")]
 fn windows_setup_error(error: impl cageforge::BackendDiagnostic) -> BindingError {

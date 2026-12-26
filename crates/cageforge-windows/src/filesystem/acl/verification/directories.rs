@@ -3,10 +3,20 @@
 //! Schedule independent managed directories within one locked, read-only
 //! verification window. No worker can modify a descriptor or the journal.
 
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::Path;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::readers::{DirectoryBudget, Sample};
-use super::*;
+use super::{
+    AclOperation, AclOperationPath, Batch, FilesystemAclError, MAX_BATCH, MIN_BATCH, ParentRole,
+    pin_managed_directory, sibling_count, verify_children, watch,
+};
+use crate::capability::state::ManagedAclObject;
+use crate::capability::store::CapabilityStateSession;
+use crate::filesystem::acl::readers::{DirectoryBudget, FILES_PER_READER, Sample};
+use crate::filesystem::path::ValidatedPath;
 
 // Bound open directory handles independently of the number of files.
 const MAX_DIRECTORIES: usize = 32;

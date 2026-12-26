@@ -34,11 +34,6 @@ pub(super) struct DirectoryBudget {
     credit: f64,
 }
 
-pub(super) struct Sample {
-    started: Instant,
-    cpu: u64,
-}
-
 #[derive(Clone, Copy)]
 struct Cost {
     wall: f64,
@@ -55,6 +50,11 @@ struct BatchCost {
 struct CpuTimes {
     idle: u64,
     total: u64,
+}
+
+pub(super) struct Sample {
+    started: Instant,
+    cpu: u64,
 }
 
 impl ReaderBudget {
@@ -191,27 +191,6 @@ impl DirectoryBudget {
     }
 }
 
-impl Sample {
-    pub(super) fn start() -> Option<Self> {
-        Some(Self {
-            cpu: process_cpu()?,
-            started: Instant::now(),
-        })
-    }
-
-    fn cost(self, files: usize) -> Option<Cost> {
-        let cpu = process_cpu()?.checked_sub(self.cpu)?;
-        let wall = self.started.elapsed();
-        if cpu == 0 || wall.is_zero() || files == 0 {
-            return None;
-        }
-        Some(Cost {
-            cpu: cpu as f64 / 10_000_000.0 / files as f64,
-            wall: wall.as_secs_f64() / files as f64,
-        })
-    }
-}
-
 impl BatchCost {
     fn record(&mut self, elapsed: Duration) {
         self.repeated = self.fastest.is_some();
@@ -257,6 +236,27 @@ impl CpuTimes {
         }
         let rounded = (u128::from(idle) * cpus as u128 + u128::from(total / 2)) / u128::from(total);
         usize::try_from(rounded).ok()
+    }
+}
+
+impl Sample {
+    pub(super) fn start() -> Option<Self> {
+        Some(Self {
+            cpu: process_cpu()?,
+            started: Instant::now(),
+        })
+    }
+
+    fn cost(self, files: usize) -> Option<Cost> {
+        let cpu = process_cpu()?.checked_sub(self.cpu)?;
+        let wall = self.started.elapsed();
+        if cpu == 0 || wall.is_zero() || files == 0 {
+            return None;
+        }
+        Some(Cost {
+            cpu: cpu as f64 / 10_000_000.0 / files as f64,
+            wall: wall.as_secs_f64() / files as f64,
+        })
     }
 }
 
@@ -415,6 +415,7 @@ mod tests {
         r.completed_window(Duration::from_millis(85));
         assert_eq!(r.adjust(32, 4), 6);
     }
+
     #[test]
     fn fallback_readers_are_bounded_by_work_and_available_cpus() {
         assert_eq!(fallback_readers(64, 16), 1);

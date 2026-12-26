@@ -59,6 +59,7 @@ unsafe_code = "deny"
 
 [workspace.lints.clippy]
 all = "warn"
+wildcard_imports = "warn"
 
 # cargo-dist builds release artifacts through this dedicated profile. Keep
 # distribution code generation bounded independently from development builds.

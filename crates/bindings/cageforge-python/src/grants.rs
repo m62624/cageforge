@@ -2,7 +2,22 @@
 
 //! Python methods for permission requests, approvals, pages and revocation.
 
-use super::*;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use pyo3::prelude::{Py, PyAny, PyRef, PyResult, Python, pymethods};
+use pyo3_stub_gen::derive::gen_stub_pymethods;
+
+use super::{
+    CageforgeInvalidGrantIdError, GrantId, GrantPage, GrantPageCursor, GrantSummary,
+    LocalIpcEndpoint, PermissionApprover, PermissionEscalationRequest, PermissionGrant,
+    PermissionRequest, PermissionStore, RevokeResult, escalation_inner, grant_inner,
+    permission_scope, permission_set_from_parts, request_inner, store_inner,
+};
+use crate::error::{
+    attach_diagnostic_report, escalation_error, escalation_model_error, permission_error,
+    permission_model_error, store_error,
+};
 
 #[gen_stub_pymethods]
 #[pymethods]

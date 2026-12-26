@@ -22,28 +22,6 @@ const RECORD: &str = "manifest.json";
 const MAX_FILE: u64 = 64 * 1024 * 1024;
 const MAX_RECORD: u64 = 16 * 1024;
 
-/// Host options for obtaining a single native toolset.
-#[derive(Clone)]
-pub struct HelperManager {
-    version: &'static str,
-    repository: &'static str,
-    target: &'static str,
-    binaries: &'static [&'static str],
-    resources: Vec<&'static [u8]>,
-    official: Option<&'static [u8]>,
-    trusted: Option<Vec<u8>>,
-    directory: Option<PathBuf>,
-    source: Option<PathBuf>,
-    replace: bool,
-}
-
-/// Content identity of an existing set. Backends check the selected bytes again at use.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NativeHelpers {
-    directory: PathBuf,
-    manifest: Manifest,
-}
-
 /// Result of read-only inspection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HelperStatus {
@@ -51,6 +29,13 @@ pub enum HelperStatus {
     Missing(PathBuf),
     /// All required components match the trusted manifest.
     Verified(NativeHelpers),
+}
+
+/// Content identity of an existing set. Backends check the selected bytes again at use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeHelpers {
+    directory: PathBuf,
+    manifest: Manifest,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -87,6 +72,125 @@ pub enum HelperSource {
     Built,
     /// Supplied by the host with a separate manifest.
     Custom,
+}
+
+/// Host options for obtaining a single native toolset.
+#[derive(Clone)]
+pub struct HelperManager {
+    version: &'static str,
+    repository: &'static str,
+    target: &'static str,
+    binaries: &'static [&'static str],
+    resources: Vec<&'static [u8]>,
+    official: Option<&'static [u8]>,
+    trusted: Option<Vec<u8>>,
+    directory: Option<PathBuf>,
+    source: Option<PathBuf>,
+    replace: bool,
+}
+
+impl NativeHelpers {
+    /// Absolute resource directory.
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    /// Exact crate version.
+    pub fn version(&self) -> &str {
+        &self.manifest.version
+    }
+
+    /// Rust target triple.
+    pub fn target(&self) -> &str {
+        &self.manifest.target
+    }
+
+    /// Reported origin. Only the pinned digests authorize execution.
+    pub fn source(&self) -> HelperSource {
+        self.manifest.source
+    }
+
+    /// Files in platform installation order.
+    pub fn files(&self) -> &[HelperFile] {
+        &self.manifest.files
+    }
+
+    /// Export pins for inclusion in a trusted application build.
+    pub fn manifest(&self) -> Result<Vec<u8>, HelperError> {
+        Ok(serde_json::to_vec_pretty(&self.manifest)?)
+    }
+
+    /// Recheck the selected directory and every component.
+    pub fn verify(&self) -> Result<(), HelperError> {
+        if !storage::directory(&self.directory, false)? {
+            return Err(HelperError::Unsafe(self.directory.clone()));
+        }
+        for file in self.files() {
+            let path = self.directory.join(&file.name);
+            let bytes = storage::read(&path, MAX_FILE)?;
+            file.check(&bytes)?;
+            #[cfg(unix)]
+            if file.name != "bwrap.sha256" {
+                storage::executable(&path)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Read the verified bytes for a native API that requires a private copy.
+    pub fn verified_bytes(&self, name: &str) -> Result<Vec<u8>, HelperError> {
+        let file = self
+            .files()
+            .iter()
+            .find(|f| f.name == name)
+            .ok_or(HelperError::InvalidManifest)?;
+        if !storage::directory(&self.directory, false)? {
+            return Err(HelperError::Unsafe(self.directory.clone()));
+        }
+        let path = self.directory.join(name);
+        let data = storage::read(&path, MAX_FILE)?;
+        file.check(&data)?;
+        #[cfg(unix)]
+        if name != "bwrap.sha256" {
+            storage::executable(&path)?;
+        }
+        Ok(data)
+    }
+
+    /// Verify the digest of an already pinned executable at the native handoff.
+    pub fn check_digest(&self, name: &str, digest: &str) -> Result<(), HelperError> {
+        if self
+            .files()
+            .iter()
+            .any(|f| f.name == name && f.sha256 == digest)
+        {
+            Ok(())
+        } else {
+            Err(HelperError::Checksum(name.into()))
+        }
+    }
+}
+
+impl HelperFile {
+    /// Platform-specific basename.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Expected SHA-256 in lowercase hex.
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+
+    fn check(&self, bytes: &[u8]) -> Result<(), HelperError> {
+        if digest(bytes) != self.sha256 {
+            return Err(HelperError::Checksum(self.name.clone()));
+        }
+        if self.name != "bwrap.sha256" && !storage::native_binary(bytes) {
+            return Err(HelperError::Target(self.name.clone()));
+        }
+        Ok(())
+    }
 }
 
 impl HelperManager {
@@ -455,101 +559,6 @@ impl HelperManager {
         let set = storage::publish(dir, expected, produce()?, self.replace)?;
         build::forget(set.directory());
         Ok(set)
-    }
-}
-
-impl NativeHelpers {
-    /// Absolute resource directory.
-    pub fn directory(&self) -> &Path {
-        &self.directory
-    }
-    /// Exact crate version.
-    pub fn version(&self) -> &str {
-        &self.manifest.version
-    }
-    /// Rust target triple.
-    pub fn target(&self) -> &str {
-        &self.manifest.target
-    }
-    /// Reported origin. Only the pinned digests authorize execution.
-    pub fn source(&self) -> HelperSource {
-        self.manifest.source
-    }
-    /// Files in platform installation order.
-    pub fn files(&self) -> &[HelperFile] {
-        &self.manifest.files
-    }
-    /// Export pins for inclusion in a trusted application build.
-    pub fn manifest(&self) -> Result<Vec<u8>, HelperError> {
-        Ok(serde_json::to_vec_pretty(&self.manifest)?)
-    }
-    /// Recheck the selected directory and every component.
-    pub fn verify(&self) -> Result<(), HelperError> {
-        if !storage::directory(&self.directory, false)? {
-            return Err(HelperError::Unsafe(self.directory.clone()));
-        }
-        for file in self.files() {
-            let path = self.directory.join(&file.name);
-            let bytes = storage::read(&path, MAX_FILE)?;
-            file.check(&bytes)?;
-            #[cfg(unix)]
-            if file.name != "bwrap.sha256" {
-                storage::executable(&path)?;
-            }
-        }
-        Ok(())
-    }
-    /// Read the verified bytes for a native API that requires a private copy.
-    pub fn verified_bytes(&self, name: &str) -> Result<Vec<u8>, HelperError> {
-        let file = self
-            .files()
-            .iter()
-            .find(|f| f.name == name)
-            .ok_or(HelperError::InvalidManifest)?;
-        if !storage::directory(&self.directory, false)? {
-            return Err(HelperError::Unsafe(self.directory.clone()));
-        }
-        let path = self.directory.join(name);
-        let data = storage::read(&path, MAX_FILE)?;
-        file.check(&data)?;
-        #[cfg(unix)]
-        if name != "bwrap.sha256" {
-            storage::executable(&path)?;
-        }
-        Ok(data)
-    }
-
-    /// Verify the digest of an already pinned executable at the native handoff.
-    pub fn check_digest(&self, name: &str, digest: &str) -> Result<(), HelperError> {
-        if self
-            .files()
-            .iter()
-            .any(|f| f.name == name && f.sha256 == digest)
-        {
-            Ok(())
-        } else {
-            Err(HelperError::Checksum(name.into()))
-        }
-    }
-}
-
-impl HelperFile {
-    /// Platform-specific basename.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-    /// Expected SHA-256 in lowercase hex.
-    pub fn sha256(&self) -> &str {
-        &self.sha256
-    }
-    fn check(&self, bytes: &[u8]) -> Result<(), HelperError> {
-        if digest(bytes) != self.sha256 {
-            return Err(HelperError::Checksum(self.name.clone()));
-        }
-        if self.name != "bwrap.sha256" && !storage::native_binary(bytes) {
-            return Err(HelperError::Target(self.name.clone()));
-        }
-        Ok(())
     }
 }
 

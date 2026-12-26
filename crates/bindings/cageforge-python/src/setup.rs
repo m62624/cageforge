@@ -2,7 +2,16 @@
 
 //! Windows provisioning stays separate from sandbox creation.
 
-use super::*;
+#[cfg(target_os = "windows")]
+use std::path::Path;
+use std::path::PathBuf;
+
+use pyo3::prelude::{PyResult, Python, pymethods};
+use pyo3_stub_gen::derive::gen_stub_pymethods;
+
+use super::{UnsupportedPlatformError, WindowsSetup, module_native_directory};
+#[cfg(target_os = "windows")]
+use crate::error::{setup_check_error, setup_error};
 
 type SetupStats = (u64, usize, bool, Vec<(String, PathBuf, usize)>);
 
