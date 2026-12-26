@@ -4,6 +4,9 @@
 
 #[path = "launch/approvals.rs"]
 mod approvals;
+#[cfg(all(feature = "config", feature = "embedded-helpers", target_os = "linux"))]
+#[path = "launch/session_access.rs"]
+mod session_access;
 #[cfg(all(feature = "config", target_os = "windows"))]
 #[path = "launch/windows_access.rs"]
 mod windows_access;
@@ -526,6 +529,7 @@ fn linux_session_lifetime() {
     use std::fs;
     use std::io::{BufRead, BufReader};
 
+    session_access::check();
     let temporary = tempfile::tempdir().unwrap();
     let project = temporary.path().join("work");
     fs::create_dir(&project).unwrap();

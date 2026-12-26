@@ -31,6 +31,14 @@ session.shutdown()?;
 sandbox.one_shot().command("/usr/bin/grep").args(["error", "job.log"]).status()?;
 ```
 
+### Change access during a session
+
+With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md),
+`session.extend(grant)` gives future commands new mounts. A running shell
+and its later children keep the original mounts. Restart the service from
+the updated session when it is safe. Use `session.close(timeout)` to let
+admitted commands finish before you release the session.
+
 ## Check the selected Bubblewrap
 
 If you use [cageforge-linux](https://crates.io/crates/cageforge-linux) directly, embedding is off by default.
