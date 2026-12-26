@@ -493,7 +493,7 @@ namespace. No stream contents are included in the report.
 
 ## Capability matrix
 
-The [capability diagnostic matrix](capability-diagnostic-matrix.md) lists every
+The [capability diagnostic matrix](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/capability-diagnostic-matrix.md) lists every
 portable `BackendCapability` with its required-but-unadvertised scenario and
 checked report contract. Its exhaustive fixture checks owner, facade and
 CLI parity for all variants, without asserting native enforcement.

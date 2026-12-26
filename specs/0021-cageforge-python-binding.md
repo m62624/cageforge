@@ -1,9 +1,9 @@
 # Specification 0021: Cageforge Python Binding and Version Contract
 
-Use the [Python binding](../crates/bindings/cageforge-python/README.md)
+Use the [Python binding](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/README.md)
 to check a TOML profile with `Cageforge.check_toml`. For preflight, build the final
 `session.command(argv).request().build()` and review it before launch.
-Use [typed approvals](0025-dynamic-permission-escalation.md#binding-contract)
+Use [typed approvals](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#binding-contract)
 with `PermissionApprover` and `PermissionScope`. A profile inspection alone
 cannot approve an invocation. Close the child before closing the sandbox.
 
@@ -18,12 +18,15 @@ Resolve file, profile and inline policies through the same Rust validation.
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-python/lib.rs`](../crates/bindings/cageforge-python/src/lib.rs) | Module and runtime |
-| [`cageforge-python/grants.rs`](../crates/bindings/cageforge-python/src/grants.rs) | Permission objects |
-| [`cageforge-python/error.rs`](../crates/bindings/cageforge-python/src/error.rs) | Exception mapping |
-| [`cageforge-python/process.rs`](../crates/bindings/cageforge-python/src/process.rs) | Operations and close |
-| [`cageforge-python/setup.rs`](../crates/bindings/cageforge-python/src/setup.rs) | Windows setup |
-| [`cageforge-python/bin/stub_gen.rs`](../crates/bindings/cageforge-python/src/bin/stub_gen.rs) | Type stub generation |
+| [`cageforge-python/lib.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/lib.rs) | Module and runtime |
+| [`__init__.py`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/python/cageforge/__init__.py) | Public imports and host approval |
+| [`cageforge-python/session.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/session.rs) | Session and OneShot commands |
+| [`cageforge-python/access.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/access.rs) | Command and session approvals |
+| [`cageforge-python/grants.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/grants.rs) | Permission objects |
+| [`cageforge-python/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/error.rs) | Exception mapping |
+| [`cageforge-python/process.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/process.rs) | Operations and close |
+| [`cageforge-python/setup.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/setup.rs) | Windows setup |
+| [`cageforge-python/bin/stub_gen.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/bin/stub_gen.rs) | Type stub generation |
 
 See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
 
@@ -98,6 +101,11 @@ It is `None` for stale state, an installed component or a mode that needs
 no setup. Read `hint` for the next step if setup is stale. Selection and verification
 errors raise `CageforgeWindowsSetupError`. Only an explicit install can request UAC.
 
+Use `WindowsSetup.stats()` to get the database size, object count, unassigned
+flag and project list. Each project has an ID, root path and profile count.
+Preview ACL cleanup with `WindowsSetup.prune(project=project_id, dry_run=True)`
+or `WindowsSetup.prune(all=True, dry_run=True)`. A preview changes no permissions.
+
 For stale state, `verify()` and initialization errors carry the same hint in
 the message and the JSON report. Only a version mismatch suggests an explicit
 update. For an owner or account mismatch, check the identities first.
@@ -111,7 +119,7 @@ exception categories. A Rust panic must never cross the PyO3 boundary.
 The optional `CageforgeError.diagnostic_json` attribute exposes the complete
 versioned Rust report when supplied, while retaining existing exception
 classes and legacy fields. Its schema and safe human rendering follow
-[Specification 0026](0026-structured-configuration-diagnostics.md).
+[Specification 0026](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md).
 
 `PermissionRequest`, `PermissionGrant`, and `PermissionStore` preserve the
 same identity, grant, persistence, and closed-handle semantics as the Rust
@@ -127,7 +135,7 @@ modes. With `stdin = "null"`, the child reads EOF and `has_stdin()` returns
 `SandboxProcess.warnings` exposes the ordered preparation warnings for a
 successful launch, each with a stable `code` and a human-readable `message`.
 
-For an unsupported [Windows pipe policy](0023-local-ipc-capability.md#windows-command-policy), `CageforgeLaunchError` exposes `code`, `category` and `hint`.
+For an unsupported [Windows pipe policy](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#windows-command-policy), `CageforgeLaunchError` exposes `code`, `category` and `hint`.
 
 Local IPC follows the shared contract in Specification 0023. Python receives
 validated endpoint objects and the same platform-overlay behavior as Rust:
@@ -140,7 +148,7 @@ unvalidated string or widen a denied network policy.
 ## Close ordering
 
 Reject new operations when close starts. Terminate through
-[SharedChild](0011-backend-api-contract.md), wait for active operations and release detached pipes
+[SharedChild](https://github.com/m62624/cageforge/blob/main/specs/0011-backend-api-contract.md), wait for active operations and release detached pipes
 before notifying other callers. A write that finishes after `close_stdin`
 cannot restore its pipe. Preserve the primary error and attach any separate
 close error as a related report.
@@ -159,16 +167,23 @@ language surface without adding a separate CLI runnable-smoke step.
 
 The generated `_cageforge.pyi` file is a checked-in release artifact. Any
 public binding change must regenerate it and fail CI if the committed stub is
-out of date.
+out of date. Compare the stub with the loaded extension using `mypy.stubtest`.
+Check that the package exports all public extension names.
 
 ## Native helper distribution
 
 Stage the verified native set for the wheel target and keep executable
 permissions on Unix. The Python extension uses its packaged resources.
 No external CLI or runtime download is required.
-See the [resource lifecycle](0027-native-helper-distribution.md).
+See the [resource lifecycle](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).
 
 ## Session lifecycle
+
+Use `with sandbox.start() as session` for repeated calls to `session.launch()`.
+Use `sandbox.one_shot()` for one independent launch. A file profile uses
+its parent as the path base unless you supply `RuntimeContext`. Inline TOML
+uses the process directory. [System paths](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#resolve-a-profile)
+and project grants are separate.
 
 Use `session.request().path(path, Access.READ).build()` for a session change.
 Pass the confirmed `SessionGrant` to `session.extend`. A running service and
@@ -179,6 +194,7 @@ The optional `reason` can contain at most 160 Unicode characters.
 
 Use `is_idle()` or `wait_idle(timeout_ms)` to check for idle.
 Timed close stops admission. A timeout allows another close or shutdown.
+Shutdown releases the GIL during native work.
 
-
-Use `with sandbox.start() as session` for repeated calls to `session.launch()`. Use `sandbox.one_shot()` for a single launch. Shutdown releases the GIL during native work. On Windows call `WindowsSetup.stats()` and preview with `WindowsSetup.prune(project=id, dry_run=True)`. Select `all=True` for full cleanup.
+On Windows, inspect `WindowsSetup.stats()` and preview cleanup with
+`WindowsSetup.prune(project=id, dry_run=True)`. Select `all=True` for all projects.

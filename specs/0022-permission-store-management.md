@@ -8,10 +8,10 @@ The host-owned permission store supports lookup, bounded inspection and revocati
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-permissions/lib.rs`](../crates/cageforge-permissions/src/lib.rs) | Identity and grants |
-| [`cageforge-permissions/store.rs`](../crates/cageforge-permissions/src/store.rs) | Persistence, pagination and revocation |
-| [`cageforge-permissions/owner_directory/mod.rs`](../crates/cageforge-permissions/src/owner_directory/mod.rs) | Directory checks |
-| [`cageforge-permissions/error.rs`](../crates/cageforge-permissions/src/error.rs) | Grant, store and owner directory failures |
+| [`cageforge-permissions/lib.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-permissions/src/lib.rs) | Identity and grants |
+| [`cageforge-permissions/store.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-permissions/src/store.rs) | Persistence, pagination and revocation |
+| [`cageforge-permissions/owner_directory/mod.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-permissions/src/owner_directory/mod.rs) | Directory checks |
+| [`cageforge-permissions/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-permissions/src/error.rs) | Grant, store and owner directory failures |
 
 ## Stable identities
 
@@ -42,7 +42,7 @@ Only a profile with `persistence = "persistent"` can save a command decision.
 Check the executable, effective policy, host, platform, arguments, environment
 and expiry before reuse. Never store raw arguments or environment values.
 The explanation and live request ID do not affect a persistent lookup.
-Revocation stops future lookups. See [approval scopes](0025-dynamic-permission-escalation.md).
+Revocation stops future lookups. See [approval scopes](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md).
 
 ## Storage
 

@@ -10,9 +10,9 @@ notices must accompany the file.
 
 | File or module | Responsibility |
 | --- | --- |
-| [`LICENSE`](../LICENSE) | Workspace license |
-| [`UPSTREAM.md`](../UPSTREAM.md) | Provenance mapping |
-| [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) | Component terms |
+| [`LICENSE`](https://github.com/m62624/cageforge/blob/main/LICENSE) | Workspace license |
+| [`UPSTREAM.md`](https://github.com/m62624/cageforge/blob/main/UPSTREAM.md) | Provenance mapping |
+| [`THIRD_PARTY_NOTICES.md`](https://github.com/m62624/cageforge/blob/main/THIRD_PARTY_NOTICES.md) | Component terms |
 
 ## Principle
 

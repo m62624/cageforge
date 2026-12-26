@@ -31,12 +31,17 @@ Discard a denied request. Ask again if the request expires.
 | `command.request()` with additions | Launch | Use a `LaunchGrant` with `request.run(grant)` or `request.spawn(grant)`. |
 | Command without additions | Launch | Approve this exact preflight once. |
 | Session command without additions | Session | Remember this exact preflight in this session. Return a launch grant for the first command. |
-| Exact command with or without additions | Persistent | Return a launch grant. The host can [save the decision](0022-permission-store-management.md#using-grants-in-an-application) before launch. |
+| Exact command with or without additions | Persistent | Return a launch grant. The host can [save the decision](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application) before launch. |
 
 The profile limits the available scopes. Session and persistent preflight
 decisions require a verified executable path. A different argument requires
 a new decision. Other scope combinations fail. To change a command request
 to a session change, build and review a separate session request.
+
+For a command, `can_remember()` in Rust and Python or `canRemember()` on the
+JVM reports whether the executable identity was verified. This check does
+not grant access. Read the grant scope before launch with `scope()` in Rust
+and Python, `getScope()` in Java or `scope` in Kotlin.
 
 If an absolute program path is missing at review, return
 `approval_program_not_found`. If the program disappears or changes after
@@ -46,6 +51,22 @@ Use `review_json()` in Rust and Python or `getReviewJson()` in Java.
 The JSON shows the base policy, additions and proposed access. It omits
 environment values and arguments. Review arguments separately. Escape
 user-controlled text for the display. Do not log the review.
+
+## Approve one command
+
+Start with the [on-demand profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml).
+Select an existing file outside the project that the policy permits the host to add.
+Pass its path as an argument to the reader and as a separate read request.
+
+| Host | Request | After confirmation |
+| --- | --- | --- |
+| Rust | `session.command(reader).arg(file).request().path(file, Access::Read).build()?` | `request.run(host.approve(&request, PermissionScope::Launch)?)?` |
+| Python | `session.command(argv).request().path(file, Access.READ).build()` | `request.run(host.approve(request, PermissionScope.LAUNCH))` |
+| JVM | `session.command(argv).request().path(file, Access.READ).build()` | Approve with `PermissionScope.LAUNCH`. Call `request.run(grant)` and close the handles. |
+
+In Python and the JVM, `argv` includes the reader and the file name.
+For later commands, [extend the session](https://docs.rs/cageforge/latest/cageforge/#approve-more-access) instead.
+The [CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#manage-approvals) runs one command per invocation.
 
 ## Capability scope
 
@@ -83,5 +104,5 @@ and start a new command from the session. Cageforge does not restart a service,
 repeat an operation or undo a previous write. Data copied to shared paths
 is visible to other processes that can read those paths.
 
-See [session lifetime](0018-cageforge-facade.md#session-lifetime) and
-[CLI approval](0019-cageforge-cli.md#approval).
+See [session lifetime](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime) and
+[CLI approval](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#approval).

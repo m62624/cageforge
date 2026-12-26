@@ -2,8 +2,8 @@
 
 When adding a public constructor, check the same invariants through the
 builder, deserializer and language bindings. Each route must produce a
-request that the [host can compose](0010-policy-composition.md) and the
-[backend can prepare](0011-backend-api-contract.md) without guessing which
+request that the [host can compose](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md) and the
+[backend can prepare](https://github.com/m62624/cageforge/blob/main/specs/0011-backend-api-contract.md) without guessing which
 checks the caller performed.
 
 - Validate every construction path before returning a value.
@@ -13,18 +13,18 @@ checks the caller performed.
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-command/command.rs`](../crates/cageforge-command/src/command.rs) | Argument validation |
-| [`cageforge-policy/policy.rs`](../crates/cageforge-policy/src/policy.rs) | Policy construction |
-| [`cageforge-policy-compose/compose.rs`](../crates/cageforge-policy-compose/src/compose.rs) | Host limits |
-| [`cageforge-backend-api/execution.rs`](../crates/cageforge-backend-api/src/execution.rs) | Process ownership |
+| [`cageforge-command/command.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-command/src/command.rs) | Argument validation |
+| [`cageforge-policy/policy.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy/src/policy.rs) | Policy construction |
+| [`cageforge-policy-compose/compose.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy-compose/src/compose.rs) | Host limits |
+| [`cageforge-backend-api/execution.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/src/execution.rs) | Process ownership |
 
 ## Ownership and identity
 
 A command owns native program, argument and environment values. Borrow these
 values for inspection. Move them at the backend handoff. The [command
-contract](0008-command-model.md) defines how environment filters and overrides interact.
+contract](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md) defines how environment filters and overrides interact.
 
-Use [native lexical keys](0005-shared-path-and-network-target-semantics.md) for path maps. Keep the spelling of a declaration
+Use [native lexical keys](https://github.com/m62624/cageforge/blob/main/specs/0005-shared-path-and-network-target-semantics.md) for path maps. Keep the spelling of a declaration
 when it is part of a public snapshot. Preserve declaration order when it
 affects a policy. Use explicit narrowing operations for permissions.
 Sorting a diagnostic label cannot establish enforcement precedence.
@@ -36,11 +36,11 @@ requests belong to the backend instance that checked them.
 
 ## Contract owners
 
-- [Policy](0006-policy-model.md) owns path patterns, normalized domains and access decisions.
-- [Configuration](0009-config-model.md) resolves profiles and keeps source locations.
-- [Composition](0010-policy-composition.md) intersects filesystem, environment and network constraints.
-- [Backend preparation](0011-backend-api-contract.md) checks capabilities against both layers.
-- [Native enforcement](0012-native-backend-safety-contract.md) checks the actual filesystem object or socket address.
+- [Policy](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md) owns path patterns, normalized domains and access decisions.
+- [Configuration](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md) resolves profiles and keeps source locations.
+- [Composition](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md) intersects filesystem, environment and network constraints.
+- [Backend preparation](https://github.com/m62624/cageforge/blob/main/specs/0011-backend-api-contract.md) checks capabilities against both layers.
+- [Native enforcement](https://github.com/m62624/cageforge/blob/main/specs/0012-native-backend-safety-contract.md) checks the actual filesystem object or socket address.
 
 Public accessors can have downstream callers outside this workspace.
 When changing a constructor, review every builder, adapter and deserialization
@@ -52,7 +52,7 @@ Import public errors from the owning crate root. Each crate that defines
 public errors groups them in a private `error` module. A large module can
 separate domains such as network, setup or transport. Keep a private
 operation failure next to the code that interprets it. Preserve the
-typed source when adding context. The [reporting contract](0026-structured-configuration-diagnostics.md)
+typed source when adding context. The [reporting contract](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md)
 defines which information may cross an adapter boundary.
 
 ## Design provenance

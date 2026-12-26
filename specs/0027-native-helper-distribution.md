@@ -101,13 +101,13 @@ dependency enables embedding.
 | Published sources | `build_from_source()?` | Cargo and the target toolchain |
 | Trusted checkout | `source(root).build_from_source()?` | Workspace root containing `Cargo.lock` |
 
-Give the returned set to `Cageforge::builder().helpers(&set)` or to the
+Give the returned set to `Sandbox::builder().helpers(&set)` or to the
 native backend configuration with `with_helpers(&set)?`. A custom directory
-only affects calls that use the set. See the [directory example](../crates/cageforge/examples/helpers.rs).
+only affects calls that use the set. See the [directory example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/helpers.rs).
 
 For a local build, save `set.manifest()?` independently at build time.
 On a later run use `directory(path).trusted_manifest(bytes).resolve()?`
-with those trusted bytes. See [trust and recovery](#trust-and-recovery).
+with those trusted bytes. See [trust and recovery](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#trust-and-recovery).
 
 On Windows, select the pair with `WindowsSetupConfig::new().with_helpers(&set)?`
 before installation. Keep the same trusted configuration for verification
@@ -214,10 +214,10 @@ protected installed copies before use. Only explicit setup can change the
 owner's Windows installation. Removing a cache must preserve an independently
 trusted path to uninstall. MSI owns its application files separately.
 
-See [Linux](0014-linux-backend-implementation.md),
-[Bubblewrap](0015-bundled-bubblewrap.md),
-[Windows](0016-windows-backend-implementation.md) and
-[macOS](0017-macos-backend-implementation.md).
+See [Linux](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md),
+[Bubblewrap](https://github.com/m62624/cageforge/blob/main/specs/0015-bundled-bubblewrap.md),
+[Windows](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md) and
+[macOS](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md).
 
 ## Publication
 

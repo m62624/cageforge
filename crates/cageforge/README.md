@@ -9,7 +9,7 @@ Run a program in a native sandbox from Rust with [Cageforge](https://github.com/
 
 Add [cageforge](https://crates.io/crates/cageforge) to your application with `cargo add cageforge`.
 The default features include the [native helpers](https://github.com/m62624/cageforge/blob/main/INSTALL.md#native-helpers).
-On Windows, [check setup](#check-windows-setup) before you use ACL or MXC Proxy.
+On Windows, [check setup](https://docs.rs/cageforge/latest/cageforge/#check-windows-setup) before you use ACL or MXC Proxy.
 
 Start in the directory with [job.log](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log).
 The command can read the directory. It cannot change the files or use the network.
@@ -77,7 +77,8 @@ On Windows, [check the network and socket requirements](https://docs.rs/cageforg
 
 ## Approve more access
 
-Use an `on-demand` policy. Ask the user before calling `approve`.
+Set `.approval(PermissionMode::OnDemand)` on the builder before `build()`.
+Ask the user before calling `approve`. This example changes one session.
 
 ```rust,no_run
 use cageforge::{Access, GrantAuthority, PermissionScope, RunError, Session};
@@ -95,7 +96,7 @@ fn allow_reports(session: &Session, host: &GrantAuthority, reports: &std::path::
 If a service reports access denied, it keeps its original rights, even if it retries.
 After `extend` succeeds, stop the service when safe and start it again with
 `session.command(...)`. Children of the old process keep the old rights too.
-Cageforge does not repeat failed work. For [one command](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md), use `command.request()`.
+Cageforge does not repeat failed work. For [one command](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approve-one-command), use `command.request()` and `PermissionScope::Launch`.
 
 ### Review each command before it starts
 
@@ -298,7 +299,8 @@ assert!(result.status.success());
 ### Load a log profile
 
 For [log.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml), enable the `config` feature.
-Use `Cageforge::from_file("log.toml")?.profile("errors")?` to make the runtime.
+Use `Cageforge::from_file("log.toml")?.default_profile()?` to load `errors`.
+On Windows, this file selects ACL. Call `ensure_setup(WindowsBackendMode::Acl, false)?`.
 The [profile example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs) shows how to inspect the selected command.
 
 ## Unified execution API

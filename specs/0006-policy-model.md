@@ -8,11 +8,11 @@ A `SandboxPolicy` describes requested filesystem and network access before the h
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-policy/filesystem.rs`](../crates/cageforge-policy/src/filesystem.rs) | Filesystem decisions |
-| [`cageforge-policy/network/domain.rs`](../crates/cageforge-policy/src/network/domain.rs) | Host and port parsing |
-| [`cageforge-policy/network.rs`](../crates/cageforge-policy/src/network.rs) | Rules and resolved targets |
-| [`cageforge-policy/local_ipc.rs`](../crates/cageforge-policy/src/local_ipc.rs) | Local endpoints and pipe modes |
-| [`cageforge-policy/error.rs`](../crates/cageforge-policy/src/error.rs) | Policy construction and evaluation failures |
+| [`cageforge-policy/filesystem.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy/src/filesystem.rs) | Filesystem decisions |
+| [`cageforge-policy/network/domain.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy/src/network/domain.rs) | Host and port parsing |
+| [`cageforge-policy/network.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy/src/network.rs) | Rules and resolved targets |
+| [`cageforge-policy/local_ipc.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy/src/local_ipc.rs) | Local endpoints and pipe modes |
+| [`cageforge-policy/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy/src/error.rs) | Policy construction and evaluation failures |
 
 ## Checking access
 
@@ -126,7 +126,7 @@ dangerous request.
 - Linux and macOS support explicit absolute Unix-socket paths. On Windows,
   `WindowsNamedPipeMode` selects the policy for all local named pipes. Windows
   profile resolution rejects an explicit `named_pipes` field, including an empty
-  list. See the [local IPC contract](0023-local-ipc-capability.md).
+  list. See the [local IPC contract](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md).
 - Resolved domain targets use `LocalNetworkAccess::Deny` by default. Backends
   pass all DNS results to the typed resolved-target query; empty resolution and
   any non-public result are denied for ordinary hostnames even when the

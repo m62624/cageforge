@@ -6,7 +6,7 @@ A file can contain several profiles. Use a file from a trusted source.
 
 ## Search a log
 
-Use the directory from the [first CLI example](https://github.com/m62624/cageforge#start-with-the-cli).
+Use the directory from the [first CLI example](https://github.com/m62624/cageforge/blob/main/README.md#start-with-the-cli).
 If you start here, create an empty directory. Save these three lines as `job.log` in that directory.
 
 ```text
@@ -17,7 +17,9 @@ stop
 
 Save [log.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml) in the same directory.
 Use the **Raw** button on GitHub to get the file contents.
-On Windows, check the path to `findstr.exe` and the [pipe setting](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#first-launch-and-local-ipc).
+On Windows, this profile selects ACL to close standard input. Check the path to
+`findstr.exe` and the [pipe setting](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#first-launch-and-local-ipc).
+If ACL is missing, run `cageforge-cli setup install --windows-backend acl`.
 Open a terminal in the directory.
 
 ```sh
@@ -70,7 +72,7 @@ Set `temp = "private"` under `filesystem` for isolated writable storage.
 Programs can find it through `TEMP`, `TMP` or `TMPDIR`.
 A tool that ignores these variables might need `{ path = "/tmp", access = "read-write" }` instead.
 That rule also exposes other files in the shared directory.
-See [private-temp.toml](private-temp.toml). The example uses ACL on Windows.
+See [private-temp.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/private-temp.toml). The example uses ACL on Windows.
 MXC requires `unix_socket_mode = "enabled"` for any writable path, including private temp.
 Use ACL for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
 The IP network can stay disabled.
@@ -202,6 +204,6 @@ See [approval scopes](https://github.com/m62624/cageforge/blob/main/specs/0025-d
 
 ## Use the profile in an application
 
-Continue with [Rust](https://docs.rs/cageforge/latest/cageforge/#reuse-a-policy), [Python](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/README.md)
+Continue with [Rust](https://docs.rs/cageforge/latest/cageforge/#run-a-command), [Python](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/README.md)
 or [Java and Kotlin](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/README.md).
 For all fields, use `cageforge-cli schema` or the [configuration reference](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md).

@@ -120,7 +120,8 @@ cageforge-cli run --config network.toml --profile mxc-proxy -- "$system\curl.exe
 ## Use a TOML file
 
 Follow the [TOML guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log)
-to run a search with `job.log` and `log.toml`.
+to run a search with `job.log` and `log.toml`. On Windows this profile needs
+`cageforge-cli setup install --windows-backend acl` if ACL is missing.
 For other tasks, choose a [sample profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md).
 Use only files you trust.
 
@@ -141,7 +142,7 @@ The CLI reads the file on each invocation.
 
 ## Inspect and export profiles
 
-On Windows, use PowerShell 7 to write `base.toml` in UTF-8.
+The CLI does not select a template automatically. On Windows, use PowerShell 7 to write UTF-8.
 
 ```sh
 cageforge-cli profile list
@@ -224,6 +225,15 @@ For an on-demand profile, add `--request-read PATH`, `--request-read-write PATH`
 or `--request-net DOMAIN` to one command. Use `--reason TEXT` for an optional
 explanation. Review the result with `check` or `explain`. The `--approve` flag
 covers only the base preflight. Extra access requires a separate decision.
+
+To preview a request, save [permission-on-demand.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml)
+in the project. Set `REPORT` to an existing file outside the project.
+
+```sh
+cageforge-cli explain --config permission-on-demand.toml --request-read "$REPORT" -- /bin/cat "$REPORT"
+```
+
+On Linux or macOS, replace `explain` with `run` to review and run the command.
 
 Use `cageforge-cli permissions list` to find a saved grant.
 Use `cageforge-cli permissions revoke --id GRANT_ID` to remove it for future launches.

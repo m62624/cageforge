@@ -8,15 +8,18 @@ Run a [Cageforge](https://github.com/m62624/cageforge) profile from Java or Kotl
 ## Install
 
 Use JDK 17 or later. Add the [Maven Central package](https://central.sonatype.com/artifact/io.github.m62624/cageforge-java)
-to your Gradle build. For the Kotlin DSL, use these entries in `build.gradle.kts`.
+to your Gradle build. Set `cageforgeVersion` in `gradle.properties` to the
+release that matches this guide. In `build.gradle.kts`, use the Kotlin DSL.
 
 ```kotlin
 repositories {
     mavenCentral()
 }
 
+val cageforgeVersion: String by project
+
 dependencies {
-    implementation("io.github.m62624:cageforge-java:0.15.0")
+    implementation("io.github.m62624:cageforge-java:$cageforgeVersion")
 }
 ```
 
@@ -29,7 +32,7 @@ Use the ACL profile for Proxy with private temp. See [Windows backend compatibil
 
 ## Check Windows setup
 
-`WindowsSetup.status()` now returns a read-only snapshot. Use `getState()` in Java or `state` in Kotlin for the previous enum value.
+`WindowsSetup.status()` reads the installation state without changing it.
 Auto selects MXC when available.
 ACL always needs [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
 MXC needs it only for Proxy. Pass the same backend as your profile.
@@ -63,9 +66,11 @@ Use `true` for Proxy. In Kotlin, read the same fields as properties.
 import ai.cageforge.WindowsBackendMode
 import ai.cageforge.WindowsSetup
 
-val status = WindowsSetup.status(WindowsBackendMode.AUTO, usesProxy = true)
-println(status.selectedBackend)
-println(status.installedBackends)
+fun showSetup() {
+    val status = WindowsSetup.status(WindowsBackendMode.AUTO, usesProxy = true)
+    println(status.selectedBackend)
+    println(status.installedBackends)
+}
 ```
 
 A ready installation can lack the selected backend. To prepare both, call
@@ -79,8 +84,9 @@ once with the user's approval. No prior uninstall is required.
 ## Run a profile from Java
 
 Prepare [log.toml and job.log](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log).
-Run the application in that directory.
-`fromTomlFile` uses the directory that contains the file as the default workspace.
+Run the application in that directory. On Windows, `log.toml` selects ACL.
+Use `Installer.ensureSetup(WindowsBackendMode.ACL, false)` before launch.
+`fromTomlFile` resolves relative paths against the file's parent. The profile grants read access.
 
 ```java
 import ai.cageforge.Cageforge;
@@ -106,9 +112,9 @@ Expect `2:error: missing input`. The program uses the Java `Process` API.
 For large jobs, read both output streams concurrently.
 If you use `SandboxProcess.waitForAsync`, [cancelling the future](https://github.com/m62624/cageforge/blob/main/specs/0020-cageforge-java-binding.md#concurrency-and-lifecycle) terminates the process tree.
 
-## Select the workspace in Kotlin
+## Set the path base in Kotlin
 
-Set the working directory explicitly when you store the profile elsewhere.
+Set the path base explicitly when you store the profile elsewhere.
 Check the same text that you pass to the runtime.
 
 ```kotlin
@@ -136,9 +142,12 @@ Keep [approval decisions](https://github.com/m62624/cageforge/blob/main/specs/00
 
 ## Approve access in Java or Kotlin
 
-Use an `on-demand` profile. Show the request to the user before approval.
+Open a session with [on-demand approval](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml).
+Set `reports` to the directory the user can approve.
+Import `Access`, `PermissionApprover` and `PermissionScope` from `ai.cageforge`.
 
 ```java
+var host = new PermissionApprover();
 try (var request = session.request().path(reports, Access.READ).build()) {
     if (confirm(request)) {
         try (var grant = host.approve(request, PermissionScope.SESSION)) {
@@ -148,7 +157,7 @@ try (var request = session.request().path(reports, Access.READ).build()) {
 }
 ```
 
-Here `host` is a `PermissionApprover`. The application supplies `confirm`.
+The application supplies `confirm`.
 If a service reported access denied, a retry in that service still fails.
 After `extend` succeeds, stop the service when safe and start it again with
 `session.launch(argv)`. A child started by the old service keeps the old rights.
@@ -156,7 +165,9 @@ Use `request.getReviewJson()` to show the current and proposed rights.
 For a command, check `request.getArgv()` separately. Keep both views out of logs.
 
 To approve only one new command, use `session.command(argv).request()`
-and `PermissionScope.LAUNCH`.
+and `PermissionScope.LAUNCH`. Pass the grant to `request.run(grant)`.
+For a command, `request.canRemember()` checks the executable identity.
+The profile limits the scope. Read `grant.getScope()` before launch (`grant.scope` in Kotlin).
 
 ## Select paths
 
@@ -171,7 +182,8 @@ var policy = Cageforge.builder()
 System.out.println(Cageforge.profileDescription(policy));
 ```
 
-Import the types from `ai.cageforge`. Call `build()` to open the sandbox directly.
+Import `java.nio.file.Path` and the policy types from `ai.cageforge`.
+Call `build()` to open the sandbox directly.
 On Windows, use `windowsOsPipes()` if you accept OS pipe permissions.
 Offline writes with sockets disabled require `windowsBackend(WindowsBackendMode.ACL)`.
 A session shares one private directory. OneShot gets a new directory.

@@ -11,11 +11,11 @@ to the backend.
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-policy-compose/compose.rs`](../crates/cageforge-policy-compose/src/compose.rs) | Intersection and validation |
-| [`cageforge-policy-compose/context.rs`](../crates/cageforge-policy-compose/src/context.rs) | Runtime roots |
-| [`cageforge-policy-compose/environment.rs`](../crates/cageforge-policy-compose/src/environment.rs) | Environment narrowing |
-| [`cageforge-policy-compose/lowering.rs`](../crates/cageforge-policy-compose/src/lowering.rs) | Backend views |
-| [`cageforge-policy-compose/error.rs`](../crates/cageforge-policy-compose/src/error.rs) | Composition failures |
+| [`cageforge-policy-compose/compose.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy-compose/src/compose.rs) | Intersection and validation |
+| [`cageforge-policy-compose/context.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy-compose/src/context.rs) | Runtime roots |
+| [`cageforge-policy-compose/environment.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy-compose/src/environment.rs) | Environment narrowing |
+| [`cageforge-policy-compose/lowering.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy-compose/src/lowering.rs) | Backend views |
+| [`cageforge-policy-compose/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy-compose/src/error.rs) | Composition failures |
 
 ## Composition contract
 

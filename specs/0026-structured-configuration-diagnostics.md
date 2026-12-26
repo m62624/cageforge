@@ -8,11 +8,11 @@ Structured reports describe public failures from profile loading through process
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-backend-api/report.rs`](../crates/cageforge-backend-api/src/report.rs) | Versioned report |
-| [`cageforge-backend-api/trace.rs`](../crates/cageforge-backend-api/src/trace.rs) | Trace events and limits |
-| [`cageforge-config/diagnostics.rs`](../crates/cageforge-config/src/diagnostics.rs) | Source evidence |
-| [`cageforge/journal.rs`](../crates/cageforge/src/journal.rs) | Live JSONL delivery |
-| [`cageforge-cli/presentation.rs`](../crates/cageforge-cli/src/presentation.rs) | Human and JSON rendering |
+| [`cageforge-backend-api/report.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/src/report.rs) | Versioned report |
+| [`cageforge-backend-api/trace.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/src/trace.rs) | Trace events and limits |
+| [`cageforge-config/diagnostics.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/diagnostics.rs) | Source evidence |
+| [`cageforge/journal.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/journal.rs) | Live JSONL delivery |
+| [`cageforge-cli/presentation.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/presentation.rs) | Human and JSON rendering |
 
 ## Reading a failure
 
@@ -48,8 +48,8 @@ running. For a separate final report, use `--diagnostic-trace=full` with
 
 On Linux, supervised commands can report file opens and socket calls.
 On macOS, the system log can report Seatbelt denials. A successful open
-does not produce a denial. See [trace coverage](#trace-contract) for
-collection limits and [Windows auditing](#windows-diagnostic-auditing)
+does not produce a denial. See [trace coverage](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#trace-contract) for
+collection limits and [Windows auditing](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing)
 for file and connection evidence.
 
 ## Windows diagnostic auditing
@@ -163,7 +163,7 @@ In either event lookup, `win32_error` indicates a query failure. Check
 `additional_records` for results beyond the 32-record limit. Protocol 6 is
 TCP and protocol 17 is UDP. The filter ID alone cannot identify a Cageforge
 rule. See the
-[trace contract](#trace-contract) for timing and attribution.
+[trace contract](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#trace-contract) for timing and attribution.
 
 The system access control list (SACL) on the file must match the sandbox
 account, access type and outcome. If a denied open is missing, verify
@@ -254,7 +254,7 @@ the backend. The portable runtime report is available without the optional
 config feature. The existing `ConfigDiagnostic::to_json()` shape is unchanged.
 
 The public report uses the following version-one envelope. The
-[diagnostic code registry](../crates/cageforge-backend-api/diagnostic-codes.md)
+[diagnostic code registry](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/diagnostic-codes.md)
 documents codes, category, producing stage, and supported optional fields. The
 registry defines the meaning of existing and new codes. Existing code strings
 retain their meaning. Bindings accept unknown detailed codes and future optional fields.
@@ -354,13 +354,13 @@ Human display remains usable for an uncaught exception. Panics, opaque
 string-only conversion, raw stderr, sentinel success values and
 locale-dependent parsing are not part of the FFI error protocol.
 
-The [Windows command policy](0023-local-ipc-capability.md#windows-command-policy)
+The [Windows command policy](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#windows-command-policy)
 specifies the diagnostic code and owner guidance for that platform's
 unsupported strict launch.
 
 ## Trace contract
 
-See [live logging](#recording-a-live-trace) and [Windows audit settings](#windows-diagnostic-auditing).
+See [live logging](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#recording-a-live-trace) and [Windows audit settings](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing).
 
 Ordinary reports may include a short causal chain. Detailed tracing is
 explicit opt-in through the library API or CLI `--diagnostic-trace`.
@@ -451,7 +451,7 @@ result is preserved if the diagnostic sink fails.
 
 ## Diagnostic scope
 
-The [capability diagnostic matrix](../crates/cageforge-backend-api/capability-diagnostic-matrix.md)
+The [capability diagnostic matrix](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/capability-diagnostic-matrix.md)
 defines the portable negotiation contract for each `BackendCapability`,
 including unsupported combinations and capabilities delegated to an external
 owner. An unsupported operation has an explicit classification; absence
@@ -479,4 +479,4 @@ untrusted sets, integrity errors, incompatible versions and targets, interrupted
 updates and acquisition failures. Report the preparation stage. Human hints
 may include the matching release URL or an explicit repair command.
 Machine-readable diagnostics retain the typed failure.
-See the [resource lifecycle](0027-native-helper-distribution.md).
+See the [resource lifecycle](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).

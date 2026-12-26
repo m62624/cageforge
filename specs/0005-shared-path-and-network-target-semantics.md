@@ -2,7 +2,7 @@
 
 Use a lexical path key to compare declarations without touching the
 filesystem. Use a resolved target to carry one DNS result set to the
-connection. The [native backend](0012-native-backend-safety-contract.md)
+connection. The [native backend](https://github.com/m62624/cageforge/blob/main/specs/0012-native-backend-safety-contract.md)
 must still check the object or address it actually uses.
 
 - Validate paths before normalization. Preserve native encodings.
@@ -11,11 +11,11 @@ must still check the object or address it actually uses.
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-path/native.rs`](../crates/cageforge-path/src/native.rs) | Host-specific path identity |
-| [`cageforge-policy/path.rs`](../crates/cageforge-policy/src/path.rs) | Selectors and patterns |
-| [`cageforge-policy/network.rs`](../crates/cageforge-policy/src/network.rs) | Address authorization |
-| [`cageforge-network-proxy/connect.rs`](../crates/cageforge-network-proxy/src/connect.rs) | Connection handoff |
-| [`cageforge-path/error.rs`](../crates/cageforge-path/src/error.rs) | Invalid lexical paths |
+| [`cageforge-path/native.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-path/src/native.rs) | Host-specific path identity |
+| [`cageforge-policy/path.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy/src/path.rs) | Selectors and patterns |
+| [`cageforge-policy/network.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy/src/network.rs) | Address authorization |
+| [`cageforge-network-proxy/connect.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-network-proxy/src/connect.rs) | Connection handoff |
+| [`cageforge-path/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-path/src/error.rs) | Invalid lexical paths |
 
 ## Shared path contract
 
@@ -30,7 +30,7 @@ must still check the object or address it actually uses.
 callers do not have to rely on a separate validation call to prevent a lexical
 escape from satisfying prefix containment. An empty or `.` relative root may
 contain relative descendants but never an absolute or drive-qualified path.
-The frozen Codex baseline recorded in [UPSTREAM.md](../UPSTREAM.md) commonly
+The frozen Codex baseline recorded in [UPSTREAM.md](https://github.com/m62624/cageforge/blob/main/UPSTREAM.md) commonly
 pairs ordinary path-prefix operations with validation or canonicalization at
 its call sites; Cageforge places this invariant in the reusable shared helper.
 

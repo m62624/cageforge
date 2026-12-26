@@ -39,7 +39,7 @@ fn main() -> Result<(), ConfigError> {
 
 Save [log.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml) in your working directory.
 Use [cageforge-permissions](https://crates.io/crates/cageforge-permissions) for `PlatformId`.
-This example checks both variants on the same computer.
+This example checks all three systems on the same computer.
 
 ```rust,no_run
 use cageforge_config::Config;

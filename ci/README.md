@@ -36,7 +36,10 @@ For published packages, follow the [installation guide](https://github.com/m6262
 ## Check a change locally
 
 Run these commands from the repository root.
-The first two check links and the offline manual. The other commands test CI decisions in temporary repositories.
+The first two check links and the offline manual. Use absolute URLs.
+Link crate names to crates.io, Rust API examples to docs.rs and project
+files to GitHub on `main`. The link check reads the local files and headings.
+The other commands test CI decisions in temporary repositories.
 
 ```sh
 python3 ci/checks/check-links.py
@@ -47,14 +50,14 @@ python3 ci/routing/test-artifacts.py
 ```
 
 The common component job runs the helper tests after preparing the native
-archive. For each test binary, [the group check](checks/test-ignored-group.sh)
+archive. For each test binary, [the group check](https://github.com/m62624/cageforge/blob/main/ci/checks/test-ignored-group.sh)
 lists the ignored tests with the same Cargo features and filter used for the
 run. The selection must be nonempty and every selected test must pass.
 New tests matching `helpers::` join their group automatically on supported targets.
 
 The Windows 11 ARM64 job requires MXC in the all-features run. Before ACL
 setup, it checks the selected backend and runs every ignored `windows_mxc::`
-test in the [launch suite](../crates/cageforge/tests/launch/windows_mxc.rs).
+test in the [launch suite](https://github.com/m62624/cageforge/blob/main/crates/cageforge/tests/launch/windows_mxc.rs).
 An unavailable MXC backend or an empty test group fails this step.
 After setup, `windows_network::` tests the facade and native profiles.
 The CLI checks the [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) rules
@@ -63,11 +66,11 @@ For the argument tests, set `CAGEFORGE_WINDOWS_TEST_FIXTURE` to the built
 `cageforge-windows-test-fixture.exe`. The child reports its arguments
 directly to the test through stdout.
 
-Windows Server 2025 runs the offline [network profile](../crates/cageforge-config/examples/runnable/windows/network.toml)
+Windows Server 2025 runs the offline [network profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml)
 with ACL. After setup, Windows 11 ARM64 runs the same file through the CLI,
 the Rust facade and the Windows backend. A local HTTP server checks allowed requests.
 The CLI also checks offline denial and rejected proxy destinations.
-[The example suite](cli/config-examples.py) fails for an untested TOML file.
+[The example suite](https://github.com/m62624/cageforge/blob/main/ci/cli/config-examples.py) fails for an untested TOML file.
 Build, local IPC, on-demand approval and the macOS runtime use dedicated native tests.
 
 To inspect the log profile without running its command, use the Rust example.

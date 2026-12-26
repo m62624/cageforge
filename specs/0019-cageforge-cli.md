@@ -8,13 +8,13 @@
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-cli/cli.rs`](../crates/cageforge-cli/src/cli.rs) | Argument model |
-| [`cageforge-cli/execution.rs`](../crates/cageforge-cli/src/execution.rs) | Command dispatch |
-| [`cageforge-cli/inspection.rs`](../crates/cageforge-cli/src/inspection.rs) | Built-in selection, policy preview and host checks |
-| [`cageforge-cli/presentation.rs`](../crates/cageforge-cli/src/presentation.rs) | Output and exit diagnostics |
-| [`cageforge-cli/main.rs`](../crates/cageforge-cli/src/main.rs) | Binary entry point |
-| [`cageforge-cli/manual.rs`](../crates/cageforge-cli/src/manual.rs) | Offline text and man output |
-| [`cageforge-cli/error.rs`](../crates/cageforge-cli/src/error.rs) | Command errors and usage reports |
+| [`cageforge-cli/cli.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/cli.rs) | Argument model |
+| [`cageforge-cli/execution.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/execution.rs) | Command dispatch |
+| [`cageforge-cli/inspection.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/inspection.rs) | Built-in selection, policy preview and host checks |
+| [`cageforge-cli/presentation.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/presentation.rs) | Output and exit diagnostics |
+| [`cageforge-cli/main.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/main.rs) | Binary entry point |
+| [`cageforge-cli/manual.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/manual.rs) | Offline text and man output |
+| [`cageforge-cli/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/error.rs) | Command errors and usage reports |
 
 See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
 
@@ -31,23 +31,23 @@ Use a trusted file and an explicit command together as follows.
 cageforge-cli run --config cageforge.toml --profile isolated -- untrusted-program --safe-mode
 ```
 
-See [profile selection](0009-config-model.md#choosing-a-profile) and
-[argument handling](0008-command-model.md#program-and-arguments). Each run
+See [profile selection](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#choosing-a-profile) and
+[argument handling](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#program-and-arguments). Each run
 creates a new sandbox around the program and all descendants. It does not
 affect unrelated processes.
 
 ### Built-in profiles
 
-Use `cageforge-cli profile list` to list the templates.
-Use `profile show NAME` to inspect one. Use `profile export NAME` to copy its TOML.
-Select the exported file with `--config FILE`.
+The CLI selects no template by default. Use `cageforge-cli profile list`
+to list templates, `profile show NAME` to inspect one and `profile export NAME`
+to copy its TOML. Select the exported file with `--config FILE`.
 
 Use `--read PATH`, `--read-write PATH` and `--deny PATH` for inline rules.
 Each option takes one path. Repeat an option to select more paths.
 A deny also blocks descendants. The launch directory and command arguments grant no access.
 Use `--read .` to read the launch directory. A grant cannot cover a volume root.
 
-`--system standard` selects common system tools. Use `--system minimal` for fewer paths.
+`--system standard` is the default. Use `--system minimal` for fewer paths.
 Use repeated `--system-path PATH` options instead to set your own absolute read-only paths.
 Use `--temp private` for a new temporary directory. The command receives `TEMP`, `TMP` and `TMPDIR`.
 
@@ -108,11 +108,11 @@ Each invocation starts one command.
 The CLI honors explicit `stdin = "null"` in the resolved command, including
 an inherited value or platform override. With `inherit`, `pipe` or no setting,
 it connects the child to CLI stdin. The CLI always connects both output
-streams to its own. See [stream modes](0008-command-model.md#program-and-arguments).
+streams to its own. See [stream modes](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#program-and-arguments).
 
 ### Platform overlays
 
-See [local IPC](0023-local-ipc-capability.md) for Unix socket rules and
+See [local IPC](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md) for Unix socket rules and
 Windows pipe modes. An explicit pipe list fails resolution on Windows.
 
 ### Diagnostic options
@@ -148,7 +148,7 @@ Global options precede the child argument boundary. Launch warnings appear
 once before spawn and use the selected destination. JSON warnings contain
 `severity`, `code` and `message`. Preflight questions require terminal stdin
 and stderr. Helpers and system prompts keep their own routing. See
-[diagnostics](0026-structured-configuration-diagnostics.md) for details.
+[diagnostics](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md) for details.
 
 ## Offline manual
 
@@ -165,21 +165,21 @@ The man formatter selects the layout when it displays the page.
 After editing a source section, run `python3 ci/cli/cli-manual.py --write`. The default check rejects
 missing, duplicated or stale sections.
 
-[The generator](../ci/cli/cli-manual.py) selects the following sources.
+[The generator](https://github.com/m62624/cageforge/blob/main/ci/cli/cli-manual.py) selects the following sources.
 Each platform receives only its own first-run instructions, IPC rules
 and locations for saved grants.
 
 | Manual topic | Contract |
 | --- | --- |
-| Profiles, arguments, access | [Selection](0009-config-model.md#choosing-a-profile), [argv](0008-command-model.md#program-and-arguments), [access](0006-policy-model.md#checking-access) |
-| Templates and inspection | [Built-in profiles](#built-in-profiles), [inspecting a launch](#inspecting-a-launch) |
-| First run | [Linux](0014-linux-backend-implementation.md#first-run), [macOS](0017-macos-backend-implementation.md#first-run), [Windows](0016-windows-backend-implementation.md#first-run) |
-| Local services | [Linux sockets](0023-local-ipc-capability.md#linux-sockets), [macOS sockets](0023-local-ipc-capability.md#macos-sockets), [Windows pipes](0023-local-ipc-capability.md#windows-pipes) |
-| macOS executable roots | [Loading programs](0024-macos-executable-runtime-roots.md#loading-programs) |
-| Permission requests and storage | [Approval](#approval), [grants](0022-permission-store-management.md#cli-grants), [Linux](0022-permission-store-management.md#linux-store), [macOS](0022-permission-store-management.md#macos-store), [Windows](0022-permission-store-management.md#windows-store) |
-| Reports and failures | [Diagnostics](#diagnostic-options), [troubleshooting](0026-structured-configuration-diagnostics.md#reading-a-failure) |
-| Windows auditing | [Setup](0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing), [files](0026-structured-configuration-diagnostics.md#windows-file-access-auditing), [connections](0026-structured-configuration-diagnostics.md#outbound-connection-denials), [results](0026-structured-configuration-diagnostics.md#checking-windows-audit-results) |
-| Limits and status | [Resource limits](#resource-and-compatibility-boundary), [exit status](#exit-status) |
+| Profiles, arguments, access | [Selection](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#choosing-a-profile), [argv](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#program-and-arguments), [access](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#checking-access) |
+| Templates and inspection | [Built-in profiles](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#built-in-profiles), [inspecting a launch](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#inspecting-a-launch) |
+| First run | [Linux](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#first-run), [macOS](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md#first-run), [Windows](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#first-run) |
+| Local services | [Linux sockets](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#linux-sockets), [macOS sockets](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#macos-sockets), [Windows pipes](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#windows-pipes) |
+| macOS executable roots | [Loading programs](https://github.com/m62624/cageforge/blob/main/specs/0024-macos-executable-runtime-roots.md#loading-programs) |
+| Permission requests and storage | [Approval](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#approval), [grants](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#cli-grants), [Linux](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#linux-store), [macOS](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#macos-store), [Windows](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#windows-store) |
+| Reports and failures | [Diagnostics](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#diagnostic-options), [troubleshooting](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#reading-a-failure) |
+| Windows auditing | [Setup](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing), [files](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#windows-file-access-auditing), [connections](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#outbound-connection-denials), [results](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#checking-windows-audit-results) |
+| Limits and status | [Resource limits](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#resource-and-compatibility-boundary), [exit status](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#exit-status) |
 
 Code that matches on `cageforge_cli::Command` handles the
 `Command::Manual { format }` variant or delegates the command to `execute`.
@@ -232,7 +232,7 @@ embedding helpers return an eight-bit status for compatibility.
 ## Platform setup
 
 Only Windows has a `setup` command. See the [Windows
-requirements](0016-windows-backend-implementation.md#first-run) for
+requirements](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#first-run) for
 provisioning and removal.
 
 ## Resource and compatibility boundary
@@ -267,7 +267,7 @@ to the new base. That combination requires full CI. An equal or newer
 workspace version ends synchronization without a downgrade. The published
 tag stays on the original candidate.
 
-The [sync check](../ci/release/release-sync.py) can reuse the completed release
+The [sync check](https://github.com/m62624/cageforge/blob/main/ci/release/release-sync.py) can reuse the completed release
 checks for a same-repository release PR and the resulting push to `main`.
 The release must be public, its publication job must identify the tagged
 candidate, and the candidate's single parent must be the unchanged base.
@@ -297,10 +297,10 @@ architecture. Each artifact name includes its target triple. Normal feature
 work does not bump workspace or protocol versions; release preparation owns
 deliberate version changes.
 
-The [packaging workflow](../.github/workflows/cli-packages.yml) builds the
+The [packaging workflow](https://github.com/m62624/cageforge/blob/main/.github/workflows/cli-packages.yml) builds the
 same local and global artifacts on packaging PRs and release tags. PR builds
 wait for the selected lint and test jobs. Only the [tagged release
-workflow](../.github/workflows/bin-release.yml) may publish. Before publishing, verify the
+workflow](https://github.com/m62624/cageforge/blob/main/.github/workflows/bin-release.yml) may publish. Before publishing, verify the
 downloaded files against the original plan, per-artifact checksums and
 `sha256.sum`.
 
@@ -322,9 +322,9 @@ The CLI prepares its embedded pair unless an explicit helper directory is select
 `setup install` step stages the two helpers under
 `%ProgramData%\Cageforge\windows-sandbox\<owner-key>\bin` by default.
 The default install follows the host. Use `--windows-backend mxc`, `acl` or `both`
-to add components. See [setup selection](0016-windows-backend-implementation.md#windows-setup-selection)
-and [ACL warnings](0016-windows-backend-implementation.md#windows-acl-warnings).
-Follow the [Windows resource and owner checks](0016-windows-backend-implementation.md#owner-setup).
+to add components. See [setup selection](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection)
+and [ACL warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
+Follow the [Windows resource and owner checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#owner-setup).
 Run `setup uninstall` before removing the application files.
 For default Windows removal, append recovery advice to the human diagnostic
 after any trace. Suggest verifying the CLI source and running
@@ -378,7 +378,7 @@ Use typed helper failures and the selected resource location to append
 actionable guidance to human diagnostics after any trace. Preserve JSON
 and exit status. Distinguish the default cache, user-selected sources and
 protected Windows installation. Never silently replace existing files,
-download or elevate. See the [resource lifecycle](0027-native-helper-distribution.md).
+download or elevate. See the [resource lifecycle](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).
 
 ## Session lifecycle
 

@@ -12,28 +12,31 @@
 
 | File or module | Responsibility |
 | --- | --- |
-| [`cageforge-config/model.rs`](../crates/cageforge-config/src/model.rs) | TOML input |
-| [`cageforge-config/merge.rs`](../crates/cageforge-config/src/merge.rs) | Canonical merge |
-| [`cageforge-config/resolve.rs`](../crates/cageforge-config/src/resolve.rs) | Profile and source context |
-| [`cageforge-config/resolve/validation.rs`](../crates/cageforge-config/src/resolve/validation.rs) | Validation |
-| [`cageforge-config/schema.rs`](../crates/cageforge-config/src/schema.rs) | JSON Schema |
-| [`cageforge-config/error.rs`](../crates/cageforge-config/src/error.rs) | Typed failures and source context |
+| [`cageforge-config/model.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/model.rs) | TOML input |
+| [`cageforge-config/merge.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/merge.rs) | Canonical merge |
+| [`cageforge-config/resolve.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/resolve.rs) | Profile and source context |
+| [`cageforge-config/resolve/validation.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/resolve/validation.rs) | Validation |
+| [`cageforge-config/schema.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/schema.rs) | JSON Schema |
+| [`cageforge-config/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/error.rs) | Typed failures and source context |
 
 See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
 
 ## Choosing a profile
 
-The default command can read standard system files. Grant project paths explicitly.
+With no configuration, the CLI uses standard system paths and disables IP access.
+No template is active. Grant project paths explicitly.
 Use `cageforge-cli profile list` to see the available templates.
 Use `cageforge-cli profile export read-only` to print one as TOML.
 The CLI never searches the project for configuration files.
 
 Point `--config PATH` at a trusted TOML file. You can set `CAGEFORGE_CONFIG`
-instead. A command-line path takes priority. Select a profile inside the file with `--profile NAME`. If you omit the profile name, the file
-must set `default_profile`.
+instead. A command-line path takes priority. Use `--profile NAME` to override
+`default_profile`. If both are absent, `explain` lists the profiles.
+`check` and `run` require a selection.
 
-A file supplies the entire policy. You cannot combine it with additional paths, network destinations or environment overrides on the
-command line. This also applies when `CAGEFORGE_CONFIG` selects the file.
+A file supplies the base policy. Do not combine it with inline path,
+network or environment rules. For extra access, use an on-demand profile
+and request approval for one command.
 
 Use `cageforge-cli schema` to get the JSON Schema for your installed version.
 Check field names against it. A matching schema does not guarantee that
@@ -69,7 +72,7 @@ Use `temp = "private"` for private temporary storage. The default is `disabled`.
 A profile can have a one-line `description` with at most 160 Unicode scalar values. Control characters are invalid.
 
 macOS runtime mapping is an additional explicit `runtime.executable_roots`
-declaration described in [Specification 0024](0024-macos-executable-runtime-roots.md);
+declaration described in [Specification 0024](https://github.com/m62624/cageforge/blob/main/specs/0024-macos-executable-runtime-roots.md);
 it is not implied by a readable filesystem rule.
 
 Network modes are `disabled`, `enabled`, and `external`. Domain and Unix
@@ -78,7 +81,7 @@ socket defaults are `disabled`, `enabled`, or `restricted`.
 `allow` for resolved non-public destinations. Command stdio
 modes are `inherit`, `null`, and `pipe`. `ResolvedProfile::configured_stdin()`
 distinguishes an omitted setting from an explicit mode after all merges.
-See [CLI input](0008-command-model.md#program-and-arguments) for the
+See [CLI input](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#program-and-arguments) for the
 interactive default. Timeout modes are `backend-default`, `limit`, and `disabled`.
 
 Domain patterns are passed through `cageforge-policy` host normalization:
@@ -92,7 +95,7 @@ empty, NUL-containing, and parent-traversing paths before backend resolution.
 ## Approval
 
 Set `approval.mode` to `disabled`, `preflight`, `on-demand` or
-`preflight-and-on-demand`. See [when to ask](0025-dynamic-permission-escalation.md).
+`preflight-and-on-demand`. See [when to ask](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md).
 `persistence` limits each decision to `launch`, `session` or `persistent`.
 A profile cannot approve a request. Keep the optional profile description
 separate from the optional reason supplied by the application.
@@ -129,17 +132,13 @@ separate from the optional reason supplied by the application.
   on the target, and the relay byte ceiling can be removed only through the
   explicit `relay_byte_limit = "unlimited"` spelling. Construction delegates to
   proxy-crate builders so TOML and direct Rust callers share one invariant.
-- The upstream runtime state that combines profile roots with harness/runtime
-  roots is tracked separately from TOML parsing; Cageforge keeps that merge at
-  the native backend/context boundary.
 - A backend must put its absolute runtime current directory in
   `PathResolutionContext`, even when the command has no explicit working
   directory. The backend API resolves an explicit relative cwd against it, or
   treats it as the inherited cwd, and checks the effective directory before
   preparation succeeds.
-- `root` is a symbolic filesystem target. The selected backend must populate
-  `PathResolutionContext` with POSIX `/` or the relevant Windows drive/UNC
-  roots; config resolution never discovers system roots.
+- The host supplies the path base. The TOML `path` value is a literal file
+  or directory name. Only a separate `glob` value selects a pattern.
 - Environment inheritance is `all`, `core`, or `none`; omitted inheritance
   means `core`. The canonical `filters` table maps patterns to `include` or
   `exclude`, rejects duplicate matcher identities, and merges those same
@@ -161,8 +160,7 @@ separate from the optional reason supplied by the application.
   `[profiles.<name>.filesystem.security] dangerously_allow_git_write = true`
   opt-out is available for trusted callers that really need repository
   metadata writes; a later composer or backend may reject the request.
-- Glob rules are portable deny rules. `read` and `write` glob access is rejected
-  as a typed unsupported policy because native backend support is not uniform.
+- Glob rules only support `deny`. Reject `read` and `read-write`.
 - Unknown TOML fields are errors. A typo must not silently produce a weaker
   policy.
 - Unknown profiles, invalid profile names, missing command programs, inheritance
@@ -184,7 +182,7 @@ environment, ownership, timeout, and resource invariants remain authoritative.
 
 ## Frozen upstream comparison
 
-The frozen Codex baseline recorded in [UPSTREAM.md](../UPSTREAM.md) uses
+The frozen Codex baseline recorded in [UPSTREAM.md](https://github.com/m62624/cageforge/blob/main/UPSTREAM.md) uses
 full-string `to_lowercase()` keys in
 `codex-rs/config/src/merge.rs::shell_environment_filter_entry` and in the
 filter-table deserializer. Cageforge intentionally does not retain that
