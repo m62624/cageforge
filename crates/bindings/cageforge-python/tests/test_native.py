@@ -228,10 +228,11 @@ def test_persistent_store_handles_concurrent_binding_calls(tmp_path: Path) -> No
     store = PermissionStore.open(tmp_path / "host-state" / "permissions.json")
     try:
         with ThreadPoolExecutor(max_workers=4) as executor:
-            writes = [executor.submit(store.put, grant, request) for _ in range(8)]
+            # Resolve each store overload at the call site, inside the worker.
+            writes = [executor.submit(lambda: store.put(grant, request)) for _ in range(8)]
             for future in writes:
                 future.result()
-            reads = [executor.submit(store.get, request) for _ in range(8)]
+            reads = [executor.submit(lambda: store.get(request)) for _ in range(8)]
             assert all(future.result() is not None for future in reads)
     finally:
         store.close()

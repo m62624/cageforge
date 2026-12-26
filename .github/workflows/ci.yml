@@ -973,7 +973,7 @@ jobs:
           python3 ci/dist/prepare-native-helpers.py
           cargo test -p cageforge-cli --no-default-features --features config --all-targets
           cargo doc -p cageforge-cli --no-default-features --features config --no-deps
-      - name: Check independent macOS sessions and one-time permissions
+      - name: Check macOS session grants, queued commands and process cleanup
         timeout-minutes: 5
         run: |
           set -euo pipefail
