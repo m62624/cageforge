@@ -507,6 +507,12 @@ explicit grants to the owner, Local System or Administrators. Check it again
 before retirement. Do not write to the replacement. All other replacements
 block cleanup.
 
+Restore each managed ancestor of an unprotected replacement by handle
+without [propagating its ACL](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-setsecurityinfo)
+to the replacement. Use the same rule for rollback. Before and after the
+write, check that no unprotected child still needs propagation to remove
+a Cageforge grant. If the check fails, keep the journal for a retry.
+
 For missing paths, persist the creation intent and exact protected descriptor
 before creating each component. Verify marker contents and pin marker and
 directory identities through the child lifetime. Record removal separately.

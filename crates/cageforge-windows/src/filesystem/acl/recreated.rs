@@ -3,7 +3,7 @@
 //! Uninstall-only checks for replacements. Never restore by pathname.
 //! Separate untouched private objects from files with copied read grants.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::mem::size_of;
 
 use cageforge_path::paths_equal;
@@ -82,6 +82,7 @@ pub(super) fn recover_replacement(
     object: &ManagedAclObject,
     file: &ValidatedPath,
     identity: &PersistedFileIdentity,
+    non_recursive: &mut HashSet<PersistedFileIdentity>,
 ) -> Result<AclRestoreOutcome, FilesystemAclError> {
     let mismatch = || CapabilityStateTransitionError::AclObjectIdentityMismatch {
         path: object.path().to_owned(),
@@ -136,6 +137,16 @@ pub(super) fn recover_replacement(
             || (!file.is_directory() && !single_link(file))
         {
             return Err(mismatch().into());
+        }
+        let mut ancestor = parent;
+        while let Some(row) = ancestor {
+            if row.restore_parent().is_some() {
+                return Err(mismatch().into());
+            }
+            if !non_recursive.insert(row.identity().clone()) {
+                break;
+            }
+            ancestor = state.managed_ancestor(row.path());
         }
         state.retire_deleted_acl(object)?;
         return Ok(AclRestoreOutcome::Restored);
@@ -204,6 +215,100 @@ pub(super) fn recover_replacement(
     }
     state.finish_read_revocation(object)?;
     Ok(AclRestoreOutcome::Restored)
+}
+
+// SetSecurityInfo on a parent would also give its original inheritable
+// entries to an unrelated replacement. Before and after restoring only the
+// parent, check that no sibling depends on propagation to revoke our grants.
+pub(super) fn verify_independent_children(
+    state: &CapabilityStateSession<'_>,
+    object: &ManagedAclObject,
+    directory: &ValidatedPath,
+) -> Result<(), FilesystemAclError> {
+    let mismatch = || CapabilityStateTransitionError::AclObjectIdentityMismatch {
+        path: object.path().to_owned(),
+    };
+    if !directory.is_fixed_directory()
+        || directory.final_path().as_os_str() != object.path().as_os_str()
+    {
+        return Err(mismatch().into());
+    }
+    let names = ManagedAccountNames::for_owner(state.owner_sid());
+    let sid = crate::win::account_sid(&names.group).map_err(|_| mismatch())?;
+    let group = LocalSid::parse("setup group", &sid)?;
+    let base = LocalSid::parse("read authority", &state.read_base_sid()?)?;
+    let (grants, _) = read_delta(
+        object,
+        SUBTREE_INHERITANCE as u8,
+        group.bytes(),
+        base.bytes(),
+    )
+    .ok_or_else(mismatch)?;
+    let added = [
+        Some(group.bytes()),
+        Some(base.bytes()),
+        grants.package,
+        grants.capability,
+    ];
+    let enumerate = |source| FilesystemAclError::Enumerate {
+        path: object.path().to_owned(),
+        source,
+    };
+    for entry in std::fs::read_dir(object.path()).map_err(enumerate)? {
+        let child = entry.map_err(enumerate)?.path();
+        let pinned = ValidatedPath::open_for_acl_inspection(&child)?;
+        if pinned.final_path().as_os_str() != child.as_os_str() {
+            return Err(mismatch().into());
+        }
+        let dacl = SecurityDescriptor::read(&pinned)?.snapshot(&pinned)?;
+        if !dacl.is_protected()
+            && simple_entries(&dacl)
+                .ok_or_else(mismatch)?
+                .iter()
+                .any(|entry| added.contains(&Some(&entry[8..])))
+        {
+            return Err(mismatch().into());
+        }
+    }
+    Ok(())
+}
+
+// Use the pinned kernel handle for both the write and any rollback. The
+// file-object setter recursively adjusts even children with no managed ACEs.
+#[allow(unsafe_code)]
+pub(super) fn apply_directory_only(
+    directory: &ValidatedPath,
+    descriptor: &PersistedDacl,
+) -> Result<(), FilesystemAclError> {
+    use windows_sys::Win32::Security::{
+        DACL_SECURITY_INFORMATION, InitializeSecurityDescriptor, SE_DACL_AUTO_INHERIT_REQ,
+        SE_DACL_AUTO_INHERITED, SE_DACL_PROTECTED, SECURITY_DESCRIPTOR, SetKernelObjectSecurity,
+        SetSecurityDescriptorControl, SetSecurityDescriptorDacl,
+    };
+    let acl = super::OwnedAclBuffer::from_persisted(descriptor);
+    let mut sd = SECURITY_DESCRIPTOR::default();
+    let ptr = (&raw mut sd).cast();
+    let flags = SE_DACL_AUTO_INHERITED
+        | SE_DACL_AUTO_INHERIT_REQ
+        | if descriptor.is_protected() {
+            SE_DACL_PROTECTED
+        } else {
+            0
+        };
+    // SAFETY: the aligned ACL, descriptor and verified handle live throughout.
+    let ok = unsafe {
+        InitializeSecurityDescriptor(ptr, 1) != 0
+            && SetSecurityDescriptorDacl(ptr, 1, acl.as_ptr(), 0) != 0
+            && SetSecurityDescriptorControl(ptr, flags, flags) != 0
+            && SetKernelObjectSecurity(directory.raw_handle(), DACL_SECURITY_INFORMATION, ptr) != 0
+    };
+    if !ok {
+        return Err(FilesystemAclError::AclApply {
+            path: directory.final_path().to_path_buf(),
+            code: unsafe { windows_sys::Win32::Foundation::GetLastError() },
+        });
+    }
+    Ok(())
 }
 
 // read_delta has already proved that the original contains none of

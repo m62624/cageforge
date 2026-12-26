@@ -3305,6 +3305,82 @@ fn uninstall_leaves_a_recreated_private_ntfs_tree_untouched() {
 }
 
 #[test]
+fn uninstall_does_not_propagate_the_parent_acl_into_a_replaced_cache() {
+    let workspace = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let cache = root.join("cache");
+    let file = cache.join("index");
+    fs::create_dir(&cache).unwrap();
+    fs::write(&file, b"old").unwrap();
+    set_cache_owner(&[root, &cache, &file]);
+    let original = volume_dacl::Snapshot::read(root);
+    let staging = tempfile::tempdir().unwrap();
+    let private = staging.path().join("new");
+    // Model a cache built elsewhere with a private, unprotected DACL. Moving
+    // the tree on the same volume preserves the explicit permissions.
+    let output = Command::new(POWERSHELL_COMMAND)
+        .args(["-NoProfile", "-NonInteractive", "-Command", r#"
+            $ErrorActionPreference = 'Stop'
+            $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
+            $base = Get-Item -LiteralPath $env:STAGING
+            $acl = $base.GetAccessControl()
+            $acl.SetAccessRuleProtection($true, $false)
+            $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                $owner, 'FullControl', 'None', 'None', 'Allow'))
+            $base.SetAccessControl($acl)
+            $dir = [IO.Directory]::CreateDirectory((Join-Path $base.FullName 'new'))
+            $index = Join-Path $dir.FullName 'index'
+            [IO.File]::WriteAllText($index, 'new')
+            foreach ($path in $index, $dir.FullName) {
+                $item = Get-Item -LiteralPath $path
+                $acl = $item.GetAccessControl()
+                foreach ($ace in $acl.Access) { $acl.RemoveAccessRuleSpecific($ace) }
+                foreach ($s in $owner.Value, 'S-1-5-18', 'S-1-5-32-544') {
+                    $sid = [Security.Principal.SecurityIdentifier]::new($s)
+                    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                        $sid, 'FullControl', 'None', 'None', 'Allow'))
+                }
+                $acl.SetOwner($owner)
+                $item.SetAccessControl($acl)
+                if ((Get-Acl -LiteralPath $path).AreAccessRulesProtected) {throw 'protected fixture'}
+            }
+        "#])
+        .env("STAGING", staging.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, _, setup| {
+        read_cache_once(backend, workspace.path(), root);
+        assert_ne!(volume_dacl::Snapshot::read(root), original);
+        fs::remove_dir_all(&cache).unwrap();
+        fs::rename(&private, &cache).unwrap();
+        let directory = volume_dacl::Snapshot::read(&cache);
+        let replacement = volume_dacl::Snapshot::read(&file);
+        let check = || {
+            assert_eq!(volume_dacl::Snapshot::read(&cache), directory);
+            assert_eq!(volume_dacl::Snapshot::read(&file), replacement);
+            assert_eq!(fs::read(&file).unwrap(), b"new");
+        };
+        let inherited = root.join("late");
+        fs::write(&inherited, b"late").unwrap();
+        assert!(matches!(
+            setup.uninstall(),
+            Err(WindowsSetupError::UninstallFilesystemCleanup { .. })
+        ));
+        check();
+        fs::remove_file(inherited).unwrap();
+        setup.uninstall().expect("restore the parent only");
+        assert_eq!(volume_dacl::Snapshot::read(root), original);
+        check();
+    });
+}
+
+#[test]
 fn uninstall_revokes_only_copied_reads_on_a_recreated_ntfs_file() {
     let workspace = tempfile::tempdir().unwrap();
     let resources = tempfile::tempdir().unwrap();
