@@ -144,11 +144,13 @@ fn tree_reader() -> Result<(), String> {
             0 => return Ok(()),
             1 => check_trees()?,
             2 => {
+                // Keep the parent's control pipe private. Windows Server can
+                // deny access to NUL even when the child may read its files.
                 let result =
                     std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
                         .arg("--tree-child")
                         .args(std::env::args_os().skip(2))
-                        .stdin(std::process::Stdio::null())
+                        .stdin(std::process::Stdio::piped())
                         .status()
                         .map_err(|e| e.to_string())?;
                 if !result.success() {
