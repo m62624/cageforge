@@ -306,9 +306,10 @@ downloaded files against the original plan, per-artifact checksums and
 
 On Windows, the ZIP root and the MSI `bin` directory contain
 `cageforge-cli.exe`, `cageforge-windows-setup.exe` and
-`cageforge-windows-command-runner.exe` from the same build. The generated
-PowerShell installer selects the matching ZIP and installs all three files
-together. Each architecture must support MSI upgrades and removal. Keep
+`cageforge-windows-command-runner.exe` from the same build. The ZIP also
+contains `README.md`, `LICENSE` and `THIRD_PARTY_NOTICES.md` at its root.
+The PowerShell installer selects the matching ZIP and installs all three
+executables together. Each architecture must support MSI upgrades and removal. Keep
 the WiX `UpgradeCode` and the PATH component GUID stable across compatible
 releases. The MSI product code can change with the release.
 

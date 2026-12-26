@@ -6,6 +6,7 @@ authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
 description = "Command-line tool for running untrusted programs in Cageforge sandboxes"
+homepage = "https://github.com/m62624/cageforge/tree/main/crates/cageforge-cli"
 repository.workspace = true
 readme = "README.md"
 keywords = ["sandbox", "security", "cli", "process", "isolation"]
