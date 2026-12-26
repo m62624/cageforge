@@ -1169,7 +1169,8 @@ jobs:
         if: matrix.feature_mode == 'all-features'
         env:
           CAGEFORGE_WINDOWS_TEST_FIXTURE: ${{ github.workspace }}\target\debug\cageforge-windows-test-fixture.exe
-        run: bash ci/checks/test-ignored-group.sh -p cageforge --features config --test launch windows_access::
+        run: |
+          bash ci/checks/test-ignored-group.sh -p cageforge --features config --test launch windows_access::
       - name: Run offline configuration examples on Windows Server
         if: matrix.suite == 'server' && matrix.feature_mode == 'all-features'
         run: python ci/cli/config-examples.py target/debug/cageforge-cli.exe offline
