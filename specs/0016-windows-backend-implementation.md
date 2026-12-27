@@ -411,6 +411,11 @@ restricting SIDs, default DACL masks and enabled privileges before creation.
   restricting set for Schannel. The verified PSEC capability gates file
   access. The private desktop remains mandatory.
 
+During AppContainer profile creation, the ACL runner can retry
+`ERROR_BAD_ENVIRONMENT` (`0x8007000A`) up to five times under the same
+profile lock and lease. A persistent error stops the launch. Never repeat
+a command or skip a profile identity check.
+
 Give each launch a unique private desktop and a distinct desktop capability.
 Verify the protected descriptor. Keep the desktop name and handle alive through
 process creation. The runner calls `CreateProcessAsUserW` with the explicit

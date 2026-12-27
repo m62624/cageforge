@@ -7,10 +7,12 @@ use std::ffi::c_void;
 use std::mem::size_of;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::{null, null_mut};
+use std::time::Duration;
+use windows::core::HRESULT;
 use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER,
-    ERROR_INVALID_DATA, GetLastError, HANDLE, SetLastError, WAIT_ABANDONED, WAIT_FAILED,
-    WAIT_OBJECT_0,
+    ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_BAD_ENVIRONMENT, ERROR_FILE_NOT_FOUND,
+    ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_DATA, GetLastError, HANDLE, SetLastError,
+    WAIT_ABANDONED, WAIT_FAILED, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::Authorization::SE_KERNEL_OBJECT;
 use windows_sys::Win32::Security::Isolation::{
@@ -106,9 +108,7 @@ impl Profile {
             match PackageSid::create(&name) {
                 // The last runner may have been killed before it could release
                 // its profile. No live lease exists for this account and policy.
-                Err(hr)
-                    if hr == windows::core::HRESULT::from_win32(ERROR_ALREADY_EXISTS).0 as u32 =>
-                {
+                Err(hr) if hr == HRESULT::from_win32(ERROR_ALREADY_EXISTS).0 as u32 => {
                     delete_profile(&name)?;
                     PackageSid::create(&name)?
                 }
@@ -175,9 +175,30 @@ impl Drop for Profile {
     }
 }
 
+// Concurrent logons can report a bad environment during profile creation.
+// Keep the verified profile lock and lease. Never replay a command or retry
+// access checks, SID derivation or stale-profile removal.
+fn create_with_backoff<T>(
+    mut create: impl FnMut() -> Result<T, u32>,
+    mut wait: impl FnMut(Duration),
+) -> Result<T, u32> {
+    let bad_environment = HRESULT::from_win32(ERROR_BAD_ENVIRONMENT).0 as u32;
+    for millis in [25, 50, 100, 200, 400] {
+        match create() {
+            Err(code) if code == bad_environment => wait(Duration::from_millis(millis)),
+            result => return result,
+        }
+    }
+    create()
+}
+
 #[allow(unsafe_code)]
 impl PackageSid {
     fn create(name: &[u16]) -> Result<Self, u32> {
+        create_with_backoff(|| Self::create_once(name), std::thread::sleep)
+    }
+
+    fn create_once(name: &[u16]) -> Result<Self, u32> {
         let mut sid = null_mut();
         let hr = unsafe {
             CreateAppContainerProfile(
@@ -319,4 +340,54 @@ fn owned(handle: HANDLE) -> Result<OwnedHandle, u32> {
 fn delete_profile(name: &[u16]) -> Result<(), u32> {
     let hr = unsafe { DeleteAppContainerProfile(name.as_ptr()) };
     if hr < 0 { Err(hr as u32) } else { Ok(()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BAD_ENVIRONMENT: u32 = 0x8007_000a;
+
+    #[test]
+    fn profile_creation_recovers_before_launch() {
+        let mut results = [Err(BAD_ENVIRONMENT), Err(BAD_ENVIRONMENT), Ok(42)].into_iter();
+        let mut waits = Vec::new();
+        let result = create_with_backoff(|| results.next().unwrap(), |delay| waits.push(delay));
+        assert_eq!(result, Ok(42));
+        assert_eq!(
+            waits,
+            [Duration::from_millis(25), Duration::from_millis(50)]
+        );
+    }
+
+    #[test]
+    fn persistent_profile_error_is_bounded_and_preserved() {
+        let mut attempts = 0;
+        let mut delay = Duration::ZERO;
+        let result = create_with_backoff(
+            || {
+                attempts += 1;
+                Err::<(), _>(BAD_ENVIRONMENT)
+            },
+            |wait| delay += wait,
+        );
+        assert_eq!(result, Err(BAD_ENVIRONMENT));
+        assert_eq!(attempts, 6);
+        assert!(delay < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn other_profile_results_return_immediately() {
+        for result in [
+            Ok(()),
+            Err(ERROR_BAD_ENVIRONMENT),
+            Err(HRESULT::from_win32(ERROR_ACCESS_DENIED).0 as u32),
+            Err(HRESULT::from_win32(ERROR_ALREADY_EXISTS).0 as u32),
+        ] {
+            assert_eq!(
+                create_with_backoff(|| result, |_| panic!("unexpected retry")),
+                result
+            );
+        }
+    }
 }
