@@ -3180,6 +3180,211 @@ fn profile_registered(sid: &str) -> bool {
     true
 }
 
+fn set_cache_owner(paths: &[&Path]) {
+    // Elevated runners may default to Administrators ownership. Only the
+    // cache fixtures should be owned by the setup user.
+    let output = Command::new(POWERSHELL_COMMAND)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            r#"
+            $ErrorActionPreference = 'Stop'
+            $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
+            foreach ($path in ($env:CACHE_ITEMS -split ';')) {
+                $item = Get-Item -LiteralPath $path
+                $acl = $item.GetAccessControl([Security.AccessControl.AccessControlSections]::Owner)
+                $acl.SetOwner($owner)
+                $item.SetAccessControl($acl)
+            }
+        "#,
+        ])
+        .env("CACHE_ITEMS", std::env::join_paths(paths).unwrap())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn read_cache_once(backend: WindowsBackend, workspace: &Path, root: &Path) {
+    let filesystem = FilesystemPolicy::restricted([
+        FilesystemRule::new(PathSelector::runtime(), Access::Read),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
+        FilesystemRule::new(PathSelector::absolute(root).unwrap(), Access::Read),
+    ]);
+    let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
+    let (command, effective, context) = request_with_filesystem_environment(
+        workspace,
+        filesystem,
+        NetworkPolicy::disabled()
+            .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
+            .unwrap(),
+        CommandSpec::new(shell)
+            .unwrap()
+            .with_args(["/d", "/c", "exit 0"])
+            .unwrap(),
+        EnvironmentSpec::inherit_core(),
+    );
+    let prepared = backend
+        .prepare(BackendRequest::new(&command, &effective), &context)
+        .unwrap();
+    let mut child = backend.spawn(prepared).unwrap();
+    assert!(child.wait().unwrap().success());
+    drop(child);
+    drop(backend);
+}
+
+#[test]
+fn uninstall_leaves_a_recreated_private_ntfs_tree_untouched() {
+    let workspace = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = cache.path().join("cache");
+    let file = root.join("index");
+    fs::create_dir(&root).unwrap();
+    fs::write(&file, b"old").unwrap();
+    set_cache_owner(&[&root, &file]);
+    let original = volume_dacl::Snapshot::read(&file);
+    let initial_root = volume_dacl::Snapshot::read(&root);
+    with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, temp, setup| {
+        read_cache_once(backend, workspace.path(), &root);
+        assert_ne!(volume_dacl::Snapshot::read(&file), original);
+        assert_ne!(volume_dacl::Snapshot::read(&root), initial_root);
+        let moved = temp.join("still-live");
+        fs::rename(&root, &moved).unwrap();
+        // A previous uninstall saw one replacement. A cache refresh can
+        // replace it again before a newer CLI resumes the old installation.
+        fs::create_dir(&root).unwrap();
+        fs::write(&file, b"intermediate").unwrap();
+        set_cache_owner(&[&root, &file]);
+        let intermediate = volume_dacl::Snapshot::read(&file);
+        assert!(matches!(
+            setup.uninstall(),
+            Err(WindowsSetupError::UninstallFilesystemCleanup { .. })
+        ));
+        assert_eq!(volume_dacl::Snapshot::read(&file), intermediate);
+        assert_eq!(fs::read(&file).unwrap(), b"intermediate");
+        fs::remove_file(&file).unwrap();
+        fs::remove_dir(&root).unwrap();
+        fs::create_dir(&root).unwrap();
+        fs::write(&file, b"new").unwrap();
+        set_cache_owner(&[&root, &file]);
+        let replacement = volume_dacl::Snapshot::read(&file);
+        let directory = volume_dacl::Snapshot::read(&root);
+        let unchanged = || {
+            assert_eq!(fs::read(&file).unwrap(), b"new");
+            assert_eq!(volume_dacl::Snapshot::read(&file), replacement);
+            assert_eq!(volume_dacl::Snapshot::read(&root), directory);
+        };
+        let blocked = || {
+            assert!(matches!(
+                setup.uninstall(),
+                Err(WindowsSetupError::UninstallFilesystemCleanup { .. })
+            ));
+            unchanged();
+        };
+        blocked(); // The old file and its directory still exist under another name.
+        fs::remove_file(moved.join("index")).unwrap();
+        blocked(); // The old directory alone still exists.
+        fs::remove_dir(moved).unwrap();
+        let link = temp.join("other-link");
+        fs::hard_link(&file, &link).unwrap();
+        blocked();
+        fs::remove_file(link).unwrap();
+        setup
+            .uninstall()
+            .expect("retire proven deletions without editing the new tree");
+        unchanged();
+        assert!(matches!(
+            setup.status().unwrap(),
+            WindowsSetupStatus::Missing { .. }
+        ));
+    });
+}
+
+#[test]
+fn uninstall_does_not_propagate_the_parent_acl_into_a_replaced_cache() {
+    let workspace = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let cache = root.join("cache");
+    let file = cache.join("index");
+    fs::create_dir(&cache).unwrap();
+    fs::write(&file, b"old").unwrap();
+    set_cache_owner(&[root, &cache, &file]);
+    let original = volume_dacl::Snapshot::read(root);
+    let staging = tempfile::tempdir().unwrap();
+    let private = staging.path().join("new");
+    // Model a cache built elsewhere with a private, unprotected DACL. Moving
+    // the tree on the same volume preserves the explicit permissions.
+    let output = Command::new(POWERSHELL_COMMAND)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            r#"
+            $ErrorActionPreference = 'Stop'
+            $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
+            $base = Get-Item -LiteralPath $env:STAGING
+            $acl = $base.GetAccessControl()
+            $acl.SetAccessRuleProtection($true, $false)
+            $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                $owner, 'FullControl', 'None', 'None', 'Allow'))
+            $base.SetAccessControl($acl)
+            $dir = [IO.Directory]::CreateDirectory((Join-Path $base.FullName 'new'))
+            $index = Join-Path $dir.FullName 'index'
+            [IO.File]::WriteAllText($index, 'new')
+            foreach ($path in $index, $dir.FullName) {
+                $item = Get-Item -LiteralPath $path
+                $acl = $item.GetAccessControl()
+                foreach ($ace in $acl.Access) { $acl.RemoveAccessRuleSpecific($ace) }
+                foreach ($s in $owner.Value, 'S-1-5-18', 'S-1-5-32-544') {
+                    $sid = [Security.Principal.SecurityIdentifier]::new($s)
+                    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                        $sid, 'FullControl', 'None', 'None', 'Allow'))
+                }
+                $acl.SetOwner($owner)
+                $item.SetAccessControl($acl)
+                if ($item.GetAccessControl().AreAccessRulesProtected) {throw 'protected fixture'}
+            }
+        "#,
+        ])
+        .env("STAGING", staging.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, _, setup| {
+        read_cache_once(backend, workspace.path(), root);
+        assert_ne!(volume_dacl::Snapshot::read(root), original);
+        fs::remove_dir_all(&cache).unwrap();
+        fs::rename(&private, &cache).unwrap();
+        let directory = volume_dacl::Snapshot::read(&cache);
+        let replacement = volume_dacl::Snapshot::read(&file);
+        let check = || {
+            assert_eq!(volume_dacl::Snapshot::read(&cache), directory);
+            assert_eq!(volume_dacl::Snapshot::read(&file), replacement);
+            assert_eq!(fs::read(&file).unwrap(), b"new");
+        };
+        let inherited = root.join("late");
+        fs::write(&inherited, b"late").unwrap();
+        assert!(matches!(
+            setup.uninstall(),
+            Err(WindowsSetupError::UninstallFilesystemCleanup { .. })
+        ));
+        check();
+        fs::remove_file(inherited).unwrap();
+        setup.uninstall().expect("restore the parent only");
+        assert_eq!(volume_dacl::Snapshot::read(root), original);
+        check();
+    });
+}
+
 #[test]
 fn uninstall_revokes_only_copied_reads_on_a_recreated_ntfs_file() {
     let workspace = tempfile::tempdir().unwrap();
@@ -3192,63 +3397,11 @@ fn uninstall_revokes_only_copied_reads_on_a_recreated_ntfs_file() {
     let staging = tempfile::tempdir().unwrap();
     let replacement = staging.path().join("new");
     fs::write(&replacement, b"new").unwrap();
-    // Elevated runners may default to Administrators ownership. Only the
-    // cache fixtures should be owned by the setup user.
-    let output = Command::new(POWERSHELL_COMMAND)
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            r#"
-            $ErrorActionPreference = 'Stop'
-            $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
-            foreach ($path in $env:CACHE_DIR, $env:OLD_FILE, $env:NEW_FILE) {
-                $item = Get-Item -LiteralPath $path
-                $acl = $item.GetAccessControl([Security.AccessControl.AccessControlSections]::Owner)
-                $acl.SetOwner($owner)
-                $item.SetAccessControl($acl)
-            }
-        "#,
-        ])
-        .env("CACHE_DIR", root)
-        .env("OLD_FILE", &file)
-        .env("NEW_FILE", &replacement)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    set_cache_owner(&[root, &file, &replacement]);
     let original = volume_dacl::Snapshot::read(&file);
     let parent = volume_dacl::Snapshot::read(root);
     with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, temp, setup| {
-        let filesystem = FilesystemPolicy::restricted([
-            FilesystemRule::new(PathSelector::runtime(), Access::Read),
-            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
-            FilesystemRule::new(PathSelector::absolute(root).unwrap(), Access::Read),
-        ]);
-        let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
-        let (command, effective, context) = request_with_filesystem_environment(
-            workspace.path(),
-            filesystem,
-            NetworkPolicy::disabled()
-                .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
-                .unwrap(),
-            CommandSpec::new(shell)
-                .unwrap()
-                .with_args(["/d", "/c", "exit 0"])
-                .unwrap(),
-            EnvironmentSpec::inherit_core(),
-        );
-        let prepared = backend
-            .prepare(BackendRequest::new(&command, &effective), &context)
-            .unwrap();
-        let mut child = backend.spawn(prepared).unwrap();
-        assert!(child.wait().unwrap().success());
-        drop(child);
-        drop(backend);
-
+        read_cache_once(backend, workspace.path(), root);
         let WindowsSetupStatus::Ready(details) = setup.status().unwrap() else {
             panic!("the setup should be ready after a successful launch");
         };

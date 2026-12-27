@@ -496,7 +496,22 @@ exact protected file DACL and preserve protection, ordering and every other
 ACE. Journal both identities and the expected change before writing by
 handle. Retire the old record only after verified readback. An interrupted
 revocation can also finish on the exact protected result after repeating
-the checks. All other replacements block cleanup.
+the checks.
+
+If a cache replaces a file or directory without copying the read grants,
+retire only the old record. Require proof of deletion on the same NTFS
+volume and a settled read-only change. Pin the unmanaged replacement at
+the exact path. Check the setup owner and require a single link for a file.
+Accept an unprotected DACL only if it matches the original or contains only
+explicit grants to the owner, Local System or Administrators. Check it again
+before retirement. Do not write to the replacement. All other replacements
+block cleanup.
+
+Restore each managed ancestor of an unprotected replacement by handle
+without [propagating its ACL](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-setsecurityinfo)
+to the replacement. Use the same rule for rollback. Before and after the
+write, check that no unprotected child still needs propagation to remove
+a Cageforge grant. If the check fails, keep the journal for a retry.
 
 For missing paths, persist the creation intent and exact protected descriptor
 before creating each component. Verify marker contents and pin marker and
@@ -713,7 +728,7 @@ review includes:
 | `windows-sandbox-rs/src/desktop.rs` | Private desktop for each launch | Private desktop is mandatory |
 | `windows-sandbox-rs/src/identity.rs`, `setup.rs`, and setup helper | Versioned users, protected credentials, ACL/firewall reconciliation | Upstream fixed account names become user-SID-scoped Cageforge identities; library does not silently launch weaker fallback |
 | `windows-sandbox-rs/src/acl.rs`, `acl_tests.rs`, `deny_read_*`, `allow.rs`, and `setup_provisioning.rs` | Capability ACEs, deny-read/write and persistent reconciliation | Handle-based reparse/TOCTOU validation; profile-scoped identities; protected-DACL writable boundaries preserve inheritable denies without deny/allow ordering or finite branch snapshots; no time-bounded best-effort security scan |
-| `windows-sandbox-rs/src/uninstall_windows.rs`, `deny_read_state.rs` and `acl.rs::revoke_ace` | Coordinate teardown, revoke managed grants and preserve recoverability | Require proof of deletion. For recreated files, limit revocation to verified copied read grants on a pinned handle. Never restore a deleted object's descriptor by name. |
+| `windows-sandbox-rs/src/uninstall_windows.rs`, `deny_read_state.rs` and `acl.rs::revoke_ace` | Coordinate teardown and skip writes when there is no grant to revoke | Prove deletion first. Leave verified private replacements unchanged. Revoke only verified copied read grants on a pinned file. Never restore a deleted object's descriptor by name. |
 | `windows-sandbox-rs/src/uninstall_windows/principals.rs` and `elevated/runner_client.rs` | Remove the registered profile by SID before deleting the local user | ACL launches load a profile. Use the owner grant and the exclusive setup lease to identify and remove it. |
 | `windows-sandbox-rs/src/wfp.rs`, `wfp/loopback.rs` and setup firewall module | Offline-account firewall and WFP filters | WFP failure is fatal, all configured policy is read back, and every active firewall profile must itself be enabled. Cageforge permits only the verified IPv4 ingress and requires a block at the retired owner-scoped key. |
 | `network-proxy/src/windows_tcp_attribution.rs` and `windows_proxy_ingress.rs` | IPv4 four-tuple PID attribution | Cageforge binds the verified AppContainer package and Job to its gateway before resume. Descendants must satisfy both checks |
