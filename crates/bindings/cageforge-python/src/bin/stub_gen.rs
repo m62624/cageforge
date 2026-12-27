@@ -81,6 +81,12 @@ fn main() -> pyo3_stub_gen::Result<()> {
     if !stub.contains("enum.") {
         stub = stub.replace("import enum\n", "");
     }
+    // The generator indents even the empty lines between docstring paragraphs.
+    let stub = stub
+        .lines()
+        .map(|line| if line.trim().is_empty() { "" } else { line })
+        .collect::<Vec<_>>()
+        .join("\n");
     let stub = format!("{}\n", stub.trim_end());
     std::fs::write(target, stub)?;
     println!("wrote {}", target.display());

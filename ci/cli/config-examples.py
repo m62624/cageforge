@@ -292,7 +292,15 @@ def offline(cli, root, work):
         check_windows_temp(cli, work, "acl")
         with local_origin() as origin:
             check_windows_profiles(cli, root, work, origin, offline_only=True)
+    # The introductory profile allows automatic engine selection. Keep the
+    # closed-input example separate, since it explicitly selects ACL on Windows.
     log = work / "job.log"
+    log.write_text(readme_examples.search_sample(), encoding="ascii")
+    search = stage(work, "search.toml")
+    review = preview(cli, work, search)
+    result = readme_examples.invoke(cli, work, ["run", "--config", search.name])
+    assert result.stdout.splitlines() == ["2:ready"], result
+    record(RESULTS, "search.toml", None, review)
     log.write_text("start\nerror: missing input\nstop\n", encoding="ascii")
     profile = stage(work, "log.toml")
     review = preview(cli, work, profile)

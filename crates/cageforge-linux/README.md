@@ -5,15 +5,42 @@
 Run commands on Linux with the native backend for [Cageforge](https://github.com/m62624/cageforge).
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to test a program with its actual files.
 
+Use this crate to prepare and start a [command directly](https://docs.rs/cageforge-linux/latest/cageforge_linux/#read-a-file).
+For [sessions](https://docs.rs/cageforge-linux/latest/cageforge_linux/#run-a-session), use the Rust facade.
+Check [host requirements](https://docs.rs/cageforge-linux/latest/cageforge_linux/#linux-requirements) first.
 The default system paths include system tools, TLS certificates and the Nix store when present.
-Each command gets separate mounts and streams. A session reuses verified helpers.
+
+## Check the selected Bubblewrap
+
+To use only [cageforge-linux](https://crates.io/crates/cageforge-linux), run
+`cargo add cageforge-linux --features embedded-helpers`.
+The native crate leaves embedding off by default so you can ship the files separately.
+With this feature, `LinuxBackend::new` prepares the launcher and Bubblewrap automatically.
+It checks the system copy first and can use the packaged copy if necessary.
+
+In a new Rust binary project, save this program in `src/main.rs` and run `cargo run`.
+
+```rust,no_run
+use cageforge_linux::{LinuxBackend, LinuxBackendConfig};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let backend = LinuxBackend::new(LinuxBackendConfig::new())?;
+    eprintln!("{:?} {}", backend.bubblewrap_origin(), backend.bubblewrap_path().display());
+    println!("Bubblewrap ready");
+    Ok(())
+}
+```
+
+Expect `Bubblewrap ready`. The program also prints the source and path of the selected executable.
 
 ## Run a session
 
-For these two examples, run `cargo add cageforge`. The [facade](https://crates.io/crates/cageforge) embeds the helpers by default.
-In an empty directory, save `start`, `error: missing input` and `stop` on separate lines in `job.log`.
-Run the examples from that directory.
-The path rule lets both commands read that directory. Network access is off.
+For `Session` and `OneShot`, run `cargo add cageforge` in a new Rust binary project.
+The [cageforge](https://crates.io/crates/cageforge) facade includes the helpers by default.
+Copy one program at a time into `src/main.rs`. Create an empty `demo` directory.
+In it, save `start`, `ready` and `done` on separate lines in `job.log`. Use ASCII or UTF-8 without a BOM.
+Both programs can read all of `demo`. Network access is off.
+From `demo`, run `cargo run --quiet --manifest-path ../Cargo.toml`.
 
 ```rust,ignore
 use cageforge::{Access, RunError, Sandbox};
@@ -22,7 +49,7 @@ use std::time::Duration;
 fn main() -> Result<(), RunError> {
     let sandbox = Sandbox::builder().path(".", Access::Read).build()?;
     let session = sandbox.start()?;
-    for word in ["error", "stop"] {
+    for word in ["ready", "done"] {
         let result = session
             .command("/usr/bin/grep")
             .args(["-n", word, "job.log"])
@@ -36,18 +63,19 @@ fn main() -> Result<(), RunError> {
 }
 ```
 
-Expect `2:error: missing input` and `3:stop`. The time limit applies to each search.
+Expect `2:ready` and `3:done` with exit code 0. The numbers identify the matching lines.
+The 30-second limit applies to each search.
 
 ### Change access during a session
 
 With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md),
-`session.apply(grant)` changes access for new commands in the same session.
+[`session.apply(grant)`](https://docs.rs/cageforge/latest/cageforge/struct.Session.html#method.apply) changes access for new commands in the same session.
 A running script and any children it starts later keep their original mounts.
 If a service needs the new access, stop it when safe and restart it with `session.command(...)`.
 
-A script that waits for a signal is still active.
-Use [`session.wait_idle(timeout)`](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime) to wait and keep the session open.
-To end the session, use `session.close(timeout)` to wait or `session.shutdown()` to stop the remaining commands.
+A [script that waits for a signal](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime) is still active.
+Use `session.wait_idle(timeout)` to wait and keep the session open.
+To end it, use `session.close(timeout)` to wait or `session.shutdown()` to stop the remaining commands.
 
 ## Run one command
 
@@ -61,7 +89,7 @@ fn main() -> Result<(), RunError> {
     let result = sandbox
         .one_shot()
         .command("/usr/bin/grep")
-        .args(["-n", "error", "job.log"])
+        .args(["-n", "ready", "job.log"])
         .output()?;
     assert!(result.status.success());
     print!("{}", String::from_utf8_lossy(&result.stdout));
@@ -69,30 +97,11 @@ fn main() -> Result<(), RunError> {
 }
 ```
 
-Expect `2:error: missing input`.
-
-## Check the selected Bubblewrap
-
-To use only [cageforge-linux](https://crates.io/crates/cageforge-linux), run
-`cargo add cageforge-linux --features embedded-helpers`.
-The native crate leaves embedding off by default so you can ship the files separately.
-With this feature, `LinuxBackend::new` prepares the launcher and Bubblewrap automatically.
-It checks the system copy first and can use the packaged copy if necessary.
-
-```rust,no_run
-use cageforge_linux::{LinuxBackend, LinuxBackendConfig};
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let backend = LinuxBackend::new(LinuxBackendConfig::new())?;
-    eprintln!("{:?} {}", backend.bubblewrap_origin(), backend.bubblewrap_path().display());
-    println!("Bubblewrap ready");
-    Ok(())
-}
-```
+Expect `2:ready` with exit code 0.
 
 ## Use only the packaged copy
 
-Select the verified files explicitly. Set a 30-second limit for commands that use the backend default.
+Use `cageforge-linux` with `embedded-helpers`. Select the packaged files and set a 30-second default timeout.
 
 ```rust,no_run
 use cageforge_linux::{LinuxBackend, LinuxBackendConfig, helpers};

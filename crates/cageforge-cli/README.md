@@ -9,21 +9,12 @@ Use a [Cageforge library](https://github.com/m62624/cageforge#use-a-library) to 
 [Install the CLI](https://github.com/m62624/cageforge/blob/main/INSTALL.md) first.
 On Windows, run `cageforge-cli doctor`. The default `auto` selects MXC when available.
 ACL and the MXC proxy require [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
-Use `--windows-backend mxc` or `--windows-backend acl` to require an engine.
-A policy error stops the command.
-Use `--windows-backend acl` for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
-Use `setup install --windows-backend both` to install both backends.
-For a [legacy ACL installation](https://github.com/m62624/cageforge/blob/main/INSTALL.md#upgrade-from-0151-on-windows), `doctor` shows how to keep ACL or switch to MXC alone.
-ACL creates two local users. To hide the performance warning, use `--acl-warning never`
-for one command or set `CAGEFORGE_ACL_WARNING=never` for all commands.
-
-For ACL, run `cageforge-cli setup stats` to list projects.
-Stop all sandboxes before cleanup. Preview with `cageforge-cli setup prune --project ID --dry-run`.
-Remove `--dry-run` to apply the changes. Use `--all` in place of `--project ID` to clear all projects.
-The installation and user files stay in place.
+See [Windows setup and cleanup](https://docs.rs/cageforge-cli/latest/cageforge_cli/#windows-setup-and-cleanup) to select an engine or remove prepared permissions.
 
 ## Run without a file
 
+For a read-only check, [search a test file](https://github.com/m62624/cageforge/blob/main/README.md#start-with-the-cli).
+The next examples also let the command write to a directory.
 Start in an empty directory. Leave `CAGEFORGE_CONFIG` unset.
 Put the program and its arguments after `--`.
 The CLI passes each argument to the program without opening a shell.
@@ -124,8 +115,8 @@ cageforge-cli run --config network.toml --profile mxc-proxy -- "$system\curl.exe
 ## Use a TOML file
 
 Follow the [TOML guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log)
-to run a search with `job.log` and `log.toml`. On Windows this profile needs
-`cageforge-cli setup install --windows-backend acl` if ACL is missing.
+to find `2:ready` in `job.log` with [search.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml).
+The profile uses automatic selection on Windows. Check its named pipe setting first.
 For other tasks, choose a [sample profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md).
 Use only files you trust.
 
@@ -221,6 +212,22 @@ cageforge-cli explain --config base.toml --profile rust -- cargo check
 This preview needs no toolchain. For a real build, add the
 [toolchain and cache paths](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#build-in-a-separate-workspace).
 On Windows, also select the [pipe policy](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#first-launch-and-local-ipc).
+
+## Windows setup and cleanup
+
+Use `--windows-backend mxc` or `--windows-backend acl` to require an engine.
+A policy error stops the command.
+Use `--windows-backend acl` for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+The ACL installer creates two local users. To install both backends, run
+`cageforge-cli setup install --windows-backend both`.
+For a [legacy ACL installation](https://github.com/m62624/cageforge/blob/main/INSTALL.md#upgrade-from-0151-on-windows), `doctor` shows how to keep ACL or switch to MXC alone.
+To hide the performance warning, use `--acl-warning never`
+for one command or set `CAGEFORGE_ACL_WARNING=never` for all commands.
+
+For ACL, run `cageforge-cli setup stats` to list projects.
+Stop all sandboxes before cleanup. Preview with `cageforge-cli setup prune --project ID --dry-run`.
+Remove `--dry-run` to apply the changes. Use `--all` in place of `--project ID` to clear all projects.
+The installation and user files stay in place.
 
 ## How it works
 

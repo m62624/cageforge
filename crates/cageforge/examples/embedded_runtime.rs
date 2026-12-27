@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Bind a host policy and a fixed environment without a TOML document.
+//! Check the variable in the plan and reject an unrelated workspace root.
 
 use cageforge::{
     Access, CompositionRequest, EnvironmentSpec, FilesystemPolicy, FilesystemRule, NetworkPolicy,

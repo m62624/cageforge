@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import email
 import enum
 import hashlib
 import inspect
@@ -15,7 +16,6 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
-import venv
 import zipfile
 from pathlib import Path
 
@@ -66,6 +66,25 @@ def installed_stub(wheel: Path, variant: str) -> ast.Module:
     abi = f"cp{sys.version_info.major}{sys.version_info.minor}t" if free else "abi3"
     expect("wheel ABI", wheel.name.rsplit("-", 2)[1], abi)
     with zipfile.ZipFile(wheel) as archive:
+        (metadata,) = [
+            n for n in archive.namelist() if n.endswith(".dist-info/METADATA")
+        ]
+        page = email.message_from_bytes(archive.read(metadata))
+        expect(
+            "PyPI README format",
+            page["Description-Content-Type"].split(";")[0],
+            "text/markdown",
+        )
+        readme = (
+            Path(__file__).resolve().parents[2]
+            / "crates/bindings/cageforge-python/README.md"
+        )
+        published = page.get_payload(decode=True).decode("utf-8").replace("\r\n", "\n")
+        expect(
+            "PyPI README",
+            published.strip() == readme.read_text(encoding="utf-8").strip(),
+            True,
+        )
         (extension,) = [
             Path(n).name
             for n in archive.namelist()
@@ -79,6 +98,21 @@ def installed_stub(wheel: Path, variant: str) -> ast.Module:
                 hashlib.sha256(reference).hexdigest(),
             )
     return ast.parse((package / "_cageforge.pyi").read_text(encoding="utf-8"))
+
+
+def check_session_docs(stub: ast.Module) -> None:
+    session = next(
+        n for n in stub.body if isinstance(n, ast.ClassDef) and n.name == "Session"
+    )
+    docs = {
+        n.name: ast.get_docstring(n)
+        for n in session.body
+        if isinstance(n, ast.FunctionDef)
+    }
+    for name in ("apply", "is_idle", "wait_idle", "close", "shutdown"):
+        doc = inspect.getdoc(getattr(cageforge.Session, name))
+        expect(f"Session.{name} documentation", bool(doc), True)
+        expect(f"Session.{name} stub documentation", docs.get(name), doc)
 
 
 def check_exports(stub: ast.Module, exports: dict) -> None:
@@ -247,6 +281,9 @@ def main() -> None:
     parser.add_argument("--installed", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not args.installed:
+        # Embedded Windows Python can check a staged wheel without venv.
+        import venv
+
         # Use a new interpreter environment outside the checkout with only this
         # wheel. No build dependency may satisfy a missing runtime dependency.
         with tempfile.TemporaryDirectory() as folder:
@@ -328,6 +365,7 @@ def main() -> None:
     stub = installed_stub(args.wheel, args.variant)
     exports = {name: getattr(cageforge, name) for name in cageforge.__all__}
     check_exports(stub, exports)
+    check_session_docs(stub)
     timeout = check_review()
     check_gateway()
     negative_controls(stub, exports, timeout)

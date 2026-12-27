@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Let one process read a report. Later commands cannot read it.
+//! Let one command read a report. The same read must fail before and after
+//! the approved launch. The program checks the reader's output and exit code.
 
 mod support;
 

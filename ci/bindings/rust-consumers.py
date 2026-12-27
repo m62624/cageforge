@@ -210,8 +210,8 @@ def scenarios(operating_system, *, preinstall=False, windows_mode="both"):
             cases["linux_packaged"] = ("linux_packaged", "bubblewrap", "Packaged Bubblewrap ready", ())
         else:
             cases["macos_timeout"] = ("macos_timeout", "seatbelt", "Timeout 20 s", ())
-    cases["guide_session"] = ("guide_session", engine, "2:error: missing input\n3:stop", ())
-    cases["guide_one_shot"] = ("guide_one_shot", engine, "2:error: missing input", ())
+    cases["guide_session"] = ("guide_session", engine, "2:ready\n3:done", ())
+    cases["guide_one_shot"] = ("guide_one_shot", engine, "2:ready", ())
     return cases
 
 
@@ -230,7 +230,7 @@ def verify_examples(options, fixture, names, target):
                 mode = "acl"
             elif mxc.splitlines()[1:] != ["Proxy ready"]:
                 mode = "no-proxy"
-        (fixture / "job.log").write_bytes(b"start\nerror: missing input\nstop\n")
+        (fixture / "job.log").write_bytes(b"start\nready\ndone\n")
         for file in ["public.txt", "private.txt"]:
             (fixture / file).write_bytes(b"demo\n")
     tests = scenarios(operating_system, preinstall=options.status_only, windows_mode=mode)

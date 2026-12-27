@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Change permissions for future commands. The live reader keeps its access.
-//! On Windows, prepare ACL first. The initial command needs a writable folder.
+//! The new reader must fail after the denial. On Windows, prepare ACL first.
+//! The initial command needs a writable folder.
 
 mod support;
 

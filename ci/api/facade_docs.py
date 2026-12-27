@@ -16,8 +16,9 @@ ROOT = Path(__file__).resolve().parents[2]
 CRATE = ROOT / "crates/cageforge"
 HARNESS = Path(__file__).with_suffix(".rs")
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
-JOB = "start\nerror: missing input\nstop\n"
-SEARCH = "2:error: missing input\n3:stop\n"
+JOB = "start\nready\ndone\n"
+SEARCH = "2:ready\n3:done\n"
+ONE_SHOT = "2:ready\n"
 README = {
     "Session on Linux and macOS": ("session", "unix"),
     "Session on Windows": ("session", "windows"),
@@ -166,7 +167,7 @@ def check_output(name, output, system):
         if (lines and lines[0] == expected and lines[1:-1] == JOB.splitlines()
                 and re.fullmatch(r"Result exit (status|code): 0(x0+)?", lines[-1])):
             return
-    elif output == (SEARCH if name == "session" else ""):
+    elif output == {"session": SEARCH, "one_shot": ONE_SHOT}.get(name, ""):
         return
     raise ValueError(f"{name} Rust {system}: unexpected documentation example output {output!r}")
 

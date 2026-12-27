@@ -3,7 +3,7 @@
 # cageforge-network-proxy
 
 Control outbound HTTP, HTTP CONNECT and SOCKS5 CONNECT traffic for [Cageforge](https://github.com/m62624/cageforge).
-[Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to give a command access to one server.
+For a single command, [select a network profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md) and let the backend start the proxy.
 
 ## Limit connection time
 

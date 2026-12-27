@@ -169,9 +169,10 @@ impl Session {
     /// again from this session. Cageforge does not restart a service or
     /// repeat a failed operation.
     ///
-    /// Use [Session::wait_idle] to wait without closing the session.
-    /// To end the session, use [Session::close] to wait for completion or
-    /// [Session::shutdown] to terminate the remaining process trees.
+    /// Check [`Session::is_idle`] now or use [`Session::wait_idle`] to wait without
+    /// closing the session. To end it, use [`Session::close`] to wait for completion
+    /// or [`Session::shutdown`] to terminate the remaining process trees.
+    /// See the [waiting script example](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime).
     ///
     /// To give access to only one new command, use [Command::request] and
     /// [LaunchRequest::spawn]. Other sessions keep their own permissions.

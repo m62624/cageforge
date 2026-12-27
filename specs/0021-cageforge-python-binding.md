@@ -7,10 +7,22 @@ Neither check prepares helpers or launches a process. For preflight, build the f
 Use [typed approvals](0025-dynamic-permission-escalation.md#binding-contract)
 with `PermissionApprover` and `PermissionScope`. A profile inspection alone
 cannot approve an invocation. Close the child before closing the sandbox.
+Keep saved approvals in a [host-owned directory](0022-permission-store-management.md#host-owned-directories).
+Use `PermissionStore` to [list or revoke grants](0022-permission-store-management.md#listing-and-revocation).
+
+Use `help(cageforge.Session)` in the installed package for the session methods.
+See the [native type hints](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/python/cageforge/_cageforge.pyi)
+and [Python wrappers](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/python/cageforge/__init__.py)
+for signatures and return types.
+
+See [profile limits](#policies-and-owner-limits), [session lifecycle](#session-lifecycle)
+and [errors](#public-error-and-lifecycle-contract).
 
 Use `Cageforge.builder()` for a simple policy. Use `Cageforge.config_toml` to export an offline profile. Use `template_toml` for a sample and `profile_description` for its description.
 Each path has an explicit access mode. The system list replaces the read-only defaults.
-A session can keep one private temporary directory. Each OneShot gets a separate directory.
+With private temp enabled, ordinary commands share a directory until `apply`
+changes the session policy. New commands then use a new directory.
+Each OneShot gets its own directory.
 Resolve file, profile and inline policies through the same Rust validation.
 
 - Build one resource set per wheel target. Keep Linux Bubblewrap in the wheel resource directory, with no second copy in the CPython extension or adapter.
@@ -256,12 +268,18 @@ unchanged.
 
 Use `wait_timeout(timeout_ms)` on a child for a bounded wait. A return
 value of `None` leaves the process running. Use `kill()` to stop its tree.
-Use `is_idle()` or `wait_idle(timeout_ms)` on a session to check for idle.
-A command timeout stops the tree. After cleanup the session can become idle.
-On the open child, `try_wait()` and `wait()` still report the timeout as
-a `CageforgeProcessError`.
-Timed close stops admission. A timeout allows another close or shutdown.
-Shutdown releases the GIL during native work.
+A command timeout stops the tree even without a wait. After cleanup the
+session can become idle. On the open child, `try_wait()` and `wait()` still
+report the timeout as a `CageforgeProcessError`.
+
+Use `is_idle()` for a snapshot. `wait_idle(timeout_ms)` keeps the session
+open and returns false on timeout. Use `close(timeout_ms)` to reject new
+commands and wait for completion. If the wait expires, active commands
+continue. Retry `close` or call `shutdown()` to stop the remaining trees.
+
+Leaving the session's `with` block calls `shutdown()`. If you need commands
+to finish first, wait inside the block. Shutdown releases the GIL during
+native work. See [session lifetime](0018-cageforge-facade.md#session-lifetime).
 
 On Windows, inspect `WindowsSetup.stats()` and preview cleanup with
 `WindowsSetup.prune(project=id, dry_run=True)`. Select `all=True` for all projects.

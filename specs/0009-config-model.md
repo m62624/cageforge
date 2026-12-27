@@ -7,7 +7,7 @@
 - Bind relative paths to one absolute base per document before launch. The base grants no access.
 - Profiles accept `filesystem.system` as `minimal`, `standard` (default), or a list of absolute read-only paths. A list replaces the inherited request.
 - Each `filesystem.paths` entry specifies one path or one deny glob. Omitted access means deny. An inherited denial cannot be widened.
-- Use `filesystem.temp = "private"` for a directory owned by one execution. The default is `disabled`.
+- Use `filesystem.temp = "private"` for [private temporary storage](0018-cageforge-facade.md#session-lifetime). The default is `disabled`.
 - Use one schema for the CLI and host integrations.
 
 | File or module | Responsibility |
@@ -48,6 +48,12 @@ Check field names against it. A matching schema does not guarantee that
 the host can enforce the selected policy.
 
 ## TOML shape
+
+For a first run, use the [search profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml)
+with the [CLI instructions](0019-cageforge-cli.md#user-contract).
+The development profile below grants write access. Test it in a separate directory.
+On Windows, review [pipe and socket requirements](0016-windows-backend-implementation.md#windows-backend-compatibility)
+before you add the Windows settings.
 
 ```toml
 default_profile = "development"
@@ -168,6 +174,9 @@ separate from the optional reason supplied by the application.
 - Semantically duplicate filesystem targets, domains, protected paths, and
   local-IPC endpoints are rejected inside one profile. Parent-to-child canonical
   replacement remains the explicit inheritance override mechanism.
+- The resolver checks `runtime.executable_roots` in every platform section.
+  Use absolute paths in the syntax of the named system. A Windows path in
+  the macOS section can invalidate the document even on Windows.
 - Command argv replaces as a complete list when specified by the child.
 - Environment assignments/removals and stdio fields merge by key; a child
   value overrides the inherited value.

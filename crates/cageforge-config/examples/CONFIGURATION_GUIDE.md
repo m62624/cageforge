@@ -8,44 +8,44 @@ A file can contain several profiles. Use a file from a trusted source.
 
 Use the directory from the [first CLI example](https://github.com/m62624/cageforge/blob/main/README.md#start-with-the-cli).
 If you start here, create an empty directory. Save these three lines as `job.log` in that directory.
+Use ASCII or UTF-8 without a byte order mark.
 
 ```text
 start
-error: missing input
-stop
+ready
+done
 ```
 
-Save [log.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml) in the same directory.
-Use the **Raw** button on GitHub to get the file contents.
-On Windows, this profile selects ACL to close standard input. Check the path to
-`findstr.exe` and the [pipe setting](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#first-launch-and-local-ipc).
-If ACL is missing, run `cageforge-cli setup install --windows-backend acl`.
-Open a terminal in the directory.
+Save the **Raw** contents of [search.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml) next to the log.
+On Windows, run `cageforge-cli doctor` first. Check the path to `findstr.exe`.
+The profile uses automatic backend selection. Use it only if you accept
+[Windows pipe permissions](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#first-launch-and-local-ipc).
+Open a terminal in that directory.
 
 ```sh
-cageforge-cli explain --config log.toml
-cageforge-cli check --config log.toml
-cageforge-cli run --config log.toml
+cageforge-cli explain --config search.toml
+cageforge-cli check --config search.toml
+cageforge-cli run --config search.toml
 ```
 
-1. In the preview, find the `errors` profile, your workspace and the disabled network.
+1. In the preview, find the `search` profile, your workspace and the disabled network.
 2. Check that the system can prepare the sandbox. This step does not search the file.
-3. Check the result of the search. You should see `2:error: missing input`.
+3. Check the result of the search. You should see `2:ready`.
 
 The profile uses `grep` on Linux and macOS. The Windows section replaces it with `findstr.exe`.
-Change `error` to `stop` in the `args` list for your system.
+Change `ready` to `done` in the `args` list for your system.
 Run the last command again. The line number changes to 3.
-Restore `error` before you use the library examples.
+Restore `ready` before you use the library examples.
 
 ### How to read the file
 
 | Field | Effect in this example |
 | --- | --- |
-| `default_profile` | The CLI uses `errors` unless you select another profile with `--profile`. |
+| `default_profile` | The CLI uses `search` unless you select another profile with `--profile`. |
 | `filesystem.system` | Select read-only system tools and libraries. |
 | `filesystem.paths` | The rule for `.` lets the program read the directory containing the TOML file. |
 | `network.mode` | The program cannot make IP connections. |
-| `command` | The program gets each item in `args` as a separate argument. `stdin = "null"` prevents it from reading your terminal. |
+| `command` | The program gets each item in `args` as a separate argument. |
 | `platforms.windows` | Only Windows uses the changes in this section. The common rules still apply. |
 
 Set `description` on each profile to describe its use in one line of up to 160 characters.
@@ -53,6 +53,8 @@ A file can omit the command. Supply the program and its arguments after `--`.
 This also replaces a command in the file. The permissions and time limit still apply.
 For [multiple profiles](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/profile-inheritance.toml), `inherits` selects parent profiles.
 Cageforge applies the selected system's settings after inheritance.
+It checks executable roots for every system in the file. Use absolute macOS
+paths in the macOS section even if you load the file on Windows.
 
 ## Owner limits
 
@@ -211,6 +213,10 @@ Use [environment filters](https://github.com/m62624/cageforge/blob/main/crates/c
 Use `command.timeout` to limit the lifetime of the process tree.
 
 ### Standard input
+
+For a search with closed input, use [log.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml).
+It searches for `error`. On Windows it selects ACL because it closes stdin.
+Use [search.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml) to keep automatic selection.
 
 Set `stdin = "null"` under `command.stdio` to give the child end-of-file.
 This setting also applies when you replace the program.

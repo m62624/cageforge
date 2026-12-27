@@ -31,7 +31,7 @@ LIMIT = 1 << 20
 
 
 def settings(program: Path, backend: str) -> str:
-    return f"""
+    profile = f"""
 default_profile = "fixture"
 [profiles.fixture.approval]
 mode = "on-demand"
@@ -54,10 +54,14 @@ timeout = {{ mode = "limit", milliseconds = 30000 }}
 backend = "{backend}"
 [profiles.fixture.platforms.windows.local_ipc]
 windows_named_pipe_mode = "os_policy"
-
+"""
+    # Each overlay uses its own path syntax even when another OS is selected.
+    if sys.platform == "darwin":
+        profile += f"""
 [profiles.fixture.platforms.macos.runtime]
 executable_roots = [{json.dumps(str(program.parent))}]
 """
+    return profile
 
 
 def preflight_effective(base: Path) -> None:

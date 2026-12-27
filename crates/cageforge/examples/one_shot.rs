@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! A separate OneShot uses the initial policy while a session is open.
+//! Approve a read for the open session. A separate OneShot must still
+//! reject that read. Both checks pass without output.
 
 mod support;
 

@@ -2,10 +2,12 @@
 
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-[Search a log](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log) with one
-[profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml) on Linux, macOS or Windows.
-Use the [CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to check the result.
-For your own program, start with the closest example below.
+Start with [search.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml) and the
+[sample log](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log).
+On Windows, use the profile only if you accept Windows permissions for named pipes.
+Run `cageforge-cli run --config search.toml` and expect `2:ready`.
+For a different task, check the inputs in the tables. If a profile omits the
+program, supply it after `--`.
 Replace sample paths and server names before you run it. Resolve relative paths
 from the directory containing the selected TOML file.
 
@@ -15,6 +17,7 @@ See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/mai
 
 | Example | What to change or check |
 | --- | --- |
+| [Closed input](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml) | Supply a log with a line containing `error`. This variant selects ACL on Windows to close stdin. |
 | [Command options](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/command-options.toml) | Read `app/job.log` with a ten-second limit and closed stdin. |
 | [Environment limit](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/environment-limits.toml) | Set `LANG` and exclude `DEMO_PRIVATE` even after a request. |
 | [Read-only workspace](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/minimal-policy.toml) | Supply your program after `--`. Check that it can read the input and cannot change it. |
@@ -63,7 +66,9 @@ Use the [Unix reference](https://github.com/m62624/cageforge/blob/main/crates/ca
 ## macOS
 
 Start with the [macOS startup profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/macos/smoke.toml).
-For a third-party executable, see [runtime roots](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#macos-executable-runtime-roots).
+For a third-party executable, replace the sample directory in
+[runtime-executable.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/macos/runtime-executable.toml)
+in the program path, read rule and [runtime roots](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#macos-executable-runtime-roots).
 
 ## Windows
 

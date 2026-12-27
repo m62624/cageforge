@@ -39,11 +39,17 @@ Run these commands from the repository root.
 Use relative links between Markdown files in `specs/`. Use `#heading` for
 a section in the same file. The link check verifies the files and headings.
 Use absolute URLs elsewhere. Link crate names to crates.io, Rust API
-examples to docs.rs and project files to GitHub on `main`.
+items to docs.rs (latest) and project files to GitHub on `main`.
+The link check also compares the [TOML examples](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md),
+[specifications](https://github.com/m62624/cageforge/blob/main/specs/README.md)
+and [Rust examples](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/README.md)
+with their indexes. After building documentation, check method links against the generated HTML.
 
 ```sh
 python3 ci/checks/check-links.py
 python3 ci/checks/test-check-links.py
+bash ci/checks/cargo-common.sh doc --no-deps
+python3 ci/checks/check-links.py --rustdoc target/doc
 python3 ci/cli/cli-manual.py
 python3 ci/routing/test-ci-routing.py
 python3 ci/routing/test-reuse.py
@@ -53,6 +59,10 @@ python3 ci/api/contract.py
 python3 ci/bindings/jvm-examples.py --discover
 python3 -m unittest discover -s ci/api
 ```
+
+The offline CLI suites run the first search in the root README and verify a denied read.
+The Python and JVM suites check examples against the packaged guides. The Linux JVM
+job checks the generated Javadoc for both timed and immediate session methods.
 
 The workspace job runs `python3 ci/api/rust_api.py` for each supported OS.
 Install the Rust toolchain and targets listed in [CI](https://github.com/m62624/cageforge/blob/main/.github/workflows/ci.yml).

@@ -18,7 +18,10 @@ enum class SystemPaths {
     MINIMAL,
 }
 
-/** PRIVATE sets TEMP, TMP and TMPDIR for a session or one standalone command. */
+/**
+ * PRIVATE sets TEMP, TMP and TMPDIR for one session policy or standalone command.
+ * After [Session.apply], new commands use a new directory.
+ */
 enum class Temp {
     DISABLED,
     PRIVATE,

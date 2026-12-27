@@ -2,8 +2,9 @@
 
 # Cageforge for Python
 
-Run a [Cageforge](https://github.com/m62624/cageforge) profile from Python on Linux, macOS or Windows.
-The [wheel](https://pypi.org/project/cageforge/) includes the native extension and the helpers for your platform.
+Use [Cageforge](https://github.com/m62624/cageforge) to limit which files and servers a program and its children can use.
+It runs the tools on your computer. Changes to files you let it write remain after it exits.
+The [wheel](https://pypi.org/project/cageforge/) includes the native extension and helpers for your system.
 
 ## Install
 
@@ -13,42 +14,89 @@ Use Python 3.10 or later in a virtual environment.
 python -m pip install cageforge
 ```
 
-On Windows, [check setup](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/README.md#check-windows-setup) first.
-For the examples below, save [permission-ceiling.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling.toml)
-in an empty directory. Create two subdirectories, `app` and `reports`.
-Put the line `error missing input` in `app/job.log` and `error missing report`
-in `reports/job.log`. Run each example from the directory containing the TOML file.
-
 ## Read a log
 
-The profile chooses the system search program. It can read `app`.
-Its owner allows the host to approve a read of `reports` later.
+On Windows, [check setup](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/README.md#check-windows-setup) first.
+Auto uses MXC when available. Continue only if you accept Windows permissions
+for named pipes. The example selects this option with `windows_os_pipes()`.
+
+Create an empty test directory. Save three lines in `job.log` in ASCII or
+UTF-8 without a BOM. Run this script from that directory.
+
+```text
+start
+ready
+done
+```
+
+The script gives two commands read access to the entire test directory.
+The standard system paths include the search tool. Network access is off.
+A file name in a command argument grants no access.
 
 ```python
-from cageforge import Cageforge
+import os
+from pathlib import Path
+from cageforge import Access, Cageforge, RuntimeContext
 
-with Cageforge.from_toml_file("permission-ceiling.toml") as sandbox:
-    with sandbox.start() as session:
-        command = session.command().env("LANG", "C").timeout_ms(10_000)
-        command.check()
-        result = command.output()
+policy = Cageforge.builder(RuntimeContext(Path.cwd())).path(".", Access.READ).offline()
+tool, flag = "/usr/bin/grep", "-n"
+if os.name == "nt":
+    policy.windows_os_pipes()
+    tool, flag = str(Path(os.environ["SystemRoot"]) / "System32/findstr.exe"), "/n"
+
+with policy.build() as sandbox, sandbox.start() as session:
+    for word in ("ready", "done"):
+        result = session.command([tool, flag, word, "job.log"]).output()
         if result.exit_code != 0:
             raise RuntimeError(f"Search exited with {result.exit_code}")
         print(result.stdout.decode("ascii").strip())
 ```
 
-Expect `error missing input`. The file's directory anchors relative paths.
-Use `Cageforge.from_toml(text, context=RuntimeContext(root))` to supply an
-absolute base for a string. Pass `context` to the file loader to override
-its base. Use `check_toml` or `check_toml_file` to validate a profile and `sandbox.explain()`
-to inspect it. A host can load separate limits with
-`PolicyCeiling.from_toml_file(owner_file, "owner")` and pass the result as
-`ceiling=limits`. An owner limit grants no access on its own.
+Expect `2:ready` and `3:done`. The numbers identify the matching lines.
+Both searches exit with code 0. A nonzero code can mean no match.
+Check `result.stderr` before changing permissions.
+
+## Run one command from TOML
+
+Save [search.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml)
+next to `job.log`. It selects the search program for your system.
+Use `one_shot()` for one run with the initial policy.
+For repeated searches, reuse a session. [Windows ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings)
+can slow the first launch on large trees.
+
+```python
+from pathlib import Path
+from cageforge import Cageforge
+
+with Cageforge.from_toml_file("search.toml") as sandbox:
+    command = sandbox.one_shot().command().current_dir(Path.cwd())
+    command.env("LANG", "C").timeout_ms(10_000)
+    command.check()
+    result = command.output()
+    if result.exit_code != 0:
+        raise RuntimeError(f"Search exited with {result.exit_code}")
+    print(result.stdout.decode("ascii").strip())
+```
+
+Expect `2:ready`. The file's parent anchors relative rules. Changing
+the working directory affects only this invocation. `check()` checks the
+command without running it. Use `sandbox.explain()` to inspect the policy.
+
+For a string, use `Cageforge.from_toml(text, context=RuntimeContext(root))`
+with an absolute base. Pass `context` to the file loader to override its base.
+Validate profiles with `check_toml` or `check_toml_file`.
+Use `Cageforge.template_toml("read-only")` for a sample profile or
+`Cageforge.config_toml` to export an offline policy.
 
 ## Approve a read
 
-This example trusts the supplied profile. The host checks the requested
-change before asking the user. Type `yes` to let this session read the report.
+Save [permission-ceiling.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling.toml)
+in a new test directory. Create all three directories in the profile,
+including the blocked directory `private`. Put `error in app` in `app/job.log`
+and `error missing report` in `reports/job.log`. Run the script beside the profile.
+
+The host trusts this profile. It lets commands read `app` and sets the maximum
+access the host can approve. Type `yes` to let this session read `reports`.
 
 ```python
 import os
@@ -72,8 +120,19 @@ with Cageforge.from_toml_file("permission-ceiling.toml") as sandbox, sandbox.sta
 ```
 
 A confirmed read prints `error missing report`. A refusal prints `No access`.
-Only future commands in this session receive the change. Existing services
-and their children keep their original rights. Restart a service when safe.
+`apply()` keeps the session open. It does not wait for commands to finish.
+A waiting script and any children it starts later keep the old rights.
+To use new rights, stop the service when safe and start it again with
+`session.command(argv)`. Cageforge does not repeat failed work.
+
+Use `session.is_idle()` for a snapshot. `session.wait_idle(ms)` keeps accepting
+commands and returns `False` on timeout. `session.close(ms)` rejects new
+commands and waits. On timeout, active commands continue. Retry `close(ms)` or
+call `shutdown()` to stop them. Leaving the session's `with` block calls
+`shutdown()`. See the [session example](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime).
+
+Set a separate limit with `PolicyCeiling.from_toml_file(owner_file, "owner")`
+and pass it as `ceiling=limits`. A limit alone grants no access.
 Use `Access.DENY` to revoke a path or `DomainAccess.DENY` to close a destination.
 
 Review `current()`, `additional()`, `revoked()`, `proposed()` and `scopes()`.
@@ -84,55 +143,24 @@ for a process. Check `can_remember()` before offering to save a decision.
 [Store decisions](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application)
 in a private host directory. Keep arguments and environment values out of logs.
 
-## Build a policy
-
-For a simple policy, set paths directly. This example runs once.
-The working directory and argument list grant no rights.
-
-[Windows ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings) can slow the first launch when the policy covers a large directory tree.
-For repeated commands with the same permissions, reuse the `Session` from `sandbox.start()`.
-
-```python
-import os
-from pathlib import Path
-from cageforge import Access, Cageforge, RuntimeContext
-
-root = Path.cwd()
-policy = Cageforge.builder(RuntimeContext(root)).path("app", Access.READ).offline()
-if os.name == "nt":
-    policy.windows_os_pipes()
-tool = r"C:\Windows\System32\findstr.exe" if os.name == "nt" else "/usr/bin/grep"
-with policy.build() as sandbox:
-    command = sandbox.one_shot().command([tool, "error", "job.log"])
-    output = command.current_dir(root / "app").output()
-    print(output.stdout.decode("ascii").strip())
-```
-
-Expect `error missing input`. Use `net("example.org:443", DomainAccess.ALLOW)`
-for an explicit network rule. Windows named pipes and sockets need separate
-decisions. For a private temporary directory, choose `temp(Temp.PRIVATE)`.
-A session shares its directory. Each OneShot gets a new one.
-Use `Cageforge.template_toml("read-only")` for a sample profile or
-`Cageforge.config_toml` to export an offline policy.
-
 ## Run the complete example
 
 Save [permissions.py](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/examples/permissions.py)
-next to the TOML file and run `python permissions.py permission-ceiling.toml`.
+next to `permission-ceiling.toml` and run `python permissions.py permission-ceiling.toml`.
 It creates its own data, checks both allowed and denied reads, approves one
 launch, applies and revokes a session grant, and reuses the owner's limits.
 
 ## Manage a process
 
-Use `spawn()` to read output as it arrives. This example prints the matching
-log line and discards stderr.
+Use `search.toml` and `job.log` from the first search. This example reads
+output as it arrives and discards stderr. Expect `2:ready`.
 
 ```python
 import sys
 from cageforge import Cageforge, StdioMode
 
-with Cageforge.from_toml_file("permission-ceiling.toml") as sandbox, sandbox.start() as session:
-    command = session.command().stdout(StdioMode.PIPE).stderr(StdioMode.NULL)
+with Cageforge.from_toml_file("search.toml") as sandbox, sandbox.start() as session:
+    command = session.command().stdin(StdioMode.NULL).stdout(StdioMode.PIPE).stderr(StdioMode.NULL)
     with command.spawn() as child:
         while chunk := child.read_stdout(4096):
             sys.stdout.buffer.write(chunk)
@@ -154,9 +182,12 @@ Pass `diagnostic_log=path` to [record live events](https://github.com/m62624/cag
 on direct and approved launches. Inspect `warnings` after startup.
 Catch `CageforgeError`. Use `code` and `category` for a quick check.
 They match the full report in `diagnostic_json` when available.
-Close the child before its session. Use `session.wait_idle(ms)` to await
-idle without closing. A timed-out `session.close(ms)` keeps admission
-closed. Retry close or use `shutdown()` to terminate active commands.
+Close the child before its session.
+
+Use `net("example.org:443", DomainAccess.ALLOW)` to allow a destination.
+Windows named pipes and sockets need separate decisions. Use `temp(Temp.PRIVATE)`
+for a private temporary directory. Commands share it under the same session
+policy. After `apply()`, new commands use a new directory. Each OneShot gets its own.
 
 ## Check Windows setup
 
@@ -182,7 +213,9 @@ MXC needs it only for Proxy. `requires_setup` describes this requirement.
 `installed_backends` lists the verified components.
 If `install_target` is present, an installer can call
 `WindowsSetup.install(backend=status.install_target)` after user approval.
-Use `backend="both"` to prepare both engines.
+Use `backend="both"` to prepare both engines. ACL setup creates two local
+accounts. Stop all sandboxes and call `WindowsSetup.uninstall()` before
+removing the package to remove setup and the accounts.
 
 For [older ACL installations](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#upgrade-an-older-acl-installation),
 `WindowsSetup.install()` keeps ACL. For MXC alone, wait for `uninstall()` to

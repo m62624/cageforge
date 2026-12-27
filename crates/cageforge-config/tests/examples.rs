@@ -202,6 +202,19 @@ fn windows_network_profiles_share_one_proxy_allowlist() {
 }
 
 #[test]
+fn first_search_keeps_automatic_selection_and_default_input() {
+    let config = Config::from_toml(include_str!("../examples/search.toml")).unwrap();
+    for platform in [PlatformId::Linux, PlatformId::Macos, PlatformId::Windows] {
+        let profile = config.resolve_default_for_platform(platform).unwrap();
+        assert_eq!(
+            profile.windows_backend(),
+            cageforge_policy::WindowsBackendMode::Auto
+        );
+        assert_eq!(profile.configured_stdin(), None);
+    }
+}
+
+#[test]
 fn cli_examples_with_closed_input_select_acl_only_on_windows() {
     use cageforge_command::StdioMode;
     use cageforge_policy::WindowsBackendMode;

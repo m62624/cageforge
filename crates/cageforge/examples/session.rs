@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Run two commands with the same read permission.
+//! Run two commands with the same read permission in a temporary project.
+//! Both must read `passed`. On success the program exits without output.
 
 mod support;
 

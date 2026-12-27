@@ -72,15 +72,15 @@ upstream repository path and commit. The repository maintains an
 - the date of each reviewed upstream update;
 - notes about material changes made during porting.
 
-The Git repository should keep an `upstream` remote pointing at the original
-Codex repository. Upstream updates are reviewed with Git diffs and then
-ported manually into the independent Cageforge architecture. Automatic merges
-must not be treated as a security or licensing review.
+Use the [review tool](0004-upstream-review-tool.md) with a separate local
+checkout of the original Codex repository. Update the checkout manually.
+Review Git diffs before porting a change to Cageforge. An automatic merge
+cannot replace a security or licensing review.
 
 When a file is copied or substantially adapted, it must carry the applicable
 upstream copyright and a prominent provenance notice. The exact required
 templates and the distinction from independently authored code are defined in
-`specs/0002-source-provenance-and-file-headers.md`. The adapted Apache-2.0
+[the file header rules](0002-source-provenance-and-file-headers.md). The adapted Apache-2.0
 form is:
 
 ```text

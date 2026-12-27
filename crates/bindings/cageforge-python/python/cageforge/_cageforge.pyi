@@ -140,7 +140,8 @@ class Cageforge:
         Build an offline profile. Pass one (path, access) pair per rule.
         On Windows, auto prefers MXC. ACL supports globs and can start large projects more slowly.
         See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility
-        Use temp="private" for a directory per session or standalone command.
+        Use temp="private" for a directory per session policy or standalone command.
+        After Session.apply(), new commands use a new directory.
         A read-write rule for a shared temp path also exposes other files there.
         """
     @staticmethod
@@ -1203,6 +1204,9 @@ class SandboxProcess:
 
 @typing.final
 class Session:
+    r"""
+    Run multiple commands under one policy. Leaving a `with` block calls `shutdown()`.
+    """
     def explain(self) -> builtins.str:
         r"""
         Describe the effective session policy without launching a process.
@@ -1218,21 +1222,30 @@ class Session:
     def apply(self, grant: SessionGrant) -> None:
         r"""
         Apply one approved change to future commands in this session.
-        A running service and its children keep their original rights. If it
-        reported access denied, start it again from this session to use the
-        new access. Cageforge does not restart it or retry failed operations.
+
+        This call keeps the session open. It does not wait for commands to exit.
+        A script waiting for a signal and any children it starts later keep
+        the original rights. To use new rights, stop the service when safe and
+        start it again with `command(argv)`. Cageforge does not retry failed work.
+
+        Use `wait_idle(timeout_ms)` to wait and keep accepting commands.
+        To end the session, use `close(timeout_ms)` to wait for completion or
+        `shutdown()` to stop the remaining process trees.
         """
     def is_idle(self) -> builtins.bool:
         r"""
-        Report idle only when the session owns no live tree or pending cleanup.
+        Check whether all commands and cleanup have finished. Keep the session open.
         """
     def wait_idle(self, timeout_ms: builtins.int) -> builtins.bool:
         r"""
-        Wait up to timeout_ms milliseconds without stopping admission. Return False on timeout.
+        Wait up to `timeout_ms` milliseconds. Return False on timeout.
+        The session continues to accept commands.
         """
     def close(self, timeout_ms: builtins.int) -> None:
         r"""
-        Stop accepting launches and wait for admitted commands. Retry on timeout.
+        Reject new commands and wait for the others to finish.
+        On timeout, running commands continue. Retry `close(timeout_ms)` or
+        call `shutdown()` to stop them. The session still rejects new commands.
         """
     def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
         r"""
@@ -1240,7 +1253,8 @@ class Session:
         """
     def shutdown(self) -> None:
         r"""
-        Stop all commands in this session. Retry after a cleanup failure.
+        Stop the remaining process trees. Leaving the session's `with` block calls this method.
+        Retry after a cleanup failure.
         Repeated shutdown is safe. Other sessions remain available.
         """
     def __enter__(self) -> Session: ...

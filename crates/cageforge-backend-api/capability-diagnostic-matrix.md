@@ -1,5 +1,8 @@
 # Capability diagnostic contract matrix
 
+For a rejected capability, check the [reported code](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/diagnostic-codes.md#native-reports)
+and the capability that the selected backend reported.
+
 This matrix describes the **portable capability negotiation** step of
 `BackendRequest::prepare_for` on Linux, macOS and Windows. It is not an
 inventory of native mechanisms or proof of native authorization. Each row

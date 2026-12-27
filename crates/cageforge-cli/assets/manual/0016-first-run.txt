@@ -1,26 +1,39 @@
-The direct network template delegates named pipes and Unix sockets to
-Windows. Use it only when you need direct IP access. MXC enables both
-directions of private network communication in Direct mode. On Windows,
---windows-backend auto checks the host first. It selects MXC when supported
-and ACL otherwise. Use mxc or acl to require an engine. A policy error stops
-the launch. Use ACL for Proxy with private temp. MXC requires OS control of
-Unix sockets for writable paths, including private temp. See
+Run {cli} doctor to see which engine Auto selects. Auto uses MXC
+when supported and ACL otherwise. Use --windows-backend mxc or
+--windows-backend acl to require an engine. A policy error stops the launch.
+
+MXC uses your account. Offline and Direct need no MXC setup. For MXC Proxy
+or ACL, run {cli} setup status first. Both status and doctor check
+the installation without elevation or recovery. A successful check can
+report missing or stale resources.
+
+ACL creates two local users. Check their names before you approve setup. ACL
+can start large projects more slowly because it checks file permissions. Set
+CAGEFORGE_ACL_WARNING=never to hide the performance warning. Use auto to
+restore it.
+
+If setup is required, run {cli} setup install for the Auto choice.
+To choose the components, add --windows-backend mxc, acl or both. Adding an
+engine keeps the installed one. Use check with your intended policy to test
+preparation. ACL verifies setup at launch without elevation.
+
+To test read access, use an empty directory with CAGEFORGE_CONFIG unset.
+Save start, ready and done on separate lines in job.log as ASCII. Continue
+only if you accept Windows access rules for named pipes. The program can
+read the whole directory. Run this command in PowerShell.
+
+{cli} run --read . --windows-os-pipes -- "$env:SystemRoot\System32\findstr.exe" /n ready job.log
+
+Expect 2:ready for line 2. The program exits with code 0.
+
+Use ACL for filesystem globs or Proxy with private temp. MXC requires exact
+paths and Windows control of Unix sockets for writes, including private
+temp. The Direct template delegates named pipes and Unix sockets to Windows.
+Use it only when you need direct IP access. On MXC, Direct also permits
+incoming private network traffic.
+
+See
 https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility
-MXC requires exact paths for filesystem rules. Only ACL supports filesystem
-glob patterns.
-
-Run {cli} setup install for MXC Proxy or ACL. Setup selects MXC when
-supported. To choose, add --windows-backend mxc, acl or both. A repeat keeps
-the first backend. MXC uses your account. ACL can start large projects more
-slowly. It creates two local users. Check their names before you approve
-setup. Set CAGEFORGE_ACL_WARNING=never to hide the performance warning. Use
-auto to restore it.
-
-Both {cli} setup status and {cli} doctor inspect the
-installation without elevation or recovery. A successful status query can
-report missing or stale resources. Use check with your intended policy to
-test native preparation. ACL runs verify setup without prompting for
-administrator rights.
 
 After an upgrade or a stale setup report, stop all sandboxes and retry
 setup install. The same user and state directory reuse one installation. A
@@ -41,6 +54,6 @@ executables, delete the three files installed by PowerShell or ZIP, or use
 cargo uninstall {cli} for a Cargo installation. Removing the program
 files alone leaves the protected installation intact.
 
-Direct and proxy networking require a compatible process security
-environment (PSEC). If the host reports windows_psec_unavailable, choose a
-compatible host or an offline profile if the task needs no network.
+With ACL, Direct and Proxy require a compatible process security environment
+(PSEC). If the host reports windows_psec_unavailable, choose a compatible
+host or an Offline profile if the task needs no network.

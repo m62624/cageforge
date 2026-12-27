@@ -102,10 +102,14 @@
 - Use exact `target_os` guards. Check the actual backend on the matching OS.
   Cross-compilation and skipped tests do not verify native behavior. Follow
   `ci/README.md` for the current commands, required jobs and artifact checks.
-- Write compact English documentation. Follow the project’s simplified technical English
-  style. Lead with the task, inputs, example and result. Keep history, test counts and
-  audit progress out of user guides. Attribute upstream influence once where applicable.
-  Follow the link rules in `ci/README.md`.
+- Write compact English guides. Use short active sentences and one term per concept.
+  Give each package a useful first task, its prerequisites and a checkable result.
+  Explain changes to the system or permissions before the step. Keep full rules in
+  the relevant specification. Keep project history and test counts out of guides.
+- Link crate names to crates.io, Rust API items to docs.rs (latest) and project files
+  to GitHub (main). Use relative links between specifications and intra-doc links
+  within Rustdoc. Preserve pinned provenance links. Check the published examples and
+  indexes with the tools in `ci/README.md`.
 - Keep specifications in dependency order. Update references when a file or heading
   changes. Keep temporary evidence in the change review.
 - Use conventional commits. Leave workspace release versions, dependency pins for

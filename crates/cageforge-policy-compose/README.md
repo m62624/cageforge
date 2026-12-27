@@ -4,7 +4,7 @@
 
 Apply a host limit to a [Cageforge](https://github.com/m62624/cageforge) request.
 A command can use only the access that every applicable policy permits.
-[Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to inspect a profile first.
+To load a host limit from TOML, see the [owner limits guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#owner-limits).
 
 ## Keep a workspace read-only
 

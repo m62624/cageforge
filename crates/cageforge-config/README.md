@@ -5,7 +5,8 @@
 Read trusted TOML files for [Cageforge](https://github.com/m62624/cageforge).
 Resolve a profile to inspect its permissions, command and gateway settings.
 See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network access and IPC.
-[Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to run the [log example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log).
+To run the selected command, use the [Rust facade](https://docs.rs/cageforge/latest/cageforge/#load-a-log-profile)
+or follow the [CLI log example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log).
 
 ## Find the default profile
 

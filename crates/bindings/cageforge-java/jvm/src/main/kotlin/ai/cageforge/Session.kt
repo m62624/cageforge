@@ -47,11 +47,14 @@ class Session private constructor(runtime: Cageforge) : Closeable {
     /**
      * Give future commands in this session the approved access.
      *
-     * A running service and its children keep their original rights. This also
-     * applies to children it starts after this call. If the service reports
-     * access denied, a retry in that process still fails. Stop it when safe
-     * and start it again with [launch] after this call succeeds.
-     * Cageforge does not restart services or repeat failed operations.
+     * This call keeps the session open. It does not wait for commands to exit.
+     * A script waiting for a signal and any children it starts later keep
+     * the original rights. To use new rights, stop the service when safe and
+     * start it again with [launch]. Cageforge does not retry failed work.
+     *
+     * Use [waitIdle] to wait and keep accepting commands. To end the session,
+     * use `close(timeout)` to wait for completion or [shutdown] to stop the
+     * remaining process trees. [close] without a timeout calls [shutdown].
      */
     fun apply(grant: SessionGrant) {
         current().useNative { runtime ->
@@ -59,20 +62,26 @@ class Session private constructor(runtime: Cageforge) : Closeable {
         }
     }
 
-    /** Check for idle commands without closing admission. */
+    /** Check whether all commands and cleanup have finished. Keep the session open. */
     fun isIdle(): Boolean = owner.get()?.useNative { NativeBridge.nativeSessionIdle(it, -1) } ?: true
 
-    /** Wait for natural exit. A timeout keeps the session open. */
+    /** Wait up to [timeoutMillis] milliseconds. Return false on timeout. Keep accepting commands. */
     fun waitIdle(timeoutMillis: Long): Boolean {
         require(timeoutMillis >= 0)
         return owner.get()?.useNative { NativeBridge.nativeSessionIdle(it, timeoutMillis) } ?: true
     }
 
+    /** Wait for all commands to finish. Return false on timeout. Keep accepting commands. */
     fun waitIdle(timeout: Duration): Boolean = waitIdle(timeout.exactMillis(allowZero = true))
 
+    /**
+     * Reject new commands and wait for the others to finish.
+     * On timeout, running commands continue. Retry `close(timeout)` or call
+     * [shutdown] to stop them. The session still rejects new commands.
+     */
     fun close(timeout: Duration) = close(timeout.exactMillis(allowZero = true))
 
-    /** End admission and wait for commands. After a timeout, retry or call [shutdown]. */
+    /** Reject new commands and wait up to [timeoutMillis] milliseconds. On timeout, retry or call [shutdown]. */
     fun close(timeoutMillis: Long) {
         require(timeoutMillis >= 0)
         val session = owner.get() ?: return
@@ -92,6 +101,7 @@ class Session private constructor(runtime: Cageforge) : Closeable {
         if (owner.compareAndSet(session, null)) session.close()
     }
 
+    /** Call [shutdown] to stop remaining commands. Java try-with-resources and Kotlin `use` call this method. */
     override fun close() = shutdown()
 }
 

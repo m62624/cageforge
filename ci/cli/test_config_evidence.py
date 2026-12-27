@@ -98,6 +98,14 @@ class EvidenceChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "wrong backend"):
             evidence.validate(report, Path(__file__), "network")
 
+    def test_first_search_requires_published_input_and_both_commands(self):
+        examples = evidence.readme_examples
+        text = (examples.ROOT / "README.md").read_text(encoding="utf-8")
+        examples.first_blocks(text)
+        for marker in ("findstr.exe", "/usr/bin/grep", "ready\ndone", "cageforge-cli doctor", "--windows-os-pipes", "--read ."):
+            with self.subTest(marker=marker), self.assertRaises(ValueError):
+                examples.first_blocks(text.replace(marker, "stale"))
+
     def test_cli_readme_orphaned_stale_and_missing_blocks(self):
         examples = evidence.readme_examples
         text = examples.README.read_text(encoding="utf-8")

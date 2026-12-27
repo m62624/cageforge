@@ -58,13 +58,68 @@ def discover(text=None):
     return scripts
 
 
+def first_blocks(text=None):
+    """Only accept sample data and argv. Never evaluate a shell from Markdown."""
+    if text is None:
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+    text = text.partition("## Start with the CLI\n")[2].partition("\n## ")[0]
+    blocks = re.findall(r"^```([^\n]*)\n(.*?)^```$", text, re.M | re.S)
+    if [kind for kind, _ in blocks] != ["sh", "text", "sh", "powershell"]:
+        raise ValueError("Review the commands in the root README")
+    checks, data, unix, windows = (script for _, script in blocks)
+    if data.splitlines() != ["start", "ready", "done"] or checks.splitlines() != [
+        "cageforge-cli doctor", "cageforge-cli explain --read ."
+    ]:
+        raise ValueError("Check the first CLI example and job.log in the root README")
+    prefix = ["run", "--read", "."]
+    for script, win, expected in (
+        (unix, False, ["--", "/usr/bin/grep", "-n"]),
+        (windows, True, ["--windows-os-pipes", "--", r"$env:SystemRoot\System32\findstr.exe", "/n"]),
+    ):
+        if (len(script.splitlines()) != 1 or
+                list(commands(script, windows=win)) != [prefix + expected + ["ready", "job.log"]]):
+            raise ValueError("Check the search command and its permissions in the root README")
+    return checks, data, unix, windows
+
+
+def search_sample():
+    return first_blocks()[1]
+
+
+def first_search(cli, work, system):
+    checks, data, unix, windows = first_blocks()
+    for args in commands(checks):
+        invoke(cli, work, args)
+    (work / "job.log").write_text(data, encoding="ascii")
+    win = system == "windows"
+    args, = commands(windows if win else unix, windows=win)
+    if win:
+        args = [arg.replace("$env:SystemRoot", os.environ["SystemRoot"]) for arg in args]
+    assert invoke(cli, work, args).stdout.splitlines() == ["2:ready"]
+    # A missing match also returns a nonzero status. Read the same file first.
+    (work / "private.log").write_text(data, encoding="ascii")
+    args[-1] = "private.log"
+    assert invoke(cli, work, args).stdout.splitlines() == ["2:ready"]
+    split = args.index("--")
+    denied = subprocess.run([cli, *args[:split], "--deny", "private.log", *args[split:]],
+                            cwd=work, stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
+    assert denied.returncode in (1, 2) and not denied.stdout, denied
+    assert b"cageforge-cli:" not in denied.stderr.lower(), denied
+
+
 def expected(system, suite, scripts=None):
     scripts = discover() if scripts is None else scripts
     backends = {"windows": ("acl", "mxc"), "linux": ("linux",), "macos": ("seatbelt",)}
-    return [{"id": name, "backend": backend, "result": "passed",
+    rows = [{"id": name, "backend": backend, "result": "passed",
              "source": hashlib.sha256(scripts[name].encode()).hexdigest()}
             for name, (os_name, group, _) in SCENARIOS.items() if (os_name, group) == (system, suite)
             for backend in backends[system]]
+    if suite == "offline":
+        checks, data, unix, windows = first_blocks()
+        source = checks + data + (windows if system == "windows" else unix)
+        rows.append({"id": "first-search", "backend": "auto" if system == "windows" else backends[system][0],
+                     "result": "passed", "source": hashlib.sha256(source.encode()).hexdigest()})
+    return rows
 
 
 def commands(script, windows=False):
@@ -117,6 +172,7 @@ def offline(cli, root, system):
     scripts = discover()
     work = root / "readme"
     work.mkdir()
+    first_search(cli, work, system)
     (work / "out").mkdir()
     if system == "linux":
         portable(cli, work, scripts)

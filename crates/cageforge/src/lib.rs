@@ -1,19 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Unified ergonomic facade for Cageforge sandbox execution.
-//!
-//! [`Sandbox`] holds a policy. Use [`Session`] for a series of commands on
-//! Linux, Windows, and macOS. Use [`OneShot`] for one command.
-//! The portable command, policy,
-//! composition, path, and backend-contract types are re-exported here so an
-//! application can depend on one crate. The native backend is selected
-//! automatically from Rust's `target_os`.
-//!
-//! A backend is reusable, but each [`Command::spawn`] call creates one
-//! independent operating-system boundary around one command and its complete
-//! descendant process tree. The public facade is synchronous; internal
-//! gateways may use asynchronous tasks without imposing an async runtime on
-//! the caller.
+//! Use [`Sandbox::builder`] to set permissions for local commands.
+//! Call [`Sandbox::start`] for a [`Session`] or [`Sandbox::one_shot`] for one command.
+//! Each [`Command::spawn`] starts a separate process tree under the selected policy.
+//! This crate exports command and policy types and selects the native backend for your system.
+//! The public API is synchronous. You do not need an async runtime.
 
 #![doc = include_str!("../README.md")]
 #![deny(unsafe_code)]
