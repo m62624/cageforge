@@ -84,12 +84,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-## How it works
+## Resolve inherited rules
 
 The [resolver](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#resolution-rules) reads parent profiles from left to right.
 For each profile, it applies the common rules first and the [platform settings](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#configuration-boundary) next.
 A child profile can replace an allow rule. An inherited filesystem deny stays in effect.
-Files capture their absolute parent directory at load time. For in-memory
-TOML, supply an absolute base if the selected rules use relative paths.
+
+## Resolve relative paths
+
+Relative paths start in the directory that contains the TOML file.
+If a TOML string uses relative paths, supply an absolute base directory.
 A trusted host may override that base. Selecting a directory grants no access.
 See the [owner limits guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#owner-limits).

@@ -2,9 +2,11 @@
 
 # Cageforge for Python
 
-Use [Cageforge](https://github.com/m62624/cageforge) to limit which files and servers a program and its children can use.
-It runs the tools on your computer. Changes to files you let it write remain after it exits.
+[Cageforge](https://github.com/m62624/cageforge) runs commands in a local sandbox on Linux, macOS and Windows.
+You choose which files a command can read or change and which servers it can reach.
+
 The [wheel](https://pypi.org/project/cageforge/) includes the native extension and helpers for your system.
+Commands use your installed tools. Changes to writable files persist after the command exits.
 
 ## Install
 
@@ -20,8 +22,7 @@ On Windows, [check setup](https://github.com/m62624/cageforge/blob/main/crates/b
 Auto uses MXC when available. Continue only if you accept Windows permissions
 for named pipes. The example selects this option with `windows_os_pipes()`.
 
-Create an empty test directory. Save three lines in `job.log` in ASCII or
-UTF-8 without a BOM. Run this script from that directory.
+In an empty directory, create `job.log` with these three lines.
 
 ```text
 start
@@ -29,9 +30,9 @@ ready
 done
 ```
 
-The script gives two commands read access to the entire test directory.
-The standard system paths include the search tool. Network access is off.
-A file name in a command argument grants no access.
+Run this script from that directory. It searches the log twice in one session.
+`Access.READ` lets both commands read the whole directory.
+The system search tool is available by default. Network access is off.
 
 ```python
 import os

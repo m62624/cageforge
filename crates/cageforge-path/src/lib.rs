@@ -308,9 +308,11 @@ pub fn paths_equal(left: &Path, right: &Path) -> bool {
 
 /// Returns whether `path` is the same as or below `root` by path component.
 ///
-/// Parent traversal fails closed. An empty or current-directory relative root
-/// contains relative descendants, but never an absolute or drive-qualified
-/// path.
+/// Returns `false` if either path contains a `..` component. This comparison
+/// does not open files or follow symbolic links.
+///
+/// An empty root or `.` contains relative descendants. It excludes absolute
+/// and drive-qualified paths.
 pub fn is_within(path: &Path, root: &Path) -> bool {
     if contains_parent_traversal(path) || contains_parent_traversal(root) {
         return false;

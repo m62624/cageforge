@@ -2,18 +2,20 @@
 
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-Cageforge runs programs on Linux, macOS and Windows under access rules you set.
-An AI agent or a local automation tool can use it to limit which files a command
-can read or change and which servers it can reach.
+Cageforge runs commands in a local sandbox on Linux, macOS and Windows.
+You choose which files a command can read or change and which servers it can reach.
 
-Commands use tools and libraries on your computer. The operating system restricts
-the program and its child processes. Cageforge does not start a virtual machine.
-Changes to files you let a program write remain after it exits.
+For example, you can let an AI agent search a project without giving it
+write access or a network connection.
+
+Commands use the tools and libraries on your computer. The operating system
+applies the rules to each command and its children. Cageforge does not start
+a virtual machine. Changes to writable files persist after the command exits.
 
 ## Start with the CLI
 
 [Install the CLI](https://github.com/m62624/cageforge/blob/main/INSTALL.md).
-Use a new, empty directory for this test. Leave `CAGEFORGE_CONFIG` unset.
+Open a terminal in an empty directory. This example assumes `CAGEFORGE_CONFIG` is unset.
 
 ```sh
 cageforge-cli doctor
@@ -26,14 +28,11 @@ ACL and MXC Proxy require [setup](https://github.com/m62624/cageforge/blob/main/
 On Linux and macOS, a first launch can prepare missing helpers offline.
 Use `cageforge-cli helpers embedded` to prepare them in advance.
 
-`explain` previews the policy. The default allows reads of standard system files
-and blocks IP connections. `--read .` adds read access to the entire current
-directory. Passing a file name to a program grants no access by itself.
-A tool can fail if its libraries, settings or environment variables are
-unavailable. A rule cannot override a restriction that the system enforces.
+`explain` previews the access rules. By default, commands can read standard
+system files but have no network access. `--read .` lets them read the whole
+current directory. Passing a file name alone grants no access.
 
-Save these lines as `job.log` outside the sandbox. Use ASCII or UTF-8 without a
-byte order mark. Keep existing files intact.
+Create `job.log` with these three lines.
 
 ```text
 start
@@ -56,13 +55,12 @@ Use `--windows-os-pipes` only if you accept Windows access rules for
 cageforge-cli run --read . --windows-os-pipes -- "$env:SystemRoot\System32\findstr.exe" /n ready job.log
 ```
 
-Expect `2:ready` and exit code 0. The program after `--` found the text on line 2.
+The command prints `2:ready` and exits with code 0. The `2` is the line number.
 Each `run` starts a separate `OneShot` sandbox.
 
-**Check a denial.** Save the same lines in a new file named `private.log`.
-Repeat the search with that file. Then add `--deny private.log` before `--`.
-Expect a nonzero exit code and no matching line. The first search confirms
-that the file contains the text. A search without a match can also return a nonzero code.
+**Block access to one file.** Copy `job.log` to `private.log` and search the copy.
+Once you see `2:ready`, repeat the search with `--deny private.log` before `--`.
+The same search now fails because the command cannot read the file.
 
 ## Use a library
 
@@ -104,7 +102,8 @@ For local development, see [Build from a Git checkout](https://github.com/m62624
 ## How it works
 
 Cageforge checks the [requested permissions](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md#composition-contract) against the limits set by the host.
-A tool that runs on the host can still need access to a library, a path or an environment variable.
+A tool can fail if it cannot read a library, a file or an environment variable it needs.
+A sandbox rule cannot override a restriction on your computer.
 Before [launch](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#execution), the backend checks that it can enforce the result.
 
 - **Linux** uses [namespaces and mounts](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#filesystem) to control which files the program sees.

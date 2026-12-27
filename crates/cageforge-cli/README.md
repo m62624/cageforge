@@ -2,7 +2,10 @@
 
 # cageforge-cli
 
-Each `cageforge-cli run` command starts a separate `OneShot` sandbox.
+Cageforge runs commands in a local sandbox on Linux, macOS and Windows.
+You choose which files a command can read or change and which servers it can reach.
+
+Each `cageforge-cli run` starts a separate `OneShot` sandbox.
 [Windows ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings) can slow the first launch when the policy covers a large directory tree.
 Use a [Cageforge library](https://github.com/m62624/cageforge#use-a-library) to run commands with the same permissions in one `Session`.
 
@@ -151,7 +154,7 @@ Keep permission changes in the file when you use `--config`.
 An explicit path takes priority over `CAGEFORGE_CONFIG`.
 
 Use a single source for your settings. Point `--config` or `CAGEFORGE_CONFIG` to the file.
-The CLI reads the file on each invocation.
+The CLI reads the file on each invocation and applies the [settings for your system](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#execution-sequence).
 
 ## Inspect and export profiles
 
@@ -229,13 +232,9 @@ Stop all sandboxes before cleanup. Preview with `cageforge-cli setup prune --pro
 Remove `--dry-run` to apply the changes. Use `--all` in place of `--project ID` to clear all projects.
 The installation and user files stay in place.
 
-## How it works
-
-The CLI applies the [settings for your system](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#execution-sequence) before it selects the final command.
-If the profile requires [approval](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#approval), the CLI checks it for that command before launch.
-On normal completion, `run` returns the [exit code](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#exit-status) of the program.
-
 ## Diagnostic reports
+
+When the program exits normally, `run` returns its [exit code](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#exit-status).
 
 Use `--diagnostic-trace` before `run` to show the stages of a failure.
 Use `--diagnostic-trace=full` for any program exit, including a nonzero exit code.

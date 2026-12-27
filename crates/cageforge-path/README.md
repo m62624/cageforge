@@ -7,7 +7,8 @@ To give a command access to a path, use the [Rust facade](https://docs.rs/cagefo
 
 ## Check a directory name
 
-A text prefix can match two different directories. Use `is_within` to check the components.
+`reports` and `reports-old` are separate directories even though their names share a prefix.
+[`is_within`](https://github.com/m62624/cageforge/blob/main/specs/0005-shared-path-and-network-target-semantics.md#shared-path-contract) compares path components without following links.
 
 ```rust
 use cageforge_path::{contains_parent_traversal, is_within};
@@ -32,10 +33,3 @@ let posix = |name| PlatformPathKey::new(name, PathDialect::Posix);
 assert_eq!(win(r"C:\Reports\June.csv"), win("c:/reports/june.csv"));
 assert_ne!(posix("/Reports/June.csv"), posix("/reports/june.csv"));
 ```
-
-## How it works
-
-[`is_within`](https://github.com/m62624/cageforge/blob/main/specs/0005-shared-path-and-network-target-semantics.md#shared-path-contract) rejects either path if it contains a `..` component.
-It does not open files or follow links.
-Use [cageforge-policy](https://crates.io/crates/cageforge-policy) to set access rules.
-The [native backend](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#native-enforcement-boundary) checks the actual files at launch.

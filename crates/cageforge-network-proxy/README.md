@@ -7,7 +7,8 @@ For a single command, [select a network profile](https://github.com/m62624/cagef
 
 ## Limit connection time
 
-Use `GatewayConfig` to limit the time for DNS and connection attempts separately.
+Set separate DNS and connection timeouts with `GatewayConfig` or a
+[TOML profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml).
 
 ```rust
 use cageforge_network_proxy::{GatewayConfig, GatewayConfigError};
@@ -54,9 +55,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Construction does not contact the registry. Keep the key in the trusted bridge.
 
-## How it works
+## How the gateway checks a connection
 
 The backend blocks direct connections and sends each request through an [authenticated stream](https://github.com/m62624/cageforge/blob/main/specs/0013-network-proxy.md#public-api-shape).
 The gateway resolves the host once per connection.
 It checks the [exact IP address and port](https://github.com/m62624/cageforge/blob/main/specs/0013-network-proxy.md#exact-address-invariant) before it connects.
-Use the [TOML limits](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml) to bound connections and wait times.

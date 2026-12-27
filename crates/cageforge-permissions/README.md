@@ -59,10 +59,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-## How it works
-
 A [grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#stable-identities) applies to a specific tool, configuration and permission request.
 The host must apply the approved limits before launch.
+
+## Store and revoke grants
+
 Keep the [grant store](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application) outside the workspace.
 [Revoking a grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#listing-and-revocation) affects future launches. It leaves running commands alone.
-For [additional access](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#binding-contract), choose one command or future commands in one session.

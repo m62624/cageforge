@@ -32,8 +32,7 @@ To include the setup program and the runner in your application, run
 `cargo add cageforge-windows --features embedded-helpers`.
 If you already use the facade, import the setup types from `cageforge`.
 
-In a Rust binary project, put this [status check](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/examples/windows_status.rs) in `src/main.rs`.
-Run `cargo run`. It reads the state without elevation, extraction or repair.
+This [status check](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/examples/windows_status.rs) reads the installation state without elevation, extraction or repair.
 
 ```rust,no_run
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -55,13 +54,13 @@ If the selected component is missing, follow [Windows setup](https://docs.rs/cag
 
 ## Run a session
 
-For `Session` and `OneShot`, run `cargo add cageforge` in a new Rust binary project.
-The [cageforge](https://crates.io/crates/cageforge) facade includes the helpers by default.
-Copy one program at a time into `src/main.rs`. Create an empty `demo` directory.
-In it, save `start`, `ready` and `done` on separate lines in `job.log`. Use ASCII or UTF-8 without a BOM.
-Check the path to System32. Both programs can read all of `demo`. IP access is off.
-Run them only if you accept [Windows named pipe permissions](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-named-pipes).
-From `demo`, run `cargo run --quiet --manifest-path ../Cargo.toml`.
+Run `cargo add cageforge` for `Session` and `OneShot`.
+The [cageforge](https://crates.io/crates/cageforge) crate includes the helpers by default.
+
+Create `job.log` in an empty directory with `start`, `ready` and `done` on separate lines.
+Run the examples from that directory. Both can read the whole directory and run offline.
+Check the path to System32. Run the examples only if you accept
+[Windows named pipe permissions](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-named-pipes).
 
 ```rust,ignore
 use cageforge::{Access, RunError, Sandbox};
@@ -276,7 +275,7 @@ Replace the example name to run a different check.
 
 None of these programs changes the installation. Complete the required setup in a dedicated environment before launch.
 
-## How it works
+## Windows isolation and network access
 
 The ACL runner starts each command with a [restricted token](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#launch-and-process-ownership).
 A [Job Object](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) controls the process tree.

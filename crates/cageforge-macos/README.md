@@ -19,8 +19,6 @@ The native crate leaves embedding off by default so you can ship the launcher se
 With this feature, `MacosBackend::new` prepares the helper automatically.
 Check the directory that contains the verified files.
 
-In a new Rust binary project, save this program in `src/main.rs` and run `cargo run`.
-
 ```rust,no_run
 use cageforge_macos::{MacosBackend, MacosBackendConfig, helpers};
 
@@ -37,12 +35,11 @@ Expect `Seatbelt ready` and the path to the verified files.
 
 ## Run a session
 
-For `Session` and `OneShot`, run `cargo add cageforge` in a new Rust binary project.
-The [cageforge](https://crates.io/crates/cageforge) facade includes the helpers by default.
-Copy one program at a time into `src/main.rs`. Create an empty `demo` directory.
-In it, save `start`, `ready` and `done` on separate lines in `job.log`. Use ASCII or UTF-8 without a BOM.
-Both programs can read all of `demo`. Network access is off.
-From `demo`, run `cargo run --quiet --manifest-path ../Cargo.toml`.
+Run `cargo add cageforge` for `Session` and `OneShot`.
+The [cageforge](https://crates.io/crates/cageforge) crate includes the helpers by default.
+
+Create `job.log` in an empty directory with `start`, `ready` and `done` on separate lines.
+Run the examples from that directory. Both can read the whole directory and run offline.
 
 ```rust,ignore
 use cageforge::{Access, RunError, Sandbox};
@@ -180,7 +177,7 @@ cargo run -p cageforge-macos --features embedded-helpers --example macos_read --
 Expect `public.txt exit 0` and `private.txt exit 1`. The example checks the output bytes
 and waits for each child. Delete the temporary directory after the check.
 
-## How it works
+## How macOS restricts a command
 
 For each command, `/usr/bin/sandbox-exec` applies a separate [Seatbelt profile](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md#host-and-policy).
 A temporary [`launchd` service](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md#process-ownership) tracks the command and its descendants.

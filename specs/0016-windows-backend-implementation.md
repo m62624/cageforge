@@ -183,7 +183,7 @@ Adding an engine keeps the installed one. Use `check` with your intended
 policy to test preparation. ACL verifies setup at launch without elevation.
 
 To test read access, use an empty directory with `CAGEFORGE_CONFIG` unset.
-Save `start`, `ready` and `done` on separate lines in `job.log` as ASCII.
+Save `start`, `ready` and `done` on separate lines in `job.log`.
 Continue only if you accept Windows access rules for named pipes.
 The program can read the whole directory. Run this command in PowerShell.
 

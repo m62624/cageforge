@@ -18,8 +18,6 @@ The native crate leaves embedding off by default so you can ship the files separ
 With this feature, `LinuxBackend::new` prepares the launcher and Bubblewrap automatically.
 It checks the system copy first and can use the packaged copy if necessary.
 
-In a new Rust binary project, save this program in `src/main.rs` and run `cargo run`.
-
 ```rust,no_run
 use cageforge_linux::{LinuxBackend, LinuxBackendConfig};
 
@@ -35,12 +33,11 @@ Expect `Bubblewrap ready`. The program also prints the source and path of the se
 
 ## Run a session
 
-For `Session` and `OneShot`, run `cargo add cageforge` in a new Rust binary project.
-The [cageforge](https://crates.io/crates/cageforge) facade includes the helpers by default.
-Copy one program at a time into `src/main.rs`. Create an empty `demo` directory.
-In it, save `start`, `ready` and `done` on separate lines in `job.log`. Use ASCII or UTF-8 without a BOM.
-Both programs can read all of `demo`. Network access is off.
-From `demo`, run `cargo run --quiet --manifest-path ../Cargo.toml`.
+Run `cargo add cageforge` for `Session` and `OneShot`.
+The [cageforge](https://crates.io/crates/cageforge) crate includes the helpers by default.
+
+Create `job.log` in an empty directory with `start`, `ready` and `done` on separate lines.
+Run the examples from that directory. Both can read the whole directory and run offline.
 
 ```rust,ignore
 use cageforge::{Access, RunError, Sandbox};
@@ -182,7 +179,7 @@ cargo run -p cageforge-linux --features embedded-helpers --example linux_read --
 Expect `public.txt exit 0` and `private.txt exit 1`. The example checks the output bytes
 and waits for each child. Delete the temporary directory after the check.
 
-## How it works
+## How Linux restricts a command
 
 [Bubblewrap](https://github.com/containers/bubblewrap) uses namespaces and mounts to control [which files the command sees](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#filesystem).
 The [launcher](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#helper-and-hardening) limits system calls with seccomp.

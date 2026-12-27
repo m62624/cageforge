@@ -2,27 +2,27 @@
 
 # cageforge
 
-Run local programs and their children under file and network rules from Rust.
+Cageforge runs commands in a local sandbox on Linux, macOS and Windows.
+You choose which files a command can read or change and which servers it can reach.
+
 Use a [Session](https://docs.rs/cageforge/latest/cageforge/struct.Session.html) for related commands
-or [OneShot](https://docs.rs/cageforge/latest/cageforge/#run-one-command) for one independent command.
-See the [example index](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/README.md) for complete programs.
-[Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to check a policy before you write code.
+or [OneShot](https://docs.rs/cageforge/latest/cageforge/#run-one-command) for a single command.
+See the [Rust examples](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/README.md)
+or [try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file).
 
 ## Run a command
 
-In a new Rust binary project, run `cargo add cageforge`. The [cageforge](https://crates.io/crates/cageforge) crate
-includes [native helpers](https://github.com/m62624/cageforge/blob/main/INSTALL.md#native-helpers) by default.
-On Windows, run `cageforge-cli doctor` if you have the CLI.
-[Check setup](https://docs.rs/cageforge/latest/cageforge/#check-windows-setup) before using ACL or MXC Proxy.
-MXC needs no installation for this offline search.
+Run `cargo add cageforge`. The [crate](https://crates.io/crates/cageforge) includes
+[native helpers](https://github.com/m62624/cageforge/blob/main/INSTALL.md#native-helpers) by default.
+On Windows, [check setup](https://docs.rs/cageforge/latest/cageforge/#check-windows-setup) for ACL or MXC Proxy.
+MXC needs no setup for this offline search.
 
-1. Copy the program for your system into `src/main.rs`.
-2. Create an empty `demo` directory in your project. In it, save `start`, `ready` and `done` on separate lines in `job.log`. Use ASCII or UTF-8 without a BOM.
-3. In `demo`, run `cargo run --quiet --manifest-path ../Cargo.toml`.
+Create `job.log` in an empty directory with `start`, `ready` and `done` on separate lines.
+Run the example from that directory. It searches the file twice in one session.
 
-`build()` checks the rules. `start()` opens the session. Each search has its own process tree and streams.
-`Access::Read` lets both commands read all of `demo`. Passing a filename alone grants no access.
-The default policy allows reads of standard system files and blocks network access.
+`build()` checks the rules. `start()` opens the session.
+`Access::Read` on `.` lets both commands read the whole directory.
+The system search tool is available by default. Network access is off.
 
 ### Session on Linux and macOS
 
@@ -73,7 +73,8 @@ fn main() -> Result<(), RunError> {
 }
 ```
 
-Expect `2:ready` and `3:done` with exit code 0. The numbers identify the matching lines.
+The two searches print `2:ready` and `3:done`. Both exit with code 0.
+Each command starts its own process tree in the same session.
 A nonzero child status can mean no match. Check `result.stderr` for file access errors.
 A failed launch returns `RunError`. See the [diagnostic guide](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md).
 
@@ -89,7 +90,7 @@ On Windows, [check the network and socket requirements](https://docs.rs/cageforg
 
 ## Run one command
 
-Use the same `demo/job.log` and run from `demo`. Expect `2:ready` with exit code 0.
+Run the example in the same directory as `job.log`. Expect `2:ready` with exit code 0.
 A [OneShot](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/one_shot.rs)
 uses the original sandbox policy even if an open session has received more access.
 
@@ -367,7 +368,7 @@ fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
 
 Enable `config` with `cargo add cageforge --features config`.
 Save [search.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml) beside `job.log`.
-From `demo`, use `cageforge::Cageforge::from_file("search.toml")?.default_profile()?` to load `search`.
+From that directory, use `cageforge::Cageforge::from_file("search.toml")?.default_profile()?` to load `search`.
 Start a session and call `session.template_command()?.output()?` to run the configured search.
 Paths in the profile start at the file's directory.
 
@@ -377,8 +378,9 @@ Before running that profile on Windows, call `ensure_setup(WindowsBackendMode::A
 
 ## Unified execution API
 
-Use a launch plan to inspect a request before you start the program.
-Call `print_log()?` from `demo` to print the program path, all three lines and the exit status.
+A launch plan lets you inspect one command, its streams and its
+[permissions](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#one-command-or-a-reusable-policy) before [launch](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#execution).
+Call `print_log()?` in the directory with `job.log` to print the program path, the file contents and the exit status.
 If a profile requires approval, supply the [host grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application).
 Use `plan.request().build()?` for a new decision.
 For a single extra file, use [Command::request](https://docs.rs/cageforge/latest/cageforge/struct.Command.html#method.request).
@@ -424,17 +426,13 @@ fn print_log() -> Result<(), Box<dyn std::error::Error>> {
 
 For a custom backend, use [cageforge-backend-api](https://crates.io/crates/cageforge-backend-api).
 
-## How it works
+## Platform requirements
 
 See the native guides for
 [Linux](https://docs.rs/cageforge-linux/latest/cageforge_linux/#linux-requirements),
 [macOS](https://docs.rs/cageforge-macos/latest/cageforge_macos/#macos-requirements) and
 [Windows](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-requirements-and-setup).
 On Linux, only [offline Unix socket grants](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#linux-sockets) need Landlock `RESOLVE_UNIX`.
-
-A [sandbox configuration](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#one-command-or-a-reusable-policy) holds the permissions you can reuse.
-A launch plan pairs those permissions with one command and its streams.
-At [launch](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#execution), the native backend checks the request and takes control of the process tree.
 
 ## Native helpers
 

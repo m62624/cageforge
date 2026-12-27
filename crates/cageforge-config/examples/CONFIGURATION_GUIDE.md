@@ -6,9 +6,8 @@ A file can contain several profiles. Use a file from a trusted source.
 
 ## Search a log
 
-Use the directory from the [first CLI example](https://github.com/m62624/cageforge/blob/main/README.md#start-with-the-cli).
-If you start here, create an empty directory. Save these three lines as `job.log` in that directory.
-Use ASCII or UTF-8 without a byte order mark.
+Reuse `job.log` from the [first CLI example](https://github.com/m62624/cageforge/blob/main/README.md#start-with-the-cli)
+or create it in an empty directory with these three lines.
 
 ```text
 start

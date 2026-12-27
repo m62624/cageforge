@@ -1,7 +1,7 @@
 # Rust examples
 
 Use these programs to try the [cageforge](https://crates.io/crates/cageforge) API in a source checkout.
-For a program that you can copy into your own project, start with the [Rust guide](https://docs.rs/cageforge/latest/cageforge/#run-a-command).
+To use the published crate, start with the [Rust guide](https://docs.rs/cageforge/latest/cageforge/#run-a-command).
 
 ## Run the first example
 

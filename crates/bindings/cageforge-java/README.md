@@ -2,9 +2,11 @@
 
 # Cageforge for Java and Kotlin
 
-Use [Cageforge](https://github.com/m62624/cageforge) on a desktop JVM to limit which files and servers a program and its children can use.
-It runs the tools on your computer. Changes to files you let it write remain after exit.
-The JAR includes native libraries and helpers for Linux, macOS and Windows.
+[Cageforge](https://github.com/m62624/cageforge) runs commands in a local sandbox on Linux, macOS and Windows.
+You choose which files a command can read or change and which servers it can reach.
+
+The JAR includes the native libraries and helpers for a desktop JVM.
+Commands use your installed tools. Changes to writable files persist after the command exits.
 
 ## Install
 
@@ -31,8 +33,7 @@ Auto uses MXC when available. Use this profile only if you accept
 Windows permissions for named pipes.
 
 Save [search.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml)
-in an empty test directory. Save these three lines in `job.log` in ASCII or UTF-8
-without a BOM. Run either example from that directory.
+in an empty directory. Create `job.log` beside it with these three lines.
 
 ```text
 start
@@ -40,9 +41,9 @@ ready
 done
 ```
 
-The profile allows reads throughout this directory. The standard system paths
-include the search tool. Network access is off. The first command uses the
-profile. The second supplies new arguments in the same session.
+Run either example from that directory. The first search uses the command in
+`search.toml`. The second changes the arguments in the same session.
+Both can read the whole directory and use the system search tool. Network access is off.
 
 ## Run a profile from Java
 
@@ -138,6 +139,7 @@ Choose `StdioMode.PIPE`, `NULL` or `INHERIT` for each stream.
   `kill()` stops its tree. A command timeout stops the tree and raises
   `CageforgeProcessException` when you wait. [Cancelling an asynchronous wait](https://github.com/m62624/cageforge/blob/main/specs/0020-cageforge-java-binding.md#concurrency-and-lifecycle)
   with `waitForAsync` also terminates the tree.
+  [Closing the child](https://github.com/m62624/cageforge/blob/main/specs/0020-cageforge-java-binding.md#concurrency-and-lifecycle) stops any remaining processes in its sandbox.
 
 A OneShot can supply several builders, but only the first execution or
 approval request can use it. Create a new OneShot for each independent job.
@@ -300,7 +302,7 @@ once with the user's approval. No prior uninstall is required.
 To remove setup and the accounts, stop all sessions and call
 `WindowsSetup.uninstall()` before removing the package.
 
-## How it works
+## Verify native helpers
 
 The [JAR](https://github.com/m62624/cageforge/blob/main/specs/0020-cageforge-java-binding.md#native-bridge-and-distribution) selects the JNI library and helpers for your system and processor.
 `Cageforge.verifyPackagedHelpers()` checks the selected resources and existing
@@ -312,6 +314,8 @@ Use `releaseManifest()` to inspect the package's trusted pins when available.
 Keep manifests for a local build outside the directory they authenticate.
 Removing a managed set leaves Windows setup unchanged.
 
+## Diagnose a failed command
+
 Catch `CageforgeConfigurationException` for profile errors.
 Read `getCode()` and `getCategory()` on any `CageforgeException`. Each
 returns `null` if the value is unavailable. Use `getDiagnostic()` for the
@@ -319,4 +323,3 @@ stage, field and nested causes. Use `getDiagnosticJson()` for the full report.
 For example, mixing inherited and null streams on MXC returns
 `windows_mxc_policy` in the `unsupported` category.
 Use `launch(argv, path)` to [record live events](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#recording-a-live-trace) in a file.
-[Closing the child](https://github.com/m62624/cageforge/blob/main/specs/0020-cageforge-java-binding.md#concurrency-and-lifecycle) stops any remaining processes in its sandbox.

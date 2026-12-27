@@ -34,7 +34,7 @@ fn main() {
 }
 ```
 
-## How it works
+## Which copy runs?
 
 By default, [cageforge-linux](https://crates.io/crates/cageforge-linux) checks the [system copy](https://github.com/m62624/cageforge/blob/main/specs/0015-bundled-bubblewrap.md#runtime-selection) first.
 If the system copy is missing or incompatible, the backend checks the [packaged copy](https://github.com/m62624/cageforge/blob/main/specs/0015-bundled-bubblewrap.md#security-invariants) against its SHA-256 digest.
