@@ -385,9 +385,14 @@ At [launch](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-f
 
 ## Native helpers
 
-With `embedded-helpers`, the application carries its own executables.
-Disable the default features to omit those bytes from your executable.
-The downloaded crate still contains the resources.
+The [cageforge](https://crates.io/crates/cageforge) facade enables `embedded-helpers` by default.
+It includes the native programs for your target. Cageforge extracts missing files
+on first use and reuses verified files. It does not download them at launch.
+
+If you ship the files separately, set `default-features = false`.
+The [Linux](https://crates.io/crates/cageforge-linux), [macOS](https://crates.io/crates/cageforge-macos)
+and [Windows](https://crates.io/crates/cageforge-windows) crates leave embedding off by default.
+The CLI embeds the helpers. Python wheels and JVM packages carry them as separate files.
 
 Use `Cageforge::helpers().resolve()` to check existing files without creating any.
 For another source, [select a helper set in Rust](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#supplying-helpers-from-rust) and pass it to the builder.

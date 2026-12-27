@@ -21,9 +21,8 @@ See [setup options](https://github.com/m62624/cageforge/blob/main/specs/0016-win
 
 ## Check the installation
 
-Add [cageforge-windows](https://crates.io/crates/cageforge-windows) with the
-`embedded-helpers` feature. Start with this [status check](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/examples/windows_status.rs).
-It reads the state without elevation or repair.
+Start with this [status check](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/examples/windows_status.rs).
+It reads the state without elevation, extraction or repair.
 
 ```rust,no_run
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -61,10 +60,11 @@ For a single file, some tools also list the parent directory. In PowerShell, use
 
 ## Windows requirements and setup
 
-ACL and the MXC proxy require installation. If you use [cageforge-windows](https://crates.io/crates/cageforge-windows) directly, embedding is off by default.
-For these examples, run `cargo add cageforge-windows --features embedded-helpers`.
-The default `bundled-helpers` feature tells the backend where to find separate files.
-If you already use the facade, import the setup types from `cageforge` instead.
+The [cageforge-windows](https://crates.io/crates/cageforge-windows) crate leaves embedding off by default.
+Its default `bundled-helpers` feature selects the location of separate files.
+To include the setup program and the runner in your application, run
+`cargo add cageforge-windows --features embedded-helpers`.
+With the default configuration, `install()` prepares both embedded files automatically.
 For a [custom helper pair](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#supplying-helpers-from-rust), pass the verified files to `WindowsSetupConfig::with_helpers`.
 
 Use `stats()` to list projects. Stop active sessions before cleanup.

@@ -7,9 +7,12 @@ Run commands on Linux with the native backend for [Cageforge](https://github.com
 
 ## Prepare the backend
 
-Add [cageforge-linux](https://crates.io/crates/cageforge-linux) with the
-`embedded-helpers` feature. This example prepares the verified files and
-selects them for one backend. It prints `Bubblewrap ready` on success.
+The [cageforge](https://crates.io/crates/cageforge) facade embeds helpers by default.
+The [cageforge-linux](https://crates.io/crates/cageforge-linux) crate leaves embedding off so you can ship them separately.
+To include the Linux launcher and Bubblewrap, run `cargo add cageforge-linux --features embedded-helpers`.
+
+With the default configuration, `LinuxBackend::new` prepares embedded files automatically.
+This example selects the verified files explicitly. It prints `Bubblewrap ready` on success.
 
 ```rust,no_run
 use cageforge_linux::{LinuxBackend, LinuxBackendConfig, helpers};

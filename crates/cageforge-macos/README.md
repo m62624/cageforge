@@ -7,9 +7,12 @@ Run commands under macOS Seatbelt with [Cageforge](https://github.com/m62624/cag
 
 ## Prepare the backend
 
-Add [cageforge-macos](https://crates.io/crates/cageforge-macos) with the
-`embedded-helpers` feature. This example prepares the verified files and
-selects them for one backend. It prints `Seatbelt ready` on success.
+The [cageforge](https://crates.io/crates/cageforge) facade embeds helpers by default.
+The [cageforge-macos](https://crates.io/crates/cageforge-macos) crate leaves embedding off so you can ship them separately.
+To include the macOS launcher, run `cargo add cageforge-macos --features embedded-helpers`.
+
+With the default configuration, `MacosBackend::new` prepares embedded files automatically.
+This example selects the verified files explicitly. It prints `Seatbelt ready` on success.
 
 ```rust,no_run
 use cageforge_macos::{MacosBackend, MacosBackendConfig, helpers};
