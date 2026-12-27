@@ -417,7 +417,8 @@ terminates the Job Object and runner. A subsequent `wait` reports the dedicated
 termination exit status even though forced runner shutdown necessarily closes
 the lifecycle pipe without a final frame. If the watchdog already committed a
 timeout, timeout remains authoritative and must not be relabelled as an
-explicit kill.
+explicit kill. After confirmed termination, repeated cleanup succeeds without
+sending another stop request. This lets the session retire a timed-out command.
 
 Every successful terminal `wait` or `try_wait` result, including timeout and
 explicit termination, releases the route, pinned filesystem objects, and

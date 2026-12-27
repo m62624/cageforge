@@ -188,6 +188,9 @@ final class RuntimeContract {
             if (!"timeout".equals(report.getCategory()) || !"wait".equals(report.getStage())
                     || !report.getCode().endsWith("_process_timed_out")) throw failure;
         }
+        if (WindowsSetup.isSupported() && !session.isIdle()) {
+            throw new AssertionError("Timed-out command still registered in the session");
+        }
     }
 
     private static void checkSession(Session session, String tool, Path reports) throws Exception {

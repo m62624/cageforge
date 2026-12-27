@@ -405,8 +405,10 @@ impl RunnerSession {
     }
 
     pub(crate) fn kill(&mut self) -> Result<(), RunnerSessionError> {
+        // A confirmed timeout is still a wait error. Session cleanup can
+        // acknowledge termination without touching a parked runner.
         if self.finished {
-            return Err(RunnerSessionError::LifecycleConsumed);
+            return Ok(());
         }
         self.close_stdin();
         if let Some(mut watchdog) = self.watchdog.take() {

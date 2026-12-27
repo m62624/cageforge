@@ -12,6 +12,7 @@ import ai.cageforge.PermissionScope
 import ai.cageforge.RuntimeContext
 import ai.cageforge.Session
 import ai.cageforge.StdioMode
+import ai.cageforge.WindowsSetup
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -113,6 +114,9 @@ private fun Session.checkOptions(tool: String, mxc: Boolean) {
         val report = checkNotNull(failure.diagnostic)
         check(report.category == "timeout" && report.stage == "wait")
         check(report.code.endsWith("_process_timed_out"))
+    }
+    if (WindowsSetup.isSupported()) {
+        check(isIdle()) { "Timed-out command still registered in the session" }
     }
 }
 

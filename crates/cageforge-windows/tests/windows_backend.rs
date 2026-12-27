@@ -2817,6 +2817,8 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
     setup
         .install()
         .expect("confirmed timeout must release the active-child lease");
+    timeout_child.kill().expect("acknowledge confirmed timeout");
+    timeout_child.kill().expect("repeat cleanup after timeout");
     drop(timeout_child);
     drop(child);
     drop(descendant_child);
