@@ -83,7 +83,6 @@ Use the [cageforge](https://crates.io/crates/cageforge) Rust crate to run comman
 Use `one_shot()` for a single command. The crate selects the native backend.
 For other languages, see the [Python](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/README.md)
 and [Java or Kotlin](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/README.md) guides.
-If your application uses 0.16, see the [API migration guide](https://github.com/m62624/cageforge/blob/main/MIGRATION.md).
 
 <details>
 <summary>Find a Rust crate by task</summary>
