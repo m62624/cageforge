@@ -163,6 +163,13 @@ impl PendingMaterializationRemovalView<'_> {
 }
 
 impl CapabilityState {
+    pub(crate) fn recover_leaf_prefix(
+        &self,
+        batch: &crate::capability::state::journal::LeafBatch,
+    ) -> Result<(usize, Vec<std::fs::File>), CapabilityStateError> {
+        crate::filesystem::acl::recover_leaf_prefix(batch)
+    }
+
     pub(crate) fn forget_projects(
         &mut self,
         id: Option<&PersistedFileIdentity>,
