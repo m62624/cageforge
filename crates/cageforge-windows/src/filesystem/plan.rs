@@ -512,6 +512,10 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
             ValidatedPath::open_for_container(path)?
         } else if origins.platform_default {
             ValidatedPath::open_file_for_readback(path)?
+        } else if decision == FilesystemDecision::Read {
+            // A ceiling can name a runtime root by its absolute path. Merge
+            // the pinned scopes before requesting WRITE_DAC in classify_pending.
+            ValidatedPath::open_for_acl_inspection(path)?
         } else {
             ValidatedPath::open_for_acl(path)?
         };
@@ -1298,6 +1302,33 @@ mod tests {
         let extended = plan(&workspace, &minimal, extended.clone(), extended);
 
         assert_ne!(base.profile_sha256(), extended.profile_sha256());
+    }
+
+    #[test]
+    fn absolute_ceiling_keeps_the_runtime_root_on_its_system_dacl() {
+        let workspace = tempfile::tempdir().unwrap();
+        let system = super::windows_runtime_roots().into_iter().next().unwrap();
+        let policy = |selector| {
+            FilesystemPolicy::restricted([
+                FilesystemRule::new(selector, Access::Read),
+                FilesystemRule::new(absolute(workspace.path()), Access::Read),
+            ])
+        };
+        let runtime = policy(PathSelector::runtime());
+        let ceiling = policy(absolute(&system));
+        let plan = plan(workspace.path(), &system, runtime, ceiling);
+        let pin = crate::filesystem::path::ValidatedPath::open_for_acl_inspection(&system).unwrap();
+        let targets: Vec<_> = plan
+            .targets()
+            .iter()
+            .filter(|target| target.path().identity() == pin.identity())
+            .map(|target| target.access())
+            .collect();
+        assert_eq!(targets, [FilesystemPlanAccess::PlatformReadRoot]);
+        assert_eq!(
+            target_access(&plan, workspace.path()),
+            Some(FilesystemPlanAccess::ReadRoot)
+        );
     }
 
     #[test]

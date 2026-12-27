@@ -448,10 +448,13 @@ only after validating identity. Reject reparse traversal and ambiguous
 aliases. Preserve every denial when aliases name the same object.
 
 Use the existing system DACL for the verified default `System32` read root.
-An explicit directory or volume root remains an ordinary target. A file grant
-covers only that file. Keep exact file ACEs separate from inheritable directory
-ACEs. Neither a file grant nor the `USERPROFILE` environment variable
-authorizes listing the parent directory. An explicit directory read permits
+If a ceiling names the same root, merge both declarations without requesting
+DACL write access. An explicit directory or volume root alone remains an
+ordinary target. A file grant covers only that file. Keep exact file ACEs
+separate from inheritable directory ACEs.
+
+Neither a file grant nor the `USERPROFILE` environment variable authorizes
+listing the parent directory. An explicit directory read permits
 enumeration. A later file-only launch must not inherit this permission, even
 while the directory ACE remains journaled for another policy.
 
