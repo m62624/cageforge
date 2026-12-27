@@ -240,6 +240,14 @@ def check_policy_examples(cli, root):
     assert result.returncode == 0 and result.stdout.strip() == "C", result
 
 
+def stage_macos_runtime(root):
+    runtime = root / "runtime-tool"
+    runtime.mkdir()
+    # Keep the executable mode. macOS can reject attempts to copy system file flags.
+    shutil.copy("/bin/echo", runtime / "echo")
+    return runtime
+
+
 def check_platform_examples(cli, root):
     work = root / "tools"
     work.mkdir()
@@ -264,9 +272,7 @@ def check_platform_examples(cli, root):
             if missing:
                 assert outcome["code"] == "linux_offline_unix_socket_unavailable", outcome
     if PLATFORM == "macos":
-        runtime = root / "runtime-tool"
-        runtime.mkdir()
-        shutil.copy2("/bin/echo", runtime / "echo")
+        runtime = stage_macos_runtime(root)
         name = "runnable/macos/runtime-executable.toml"
         config = stage(work, name)
         source = config.read_text(encoding="utf-8").replace("/tmp/cageforge-runtime-executable-root", str(runtime))

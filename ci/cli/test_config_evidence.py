@@ -128,6 +128,15 @@ class EvidenceChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 evidence.field_coverage(manifest, broken, observed)
 
+    @unittest.skipUnless(Path("/bin/echo").is_file(), "requires the Unix echo binary")
+    def test_macos_runtime_tool_keeps_execute_mode_without_system_flags(self):
+        stage = runpy.run_path(str(Path(__file__).with_name("config-examples.py")))["stage_macos_runtime"]
+        with TemporaryDirectory() as folder, patch("shutil.copystat", side_effect=PermissionError("chflags")):
+            tool = stage(Path(folder)) / "echo"
+            self.assertFalse(tool.is_symlink())
+            self.assertEqual(tool.read_bytes(), Path("/bin/echo").read_bytes())
+            self.assertTrue(tool.stat().st_mode & 0o100)
+
     def test_os_readers_require_the_matching_shell_fixture(self):
         with TemporaryDirectory() as directory:
             crate = Path(directory)
