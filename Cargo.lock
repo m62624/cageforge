@@ -397,6 +397,7 @@ dependencies = [
  "cageforge-path",
  "cageforge-permissions",
  "cageforge-policy",
+ "cageforge-policy-compose",
  "jsonschema",
  "pretty_assertions",
  "proptest",

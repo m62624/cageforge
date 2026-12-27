@@ -174,6 +174,18 @@ impl PartialEq for EnvironmentSpec {
 
 impl Eq for EnvironmentSpec {}
 
+// The auxiliary lookup table has a randomized order. The sorted overrides
+// already contain all its entries.
+impl std::fmt::Debug for EnvironmentSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EnvironmentSpec")
+            .field("base", &self.base)
+            .field("overrides", &self.overrides)
+            .field("filters", &self.filters)
+            .finish()
+    }
+}
+
 impl EnvironmentSpec {
     /// Creates an environment that inherits all parent variables.
     pub fn inherit_all() -> Self {

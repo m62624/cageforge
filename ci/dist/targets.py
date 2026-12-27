@@ -15,6 +15,9 @@ JVM_LIBRARIES = {
     "macos": "libcageforge_java.dylib",
     "windows": "cageforge_java.dll",
 }
+# CLI checks parse TOML with the standard library. Keep their interpreter
+# independent of the stable ABI floor and the free-threaded wheel.
+CI_PYTHON_VERSION = "3.11"
 PYTHON_VERSIONS = {"abi3": "3.10", "free_threaded": "3.14t"}
 
 

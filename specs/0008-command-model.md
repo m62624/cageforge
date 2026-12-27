@@ -5,7 +5,7 @@
 - `from_argv` takes a nonempty sequence. The first value is the program. Empty arguments are valid.
 - `with_argv` returns a new request and preserves cwd, environment, standard streams and timeout.
 - Reject NUL and parent traversal at the relevant constructor. No builder interprets shell text.
-- The host selects the environment base. Apply filters before explicit overrides.
+- The host selects the environment base. Apply exclusions, explicit changes and then inclusions.
 
 | File or module | Responsibility |
 | --- | --- |
@@ -115,10 +115,19 @@ Windows execution inputs.
 ### `CommandRequest`
 
 The request combines a command, optional native working directory, environment,
-stdio routing, and a `TimeoutPolicy`. Empty, NUL-containing, and
-parent-traversing working directories are rejected; relative working-directory
-resolution is otherwise deliberately deferred to the backend boundary, where
-the execution context and policy are available.
+stdio routing and a `TimeoutPolicy`. Reject empty working directories, NUL
+characters and parent traversal. A portable request may retain a relative
+directory. The [facade](0018-cageforge-facade.md) resolves such a directory
+against the bound base. A low-level caller that passes a relative directory
+to [backend preparation](0011-backend-api-contract.md#preflight-behavior)
+must supply an absolute runtime directory. Both paths require an effective
+filesystem check. Choosing a directory grants no access.
+
+Each command starts with its own copy of the template settings. Apply
+`env` and `env_remove` in call order for the same logical name, then
+check the final explicit assignments against every owner. An environment
+change applies only to this command. An approval for a file or destination
+cannot lift an environment restriction.
 
 ## Upstream design inputs
 
@@ -138,8 +147,7 @@ The design was checked against the frozen Codex baseline recorded in
   `codex-rs/core/src/exec_env.rs` for the final environment application
   boundary, excluding Codex-only context-variable scrubbing.
 
-This is a behavioral boundary specification, not a source import. The
-Cageforge implementation uses new types and a new API; it does not expose
+Cageforge defines independent command types. Its API excludes
 Codex protocol types, legacy configuration names, approval state, proxy state,
 telemetry, PTY handles, or Codex process/session identifiers.
 

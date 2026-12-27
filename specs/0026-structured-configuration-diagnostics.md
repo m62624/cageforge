@@ -338,9 +338,10 @@ Rust callers can inspect the report, render English text or serialize it.
 Python raises `CageforgeConfigurationError` for configuration failures and
 `CageforgeLaunchError` for source-aware native launch failures. Java raises
 `CageforgeConfigurationException` and `CageforgeLaunchException` respectively.
-These exceptions retain their existing hierarchies, constructors, cause
-semantics and legacy metadata: `code`, `config_path`, `profile`, `platform`,
-`field`, `line`, `column` and `command` where available.
+When a report is present, exception accessors use its exact code and category.
+The same rule applies to commands with no TOML source. Keep the exception
+hierarchy, constructors, cause and available source fields. Use a generic
+code only when no detailed report is available.
 
 The common exception base exposes the report through typed accessors or a
 documented read-only data object and a lossless JSON view. This contract

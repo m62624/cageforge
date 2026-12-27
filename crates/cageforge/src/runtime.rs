@@ -14,6 +14,8 @@ pub(crate) fn bind_policy(
     environment: &EnvironmentSpec,
     roots: &[PathBuf],
     mode: PermissionMode,
+    owner: Option<PolicyCeiling>,
+    context: &PathResolutionContext,
 ) -> Result<(EffectiveSandbox, PolicyCeiling), RuntimeInputError> {
     let outer = if matches!(
         mode,
@@ -24,15 +26,59 @@ pub(crate) fn bind_policy(
     } else {
         policy.clone()
     };
-    let mut ceiling = PolicyCeiling::new(outer, environment.clone());
+    let mut ceiling = PolicyCeiling::new(outer, EnvironmentSpec::inherit_all());
     if !roots.is_empty() {
         ceiling = ceiling.with_workspace_roots(roots.to_vec())?;
     }
-    let mut request = CompositionRequest::new(policy, environment, &ceiling);
-    if !roots.is_empty() {
+    if let Some(owner) = owner {
+        ceiling = ceiling.intersect(&resolve_limit(owner, context)?);
+    }
+    let effective = compose_bound(policy, environment, &ceiling, Some(roots), None)?;
+    effective.path_context(context)?;
+    Ok((effective, ceiling))
+}
+
+pub(crate) fn resolve_limit(
+    limit: PolicyCeiling,
+    context: &PathResolutionContext,
+) -> Result<PolicyCeiling, RuntimeInputError> {
+    limit.check_temp(context.temp())?;
+    // A custom system path in the requested policy must not redefine
+    // the owner's set of trusted system files.
+    Ok(limit.resolve_system(|system| {
+        if let Some(cwd) = context.current_directory() {
+            return Ok(runtime_context(cwd, &[], None, &[], system)?
+                .minimal_paths()
+                .to_vec());
+        }
+        // An embedded context can omit cwd. Use only its explicit trusted roots.
+        let root = context
+            .root_paths()
+            .first()
+            .ok_or_else(|| PolicyError::ExpectedAbsolute {
+                path: PathBuf::new(),
+            })?;
+        Ok(runtime_context(root, &[], None, &[], system)?
+            .minimal_paths()
+            .to_vec())
+    })?)
+}
+
+pub(crate) fn compose_bound(
+    policy: &SandboxPolicy,
+    environment: &EnvironmentSpec,
+    ceiling: &PolicyCeiling,
+    roots: Option<&[PathBuf]>,
+    owner: Option<&crate::ExternalOwner>,
+) -> Result<EffectiveSandbox, RuntimeInputError> {
+    let mut request = CompositionRequest::new(policy, environment, ceiling);
+    if let Some(roots) = roots {
         request = request.with_workspace_roots(roots.to_vec())?;
     }
-    Ok((compose(request)?, ceiling))
+    if let Some(owner) = owner {
+        request = request.with_external_owner(owner.clone());
+    }
+    Ok(compose(request)?)
 }
 
 fn platform_root(current_directory: &Path) -> PathBuf {

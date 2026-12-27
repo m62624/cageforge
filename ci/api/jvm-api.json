@@ -1,0 +1,1072 @@
+{
+  "sandbox.build": {
+    "types": [
+      "Cageforge",
+      "RuntimeContext",
+      "SandboxBuilder"
+    ],
+    "exports": [
+      "Cageforge.Companion.builder",
+      "Cageforge.builder",
+      "RuntimeContext.RuntimeContext",
+      "RuntimeContext.component1",
+      "RuntimeContext.component2",
+      "RuntimeContext.copy",
+      "RuntimeContext.equals",
+      "RuntimeContext.getCurrentDirectory",
+      "RuntimeContext.hashCode",
+      "RuntimeContext.toString",
+      "SandboxBuilder.SandboxBuilder",
+      "SandboxBuilder.build",
+      "SandboxBuilder.description"
+    ]
+  },
+  "config.load": {
+    "types": [],
+    "exports": [
+      "Cageforge.Companion.fromToml",
+      "Cageforge.Companion.fromTomlFile",
+      "Cageforge.fromToml",
+      "Cageforge.fromTomlFile"
+    ]
+  },
+  "config.review": {
+    "types": [],
+    "exports": [
+      "Cageforge.Companion.profileDescription",
+      "Cageforge.Companion.profileNames",
+      "Cageforge.Companion.templateToml",
+      "Cageforge.explain",
+      "Cageforge.profileDescription",
+      "Cageforge.profileNames",
+      "Cageforge.templateToml",
+      "SandboxBuilder.toToml",
+      "Session.explain"
+    ]
+  },
+  "config.validate": {
+    "types": [],
+    "exports": [
+      "Cageforge.Companion.checkToml",
+      "Cageforge.checkToml",
+      "Command.check"
+    ]
+  },
+  "policy.paths": {
+    "types": [
+      "Access",
+      "SystemPaths",
+      "Temp"
+    ],
+    "exports": [
+      "Access.DENY",
+      "Access.READ",
+      "Access.READ_WRITE",
+      "Access.getEntries",
+      "Access.valueOf",
+      "Access.values",
+      "SandboxBuilder.path",
+      "SandboxBuilder.paths",
+      "SandboxBuilder.system",
+      "SandboxBuilder.temp",
+      "SystemPaths.MINIMAL",
+      "SystemPaths.STANDARD",
+      "SystemPaths.getEntries",
+      "SystemPaths.valueOf",
+      "SystemPaths.values",
+      "Temp.DISABLED",
+      "Temp.PRIVATE",
+      "Temp.getEntries",
+      "Temp.valueOf",
+      "Temp.values"
+    ]
+  },
+  "policy.network": {
+    "types": [
+      "DomainAccess"
+    ],
+    "exports": [
+      "DomainAccess.ALLOW",
+      "DomainAccess.DENY",
+      "DomainAccess.getEntries",
+      "DomainAccess.valueOf",
+      "DomainAccess.values",
+      "SandboxBuilder.net",
+      "SandboxBuilder.offline"
+    ]
+  },
+  "policy.ceiling": {
+    "types": [
+      "PolicyCeiling",
+      "PolicyCeilingBuilder"
+    ],
+    "exports": [
+      "PolicyCeiling.Companion.builder",
+      "PolicyCeiling.Companion.fromToml",
+      "PolicyCeiling.Companion.fromTomlFile",
+      "PolicyCeiling.builder",
+      "PolicyCeiling.fromToml",
+      "PolicyCeiling.fromTomlFile",
+      "PolicyCeilingBuilder.PolicyCeilingBuilder",
+      "PolicyCeilingBuilder.build",
+      "PolicyCeilingBuilder.net",
+      "PolicyCeilingBuilder.offline",
+      "PolicyCeilingBuilder.path",
+      "PolicyCeilingBuilder.paths",
+      "PolicyCeilingBuilder.system",
+      "PolicyCeilingBuilder.temp",
+      "PolicyCeilingBuilder.windowsOsPipes",
+      "PolicyCeilingBuilder.windowsOsSockets",
+      "SandboxBuilder.ceiling"
+    ]
+  },
+  "policy.environment": {
+    "types": [],
+    "exports": [
+      "RuntimeContext.getMinimalPath"
+    ]
+  },
+  "session.start": {
+    "types": [
+      "Session"
+    ],
+    "exports": [
+      "Cageforge.start"
+    ]
+  },
+  "session.idle": {
+    "types": [],
+    "exports": [
+      "Session.isIdle",
+      "Session.waitIdle"
+    ]
+  },
+  "session.shutdown": {
+    "types": [],
+    "exports": [
+      "Session.close",
+      "Session.shutdown"
+    ]
+  },
+  "session.apply": {
+    "types": [
+      "SessionGrant"
+    ],
+    "exports": [
+      "Session.apply"
+    ]
+  },
+  "oneshot.start": {
+    "types": [
+      "OneShot"
+    ],
+    "exports": [
+      "Cageforge.oneShot"
+    ]
+  },
+  "command.arguments": {
+    "types": [
+      "Command"
+    ],
+    "exports": [
+      "Cageforge.command",
+      "LaunchRequest.getArgv",
+      "OneShot.command",
+      "Session.command"
+    ]
+  },
+  "command.current_dir": {
+    "types": [],
+    "exports": [
+      "Command.currentDir",
+      "LaunchRequest.getCurrentDir"
+    ]
+  },
+  "command.env": {
+    "types": [],
+    "exports": [
+      "Command.env",
+      "Command.envRemove"
+    ]
+  },
+  "command.stdio": {
+    "types": [
+      "StdioMode"
+    ],
+    "exports": [
+      "Command.stderr",
+      "Command.stdin",
+      "Command.stdout",
+      "LaunchRequest.getStderr",
+      "LaunchRequest.getStdin",
+      "LaunchRequest.getStdout",
+      "StdioMode.INHERIT",
+      "StdioMode.NULL",
+      "StdioMode.PIPE",
+      "StdioMode.getEntries",
+      "StdioMode.valueOf",
+      "StdioMode.values"
+    ]
+  },
+  "command.timeout": {
+    "types": [
+      "TimeoutMode"
+    ],
+    "exports": [
+      "Command.backendDefaultTimeout",
+      "Command.disableTimeout",
+      "Command.timeout",
+      "LaunchRequest.getTimeout",
+      "LaunchRequest.getTimeoutMode",
+      "TimeoutMode.BACKEND_DEFAULT",
+      "TimeoutMode.DISABLED",
+      "TimeoutMode.LIMIT",
+      "TimeoutMode.getEntries",
+      "TimeoutMode.valueOf",
+      "TimeoutMode.values"
+    ]
+  },
+  "command.spawn": {
+    "types": [
+      "SandboxProcess"
+    ],
+    "exports": [
+      "Cageforge.launch",
+      "Cageforge.launchProcess",
+      "CageforgeProcess.pid",
+      "Command.spawn",
+      "OneShot.launch",
+      "SandboxProcess.getId",
+      "Session.launch",
+      "Session.launchProcess"
+    ]
+  },
+  "command.output": {
+    "types": [
+      "Output"
+    ],
+    "exports": [
+      "Command.output",
+      "Output.Output",
+      "Output.getExitCode",
+      "Output.getStderr",
+      "Output.getStderrTruncated",
+      "Output.getStdout",
+      "Output.getStdoutTruncated"
+    ]
+  },
+  "command.status": {
+    "types": [
+      "ProcessResult"
+    ],
+    "exports": [
+      "Command.status",
+      "ProcessResult.ProcessResult",
+      "ProcessResult.component1",
+      "ProcessResult.component2",
+      "ProcessResult.copy",
+      "ProcessResult.equals",
+      "ProcessResult.getExitCode",
+      "ProcessResult.hashCode",
+      "ProcessResult.toString"
+    ]
+  },
+  "request.build": {
+    "types": [
+      "AccessRequest",
+      "ApprovalPersistence",
+      "LaunchRequest",
+      "PermissionMode",
+      "PermissionRequest",
+      "RequestBuilder",
+      "SessionRequest"
+    ],
+    "exports": [
+      "ApprovalPersistence.LAUNCH",
+      "ApprovalPersistence.PERSISTENT",
+      "ApprovalPersistence.SESSION",
+      "ApprovalPersistence.getEntries",
+      "ApprovalPersistence.valueOf",
+      "ApprovalPersistence.values",
+      "Cageforge.Companion.permissionRequest",
+      "Cageforge.permissionRequest",
+      "Command.request",
+      "PermissionMode.DISABLED",
+      "PermissionMode.ON_DEMAND",
+      "PermissionMode.PREFLIGHT",
+      "PermissionMode.PREFLIGHT_AND_ON_DEMAND",
+      "PermissionMode.getEntries",
+      "PermissionMode.valueOf",
+      "PermissionMode.values",
+      "PermissionRequest.getDigest",
+      "PermissionRequest.getGrantId",
+      "PermissionRequest.getPlatform",
+      "PermissionRequest.getToolId",
+      "PermissionRequest.getToolVersion",
+      "RequestBuilder.build",
+      "SandboxBuilder.approval",
+      "Session.request"
+    ]
+  },
+  "request.path": {
+    "types": [],
+    "exports": [
+      "RequestBuilder.path",
+      "RequestBuilder.paths"
+    ]
+  },
+  "request.net": {
+    "types": [],
+    "exports": [
+      "RequestBuilder.net"
+    ]
+  },
+  "request.offline": {
+    "types": [],
+    "exports": [
+      "RequestBuilder.offline"
+    ]
+  },
+  "request.reason": {
+    "types": [],
+    "exports": [
+      "AccessRequest.getReason",
+      "RequestBuilder.reason"
+    ]
+  },
+  "request.check": {
+    "types": [],
+    "exports": [
+      "AccessRequest.check"
+    ]
+  },
+  "review.changes": {
+    "types": [
+      "PermissionChange",
+      "PermissionChange.Domain",
+      "PermissionChange.Filesystem",
+      "PermissionChange.Offline"
+    ],
+    "exports": [
+      "AccessRequest.getAdditional",
+      "AccessRequest.getChanges",
+      "AccessRequest.getRevoked",
+      "PermissionChange.Domain.PermissionChange.Domain",
+      "PermissionChange.Domain.component1",
+      "PermissionChange.Domain.component2",
+      "PermissionChange.Domain.component3",
+      "PermissionChange.Domain.copy",
+      "PermissionChange.Domain.equals",
+      "PermissionChange.Domain.getAfter",
+      "PermissionChange.Domain.getBefore",
+      "PermissionChange.Domain.getDomain",
+      "PermissionChange.Domain.hashCode",
+      "PermissionChange.Domain.toString",
+      "PermissionChange.Filesystem.PermissionChange.Filesystem",
+      "PermissionChange.Filesystem.component1",
+      "PermissionChange.Filesystem.component2",
+      "PermissionChange.Filesystem.component3",
+      "PermissionChange.Filesystem.copy",
+      "PermissionChange.Filesystem.equals",
+      "PermissionChange.Filesystem.getAfter",
+      "PermissionChange.Filesystem.getBefore",
+      "PermissionChange.Filesystem.getPath",
+      "PermissionChange.Filesystem.hashCode",
+      "PermissionChange.Filesystem.toString",
+      "PermissionChange.Offline.INSTANCE",
+      "PermissionChange.Offline.equals",
+      "PermissionChange.Offline.hashCode",
+      "PermissionChange.Offline.toString"
+    ]
+  },
+  "review.policy": {
+    "types": [
+      "DomainMode",
+      "DomainRule",
+      "FilesystemCapability",
+      "FilesystemOperation",
+      "LocalNetworkAccess",
+      "NetworkMode",
+      "NetworkRoute",
+      "PermissionScope",
+      "PermissionSet",
+      "PolicyReview",
+      "RequestTarget"
+    ],
+    "exports": [
+      "AccessRequest.getCurrent",
+      "AccessRequest.getFilesystem",
+      "AccessRequest.getNetwork",
+      "AccessRequest.getProposed",
+      "AccessRequest.getReviewJson",
+      "AccessRequest.getScopes",
+      "AccessRequest.getTarget",
+      "DomainMode.DISABLED",
+      "DomainMode.ENABLED",
+      "DomainMode.RESTRICTED",
+      "DomainMode.getEntries",
+      "DomainMode.valueOf",
+      "DomainMode.values",
+      "DomainRule.DomainRule",
+      "DomainRule.component1",
+      "DomainRule.component2",
+      "DomainRule.copy",
+      "DomainRule.equals",
+      "DomainRule.getAccess",
+      "DomainRule.getDomain",
+      "DomainRule.hashCode",
+      "DomainRule.toString",
+      "FilesystemCapability.FilesystemCapability",
+      "FilesystemCapability.component1",
+      "FilesystemCapability.component2",
+      "FilesystemCapability.copy",
+      "FilesystemCapability.equals",
+      "FilesystemCapability.getOperation",
+      "FilesystemCapability.getPath",
+      "FilesystemCapability.hashCode",
+      "FilesystemCapability.toString",
+      "FilesystemOperation.DENY",
+      "FilesystemOperation.MAP_EXECUTABLE",
+      "FilesystemOperation.READ",
+      "FilesystemOperation.WRITE",
+      "FilesystemOperation.getEntries",
+      "FilesystemOperation.valueOf",
+      "FilesystemOperation.values",
+      "LaunchRequest.canRemember",
+      "LocalNetworkAccess.ALLOW",
+      "LocalNetworkAccess.DENY",
+      "LocalNetworkAccess.getEntries",
+      "LocalNetworkAccess.valueOf",
+      "LocalNetworkAccess.values",
+      "NetworkMode.DISABLED",
+      "NetworkMode.ENABLED",
+      "NetworkMode.EXTERNAL",
+      "NetworkMode.getEntries",
+      "NetworkMode.valueOf",
+      "NetworkMode.values",
+      "NetworkRoute.DIRECT",
+      "NetworkRoute.EXTERNAL",
+      "NetworkRoute.OFFLINE",
+      "NetworkRoute.PROXY",
+      "NetworkRoute.getEntries",
+      "NetworkRoute.valueOf",
+      "NetworkRoute.values",
+      "PermissionRequest.getFilesystem",
+      "PermissionRequest.getJson",
+      "PermissionRequest.getLocalIpc",
+      "PermissionRequest.getNetwork",
+      "PermissionScope.LAUNCH",
+      "PermissionScope.PERSISTENT",
+      "PermissionScope.SESSION",
+      "PermissionScope.getEntries",
+      "PermissionScope.valueOf",
+      "PermissionScope.values",
+      "PermissionSet.PermissionSet",
+      "PermissionSet.component1",
+      "PermissionSet.component2",
+      "PermissionSet.copy",
+      "PermissionSet.equals",
+      "PermissionSet.getFilesystem",
+      "PermissionSet.getNetwork",
+      "PermissionSet.hashCode",
+      "PermissionSet.toString",
+      "PolicyReview.PolicyReview",
+      "PolicyReview.component1",
+      "PolicyReview.component2",
+      "PolicyReview.component3",
+      "PolicyReview.component4",
+      "PolicyReview.component5",
+      "PolicyReview.component6",
+      "PolicyReview.copy",
+      "PolicyReview.equals",
+      "PolicyReview.getDomainMode",
+      "PolicyReview.getDomains",
+      "PolicyReview.getLocalNetworkAccess",
+      "PolicyReview.getNetworkMode",
+      "PolicyReview.getPermissions",
+      "PolicyReview.getRoute",
+      "PolicyReview.hashCode",
+      "PolicyReview.toString",
+      "RequestTarget.COMMAND",
+      "RequestTarget.FUTURE_COMMANDS",
+      "RequestTarget.getEntries",
+      "RequestTarget.valueOf",
+      "RequestTarget.values"
+    ]
+  },
+  "request.narrow": {
+    "types": [],
+    "exports": [
+      "AccessRequest.narrow"
+    ]
+  },
+  "grant.approve": {
+    "types": [
+      "LaunchGrant",
+      "PermissionApprover",
+      "PermissionGrant"
+    ],
+    "exports": [
+      "LaunchGrant.getScope",
+      "PermissionApprover.PermissionApprover",
+      "PermissionApprover.approve",
+      "PermissionGrant.getRequestDigest",
+      "PermissionGrant.getScope"
+    ]
+  },
+  "grant.expiry": {
+    "types": [],
+    "exports": [
+      "AccessRequest.withExpiry",
+      "LaunchGrant.getExpiresAt",
+      "PermissionGrant.getExpiresAt",
+      "PermissionGrant.isValidAt"
+    ]
+  },
+  "grant.authorize": {
+    "types": [],
+    "exports": [
+      "LaunchRequest.run",
+      "LaunchRequest.spawn"
+    ]
+  },
+  "store.open": {
+    "types": [
+      "PermissionStore"
+    ],
+    "exports": [
+      "PermissionStore.Companion.open",
+      "PermissionStore.get",
+      "PermissionStore.getPath",
+      "PermissionStore.open",
+      "PermissionStore.put"
+    ]
+  },
+  "store.list": {
+    "types": [
+      "GrantId",
+      "GrantPage",
+      "GrantPageCursor",
+      "GrantSummary"
+    ],
+    "exports": [
+      "GrantId.Companion.fromHex",
+      "GrantId.equals",
+      "GrantId.fromHex",
+      "GrantId.getValue",
+      "GrantId.hashCode",
+      "GrantId.toString",
+      "GrantPage.GrantPage",
+      "GrantPage.component1",
+      "GrantPage.component2",
+      "GrantPage.copy",
+      "GrantPage.equals",
+      "GrantPage.getEntries",
+      "GrantPage.getNextCursor",
+      "GrantPage.hashCode",
+      "GrantPage.toString",
+      "GrantPageCursor.Companion.fromToken",
+      "GrantPageCursor.GrantPageCursor",
+      "GrantPageCursor.fromToken",
+      "GrantPageCursor.getToken",
+      "GrantSummary.GrantSummary",
+      "GrantSummary.component1",
+      "GrantSummary.component2",
+      "GrantSummary.component3",
+      "GrantSummary.component4",
+      "GrantSummary.component5",
+      "GrantSummary.component6",
+      "GrantSummary.component7",
+      "GrantSummary.component8",
+      "GrantSummary.copy",
+      "GrantSummary.equals",
+      "GrantSummary.getArchitecture",
+      "GrantSummary.getExpiresAt",
+      "GrantSummary.getId",
+      "GrantSummary.getIssuedAt",
+      "GrantSummary.getPlatform",
+      "GrantSummary.getScope",
+      "GrantSummary.getToolId",
+      "GrantSummary.getToolVersion",
+      "GrantSummary.hashCode",
+      "GrantSummary.toString",
+      "PermissionStore.listPage"
+    ]
+  },
+  "store.revoke": {
+    "types": [
+      "RevokeResult"
+    ],
+    "exports": [
+      "PermissionStore.revoke",
+      "PermissionStore.revokeAll",
+      "RevokeResult.NOT_FOUND",
+      "RevokeResult.REVOKED",
+      "RevokeResult.getEntries",
+      "RevokeResult.valueOf",
+      "RevokeResult.values"
+    ]
+  },
+  "store.owner": {
+    "types": [
+      "OwnerDirectoryPolicy"
+    ],
+    "exports": [
+      "OwnerDirectoryPolicy.EXCLUSIVE_ACCESS",
+      "OwnerDirectoryPolicy.EXCLUSIVE_WRITE",
+      "OwnerDirectoryPolicy.getEntries",
+      "OwnerDirectoryPolicy.valueOf",
+      "OwnerDirectoryPolicy.values",
+      "OwnerDirectoryPolicy.verify"
+    ]
+  },
+  "child.wait": {
+    "types": [],
+    "exports": [
+      "CageforgeProcess.exitValue",
+      "CageforgeProcess.isAlive",
+      "CageforgeProcess.onExit",
+      "CageforgeProcess.waitFor",
+      "SandboxProcess.tryWait",
+      "SandboxProcess.waitFor"
+    ]
+  },
+  "child.kill": {
+    "types": [],
+    "exports": [
+      "CageforgeProcess.destroy",
+      "CageforgeProcess.destroyForcibly",
+      "CageforgeProcess.supportsNormalTermination",
+      "SandboxProcess.kill"
+    ]
+  },
+  "child.streams": {
+    "types": [
+      "SandboxProcess.stdin.1",
+      "SandboxProcess.stream.1"
+    ],
+    "exports": [
+      "CageforgeProcess.getErrorStream",
+      "CageforgeProcess.getInputStream",
+      "CageforgeProcess.getOutputStream",
+      "SandboxProcess.getStderr",
+      "SandboxProcess.getStdin",
+      "SandboxProcess.getStdout",
+      "SandboxProcess.stdin.1.close",
+      "SandboxProcess.stdin.1.write",
+      "SandboxProcess.stream.1.read"
+    ]
+  },
+  "child.close": {
+    "types": [],
+    "exports": [
+      "CageforgeProcess.close",
+      "SandboxProcess.close"
+    ]
+  },
+  "child.cancel": {
+    "types": [
+      "SandboxProcess.waitForAsync.future.1"
+    ],
+    "exports": [
+      "SandboxProcess.waitForAsync",
+      "SandboxProcess.waitForAsync.future.1.cancel"
+    ]
+  },
+  "diagnostics.errors": {
+    "types": [
+      "CageforgeConfigurationException",
+      "CageforgeEscalationException",
+      "CageforgeException",
+      "CageforgeGrantNotFoundException",
+      "CageforgeInitializationException",
+      "CageforgeInvalidCursorException",
+      "CageforgeInvalidGrantIdException",
+      "CageforgeInvalidPageSizeException",
+      "CageforgeLaunchException",
+      "CageforgeListingSnapshotExpiredException",
+      "CageforgeOwnerDirectoryException",
+      "CageforgePermissionException",
+      "CageforgePermissionStoreException",
+      "CageforgeProcessException",
+      "CageforgeStoreFormatException",
+      "CageforgeStoreLockedException",
+      "CageforgeStorePathException",
+      "CageforgeStoreReadException",
+      "CageforgeStoreWriteException",
+      "CageforgeStreamException",
+      "CageforgeWindowsSetupException",
+      "Diagnostic",
+      "DiagnosticCause",
+      "LaunchWarning",
+      "NativeDiagnosticFact",
+      "UnsupportedPlatformException"
+    ],
+    "exports": [
+      "CageforgeConfigurationException.CageforgeConfigurationException",
+      "CageforgeConfigurationException.getCategory",
+      "CageforgeConfigurationException.getCode",
+      "CageforgeConfigurationException.getColumn",
+      "CageforgeConfigurationException.getCommand",
+      "CageforgeConfigurationException.getConfigPath",
+      "CageforgeConfigurationException.getField",
+      "CageforgeConfigurationException.getHint",
+      "CageforgeConfigurationException.getLine",
+      "CageforgeConfigurationException.getPlatform",
+      "CageforgeConfigurationException.getProfile",
+      "CageforgeEscalationException.CageforgeEscalationException",
+      "CageforgeException.CageforgeException",
+      "CageforgeException.getCategory",
+      "CageforgeException.getCode",
+      "CageforgeException.getDiagnostic",
+      "CageforgeException.getDiagnosticJson",
+      "CageforgeGrantNotFoundException.CageforgeGrantNotFoundException",
+      "CageforgeInitializationException.CageforgeInitializationException",
+      "CageforgeInvalidCursorException.CageforgeInvalidCursorException",
+      "CageforgeInvalidGrantIdException.CageforgeInvalidGrantIdException",
+      "CageforgeInvalidPageSizeException.CageforgeInvalidPageSizeException",
+      "CageforgeLaunchException.CageforgeLaunchException",
+      "CageforgeLaunchException.getCategory",
+      "CageforgeLaunchException.getCode",
+      "CageforgeLaunchException.getColumn",
+      "CageforgeLaunchException.getCommand",
+      "CageforgeLaunchException.getConfigPath",
+      "CageforgeLaunchException.getField",
+      "CageforgeLaunchException.getHint",
+      "CageforgeLaunchException.getLine",
+      "CageforgeLaunchException.getPlatform",
+      "CageforgeLaunchException.getProfile",
+      "CageforgeListingSnapshotExpiredException.CageforgeListingSnapshotExpiredException",
+      "CageforgeOwnerDirectoryException.CageforgeOwnerDirectoryException",
+      "CageforgePermissionException.CageforgePermissionException",
+      "CageforgePermissionStoreException.CageforgePermissionStoreException",
+      "CageforgeProcessException.CageforgeProcessException",
+      "CageforgeStoreFormatException.CageforgeStoreFormatException",
+      "CageforgeStoreLockedException.CageforgeStoreLockedException",
+      "CageforgeStorePathException.CageforgeStorePathException",
+      "CageforgeStoreReadException.CageforgeStoreReadException",
+      "CageforgeStoreWriteException.CageforgeStoreWriteException",
+      "CageforgeStreamException.CageforgeStreamException",
+      "CageforgeWindowsSetupException.CageforgeWindowsSetupException",
+      "Diagnostic.Diagnostic",
+      "Diagnostic.getCategory",
+      "Diagnostic.getCauses",
+      "Diagnostic.getCode",
+      "Diagnostic.getField",
+      "Diagnostic.getHint",
+      "Diagnostic.getNativeFacts",
+      "Diagnostic.getOperation",
+      "Diagnostic.getStage",
+      "DiagnosticCause.DiagnosticCause",
+      "DiagnosticCause.component1",
+      "DiagnosticCause.component2",
+      "DiagnosticCause.component3",
+      "DiagnosticCause.copy",
+      "DiagnosticCause.equals",
+      "DiagnosticCause.getCategory",
+      "DiagnosticCause.getCode",
+      "DiagnosticCause.getMessage",
+      "DiagnosticCause.hashCode",
+      "DiagnosticCause.toString",
+      "LaunchWarning.LaunchWarning",
+      "LaunchWarning.component1",
+      "LaunchWarning.component2",
+      "LaunchWarning.copy",
+      "LaunchWarning.equals",
+      "LaunchWarning.getCode",
+      "LaunchWarning.getMessage",
+      "LaunchWarning.hashCode",
+      "LaunchWarning.toString",
+      "NativeDiagnosticFact.NativeDiagnosticFact",
+      "NativeDiagnosticFact.component1",
+      "NativeDiagnosticFact.component2",
+      "NativeDiagnosticFact.component3",
+      "NativeDiagnosticFact.copy",
+      "NativeDiagnosticFact.equals",
+      "NativeDiagnosticFact.getApi",
+      "NativeDiagnosticFact.getCode",
+      "NativeDiagnosticFact.getDomain",
+      "NativeDiagnosticFact.hashCode",
+      "NativeDiagnosticFact.toString",
+      "Output.getWarnings",
+      "ProcessResult.getWarnings",
+      "SandboxProcess.getWarnings",
+      "UnsupportedPlatformException.UnsupportedPlatformException"
+    ]
+  },
+  "diagnostics.trace": {
+    "types": [],
+    "exports": [
+      "Cageforge.Companion.traceSupportJson",
+      "Cageforge.traceSupportJson"
+    ]
+  },
+  "helpers.status": {
+    "types": [
+      "HelperFile",
+      "HelperSource",
+      "NativeHelpers"
+    ],
+    "exports": [
+      "Cageforge.Companion.nativeTarget",
+      "Cageforge.Companion.verifyPackagedHelpers",
+      "Cageforge.nativeTarget",
+      "Cageforge.verifyPackagedHelpers",
+      "HelperFile.HelperFile",
+      "HelperFile.component1",
+      "HelperFile.component2",
+      "HelperFile.copy",
+      "HelperFile.equals",
+      "HelperFile.getName",
+      "HelperFile.getSha256",
+      "HelperFile.hashCode",
+      "HelperFile.toString",
+      "HelperManager.hasEmbedded",
+      "HelperManager.releaseManifest",
+      "HelperManager.releaseUrl",
+      "HelperManager.status",
+      "HelperManager.validate",
+      "HelperManager.verify",
+      "HelperManager.verifyReleaseFile",
+      "HelperSource.BUILT",
+      "HelperSource.CUSTOM",
+      "HelperSource.DOWNLOADED",
+      "HelperSource.EMBEDDED",
+      "HelperSource.getEntries",
+      "HelperSource.valueOf",
+      "HelperSource.values",
+      "NativeHelpers.checkDigest",
+      "NativeHelpers.getDirectory",
+      "NativeHelpers.getFiles",
+      "NativeHelpers.getSource",
+      "NativeHelpers.getTarget",
+      "NativeHelpers.getVersion",
+      "NativeHelpers.manifest",
+      "NativeHelpers.verifiedBytes",
+      "NativeHelpers.verify"
+    ]
+  },
+  "helpers.prepare": {
+    "types": [
+      "HelperManager"
+    ],
+    "exports": [
+      "Cageforge.Companion.helpers",
+      "Cageforge.helpers",
+      "HelperManager.HelperManager",
+      "HelperManager.automatic",
+      "HelperManager.buildFromSource",
+      "HelperManager.directory",
+      "HelperManager.download",
+      "HelperManager.embedded",
+      "HelperManager.prepare",
+      "HelperManager.remove",
+      "HelperManager.replace",
+      "HelperManager.resolve",
+      "HelperManager.source",
+      "HelperManager.trustedManifest",
+      "HelperManager.trustedManifestFile",
+      "SandboxBuilder.helpers"
+    ]
+  },
+  "windows.setup.status": {
+    "types": [
+      "WindowsBackendMode",
+      "WindowsProject",
+      "WindowsSetup",
+      "WindowsSetupStaleReason",
+      "WindowsSetupState",
+      "WindowsSetupStats",
+      "WindowsSetupStatus",
+      "WindowsSetupTarget"
+    ],
+    "exports": [
+      "SandboxBuilder.windowsBackend",
+      "WindowsBackendMode.ACL",
+      "WindowsBackendMode.AUTO",
+      "WindowsBackendMode.MXC",
+      "WindowsBackendMode.getEntries",
+      "WindowsBackendMode.valueOf",
+      "WindowsBackendMode.values",
+      "WindowsProject.WindowsProject",
+      "WindowsProject.component1",
+      "WindowsProject.component2",
+      "WindowsProject.component3",
+      "WindowsProject.copy",
+      "WindowsProject.equals",
+      "WindowsProject.getId",
+      "WindowsProject.getProfiles",
+      "WindowsProject.getRoot",
+      "WindowsProject.hashCode",
+      "WindowsProject.toString",
+      "WindowsSetup.INSTANCE",
+      "WindowsSetup.isSupported",
+      "WindowsSetup.stats",
+      "WindowsSetup.status",
+      "WindowsSetup.verify",
+      "WindowsSetupStaleReason.ACCOUNT_IDENTITY",
+      "WindowsSetupStaleReason.LEGACY_ACL",
+      "WindowsSetupStaleReason.OWNER",
+      "WindowsSetupStaleReason.VERSION",
+      "WindowsSetupStaleReason.getEntries",
+      "WindowsSetupStaleReason.valueOf",
+      "WindowsSetupStaleReason.values",
+      "WindowsSetupState.MISSING",
+      "WindowsSetupState.READY",
+      "WindowsSetupState.STALE",
+      "WindowsSetupState.getEntries",
+      "WindowsSetupState.valueOf",
+      "WindowsSetupState.values",
+      "WindowsSetupStats.WindowsSetupStats",
+      "WindowsSetupStats.component1",
+      "WindowsSetupStats.component2",
+      "WindowsSetupStats.component3",
+      "WindowsSetupStats.component4",
+      "WindowsSetupStats.copy",
+      "WindowsSetupStats.equals",
+      "WindowsSetupStats.getDatabaseBytes",
+      "WindowsSetupStats.getObjects",
+      "WindowsSetupStats.getProjects",
+      "WindowsSetupStats.getUnassigned",
+      "WindowsSetupStats.hashCode",
+      "WindowsSetupStats.toString",
+      "WindowsSetupStatus.WindowsSetupStatus",
+      "WindowsSetupStatus.component1",
+      "WindowsSetupStatus.component2",
+      "WindowsSetupStatus.component3",
+      "WindowsSetupStatus.component4",
+      "WindowsSetupStatus.component5",
+      "WindowsSetupStatus.component6",
+      "WindowsSetupStatus.component7",
+      "WindowsSetupStatus.copy",
+      "WindowsSetupStatus.equals",
+      "WindowsSetupStatus.getHint",
+      "WindowsSetupStatus.getInstallTarget",
+      "WindowsSetupStatus.getInstalledBackends",
+      "WindowsSetupStatus.getRequiresSetup",
+      "WindowsSetupStatus.getSelectedBackend",
+      "WindowsSetupStatus.getStaleReason",
+      "WindowsSetupStatus.getState",
+      "WindowsSetupStatus.hashCode",
+      "WindowsSetupStatus.toString",
+      "WindowsSetupTarget.ACL",
+      "WindowsSetupTarget.AUTO",
+      "WindowsSetupTarget.BOTH",
+      "WindowsSetupTarget.MXC",
+      "WindowsSetupTarget.getEntries",
+      "WindowsSetupTarget.valueOf",
+      "WindowsSetupTarget.values"
+    ]
+  },
+  "windows.setup.install": {
+    "types": [],
+    "exports": [
+      "WindowsSetup.install"
+    ]
+  },
+  "windows.setup.uninstall": {
+    "types": [
+      "WindowsPruneReport"
+    ],
+    "exports": [
+      "WindowsPruneReport.WindowsPruneReport",
+      "WindowsPruneReport.component1",
+      "WindowsPruneReport.component2",
+      "WindowsPruneReport.copy",
+      "WindowsPruneReport.equals",
+      "WindowsPruneReport.getRestored",
+      "WindowsPruneReport.getShared",
+      "WindowsPruneReport.hashCode",
+      "WindowsPruneReport.toString",
+      "WindowsSetup.prune",
+      "WindowsSetup.pruneAll",
+      "WindowsSetup.uninstall"
+    ]
+  },
+  "platform.ipc": {
+    "types": [
+      "LocalIpcEndpoint",
+      "LocalIpcEndpoint.UnixSocket"
+    ],
+    "exports": [
+      "LocalIpcEndpoint.UnixSocket.LocalIpcEndpoint.UnixSocket",
+      "LocalIpcEndpoint.UnixSocket.component1",
+      "LocalIpcEndpoint.UnixSocket.copy.cageforge_java",
+      "LocalIpcEndpoint.UnixSocket.equals",
+      "LocalIpcEndpoint.UnixSocket.getPath",
+      "LocalIpcEndpoint.UnixSocket.getValue",
+      "LocalIpcEndpoint.UnixSocket.hashCode",
+      "LocalIpcEndpoint.UnixSocket.toString",
+      "LocalIpcEndpoint.getValue",
+      "SandboxBuilder.windowsOsPipes",
+      "SandboxBuilder.windowsOsSockets"
+    ]
+  },
+  "adapter.resources": {
+    "types": [
+      "AccessHandle",
+      "AccessRequestKt",
+      "Cageforge.Companion",
+      "CageforgeProcess",
+      "Command.Companion",
+      "CommandKt",
+      "GrantId.Companion",
+      "GrantPageCursor.Companion",
+      "LaunchGrant.Companion",
+      "LaunchRequest.Companion",
+      "NativeHandle",
+      "NativeHandle.Companion",
+      "NativeHelpers.Companion",
+      "NativeLoader",
+      "OneShot.Companion",
+      "PermissionGrant.Companion",
+      "PermissionRequest.Companion",
+      "PermissionReviewKt",
+      "PermissionStore.Companion",
+      "PolicyCeiling.Companion",
+      "PolicyCeilingKt",
+      "RequestBuilder.Companion",
+      "SandboxBuilderKt",
+      "SandboxProcess.Companion",
+      "SandboxProcessKt",
+      "Session.Companion",
+      "SessionGrant.Companion",
+      "SessionRequest.Companion"
+    ],
+    "exports": [
+      "AccessHandle.close",
+      "AccessRequest.fields",
+      "Cageforge.Companion",
+      "Cageforge.close",
+      "CageforgeProcess.CageforgeProcess",
+      "Command.Companion",
+      "GrantId.Companion",
+      "GrantPageCursor.Companion",
+      "LaunchGrant.Companion",
+      "LaunchRequest.Companion",
+      "NativeHandle.Companion",
+      "NativeHandle.close",
+      "NativeHelpers.Companion",
+      "NativeHelpers.close",
+      "NativeLoader.INSTANCE",
+      "NativeLoader.load",
+      "NativeLoader.targetId",
+      "NativeLoader.verifyPackaged",
+      "OneShot.Companion",
+      "PermissionGrant.Companion",
+      "PermissionGrant.close",
+      "PermissionRequest.Companion",
+      "PermissionRequest.close",
+      "PermissionStore.Companion",
+      "PermissionStore.close",
+      "PolicyCeiling.Companion",
+      "PolicyCeiling.close",
+      "RequestBuilder.Companion",
+      "SandboxProcess.Companion",
+      "SandboxProcess.asJavaProcess",
+      "Session.Companion",
+      "SessionGrant.Companion",
+      "SessionRequest.Companion"
+    ]
+  }
+}

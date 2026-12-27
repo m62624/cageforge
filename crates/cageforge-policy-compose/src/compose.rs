@@ -33,7 +33,7 @@ trait EnforcementMode {
 }
 
 impl EffectiveFilesystemPolicy {
-    /// Evaluates a symbolic filesystem selector against both policies.
+    /// Evaluates a symbolic filesystem selector against all policies.
     ///
     /// The selector is resolved only through the effective runtime context.
     /// This prevents a workspace-root ceiling from being replaced by a broader
@@ -47,8 +47,10 @@ impl EffectiveFilesystemPolicy {
         if !self.owns_context(context) {
             return Err(CompositionError::PathContextMismatch);
         }
-        if self.requested_policy().mode() == FilesystemMode::External
-            && self.ceiling_policy().mode() == FilesystemMode::External
+        if self
+            .layers
+            .iter()
+            .all(|policy| policy.mode() == FilesystemMode::External)
         {
             return Ok(FilesystemDecision::ExternallyEnforced);
         }
@@ -64,7 +66,7 @@ impl EffectiveFilesystemPolicy {
         Ok(result.unwrap_or(FilesystemDecision::Deny))
     }
 
-    /// Evaluates a concrete filesystem path against both policies.
+    /// Evaluates a concrete filesystem path against all policies.
     pub fn access_for_path(
         &self,
         path: &Path,
@@ -73,71 +75,50 @@ impl EffectiveFilesystemPolicy {
         if !self.owns_context(context) {
             return Err(CompositionError::PathContextMismatch);
         }
-        let requested = self
-            .requested_policy()
-            .access_for_path(path, context.raw())
-            .map_err(|source| CompositionError::PolicyEvaluation {
-                boundary: CompositionBoundary::Filesystem,
-                source,
-            })?;
-        let ceiling = self
-            .ceiling_policy()
-            .access_for_path(path, context.raw())
-            .map_err(|source| CompositionError::PolicyEvaluation {
-                boundary: CompositionBoundary::Filesystem,
-                source,
-            })?;
-        Ok(combine_filesystem_decisions(requested, ceiling))
+        let mut result = None;
+        for policy in self.layers.iter() {
+            let decision = policy
+                .access_for_path(path, context.raw())
+                .map_err(|source| CompositionError::PolicyEvaluation {
+                    boundary: CompositionBoundary::Filesystem,
+                    source,
+                })?;
+            result = Some(match result {
+                Some(previous) => combine_filesystem_decisions(previous, decision),
+                None => decision,
+            });
+        }
+        Ok(result.unwrap_or(FilesystemDecision::Deny))
     }
 }
 
 impl EffectiveNetworkPolicy {
-    /// Evaluates a domain against both policies.
+    /// Evaluates a domain against all policies.
     pub fn decision_for_domain(&self, domain: &str) -> Result<NetworkDecision, CompositionError> {
-        let requested = self
-            .requested_policy()
-            .decision_for_domain(domain)
-            .map_err(|source| CompositionError::PolicyEvaluation {
-                boundary: CompositionBoundary::Network,
-                source,
-            })?;
-        let ceiling = self
-            .ceiling_policy()
-            .decision_for_domain(domain)
-            .map_err(|source| CompositionError::PolicyEvaluation {
-                boundary: CompositionBoundary::Network,
-                source,
-            })?;
-        Ok(combine_network_decisions(requested, ceiling))
+        self.evaluate(
+            |policy| policy.decision_for_domain(domain),
+            combine_network_decisions,
+            NetworkDecision::Deny,
+        )
     }
 
-    /// Evaluates a domain and all addresses resolved for it against both
+    /// Evaluates a domain and all addresses resolved for it against all
     /// policies without authorizing a later connection.
     pub fn decision_for_domain_with_resolved_ips(
         &self,
         domain: &str,
         resolved_ips: &[IpAddr],
     ) -> Result<NetworkDecision, CompositionError> {
-        let requested = self
-            .requested_policy()
-            .decision_for_domain_with_resolved_ips(domain, resolved_ips)
-            .map_err(|source| CompositionError::PolicyEvaluation {
-                boundary: CompositionBoundary::Network,
-                source,
-            })?;
-        let ceiling = self
-            .ceiling_policy()
-            .decision_for_domain_with_resolved_ips(domain, resolved_ips)
-            .map_err(|source| CompositionError::PolicyEvaluation {
-                boundary: CompositionBoundary::Network,
-                source,
-            })?;
-        Ok(combine_network_decisions(requested, ceiling))
+        self.evaluate(
+            |policy| policy.decision_for_domain_with_resolved_ips(domain, resolved_ips),
+            combine_network_decisions,
+            NetworkDecision::Deny,
+        )
     }
 
     /// Authorizes the exact socket address a backend is about to connect to.
     ///
-    /// The returned allowed value contains the address that passed both
+    /// The returned allowed value contains the address that passed all
     /// policies and belongs to the target's resolution snapshot. Backends
     /// must connect using that value and must not resolve the hostname again.
     pub fn authorize_connection(
@@ -145,43 +126,44 @@ impl EffectiveNetworkPolicy {
         target: &ResolvedNetworkTarget,
         connected: SocketAddr,
     ) -> Result<ConnectionAuthorization, CompositionError> {
-        let requested = self
-            .requested_policy()
-            .authorize_connection(target, connected)
-            .map_err(|source| CompositionError::PolicyEvaluation {
-                boundary: CompositionBoundary::Network,
-                source,
-            })?;
-        let ceiling = self
-            .ceiling_policy()
-            .authorize_connection(target, connected)
-            .map_err(|source| CompositionError::PolicyEvaluation {
-                boundary: CompositionBoundary::Network,
-                source,
-            })?;
-        Ok(combine_connection_authorizations(requested, ceiling))
+        self.evaluate(
+            |policy| policy.authorize_connection(target, connected),
+            combine_connection_authorizations,
+            ConnectionAuthorization::Denied,
+        )
     }
 
-    /// Evaluates a Unix socket against both policies.
+    /// Evaluates a Unix socket against all policies.
     pub fn decision_for_unix_socket(
         &self,
         socket: &Path,
     ) -> Result<NetworkDecision, CompositionError> {
-        let requested = self
-            .requested_policy()
-            .decision_for_unix_socket(socket)
-            .map_err(|source| CompositionError::PolicyEvaluation {
-                boundary: CompositionBoundary::Network,
-                source,
-            })?;
-        let ceiling = self
-            .ceiling_policy()
-            .decision_for_unix_socket(socket)
-            .map_err(|source| CompositionError::PolicyEvaluation {
-                boundary: CompositionBoundary::Network,
-                source,
-            })?;
-        Ok(combine_network_decisions(requested, ceiling))
+        self.evaluate(
+            |policy| policy.decision_for_unix_socket(socket),
+            combine_network_decisions,
+            NetworkDecision::Deny,
+        )
+    }
+
+    fn evaluate<T>(
+        &self,
+        evaluate: impl Fn(&cageforge_policy::NetworkPolicy) -> Result<T, cageforge_policy::PolicyError>,
+        combine: impl Fn(T, T) -> T,
+        denied: T,
+    ) -> Result<T, CompositionError> {
+        let mut result = None;
+        for policy in self.layers.iter() {
+            let decision =
+                evaluate(policy).map_err(|source| CompositionError::PolicyEvaluation {
+                    boundary: CompositionBoundary::Network,
+                    source,
+                })?;
+            result = Some(match result {
+                Some(previous) => combine(previous, decision),
+                None => decision,
+            });
+        }
+        Ok(result.unwrap_or(denied))
     }
 }
 
@@ -199,7 +181,7 @@ impl EnforcementMode for NetworkMode {
 
 /// Computes a safe effective sandbox from a requested policy and a ceiling.
 ///
-/// Every filesystem and network decision must be permitted by both inputs.
+/// Every filesystem and network decision must be permitted by all inputs.
 /// The environment is narrowed in sequence and the inherited base is reduced
 /// to the least permissive choice. An external owner can only be composed with
 /// another external owner; silently combining external and local ownership
@@ -209,42 +191,49 @@ pub fn compose(request: CompositionRequest<'_>) -> Result<EffectiveSandbox, Comp
         .requested_policy
         .normalized()
         .map_err(|source| CompositionError::InvalidRequestedPolicy { source })?;
-    let ceiling_policy = request
-        .ceiling
-        .policy()
-        .normalized()
-        .map_err(|source| CompositionError::InvalidCeiling { source })?;
-    validate_ownership(
-        requested_policy.filesystem().mode(),
-        ceiling_policy.filesystem().mode(),
-        CompositionBoundary::Filesystem,
-    )?;
-    validate_ownership(
-        requested_policy.network().mode(),
-        ceiling_policy.network().mode(),
-        CompositionBoundary::Network,
-    )?;
-    validate_external_owner(
-        requested_policy.filesystem().mode() == FilesystemMode::External,
-        request.external_owner.as_ref(),
-        request.ceiling.external_owner(),
-        CompositionBoundary::Filesystem,
-    )?;
-    validate_external_owner(
-        requested_policy.network().mode() == NetworkMode::External,
-        request.external_owner.as_ref(),
-        request.ceiling.external_owner(),
-        CompositionBoundary::Network,
-    )?;
-    if requested_policy.filesystem().mode() != FilesystemMode::External
-        && requested_policy.network().mode() != NetworkMode::External
-        && (request.external_owner.is_some() || request.ceiling.external_owner().is_some())
-    {
-        return Err(CompositionError::UnexpectedExternalOwner {
-            boundary: CompositionBoundary::Filesystem,
-        });
-    }
+    let mut filesystem = vec![requested_policy.filesystem().clone()];
+    let mut network = vec![requested_policy.network().clone()];
+    let mut environment = Vec::with_capacity(request.ceiling.layers.len());
+    for layer in &request.ceiling.layers {
+        let ceiling_policy = layer
+            .policy
+            .normalized()
+            .map_err(|source| CompositionError::InvalidCeiling { source })?;
+        validate_ownership(
+            requested_policy.filesystem().mode(),
+            ceiling_policy.filesystem().mode(),
+            CompositionBoundary::Filesystem,
+        )?;
+        validate_ownership(
+            requested_policy.network().mode(),
+            ceiling_policy.network().mode(),
+            CompositionBoundary::Network,
+        )?;
+        validate_external_owner(
+            requested_policy.filesystem().mode() == FilesystemMode::External,
+            request.external_owner.as_ref(),
+            layer.external_owner.as_ref(),
+            CompositionBoundary::Filesystem,
+        )?;
+        validate_external_owner(
+            requested_policy.network().mode() == NetworkMode::External,
+            request.external_owner.as_ref(),
+            layer.external_owner.as_ref(),
+            CompositionBoundary::Network,
+        )?;
+        if requested_policy.filesystem().mode() != FilesystemMode::External
+            && requested_policy.network().mode() != NetworkMode::External
+            && (request.external_owner.is_some() || layer.external_owner.as_ref().is_some())
+        {
+            return Err(CompositionError::UnexpectedExternalOwner {
+                boundary: CompositionBoundary::Filesystem,
+            });
+        }
 
+        filesystem.push(ceiling_policy.filesystem().clone());
+        network.push(ceiling_policy.network().clone());
+        environment.push(layer.environment.clone());
+    }
     let workspace_roots = compose_workspace_roots(
         request.requested_workspace_roots.as_deref(),
         request.ceiling.workspace_roots(),
@@ -252,21 +241,17 @@ pub fn compose(request: CompositionRequest<'_>) -> Result<EffectiveSandbox, Comp
     let context_identity = ContextIdentity::new();
 
     Ok(EffectiveSandbox::new(
-        EffectiveFilesystemPolicy::new(
-            requested_policy.filesystem().clone(),
-            ceiling_policy.filesystem().clone(),
-            context_identity,
-        ),
-        EffectiveNetworkPolicy::new(
-            requested_policy.network().clone(),
-            ceiling_policy.network().clone(),
-        ),
-        EffectiveEnvironment::new(
-            request.requested_environment.clone(),
-            request.ceiling.environment().clone(),
-        ),
+        EffectiveFilesystemPolicy::new(filesystem, context_identity),
+        EffectiveNetworkPolicy {
+            layers: network.into(),
+        },
+        EffectiveEnvironment::new(request.requested_environment.clone(), environment),
         workspace_roots.selected,
         workspace_roots.limit,
+        request
+            .ceiling
+            .check_temp(cageforge_policy::Temp::Private)
+            .is_ok(),
     ))
 }
 

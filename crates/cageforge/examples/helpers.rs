@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Prepare an application directory once and verify it on later runs.
+//! Supply an absolute directory. The status check does not change any files.
+//! This example explicitly prepares missing files. It never replaces a file.
 
 use cageforge::{Cageforge, HelperStatus};
 use std::error::Error;
@@ -21,6 +22,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     };
 
+    assert!(matches!(manager.status()?, HelperStatus::Verified(_)));
     println!("{} for {}", files.version(), files.target());
     println!("Directory {}", files.directory().display());
     for file in files.files() {

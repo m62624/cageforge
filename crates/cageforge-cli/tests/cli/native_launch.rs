@@ -174,11 +174,17 @@ fn command_and_facade() {
     #[cfg(unix)]
     assert_eq!(child.stderr, b"error");
 
-    // The file lives outside the project. Relative paths still refer to
-    // the directory of the CLI invocation for both ways to select a file.
+    // The command sees the file directory. A same-named input in the
+    // caller's working directory must never be selected by accident.
     let settings = super::helpers::private_directory()
         .tempdir_in(path.parent().unwrap())
         .unwrap();
+    fs::create_dir(settings.path().join("dist")).unwrap();
+    fs::write(settings.path().join("input"), "from-file").unwrap();
+    #[cfg(windows)]
+    let read = ["/d", "/c", "type", "input"].as_slice();
+    #[cfg(unix)]
+    let read = ["-c", "cat input"].as_slice();
     let config = settings.path().join("trusted.toml");
     fs::write(
         &config,
@@ -190,12 +196,12 @@ fn command_and_facade() {
             .arg("--config")
             .arg(&config)
             .args(["--", PROGRAM])
-            .args(OUTPUT)
+            .args(read)
             .output()
             .unwrap();
         assert!(result.status.success(), "{action}: {result:?}");
         if action == "run" {
-            assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "sandbox");
+            assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "from-file");
         }
     }
     let denied_write = cli("run")
@@ -205,6 +211,7 @@ fn command_and_facade() {
         .output()
         .unwrap();
     assert!(!denied_write.status.success(), "{denied_write:?}");
+    assert!(!settings.path().join("dist/result").exists());
     assert!(!marker.exists());
 
     #[cfg(windows)]

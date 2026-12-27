@@ -4,7 +4,7 @@
 
 use cageforge::{
     Access, ApprovalConfig, ApprovalPersistence, ApprovalTimeoutAction, GrantAuthority,
-    PermissionMode, PermissionScope, PermissionStore, RunError, Sandbox,
+    PermissionMode, PermissionScope, PermissionStore, PreflightError, RunError, Sandbox,
 };
 
 fn reviewed(mode: PermissionMode, lifetime: ApprovalPersistence) -> Sandbox {
@@ -32,6 +32,27 @@ fn a_program_name_alone_can_only_receive_a_launch_grant() {
     ));
     let grant = host.approve(&request, PermissionScope::Launch).unwrap();
     assert_eq!(grant.scope(), PermissionScope::Launch);
+}
+
+#[test]
+fn a_queued_request_keeps_its_approval_deadline() {
+    let settings = ApprovalConfig::new(
+        PermissionMode::Preflight,
+        1,
+        ApprovalTimeoutAction::Deny,
+        ApprovalPersistence::Launch,
+    )
+    .unwrap();
+    let sandbox = Sandbox::builder()
+        .approval_config(settings)
+        .build()
+        .unwrap();
+    let pending = sandbox.command("reader").request().build().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    assert!(matches!(
+        GrantAuthority::new().approve(&pending, PermissionScope::Launch),
+        Err(RunError::Preflight(PreflightError::ApprovalTimeout))
+    ));
 }
 
 #[test]

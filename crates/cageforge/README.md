@@ -73,13 +73,35 @@ An invalid request or a launch failure returns `RunError`.
 | `spawn()` | Manage the pipes and the child. For large results, read both output streams concurrently. |
 
 Use `.path(path, Access::Read)` for input or `.path(path, Access::ReadWrite)` for output.
-Create the directory first. Use `.net("example.org:443")` to allow one destination.
+Create the directory first. Use `.net("example.org:443", cageforge::DomainAccess::Allow)` to allow one destination.
 On Windows, [check the network and socket requirements](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access) first.
 
-## Approve more access
+### Set options for one command
+
+The next command keeps the session defaults. Read the [complete example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/command_options.rs).
+
+```rust,no_run
+fn run_tool(session: &cageforge::Session, tool: &std::path::Path)
+    -> Result<cageforge::Output, cageforge::RunError>
+{
+    session.command(tool)
+        .env("MODE", "review")
+        .env_remove("DEBUG")
+        .timeout(std::time::Duration::from_secs(30))
+        .output()
+}
+```
+
+A command timeout stops the process tree. Use `child.wait_timeout(duration)`
+to limit only the wait. An idle check preserves the command result.
+
+## Approve a permission change
 
 Set `.approval(PermissionMode::OnDemand)` on the builder before `build()`.
 Ask the user before calling `approve`. This example changes one session.
+Use [a ceiling](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_ceiling.rs)
+to set a limit that approval cannot exceed. Use `Access::Read` to remove write
+access or `Access::Deny` to block the path for [future commands](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_session.rs).
 
 ```rust,no_run
 use cageforge::{Access, GrantAuthority, PermissionScope, RunError, Session};
@@ -88,14 +110,14 @@ fn allow_reports(session: &Session, host: &GrantAuthority, reports: &std::path::
                  confirm: impl FnOnce(&cageforge::SessionRequest) -> bool) -> Result<(), RunError> {
     let request = session.request().path(reports, Access::Read).build()?;
     if confirm(&request) {
-        session.extend(host.approve(&request, PermissionScope::Session)?)?;
+        session.apply(host.approve(&request, PermissionScope::Session)?)?;
     }
     Ok(())
 }
 ```
 
 If a service reports access denied, it keeps its original rights, even if it retries.
-After `extend` succeeds, stop the service when safe and start it again with
+After `apply` succeeds, stop the service when safe and start it again with
 `session.command(...)`. Children of the old process keep the old rights too.
 Cageforge does not repeat failed work. For [one command](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approve-one-command), use `command.request()` and `PermissionScope::Launch`.
 
@@ -154,6 +176,9 @@ fn find_error() -> Result<(), cageforge::RunError> {
 ```
 
 ### OneShot on Windows
+
+[ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings) can slow the first launch when the policy covers a large directory tree.
+For repeated commands with the same permissions, reuse one `Session`.
 
 ```rust,no_run
 #[cfg(windows)]
@@ -231,8 +256,7 @@ This exposes other files there. Prefer a dedicated directory.
 
 Pass the same backend mode to `ensure_setup` and `.windows_backend()`.
 Set `uses_proxy` to `true` only for Proxy. MXC Offline and Direct skip setup.
-ACL needs setup for all network modes. It uses two local users and can start
-large projects more slowly than MXC.
+ACL needs setup for all network modes. It uses two local users.
 
 Call this from your installer with the user's approval. `status()` is read-only.
 A ready installation may contain only the other backend. Add the missing
@@ -276,23 +300,24 @@ fn ensure_setup(
 
 For the offline examples, call `ensure_setup(WindowsBackendMode::Auto, false)?`.
 For the MXC proxy profile below, call `ensure_setup(WindowsBackendMode::Mxc, true)?`.
-See [setup options](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection)
-and [CLI warning settings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
+See [setup options](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection).
 
 ### Windows proxy profile
 
 With `config`, load [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml) on Windows.
 Use `mxc-proxy` for a direct client or `acl-proxy` if a child needs the proxy.
+Set `url` to the test service, for example `http://127.0.0.1:8080/probe`.
+Use the same address and port in `network.toml`.
 
 ```rust,no_run
 # #[cfg(all(target_os = "windows", feature = "config"))]
-# fn run() -> Result<(), Box<dyn std::error::Error>> {
+# fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
 let sandbox = cageforge::Cageforge::from_file("network.toml")?.profile("mxc-proxy")?;
 let session = sandbox.start()?;
 let curl = cageforge::windows_runtime_roots()[0].join("curl.exe");
 let result = session
     .command(curl)
-    .args(["-q", "-fsS", "http://127.0.0.1:8080/probe"])
+    .args(["-q", "-fsS", url])
     .output()?;
 session.shutdown()?;
 assert!(result.status.success());
@@ -364,9 +389,14 @@ At [launch](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-f
 
 ## Native helpers
 
-With `embedded-helpers`, the application carries its own executables.
-Disable the default features to omit those bytes from your executable.
-The downloaded crate still contains the resources.
+The [cageforge](https://crates.io/crates/cageforge) facade enables `embedded-helpers` by default.
+It includes the native programs for your target. Cageforge extracts missing files
+on first use and reuses verified files. It does not download them at launch.
+
+If you ship the files separately, set `default-features = false`.
+The [Linux](https://crates.io/crates/cageforge-linux), [macOS](https://crates.io/crates/cageforge-macos)
+and [Windows](https://crates.io/crates/cageforge-windows) crates leave embedding off by default.
+The CLI embeds the helpers. Python wheels and JVM packages carry them as separate files.
 
 Use `Cageforge::helpers().resolve()` to check existing files without creating any.
 For another source, [select a helper set in Rust](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#supplying-helpers-from-rust) and pass it to the builder.

@@ -34,23 +34,35 @@ from ._cageforge import (
     CageforgeStoreWriteError,
     CageforgeStreamError,
     CageforgeWindowsSetupError,
+    Command,
+    DomainChange,
     GrantId,
     GrantPage,
     GrantPageCursor,
     GrantSummary,
+    HelperManager,
+    HelperStatus,
     LaunchBuilder,
     LaunchGrant,
     LaunchRequest,
     LaunchWarning,
     LocalIpcEndpoint,
+    NativeHelpers,
     OneShot,
     Output,
     OwnerDirectoryPolicy,
+    PathChange,
+    PermissionChanges,
     PermissionGrant,
     PermissionRequest,
+    PermissionSet,
+    PolicyCeiling,
+    PolicyCeilingBuilder,
+    PolicyReview,
     ProcessResult,
     RevokeResult,
     RuntimeContext,
+    SandboxBuilder,
     SandboxProcess,
     Session,
     SessionBuilder,
@@ -82,7 +94,97 @@ class Access(_StringOption):
     DENY = "deny"
 
 
-class PermissionScope(Enum):
+class DomainAccess(_StringOption):
+    """Access to a domain or domain and port."""
+
+    ALLOW = "allow"
+    DENY = "deny"
+
+
+class PermissionMode(_StringOption):
+    """Choose when the trusted host must review a command or change."""
+
+    DISABLED = "disabled"
+    PREFLIGHT = "preflight"
+    ON_DEMAND = "on-demand"
+    PREFLIGHT_AND_ON_DEMAND = "preflight-and-on-demand"
+
+
+class StdioMode(_StringOption):
+    """Routing for one standard stream."""
+
+    NULL = "null"
+    PIPE = "pipe"
+    INHERIT = "inherit"
+
+
+class WindowsBackend(_StringOption):
+    """Select an execution engine before checking the policy."""
+
+    AUTO = "auto"
+    ACL = "acl"
+    MXC = "mxc"
+
+
+class NetworkMode(_StringOption):
+    """Ownership of IP networking in a reviewed policy."""
+
+    DISABLED = "disabled"
+    ENABLED = "enabled"
+    EXTERNAL = "external"
+
+
+class HelperSource(_StringOption):
+    """Source of a verified selection of native helpers."""
+
+    EMBEDDED = "embedded"
+    DOWNLOADED = "downloaded"
+    BUILT = "built"
+    CUSTOM = "custom"
+
+
+class NetworkRoute(_StringOption):
+    """IP network route for the current or proposed policy."""
+
+    OFFLINE = "offline"
+    DIRECT = "direct"
+    PROXY = "proxy"
+    EXTERNAL = "external"
+
+
+class DomainMode(_StringOption):
+    """Default policy for destinations outside the listed domain rules."""
+
+    DISABLED = "disabled"
+    ENABLED = "enabled"
+    RESTRICTED = "restricted"
+
+
+class FilesystemOperation(_StringOption):
+    """A capability in a resolved permission set."""
+
+    READ = "read"
+    WRITE = "write"
+    DENY = "deny"
+    MAP_EXECUTABLE = "map-executable"
+
+
+class RequestTarget(_StringOption):
+    """The invocation or future commands under review."""
+
+    COMMAND = "command"
+    FUTURE_COMMANDS = "future-commands"
+
+
+class TimeoutMode(_StringOption):
+    """Process lifetime after the configured command starts."""
+
+    BACKEND_DEFAULT = "backend-default"
+    LIMIT = "limit"
+    DISABLED = "disabled"
+
+
+class PermissionScope(_StringOption):
     """Select the lifetime explicitly when the host approves a request."""
 
     LAUNCH = "launch"
@@ -220,34 +322,57 @@ __all__ = [
     "CageforgeStoreWriteError",
     "CageforgeStreamError",
     "CageforgeWindowsSetupError",
+    "Command",
+    "DomainAccess",
+    "DomainChange",
+    "DomainMode",
+    "FilesystemOperation",
     "GrantId",
     "GrantPage",
     "GrantPageCursor",
     "GrantSummary",
+    "HelperManager",
+    "HelperSource",
+    "HelperStatus",
     "LaunchBuilder",
     "LaunchGrant",
     "LaunchRequest",
     "LaunchWarning",
     "LocalIpcEndpoint",
+    "NativeHelpers",
+    "NetworkMode",
+    "NetworkRoute",
     "OneShot",
     "Output",
     "OwnerDirectoryPolicy",
+    "PathChange",
     "PermissionApprover",
+    "PermissionChanges",
     "PermissionGrant",
+    "PermissionMode",
     "PermissionRequest",
     "PermissionScope",
+    "PermissionSet",
     "PermissionStore",
+    "PolicyCeiling",
+    "PolicyCeilingBuilder",
+    "PolicyReview",
     "ProcessResult",
+    "RequestTarget",
     "RevokeResult",
     "RuntimeContext",
+    "SandboxBuilder",
     "SandboxProcess",
     "Session",
     "SessionBuilder",
     "SessionGrant",
     "SessionRequest",
+    "StdioMode",
     "SystemPaths",
     "Temp",
+    "TimeoutMode",
     "UnsupportedPlatformError",
+    "WindowsBackend",
     "WindowsSetup",
     "WindowsSetupStatus",
     "native_target",

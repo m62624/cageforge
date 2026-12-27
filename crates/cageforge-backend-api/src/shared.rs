@@ -3,7 +3,7 @@
 //! Concurrent access to a dynamically dispatched sandbox child.
 
 use std::process::ExitStatus;
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, OnceLock, TryLockError};
 use std::time::Duration;
 
 use crate::{ChildStreams, LaunchWarning, SandboxChild, SandboxExecutionError};
@@ -12,7 +12,7 @@ use crate::{ChildStreams, LaunchWarning, SandboxChild, SandboxExecutionError};
 // pipe operation or diagnostic callback runs under the slot mutex.
 struct Lease<'a> {
     owner: &'a SharedChild,
-    control: Option<Control>,
+    control: Option<Child>,
 }
 
 /// A child that supports concurrent waits, termination and pipe I/O.
@@ -22,14 +22,17 @@ pub struct SharedChild {
     id: u32,
     warnings: Box<[LaunchWarning]>,
     streams: ChildStreams,
-    control: Mutex<Option<Control>>,
+    control: Mutex<Slot>,
     available: Condvar,
+    completed: OnceLock<ChildCompletion>,
 }
 
-struct Control {
-    child: Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>,
-    completed: Option<ChildCompletion>,
+struct Slot {
+    child: Option<Child>,
+    waiting_kills: usize,
 }
+
+type Child = Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>;
 
 /// The first confirmed terminal result of a shared child.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,11 +45,11 @@ pub enum ChildCompletion {
 
 impl Drop for Lease<'_> {
     fn drop(&mut self) {
-        *self
-            .owner
+        self.owner
             .control
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = self.control.take();
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .child = self.control.take();
         self.owner.available.notify_one();
     }
 }
@@ -58,11 +61,12 @@ impl SharedChild {
             id: child.id(),
             warnings: child.warnings().into(),
             streams: ChildStreams::take(child.as_mut()),
-            control: Mutex::new(Some(Control {
-                child,
-                completed: None,
-            })),
+            control: Mutex::new(Slot {
+                child: Some(child),
+                waiting_kills: 0,
+            }),
             available: Condvar::new(),
+            completed: OnceLock::new(),
         }
     }
 
@@ -81,14 +85,30 @@ impl SharedChild {
         &self.streams
     }
 
-    /// Checks for exit. Concurrent control operations run one at a time.
+    /// Checks for exit without waiting for another poll or kill. While that
+    /// operation is pending, returns the last confirmed result or `None`.
     pub fn try_wait(&self) -> Result<Option<ChildCompletion>, SandboxExecutionError> {
-        self.with_control(|control| {
-            if control.completed.is_none() {
-                control.completed = control.child.try_wait()?.map(ChildCompletion::Exited);
+        if let Some(&completion) = self.completed.get() {
+            return Ok(Some(completion));
+        }
+        let child = {
+            let mut slot = match self.control.try_lock() {
+                Ok(slot) => slot,
+                Err(TryLockError::Poisoned(error)) => error.into_inner(),
+                Err(TryLockError::WouldBlock) => return Ok(self.completed.get().copied()),
+            };
+            // A busy poller must not keep taking the child from a waiting kill.
+            if slot.waiting_kills != 0 {
+                return Ok(self.completed.get().copied());
             }
-            Ok(control.completed)
-        })
+            slot.child.take()
+        };
+        if let Some(child) = child {
+            self.with_control(child, |child| {
+                Ok(child.try_wait()?.map(ChildCompletion::Exited))
+            })?;
+        }
+        Ok(self.completed.get().copied())
     }
 
     /// Waits for exit or termination without monopolizing the child.
@@ -103,31 +123,41 @@ impl SharedChild {
 
     /// Confirms termination once. A failed operation can be retried.
     pub fn kill(&self) -> Result<(), SandboxExecutionError> {
-        self.with_control(|control| {
-            if control.completed.is_none() {
-                control.child.kill()?;
-                control.completed = Some(ChildCompletion::Terminated);
-            }
-            Ok(())
-        })
-    }
-
-    fn with_control<T>(&self, run: impl FnOnce(&mut Control) -> T) -> T {
-        let control = {
-            let slot = self
+        let child = {
+            let mut slot = self
                 .control
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            self.available
-                .wait_while(slot, |held| held.is_none())
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take()
+            slot.waiting_kills += 1;
+            slot = self
+                .available
+                .wait_while(slot, |held| held.child.is_none())
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            slot.waiting_kills -= 1;
+            slot.child.take().expect("wait returned with a child")
         };
+        self.with_control(child, |child| {
+            child.kill()?;
+            Ok(Some(ChildCompletion::Terminated))
+        })
+    }
+
+    fn with_control(
+        &self,
+        child: Child,
+        run: impl FnOnce(&mut Child) -> Result<Option<ChildCompletion>, SandboxExecutionError>,
+    ) -> Result<(), SandboxExecutionError> {
         let mut lease = Lease {
             owner: self,
-            control,
+            control: Some(child),
         };
-        run(lease.control.as_mut().expect("wait returned with a child"))
+        // Another operation may have finished just before we took the slot.
+        if self.completed.get().is_none()
+            && let Some(result) = run(lease.control.as_mut().expect("lease owns a child"))?
+        {
+            self.completed.set(result).expect("exclusive lease");
+        }
+        Ok(())
     }
 }
 

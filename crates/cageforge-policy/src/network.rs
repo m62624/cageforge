@@ -128,6 +128,17 @@ impl Hash for DomainRule {
     }
 }
 
+// The compiled matcher contains mutable search caches. Only its validated
+// pattern and decision describe the rule, including any port restriction.
+impl std::fmt::Debug for DomainRule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DomainRule")
+            .field("pattern", &self.pattern)
+            .field("access", &self.access)
+            .finish()
+    }
+}
+
 impl DomainRule {
     /// Creates a rule for a host pattern, optionally qualified by a port or
     /// inclusive port range. Use multiple rules for disjoint ports or ranges.

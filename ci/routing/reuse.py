@@ -46,6 +46,11 @@ def successful_merge_run(repo, pr):
     gate, = (job for job in jobs if job["name"] == "CI passed")
     if gate["conclusion"] != "success":
         return None
+    # Aggregate green results also occur when a required evidence step is
+    # skipped. The gate verifies the selected matrix and its native artifacts.
+    evidence, = (s for s in gate["steps"] if s["name"] == "Verify API evidence")
+    if evidence["conclusion"] != "success":
+        return None
     marker = f"Verify selected jobs ({pr['number']}@"
     step, = (s for s in gate["steps"] if s["name"].startswith(marker))
     sha = step["name"][len(marker):-1]

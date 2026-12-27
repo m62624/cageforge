@@ -4,76 +4,45 @@
 
 Run commands under macOS Seatbelt with [Cageforge](https://github.com/m62624/cageforge).
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to check a property list with `plutil`.
-The [cageforge](https://crates.io/crates/cageforge) facade embeds the helpers by default.
 
-The default runtime includes system tools, frameworks and libraries.
-Set `runtime.executable_roots` separately for custom executables.
+## Prepare the backend
 
-Use the `cageforge` crate for both examples. Start in a directory that contains `job.log`.
+The [cageforge](https://crates.io/crates/cageforge) facade embeds helpers by default.
+The [cageforge-macos](https://crates.io/crates/cageforge-macos) crate leaves embedding off so you can ship them separately.
+To include the macOS launcher, run `cargo add cageforge-macos --features embedded-helpers`.
 
-1. Start a `Session` for repeated commands. The path rule grants access to this directory.
-
-```rust,ignore
-let sandbox = cageforge::Sandbox::builder()
-    .path(".", cageforge::Access::Read)
-    .build()?;
-let session = sandbox.start()?;
-for word in ["error", "stop"] {
-    session.command("/usr/bin/grep").args([word, "job.log"]).status()?;
-}
-session.shutdown()?;
-```
-
-2. Use `OneShot` for a single command with the same settings.
-   Add `.temp(cageforge::Temp::Private)` before `build()` if the program needs temporary files.
-
-```rust,ignore
-sandbox.one_shot().command("/usr/bin/grep").args(["error", "job.log"]).status()?;
-```
-
-### Change access during a session
-
-With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md),
-`session.extend(grant)` changes access for future commands. A running
-service and its children keep their Seatbelt profile. Restart the service
-from the updated session when safe. To run a tool outside the system
-directories, set its executable root separately.
-
-## Prepare a backend
-
-If you use [cageforge-macos](https://crates.io/crates/cageforge-macos) directly, embedding is off by default.
-For these examples, run `cargo add cageforge-macos --features embedded-helpers`.
-Create one backend for your application. Check where it put the helper.
+With the default configuration, `MacosBackend::new` prepares embedded files automatically.
+This example selects the verified files explicitly. It prints `Seatbelt ready` on success.
 
 ```rust,no_run
 use cageforge_macos::{MacosBackend, MacosBackendConfig, helpers};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let _backend = MacosBackend::new(MacosBackendConfig::new())?;
-    let files = helpers().resolve()?;
-    println!("Verified files in {}", files.directory().display());
-    Ok(())
-}
-```
-
-## Set a time limit
-
-Select the verified files from the first example.
-Use a 20-second limit for commands that request the backend default.
-
-```rust,no_run
-use cageforge_macos::{MacosBackend, MacosBackendConfig, helpers};
-use std::time::Duration;
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let files = helpers().resolve()?;
-    let config = MacosBackendConfig::new()
-        .with_helpers(&files)?
-        .with_default_timeout(Duration::from_secs(20))?;
+    let files = helpers().embedded()?;
+    let config = MacosBackendConfig::new().with_helpers(&files)?;
     let _backend = MacosBackend::new(config)?;
+    println!("Seatbelt ready");
     Ok(())
 }
 ```
+
+## Check read access
+
+Run the [read example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/examples/macos_read.rs)
+from a checkout with the [helper assets](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).
+Both files must be readable by the host. The policy lets `cat` read the directory and denies
+`private.txt`. It disables network access.
+
+```sh
+directory=$(mktemp -d)
+printf 'demo\n' > "$directory/public.txt"
+printf 'demo\n' > "$directory/private.txt"
+cargo run -p cageforge-macos --features embedded-helpers --example macos_read -- "$directory"
+```
+
+Expect `public.txt exit 0` and `private.txt exit 1`. The example checks the output bytes
+and waits for each child. Delete the temporary directory after the check.
+Use the [facade](https://docs.rs/cageforge/latest/cageforge/) for a session with more than one command.
 
 ## How it works
 

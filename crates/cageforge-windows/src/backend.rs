@@ -377,8 +377,14 @@ impl WindowsBackend {
         base: EnvironmentBase,
     ) -> Result<EnvironmentInput, WindowsBackendError> {
         match base {
-            EnvironmentBase::All => EnvironmentInput::all(std::env::vars_os())
-                .map_err(WindowsBackendError::environment_preparation),
+            EnvironmentBase::All => {
+                // Windows stores per-drive working directories as entries like
+                // =C:. These are host metadata, not command variables.
+                let variables = std::env::vars_os()
+                    .filter(|(name, _)| !name.as_encoded_bytes().starts_with(b"="));
+                EnvironmentInput::all(variables)
+                    .map_err(WindowsBackendError::environment_preparation)
+            }
             EnvironmentBase::Core => {
                 let selected =
                     std::env::vars_os().filter(|(name, _)| is_windows_core_environment_name(name));

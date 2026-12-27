@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package ai.cageforge.examples
+
+import ai.cageforge.Access
+import ai.cageforge.Cageforge
+import ai.cageforge.CageforgeConfigurationException
+import ai.cageforge.CageforgePermissionException
+import ai.cageforge.DomainAccess
+import ai.cageforge.FilesystemCapability
+import ai.cageforge.FilesystemOperation
+import ai.cageforge.NetworkRoute
+import ai.cageforge.Output
+import ai.cageforge.PermissionApprover
+import ai.cageforge.PermissionChange
+import ai.cageforge.PermissionMode
+import ai.cageforge.PermissionScope
+import ai.cageforge.PolicyCeiling
+import ai.cageforge.RequestTarget
+import ai.cageforge.RuntimeContext
+import ai.cageforge.Session
+import ai.cageforge.StdioMode
+import ai.cageforge.WindowsSetup
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+
+/** Pass permission-ceiling.toml as a path or include it as a classpath resource. */
+fun main(args: Array<String>) {
+    val root = Files.createTempDirectory("cageforge kotlin ").toRealPath()
+    val config = root.resolve("agent.toml")
+    val app = root.resolve("app")
+    val reports = root.resolve("reports")
+    val secret = root.resolve("private")
+    val dirs = listOf(app, reports, secret)
+    try {
+        if (args.isEmpty()) {
+            checkNotNull(object {}.javaClass.getResourceAsStream("/permission-ceiling.toml")).use {
+                Files.copy(it, config)
+            }
+        } else {
+            Files.copy(Path.of(args.single()), config)
+        }
+        dirs.forEach {
+            Files.createDirectory(it)
+            Files.writeString(it.resolve("job.log"), "error ${it.fileName}\n")
+        }
+        val tool = if (WindowsSetup.isSupported()) "C:\\Windows\\System32\\findstr.exe" else "/usr/bin/grep"
+        val argv = listOf(tool, "error", reports.resolve("job.log").toString())
+        reviewPackage(root, app, config, argv)
+        if (java.lang.Boolean.getBoolean("cageforge.examples.reviewOnly")) return
+        val host = PermissionApprover()
+        PolicyCeiling.fromTomlFile(config, "owner").use { limits ->
+            Cageforge.fromTomlFile(config, profileName = "agent", ceiling = limits).use { sandbox ->
+                sandbox.start().use { session ->
+                    session.command().check()
+                    session.command().output().expect("app")
+                    session.command(argv).output().expectDenial()
+                    val privateArgs = listOf(tool, "error", secret.resolve("job.log").toString())
+                    session.command(privateArgs).output().expectDenial()
+                    session.request().path(reports, Access.READ).build().use {
+                        check(it.additional.filesystem.isNotEmpty())
+                        // The host declines and closes the request.
+                    }
+                    session.command(argv).output().expectDenial()
+                    session.command(argv).currentDir(app).env("LANG", "C").envRemove("RUST_LOG")
+                        .stdin(StdioMode.NULL).stdout(StdioMode.PIPE).stderr(StdioMode.PIPE)
+                        .timeout(Duration.ofSeconds(10)).request().path(Path.of("reports"), Access.READ)
+                        .build().use { request ->
+                            request.check()
+                            check(request.argv == argv && request.target == RequestTarget.COMMAND)
+                            check(request.timeout == Duration.ofSeconds(10))
+                            check(PermissionScope.LAUNCH in request.scopes)
+                            check(request.revoked.filesystem.isEmpty())
+                            check(request.changes == listOf(PermissionChange.Filesystem(reports, Access.DENY, Access.READ)))
+                            host.approve(request, PermissionScope.LAUNCH).use { request.run(it).expect("reports") }
+                        }
+                    session.command(argv).output().expectDenial()
+                    val expiry = Instant.now().plusSeconds(120).epochSecond
+                    session.command(argv).stdin(StdioMode.PIPE).stdout(StdioMode.PIPE).stderr(StdioMode.PIPE)
+                        .request().path(reports, Access.READ).build().use { proposed ->
+                            proposed.withExpiry(expiry).use { request ->
+                                host.approve(request, PermissionScope.LAUNCH).use { grant ->
+                                    check(grant.expiresAt == expiry)
+                                    request.spawn(grant).use { child ->
+                                        checkNotNull(child.stdin).close()
+                                        val bytes = checkNotNull(child.stdout).readAllBytes()
+                                        check(checkNotNull(child.stderr).readAllBytes().isEmpty())
+                                        check(child.waitFor().exitCode == 0)
+                                        check(bytes.decodeToString().trim() == "error reports")
+                                    }
+                                }
+                            }
+                        }
+                    session.command(argv).output().expectDenial()
+                    sandbox.oneShot().command(argv).output().expectDenial()
+                    session.change(host, reports, Access.DENY, Access.READ)
+                    session.command(argv).output().expect("reports")
+                    sandbox.oneShot().command(argv).output().expectDenial()
+                    session.change(host, reports, Access.READ, Access.DENY)
+                    session.command(argv).output().expectDenial()
+                    session.command(privateArgs).output().expectDenial()
+                    session.command().output().expect("app")
+                    check(session.waitIdle(Duration.ofSeconds(10)))
+                    session.close(Duration.ofSeconds(10))
+                }
+            }
+        }
+        println("kotlin-session-policy=ok")
+    } finally {
+        dirs.forEach {
+            Files.deleteIfExists(it.resolve("job.log"))
+            Files.deleteIfExists(it)
+        }
+        Files.deleteIfExists(config)
+        Files.deleteIfExists(root)
+    }
+}
+
+private fun reviewPackage(root: Path, app: Path, config: Path, argv: List<String>) {
+    Cageforge.verifyPackagedHelpers()
+    val manager = Cageforge.helpers().directory(root.resolve("absent-helpers"))
+    check(manager.status() == null && !manager.hasEmbedded())
+    check(manager.releaseUrl().startsWith("https://") && manager.automatic() == null)
+    val text = Files.readString(config)
+    val context = RuntimeContext(root)
+    PolicyCeiling.fromToml(text, "owner", context).use { limits ->
+        Cageforge.checkToml(text, context = context, ceiling = limits)
+    }
+    val reports = root.resolve("reports")
+    val preflight = Cageforge.builder().approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND)
+    if (WindowsSetup.isSupported()) preflight.windowsOsPipes()
+    preflight.build(context).use { preview ->
+        preview.command(argv).currentDir(Path.of("app")).request().path(Path.of("reports"), Access.READ).build().use { request ->
+            check(request.currentDir == app)
+            check(request.additional.filesystem == listOf(FilesystemCapability(FilesystemOperation.READ, reports.toString())))
+        }
+    }
+    val owner = PolicyCeiling.builder().path(app, Access.READ).net("example.org:443", DomainAccess.ALLOW)
+    val profile = Cageforge.builder().path(app, Access.READ).approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND)
+    if (WindowsSetup.isSupported()) {
+        owner.windowsOsPipes().windowsOsSockets()
+        profile.windowsOsPipes().windowsOsSockets()
+    }
+    owner.build().use { limits ->
+        profile.ceiling(limits).build(context).use { sandbox ->
+            val command = sandbox.command(argv).currentDir(app)
+            try {
+                command.timeout(Duration.ofNanos(1))
+                error("Rounded sub-millisecond limit")
+            } catch (_: CageforgeConfigurationException) {
+                // The caller can supply a representable limit.
+            }
+            val proposed = command.timeout(Duration.ofMillis(1234)).request()
+            command.disableTimeout()
+            proposed.build().use { request ->
+                check(request.argv == argv && request.timeout == Duration.ofMillis(1234))
+                check(request.current == request.proposed)
+                check(request.reason == null)
+            }
+            command.request().net("example.org:443", DomainAccess.ALLOW).build().use { request ->
+                check(request.current.route == NetworkRoute.OFFLINE)
+                check(request.proposed.route == NetworkRoute.PROXY)
+                check(request.changes == listOf(PermissionChange.Domain("example.org:443", DomainAccess.DENY, DomainAccess.ALLOW)))
+            }
+            try {
+                command.request().path(app, Access.READ_WRITE).build().use { error("Owner limit exceeded") }
+            } catch (denied: CageforgePermissionException) {
+                check(denied.code == "approval_ceiling_exceeded")
+                check(denied.diagnostic?.stage == "authorize")
+            }
+        }
+    }
+    println("kotlin-package-review=ok")
+}
+
+private fun Session.change(host: PermissionApprover, path: Path, before: Access, after: Access) {
+    request().path(path, after).build().use { request ->
+        check(request.target == RequestTarget.FUTURE_COMMANDS)
+        check(request.scopes == listOf(PermissionScope.SESSION))
+        check(request.changes == listOf(PermissionChange.Filesystem(path, before, after)))
+        val delta = if (after == Access.READ) request.additional else request.revoked
+        check(delta.filesystem.any { it.operation == FilesystemOperation.READ })
+        host.approve(request, PermissionScope.SESSION).use { apply(it) }
+    }
+}
+
+private fun Output.expect(value: String) {
+    check(exitCode == 0 && !stdoutTruncated && !stderrTruncated)
+    check(stdout.decodeToString().trim() == "error $value")
+}
+
+private fun Output.expectDenial() {
+    check(exitCode != null && exitCode != 0 && stdout.isEmpty())
+}

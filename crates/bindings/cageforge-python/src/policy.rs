@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Bind compact declarations and trusted documents to the Rust resolver.
+//! Each builder captures a single host base, independently of any other policy.
+
+use std::path::{Path, PathBuf};
+
+use cageforge::{
+    ApprovalConfig, ApprovalPersistence, BindingProfile, Config, PermissionScope as Scope,
+};
+use pyo3::prelude::{
+    Bound, PyModule, PyModuleMethods, PyRefMut, PyResult, Python, pyclass, pymethods,
+};
+use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
+
+use crate::{
+    Cageforge, NativeHelpers, RuntimeContext,
+    error::{
+        configuration_diagnostic_error, configuration_error, permission_model_error,
+        runtime_input_error,
+    },
+    options::{
+        Access, Builtin, DomainAccess, Integer, PermissionMode, PermissionScope, SystemPaths, Temp,
+        WindowsBackend,
+    },
+};
+
+/// A compact profile. Use TOML for complex static policy.
+#[gen_stub_pyclass]
+#[pyclass(module = "cageforge._cageforge")]
+pub(super) struct SandboxBuilder {
+    declarations: Declarations,
+    approval: ApprovalConfig,
+    backend: WindowsBackend,
+    ceiling: Option<PolicyCeiling>,
+    helpers: Option<NativeHelpers>,
+}
+
+/// A maximum policy. Omitted areas impose no extra limit.
+#[gen_stub_pyclass]
+#[pyclass(module = "cageforge._cageforge")]
+struct PolicyCeilingBuilder {
+    declarations: Declarations,
+}
+
+struct Declarations {
+    context: RuntimeContext,
+    paths: Vec<(PathBuf, Access)>,
+    domains: Vec<(String, cageforge::DomainAccess)>,
+    system: Option<SystemPaths>,
+    system_paths: Option<Vec<PathBuf>>,
+    temp: Option<Temp>,
+    offline: bool,
+    pipes: bool,
+    sockets: bool,
+}
+
+/// Immutable owner limits, reusable with multiple independent profiles.
+#[gen_stub_pyclass]
+#[pyclass(frozen, skip_from_py_object, module = "cageforge._cageforge")]
+#[derive(Clone)]
+pub(super) struct PolicyCeiling {
+    pub(super) inner: cageforge::PolicyCeiling,
+}
+
+macro_rules! declarations {
+    ($builder:ident, $( $extra:item ),* $(,)?) => {
+        #[gen_stub_pymethods]
+        #[pymethods]
+        impl $builder {
+            /// Declare access to one path. A relative path uses the builder's base.
+            fn path(mut slf: PyRefMut<'_, Self>, path: PathBuf, access: Access) -> PyRefMut<'_, Self> {
+                slf.declarations.paths.push((path, access));
+                slf
+            }
+
+            /// Declare the same access for a collection of paths.
+            fn paths(mut slf: PyRefMut<'_, Self>, paths: Vec<PathBuf>, access: Access) -> PyRefMut<'_, Self> {
+                slf.declarations.paths.extend(paths.into_iter().map(|p| (p, access)));
+                slf
+            }
+
+            /// Declare a destination with an optional port and explicit access.
+            fn net(mut slf: PyRefMut<'_, Self>, domain: String, access: DomainAccess) -> PyRefMut<'_, Self> {
+                slf.declarations.domains.push((domain, access.0));
+                slf
+            }
+
+            /// Disable IP networking. Local IPC permissions stay independent.
+            fn offline(mut slf: PyRefMut<'_, Self>) -> PyRefMut<'_, Self> {
+                slf.declarations.offline = true;
+                slf
+            }
+
+            /// Select a built-in set of read-only system files.
+            fn system(mut slf: PyRefMut<'_, Self>, system: SystemPaths) -> PyRefMut<'_, Self> {
+                slf.declarations.system = Some(system);
+                slf
+            }
+
+            /// Supply an explicit set of absolute read-only system paths.
+            fn system_paths(mut slf: PyRefMut<'_, Self>, paths: Vec<PathBuf>) -> PyRefMut<'_, Self> {
+                slf.declarations.system_paths = Some(paths);
+                slf
+            }
+
+            fn temp(mut slf: PyRefMut<'_, Self>, mode: Temp) -> PyRefMut<'_, Self> {
+                slf.declarations.temp = Some(mode);
+                slf
+            }
+
+            /// Accept the OS named pipe policy on Windows.
+            fn windows_os_pipes(mut slf: PyRefMut<'_, Self>) -> PyRefMut<'_, Self> {
+                slf.declarations.pipes = true;
+                slf
+            }
+
+            /// Accept the OS Unix socket policy on Windows.
+            fn windows_os_sockets(mut slf: PyRefMut<'_, Self>) -> PyRefMut<'_, Self> {
+                slf.declarations.sockets = true;
+                slf
+            }
+
+            $($extra)*
+        }
+    };
+}
+
+impl SandboxBuilder {
+    pub(super) fn new(context: Option<&RuntimeContext>) -> PyResult<Self> {
+        Ok(Self {
+            declarations: Declarations::new(context)?,
+            approval: ApprovalConfig::default(),
+            backend: WindowsBackend(cageforge::WindowsBackendMode::Auto),
+            ceiling: None,
+            helpers: None,
+        })
+    }
+}
+
+declarations!(
+    SandboxBuilder,
+    /// Select Auto, ACL or MXC on Windows.
+    fn windows_backend(mut slf: PyRefMut<'_, Self>, backend: WindowsBackend) -> PyRefMut<'_, Self> {
+        slf.backend = backend;
+        slf
+    },
+    /// Set host approval. The timeout is in milliseconds, independent of process time.
+    #[pyo3(signature = (mode, *, timeout_ms=None, persistence=None))]
+    fn approval(
+        mut slf: PyRefMut<'_, Self>,
+        mode: PermissionMode,
+        timeout_ms: Option<Integer>,
+        persistence: Option<PermissionScope>,
+    ) -> PyResult<PyRefMut<'_, Self>> {
+        let default = ApprovalConfig::default();
+        let persistence = match persistence.map(|p| p.0) {
+            Some(Scope::Launch) => ApprovalPersistence::Launch,
+            Some(Scope::Session) => ApprovalPersistence::Session,
+            Some(Scope::Persistent) => ApprovalPersistence::Persistent,
+            None => default.persistence(),
+        };
+        slf.approval = ApprovalConfig::new(
+            mode.0,
+            timeout_ms.map_or(default.timeout_ms(), |n| n.0),
+            default.on_timeout(),
+            persistence,
+        )
+        .map_err(permission_model_error)?;
+        Ok(slf)
+    },
+    /// Bind mandatory limits supplied by the trusted host.
+    fn ceiling<'py>(
+        mut slf: PyRefMut<'py, Self>,
+        limits: &PolicyCeiling,
+    ) -> PyResult<PyRefMut<'py, Self>> {
+        if slf.ceiling.is_some() {
+            return Err(configuration_error("An owner ceiling is already bound"));
+        }
+        slf.ceiling = Some(limits.clone());
+        Ok(slf)
+    },
+    /// Use an independently verified helper set for this sandbox.
+    fn helpers<'py>(mut slf: PyRefMut<'py, Self>, helpers: &NativeHelpers) -> PyRefMut<'py, Self> {
+        slf.helpers = Some(helpers.clone());
+        slf
+    },
+    /// Resolve the policy and open a sandbox.
+    fn build(&self, py: Python<'_>) -> PyResult<Cageforge> {
+        let rules = &self.declarations;
+        let profile = BindingProfile {
+            paths: rules
+                .paths
+                .iter()
+                .map(|(p, access)| Ok((text(p)?, access.value().to_owned())))
+                .collect::<PyResult<_>>()?,
+            domains: rules.domains.clone(),
+            offline: rules.offline,
+            approval: self.approval,
+            system: rules.system.map(|system| system.value().to_owned()),
+            system_paths: rules
+                .system_paths
+                .as_ref()
+                .map(|paths| paths.iter().map(|p| text(p)).collect::<PyResult<_>>())
+                .transpose()?,
+            temp: rules
+                .temp
+                .unwrap_or(Temp(cageforge::Temp::Disabled))
+                .value()
+                .to_owned(),
+            description: None,
+            windows_backend: self.backend.value().to_owned(),
+            windows_os_pipes: rules.pipes,
+            windows_os_sockets: rules.sockets,
+        };
+        let source = py
+            .detach(|| profile.into_toml())
+            .map_err(configuration_diagnostic_error)?;
+        Cageforge::from_toml(
+            py,
+            source,
+            None,
+            Some(&rules.context),
+            self.ceiling.as_ref(),
+            self.helpers.as_ref(),
+        )
+    }
+);
+
+declarations!(
+    PolicyCeilingBuilder,
+    /// Validate and freeze the owner's independent maximum permissions.
+    fn build(&self, py: Python<'_>) -> PyResult<PolicyCeiling> {
+        let rules = &self.declarations;
+        let mut builder = cageforge::PolicyCeiling::builder();
+        for (path, access) in &rules.paths {
+            let path = if path.is_absolute() {
+                path.clone()
+            } else {
+                cageforge::PathSelector::workspace(path)
+                    .map_err(|e| runtime_input_error(e.into()))?;
+                rules.context.current_directory.join(path)
+            };
+            builder = builder.path(path, access.0);
+        }
+        for (domain, access) in &rules.domains {
+            builder = builder.net(domain, *access);
+        }
+        match (rules.system, &rules.system_paths) {
+            (Some(_), Some(_)) => return Err(configuration_error("Choose one system set")),
+            (Some(system), None) => {
+                builder = builder.system(match system.0 {
+                    Builtin::Standard => cageforge::SystemPaths::Standard,
+                    Builtin::Minimal => cageforge::SystemPaths::Minimal,
+                });
+            }
+            (None, Some(paths)) => builder = builder.system(cageforge::SystemPaths::custom(paths)),
+            (None, None) => {}
+        }
+        if let Some(mode) = rules.temp {
+            builder = builder.temp(mode.0);
+        }
+        if rules.offline {
+            builder = builder.offline();
+        }
+        if rules.pipes {
+            builder = builder.windows_os_pipes();
+        }
+        if rules.sockets {
+            builder = builder.windows_os_sockets();
+        }
+        let inner = py
+            .detach(|| builder.build())
+            .map_err(|e| runtime_input_error(e.into()))?;
+        Ok(PolicyCeiling { inner })
+    }
+);
+
+impl Declarations {
+    fn new(context: Option<&RuntimeContext>) -> PyResult<Self> {
+        Ok(Self {
+            context: RuntimeContext::capture(context)?,
+            paths: Vec::new(),
+            domains: Vec::new(),
+            system: None,
+            system_paths: None,
+            temp: None,
+            offline: false,
+            pipes: false,
+            sockets: false,
+        })
+    }
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl PolicyCeiling {
+    /// Start an independent maximum with its own path base.
+    #[staticmethod]
+    #[pyo3(signature = (context=None))]
+    fn builder(context: Option<&RuntimeContext>) -> PyResult<PolicyCeilingBuilder> {
+        Ok(PolicyCeilingBuilder {
+            declarations: Declarations::new(context)?,
+        })
+    }
+
+    /// Select a named ceiling. Supply a host context for relative paths in memory.
+    #[staticmethod]
+    #[pyo3(signature = (toml, name, context=None))]
+    fn from_toml(
+        py: Python<'_>,
+        toml: String,
+        name: String,
+        context: Option<&RuntimeContext>,
+    ) -> PyResult<Self> {
+        let config = py
+            .detach(|| Config::from_toml_reported(&toml))
+            .map_err(configuration_diagnostic_error)?;
+        Self::resolve(
+            py,
+            &config,
+            &name,
+            context.map(|ctx| ctx.current_directory.as_path()),
+        )
+    }
+
+    /// Use the owner's file directory unless a trusted host context overrides it.
+    #[staticmethod]
+    #[pyo3(signature = (file, name, context=None))]
+    fn from_toml_file(
+        py: Python<'_>,
+        file: PathBuf,
+        name: String,
+        context: Option<&RuntimeContext>,
+    ) -> PyResult<Self> {
+        let config = crate::config_from_file(py, file)?;
+        let base = context
+            .map(|ctx| ctx.current_directory.as_path())
+            .or_else(|| config.base_directory());
+        Self::resolve(py, &config, &name, base)
+    }
+}
+
+impl PolicyCeiling {
+    fn resolve(py: Python<'_>, config: &Config, name: &str, base: Option<&Path>) -> PyResult<Self> {
+        let inner = py
+            .detach(|| config.resolve_ceiling(name, base))
+            .map_err(|e| configuration_diagnostic_error(config.report_error(e)))?;
+        Ok(Self { inner })
+    }
+}
+
+fn text(path: &Path) -> PyResult<String> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| configuration_error("filesystem.paths must be representable as TOML text"))
+}
+
+pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<SandboxBuilder>()?;
+    module.add_class::<PolicyCeilingBuilder>()?;
+    module.add_class::<PolicyCeiling>()
+}

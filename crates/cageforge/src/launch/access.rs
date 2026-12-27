@@ -3,10 +3,13 @@
 //! The host approves an immutable target. A grant carries the original
 //! request identity. Its lifetime never comes from caller-supplied text.
 
+mod changes;
 mod identity;
 mod policy;
 mod store;
 
+use changes::Changes;
+pub use changes::PermissionChange;
 pub use store::PermissionStore;
 
 use std::path::{Path, PathBuf};
@@ -27,13 +30,14 @@ use identity::Fingerprint;
 pub struct RequestBuilder<T> {
     target: T,
     paths: Vec<(PathBuf, Access)>,
-    domains: Vec<String>,
+    domains: Vec<(String, crate::DomainAccess)>,
+    offline: bool,
     reason: Option<String>,
 }
 
 /// Additional access for future commands of one open session.
 ///
-/// Apply a [SessionGrant] with [Session::extend]. Restart an existing
+/// Apply a [SessionGrant] with [Session::apply]. Restart an existing
 /// service from the updated session if it needs the new access.
 pub struct SessionRequest(Arc<Review>);
 
@@ -58,7 +62,7 @@ struct Review {
     owner: Option<Weak<BackendSession>>,
     base: Sandbox,
     next: Sandbox,
-    additional: PermissionSet,
+    changes: Changes,
     reason: Option<String>,
     created: Instant,
     expiry: Option<u64>,
@@ -105,11 +109,12 @@ impl<T> RequestBuilder<T> {
             target,
             paths: Vec::new(),
             domains: Vec::new(),
+            offline: false,
             reason: None,
         }
     }
 
-    /// Request read or read-write access to one path.
+    /// Request Read, ReadWrite or Deny for one file or directory.
     pub fn path(mut self, path: impl AsRef<Path>, access: Access) -> Self {
         self.paths.push((path.as_ref().to_owned(), access));
         self
@@ -126,9 +131,15 @@ impl<T> RequestBuilder<T> {
         self
     }
 
-    /// Request one domain. Keep existing network and IPC restrictions.
-    pub fn net(mut self, domain: impl Into<String>) -> Self {
-        self.domains.push(domain.into());
+    /// Set a concrete domain rule. Omit the port to select every port.
+    pub fn net(mut self, domain: impl Into<String>, access: crate::DomainAccess) -> Self {
+        self.domains.push((domain.into(), access));
+        self
+    }
+
+    /// Request removal of IP access. Keep local IPC settings unchanged.
+    pub fn offline(mut self) -> Self {
+        self.offline = true;
         self
     }
 
@@ -145,7 +156,7 @@ impl Session {
         RequestBuilder::new(self)
     }
 
-    /// Give future commands in this session the approved access.
+    /// Apply an approved change to future commands in this session.
     ///
     /// A running process keeps its original rights. This includes children it
     /// starts later. If a service reports access denied, retrying the same
@@ -158,10 +169,10 @@ impl Session {
     ///
     /// ```compile_fail,E0308
     /// fn apply(session: &cageforge::Session, grant: cageforge::LaunchGrant) {
-    ///     session.extend(grant).unwrap();
+    ///     session.apply(grant).unwrap();
     /// }
     /// ```
-    pub fn extend(&self, grant: SessionGrant) -> Result<(), RunError> {
+    pub fn apply(&self, grant: SessionGrant) -> Result<(), RunError> {
         let review = grant.0;
         let owner = review.owner.as_ref().ok_or(RunError::ForeignGrant)?;
         if !owner.ptr_eq(&Arc::downgrade(&self.scope)) {
@@ -192,12 +203,12 @@ impl RequestBuilder<&Session> {
     pub fn build(self) -> Result<SessionRequest, RunError> {
         let session = self.target;
         let base = session.policy();
-        let additional = self.additions(&base)?;
+        let changes = self.changes(&base)?;
         let owner = Some(Arc::downgrade(&session.scope));
         Ok(SessionRequest(Arc::new(Review::new(
             owner,
             base,
-            additional,
+            changes,
             self.reason.as_deref(),
             None,
         )?)))
@@ -212,10 +223,11 @@ impl RequestBuilder<Result<LaunchPlan, RunError>> {
             target: (),
             paths: self.paths,
             domains: self.domains,
+            offline: self.offline,
             reason: None,
         };
-        let additional = fields.additions(&plan.runtime)?;
-        LaunchRequest::new(plan, additional, self.reason.as_deref())
+        let changes = fields.changes(&plan.runtime)?;
+        LaunchRequest::new(plan, changes, self.reason.as_deref())
     }
 }
 
@@ -223,14 +235,14 @@ impl Review {
     fn new(
         owner: Option<Weak<BackendSession>>,
         base: Sandbox,
-        additional: PermissionSet,
+        changes: Changes,
         reason: Option<&str>,
         command: Option<&CommandRequest>,
     ) -> Result<Self, RunError> {
         base.verify_objects()?;
         let reason = approval_reason(reason).map_err(PreflightError::from)?;
         let mode = base.0.approval.mode();
-        let next = if additional.is_empty() {
+        let next = if changes.items.is_empty() {
             if command.is_none() {
                 return Err(PreflightError::Permission(PermissionError::EmptyEscalation).into());
             }
@@ -248,7 +260,7 @@ impl Review {
             ) {
                 return Err(PreflightAccessError::EscalationDisabled.into());
             }
-            base.with_additions(&additional)?
+            base.with_changes(&changes)?
         };
         if let Some(scope) = &owner {
             scope
@@ -256,12 +268,12 @@ impl Review {
                 .ok_or(RunError::SessionClosed)?
                 .check_version(&base)?;
         }
-        let objects = Fingerprint::read(&next, &additional, command)?;
+        let objects = Fingerprint::read(&next, &changes, command)?;
         Ok(Self {
             owner,
             base,
             next,
-            additional,
+            changes,
             reason,
             created: Instant::now(),
             expiry: None,
@@ -280,7 +292,7 @@ impl Review {
             return Err(PreflightError::GrantExpired.into());
         }
         // A missing program at this point was present at the initial review.
-        match Fingerprint::read(&self.next, &self.additional, command) {
+        match Fingerprint::read(&self.next, &self.changes, command) {
             Ok(current) if current == self.objects => Ok(()),
             Ok(_) | Err(RunError::ApprovalProgramNotFound) => Err(RunError::TargetChanged),
             Err(error) => Err(error),
@@ -292,30 +304,78 @@ impl Review {
         scope: PermissionScope,
         command: Option<&CommandRequest>,
     ) -> Result<(), RunError> {
-        let config = self.base.0.approval;
-        let valid = match scope {
-            PermissionScope::Launch => command.is_some(),
-            PermissionScope::Session => {
-                self.owner.is_some()
-                    && (command.is_none() || self.additional.is_empty())
-                    && config.persistence() != ApprovalPersistence::Launch
-            }
-            PermissionScope::Persistent => {
-                command.is_some() && config.persistence() == ApprovalPersistence::Persistent
-            }
-        };
-        if !valid {
+        if !self.scopes(command.is_some()).contains(&scope) {
             return Err(RunError::ScopeMismatch);
         }
         self.check(command)?;
-        if self.created.elapsed() >= Duration::from_millis(config.timeout_ms()) {
+        if self.created.elapsed() >= Duration::from_millis(self.base.0.approval.timeout_ms()) {
             return Err(PreflightError::ApprovalTimeout.into());
         }
         Ok(())
     }
+
+    fn scopes(&self, command: bool) -> Vec<PermissionScope> {
+        let config = self.base.0.approval;
+        [
+            PermissionScope::Launch,
+            PermissionScope::Session,
+            PermissionScope::Persistent,
+        ]
+        .into_iter()
+        .filter(|scope| match scope {
+            PermissionScope::Launch => command,
+            PermissionScope::Session => {
+                self.owner.is_some()
+                    && (!command
+                        || (self.changes.items.is_empty() && self.objects.resolved_program))
+                    && config.persistence() != ApprovalPersistence::Launch
+            }
+            PermissionScope::Persistent => {
+                command
+                    && self.objects.resolved_program
+                    && config.persistence() == ApprovalPersistence::Persistent
+            }
+        })
+        .collect()
+    }
 }
 
 impl SessionRequest {
+    /// Required network transport before this request.
+    pub fn current_route(&self) -> crate::NetworkRoute {
+        self.0.base.network_route()
+    }
+
+    /// Required network transport after approval. A proxy needs a compatible client.
+    pub fn proposed_route(&self) -> crate::NetworkRoute {
+        self.0.next.network_route()
+    }
+
+    /// All access changes, including reductions. An empty list means preflight.
+    pub fn changes(&self) -> &[PermissionChange] {
+        &self.0.changes.items
+    }
+
+    /// Permissions removed by this request.
+    pub fn revoked(&self) -> &PermissionSet {
+        &self.0.changes.revoked
+    }
+
+    /// Legal lifetimes for this target and its verified identity.
+    pub fn scopes(&self) -> Vec<PermissionScope> {
+        self.0.scopes(false)
+    }
+
+    /// Resolved access before the change. No grant is issued.
+    pub fn current_permissions(&self) -> Result<PermissionSet, RunError> {
+        self.0.base.resolved_permissions()
+    }
+
+    /// Resolved access after applying all owner limits.
+    pub fn proposed_permissions(&self) -> Result<PermissionSet, RunError> {
+        self.0.next.resolved_permissions()
+    }
+
     /// Return the base and proposed permissions for a host review UI.
     /// This view omits arguments and environment values. It cannot authorize a launch.
     pub fn review_json(&self) -> Result<String, RunError> {
@@ -330,13 +390,24 @@ impl SessionRequest {
     pub fn proposed_policy(&self) -> &SandboxPolicy {
         &self.0.next.0.policy
     }
-    /// The resolved permissions for host review.
+    /// Permissions added by the request. Check revocations separately.
     pub fn additional(&self) -> &PermissionSet {
-        &self.0.additional
+        &self.0.changes.additional
     }
     /// Optional user text. It has no effect on permission checks.
     pub fn reason(&self) -> Option<&str> {
         self.0.reason.as_deref()
+    }
+    /// Check publication on the owning session. This does not apply the request.
+    pub fn check(&self) -> Result<(), RunError> {
+        self.0.check(None)?;
+        let scope = self
+            .0
+            .owner
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .ok_or(RunError::SessionClosed)?;
+        scope.check_update(&self.0.base, &self.0.next)
     }
     /// Session expansions last until shutdown. Timed session expansion is unsupported.
     pub fn with_expiry(self, _expires_at: u64) -> Result<Self, RunError> {
@@ -344,13 +415,14 @@ impl SessionRequest {
     }
     /// Review fewer additions as a fresh request.
     pub fn narrow(&self, subset: PermissionSet) -> Result<Self, RunError> {
+        self.0.check(None)?;
         if !subset.is_subset_of(self.additional()) {
             return Err(RunError::AccessConflict);
         }
         Ok(Self(Arc::new(Review::new(
             self.0.owner.clone(),
             self.0.base.clone(),
-            subset,
+            self.0.narrow_changes(&subset)?,
             self.reason(),
             None,
         )?)))
@@ -389,21 +461,52 @@ fn now() -> u64 {
 }
 
 impl LaunchRequest {
+    /// Required network transport before this request.
+    pub fn current_route(&self) -> crate::NetworkRoute {
+        self.review.base.network_route()
+    }
+
+    /// Required network transport after approval. A proxy needs a compatible client.
+    pub fn proposed_route(&self) -> crate::NetworkRoute {
+        self.review.next.network_route()
+    }
+
+    /// All access changes, including reductions. An empty list means preflight.
+    pub fn changes(&self) -> &[PermissionChange] {
+        &self.review.changes.items
+    }
+
+    /// Permissions removed by this request.
+    pub fn revoked(&self) -> &PermissionSet {
+        &self.review.changes.revoked
+    }
+
+    /// Legal lifetimes for this target and its verified identity.
+    pub fn scopes(&self) -> Vec<PermissionScope> {
+        self.review.scopes(true)
+    }
+
+    /// Resolved access before the change. No grant is issued.
+    pub fn current_permissions(&self) -> Result<PermissionSet, RunError> {
+        self.review.base.resolved_permissions()
+    }
+
+    /// Resolved access after applying all owner limits.
+    pub fn proposed_permissions(&self) -> Result<PermissionSet, RunError> {
+        self.review.next.resolved_permissions()
+    }
+
     /// Return the base and proposed permissions for a host review UI.
     /// This view omits arguments and environment values. It cannot authorize a launch.
     pub fn review_json(&self) -> Result<String, RunError> {
         self.review.describe("command")
     }
 
-    fn new(
-        plan: LaunchPlan,
-        additional: PermissionSet,
-        reason: Option<&str>,
-    ) -> Result<Self, RunError> {
+    fn new(plan: LaunchPlan, changes: Changes, reason: Option<&str>) -> Result<Self, RunError> {
         let review = Review::new(
             plan.session.clone(),
             plan.runtime.clone(),
-            additional,
+            changes,
             reason,
             Some(&plan.command),
         )?;
@@ -417,11 +520,9 @@ impl LaunchRequest {
             .program()
             .to_str()
             .ok_or(PreflightAccessError::CommandMismatch)?;
-        let capabilities =
-            crate::preflight::permission_set(&review.next.0.policy, &review.next.0.context)?
-                .with_child_process(
-                    crate::ProcessCapability::new(program).map_err(PreflightError::from)?,
-                );
+        let capabilities = review.next.resolved_permissions()?.with_child_process(
+            crate::ProcessCapability::new(program).map_err(PreflightError::from)?,
+        );
         let request = PermissionRequest::new(
             "cageforge",
             env!("CARGO_PKG_VERSION"),
@@ -456,21 +557,28 @@ impl LaunchRequest {
     pub fn proposed_policy(&self) -> &SandboxPolicy {
         &self.review.next.0.policy
     }
-    /// The additional permissions. An empty set means preflight only.
+    /// Permissions added by the request. A reduction can have no additions.
     pub fn additional(&self) -> &PermissionSet {
-        &self.review.additional
+        &self.review.changes.additional
     }
     /// The optional text to show at approval.
     pub fn reason(&self) -> Option<&str> {
         self.review.reason.as_deref()
     }
-    /// Check the proposed policy without granting access or starting the command.
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    pub fn check(&self, backend: &crate::NativeBackend) -> Result<(), RunError> {
+    pub(crate) fn check_on(&self, backend: &dyn crate::Backend) -> Result<(), RunError> {
         self.review.check(Some(self.command()))?;
         let mut view = self.plan.clone();
         view.runtime = self.review.next.clone();
-        Ok(view.check(backend)?)
+        // The original version belongs to the session. The proposed
+        // version has not been published yet.
+        view.session = None;
+        view.check_on(backend)
+    }
+
+    /// Check the proposed policy without granting access or starting the command.
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    pub fn check(&self, backend: &crate::NativeBackend) -> Result<(), RunError> {
+        self.check_on(backend)
     }
 
     /// The exact, stable approval target.
@@ -494,7 +602,7 @@ impl LaunchRequest {
     /// The host must review the resulting request again.
     pub fn narrow(&self, subset: PermissionSet) -> Result<Self, RunError> {
         self.review.check(Some(self.command()))?;
-        let narrowed = if self.additional().is_empty() {
+        let narrowed = if self.changes().is_empty() {
             let original = self.request.capabilities();
             if !subset.is_subset_of(original)
                 || subset.child_processes() != original.child_processes()
@@ -511,7 +619,7 @@ impl LaunchRequest {
             let mut review = Review::new(
                 self.plan.session.clone(),
                 self.plan.runtime.clone(),
-                PermissionSet::new(),
+                Changes::default(),
                 self.reason(),
                 Some(self.command()),
             )?;
@@ -524,7 +632,7 @@ impl LaunchRequest {
                 &PermissionSet::new(),
             )?;
             review.objects =
-                Fingerprint::read(&review.next, &review.additional, Some(self.command()))?;
+                Fingerprint::read(&review.next, &review.changes, Some(self.command()))?;
             let narrowed = Self::from_review(self.plan.clone(), review)?;
             // Denies can never be removed. Reject any retained positive rule
             // that the host did not choose, including executable mappings.
@@ -540,10 +648,11 @@ impl LaunchRequest {
             }
             narrowed
         } else {
-            if !subset.is_subset_of(self.additional()) || subset.is_empty() {
-                return Err(RunError::AccessConflict);
-            }
-            Self::new(self.plan.clone(), subset, self.reason())?
+            Self::new(
+                self.plan.clone(),
+                self.review.narrow_changes(&subset)?,
+                self.reason(),
+            )?
         };
         match self.review.expiry {
             Some(time) => narrowed.with_expiry(time),
@@ -567,7 +676,7 @@ impl LaunchRequest {
         let state = &self.review.next.0;
         let launch = AuthorizedLaunch {
             approval: Some(grant),
-            effective: state.effective.clone(),
+            effective: state.for_environment(self.plan.command.environment())?,
             expanded_context: (!self.review.base.same_version(&self.review.next))
                 .then(|| state.context.clone()),
             plan: self.plan.clone(),
@@ -590,11 +699,24 @@ impl LaunchRequest {
     /// }
     /// ```
     pub fn run(&self, grant: LaunchGrant) -> Result<Output, RunError> {
+        if self.command().stdio() != crate::StdioSpec::captured() {
+            return Err(RunError::IncompatibleStreams);
+        }
         capture_output(self.spawn(grant)?)
     }
 }
 
 impl LaunchGrant {
+    /// Return the earliest deadline of the request and its decision, in Unix seconds.
+    /// A shorter request does not change the expiry in the persistent store.
+    pub fn expires_at(&self) -> Option<u64> {
+        self.decision
+            .expires_at()
+            .into_iter()
+            .chain(self.review.expiry)
+            .min()
+    }
+
     /// Return the exact lifetime selected by the trusted host.
     pub fn scope(&self) -> PermissionScope {
         self.decision.scope()
@@ -614,7 +736,7 @@ impl LaunchPlan {
             return Ok(false);
         };
         owner.check_version(&self.runtime)?;
-        let review = LaunchRequest::new(self.clone(), PermissionSet::new(), None)?;
+        let review = LaunchRequest::new(self.clone(), Changes::default(), None)?;
         Ok(owner.remembered(review.request.grant_id(), now()))
     }
 }

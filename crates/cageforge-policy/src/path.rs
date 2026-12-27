@@ -37,7 +37,7 @@ enum PathSelectorKind {
 }
 
 /// A validated path glob used by a filesystem rule.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PathPattern {
     raw: Box<str>,
     absolute: bool,
@@ -238,6 +238,16 @@ impl Ord for PathSelector {
             (None, None) => Ordering::Equal,
             _ => Ordering::Equal,
         }
+    }
+}
+
+// The compiled matchers contain transient caches, not policy state.
+impl std::fmt::Debug for PathPattern {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PathPattern")
+            .field("raw", &self.raw)
+            .field("absolute", &self.absolute)
+            .finish()
     }
 }
 

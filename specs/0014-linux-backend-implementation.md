@@ -18,6 +18,15 @@ On Linux, `LinuxBackend` builds a separate process and mount boundary for each p
 | [`cageforge-linux/process.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/src/process.rs) | Reaping and recovery |
 | [`cageforge-linux/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/src/error.rs) | Lowering, transport and hardening failures |
 
+## Direct Rust use
+
+Use `cageforge_linux` as the only direct dependency for a Linux backend.
+The crate exports the command and policy types, composition, runtime
+context and execution traits. Prepare a `BackendRequest` with the
+effective sandbox. Pass the prepared request to the same backend instance.
+Wait for the child and check the exit code separately from launch errors.
+See [the native example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/examples/linux_read.rs).
+
 ## First run
 
 Use the release CLI as your normal user. It carries the launcher and a
@@ -222,6 +231,11 @@ return therefore means that the boundary has been reaped, not merely that a
 signal was sent. The state records that the child was reaped so a later
 cleanup failure or detached recovery owner never attempts a second wait on the
 same child.
+
+Keep the command result until the caller drops the child. The watchdog uses
+a pidfd to stop the Bubblewrap boundary. A signal can succeed after exit.
+Report a timeout only when the watchdog sent SIGKILL and the boundary
+terminated with that signal. Preserve an earlier exit on a late poll.
 
 Cleanup is transactional with respect to enforcement ownership. Watchdogs,
 gateway runtimes, protected-path monitors, and synthetic mount targets remain

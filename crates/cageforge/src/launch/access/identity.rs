@@ -95,14 +95,33 @@ fn executable(hash: &mut Sha256, path: &Path) -> Result<(), RunError> {
 impl Fingerprint {
     pub(super) fn read(
         sandbox: &Sandbox,
-        extra: &PermissionSet,
+        changes: &super::Changes,
         command: Option<&CommandRequest>,
     ) -> Result<Self, RunError> {
         sandbox.verify_objects()?;
         let state = &sandbox.0;
         let mut hash = Sha256::new();
-        hash.update(b"cageforge.approval.v1\0");
-        hash.update(objects(extra)?);
+        hash.update(b"cageforge.approval.v2\0");
+        // Changes to either side of a mixed decision invalidate the grant.
+        // A denied path can be absent at review time. Bind its absence too.
+        for item in &changes.items {
+            if let super::PermissionChange::Path { path, after, .. } = item {
+                match std::fs::symlink_metadata(path) {
+                    Err(err)
+                        if *after == crate::Access::Deny
+                            && err.kind() == std::io::ErrorKind::NotFound =>
+                    {
+                        hash.update([0]);
+                        name(&mut hash, path);
+                    }
+                    Ok(_) => {
+                        hash.update([1]);
+                        object(&mut hash, path)?;
+                    }
+                    Err(_) => return Err(RunError::TargetChanged),
+                }
+            }
+        }
         #[cfg(feature = "config")]
         if let Some((document, source)) = &state.profile {
             hash.update([1]);

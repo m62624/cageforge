@@ -9,10 +9,14 @@ use crate::{
     PreflightAccessError, PreflightError, PreflightIdentity, PreflightPlan, ResolvedProfile,
     RunError, RuntimeInputError, Sandbox,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// A trusted configuration before platform and profile selection.
-pub struct ProfileFile(pub(crate) Config);
+pub struct ProfileFile {
+    config: Config,
+    base: Option<PathBuf>,
+    ceiling: Option<PolicyCeiling>,
+}
 
 /// Host paths and effective policy for a resolved TOML profile.
 /// Creating these inputs neither grants permissions nor starts a process.
@@ -21,6 +25,7 @@ pub struct ProfileInputs<'a> {
     context: PathResolutionContext,
     effective: EffectiveSandbox,
     ceiling: PolicyCeiling,
+    environment: crate::EnvironmentSpec,
 }
 
 /// Shared serializer for the Python and JVM binding adapters.
@@ -34,21 +39,65 @@ pub struct BindingProfile {
     pub windows_backend: String,
     pub windows_os_pipes: bool,
     pub windows_os_sockets: bool,
+    pub domains: Vec<(String, crate::DomainAccess)>,
+    pub approval: crate::ApprovalConfig,
+    pub offline: bool,
 }
 
 impl ProfileFile {
+    pub(crate) fn new(config: Config) -> Self {
+        Self {
+            base: config.base_directory().map(Path::to_owned),
+            config,
+            ceiling: None,
+        }
+    }
+
+    /// Inspect the loaded document without running a command.
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Use a host-supplied absolute base instead of the file directory.
+    /// This affects only paths in this document.
+    pub fn with_base(mut self, base: impl AsRef<Path>) -> Result<Self, RunError> {
+        let path = base.as_ref();
+        // Validate a native filesystem path, including Windows drive prefixes.
+        crate::PathSelector::absolute(path)?;
+        self.base = Some(path.to_owned());
+        Ok(self)
+    }
+
+    /// Intersect the selected profile with an independent, reusable owner limit.
+    pub fn with_ceiling(mut self, limit: &PolicyCeiling) -> Self {
+        self.ceiling = Some(match self.ceiling {
+            Some(current) => current.intersect(limit),
+            None => limit.clone(),
+        });
+        self
+    }
+
+    fn bind(&self, profile: &ResolvedProfile) -> Result<Sandbox, RunError> {
+        let cwd = match &self.base {
+            Some(base) => base.clone(),
+            None if profile.requires_base() => return Err(RunError::MissingBase),
+            None => std::env::current_dir()?,
+        };
+        Sandbox::from_profile_with_ceiling(profile, &cwd, None, self.ceiling.as_ref())
+    }
+
     /// Bind the profile named by the document's default_profile field.
     pub fn default_profile(&self) -> Result<Sandbox, RunError> {
         let platform = PlatformId::current().map_err(PreflightError::from)?;
-        let profile = self.0.resolve_default_for_platform(platform)?;
-        Sandbox::from_profile(&profile, &std::env::current_dir()?, None)
+        let profile = self.config.resolve_default_for_platform(platform)?;
+        self.bind(&profile)
     }
 
-    /// Select a profile and bind relative paths to the current directory.
+    /// Select a profile using the base captured when loading its document.
     pub fn profile(&self, name: &str) -> Result<Sandbox, RunError> {
         let platform = PlatformId::current().map_err(PreflightError::from)?;
-        let profile = self.0.resolve_for_platform(name, platform)?;
-        Sandbox::from_profile(&profile, &std::env::current_dir()?, None)
+        let profile = self.config.resolve_for_platform(name, platform)?;
+        self.bind(&profile)
     }
 }
 
@@ -62,6 +111,21 @@ impl<'a> ProfileInputs<'a> {
         current_directory: &Path,
         minimal_path: Option<&Path>,
     ) -> Result<Self, RuntimeInputError> {
+        Self::resolve_with_ceiling(profile, current_directory, minimal_path, None)
+    }
+
+    /// Apply the host limit in addition to all inherited profile limits.
+    pub fn resolve_with_ceiling(
+        profile: &'a ResolvedProfile,
+        current_directory: &Path,
+        minimal_path: Option<&Path>,
+        host: Option<&PolicyCeiling>,
+    ) -> Result<Self, RuntimeInputError> {
+        let owner = PolicyCeiling::intersection(
+            host.cloned()
+                .into_iter()
+                .chain(profile.ceiling(current_directory)?),
+        );
         // A relative path has a base, not an implicit read grant.
         let roots = [current_directory.to_owned()];
         let context = runtime_context(
@@ -88,6 +152,8 @@ impl<'a> ProfileInputs<'a> {
             &environment,
             &roots,
             profile.approval().mode(),
+            owner,
+            &context,
         )?;
         // A profile can inherit a glob. Check the composed policy before
         // any binding opens a launch backend or prepares native helpers.
@@ -106,6 +172,7 @@ impl<'a> ProfileInputs<'a> {
             context,
             effective,
             ceiling,
+            environment,
         })
     }
 
@@ -128,7 +195,7 @@ impl<'a> ProfileInputs<'a> {
             self.profile.policy(),
             &self.context,
             self.effective.clone(),
-            self.ceiling.environment(),
+            &self.environment,
             &self.ceiling,
             identity,
         )?;
@@ -192,6 +259,42 @@ impl BindingProfile {
             .collect();
         filesystem.insert("paths".into(), Value::Array(paths));
         profile.insert("filesystem".into(), Value::Table(filesystem));
+        if self.offline && !self.domains.is_empty() {
+            return Err(invalid("network.domains", "Remove domains or enable the network.").into());
+        }
+        if !self.domains.is_empty() {
+            let mut network = Table::new();
+            network.insert("mode".into(), Value::String("enabled".into()));
+            network.insert("domain_mode".into(), Value::String("restricted".into()));
+            let entries = self
+                .domains
+                .into_iter()
+                .map(|(pattern, access)| {
+                    let mut entry = Table::new();
+                    entry.insert("pattern".into(), Value::String(pattern));
+                    entry.insert(
+                        "access".into(),
+                        Value::String(
+                            match access {
+                                crate::DomainAccess::Allow => "allow",
+                                crate::DomainAccess::Deny => "deny",
+                            }
+                            .into(),
+                        ),
+                    );
+                    Value::Table(entry)
+                })
+                .collect();
+            network.insert("domains".into(), Value::Array(entries));
+            profile.insert("network".into(), Value::Table(network));
+        }
+        if self.approval != crate::ApprovalConfig::default() {
+            profile.insert(
+                "approval".into(),
+                Value::try_from(self.approval)
+                    .map_err(|_| invalid("approval", "Cannot encode the approval settings."))?,
+            );
+        }
         let mut windows = Table::new();
         windows.insert("backend".into(), Value::String(self.windows_backend));
         for (enabled, section, name, value) in [

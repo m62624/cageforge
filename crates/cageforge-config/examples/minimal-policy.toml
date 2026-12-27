@@ -1,5 +1,5 @@
 # Minimal selects the system files. It does not grant project access.
-# The dot selects the launch directory. The explicit rule below grants read access.
+# The dot selects the directory containing this file. The explicit rule below grants read access.
 # Supply the program after --. This file has no default command.
 default_profile = "read-only"
 

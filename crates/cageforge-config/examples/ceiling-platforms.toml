@@ -1,0 +1,54 @@
+# The host keeps one limit for every system. Linux also protects the
+# cache directory and removes private environment variables.
+default_profile = "search"
+
+[ceilings.audit.filesystem]
+mode = "restricted"
+system = "standard"
+paths = [
+  { path = "app", access = "read" },
+  { path = "private", access = "deny" },
+]
+
+[ceilings.audit.local_ipc]
+unix_sockets = []
+
+[ceilings.audit.platforms.linux.filesystem]
+system = "standard"
+paths = [{ path = "app", access = "read" }]
+additional_protected_paths = [".cache"]
+glob_scan_max_depth = 3
+security.dangerously_allow_git_write = false
+
+[ceilings.audit.platforms.linux.network]
+unix_socket_mode = "restricted"
+unix_sockets = []
+
+[ceilings.audit.platforms.linux.environment]
+filters = { "DEMO_SECRET*" = "exclude" }
+
+[profiles.search]
+ceiling = "audit"
+runtime.executable_roots = []
+local_ipc.unix_sockets = []
+
+[profiles.search.filesystem]
+mode = "restricted"
+# The owner limit above removes the profile's read access to private.
+paths = [
+  { path = "app", access = "read" },
+  { path = "private", access = "read" },
+]
+
+[profiles.search.command]
+program = "/usr/bin/grep"
+working_directory = "app"
+args = ["error", "job.log"]
+
+[profiles.search.platforms.linux]
+description = "Read the application log with the Linux limits."
+
+[profiles.search.platforms.windows]
+backend = "acl"
+command.program = 'C:\Windows\System32\findstr.exe'
+local_ipc.windows_named_pipe_mode = "os_policy"

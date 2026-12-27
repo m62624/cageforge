@@ -18,7 +18,7 @@ use cageforge_policy::{
     UnixSocketRule,
 };
 
-/// One exact static root shared by deny rules from both layers.
+/// One exact static root shared by deny rules from all layers.
 #[doc(hidden)]
 pub struct GlobScan<'a> {
     pub root: PathBuf,
@@ -33,7 +33,7 @@ pub struct GlobScan<'a> {
 /// as an alternative policy would widen the effective result.
 #[derive(Debug, Clone, Copy)]
 pub struct EffectiveFilesystemLowering<'a> {
-    layers: [&'a FilesystemPolicy; 2],
+    layers: &'a [FilesystemPolicy],
     glob_scan_max_depth: Option<NonZeroUsize>,
 }
 
@@ -50,7 +50,7 @@ pub struct EffectiveFilesystemLayer<'a> {
 /// after lowering; these rules are not themselves socket authorization.
 #[derive(Debug, Clone, Copy)]
 pub struct EffectiveNetworkLowering<'a> {
-    layers: [&'a NetworkPolicy; 2],
+    layers: &'a [NetworkPolicy],
 }
 
 /// One immutable network constraint layer in an effective lowering view.
@@ -68,25 +68,24 @@ impl GlobScan<'_> {
 
 impl<'a> EffectiveFilesystemLowering<'a> {
     pub(crate) fn new(
-        requested: &'a FilesystemPolicy,
-        ceiling: &'a FilesystemPolicy,
+        layers: &'a [FilesystemPolicy],
         glob_scan_max_depth: Option<NonZeroUsize>,
     ) -> Self {
         Self {
-            layers: [requested, ceiling],
+            layers,
             glob_scan_max_depth,
         }
     }
 
     /// Returns every filesystem constraint layer that must be enforced.
     ///
-    /// The iterator always contains both composition inputs, including when
+    /// The iterator always contains all composition inputs, including when
     /// one of them is unrestricted. It is intentionally the only way to
     /// inspect lowering rules, so callers receive the complete constraint set
     /// instead of choosing a requested or ceiling side through a public
     /// accessor.
     pub fn layers(&self) -> impl ExactSizeIterator<Item = EffectiveFilesystemLayer<'a>> + '_ {
-        self.layers.into_iter().map(EffectiveFilesystemLayer::new)
+        self.layers.iter().map(EffectiveFilesystemLayer::new)
     }
 
     /// Build scan groups without touching the filesystem.
@@ -96,7 +95,7 @@ impl<'a> EffectiveFilesystemLowering<'a> {
         let mut positions = BTreeMap::new();
         let patterns = self
             .layers
-            .into_iter()
+            .iter()
             .flat_map(|layer| layer.entries())
             .filter_map(|rule| match rule.target() {
                 FilesystemTarget::Glob(pattern) => Some(pattern),
@@ -154,15 +153,13 @@ impl<'a> EffectiveFilesystemLayer<'a> {
 }
 
 impl<'a> EffectiveNetworkLowering<'a> {
-    pub(crate) fn new(requested: &'a NetworkPolicy, ceiling: &'a NetworkPolicy) -> Self {
-        Self {
-            layers: [requested, ceiling],
-        }
+    pub(crate) fn new(layers: &'a [NetworkPolicy]) -> Self {
+        Self { layers }
     }
 
     /// Returns every network constraint layer that must be enforced.
     pub fn layers(&self) -> impl ExactSizeIterator<Item = EffectiveNetworkLayer<'a>> + '_ {
-        self.layers.into_iter().map(EffectiveNetworkLayer::new)
+        self.layers.iter().map(EffectiveNetworkLayer::new)
     }
 }
 

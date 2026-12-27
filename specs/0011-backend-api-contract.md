@@ -97,12 +97,10 @@ the backend's runtime `PathResolutionContext` and must:
    environment request;
 4. reject unsupported filesystem rules with a typed error instead of silently
    dropping or widening them;
-5. consume only the combined effective decisions, aggregate requirements, and
-   complete immutable lowering views exposed by `EffectiveSandbox`; private
-   requested/ceiling policies are never a backend choice. Every layer in a
-   lowering view is mandatory input to native enforcement; and
-6. keep network preparation on the resolved-target path. A hostname-only
-   decision is never a connection authorization.
+5. use the combined decisions, aggregate requirements and complete
+   immutable lowering views of `EffectiveSandbox`. Every layer is mandatory.
+6. preserve the effective network route. A hostname match alone cannot
+   authorize a connection.
 
 Preparation must always receive the runtime current directory and evaluate the
 effective working directory against the effective filesystem policy. If the
@@ -121,32 +119,28 @@ reconstructing an unchecked inherited or relative cwd from the original
 command. The remaining launch values are exposed through typed accessors, and
 the final environment is available only through
 `PreparedBackendRequest::apply_environment`.
-The other checked lowering helpers are:
-`PreparedBackendRequest::path_context` returns the runtime context already
-narrowed during `prepare_for`; `PreparedBackendRequest::working_directory`
-returns the effective cwd resolved against that context; and
-`PreparedBackendRequest::apply_environment` applies a backend-selected
-`EnvironmentInput`. The prepared request also exposes effective filesystem
-decision helpers using this bound context and the resolved network
-authorization flow, so a backend does not need to manually combine requested
-and ceiling policies. A symbolic filesystem selector with no paths in the
-effective context is denied; it cannot be evaluated against a broader runtime
-context. The context is also bound to this effective result, so contexts from
-different requests are rejected. Their composition failures remain typed
-backend contract errors.
+
+`PreparedBackendRequest::path_context` returns the runtime context narrowed
+during `prepare_for`. Use this context for all effective filesystem checks.
+Deny a local symbolic selector that resolves to no paths. Reject a context
+from an independent filesystem composition with a typed error. Replacing
+only the requested environment preserves the filesystem context identity.
 
 `PreparedBackendRequest::filesystem_lowering` and
 `PreparedBackendRequest::network_lowering` expose the complete immutable rule
 inputs for native lowering. Filesystem layers include access rules, protected
 relative paths, missing-path behavior, and glob settings. Network layers
 include domain and Unix-socket rules, default modes, and local-address policy.
-These views deliberately do not expose an independent requested or ceiling
-policy; native code must apply every layer together.
+The request, inherited ceilings and independent host limits remain
+mandatory together. A backend cannot choose one source or combine their
+allow rules into a wider policy.
 
 The `CommandRequest::environment` value must equal the requested environment
-used to create the `EffectiveSandbox`. Mixing a command with a composed result
-from another environment specification is a typed contract error, not a
-reason to choose one source implicitly.
+used to create the `EffectiveSandbox`. For a command override, pass the
+final request to `EffectiveSandbox::with_environment` before preparation.
+A mismatch is a typed contract error. Apply the backend-selected
+`EnvironmentInput` through the prepared request, preserving every owner
+filter and removal.
 
 `UnsupportedCapability` remains matchable by its `BackendCapability` value and
 must render a human-readable description of the missing enforcement category;
@@ -183,9 +177,8 @@ The native backend remains responsible for:
   drive boundaries;
 - preventing validation/use races with descriptor- or handle-relative
   operations or an equivalent OS-native mechanism;
-- resolving DNS once, checking every result, authorizing the exact
-  `SocketAddr` immediately before connecting, and connecting only to that
-  checked address;
+- enforcing the [resolved address contract](0012-native-backend-safety-contract.md#network-contract)
+  whenever effective network requirements demand target checks,
 - selecting the platform-specific core environment allowlist; and
 - returning backend-specific errors for OS setup, spawn, and lifecycle
   failures.
@@ -207,7 +200,9 @@ identity; cloning preserves identity and does not create a shared boundary.
 Use `SharedChild` to share a dynamic child. Poll and kill take exclusive
 ownership for one operation. They release the slot mutex before calling the
 backend. A guard returns the child and wakes a waiter on exit. A wait releases
-the child between polls. Only a confirmed exit or successful kill is cached.
+the child between polls. A concurrent `try_wait` returns the first confirmed
+result, or `None` if another operation is still checking or stopping the child.
+Only a confirmed exit or successful kill is cached.
 A failed operation can be retried. `ChildCompletion::Terminated` has no
 numeric exit code.
 

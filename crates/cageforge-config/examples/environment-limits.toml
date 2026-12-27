@@ -1,0 +1,30 @@
+default_profile = "app"
+
+[ceilings.owner.environment]
+inherit = "core"
+remove = ["DEMO_PRIVATE"]
+
+[profiles.app]
+ceiling = "owner"
+
+[profiles.app.approval]
+mode = "on-demand"
+
+[profiles.app.filesystem]
+paths = [{ path = "app", access = "read" }]
+
+[profiles.app.command]
+program = "/usr/bin/grep"
+working_directory = "app"
+args = ["error", "job.log"]
+
+[profiles.app.command.environment]
+inherit = "core"
+set = { LANG = "C" }
+remove = ["DEMO_OLD"]
+
+[profiles.app.platforms.windows.command]
+program = 'C:\Windows\System32\findstr.exe'
+
+[profiles.app.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

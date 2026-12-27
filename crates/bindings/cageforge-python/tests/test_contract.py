@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import argparse
+import hashlib
 import importlib
+import io
 import json
 import os
+import runpy
 import shutil
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import cageforge
@@ -38,12 +43,12 @@ def test_launch_review_and_grant_scope_without_starting_a_process(tmp_path: Path
         with pytest.raises(cageforge.CageforgePermissionError, match="approval_scope_mismatch"):
             host.approve(unresolved, cageforge.PermissionScope.PERSISTENT)
         once = host.approve(unresolved, cageforge.PermissionScope.LAUNCH)
-        assert once.scope() == "launch"
+        assert once.scope() is cageforge.PermissionScope.LAUNCH
 
         reviewed = sandbox.command([sys.executable]).request().build()
         assert reviewed.can_remember()
         grant = host.approve(reviewed, cageforge.PermissionScope.PERSISTENT)
-        assert grant.scope() == "persistent"
+        assert grant.scope() is cageforge.PermissionScope.PERSISTENT
 
 
 def test_structured_errors_are_a_single_exported_hierarchy() -> None:
@@ -299,3 +304,476 @@ else:
         "decision_source": "unknown",
     }
     assert "private-fixture-value" not in completed.stdout
+
+
+def test_typed_builders_and_explicit_request_boundary(tmp_path: Path) -> None:
+    from cageforge import (
+        Access,
+        Cageforge,
+        DomainAccess,
+        PermissionMode,
+        PermissionScope,
+        PolicyCeiling,
+        RuntimeContext,
+        StdioMode,
+        SystemPaths,
+        Temp,
+        WindowsBackend,
+    )
+
+    for enum_type in (
+        Access, DomainAccess, PermissionMode, PermissionScope, StdioMode, WindowsBackend,
+        cageforge.DomainMode, cageforge.NetworkMode, cageforge.FilesystemOperation,
+    ):
+        for member in enum_type:
+            assert enum_type(member.value) is member
+        with pytest.raises(ValueError):
+            enum_type("invalid-option")
+
+    context = RuntimeContext(tmp_path)
+    limits = (
+        PolicyCeiling.builder(context)
+        .path(".", Access.READ_WRITE)
+        .net("example.org:443", DomainAccess.ALLOW)
+        .build()
+    )
+    builder = (
+        Cageforge.builder(context)
+        .ceiling(limits)
+        .paths([tmp_path], Access.READ)
+        .system(SystemPaths.STANDARD)
+        .temp(Temp.DISABLED)
+        .net("example.org:443", DomainAccess.ALLOW)
+        .net("example.org:80", DomainAccess.DENY)
+        .windows_backend(WindowsBackend.AUTO)
+        .approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND, timeout_ms=30_000)
+    )
+    with pytest.raises(cageforge.CageforgeConfigurationError):
+        builder.ceiling(limits)
+    with pytest.raises(TypeError):
+        builder.net("example.org")  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        builder.net("example.org", Access.DENY)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        builder.path(tmp_path, DomainAccess.DENY)  # type: ignore[arg-type]
+    assert not hasattr(cageforge.Session, "extend")
+    assert not hasattr(cageforge.Command, "build")
+
+    argv = [sys.executable, "", "a b", 'c"d', "e\\f", "строка"]
+    secret = "never-log-env-values"
+    with builder.build() as sandbox:
+        cmd = (
+            sandbox.command(argv)
+            .current_dir(tmp_path)
+            .env("CAGEFORGE_TEST_FIRST", secret)
+            .env("CAGEFORGE_TEST_SECOND", "")
+            .env_remove("CAGEFORGE_TEST_SECOND")
+            .stdin(StdioMode.NULL)
+            .stdout(StdioMode.PIPE)
+            .stderr(StdioMode.PIPE)
+            .timeout_ms(1234)
+        )
+        pending = cmd.request()
+        cmd.timeout_disabled().stdout(StdioMode.NULL)
+        request = pending.build()
+        assert request.argv() == argv
+        assert request.current_dir() == tmp_path
+        assert request.timeout() == ("limit", 1234)
+        assert request.stdio() == (StdioMode.NULL, StdioMode.PIPE, StdioMode.PIPE)
+        assert request.target() == "command"
+        assert PermissionScope.LAUNCH in request.scopes()
+        assert PermissionScope.SESSION not in request.scopes()
+        assert request.current().network_mode is cageforge.NetworkMode.ENABLED
+        assert request.current_route() is cageforge.NetworkRoute.PROXY
+        assert request.proposed_route() is cageforge.NetworkRoute.PROXY
+        assert request.current().domain_mode is cageforge.DomainMode.RESTRICTED
+        assert ("example.org:443", DomainAccess.ALLOW) in request.proposed().domains
+        assert not request.additional().filesystem and not request.revoked().filesystem
+        assert not request.changes().offline
+        assert not request.changes().paths and not request.changes().domains
+        assert secret not in request.review_json() and argv[-1] not in request.review_json()
+        with pytest.raises(cageforge.CageforgeLaunchError):
+            pending.build()
+        with pytest.raises(cageforge.CageforgeLaunchError):
+            cmd.output()
+
+        for value in (True, False, 1.0, "1", None):
+            with pytest.raises(TypeError):
+                cmd.timeout_ms(value)  # type: ignore[arg-type]
+        with pytest.raises(ValueError):
+            cmd.timeout_ms(0)
+        for invalid in (-1, 1 << 64):
+            with pytest.raises(OverflowError):
+                cmd.timeout_ms(invalid)
+        with pytest.raises(TypeError):
+            cmd.stdin("pipe")  # type: ignore[arg-type]
+
+
+def test_named_owner_reuse_and_independent_bases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cageforge import Access, Cageforge, PolicyCeiling, RuntimeContext
+
+    project = tmp_path / "project"
+    project.mkdir()
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    owner_text = """
+    [ceilings.owner.filesystem]
+    paths = [
+        { path = "project", access = "read" },
+        { path = "reports", access = "read" },
+    ]
+    """
+    profile_text = """
+    default_profile = "agent"
+    [profiles.agent]
+    ceiling = "owner"
+    [profiles.agent.filesystem]
+    paths = [{ path = ".", access = "read" }]
+    [profiles.agent.approval]
+    mode = "preflight-and-on-demand"
+    [ceilings.owner.network]
+    mode = "disabled"
+    """
+    owner_file = tmp_path / "owner.toml"
+    profile_file = project / "profile.toml"
+    owner_file.write_text(owner_text, encoding="utf-8")
+    profile_file.write_text(profile_text, encoding="utf-8")
+    limits = PolicyCeiling.from_toml_file(owner_file, "owner")
+    memory = PolicyCeiling.from_toml(owner_text, "owner", RuntimeContext(tmp_path))
+    owner_file.write_text("invalid", encoding="utf-8")
+    monkeypatch.chdir(reports)
+    with pytest.raises(cageforge.CageforgeConfigurationError):
+        PolicyCeiling.from_toml(owner_text, "owner")
+    with pytest.raises(cageforge.CageforgeConfigurationError):
+        Cageforge.from_toml(owner_text, context=RuntimeContext(tmp_path))
+    with pytest.raises(cageforge.CageforgeConfigurationError) as missing:
+        Cageforge.check_toml(profile_text, ceiling=memory)
+    assert missing.value.code == "config_missing_base"
+    with pytest.raises(cageforge.CageforgeConfigurationError):
+        Cageforge.check_toml(
+            profile_text.split("[ceilings.owner.network]")[0],
+            context=RuntimeContext(project),
+            ceiling=limits,
+        )
+
+    with (
+        Cageforge.from_toml_file(profile_file, ceiling=limits) as first,
+        Cageforge.from_toml(profile_text, context=RuntimeContext(project), ceiling=limits) as second,
+        Cageforge.from_toml_file(profile_file, "agent", RuntimeContext(project), memory) as third,
+    ):
+        for sandbox in (first, second, third):
+            invocation = [sys.executable, "private-argument"]
+            with pytest.raises(cageforge.CageforgePermissionError) as refused:
+                sandbox.command(invocation).request().path(reports, Access.READ_WRITE).build()
+            diagnostic = refused.value.diagnostic_json
+            assert diagnostic is not None
+            report = json.loads(diagnostic)
+            assert report["stage"] == refused.value.stage == "authorize"
+            assert report["code"] == refused.value.code == "approval_ceiling_exceeded"
+            assert refused.value.category == "permission"
+            assert refused.value.field == "filesystem.paths"
+            assert "private-argument" not in diagnostic
+            approved = sandbox.command(invocation).request().path(reports, Access.READ).build()
+            assert (cageforge.FilesystemOperation.READ, reports) in approved.additional().filesystem
+            paths = approved.changes().paths
+            assert len(paths) == 1 and paths[0].path == reports
+            assert paths[0].after is Access.READ
+
+
+def test_one_shot_consumption_and_typed_failures(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from cageforge import Cageforge, PermissionMode, RuntimeContext
+
+    config = Cageforge.builder(RuntimeContext(tmp_path)).approval(PermissionMode.PREFLIGHT)
+    with config.build() as sandbox:
+        once = sandbox.one_shot()
+        command = once.command([sys.executable, "never-log-argv"])
+        first, alias = command.request(), command.request()
+        with pytest.raises(cageforge.CageforgeLaunchError):
+            once.command([sys.executable])
+
+        def build(proposal: cageforge.LaunchBuilder) -> bool:
+            try:
+                return proposal.build().can_remember()
+            except cageforge.CageforgeLaunchError:
+                return False
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert sorted(pool.map(build, [first, alias])) == [False, True]
+
+        for launch in ("spawn", "output", "status"):
+            cmd = sandbox.one_shot().command([sys.executable, "never-log-argv"])
+            with pytest.raises(cageforge.CageforgePermissionError) as denied:
+                getattr(cmd, launch)()
+            assert denied.value.diagnostic_json is not None
+            assert "never-log-argv" not in denied.value.diagnostic_json
+            with pytest.raises(cageforge.CageforgeLaunchError):
+                cmd.spawn()
+
+        saved = sandbox.command([sys.executable])
+    with pytest.raises(cageforge.CageforgeLaunchError):
+        saved.spawn()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux wheel resources")
+def test_packaged_helpers_match_native_release(tmp_path: Path) -> None:
+    helpers = cageforge.Cageforge.packaged_helpers()
+    helpers.verify()
+    assert helpers.target.endswith("-unknown-linux-gnu")
+    assert [name for name, _ in helpers.files] == [
+        "cageforge-linux-helper", "bwrap", "bwrap.sha256"
+    ]
+    assert all(len(digest) == 64 for _, digest in helpers.files)
+    assert (helpers.directory / "bwrap.sha256").read_bytes() == helpers.files[1][1].encode()
+    assert json.loads(helpers.manifest())["target"] == helpers.target
+    empty = tmp_path / "no-managed-set"
+    manager = cageforge.Cageforge.helpers().directory(empty)
+    status = manager.status()
+    assert status.directory == empty and status.verified is None
+    with pytest.raises(cageforge.CageforgeInitializationError) as caught:
+        manager.verify()
+    assert caught.value.diagnostic_json
+    assert json.loads(caught.value.diagnostic_json)["code"] == "helper_not_found"
+    assert manager.automatic() is None
+    assert not manager.has_embedded()
+    with pytest.raises(cageforge.CageforgeInitializationError) as unsupported:
+        manager.embedded()
+    assert unsupported.value.code == "helper_unavailable"
+    assert not empty.exists()
+
+
+def test_host_checks_release_and_independent_pins(tmp_path: Path) -> None:
+    manager = cageforge.Cageforge.helpers()
+    helpers = cageforge.Cageforge.packaged_helpers()
+    assert isinstance(helpers.source, cageforge.HelperSource)
+    assert helpers.version in manager.release_url()
+    assert helpers.target in manager.release_url()
+    assert manager.release_manifest()
+    manager.validate(helpers)
+    name, digest = helpers.files[0]
+    helpers.check_digest(name, digest)
+    manager.verify_release_file(name, digest)
+    assert helpers.verified_bytes(name) == (helpers.directory / name).read_bytes()
+    pins = tmp_path / "pins.json"
+    pins.write_bytes(helpers.manifest())
+    independent = manager.directory(helpers.directory).trusted_manifest_file(pins)
+    assert independent.resolve().files == helpers.files
+    assert independent.trusted_manifest(pins.read_bytes()).resolve().files == helpers.files
+    with pytest.raises(cageforge.CageforgeInitializationError) as rejected:
+        manager.directory(tmp_path).trusted_manifest_file(pins)
+    assert rejected.value.code == "helper_unsafe_path"
+    for verify in (helpers.check_digest, manager.verify_release_file):
+        with pytest.raises(cageforge.CageforgeInitializationError) as mismatch:
+            verify(name, "0" * 64)
+        assert mismatch.value.code == "helper_checksum_mismatch"
+
+
+def test_scoped_launch_expiry_store_and_failed_consumption(tmp_path: Path) -> None:
+    import time
+
+    from cageforge import (
+        Cageforge,
+        CageforgePermissionError,
+        PermissionApprover,
+        PermissionMode,
+        PermissionScope,
+        PermissionStore,
+        RuntimeContext,
+        StdioMode,
+    )
+
+    host = PermissionApprover()
+    profile = Cageforge.builder(RuntimeContext(tmp_path)).approval(
+        PermissionMode.PREFLIGHT, persistence=PermissionScope.PERSISTENT
+    )
+    hidden = "private-argument-or-variable"
+    argv = [sys.executable, "", hidden]
+    with profile.build() as sandbox, PermissionStore(tmp_path / "host" / "store.json") as store:
+        request = sandbox.command(argv).env("CF_PRIVATE", hidden).request().build()
+        deadline = int(time.time()) + 120
+        expiring = request.with_expiry(deadline)
+        with pytest.raises(CageforgePermissionError):
+            expiring.with_expiry(deadline + 1)
+        with pytest.raises(CageforgePermissionError):
+            request.with_expiry(1)
+        grant = host.approve(expiring, PermissionScope.PERSISTENT)
+        assert grant.expires_at() == deadline
+        store.put(grant, expiring)
+        assert hidden not in store.path().read_text(encoding="utf-8")
+        cached = store.get(request)
+        assert cached is not None and cached.expires_at() == deadline
+        assert store.get(sandbox.command(argv).env("CF_PRIVATE", "changed").request().build()) is None
+        assert store.get(sandbox.command(argv[:-1]).env("CF_PRIVATE", hidden).request().build()) is None
+        assert store.revoke(request.grant_id()).value() == "revoked"
+        assert store.get(request) is None
+        incompatible = sandbox.command(argv).stdin(StdioMode.PIPE).request().build()
+        bad = host.approve(incompatible, PermissionScope.LAUNCH)
+        with pytest.raises(cageforge.CageforgeConfigurationError) as refused:
+            incompatible.run(bad)
+        assert refused.value.code == "command_incompatible_streams"
+        with pytest.raises(CageforgePermissionError):
+            bad.scope()
+        with pytest.raises(cageforge.CageforgeStreamError):
+            request.spawn(cached, diagnostic_log=tmp_path)
+        with pytest.raises(CageforgePermissionError):
+            cached.scope()
+
+
+def test_managed_store_close_is_idempotent_during_reads(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    store = cageforge.PermissionStore(tmp_path / "store.json")
+
+    def read() -> None:
+        try:
+            assert not store.list_page().entries
+        except cageforge.CageforgePermissionError as exc:
+            assert "closed" in str(exc)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        calls = [pool.submit(read) for _ in range(20)]
+        store.close()
+        store.close()
+        for call in calls:
+            call.result(timeout=10)
+    with pytest.raises(cageforge.CageforgePermissionError):
+        store.list_page()
+
+
+def test_discover_installed_examples(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[4]
+    manifest = subprocess.check_output(
+        [sys.executable, "-I", str(root / "ci/bindings/python-examples.py"), "--discover"],
+        cwd=tmp_path, text=True, timeout=30,
+    )
+    assert {"approve", "decline", "permissions"} <= set(json.loads(manifest))
+
+
+def test_qemu_report_requires_exact_native_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(__file__).resolve().parents[4]
+    script = runpy.run_path(str(root / "ci/bindings/python-examples.py"))
+    revision = "c" * 40
+    monkeypatch.setenv("CAGEFORGE_REVISION", revision)
+    wheel = "cageforge-test-python-abi3-linux_x86_64.whl"
+    data = {
+        wheel: b"wheel",
+        "revision": revision.encode(),
+        "binding-process": b"binary",
+        "run.py": (root / "ci/vm/suites/python/run.py").read_bytes(),
+    }
+    args = argparse.Namespace(archive=tmp_path / "payload.tar.gz", verify=tmp_path / "guest.log")
+    with tarfile.open(args.archive, "w:gz") as archive:
+        for name, content in data.items():
+            member = tarfile.TarInfo(name)
+            member.size = len(content)
+            archive.addfile(member, io.BytesIO(content))
+    cases = script["discover"]()
+    report = script["report"](
+        cases,
+        "linux-x86_64",
+        "linux",
+        "abi3",
+        wheel,
+        hashlib.sha256(data[wheel]).hexdigest(),
+        hashlib.sha256(data["binding-process"]).hexdigest(),
+    )
+    line = json.dumps(report, sort_keys=True) + "\n"
+    args.verify.write_text(line, encoding="utf-8")
+    assert script["verify"](args, cases) == report
+    for text in ("", line + line):
+        args.verify.write_text(text, encoding="utf-8")
+        with pytest.raises(AssertionError, match="report count"):
+            script["verify"](args, cases)
+    for key, value in [
+        ("revision", "b" * 40),
+        ("backend", "acl"),
+        ("sha256", "a" * 64),
+        ("variant", "free_threaded"),
+        ("examples", report["examples"][:-1]),
+        ("documents", {}),
+        ("runtime", []),
+    ]:
+        changed = {**report, key: value}
+        args.verify.write_text(json.dumps(changed, sort_keys=True), encoding="utf-8")
+        with pytest.raises(AssertionError, match=f"linux-x86_64 {key}"):
+            script["verify"](args, cases)
+
+
+def test_mixed_changes_and_narrowing_preserve_restrictions(tmp_path: Path) -> None:
+    from cageforge import (
+        Access,
+        Cageforge,
+        DomainAccess,
+        FilesystemOperation,
+        PermissionMode,
+        RuntimeContext,
+    )
+
+    app, reports = tmp_path / "app", tmp_path / "reports"
+    app.mkdir()
+    reports.mkdir()
+    endpoint = "example.org:443"
+    profile = (
+        Cageforge.builder(RuntimeContext(tmp_path))
+        .path(app, Access.READ_WRITE)
+        .net(endpoint, DomainAccess.ALLOW)
+        .approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND)
+    )
+    if os.name == "nt":
+        profile.windows_os_pipes().windows_os_sockets()
+    with profile.build() as sandbox:
+        request = (
+            sandbox.command([sys.executable])
+            .request()
+            .path(app, Access.READ)
+            .path(reports, Access.READ)
+            .net(endpoint, DomainAccess.DENY)
+            .net(endpoint, DomainAccess.DENY)
+            .reason("  Review report  ")
+            .build()
+        )
+        assert request.reason() == "Review report"
+        write = (FilesystemOperation.WRITE, app)
+        read = (FilesystemOperation.READ, app)
+        extra = (FilesystemOperation.READ, reports)
+        assert write in request.current().permissions.filesystem
+        assert extra not in request.current().permissions.filesystem
+        assert read in request.proposed().permissions.filesystem
+        assert extra in request.proposed().permissions.filesystem
+        assert write not in request.proposed().permissions.filesystem
+        assert request.additional().filesystem == [extra]
+        assert request.revoked().filesystem == [write]
+        assert request.revoked().network == [endpoint]
+        change, = request.changes().domains
+        assert change.domain == endpoint
+        assert change.before is DomainAccess.ALLOW and change.after is DomainAccess.DENY
+
+        reduced = request.narrow([], [])
+        assert not reduced.additional().filesystem
+        assert reduced.revoked().filesystem == [write]
+        assert reduced.revoked().network == [endpoint]
+        assert extra not in reduced.proposed().permissions.filesystem
+        assert request.additional().filesystem == [extra]
+        with pytest.raises(cageforge.CageforgeEscalationError) as invalid:
+            request.narrow([("execute", reports)], [])
+        assert invalid.value.diagnostic_json
+        assert json.loads(invalid.value.diagnostic_json) == {
+            "schema_version": 1,
+            "category": "permission",
+            "code": "permission_invalid_capability",
+            "severity": "error",
+            "message": "The requested capability contains an invalid value.",
+            "stage": "authorize",
+            "operation": "validate_permission_request",
+        }
+        with pytest.raises(cageforge.CageforgePermissionError):
+            request.narrow([(FilesystemOperation.WRITE, reports)], [])
+        with pytest.raises(cageforge.CageforgePermissionError):
+            sandbox.command([sys.executable]).request().path(app, Access.READ).path(
+                app, Access.DENY
+            ).build()

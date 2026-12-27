@@ -13,6 +13,10 @@ A file supplies the base policy. Do not combine it with inline path, network
 or environment rules. For extra access, use an on-demand profile and request
 approval for one command.
 
+Relative TOML rules and requests use the directory containing that file. For
+global files that relied on the launch directory, use absolute project
+paths. Select a trusted file explicitly even when it lives in the project.
+
 Use {cli} schema to get the JSON Schema for your installed version.
 Check field names against it. A matching schema does not guarantee that the
 host can enforce the selected policy.

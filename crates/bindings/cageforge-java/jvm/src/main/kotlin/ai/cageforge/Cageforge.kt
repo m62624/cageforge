@@ -3,7 +3,6 @@
 package ai.cageforge
 
 import java.io.Closeable
-import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -41,12 +40,10 @@ class Cageforge private constructor(
     fun launch(
         argv: List<String> = emptyList(),
         diagnosticLog: Path? = null,
-    ): SandboxProcess =
-        native.use { handle ->
-            val process = NativeBridge.nativeLaunch(handle, argv.toTypedArray(), diagnosticLog?.toAbsolutePath()?.toString())
-            if (process == 0L) throw CageforgeException("Cageforge returned an invalid process handle")
-            SandboxProcess.fromHandle(process)
-        }
+    ): SandboxProcess = command(argv).spawn(diagnosticLog)
+
+    /** Describe the resolved sandbox without launching a process. */
+    fun explain(): String = native.use(NativeBridge::nativeExplain)
 
     /** Launches a native sandbox child through the standard Java `Process` API. */
     @JvmOverloads
@@ -55,11 +52,11 @@ class Cageforge private constructor(
         diagnosticLog: Path? = null,
     ): CageforgeProcess = launch(argv, diagnosticLog).asJavaProcess()
 
-    /** Review the exact command before approval. */
+    /** Configure one independent command. Call request() for approval. */
     @JvmOverloads
-    fun command(argv: List<String> = emptyList()): RequestBuilder<LaunchRequest> =
-        RequestBuilder(this, argv.toTypedArray(), ::LaunchRequest)
+    fun command(argv: List<String> = emptyList()): Command = Command(this, argv)
 
+    @JvmSynthetic
     internal fun <T> useNative(block: (Long) -> T): T = native.use(block)
 
     /** Prepare an independent group of commands. */
@@ -77,6 +74,7 @@ class Cageforge private constructor(
     /** Use the resolved policy for a single process tree. */
     fun oneShot(): OneShot = OneShot(this)
 
+    @JvmSynthetic
     internal fun stopSession() = native.use(NativeBridge::nativeShutdownSession)
 
     /** Releases the native backend. Active processes must be closed first. */
@@ -89,6 +87,14 @@ class Cageforge private constructor(
             NativeLoader.load()
             return NativeBridge.nativeTraceSupportJson()
         }
+
+        /** Select a separate host-managed helper set. */
+        @JvmStatic
+        fun helpers(): HelperManager = HelperManager()
+
+        /** Check packaged native resources without extracting them. */
+        @JvmStatic
+        fun verifyPackagedHelpers() = NativeLoader.verifyPackaged()
 
         /** Start an offline policy with no project access. */
         @JvmStatic
@@ -126,16 +132,20 @@ class Cageforge private constructor(
         fun checkToml(
             toml: String,
             profileName: String? = null,
-            context: RuntimeContext = RuntimeContext(),
+            context: RuntimeContext? = null,
+            ceiling: PolicyCeiling? = null,
         ) {
             require(toml.isNotEmpty()) { "TOML must not be empty" }
             NativeLoader.load()
-            NativeBridge.nativeCheckToml(
-                toml,
-                profileName,
-                context.currentDirectory.toString(),
-                context.minimalPath?.toString(),
-            )
+            ceiling.withHandle { limits ->
+                NativeBridge.nativeCheckToml(
+                    toml,
+                    profileName,
+                    context?.currentDirectory?.nativePath(),
+                    context?.minimalPath?.nativePath(),
+                    limits,
+                )
+            }
         }
 
         /** Returns the shared typed preflight request for a TOML profile. */
@@ -144,41 +154,27 @@ class Cageforge private constructor(
         fun permissionRequest(
             toml: String,
             profileName: String? = null,
-            context: RuntimeContext = RuntimeContext(),
+            context: RuntimeContext? = null,
             toolId: String = "cageforge-java",
             toolVersion: String? = null,
             manifestDigest: String? = null,
             configDigest: String? = null,
         ): PermissionRequest {
             require(toml.isNotEmpty()) { "TOML must not be empty" }
+            NativeLoader.load()
             val handle =
                 NativeBridge.nativePermissionRequest(
                     toml,
                     profileName,
-                    context.currentDirectory.toString(),
-                    context.minimalPath?.toString(),
+                    context?.currentDirectory?.nativePath(),
+                    context?.minimalPath?.nativePath(),
                     toolId,
                     toolVersion,
                     manifestDigest,
                     configDigest,
                 )
             if (handle == 0L) throw CageforgeException("Cageforge permission request failed")
-            try {
-                return PermissionRequest(
-                    handle = handle,
-                    json = NativeBridge.nativePermissionRequestJson(handle),
-                    toolId = NativeBridge.nativePermissionRequestToolId(handle),
-                    toolVersion = NativeBridge.nativePermissionRequestToolVersion(handle),
-                    platform = NativeBridge.nativePermissionRequestPlatform(handle),
-                    digest = NativeBridge.nativePermissionRequestDigest(handle),
-                    grantId = GrantId.fromHex(NativeBridge.nativePermissionRequestGrantId(handle)),
-                    filesystemValues = NativeBridge.nativePermissionRequestFilesystem(handle),
-                    network = NativeBridge.nativePermissionRequestNetwork(handle).toList(),
-                )
-            } catch (error: Throwable) {
-                NativeBridge.nativeClosePermissionRequest(handle)
-                throw error
-            }
+            return PermissionRequest.fromHandle(handle)
         }
 
         /** Creates a runtime from TOML and the selected profile. */
@@ -187,51 +183,59 @@ class Cageforge private constructor(
         fun fromToml(
             toml: String,
             profileName: String? = null,
-            context: RuntimeContext = RuntimeContext(),
+            context: RuntimeContext? = null,
+            ceiling: PolicyCeiling? = null,
+            helpers: NativeHelpers? = null,
         ): Cageforge {
             require(toml.isNotEmpty()) { "TOML must not be empty" }
-            val directory = NativeLoader.load()
+            return create(toml, false, profileName, context, ceiling, helpers)
+        }
 
+        private fun create(
+            source: String,
+            file: Boolean,
+            profileName: String?,
+            context: RuntimeContext?,
+            ceiling: PolicyCeiling?,
+            helpers: NativeHelpers?,
+        ): Cageforge {
+            val directory = NativeLoader.load()
             val handle =
-                NativeBridge.nativeCreate(
-                    toml,
-                    profileName,
-                    context.currentDirectory.toString(),
-                    directory.toString(),
-                    context.minimalPath?.toString(),
-                )
-            if (handle == 0L) throw CageforgeException("Cageforge runtime creation failed")
-            return Cageforge(handle, directory)
+                ceiling.withHandle { limits ->
+                    fun open(set: Long) =
+                        NativeBridge.nativeCreate(
+                            source,
+                            file,
+                            profileName,
+                            context?.currentDirectory?.nativePath(),
+                            directory.nativePath(),
+                            context?.minimalPath?.nativePath(),
+                            limits,
+                            set,
+                        )
+                    if (helpers == null) open(0L) else helpers.useNative(::open)
+                }
+            return try {
+                Cageforge(handle, directory)
+            } catch (error: Throwable) {
+                NativeBridge.nativeCloseRuntime(handle)
+                throw error
+            }
         }
 
         /** Returns the native resource target selected by this JVM. */
         @JvmStatic
         fun nativeTarget(): String = NativeLoader.targetId()
 
-        /** Creates a runtime by reading a TOML file through the JVM. */
+        /** Resolve relative rules against the file parent unless a host context overrides it. */
         @JvmStatic
         @JvmOverloads
         fun fromTomlFile(
             file: Path,
             profileName: String? = null,
-            context: RuntimeContext = RuntimeContext(file.toAbsolutePath().parent ?: Path.of(".")),
-        ): Cageforge {
-            try {
-                return fromToml(Files.readString(file), profileName, context)
-            } catch (error: CageforgeConfigurationException) {
-                if (error.configPath != null) throw error
-                throw CageforgeConfigurationException(
-                    error.message ?: "configuration error",
-                    error.code,
-                    file.toAbsolutePath().toString(),
-                    error.profile,
-                    error.platform,
-                    error.field,
-                    error.line,
-                    error.column,
-                    error.command,
-                )
-            }
-        }
+            context: RuntimeContext? = null,
+            ceiling: PolicyCeiling? = null,
+            helpers: NativeHelpers? = null,
+        ): Cageforge = create(file.toAbsolutePath().nativePath(), true, profileName, context, ceiling, helpers)
     }
 }

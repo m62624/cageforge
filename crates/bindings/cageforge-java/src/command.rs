@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Convert a snapshot of one command. The Rust plan resolves the template,
+//! composes limits and decides whether each operation can use its streams.
+
+use std::time::Duration;
+
+use cageforge::{
+    LaunchPlan, LaunchWarning, RunError, StdioMode, TimeoutPolicy, binding::CommandOptions,
+};
+use jni::{
+    Env, EnvUnowned,
+    objects::{JClass, JObject, JObjectArray, JString, JValue},
+    sys::{jlong, jobject},
+};
+
+use super::{
+    ChildState, RuntimeState,
+    access::runtime_error,
+    error::{BindingError, BindingErrorKind, ffi_call_kind},
+    handles::CHILDREN,
+    java_string, java_strings, open_journal, runtime_ref, string_values,
+};
+
+pub(super) fn options<'a>(
+    env: &mut Env<'a>,
+    command: &JObject<'a>,
+) -> Result<CommandOptions, BindingError> {
+    macro_rules! field {
+        ($name:literal) => {{
+            let object = env
+                .get_field(
+                    command,
+                    jni::jni_str!($name),
+                    jni::jni_sig!("Ljava/lang/String;"),
+                )?
+                .l()?;
+            if object.is_null() {
+                None
+            } else {
+                let value = JString::cast_local(env, object)?;
+                Some(java_string(env, value, $name)?)
+            }
+        }};
+    }
+    macro_rules! array {
+        ($name:literal) => {{
+            let object = env
+                .get_field(
+                    command,
+                    jni::jni_str!($name),
+                    jni::jni_sig!("[Ljava/lang/String;"),
+                )?
+                .l()?;
+            JObjectArray::<JString>::cast_local(env, object)?
+        }};
+    }
+    let argv = array!("argv");
+    let argv = string_values(env, argv, "argv")?;
+    let names = array!("names");
+    let names = string_values(env, names, "environment names")?;
+    let values = array!("values");
+    if names.len() != values.len(env)? {
+        return Err(BindingError::new(
+            BindingErrorKind::Configuration,
+            "Inconsistent command environment",
+        ));
+    }
+    let mut environment = Vec::with_capacity(names.len());
+    for (index, name) in names.into_iter().enumerate() {
+        let value = values.get_element(env, index)?;
+        let value = if value.is_null() {
+            None
+        } else {
+            Some(java_string(env, value, "environment value")?)
+        };
+        environment.push((name, value));
+    }
+    let millis = env
+        .get_field(command, jni::jni_str!("timeoutMillis"), jni::jni_sig!("J"))?
+        .j()?;
+    let timeout = match (field!("timeoutMode").as_deref(), millis) {
+        (None, 0) => None,
+        (Some("backend-default"), 0) => Some(TimeoutPolicy::BackendDefault),
+        (Some("disabled"), 0) => Some(TimeoutPolicy::Disabled),
+        (Some("limit"), 1..) => Some(TimeoutPolicy::Limit(Duration::from_millis(millis as u64))),
+        _ => return Err(runtime_error(RunError::InvalidTimeout)),
+    };
+    Ok(CommandOptions {
+        argv,
+        cwd: field!("cwd").map(Into::into),
+        env: environment,
+        stdin: stdio(field!("stdin"))?,
+        stdout: stdio(field!("stdout"))?,
+        stderr: stdio(field!("stderr"))?,
+        timeout,
+    })
+}
+
+fn stdio(mode: Option<String>) -> Result<Option<StdioMode>, BindingError> {
+    match mode.as_deref() {
+        None => Ok(None),
+        Some("INHERIT") => Ok(Some(StdioMode::Inherit)),
+        Some("NULL") => Ok(Some(StdioMode::Null)),
+        Some("PIPE") => Ok(Some(StdioMode::Pipe)),
+        _ => Err(runtime_error(RunError::IncompatibleStreams)),
+    }
+}
+
+fn execute<'a, T>(
+    env: &mut Env<'a>,
+    runtime: jlong,
+    command: JObject<'a>,
+    log: JString<'a>,
+    operation: impl FnOnce(
+        &RuntimeState,
+        LaunchPlan,
+        Option<cageforge::TraceJournal>,
+    ) -> Result<T, RunError>,
+) -> Result<T, BindingError> {
+    let runtime = runtime_ref(runtime)?;
+    let plan = runtime
+        .plan(options(env, &command)?)
+        .map_err(runtime_error)?;
+    let command = plan.command().clone();
+    let journal = open_journal(env, log)?;
+    operation(&runtime, plan, journal).map_err(|error| match error {
+        RunError::Execution(e) => {
+            BindingError::runtime(BindingErrorKind::Launch, &runtime.source, &command, &e)
+        }
+        other => runtime_error(other),
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_cageforge_NativeBridge_nativeCheckCommand<'a>(
+    mut raw: EnvUnowned<'a>,
+    _: JClass<'a>,
+    runtime: jlong,
+    command: JObject<'a>,
+) {
+    ffi_call_kind(&mut raw, BindingErrorKind::Launch, |env| {
+        let runtime = runtime_ref(runtime)?;
+        let plan = runtime
+            .plan(options(env, &command)?)
+            .map_err(runtime_error)?;
+        runtime.check(&plan).map_err(runtime_error)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunch<'a>(
+    mut raw: EnvUnowned<'a>,
+    _: JClass<'a>,
+    runtime: jlong,
+    command: JObject<'a>,
+    log: JString<'a>,
+) -> jlong {
+    ffi_call_kind(&mut raw, BindingErrorKind::Launch, |env| {
+        let child = execute(env, runtime, command, log, RuntimeState::launch)?;
+        CHILDREN.insert(ChildState::new(child))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_cageforge_NativeBridge_nativeOutput<'a>(
+    mut raw: EnvUnowned<'a>,
+    _: JClass<'a>,
+    runtime: jlong,
+    command: JObject<'a>,
+    log: JString<'a>,
+) -> jobject {
+    ffi_call_kind(&mut raw, BindingErrorKind::Launch, |env| {
+        let output = execute(env, runtime, command, log, RuntimeState::output)?;
+        java_output(env, output)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_cageforge_NativeBridge_nativeStatus<'a>(
+    mut raw: EnvUnowned<'a>,
+    _: JClass<'a>,
+    runtime: jlong,
+    command: JObject<'a>,
+    log: JString<'a>,
+) -> jobject {
+    ffi_call_kind(&mut raw, BindingErrorKind::Launch, |env| {
+        let (status, warnings) = execute(env, runtime, command, log, RuntimeState::status)?;
+        java_status(env, status.code(), &warnings)
+    })
+}
+
+pub(super) fn warning_fields(warnings: &[LaunchWarning]) -> impl Iterator<Item = String> {
+    warnings
+        .iter()
+        .flat_map(|warning| [warning.code.to_owned(), warning.message.to_owned()])
+}
+
+fn exit_code<'a>(env: &mut Env<'a>, code: Option<i32>) -> Result<JObject<'a>, BindingError> {
+    Ok(match code {
+        Some(code) => env.new_object(
+            jni::jni_str!("java/lang/Integer"),
+            jni::jni_sig!("(I)V"),
+            &[JValue::Int(code)],
+        )?,
+        None => JObject::null(),
+    })
+}
+
+pub(super) fn java_status(
+    env: &mut Env<'_>,
+    code: Option<i32>,
+    warnings: &[LaunchWarning],
+) -> Result<jobject, BindingError> {
+    let code = exit_code(env, code)?;
+    let warnings = java_strings(env, warning_fields(warnings))?;
+    Ok(env
+        .new_object(
+            jni::jni_str!("ai/cageforge/ProcessResult"),
+            jni::jni_sig!("(Ljava/lang/Integer;[Ljava/lang/String;)V"),
+            &[JValue::Object(&code), JValue::Object(&warnings)],
+        )?
+        .into_raw())
+}
+
+pub(super) fn java_output(
+    env: &mut Env<'_>,
+    output: cageforge::Output,
+) -> Result<jobject, BindingError> {
+    let code = exit_code(env, output.status.code())?;
+    let stdout = env.byte_array_from_slice(&output.stdout)?;
+    let stderr = env.byte_array_from_slice(&output.stderr)?;
+    let warnings = java_strings(env, warning_fields(&output.warnings))?;
+    Ok(env
+        .new_object(
+            jni::jni_str!("ai/cageforge/Output"),
+            jni::jni_sig!("(Ljava/lang/Integer;[B[BZZ[Ljava/lang/String;)V"),
+            &[
+                JValue::Object(&code),
+                JValue::Object(&stdout),
+                JValue::Object(&stderr),
+                JValue::Bool(output.stdout_truncated),
+                JValue::Bool(output.stderr_truncated),
+                JValue::Object(&warnings),
+            ],
+        )?
+        .into_raw())
+}

@@ -32,6 +32,12 @@ pub enum RunError {
     /// A new rule conflicts with the existing policy.
     #[error("the requested access conflicts with the sandbox policy")]
     AccessConflict,
+    /// A requested change exceeds a mandatory owner limit.
+    #[error("requested access exceeds the owner limit for {field}")]
+    CeilingExceeded {
+        /// The affected policy field.
+        field: &'static str,
+    },
     /// A grant belongs to a different command or session.
     #[error("the grant belongs to a different request")]
     ForeignGrant,
@@ -90,7 +96,16 @@ pub enum RunError {
     /// An output reader terminated unexpectedly.
     #[error("output reader failed")]
     ReaderFailed,
-    /// A locked profile does not accept permission or environment overrides.
+    /// The requested streams cannot be used for the selected operation.
+    #[error("use spawn for individual streams or select null input and two pipes for capture")]
+    IncompatibleStreams,
+    /// A duration was zero, fractional in milliseconds or outside the clock range.
+    #[error("set a positive, representable timeout in whole milliseconds")]
+    InvalidTimeout,
+    /// Relative paths require a stable base selected by the host.
+    #[error("specify an absolute base directory for relative paths")]
+    MissingBase,
+    /// A locked profile does not accept permission overrides.
     #[error("explicit permissions cannot be combined with a configured profile")]
     LockedProfile,
 }
@@ -104,6 +119,10 @@ pub enum RuntimeInputError {
     #[cfg(target_os = "windows")]
     #[error(transparent)]
     Windows(Box<crate::WindowsBackendError>),
+    /// An owner reference could not be resolved.
+    #[cfg(feature = "config")]
+    #[error(transparent)]
+    Ceiling(#[from] crate::ConfigError),
     /// A path grant would apply to a drive or filesystem root.
     #[error("Select a directory below the filesystem root.")]
     FilesystemRoot,
@@ -209,7 +228,33 @@ impl RunError {
     /// Return stable diagnostics for authorization and session failures.
     /// User text, program arguments and environment values are omitted.
     pub fn approval_diagnostic(&self) -> Option<DiagnosticReport> {
+        let invalid = match self {
+            Self::MissingBase => Some(("config_missing_base", "filesystem.paths")),
+            Self::IncompatibleStreams => Some(("command_incompatible_streams", "command.stdio")),
+            Self::InvalidTimeout => Some(("command_invalid_timeout", "command.timeout")),
+            _ => None,
+        };
+        if let Some((code, field)) = invalid {
+            let mut report = DiagnosticReport::new(
+                DiagnosticCategory::Configuration,
+                code,
+                DiagnosticStage::ConfigResolve,
+                self.to_string(),
+            );
+            report.field = Some(field.to_owned());
+            return Some(report);
+        }
         let code = match self {
+            Self::CeilingExceeded { field } => {
+                let mut report = DiagnosticReport::new(
+                    DiagnosticCategory::Permission,
+                    "approval_ceiling_exceeded",
+                    DiagnosticStage::Authorize,
+                    self.to_string(),
+                );
+                report.field = Some((*field).to_owned());
+                return Some(report);
+            }
             Self::Approval(error) => return Some(error.diagnostic_report()),
             Self::Preflight(error) => return Some(error.diagnostic_report()),
             Self::PermissionStore(error) => return Some(crate::store_diagnostic_report(error)),
@@ -241,6 +286,8 @@ impl RuntimeInputError {
         match self {
             #[cfg(target_os = "windows")]
             Self::Windows(source) => source.diagnostic_report(),
+            #[cfg(feature = "config")]
+            Self::Ceiling(source) => source.diagnostic_report(),
             Self::FilesystemRoot | Self::SystemWrite => {
                 let mut report = DiagnosticReport::new(
                     DiagnosticCategory::Configuration,

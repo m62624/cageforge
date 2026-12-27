@@ -41,8 +41,10 @@ def package(target, language, helpers):
             (dest / name).chmod(0o755)
     if system == "linux":
         bwrap = ROOT / "crates/cageforge-bwrap"
-        for name in ("bwrap", "bwrap.sha256"):
-            shutil.copy(bwrap / "assets" / resource / name, dest)
+        assets = bwrap / "assets" / resource
+        shutil.copy(assets / "bwrap", dest)
+        # The source asset ends in a newline. Ship the exact manifest payload.
+        (dest / "bwrap.sha256").write_bytes((assets / "bwrap.sha256").read_bytes().strip())
         if language == "python":
             shutil.copy(bwrap / "licenses/bubblewrap-COPYING", dest)
     if language == "java":

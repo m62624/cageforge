@@ -24,6 +24,7 @@ use crate::model::{
 pub(crate) struct ProfileMerger {
     dialect: PathDialect,
     merged: MergedProfile,
+    ceilings: HashSet<String>,
     protected_paths: HashSet<PlatformPathKey>,
     filesystem_rules: HashMap<FilesystemRuleKey, usize>,
     domain_rules: HashMap<String, usize>,
@@ -42,6 +43,7 @@ pub(crate) enum FilesystemRuleKey {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MergedProfile {
+    pub(crate) ceilings: Vec<String>,
     pub(crate) windows_backend: cageforge_policy::WindowsBackendMode,
     pub(crate) description: Option<String>,
     pub(crate) filesystem: Option<RawFilesystem>,
@@ -63,6 +65,7 @@ impl ProfileMerger {
         Self {
             dialect,
             merged: MergedProfile::default(),
+            ceilings: HashSet::new(),
             protected_paths: HashSet::new(),
             filesystem_rules: HashMap::new(),
             domain_rules: HashMap::new(),
@@ -77,6 +80,11 @@ impl ProfileMerger {
 
 impl ProfileMerger {
     pub(crate) fn apply(&mut self, profile: &RawProfile, platform: Option<PlatformId>) {
+        if let Some(name) = &profile.ceiling
+            && self.ceilings.insert(name.clone())
+        {
+            self.merged.ceilings.push(name.clone());
+        }
         self.merged.description = profile.description_for(platform).map(str::to_owned);
         if let Some(filesystem) = &profile.filesystem {
             self.merge_filesystem(filesystem);

@@ -3,6 +3,7 @@ Examples:
   {cli} {action} --config sandbox.toml -- tool arg
 
 Use --config for a trusted file and -- before a program.
+Relative TOML paths and requests start in the file’s directory.
 Grant project access with --read . or --read-write .
 Select a profile inside a file with --profile NAME.
 {note}

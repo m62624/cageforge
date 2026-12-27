@@ -187,8 +187,18 @@ fn documented_examples_cover_their_declared_behavior() {
         &[PathBuf::from(".cargo"), PathBuf::from(".env")]
     );
 
-    let gateway = Config::from_toml(include_str!("../examples/network-gateway.toml"))
-        .expect("network gateway example parses")
+    let gateway_profiles = Config::from_toml(include_str!("../examples/network-gateway.toml"))
+        .expect("network gateway example parses");
+    let parent = gateway_profiles.resolve("gateway-base").unwrap();
+    assert_eq!(
+        parent.network_gateway().dns_timeout(),
+        Duration::from_millis(1200)
+    );
+    assert_eq!(
+        parent.network_gateway().relay_byte_limit().unwrap().get(),
+        1048576
+    );
+    let gateway = gateway_profiles
         .resolve_default()
         .expect("network gateway example resolves");
     assert_eq!(
@@ -1536,6 +1546,36 @@ fn rejects_invalid_policy_values_and_unused_fields() {
 }
 
 #[test]
+fn command_timeout_requires_positive_milliseconds_after_inheritance() {
+    let source = r#"
+[profiles.base.command]
+program = "runner"
+timeout = { mode = "limit", milliseconds = 1 }
+
+[profiles.zero]
+inherits = ["base"]
+command.timeout.milliseconds = 0
+"#;
+    let config = Config::from_toml(source).unwrap();
+    let base = config.resolve("base").unwrap();
+    assert_eq!(
+        base.command().unwrap().timeout_policy(),
+        TimeoutPolicy::Limit(Duration::from_millis(1))
+    );
+    assert!(matches!(
+        config.resolve("zero"),
+        Err(ConfigError::InvalidValue { profile, field, .. })
+            if profile == "zero" && field == "command.timeout.milliseconds"
+    ));
+    let schema = serde_json::from_str(&cageforge_config::config_schema_json().unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let mut document: serde_json::Value = toml::from_str(source).unwrap();
+    assert!(!validator.is_valid(&document));
+    document["profiles"]["zero"]["command"]["timeout"]["milliseconds"] = 1.into();
+    assert!(validator.is_valid(&document));
+}
+
+#[test]
 fn rejects_invalid_command_values() {
     let sources = [
         "[profiles.p.command]\nargs = [\"ok\"]\n",
@@ -2038,6 +2078,16 @@ fn profile_descriptions_are_bounded_single_lines_on_every_platform() {
     use cageforge_config::MAX_DESCRIPTION_CHARS;
     let limit = "я".repeat(MAX_DESCRIPTION_CHARS);
     for table in ["profiles.demo", "profiles.demo.platforms.windows"] {
+        let short = "😀".repeat(MAX_DESCRIPTION_CHARS - 1);
+        let source = format!("[{table}]\ndescription = \"{short}\"");
+        assert_eq!(
+            Config::from_toml(&source)
+                .unwrap()
+                .resolve_for_platform("demo", cageforge_permissions::PlatformId::Windows)
+                .unwrap()
+                .description(),
+            Some(short.as_str())
+        );
         let source = format!("[{table}]\ndescription = \"{limit}\"");
         let parsed = Config::from_toml(&source).unwrap();
         let win = cageforge_permissions::PlatformId::Windows;

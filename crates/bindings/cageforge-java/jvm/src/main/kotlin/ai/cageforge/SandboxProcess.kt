@@ -5,6 +5,7 @@ package ai.cageforge
 import java.io.Closeable
 import java.io.InputStream
 import java.io.OutputStream
+import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.ForkJoinPool
@@ -24,9 +25,7 @@ class SandboxProcess private constructor(private var handle: Long) : Closeable {
 
     /** Advisories for this launch in reporting order. */
     val warnings: List<LaunchWarning> =
-        NativeBridge.nativeWarnings(handle).asList().chunked(2) { (code, message) ->
-            LaunchWarning(code, message)
-        }
+        NativeBridge.nativeWarnings(handle).launchWarnings()
 
     val id: Int
         get() = withHandle { NativeBridge.nativeId(it) }
@@ -81,17 +80,22 @@ class SandboxProcess private constructor(private var handle: Long) : Closeable {
         }
 
     /** Returns null while running, otherwise the completed process result. */
-    fun tryWait(): ProcessResult? = withHandle { decode(NativeBridge.nativeTryWait(it)) }
+    fun tryWait(): ProcessResult? = withHandle { NativeBridge.nativeTryWait(it) }
 
     /** Waits until the process exits or Cageforge's configured timeout fires. */
-    fun waitFor(): ProcessResult =
-        withHandle {
-            val status = NativeBridge.nativeWait(it)
-            if (status == -1) {
-                throw CageforgeException("Cageforge returned a running status from wait")
-            }
-            decode(status) ?: throw CageforgeException("Cageforge returned no process result from wait")
+    fun waitFor(): ProcessResult = withHandle { NativeBridge.nativeWait(it) }
+
+    /** Return null when the wait expires. A wait timeout leaves the process running. */
+    fun waitFor(timeout: Duration): ProcessResult? {
+        val millis = timeout.exactMillis(allowZero = true)
+        val start = System.nanoTime()
+        while (true) {
+            tryWait()?.let { return it }
+            val elapsed = (System.nanoTime() - start) / 1_000_000
+            if (elapsed >= millis) return null
+            Thread.sleep(minOf(millis - elapsed, 10L))
         }
+    }
 
     /**
      * Waits without occupying the caller's thread.
@@ -150,14 +154,19 @@ class SandboxProcess private constructor(private var handle: Long) : Closeable {
                 handle
             }
 
-        var terminationError: Throwable? = null
         try {
             // Stop the boundary before waiting for blocking operations.
             // The native child and stream locks are independent, so this
             // also releases a wait/read/write blocked on the same process.
             NativeBridge.nativeKill(value)
         } catch (error: Throwable) {
-            terminationError = error
+            // Failed termination may leave blocked I/O. Retain ownership so
+            // the caller can retry without waiting for those calls here.
+            lifecycleLock.withLock {
+                closing = false
+                noActiveOperations.signalAll()
+            }
+            throw error
         }
 
         lifecycleLock.withLock {
@@ -168,11 +177,7 @@ class SandboxProcess private constructor(private var handle: Long) : Closeable {
             closing = false
             noActiveOperations.signalAll()
         }
-        try {
-            NativeBridge.nativeCloseProcess(value)
-        } finally {
-            terminationError?.let { throw it }
-        }
+        NativeBridge.nativeCloseProcess(value)
     }
 
     private fun stream(stdout: Boolean): InputStream =
@@ -234,15 +239,8 @@ class SandboxProcess private constructor(private var handle: Long) : Closeable {
         }
     }
 
-    private fun decode(status: Int): ProcessResult? =
-        when {
-            status == -1 -> null
-            status == -2 -> ProcessResult(null)
-            status >= 0 -> ProcessResult(status)
-            else -> throw CageforgeException("invalid native process status: $status")
-        }
-
     internal companion object {
+        @JvmSynthetic
         fun fromHandle(handle: Long): SandboxProcess =
             try {
                 SandboxProcess(handle)
@@ -254,4 +252,9 @@ class SandboxProcess private constructor(private var handle: Long) : Closeable {
 }
 
 /** Completed process status; null exitCode means the OS reported termination without an exit code. */
-data class ProcessResult(val exitCode: Int?)
+data class ProcessResult(val exitCode: Int?, val warnings: List<LaunchWarning>) {
+    internal constructor(exitCode: Int?, warningValues: Array<String>) : this(exitCode, warningValues.launchWarnings())
+}
+
+@JvmSynthetic
+internal fun Array<String>.launchWarnings(): List<LaunchWarning> = asList().chunked(2) { (code, message) -> LaunchWarning(code, message) }

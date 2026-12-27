@@ -4,77 +4,45 @@
 
 Run commands on Linux with the native backend for [Cageforge](https://github.com/m62624/cageforge).
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to test a program with its actual files.
-The [cageforge](https://crates.io/crates/cageforge) facade embeds the helpers by default.
 
-The default runtime includes system tools, TLS certificates and the Nix store when present.
-Each command gets separate mounts and streams. A session reuses verified helpers.
+## Prepare the backend
 
-Use the `cageforge` crate for both examples. Start in a directory that contains `job.log`.
+The [cageforge](https://crates.io/crates/cageforge) facade embeds helpers by default.
+The [cageforge-linux](https://crates.io/crates/cageforge-linux) crate leaves embedding off so you can ship them separately.
+To include the Linux launcher and Bubblewrap, run `cargo add cageforge-linux --features embedded-helpers`.
 
-1. Start a `Session` for repeated commands. The path rule grants access to this directory.
-
-```rust,ignore
-let sandbox = cageforge::Sandbox::builder()
-    .path(".", cageforge::Access::Read)
-    .build()?;
-let session = sandbox.start()?;
-for word in ["error", "stop"] {
-    session.command("/usr/bin/grep").args([word, "job.log"]).status()?;
-}
-session.shutdown()?;
-```
-
-2. Use `OneShot` for a single command with the same settings.
-   Add `.temp(cageforge::Temp::Private)` before `build()` if the program needs temporary files.
-
-```rust,ignore
-sandbox.one_shot().command("/usr/bin/grep").args(["error", "job.log"]).status()?;
-```
-
-### Change access during a session
-
-With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md),
-`session.extend(grant)` gives future commands new mounts. A running shell
-and its later children keep the original mounts. Restart the service from
-the updated session when it is safe. Use `session.close(timeout)` to let
-admitted commands finish before you release the session.
-
-## Check the selected Bubblewrap
-
-If you use [cageforge-linux](https://crates.io/crates/cageforge-linux) directly, embedding is off by default.
-For these examples, run `cargo add cageforge-linux --features embedded-helpers`.
-The backend checks the system copy first. It can use the packaged copy if the system copy is missing or incompatible.
-
-```rust,no_run
-use cageforge_linux::{LinuxBackend, LinuxBackendConfig};
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let backend = LinuxBackend::new(LinuxBackendConfig::new())?;
-    println!("{:?} {}", backend.bubblewrap_origin(), backend.bubblewrap_path().display());
-    Ok(())
-}
-```
-
-## Use only the packaged copy
-
-Prepare the files before the first command. Set a default time limit for the backend.
+With the default configuration, `LinuxBackend::new` prepares embedded files automatically.
+This example selects the verified files explicitly. It prints `Bubblewrap ready` on success.
 
 ```rust,no_run
 use cageforge_linux::{LinuxBackend, LinuxBackendConfig, helpers};
-use std::time::Duration;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let files = helpers().embedded()?;
-    let config = LinuxBackendConfig::new()
-        .with_helpers(&files)?
-        .with_bundled_bubblewrap()
-        .with_default_timeout(Duration::from_secs(30))?;
-    let backend = LinuxBackend::new(config)?;
-    println!("Launcher {}", backend.hardening_helper_path().display());
-    println!("Bubblewrap {}", backend.bubblewrap_path().display());
+    let config = LinuxBackendConfig::new().with_helpers(&files)?.with_bundled_bubblewrap();
+    let _backend = LinuxBackend::new(config)?;
+    println!("Bubblewrap ready");
     Ok(())
 }
 ```
+
+## Check read access
+
+Run the [read example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/examples/linux_read.rs)
+from a checkout with the [helper assets](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).
+Both files must be readable by the host. The policy lets `cat` read the directory and denies
+`private.txt`. It disables network access.
+
+```sh
+directory=$(mktemp -d)
+printf 'demo\n' > "$directory/public.txt"
+printf 'demo\n' > "$directory/private.txt"
+cargo run -p cageforge-linux --features embedded-helpers --example linux_read -- "$directory"
+```
+
+Expect `public.txt exit 0` and `private.txt exit 1`. The example checks the output bytes
+and waits for each child. Delete the temporary directory after the check.
+Use the [facade](https://docs.rs/cageforge/latest/cageforge/) for a session with more than one command.
 
 ## How it works
 

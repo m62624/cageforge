@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use crate::{
     Backend, BackendRequest, Child, ChildCompletion, Command, LaunchPlan, LaunchWarning,
     PathResolutionContext, RunError, Sandbox, SandboxChild, SandboxExecutionError, SharedChild,
-    TraceJournal, journal_launch::launch_managed, temp::TempStorage,
+    TraceJournal, journal_launch::launch_managed, native::confirmed_timeout, temp::TempStorage,
 };
 
 /// A reusable environment. Each accepted command keeps its original policy.
@@ -24,7 +24,8 @@ pub struct Session {
     pub(crate) scope: Arc<BackendSession>,
 }
 
-struct Admission<'a>(&'a BackendSession);
+// Count operations until resources have been released outside the lock.
+struct Admission<'a>(&'a Mutex<State>, &'a Condvar);
 
 /// Shared session supervision for native language adapters.
 #[doc(hidden)]
@@ -36,7 +37,7 @@ pub struct BackendSession {
 struct State {
     resources: Option<Arc<Environment>>,
     policy: Option<Sandbox>,
-    starting: usize,
+    pending: usize,
     closing: bool,
     draining: bool,
     children: Vec<Active>,
@@ -83,6 +84,19 @@ impl Session {
             .bound_command(program.into(), Some(Arc::downgrade(&self.scope)))
     }
 
+    /// Select the profile program and arguments. Options affect only this invocation.
+    /// Returns an error when the profile does not specify a program.
+    pub fn template_command(&self) -> Result<Command, RunError> {
+        self.policy()
+            .bound_template(Some(Arc::downgrade(&self.scope)))
+    }
+
+    /// Show the current policy for future commands. This does not run a program.
+    pub fn explain(&self) -> Result<String, RunError> {
+        self.scope.ensure_open()?;
+        self.policy().explain()
+    }
+
     /// Plan a command for review. Empty argv selects the configured template.
     pub fn plan(&self, argv: Vec<OsString>) -> Result<LaunchPlan, RunError> {
         let mut plan = self.policy().plan(argv)?;
@@ -91,6 +105,7 @@ impl Session {
     }
 
     /// Check whether all accepted commands have finished. Keep admission open.
+    /// A confirmed timeout counts as finished. The child retains its error.
     pub fn is_idle(&self) -> Result<bool, RunError> {
         Ok(self.scope.is_idle()?)
     }
@@ -121,9 +136,12 @@ impl Drop for Session {
 
 impl Drop for Admission<'_> {
     fn drop(&mut self) {
-        let mut state = self.0.lock();
-        state.starting -= 1;
-        self.0.changed.notify_all();
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.pending -= 1;
+        self.1.notify_all();
     }
 }
 
@@ -138,7 +156,7 @@ impl BackendSession {
                     temp: TempStorage::default(),
                 })),
                 policy: None,
-                starting: 0,
+                pending: 0,
                 closing: false,
                 draining: false,
                 children: Vec::new(),
@@ -205,6 +223,26 @@ impl BackendSession {
         !state.closing && state.approvals.iter().any(|(id, _)| *id == key)
     }
 
+    pub(crate) fn check_update(&self, base: &Sandbox, updated: &Sandbox) -> Result<(), RunError> {
+        self.check_version(base)?;
+        let _admission;
+        let resources = {
+            let mut state = self.lock();
+            if state.closing {
+                return Err(RunError::SessionClosed);
+            }
+            let resources = state.resources.clone().ok_or(RunError::SessionClosed)?;
+            state.pending += 1;
+            _admission = Admission(&self.state, &self.changed);
+            resources
+        };
+        updated.check_publication(
+            resources.backend.as_ref(),
+            &crate::temp::TempStorage::default(),
+        )?;
+        self.check_version(base)
+    }
+
     pub(crate) fn publish(
         &self,
         base: &Sandbox,
@@ -212,16 +250,17 @@ impl BackendSession {
         check: impl Fn() -> Result<(), RunError>,
     ) -> Result<(), RunError> {
         self.check_version(base)?;
+        let _admission;
         let prior = {
             let mut state = self.lock();
             if state.closing {
                 return Err(RunError::SessionClosed);
             }
             let prior = state.resources.clone().ok_or(RunError::SessionClosed)?;
-            state.starting += 1;
+            state.pending += 1;
+            _admission = Admission(&self.state, &self.changed);
             prior
         };
-        let _admission = Admission(self);
         let backend = prior
             .backend
             .session_backend()?
@@ -283,10 +322,10 @@ impl BackendSession {
                 source: Box::new(RunError::StaleRequest),
             });
         }
+        state.pending += 1;
+        let _admission = Admission(&self.state, &self.changed);
         let environment = Arc::clone(state.resources.as_ref().expect("open session"));
-        state.starting += 1;
         drop(state);
-        let _admission = Admission(self);
         let environment = if isolated {
             let backend = environment
                 .backend
@@ -326,19 +365,28 @@ impl BackendSession {
 
     /// Poll native completion without consuming output or waiting for stdin.
     pub fn is_idle(&self) -> Result<bool, SandboxExecutionError> {
-        let children: Vec<_> = self
-            .lock()
-            .children
-            .iter()
-            .map(|entry| entry.control.clone())
-            .collect();
-        for child in children {
-            if child.try_wait()?.is_some() {
-                retire(&self.state, &self.changed, &child);
+        let children: Vec<_> = {
+            let state = self.lock();
+            if state.draining {
+                return Ok(false);
             }
+            state
+                .children
+                .iter()
+                .map(|entry| entry.control.clone())
+                .collect()
+        };
+        for child in children {
+            match child.try_wait() {
+                Ok(None) => continue,
+                Ok(Some(_)) => {}
+                Err(error) if confirmed_timeout(&error) => {}
+                Err(error) => return Err(error),
+            }
+            retire(&self.state, &self.changed, &child);
         }
         let state = self.lock();
-        Ok(!state.draining && state.starting == 0 && state.children.is_empty())
+        Ok(!state.draining && state.pending == 0 && state.children.is_empty())
     }
 
     /// Observe completion without changing admission.
@@ -376,7 +424,7 @@ impl BackendSession {
         state.closing = true;
         state = self
             .changed
-            .wait_while(state, |s| s.starting != 0 || s.draining)
+            .wait_while(state, |s| s.pending != 0 || s.draining)
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.resources.is_none() {
             return Ok(());
@@ -396,6 +444,11 @@ impl BackendSession {
         }
         let mut state = self.lock();
         if result.is_ok() {
+            // A concurrent wait can retire the last child while kill runs.
+            state = self
+                .changed
+                .wait_while(state, |s| s.pending != 0)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let children = std::mem::take(&mut state.children);
             state.approvals.clear();
             let resources = state.resources.take();
@@ -419,20 +472,23 @@ impl Drop for Environment {
 
 // Release backend resources and remove private directories outside the lock.
 fn retire(registry: &Mutex<State>, changed: &Condvar, child: &Arc<SharedChild>) {
+    let _retirement;
     let removed = {
         let mut state = registry
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state
+        let Some(index) = state
             .children
             .iter()
             .position(|entry| Arc::ptr_eq(&entry.control, child))
-            .map(|i| state.children.swap_remove(i))
+        else {
+            return;
+        };
+        state.pending += 1;
+        _retirement = Admission(registry, changed);
+        state.children.swap_remove(index)
     };
-    if removed.is_some() {
-        drop(removed);
-        changed.notify_all();
-    }
+    drop(removed);
 }
 
 impl Drop for BackendSession {
@@ -444,12 +500,18 @@ impl Drop for BackendSession {
 impl OneShot {
     /// Consume this launch and set its program.
     pub fn command(self, program: impl Into<OsString>) -> Command {
-        self.0.bound_command(program.into(), None)
+        self.0.bound_command(program.into(), None).once()
+    }
+
+    /// Consume this launch and select the configured program and arguments.
+    /// Returns an error when there is no profile command.
+    pub fn template_command(self) -> Result<Command, RunError> {
+        self.0.bound_template(None).map(Command::once)
     }
 
     /// Consume this launch to review the configured command or an argv override.
     pub fn plan(self, argv: Vec<OsString>) -> Result<LaunchPlan, RunError> {
-        self.0.plan(argv)
+        self.0.plan(argv).map(LaunchPlan::once)
     }
 }
 
@@ -457,6 +519,12 @@ impl SessionChild {
     fn finished(&self) {
         if let Some(registry) = self.registry.upgrade() {
             retire(&registry, &self.changed, &self.control);
+        }
+    }
+
+    fn on_error(&self, error: &SandboxExecutionError) {
+        if confirmed_timeout(error) {
+            self.finished();
         }
     }
 
@@ -510,13 +578,19 @@ impl SandboxChild for SessionChild {
 
     fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
         self.stdin.take();
-        let completion = self.control.wait()?;
+        let completion = self
+            .control
+            .wait()
+            .inspect_err(|error| self.on_error(error))?;
         self.finished();
         Self::status(completion)
     }
 
     fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
-        let completion = self.control.try_wait()?;
+        let completion = self
+            .control
+            .try_wait()
+            .inspect_err(|error| self.on_error(error))?;
         if completion.is_some() {
             self.finished();
         }
@@ -558,7 +632,7 @@ impl Sandbox {
     }
 }
 
-// Inject a blocked spawn and a failed kill to check admission ordering.
+// Inject blocked admission, blocked cleanup and a failed kill to check ordering.
 // Real process scheduling cannot place shutdown at these exact boundaries.
 #[cfg(test)]
 mod tests {
@@ -574,9 +648,33 @@ mod tests {
         kills: Arc<AtomicUsize>,
         pause: Option<Arc<Barrier>>,
         fail_first: bool,
+        on_drop: Option<Arc<Barrier>>,
     }
 
-    struct Running(Arc<AtomicUsize>, bool);
+    struct Running {
+        poll_failure: bool,
+        kills: Arc<AtomicUsize>,
+        fail_first: bool,
+        pause_kill: Option<Arc<Barrier>>,
+    }
+
+    impl TestBackend {
+        fn pause_admission(&self) {
+            if let Some(sync) = &self.pause {
+                sync.wait();
+                sync.wait();
+            }
+        }
+    }
+
+    impl Drop for TestBackend {
+        fn drop(&mut self) {
+            if let Some(sync) = &self.on_drop {
+                sync.wait();
+                sync.wait();
+            }
+        }
+    }
 
     impl SandboxBackend for TestBackend {
         fn identity(&self) -> &BackendIdentity {
@@ -589,16 +687,35 @@ mod tests {
     }
 
     impl Backend for TestBackend {
+        fn check_session_policy(
+            &self,
+            request: BackendRequest<'_>,
+            _: &PathResolutionContext,
+        ) -> Result<(), SandboxExecutionError> {
+            self.pause_admission();
+            if request
+                .required_capabilities()
+                .supports(crate::BackendCapability::NetworkResolvedTargets)
+            {
+                return Err(SandboxExecutionError::Prepare {
+                    source: Box::new(std::io::Error::other("fixture has no proxy")),
+                });
+            }
+            Ok(())
+        }
+
         fn launch(
             &self,
-            _: BackendRequest<'_>,
+            request: BackendRequest<'_>,
             _: &PathResolutionContext,
         ) -> Result<Child, SandboxExecutionError> {
-            if let Some(sync) = &self.pause {
-                sync.wait();
-                sync.wait();
-            }
-            Ok(Box::new(Running(self.kills.clone(), self.fail_first)))
+            self.pause_admission();
+            Ok(Box::new(Running {
+                poll_failure: request.command().command().program() == "poll-error",
+                kills: self.kills.clone(),
+                fail_first: self.fail_first,
+                pause_kill: None,
+            }))
         }
     }
 
@@ -621,6 +738,11 @@ mod tests {
         }
 
         fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+            if std::mem::take(&mut self.poll_failure) {
+                return Err(SandboxExecutionError::TryWait {
+                    source: Box::new(std::io::Error::from(std::io::ErrorKind::TimedOut)),
+                });
+            }
             Ok(None)
         }
 
@@ -629,7 +751,11 @@ mod tests {
         }
 
         fn kill(&mut self) -> Result<(), Self::Error> {
-            if self.0.fetch_add(1, Ordering::SeqCst) == 0 && self.1 {
+            if let Some(sync) = self.pause_kill.take() {
+                sync.wait();
+                sync.wait();
+            }
+            if self.kills.fetch_add(1, Ordering::SeqCst) == 0 && self.fail_first {
                 return Err(SandboxExecutionError::Wait {
                     source: Box::new(std::io::Error::other("test")),
                 });
@@ -645,6 +771,7 @@ mod tests {
             kills: kills.clone(),
             fail_first,
             pause,
+            on_drop: None,
         };
         (
             Session {
@@ -653,6 +780,42 @@ mod tests {
             },
             kills,
         )
+    }
+
+    #[test]
+    fn retirement_remains_busy_while_the_last_environment_is_dropped() {
+        let (session, kills) = fixture(false, None);
+        let sync = Arc::new(Barrier::new(2));
+        let control = Arc::new(SharedChild::new(Box::new(Running {
+            poll_failure: false,
+            kills: kills.clone(),
+            fail_first: false,
+            pause_kill: None,
+        })));
+        let backend = TestBackend {
+            identity: BackendIdentity::new(),
+            kills,
+            pause: None,
+            fail_first: false,
+            on_drop: Some(sync.clone()),
+        };
+        let scope = &session.scope;
+        scope.lock().children.push(Active {
+            control: control.clone(),
+            _environment: Arc::new(Environment {
+                backend: Arc::new(backend),
+                temp: TempStorage::default(),
+            }),
+        });
+        std::thread::scope(|threads| {
+            threads.spawn(|| retire(&scope.state, &scope.changed, &control));
+            sync.wait();
+            let idle = session.is_idle();
+            sync.wait();
+            assert!(!idle.unwrap());
+        });
+        assert!(session.is_idle().unwrap());
+        session.shutdown().unwrap();
     }
 
     #[test]
@@ -685,16 +848,16 @@ mod tests {
             Err(RunError::ScopeMismatch)
         ));
         assert!(matches!(
-            other.extend(host.approve(&a, PermissionScope::Session).unwrap()),
+            other.apply(host.approve(&a, PermissionScope::Session).unwrap()),
             Err(RunError::ForeignGrant)
         ));
         let b = ask();
         let old = first.command("old");
         let pending = host.approve(&b, PermissionScope::Session).unwrap();
         first
-            .extend(host.approve(&a, PermissionScope::Session).unwrap())
+            .apply(host.approve(&a, PermissionScope::Session).unwrap())
             .unwrap();
-        assert!(matches!(first.extend(pending), Err(RunError::StaleRequest)));
+        assert!(matches!(first.apply(pending), Err(RunError::StaleRequest)));
         assert!(matches!(
             host.approve(&a, PermissionScope::Session),
             Err(RunError::StaleRequest)
@@ -708,6 +871,56 @@ mod tests {
                 .build()
                 .is_ok()
         );
+    }
+
+    #[cfg(feature = "config")]
+    #[test]
+    fn direct_client_cannot_publish_part_of_a_mixed_proxy_change() {
+        use crate::{Access, Config, DomainAccess, GrantAuthority, NetworkRoute, PermissionScope};
+        let (mut session, _) = fixture(false, None);
+        let data = tempfile::tempdir().unwrap();
+        let extra = tempfile::tempdir().unwrap();
+        let profile = Config::from_toml(
+            r#"
+            default_profile = "client"
+            [profiles.client.approval]
+            mode = "on-demand"
+            [profiles.client.filesystem]
+            paths = [{path = ".", access = "read-write"}]
+            [profiles.client.network]
+            mode = "enabled"
+            domain_mode = "enabled"
+            local_network_access = "allow"
+            unix_socket_mode = "enabled"
+            [profiles.client.platforms.windows.local_ipc]
+            windows_named_pipe_mode = "os_policy"
+        "#,
+        )
+        .unwrap()
+        .resolve_default()
+        .unwrap();
+        session.sandbox = Sandbox::from_profile(&profile, data.path(), None).unwrap();
+        let before = session.explain().unwrap();
+        let change = session
+            .request()
+            .path(data.path(), Access::Read)
+            .path(extra.path(), Access::Read)
+            .net("service.test:443", DomainAccess::Deny)
+            .build()
+            .unwrap();
+        assert_eq!(change.current_route(), NetworkRoute::Direct);
+        assert_eq!(change.proposed_route(), NetworkRoute::Proxy);
+        assert_eq!(change.additional().filesystem().len(), 1);
+        assert_eq!(change.revoked().filesystem().len(), 1);
+        assert_eq!(change.revoked().network().len(), 1);
+        assert!(change.check().is_err());
+        let grant = GrantAuthority::new()
+            .approve(&change, PermissionScope::Session)
+            .unwrap();
+        assert!(session.apply(grant).is_err());
+        assert_eq!(session.explain().unwrap(), before);
+        assert!(session.policy().same_version(&session.sandbox));
+        session.shutdown().unwrap();
     }
 
     #[test]
@@ -733,7 +946,7 @@ mod tests {
         let results = std::thread::scope(|s| {
             let run = |grant| {
                 start.wait();
-                session.extend(grant)
+                session.apply(grant)
             };
             grants
                 .map(|grant| s.spawn(move || run(grant)))
@@ -747,6 +960,56 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn shutdown_cancels_publication_during_the_backend_policy_check() {
+        use crate::{Access, GrantAuthority, PermissionMode, PermissionScope};
+        let sync = Arc::new(Barrier::new(2));
+        let (mut session, kills) = fixture(false, Some(sync.clone()));
+        session.sandbox = Sandbox::builder()
+            .approval(PermissionMode::OnDemand)
+            .build()
+            .unwrap();
+        let path = tempfile::tempdir().unwrap();
+        let request = session
+            .request()
+            .path(path.path(), Access::Read)
+            .build()
+            .unwrap();
+        let grant = GrantAuthority::new()
+            .approve(&request, PermissionScope::Session)
+            .unwrap();
+        std::thread::scope(|threads| {
+            let applying = threads.spawn(|| session.apply(grant));
+            sync.wait();
+            let stopping = threads.spawn(|| session.shutdown());
+            while !session.scope.lock().closing {
+                std::thread::yield_now();
+            }
+            // The candidate is still in the backend. Shutdown must keep the
+            // original resources alive without publishing the candidate.
+            let idle = session.is_idle();
+            let retained = {
+                let state = session.scope.lock();
+                state.resources.is_some() && state.policy.is_none()
+            };
+            let finished = stopping.is_finished();
+            sync.wait();
+            assert!(!idle.unwrap());
+            assert!(retained);
+            assert!(!finished);
+            assert!(matches!(
+                applying.join().unwrap(),
+                Err(RunError::SessionClosed)
+            ));
+            stopping.join().unwrap().unwrap();
+        });
+        assert!(session.is_idle().unwrap());
+        assert!(session.scope.lock().resources.is_none());
+        assert_eq!(kills.load(Ordering::SeqCst), 0);
+        assert!(matches!(request.check(), Err(RunError::SessionClosed)));
+        session.shutdown().unwrap();
     }
 
     #[test]
@@ -788,7 +1051,7 @@ mod tests {
             .build()
             .unwrap();
         session
-            .extend(host.approve(&all, PermissionScope::Session).unwrap())
+            .apply(host.approve(&all, PermissionScope::Session).unwrap())
             .unwrap();
         assert!(command().spawn().is_err());
     }
@@ -813,6 +1076,26 @@ mod tests {
         session.close(Duration::ZERO).unwrap();
         session.close(Duration::ZERO).unwrap();
         assert_eq!(kills.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn transport_timeout_is_not_a_confirmed_process_timeout() {
+        for session_first in [false, true] {
+            let (session, kills) = fixture(false, None);
+            let mut child = session.command("poll-error").spawn().unwrap();
+            if session_first {
+                assert!(session.is_idle().is_err());
+            } else {
+                assert!(matches!(
+                    child.try_wait(),
+                    Err(SandboxExecutionError::TryWait { .. })
+                ));
+            }
+            assert!(!session.is_idle().unwrap());
+            assert_eq!(kills.load(Ordering::SeqCst), 0);
+            session.shutdown().unwrap();
+            assert_eq!(kills.load(Ordering::SeqCst), 1);
+        }
     }
 
     #[test]
@@ -843,6 +1126,48 @@ mod tests {
         assert!(matches!(staged.spawn(), Err(RunError::SessionClosed)));
         drop(b);
         assert_eq!(kb.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn zero_deadline_close_does_not_wait_for_a_concurrent_kill() {
+        let (session, kills) = fixture(false, None);
+        let sync = Arc::new(Barrier::new(2));
+        let control = Arc::new(SharedChild::new(Box::new(Running {
+            poll_failure: false,
+            kills: kills.clone(),
+            fail_first: false,
+            pause_kill: Some(sync.clone()),
+        })));
+        {
+            let mut state = session.scope.lock();
+            let environment = state.resources.clone().unwrap();
+            state.children.push(Active {
+                control: control.clone(),
+                _environment: environment,
+            });
+        }
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::scope(|threads| {
+            let stopping = threads.spawn(|| session.shutdown());
+            sync.wait();
+            threads.spawn(|| {
+                // The poll represents a snapshot taken just before shutdown.
+                let poll = control.try_wait();
+                send.send((poll, session.close(Duration::ZERO))).unwrap();
+            });
+            let observed = receive.recv_timeout(Duration::from_secs(5));
+            sync.wait();
+            let (poll, close) = observed.expect("poll and close must return before kill");
+            assert_eq!(poll.unwrap(), None);
+            assert!(matches!(close, Err(RunError::CloseTimeout)));
+            stopping.join().unwrap().unwrap();
+        });
+        assert_eq!(kills.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            control.try_wait().unwrap(),
+            Some(ChildCompletion::Terminated)
+        );
+        session.close(Duration::ZERO).unwrap();
     }
 
     #[test]

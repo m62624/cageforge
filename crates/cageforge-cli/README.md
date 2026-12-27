@@ -3,18 +3,19 @@
 # cageforge-cli
 
 Each `cageforge-cli run` command starts a separate `OneShot` sandbox.
-Use a [Cageforge](https://github.com/m62624/cageforge) library to run several commands in one `Session`.
+[Windows ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings) can slow the first launch when the policy covers a large directory tree.
+Use a [Cageforge library](https://github.com/m62624/cageforge#use-a-library) to run commands with the same permissions in one `Session`.
 
 [Install the CLI](https://github.com/m62624/cageforge/blob/main/INSTALL.md) first.
 On Windows, run `cageforge-cli doctor`. The default `auto` selects MXC when available.
 ACL and the MXC proxy require [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
 Use `--windows-backend mxc` or `--windows-backend acl` to require an engine.
-A policy error stops the command. Use `--acl-warning never` to hide the performance warning.
+A policy error stops the command.
 Use `--windows-backend acl` for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
 Use `setup install --windows-backend both` to install both backends.
 For a [legacy ACL installation](https://github.com/m62624/cageforge/blob/main/INSTALL.md#upgrade-from-0151-on-windows), `doctor` shows how to keep ACL or switch to MXC alone.
-ACL creates two users and can start large projects more slowly than MXC.
-Set `CAGEFORGE_ACL_WARNING=never` to [hide ACL warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
+ACL creates two local users. To hide the performance warning, use `--acl-warning never`
+for one command or set `CAGEFORGE_ACL_WARNING=never` for all commands.
 
 For ACL, run `cageforge-cli setup stats` to list projects.
 Stop all sandboxes before cleanup. Preview with `cageforge-cli setup prune --project ID --dry-run`.
@@ -133,7 +134,25 @@ Use only files you trust.
   It uses a system program if the profile has no command. A pass cannot guarantee that the program will succeed.
 - `run` starts the command. Use `--` to supply a program or replace the one in the file.
 
-The CLI resolves relative paths from the launch directory. The file location does not change that base.
+Relative rules and permission requests use the TOML file's directory. Inline
+rules still use the launch directory. When migrating a global file, replace
+relative project grants with trusted absolute paths. Review any saved decisions
+against the new paths before approving a command.
+
+Use [permission-ceiling.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling.toml)
+to review a request without launching a command. Put `app/job.log`,
+`reports/job.log` and `private/job.log` next to the configuration as shown
+in the [guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#owner-limits).
+
+```sh
+cageforge-cli explain --config policies/permission-ceiling.toml --request-read reports
+```
+
+The profile starts offline. It can read the app log. An owner ceiling
+permits a request to read reports and forbids writing them. The preview
+shows the current permissions, the source of each limit and the proposed
+change. A ceiling never opens a path by itself.
+
 Set `default_profile` at the top of your file. Use `--profile NAME` to override it.
 `explain` lists the profiles and describes the default. Select one name to see
 only its permissions. Each profile can have a one-line description of up to 160 characters.

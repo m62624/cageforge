@@ -1,0 +1,520 @@
+{
+  "sandbox.build": {
+    "Cageforge": "@typing.final class Cageforge()",
+    "Cageforge.builder": "@staticmethod def builder(context: typing.Optional[RuntimeContext]=None) -> SandboxBuilder",
+    "RuntimeContext": "@typing.final class RuntimeContext()",
+    "RuntimeContext.__new__": "def __new__(cls, current_directory: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path]=None, minimal_path: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path]=None) -> RuntimeContext",
+    "RuntimeContext.current_directory": "@property def current_directory(self) -> pathlib.Path",
+    "SandboxBuilder": "@typing.final class SandboxBuilder()",
+    "SandboxBuilder.build": "def build(self) -> Cageforge",
+    "SandboxBuilder.windows_backend": "def windows_backend(self, backend: cageforge.WindowsBackend) -> SandboxBuilder"
+  },
+  "config.load": {
+    "Cageforge.config_toml": "@staticmethod def config_toml(*, paths: typing.Optional[typing.Sequence[tuple[builtins.str | os.PathLike[str] | pathlib.Path, builtins.str]]]=None, system: typing.Optional[builtins.str]=None, system_paths: typing.Optional[typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path]]=None, temp: builtins.str=..., description: typing.Optional[builtins.str]=None, windows_backend: builtins.str=..., windows_os_pipes: builtins.bool=..., windows_os_sockets: builtins.bool=...) -> builtins.str",
+    "Cageforge.from_toml": "@staticmethod def from_toml(toml: builtins.str, profile_name: typing.Optional[builtins.str]=None, context: typing.Optional[RuntimeContext]=None, ceiling: typing.Optional[PolicyCeiling]=None, *, helpers: typing.Optional[NativeHelpers]=None) -> Cageforge",
+    "Cageforge.from_toml_file": "@staticmethod def from_toml_file(file: builtins.str | os.PathLike[str] | pathlib.Path, profile_name: typing.Optional[builtins.str]=None, context: typing.Optional[RuntimeContext]=None, ceiling: typing.Optional[PolicyCeiling]=None, *, helpers: typing.Optional[NativeHelpers]=None) -> Cageforge",
+    "Cageforge.template_toml": "@staticmethod def template_toml(name: builtins.str) -> builtins.str"
+  },
+  "config.review": {
+    "Cageforge.explain": "def explain(self) -> builtins.str",
+    "Cageforge.profile_description": "@staticmethod def profile_description(toml: builtins.str, profile_name: typing.Optional[builtins.str]=None) -> typing.Optional[builtins.str]",
+    "Cageforge.profile_names": "@staticmethod def profile_names(toml: builtins.str) -> builtins.list[builtins.str]",
+    "Session.explain": "def explain(self) -> builtins.str"
+  },
+  "config.validate": {
+    "Cageforge.check_toml": "@staticmethod def check_toml(toml: builtins.str, profile_name: typing.Optional[builtins.str]=None, context: typing.Optional[RuntimeContext]=None, ceiling: typing.Optional[PolicyCeiling]=None) -> None",
+    "Cageforge.check_toml_file": "@staticmethod def check_toml_file(file: builtins.str | os.PathLike[str] | pathlib.Path, profile_name: typing.Optional[builtins.str]=None, context: typing.Optional[RuntimeContext]=None, ceiling: typing.Optional[PolicyCeiling]=None) -> None",
+    "Command.check": "def check(self) -> None"
+  },
+  "policy.paths": {
+    "Access": "class Access(_StringOption)",
+    "Access.DENY": "DENY = 'deny'",
+    "Access.READ": "READ = 'read'",
+    "Access.READ_WRITE": "READ_WRITE = 'read-write'",
+    "SandboxBuilder.path": "def path(self, path: builtins.str | os.PathLike[str] | pathlib.Path, access: cageforge.Access) -> SandboxBuilder",
+    "SandboxBuilder.paths": "def paths(self, paths: typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path], access: cageforge.Access) -> SandboxBuilder",
+    "SandboxBuilder.system": "def system(self, system: cageforge.SystemPaths) -> SandboxBuilder",
+    "SandboxBuilder.system_paths": "def system_paths(self, paths: typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path]) -> SandboxBuilder",
+    "SandboxBuilder.temp": "def temp(self, mode: cageforge.Temp) -> SandboxBuilder",
+    "SystemPaths": "class SystemPaths(_StringOption)",
+    "SystemPaths.MINIMAL": "MINIMAL = 'minimal'",
+    "SystemPaths.STANDARD": "STANDARD = 'standard'",
+    "Temp": "class Temp(_StringOption)",
+    "Temp.DISABLED": "DISABLED = 'disabled'",
+    "Temp.PRIVATE": "PRIVATE = 'private'"
+  },
+  "policy.network": {
+    "DomainAccess": "class DomainAccess(_StringOption)",
+    "DomainAccess.ALLOW": "ALLOW = 'allow'",
+    "DomainAccess.DENY": "DENY = 'deny'",
+    "SandboxBuilder.net": "def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> SandboxBuilder",
+    "SandboxBuilder.offline": "def offline(self) -> SandboxBuilder"
+  },
+  "policy.ceiling": {
+    "PolicyCeiling": "@typing.final class PolicyCeiling()",
+    "PolicyCeiling.builder": "@staticmethod def builder(context: typing.Optional[RuntimeContext]=None) -> PolicyCeilingBuilder",
+    "PolicyCeiling.from_toml": "@staticmethod def from_toml(toml: builtins.str, name: builtins.str, context: typing.Optional[RuntimeContext]=None) -> PolicyCeiling",
+    "PolicyCeiling.from_toml_file": "@staticmethod def from_toml_file(file: builtins.str | os.PathLike[str] | pathlib.Path, name: builtins.str, context: typing.Optional[RuntimeContext]=None) -> PolicyCeiling",
+    "PolicyCeilingBuilder": "@typing.final class PolicyCeilingBuilder()",
+    "PolicyCeilingBuilder.build": "def build(self) -> PolicyCeiling",
+    "PolicyCeilingBuilder.net": "def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> PolicyCeilingBuilder",
+    "PolicyCeilingBuilder.offline": "def offline(self) -> PolicyCeilingBuilder",
+    "PolicyCeilingBuilder.path": "def path(self, path: builtins.str | os.PathLike[str] | pathlib.Path, access: cageforge.Access) -> PolicyCeilingBuilder",
+    "PolicyCeilingBuilder.paths": "def paths(self, paths: typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path], access: cageforge.Access) -> PolicyCeilingBuilder",
+    "PolicyCeilingBuilder.system": "def system(self, system: cageforge.SystemPaths) -> PolicyCeilingBuilder",
+    "PolicyCeilingBuilder.system_paths": "def system_paths(self, paths: typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path]) -> PolicyCeilingBuilder",
+    "PolicyCeilingBuilder.temp": "def temp(self, mode: cageforge.Temp) -> PolicyCeilingBuilder",
+    "PolicyCeilingBuilder.windows_os_pipes": "def windows_os_pipes(self) -> PolicyCeilingBuilder",
+    "PolicyCeilingBuilder.windows_os_sockets": "def windows_os_sockets(self) -> PolicyCeilingBuilder",
+    "SandboxBuilder.ceiling": "def ceiling(self, limits: PolicyCeiling) -> SandboxBuilder"
+  },
+  "policy.environment": {
+    "RuntimeContext.minimal_path": "@property def minimal_path(self) -> typing.Optional[pathlib.Path]"
+  },
+  "session.start": {
+    "Cageforge.start": "def start(self) -> Session",
+    "Session": "@typing.final class Session()"
+  },
+  "session.idle": {
+    "Session.is_idle": "def is_idle(self) -> builtins.bool",
+    "Session.wait_idle": "def wait_idle(self, timeout_ms: builtins.int) -> builtins.bool"
+  },
+  "session.shutdown": {
+    "Session.__enter__": "def __enter__(self) -> Session",
+    "Session.__exit__": "def __exit__(self, _ty: typing.Optional[typing.Any], _value: typing.Optional[typing.Any], _traceback: typing.Optional[typing.Any]) -> builtins.bool",
+    "Session.close": "def close(self, timeout_ms: builtins.int) -> None",
+    "Session.shutdown": "def shutdown(self) -> None"
+  },
+  "session.apply": {
+    "Session.apply": "def apply(self, grant: SessionGrant) -> None",
+    "SessionGrant": "@typing.final class SessionGrant()"
+  },
+  "oneshot.start": {
+    "Cageforge.one_shot": "def one_shot(self) -> OneShot",
+    "OneShot": "@typing.final class OneShot()"
+  },
+  "command.arguments": {
+    "Cageforge.command": "def command(self, argv: typing.Optional[typing.Sequence[builtins.str]]=None) -> Command",
+    "Command": "@typing.final class Command()",
+    "LaunchRequest.argv": "def argv(self) -> builtins.list[builtins.str]",
+    "OneShot.command": "def command(self, argv: typing.Optional[typing.Sequence[builtins.str]]=None) -> Command",
+    "Session.command": "def command(self, argv: typing.Optional[typing.Sequence[builtins.str]]=None) -> Command"
+  },
+  "command.current_dir": {
+    "Command.current_dir": "def current_dir(self, path: builtins.str | os.PathLike[str] | pathlib.Path) -> Command",
+    "LaunchRequest.current_dir": "def current_dir(self) -> typing.Optional[pathlib.Path]"
+  },
+  "command.env": {
+    "Command.env": "def env(self, name: builtins.str, value: builtins.str) -> Command",
+    "Command.env_remove": "def env_remove(self, name: builtins.str) -> Command"
+  },
+  "command.stdio": {
+    "Command.stderr": "def stderr(self, mode: cageforge.StdioMode) -> Command",
+    "Command.stdin": "def stdin(self, mode: cageforge.StdioMode) -> Command",
+    "Command.stdout": "def stdout(self, mode: cageforge.StdioMode) -> Command",
+    "LaunchRequest.stdio": "def stdio(self) -> tuple[cageforge.StdioMode, cageforge.StdioMode, cageforge.StdioMode]",
+    "StdioMode": "class StdioMode(_StringOption)",
+    "StdioMode.INHERIT": "INHERIT = 'inherit'",
+    "StdioMode.NULL": "NULL = 'null'",
+    "StdioMode.PIPE": "PIPE = 'pipe'"
+  },
+  "command.timeout": {
+    "Command.timeout_backend_default": "def timeout_backend_default(self) -> Command",
+    "Command.timeout_disabled": "def timeout_disabled(self) -> Command",
+    "Command.timeout_ms": "def timeout_ms(self, value: builtins.int) -> Command",
+    "LaunchRequest.timeout": "def timeout(self) -> tuple[cageforge.TimeoutMode, typing.Optional[builtins.int]]",
+    "TimeoutMode": "class TimeoutMode(_StringOption)",
+    "TimeoutMode.BACKEND_DEFAULT": "BACKEND_DEFAULT = 'backend-default'",
+    "TimeoutMode.DISABLED": "DISABLED = 'disabled'",
+    "TimeoutMode.LIMIT": "LIMIT = 'limit'"
+  },
+  "command.spawn": {
+    "Cageforge.launch": "def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]]=None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path]=None) -> SandboxProcess",
+    "Command.spawn": "def spawn(self, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path]=None) -> SandboxProcess",
+    "OneShot.launch": "def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]]=None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path]=None) -> SandboxProcess",
+    "SandboxProcess": "@typing.final class SandboxProcess()",
+    "SandboxProcess.id": "def id(self) -> builtins.int",
+    "Session.launch": "def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]]=None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path]=None) -> SandboxProcess"
+  },
+  "command.output": {
+    "Command.output": "def output(self, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path]=None) -> Output",
+    "Output": "@typing.final class Output()",
+    "Output.exit_code": "@property def exit_code(self) -> typing.Optional[builtins.int]",
+    "Output.signal": "@property def signal(self) -> typing.Optional[builtins.int]",
+    "Output.stderr": "@property def stderr(self) -> bytes",
+    "Output.stderr_truncated": "@property def stderr_truncated(self) -> builtins.bool",
+    "Output.stdout": "@property def stdout(self) -> bytes",
+    "Output.stdout_truncated": "@property def stdout_truncated(self) -> builtins.bool",
+    "Output.warnings": "@property def warnings(self) -> builtins.list[LaunchWarning]"
+  },
+  "command.status": {
+    "Command.status": "def status(self, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path]=None) -> ProcessResult",
+    "ProcessResult": "@typing.final class ProcessResult()",
+    "ProcessResult.exit_code": "@property def exit_code(self) -> typing.Optional[builtins.int]",
+    "ProcessResult.signal": "@property def signal(self) -> typing.Optional[builtins.int]",
+    "ProcessResult.terminated": "@property def terminated(self) -> builtins.bool",
+    "ProcessResult.warnings": "@property def warnings(self) -> builtins.list[LaunchWarning]"
+  },
+  "request.build": {
+    "Cageforge.permission_request": "@staticmethod def permission_request(toml: builtins.str, profile_name: typing.Optional[builtins.str]=None, context: typing.Optional[RuntimeContext]=None, tool_id: builtins.str=..., tool_version: builtins.str=..., manifest_digest: typing.Optional[builtins.str]=None, config_digest: typing.Optional[builtins.str]=None, *, ceiling: typing.Optional[PolicyCeiling]=None) -> PermissionRequest",
+    "Command.request": "def request(self) -> LaunchBuilder",
+    "LaunchBuilder": "@typing.final class LaunchBuilder()",
+    "LaunchBuilder.build": "def build(self) -> LaunchRequest",
+    "LaunchRequest": "@typing.final class LaunchRequest()",
+    "PermissionMode": "class PermissionMode(_StringOption)",
+    "PermissionMode.DISABLED": "DISABLED = 'disabled'",
+    "PermissionMode.ON_DEMAND": "ON_DEMAND = 'on-demand'",
+    "PermissionMode.PREFLIGHT": "PREFLIGHT = 'preflight'",
+    "PermissionMode.PREFLIGHT_AND_ON_DEMAND": "PREFLIGHT_AND_ON_DEMAND = 'preflight-and-on-demand'",
+    "PermissionRequest": "@typing.final class PermissionRequest()",
+    "SandboxBuilder.approval": "def approval(self, mode: cageforge.PermissionMode, *, timeout_ms: typing.Optional[builtins.int]=None, persistence: typing.Optional[cageforge.PermissionScope]=None) -> SandboxBuilder",
+    "Session.request": "def request(self) -> SessionBuilder",
+    "SessionBuilder": "@typing.final class SessionBuilder()",
+    "SessionBuilder.build": "def build(self) -> SessionRequest",
+    "SessionRequest": "@typing.final class SessionRequest()"
+  },
+  "request.path": {
+    "LaunchBuilder.path": "def path(self, path: builtins.str | os.PathLike[str] | pathlib.Path, access: cageforge.Access) -> LaunchBuilder",
+    "LaunchBuilder.paths": "def paths(self, paths: typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path], access: cageforge.Access) -> LaunchBuilder",
+    "SessionBuilder.path": "def path(self, path: builtins.str | os.PathLike[str] | pathlib.Path, access: cageforge.Access) -> SessionBuilder",
+    "SessionBuilder.paths": "def paths(self, paths: typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path], access: cageforge.Access) -> SessionBuilder"
+  },
+  "request.net": {
+    "LaunchBuilder.net": "def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> LaunchBuilder",
+    "SessionBuilder.net": "def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> SessionBuilder"
+  },
+  "request.offline": {
+    "LaunchBuilder.offline": "def offline(self) -> LaunchBuilder",
+    "SessionBuilder.offline": "def offline(self) -> SessionBuilder"
+  },
+  "request.reason": {
+    "LaunchBuilder.reason": "def reason(self, text: typing.Optional[builtins.str]=None) -> LaunchBuilder",
+    "LaunchRequest.reason": "def reason(self) -> typing.Optional[builtins.str]",
+    "SessionBuilder.reason": "def reason(self, text: typing.Optional[builtins.str]=None) -> SessionBuilder",
+    "SessionRequest.reason": "def reason(self) -> typing.Optional[builtins.str]"
+  },
+  "request.check": {
+    "LaunchRequest.check": "def check(self) -> None",
+    "SessionRequest.check": "def check(self) -> None"
+  },
+  "review.changes": {
+    "DomainChange": "@typing.final class DomainChange()",
+    "DomainChange.after": "@property def after(self) -> cageforge.DomainAccess",
+    "DomainChange.before": "@property def before(self) -> cageforge.DomainAccess",
+    "DomainChange.domain": "@property def domain(self) -> builtins.str",
+    "LaunchRequest.additional": "def additional(self) -> PermissionSet",
+    "LaunchRequest.changes": "def changes(self) -> PermissionChanges",
+    "LaunchRequest.revoked": "def revoked(self) -> PermissionSet",
+    "PathChange": "@typing.final class PathChange()",
+    "PathChange.after": "@property def after(self) -> cageforge.Access",
+    "PathChange.before": "@property def before(self) -> cageforge.Access",
+    "PathChange.path": "@property def path(self) -> pathlib.Path",
+    "PermissionChanges": "@typing.final class PermissionChanges()",
+    "PermissionChanges.domains": "@property def domains(self) -> builtins.list[DomainChange]",
+    "PermissionChanges.offline": "@property def offline(self) -> builtins.bool",
+    "PermissionChanges.paths": "@property def paths(self) -> builtins.list[PathChange]",
+    "SessionRequest.additional": "def additional(self) -> PermissionSet",
+    "SessionRequest.changes": "def changes(self) -> PermissionChanges",
+    "SessionRequest.revoked": "def revoked(self) -> PermissionSet"
+  },
+  "review.policy": {
+    "DomainMode": "class DomainMode(_StringOption)",
+    "DomainMode.DISABLED": "DISABLED = 'disabled'",
+    "DomainMode.ENABLED": "ENABLED = 'enabled'",
+    "DomainMode.RESTRICTED": "RESTRICTED = 'restricted'",
+    "FilesystemOperation": "class FilesystemOperation(_StringOption)",
+    "FilesystemOperation.DENY": "DENY = 'deny'",
+    "FilesystemOperation.MAP_EXECUTABLE": "MAP_EXECUTABLE = 'map-executable'",
+    "FilesystemOperation.READ": "READ = 'read'",
+    "FilesystemOperation.WRITE": "WRITE = 'write'",
+    "LaunchRequest.current": "def current(self) -> PolicyReview",
+    "LaunchRequest.current_route": "def current_route(self) -> cageforge.NetworkRoute",
+    "LaunchRequest.filesystem": "def filesystem(self) -> builtins.list[tuple[builtins.str, builtins.str]]",
+    "LaunchRequest.network": "def network(self) -> builtins.list[builtins.str]",
+    "LaunchRequest.proposed": "def proposed(self) -> PolicyReview",
+    "LaunchRequest.proposed_route": "def proposed_route(self) -> cageforge.NetworkRoute",
+    "LaunchRequest.review_json": "def review_json(self) -> builtins.str",
+    "LaunchRequest.scopes": "def scopes(self) -> builtins.list[cageforge.PermissionScope]",
+    "LaunchRequest.target": "def target(self) -> cageforge.RequestTarget",
+    "NetworkMode": "class NetworkMode(_StringOption)",
+    "NetworkMode.DISABLED": "DISABLED = 'disabled'",
+    "NetworkMode.ENABLED": "ENABLED = 'enabled'",
+    "NetworkMode.EXTERNAL": "EXTERNAL = 'external'",
+    "NetworkRoute": "class NetworkRoute(_StringOption)",
+    "NetworkRoute.DIRECT": "DIRECT = 'direct'",
+    "NetworkRoute.EXTERNAL": "EXTERNAL = 'external'",
+    "NetworkRoute.OFFLINE": "OFFLINE = 'offline'",
+    "NetworkRoute.PROXY": "PROXY = 'proxy'",
+    "PermissionRequest.digest": "def digest(self) -> builtins.str",
+    "PermissionRequest.filesystem": "def filesystem(self) -> builtins.list[tuple[builtins.str, builtins.str]]",
+    "PermissionRequest.json": "def json(self) -> builtins.str",
+    "PermissionRequest.network": "def network(self) -> builtins.list[builtins.str]",
+    "PermissionRequest.platform": "def platform(self) -> builtins.str",
+    "PermissionRequest.tool_id": "def tool_id(self) -> builtins.str",
+    "PermissionRequest.tool_version": "def tool_version(self) -> builtins.str",
+    "PermissionScope": "class PermissionScope(_StringOption)",
+    "PermissionScope.LAUNCH": "LAUNCH = 'launch'",
+    "PermissionScope.PERSISTENT": "PERSISTENT = 'persistent'",
+    "PermissionScope.SESSION": "SESSION = 'session'",
+    "PermissionSet": "@typing.final class PermissionSet()",
+    "PermissionSet.filesystem": "@property def filesystem(self) -> builtins.list[tuple[cageforge.FilesystemOperation, pathlib.Path]]",
+    "PermissionSet.network": "@property def network(self) -> builtins.list[builtins.str]",
+    "PermissionSet.programs": "@property def programs(self) -> builtins.list[builtins.str]",
+    "PolicyReview": "@typing.final class PolicyReview()",
+    "PolicyReview.domain_mode": "@property def domain_mode(self) -> cageforge.DomainMode",
+    "PolicyReview.domains": "@property def domains(self) -> builtins.list[tuple[builtins.str, cageforge.DomainAccess]]",
+    "PolicyReview.network_mode": "@property def network_mode(self) -> cageforge.NetworkMode",
+    "PolicyReview.permissions": "@property def permissions(self) -> PermissionSet",
+    "RequestTarget": "class RequestTarget(_StringOption)",
+    "RequestTarget.COMMAND": "COMMAND = 'command'",
+    "RequestTarget.FUTURE_COMMANDS": "FUTURE_COMMANDS = 'future-commands'",
+    "SessionRequest.current": "def current(self) -> PolicyReview",
+    "SessionRequest.current_route": "def current_route(self) -> cageforge.NetworkRoute",
+    "SessionRequest.filesystem": "def filesystem(self) -> builtins.list[tuple[builtins.str, builtins.str]]",
+    "SessionRequest.network": "def network(self) -> builtins.list[builtins.str]",
+    "SessionRequest.proposed": "def proposed(self) -> PolicyReview",
+    "SessionRequest.proposed_route": "def proposed_route(self) -> cageforge.NetworkRoute",
+    "SessionRequest.review_json": "def review_json(self) -> builtins.str",
+    "SessionRequest.scopes": "def scopes(self) -> builtins.list[cageforge.PermissionScope]",
+    "SessionRequest.target": "def target(self) -> cageforge.RequestTarget"
+  },
+  "request.narrow": {
+    "LaunchRequest.narrow": "def narrow(self, filesystem: typing.Sequence[tuple[builtins.str, builtins.str | os.PathLike[str] | pathlib.Path]], network: typing.Sequence[builtins.str]) -> LaunchRequest",
+    "SessionRequest.narrow": "def narrow(self, filesystem: typing.Sequence[tuple[builtins.str, builtins.str | os.PathLike[str] | pathlib.Path]], network: typing.Sequence[builtins.str]) -> SessionRequest"
+  },
+  "grant.approve": {
+    "LaunchGrant": "@typing.final class LaunchGrant()",
+    "LaunchGrant.scope": "def scope(self) -> cageforge.PermissionScope",
+    "PermissionApprover": "class PermissionApprover()",
+    "PermissionApprover.approve": "@overload def approve(self, request: LaunchRequest, scope: PermissionScope) -> LaunchGrant | @overload def approve(self, request: SessionRequest, scope: PermissionScope) -> SessionGrant | @overload def approve(self, request: PermissionRequest, scope: PermissionScope) -> PermissionGrant | def approve(self, request: LaunchRequest | SessionRequest | PermissionRequest, scope: PermissionScope) -> LaunchGrant | SessionGrant | PermissionGrant",
+    "PermissionGrant": "@typing.final class PermissionGrant()",
+    "PermissionGrant.request_digest": "def request_digest(self) -> builtins.str",
+    "PermissionGrant.scope": "def scope(self) -> cageforge.PermissionScope"
+  },
+  "grant.expiry": {
+    "LaunchGrant.expires_at": "def expires_at(self) -> typing.Optional[builtins.int]",
+    "LaunchRequest.with_expiry": "def with_expiry(self, expires_at: builtins.int) -> LaunchRequest",
+    "PermissionGrant.expires_at": "def expires_at(self) -> typing.Optional[builtins.int]",
+    "SessionRequest.with_expiry": "def with_expiry(self, expires_at: builtins.int) -> SessionRequest"
+  },
+  "grant.authorize": {
+    "LaunchRequest.run": "def run(self, grant: LaunchGrant, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path]=None) -> Output",
+    "LaunchRequest.spawn": "def spawn(self, grant: LaunchGrant, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path]=None) -> SandboxProcess"
+  },
+  "store.open": {
+    "LaunchRequest.can_remember": "def can_remember(self) -> builtins.bool",
+    "PermissionStore": "class PermissionStore()",
+    "PermissionStore.__init__": "def __init__(self, path: str | Path) -> None",
+    "PermissionStore.get": "@overload def get(self, request: LaunchRequest) -> LaunchGrant | None | @overload def get(self, request: PermissionRequest) -> PermissionGrant | None | def get(self, request: LaunchRequest | PermissionRequest) -> LaunchGrant | PermissionGrant | None",
+    "PermissionStore.open": "@classmethod def open(cls, path: str | Path) -> PermissionStore",
+    "PermissionStore.path": "def path(self) -> Path",
+    "PermissionStore.put": "@overload def put(self, grant: LaunchGrant, request: LaunchRequest) -> None | @overload def put(self, grant: PermissionGrant, request: PermissionRequest) -> None | def put(self, grant: LaunchGrant | PermissionGrant, request: LaunchRequest | PermissionRequest) -> None"
+  },
+  "store.list": {
+    "GrantId": "@typing.final class GrantId()",
+    "GrantId.__str__": "def __str__(self) -> builtins.str",
+    "GrantId.from_hex": "@staticmethod def from_hex(value: builtins.str) -> GrantId",
+    "GrantId.hex": "def hex(self) -> builtins.str",
+    "GrantPage": "@typing.final class GrantPage()",
+    "GrantPage.entries": "@property def entries(self) -> builtins.list[GrantSummary]",
+    "GrantPage.next_cursor": "@property def next_cursor(self) -> typing.Optional[GrantPageCursor]",
+    "GrantPageCursor": "@typing.final class GrantPageCursor()",
+    "GrantPageCursor.from_token": "@staticmethod def from_token(value: builtins.str) -> GrantPageCursor",
+    "GrantPageCursor.token": "def token(self) -> builtins.str",
+    "GrantSummary": "@typing.final class GrantSummary()",
+    "GrantSummary.architecture": "@property def architecture(self) -> builtins.str",
+    "GrantSummary.expires_at": "@property def expires_at(self) -> typing.Optional[builtins.int]",
+    "GrantSummary.id": "@property def id(self) -> GrantId",
+    "GrantSummary.issued_at": "@property def issued_at(self) -> builtins.int",
+    "GrantSummary.platform": "@property def platform(self) -> builtins.str",
+    "GrantSummary.scope": "@property def scope(self) -> cageforge.PermissionScope",
+    "GrantSummary.tool_id": "@property def tool_id(self) -> builtins.str",
+    "GrantSummary.tool_version": "@property def tool_version(self) -> builtins.str",
+    "LaunchRequest.grant_id": "def grant_id(self) -> GrantId",
+    "PermissionRequest.grant_id": "def grant_id(self) -> GrantId",
+    "PermissionStore.list_page": "def list_page(self, page_size: int=50, cursor: GrantPageCursor | None=None) -> GrantPage"
+  },
+  "store.revoke": {
+    "PermissionStore.revoke": "def revoke(self, id: GrantId) -> RevokeResult",
+    "PermissionStore.revoke_all": "def revoke_all(self) -> None",
+    "RevokeResult": "@typing.final class RevokeResult()",
+    "RevokeResult.__str__": "def __str__(self) -> builtins.str",
+    "RevokeResult.value": "def value(self) -> builtins.str"
+  },
+  "store.owner": {
+    "OwnerDirectoryPolicy": "@typing.final class OwnerDirectoryPolicy()",
+    "OwnerDirectoryPolicy.EXCLUSIVE_ACCESS": "EXCLUSIVE_ACCESS: typing.ClassVar[OwnerDirectoryPolicy]",
+    "OwnerDirectoryPolicy.EXCLUSIVE_WRITE": "EXCLUSIVE_WRITE: typing.ClassVar[OwnerDirectoryPolicy]",
+    "verify_owner_directory": "def verify_owner_directory(path: builtins.str | os.PathLike[str] | pathlib.Path, policy: OwnerDirectoryPolicy) -> None"
+  },
+  "child.wait": {
+    "SandboxProcess.try_wait": "def try_wait(self) -> typing.Optional[ProcessResult]",
+    "SandboxProcess.wait": "def wait(self) -> ProcessResult",
+    "SandboxProcess.wait_for": "def wait_for(self) -> ProcessResult",
+    "SandboxProcess.wait_timeout": "def wait_timeout(self, timeout_ms: builtins.int) -> typing.Optional[ProcessResult]"
+  },
+  "child.kill": {
+    "SandboxProcess.kill": "def kill(self) -> None"
+  },
+  "child.streams": {
+    "SandboxProcess.close_stdin": "def close_stdin(self) -> None",
+    "SandboxProcess.has_stderr": "def has_stderr(self) -> builtins.bool",
+    "SandboxProcess.has_stdin": "def has_stdin(self) -> builtins.bool",
+    "SandboxProcess.has_stdout": "def has_stdout(self) -> builtins.bool",
+    "SandboxProcess.read_stderr": "def read_stderr(self, size: builtins.int) -> bytes",
+    "SandboxProcess.read_stdout": "def read_stdout(self, size: builtins.int) -> bytes",
+    "SandboxProcess.write_stdin": "def write_stdin(self, data: typing.Sequence[builtins.int]) -> builtins.int"
+  },
+  "child.close": {
+    "SandboxProcess.__enter__": "def __enter__(self) -> SandboxProcess",
+    "SandboxProcess.__exit__": "def __exit__(self, _ty: typing.Optional[typing.Any], _value: typing.Optional[typing.Any], _traceback: typing.Optional[typing.Any]) -> builtins.bool",
+    "SandboxProcess.close": "def close(self) -> None"
+  },
+  "child.cancel": {
+    "wait_for_async": "async def wait_for_async(process: SandboxProcess) -> ProcessResult"
+  },
+  "diagnostics.errors": {
+    "CageforgeConfigurationError": "class CageforgeConfigurationError(CageforgeError)",
+    "CageforgeConfigurationError.column": "column: typing.Optional[builtins.int]",
+    "CageforgeConfigurationError.command": "command: typing.Optional[builtins.str]",
+    "CageforgeConfigurationError.config_path": "config_path: typing.Optional[builtins.str]",
+    "CageforgeConfigurationError.line": "line: typing.Optional[builtins.int]",
+    "CageforgeConfigurationError.platform": "platform: typing.Optional[builtins.str]",
+    "CageforgeConfigurationError.profile": "profile: typing.Optional[builtins.str]",
+    "CageforgeError": "class CageforgeError(builtins.Exception)",
+    "CageforgeError.category": "category: typing.Optional[builtins.str]",
+    "CageforgeError.code": "code: typing.Optional[builtins.str]",
+    "CageforgeError.diagnostic_json": "diagnostic_json: typing.Optional[builtins.str]",
+    "CageforgeError.field": "field: typing.Optional[builtins.str]",
+    "CageforgeError.hint": "hint: typing.Optional[builtins.str]",
+    "CageforgeError.stage": "stage: typing.Optional[builtins.str]",
+    "CageforgeEscalationError": "class CageforgeEscalationError(CageforgePermissionError)",
+    "CageforgeGrantNotFoundError": "class CageforgeGrantNotFoundError(CageforgeStoreError)",
+    "CageforgeInitializationError": "class CageforgeInitializationError(CageforgeError)",
+    "CageforgeInvalidCursorError": "class CageforgeInvalidCursorError(CageforgeStoreError)",
+    "CageforgeInvalidGrantIdError": "class CageforgeInvalidGrantIdError(CageforgeStoreError)",
+    "CageforgeInvalidPageSizeError": "class CageforgeInvalidPageSizeError(CageforgeStoreError)",
+    "CageforgeLaunchError": "class CageforgeLaunchError(CageforgeError)",
+    "CageforgeLaunchError.column": "column: typing.Optional[builtins.int]",
+    "CageforgeLaunchError.command": "command: typing.Optional[builtins.str]",
+    "CageforgeLaunchError.config_path": "config_path: typing.Optional[builtins.str]",
+    "CageforgeLaunchError.line": "line: typing.Optional[builtins.int]",
+    "CageforgeLaunchError.platform": "platform: typing.Optional[builtins.str]",
+    "CageforgeLaunchError.profile": "profile: typing.Optional[builtins.str]",
+    "CageforgeListingSnapshotExpiredError": "class CageforgeListingSnapshotExpiredError(CageforgeStoreError)",
+    "CageforgeOwnerDirectoryError": "class CageforgeOwnerDirectoryError(CageforgePermissionError)",
+    "CageforgePermissionError": "class CageforgePermissionError(CageforgeError)",
+    "CageforgeProcessError": "class CageforgeProcessError(CageforgeError)",
+    "CageforgeStoreError": "class CageforgeStoreError(CageforgePermissionError)",
+    "CageforgeStoreFormatError": "class CageforgeStoreFormatError(CageforgeStoreError)",
+    "CageforgeStoreLockedError": "class CageforgeStoreLockedError(CageforgeStoreError)",
+    "CageforgeStorePathError": "class CageforgeStorePathError(CageforgeStoreError)",
+    "CageforgeStoreReadError": "class CageforgeStoreReadError(CageforgeStoreError)",
+    "CageforgeStoreWriteError": "class CageforgeStoreWriteError(CageforgeStoreError)",
+    "CageforgeStreamError": "class CageforgeStreamError(CageforgeError)",
+    "CageforgeWindowsSetupError": "class CageforgeWindowsSetupError(CageforgeError)",
+    "LaunchWarning": "@typing.final class LaunchWarning()",
+    "LaunchWarning.code": "@property def code(self) -> builtins.str",
+    "LaunchWarning.message": "@property def message(self) -> builtins.str",
+    "SandboxProcess.warnings": "@property def warnings(self) -> builtins.list[LaunchWarning]",
+    "UnsupportedPlatformError": "class UnsupportedPlatformError(CageforgeError)"
+  },
+  "diagnostics.trace": {
+    "Cageforge.trace_support_json": "@staticmethod def trace_support_json() -> builtins.str"
+  },
+  "helpers.status": {
+    "Cageforge.native_target": "@staticmethod def native_target() -> builtins.str",
+    "HelperManager.has_embedded": "def has_embedded(self) -> builtins.bool",
+    "HelperManager.release_manifest": "def release_manifest(self) -> typing.Optional[bytes]",
+    "HelperManager.release_url": "def release_url(self) -> builtins.str",
+    "HelperManager.status": "def status(self) -> HelperStatus",
+    "HelperManager.validate": "def validate(self, helpers: NativeHelpers) -> None",
+    "HelperManager.verify": "def verify(self) -> None",
+    "HelperManager.verify_release_file": "def verify_release_file(self, name: builtins.str, sha256: builtins.str) -> None",
+    "HelperSource": "class HelperSource(_StringOption)",
+    "HelperSource.BUILT": "BUILT = 'built'",
+    "HelperSource.CUSTOM": "CUSTOM = 'custom'",
+    "HelperSource.DOWNLOADED": "DOWNLOADED = 'downloaded'",
+    "HelperSource.EMBEDDED": "EMBEDDED = 'embedded'",
+    "HelperStatus": "@typing.final class HelperStatus()",
+    "HelperStatus.directory": "@property def directory(self) -> pathlib.Path",
+    "HelperStatus.verified": "@property def verified(self) -> typing.Optional[NativeHelpers]",
+    "NativeHelpers": "@typing.final class NativeHelpers()",
+    "NativeHelpers.check_digest": "def check_digest(self, name: builtins.str, digest: builtins.str) -> None",
+    "NativeHelpers.directory": "@property def directory(self) -> pathlib.Path",
+    "NativeHelpers.files": "@property def files(self) -> builtins.list[tuple[builtins.str, builtins.str]]",
+    "NativeHelpers.manifest": "def manifest(self) -> bytes",
+    "NativeHelpers.source": "@property def source(self) -> cageforge.HelperSource",
+    "NativeHelpers.target": "@property def target(self) -> builtins.str",
+    "NativeHelpers.verified_bytes": "def verified_bytes(self, name: builtins.str) -> bytes",
+    "NativeHelpers.verify": "def verify(self) -> None",
+    "NativeHelpers.version": "@property def version(self) -> builtins.str",
+    "native_target": "def native_target() -> builtins.str"
+  },
+  "helpers.prepare": {
+    "Cageforge.helpers": "@staticmethod def helpers() -> HelperManager",
+    "Cageforge.packaged_helpers": "@staticmethod def packaged_helpers() -> NativeHelpers",
+    "HelperManager": "@typing.final class HelperManager()",
+    "HelperManager.automatic": "def automatic(self) -> typing.Optional[NativeHelpers]",
+    "HelperManager.build_from_source": "def build_from_source(self) -> NativeHelpers",
+    "HelperManager.directory": "def directory(self, path: builtins.str | os.PathLike[str] | pathlib.Path) -> HelperManager",
+    "HelperManager.download": "def download(self) -> NativeHelpers",
+    "HelperManager.embedded": "def embedded(self) -> NativeHelpers",
+    "HelperManager.prepare": "def prepare(self) -> NativeHelpers",
+    "HelperManager.remove": "def remove(self) -> None",
+    "HelperManager.replace": "def replace(self) -> HelperManager",
+    "HelperManager.resolve": "def resolve(self) -> NativeHelpers",
+    "HelperManager.source": "def source(self, path: builtins.str | os.PathLike[str] | pathlib.Path) -> HelperManager",
+    "HelperManager.trusted_manifest": "def trusted_manifest(self, data: bytes) -> HelperManager",
+    "HelperManager.trusted_manifest_file": "def trusted_manifest_file(self, path: builtins.str | os.PathLike[str] | pathlib.Path) -> HelperManager",
+    "SandboxBuilder.helpers": "def helpers(self, helpers: NativeHelpers) -> SandboxBuilder"
+  },
+  "windows.setup.install": {
+    "WindowsSetup.install": "@staticmethod def install(*, backend: builtins.str=...) -> None"
+  },
+  "windows.setup.uninstall": {
+    "WindowsSetup.prune": "@staticmethod def prune(*, project: typing.Optional[builtins.str]=None, all: builtins.bool=..., dry_run: builtins.bool=...) -> tuple[builtins.int, builtins.int]",
+    "WindowsSetup.uninstall": "@staticmethod def uninstall() -> None"
+  },
+  "windows.setup.status": {
+    "WindowsBackend": "class WindowsBackend(_StringOption)",
+    "WindowsBackend.ACL": "ACL = 'acl'",
+    "WindowsBackend.AUTO": "AUTO = 'auto'",
+    "WindowsBackend.MXC": "MXC = 'mxc'",
+    "WindowsSetup": "@typing.final class WindowsSetup()",
+    "WindowsSetup.is_supported": "@staticmethod def is_supported() -> builtins.bool",
+    "WindowsSetup.stats": "@staticmethod def stats() -> tuple[builtins.int, builtins.int, builtins.bool, builtins.list[tuple[builtins.str, pathlib.Path, builtins.int]]]",
+    "WindowsSetup.status": "@staticmethod def status(*, backend: builtins.str=..., uses_proxy: builtins.bool=...) -> WindowsSetupStatus",
+    "WindowsSetup.verify": "@staticmethod def verify() -> None",
+    "WindowsSetupStatus": "@typing.final class WindowsSetupStatus()",
+    "WindowsSetupStatus.hint": "@property def hint(self) -> typing.Optional[builtins.str]",
+    "WindowsSetupStatus.install_target": "@property def install_target(self) -> typing.Optional[builtins.str]",
+    "WindowsSetupStatus.installed_backends": "@property def installed_backends(self) -> builtins.list[builtins.str]",
+    "WindowsSetupStatus.requires_setup": "@property def requires_setup(self) -> builtins.bool",
+    "WindowsSetupStatus.selected_backend": "@property def selected_backend(self) -> builtins.str",
+    "WindowsSetupStatus.stale_reason": "@property def stale_reason(self) -> typing.Optional[builtins.str]",
+    "WindowsSetupStatus.state": "@property def state(self) -> builtins.str"
+  },
+  "platform.ipc": {
+    "LocalIpcEndpoint": "@typing.final class LocalIpcEndpoint()",
+    "LocalIpcEndpoint.kind": "@property def kind(self) -> builtins.str",
+    "LocalIpcEndpoint.value": "@property def value(self) -> builtins.str",
+    "PermissionRequest.local_ipc": "def local_ipc(self) -> builtins.list[LocalIpcEndpoint]",
+    "SandboxBuilder.windows_os_pipes": "def windows_os_pipes(self) -> SandboxBuilder",
+    "SandboxBuilder.windows_os_sockets": "def windows_os_sockets(self) -> SandboxBuilder"
+  },
+  "adapter.resources": {
+    "Cageforge.__enter__": "def __enter__(self) -> Cageforge",
+    "Cageforge.__exit__": "def __exit__(self, _ty: typing.Optional[typing.Any], _value: typing.Optional[typing.Any], _traceback: typing.Optional[typing.Any]) -> builtins.bool",
+    "Cageforge.close": "def close(self) -> None",
+    "PermissionGrant.__enter__": "def __enter__(self) -> PermissionGrant",
+    "PermissionGrant.__exit__": "def __exit__(self, _ty: typing.Optional[typing.Any], _value: typing.Optional[typing.Any], _traceback: typing.Optional[typing.Any]) -> builtins.bool",
+    "PermissionGrant.close": "def close(self) -> None",
+    "PermissionRequest.__enter__": "def __enter__(self) -> PermissionRequest",
+    "PermissionRequest.__exit__": "def __exit__(self, _ty: typing.Optional[typing.Any], _value: typing.Optional[typing.Any], _traceback: typing.Optional[typing.Any]) -> builtins.bool",
+    "PermissionRequest.close": "def close(self) -> None",
+    "PermissionStore.__enter__": "def __enter__(self) -> Self",
+    "PermissionStore.__exit__": "def __exit__(self, exc_type: type[BaseException] | None, error: BaseException | None, traceback: TracebackType | None) -> None",
+    "PermissionStore.close": "def close(self) -> None"
+  }
+}

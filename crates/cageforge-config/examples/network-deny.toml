@@ -1,0 +1,26 @@
+default_profile = "client"
+
+[profiles.client.filesystem]
+system = "standard"
+
+[profiles.client.network]
+mode = "enabled"
+domain_mode = "restricted"
+local_network_access = "deny"
+domains = [
+  { pattern = "**.example.com", access = "allow" },
+  { pattern = "private.example.com:443", access = "deny" },
+]
+
+[profiles.client.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+
+[profiles.client.platforms.windows.network]
+unix_socket_mode = "enabled"
+
+[profiles.client.command]
+program = "/usr/bin/curl"
+args = ["--version"]
+
+[profiles.client.platforms.windows.command]
+program = 'C:\Windows\System32\curl.exe'

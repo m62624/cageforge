@@ -100,13 +100,9 @@ The remaining OS-specific behavior stays below the policy boundary. Codex's
 product-specific `.agents` and `.codex` names are not copied into the public
 API; callers can add generic protected relative paths when they need them.
 
-These are design inputs for the current `cageforge-config`,
-`cageforge-command`, `cageforge-policy-compose`, `cageforge-backend-api`, and
-native backend crates. The portable command intent
-boundary is now implemented in `cageforge-command`; it remains free of
-operating-system and process-launch dependencies. None of these details
-justify adding operating-system or process-launch dependencies to
-`cageforge-policy`.
+[Command intent](0008-command-model.md) belongs to `cageforge-command`.
+Keep operating-system enforcement and process launch out of the policy
+and command crates.
 
 ## Integration boundaries
 
@@ -121,11 +117,11 @@ The profile resolver may provide an ergonomic Cageforge preset, but it must
 resolve to the same canonical policy model and must not preserve Codex field
 names or legacy serialization.
 
-The requested profile and the effective backend policy are separate stages.
-Profile inheritance may express an explicit requested override, but capability
-intersection in `cageforge-policy-compose` is monotonic and may only narrow
-filesystem, network, roots, and environment access. Mandatory `.git` protection
-survives both stages.
+Profile inheritance builds a request and retains every selected owner
+limit. The host can add independent limits. [Policy composition](0010-policy-composition.md)
+intersects them for filesystem access, network access, local IPC, workspace
+roots and the environment. An approval changes the request within these
+limits. Mandatory `.git` protection survives both stages.
 
 The following Codex-specific concerns remain outside the policy crate:
 

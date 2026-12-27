@@ -1,0 +1,776 @@
+{
+  "sandbox.build": {
+    "kind": "configuration",
+    "rust": [
+      "Sandbox.builder",
+      "SandboxBuilder.build",
+      "SandboxBuilder.composition",
+      "Cageforge.builder",
+      "SandboxBuilder.build_with",
+      "SandboxBuilder.approval",
+      "SandboxBuilder.approval_config",
+      "cageforge_policy_compose::CompositionRequest.new",
+      "cageforge_policy_compose::CompositionRequest.policy",
+      "cageforge_policy_compose::CompositionRequest.ceiling",
+      "cageforge_policy_compose::CompositionRequest.environment",
+      "cageforge_policy_compose::CompositionRequest.external_owner",
+      "cageforge_policy_compose::CompositionRequest.workspace_roots"
+    ],
+    "inputs": "policy, optional host context",
+    "default": "standard system reads, no project",
+    "result": "Sandbox",
+    "errors": "invalid policy",
+    "test": "embedded_runtime"
+  },
+  "config.load": {
+    "kind": "configuration",
+    "rust": [
+      "Cageforge.from_toml",
+      "Cageforge.from_file",
+      "ProfileFile.profile",
+      "ProfileFile.default_profile",
+      "ProfileFile.with_base",
+      "ProfileFile",
+      "ProfileFile.config",
+      "Sandbox.from_profile",
+      "cageforge_config::Config.base_directory",
+      "cageforge_config::ResolvedProfile.requires_base"
+    ],
+    "inputs": "document, optional base and profile",
+    "default": "default_profile",
+    "result": "bound policy",
+    "errors": "missing base, unknown profile",
+    "test": "profile"
+  },
+  "config.review": {
+    "kind": "configuration",
+    "rust": [
+      "Sandbox.explain",
+      "Session.explain",
+      "LaunchPlan.explain",
+      "cageforge_config::Config.profile_descriptions",
+      "LaunchPlan.ceiling_sources",
+      "LaunchPlan.context",
+      "LaunchPlan.network_route",
+      "LaunchPlan.policy",
+      "Sandbox.network_route",
+      "NetworkRoute",
+      "NetworkRoute.Direct",
+      "NetworkRoute.External",
+      "NetworkRoute.Offline",
+      "NetworkRoute.Proxy",
+      "NetworkRoute.as_str"
+    ],
+    "inputs": "resolved profile",
+    "default": "selected platform",
+    "result": "effective policy, no process",
+    "errors": "closed session",
+    "test": "profile"
+  },
+  "config.validate": {
+    "kind": "configuration",
+    "rust": [
+      "ProfileInputs.resolve",
+      "LaunchPlan.effective_policy",
+      "cageforge_config::Config.resolve",
+      "ConfigSchemaError",
+      "GatewayConfigDiagnosticMetadata"
+    ],
+    "inputs": "TOML and context",
+    "default": "no launch",
+    "result": "validated inputs",
+    "errors": "invalid value or combination",
+    "test": "gateway-timeout",
+    "toml": "network-gateway.toml"
+  },
+  "policy.paths": {
+    "kind": "configuration",
+    "rust": [
+      "SandboxBuilder.path",
+      "SandboxBuilder.paths",
+      "SandboxBuilder.system",
+      "SandboxBuilder.temp",
+      "Command.path",
+      "Command.paths",
+      "Command.system",
+      "Command.temp"
+    ],
+    "inputs": "paths, access",
+    "default": "deny outside explicit roots",
+    "result": "filesystem policy",
+    "errors": "root or system write",
+    "test": "permission_ceiling"
+  },
+  "policy.network": {
+    "kind": "configuration",
+    "rust": [
+      "SandboxBuilder.net",
+      "SandboxBuilder.offline",
+      "Command.net"
+    ],
+    "inputs": "host and access",
+    "default": "offline",
+    "result": "IP and domain rules",
+    "errors": "invalid endpoint",
+    "test": "network",
+    "toml": "network-deny.toml"
+  },
+  "policy.ceiling": {
+    "kind": "configuration",
+    "rust": [
+      "SandboxBuilder.ceiling",
+      "Sandbox.from_profile_with_ceiling",
+      "ProfileFile.with_ceiling",
+      "cageforge_policy_compose::PolicyCeiling.builder",
+      "CeilingSource",
+      "PolicyCeiling",
+      "PolicyCeilingBuilder",
+      "LoadPolicyCeiling",
+      "ProfileInputs.resolve_with_ceiling",
+      "PreflightPlan.from_policy_with_ceiling",
+      "cageforge_config::Config.ceiling_names",
+      "cageforge_config::Config.resolve_ceiling",
+      "cageforge_config::ResolvedProfile.ceiling",
+      "cageforge_config::ResolvedProfile.ceiling_names",
+      "cageforge_config::LoadPolicyCeiling",
+      "cageforge_config::LoadPolicyCeiling.from_file",
+      "cageforge_config::LoadPolicyCeiling.from_toml",
+      "cageforge_policy_compose::CeilingSource",
+      "cageforge_policy_compose::CeilingSource.base_directory",
+      "cageforge_policy_compose::CeilingSource.environment",
+      "cageforge_policy_compose::CeilingSource.filesystem",
+      "cageforge_policy_compose::CeilingSource.local_ipc",
+      "cageforge_policy_compose::CeilingSource.name",
+      "cageforge_policy_compose::CeilingSource.network",
+      "cageforge_policy_compose::PolicyCeiling",
+      "cageforge_policy_compose::PolicyCeiling.check_environment",
+      "cageforge_policy_compose::PolicyCeiling.check_temp",
+      "cageforge_policy_compose::PolicyCeiling.from_limits",
+      "cageforge_policy_compose::PolicyCeiling.intersect",
+      "cageforge_policy_compose::PolicyCeiling.intersection",
+      "cageforge_policy_compose::PolicyCeiling.resolve_system",
+      "cageforge_policy_compose::PolicyCeiling.sources",
+      "cageforge_policy_compose::PolicyCeiling.with_source",
+      "cageforge_policy_compose::PolicyCeilingBuilder",
+      "cageforge_policy_compose::PolicyCeilingBuilder.build",
+      "cageforge_policy_compose::PolicyCeilingBuilder.net",
+      "cageforge_policy_compose::PolicyCeilingBuilder.offline",
+      "cageforge_policy_compose::PolicyCeilingBuilder.path",
+      "cageforge_policy_compose::PolicyCeilingBuilder.paths",
+      "cageforge_policy_compose::PolicyCeilingBuilder.system",
+      "cageforge_policy_compose::PolicyCeilingBuilder.temp",
+      "cageforge_policy_compose::PolicyCeilingBuilder.windows_os_pipes",
+      "cageforge_policy_compose::PolicyCeilingBuilder.windows_os_sockets"
+    ],
+    "inputs": "host or profile limits",
+    "default": "no additional owner limit",
+    "result": "intersection",
+    "errors": "ceiling exceeded",
+    "test": "permission_ceiling",
+    "toml": "permission-ceiling-shared.toml"
+  },
+  "policy.environment": {
+    "kind": "configuration",
+    "rust": [
+      "SandboxBuilder.env",
+      "cageforge_command::EnvironmentSpec.with_var",
+      "cageforge_policy_compose::EffectiveSandbox.with_environment",
+      "cageforge_command::EnvironmentSpec.without_var"
+    ],
+    "inputs": "profile environment, optional overrides",
+    "default": "core",
+    "result": "environment filtered by owner",
+    "errors": "forbidden variable",
+    "test": "embedded_runtime",
+    "toml": "environment-limits.toml"
+  },
+  "session.start": {
+    "kind": "runtime",
+    "rust": [
+      "Sandbox.start"
+    ],
+    "inputs": "sandbox",
+    "default": "independent scope",
+    "result": "Session",
+    "errors": "backend unavailable",
+    "test": "session"
+  },
+  "session.idle": {
+    "kind": "runtime",
+    "rust": [
+      "Session.is_idle",
+      "Session.wait_idle"
+    ],
+    "inputs": "session, optional duration",
+    "default": "no automatic shutdown",
+    "result": "idle or still busy",
+    "errors": "closed backend",
+    "test": "session"
+  },
+  "session.shutdown": {
+    "kind": "runtime",
+    "rust": [
+      "Session.close",
+      "Session.shutdown"
+    ],
+    "inputs": "session, graceful deadline or force",
+    "default": "stop admission first",
+    "result": "closed session",
+    "errors": "close timeout permits retry",
+    "test": "close-retry"
+  },
+  "session.apply": {
+    "kind": "runtime",
+    "rust": [
+      "Session.apply"
+    ],
+    "inputs": "session grant",
+    "default": "next commands only",
+    "result": "published policy",
+    "errors": "stale or foreign grant",
+    "test": "permission_session"
+  },
+  "oneshot.start": {
+    "kind": "runtime",
+    "rust": [
+      "Sandbox.one_shot",
+      "OneShot.command",
+      "OneShot.plan",
+      "OneShot.template_command"
+    ],
+    "inputs": "sandbox",
+    "default": "single use",
+    "result": "OneShot",
+    "errors": "already consumed",
+    "test": "one_shot"
+  },
+  "command.arguments": {
+    "kind": "runtime",
+    "rust": [
+      "Sandbox.command",
+      "Session.command",
+      "Session.template_command",
+      "Command.arg",
+      "Command.args",
+      "Command.plan",
+      "Cageforge.command",
+      "Sandbox.plan",
+      "Sandbox.template",
+      "Session.plan"
+    ],
+    "inputs": "program and literal argv or template",
+    "default": "template arguments",
+    "result": "prepared invocation",
+    "errors": "NUL or missing program",
+    "test": "command-options"
+  },
+  "command.current_dir": {
+    "kind": "runtime",
+    "rust": [
+      "Command.current_dir",
+      "SandboxBuilder.current_dir"
+    ],
+    "inputs": "native path",
+    "default": "template cwd",
+    "result": "per-command directory",
+    "errors": "invalid directory",
+    "test": "command_options"
+  },
+  "command.env": {
+    "kind": "runtime",
+    "rust": [
+      "Command.env",
+      "Command.env_remove"
+    ],
+    "inputs": "name, optional value",
+    "default": "template environment",
+    "result": "per-command environment",
+    "errors": "invalid or forbidden key",
+    "test": "command_options"
+  },
+  "command.stdio": {
+    "kind": "runtime",
+    "rust": [
+      "Command.stdin",
+      "Command.stdout",
+      "Command.stderr",
+      "LaunchPlan.terminal"
+    ],
+    "inputs": "mode per stream",
+    "default": "template for spawn",
+    "result": "stream routing",
+    "errors": "capture or status conflict",
+    "test": "command-options",
+    "toml": "command-options.toml"
+  },
+  "command.timeout": {
+    "kind": "runtime",
+    "rust": [
+      "Command.timeout",
+      "Command.timeout_policy"
+    ],
+    "inputs": "whole milliseconds or explicit mode",
+    "default": "template timeout",
+    "result": "process deadline",
+    "errors": "zero or overflow",
+    "test": "timeout",
+    "toml": "command-options.toml"
+  },
+  "command.spawn": {
+    "kind": "runtime",
+    "rust": [
+      "Command.spawn"
+    ],
+    "inputs": "invocation",
+    "default": "prepared streams",
+    "result": "Child",
+    "errors": "launch failure",
+    "test": "permission_session"
+  },
+  "command.output": {
+    "kind": "runtime",
+    "rust": [
+      "Command.output",
+      "Output"
+    ],
+    "inputs": "invocation",
+    "default": "closed stdin, 1 MiB per output",
+    "result": "bytes, truncation, status and warnings",
+    "errors": "stream conflict",
+    "test": "command_options"
+  },
+  "command.status": {
+    "kind": "runtime",
+    "rust": [
+      "Command.status"
+    ],
+    "inputs": "invocation",
+    "default": "terminal streams",
+    "result": "exit status",
+    "errors": "pipe requires a reader",
+    "test": "command-options"
+  },
+  "request.build": {
+    "kind": "runtime",
+    "rust": [
+      "Session.request",
+      "Command.request",
+      "RequestBuilder.build",
+      "LaunchPlan.request"
+    ],
+    "inputs": "scope and changes",
+    "default": "no implicit approval",
+    "result": "immutable request",
+    "errors": "unsupported approval mode",
+    "test": "permission_launch"
+  },
+  "request.path": {
+    "kind": "runtime",
+    "rust": [
+      "RequestBuilder.path",
+      "RequestBuilder.paths"
+    ],
+    "inputs": "paths and access",
+    "default": "preserve unrelated paths",
+    "result": "proposed path change",
+    "errors": "conflict or ceiling",
+    "test": "permission_session"
+  },
+  "request.net": {
+    "kind": "runtime",
+    "rust": [
+      "RequestBuilder.net"
+    ],
+    "inputs": "domain with optional port, access",
+    "default": "keep other domains",
+    "result": "proposed domain change",
+    "errors": "ambiguous or forbidden rule",
+    "test": "network",
+    "toml": "network-deny.toml"
+  },
+  "request.offline": {
+    "kind": "runtime",
+    "rust": [
+      "RequestBuilder.offline"
+    ],
+    "inputs": "scope",
+    "default": "preserve IPC",
+    "result": "proposed offline mode",
+    "errors": "conflicting network rule",
+    "test": "network"
+  },
+  "request.reason": {
+    "kind": "runtime",
+    "rust": [
+      "RequestBuilder.reason",
+      "LaunchRequest.reason",
+      "SessionRequest.reason"
+    ],
+    "inputs": "optional text",
+    "default": "absent",
+    "result": "bounded review hint",
+    "errors": "invalid reason",
+    "test": "permission_launch"
+  },
+  "request.check": {
+    "kind": "runtime",
+    "rust": [
+      "LaunchRequest.check",
+      "SessionRequest.check",
+      "LaunchPlan.check"
+    ],
+    "inputs": "live request, native backend for launch",
+    "default": "no grant or process",
+    "result": "prepared or rejected",
+    "errors": "unsupported or stale request",
+    "test": "preflight-effective"
+  },
+  "review.changes": {
+    "kind": "runtime",
+    "rust": [
+      "LaunchRequest.changes",
+      "SessionRequest.changes",
+      "LaunchRequest.additional",
+      "LaunchRequest.revoked",
+      "SessionRequest.additional",
+      "SessionRequest.revoked",
+      "PermissionChange",
+      "PermissionChange.Path",
+      "PermissionChange.Domain",
+      "PermissionChange.Offline"
+    ],
+    "inputs": "pending request",
+    "default": "effective permissions",
+    "result": "additions and revocations",
+    "errors": "invalid target",
+    "test": "preflight-effective"
+  },
+  "review.policy": {
+    "kind": "runtime",
+    "rust": [
+      "LaunchRequest.review_json",
+      "SessionRequest.review_json",
+      "LaunchRequest.proposed_permissions",
+      "SessionRequest.proposed_permissions",
+      "LaunchRequest.current_permissions",
+      "SessionRequest.current_permissions",
+      "LaunchRequest.current_route",
+      "LaunchRequest.proposed_route",
+      "SessionRequest.current_route",
+      "SessionRequest.proposed_route",
+      "LaunchRequest.proposed_policy",
+      "SessionRequest.proposed_policy",
+      "LaunchRequest.command",
+      "LaunchRequest.policy",
+      "SessionRequest.policy"
+    ],
+    "inputs": "pending request",
+    "default": "redact values",
+    "result": "before and after review",
+    "errors": "invalid policy",
+    "test": "preflight-effective"
+  },
+  "request.narrow": {
+    "kind": "runtime",
+    "rust": [
+      "LaunchRequest.narrow",
+      "SessionRequest.narrow"
+    ],
+    "inputs": "approved subset",
+    "default": "retain restrictions",
+    "result": "new request",
+    "errors": "not a subset",
+    "test": "preflight-effective"
+  },
+  "grant.approve": {
+    "kind": "runtime",
+    "rust": [
+      "GrantAuthority.approve",
+      "LaunchRequest.scopes",
+      "SessionRequest.scopes",
+      "GrantAuthority.new",
+      "LaunchGrant.scope",
+      "LaunchRequest.can_remember"
+    ],
+    "inputs": "request and scope",
+    "default": "explicit host decision",
+    "result": "typed grant",
+    "errors": "scope mismatch or timeout",
+    "test": "permission_launch"
+  },
+  "grant.expiry": {
+    "kind": "runtime",
+    "rust": [
+      "LaunchRequest.with_expiry",
+      "LaunchGrant.expires_at",
+      "SessionRequest.with_expiry"
+    ],
+    "inputs": "Unix seconds",
+    "default": "no deadline",
+    "result": "earliest deadline",
+    "errors": "expired or extended deadline",
+    "test": "permission-lifetime"
+  },
+  "grant.authorize": {
+    "kind": "runtime",
+    "rust": [
+      "LaunchRequest.run",
+      "LaunchRequest.spawn"
+    ],
+    "inputs": "approved launch and grant",
+    "default": "single admission",
+    "result": "Output or Child",
+    "errors": "foreign or consumed grant",
+    "test": "permission_launch"
+  },
+  "store.open": {
+    "kind": "runtime",
+    "rust": [
+      "PermissionStore.open",
+      "PermissionStore.put",
+      "PermissionStore.get"
+    ],
+    "inputs": "owner path and exact request",
+    "default": "no automatic persistence",
+    "result": "saved grant or miss",
+    "errors": "invalid path or identity",
+    "test": "persistent_approval_keeps_secrets_out_of_storage_and_checks_revocation"
+  },
+  "store.list": {
+    "kind": "runtime",
+    "rust": [
+      "PermissionStore.list_page"
+    ],
+    "inputs": "page size and optional cursor",
+    "default": "first page",
+    "result": "grant summaries",
+    "errors": "expired snapshot",
+    "test": "persistent_approval_keeps_secrets_out_of_storage_and_checks_revocation"
+  },
+  "store.revoke": {
+    "kind": "runtime",
+    "rust": [
+      "PermissionStore.revoke",
+      "PermissionStore.revoke_all"
+    ],
+    "inputs": "decision id or all",
+    "default": "future lookups only",
+    "result": "revocation status",
+    "errors": "store unavailable",
+    "test": "persistent_approval_keeps_secrets_out_of_storage_and_checks_revocation"
+  },
+  "store.owner": {
+    "kind": "runtime",
+    "rust": [
+      "verify_owner_directory",
+      "open_owner_directory"
+    ],
+    "inputs": "trusted directory",
+    "default": "owner rules",
+    "result": "verified directory",
+    "errors": "invalid owner",
+    "test": "rejects_a_regular_file"
+  },
+  "child.wait": {
+    "kind": "runtime",
+    "rust": [
+      "cageforge_backend_api::SandboxChild.wait",
+      "cageforge_backend_api::SandboxChild.try_wait",
+      "cageforge_backend_api::SandboxChild.wait_timeout",
+      "cageforge_backend_api::SandboxChild.id",
+      "cageforge_backend_api::SandboxChild.warnings"
+    ],
+    "inputs": "child, optional duration",
+    "default": "wait for completion",
+    "result": "status or still active",
+    "errors": "process failure",
+    "test": "permission_session"
+  },
+  "child.kill": {
+    "kind": "runtime",
+    "rust": [
+      "cageforge_backend_api::SandboxChild.kill"
+    ],
+    "inputs": "child",
+    "default": "entire process tree",
+    "result": "confirmed termination",
+    "errors": "native cleanup failure",
+    "test": "close-retry"
+  },
+  "child.streams": {
+    "kind": "runtime",
+    "rust": [
+      "cageforge_backend_api::SandboxChild.stdin",
+      "cageforge_backend_api::SandboxChild.stdout",
+      "cageforge_backend_api::SandboxChild.stderr",
+      "cageforge_backend_api::SandboxChild.take_stdout",
+      "cageforge_backend_api::SandboxChild.take_stderr"
+    ],
+    "inputs": "child and stream",
+    "default": "configured routing",
+    "result": "bytes or no pipe",
+    "errors": "closed stream",
+    "test": "command-options"
+  },
+  "child.close": {
+    "kind": "runtime",
+    "rust": [
+      "cageforge_backend_api::SandboxChild.take_stdin",
+      "cageforge_backend_api::ChildStreams.close"
+    ],
+    "inputs": "owned pipe or child",
+    "default": "release ownership",
+    "result": "closed stream",
+    "errors": "I/O error",
+    "test": "close-retry"
+  },
+  "child.cancel": {
+    "kind": "adapter",
+    "rust": [
+      "cageforge_backend_api::SandboxChild.try_wait",
+      "cageforge_backend_api::SandboxChild.kill"
+    ],
+    "inputs": "async wait",
+    "default": "host controls cancellation",
+    "result": "cancelled wait or termination",
+    "errors": "process error",
+    "test": "close-retry"
+  },
+  "diagnostics.errors": {
+    "kind": "runtime",
+    "rust": [
+      "RunError.approval_diagnostic",
+      "DiagnosticReport",
+      "RunError.CeilingExceeded",
+      "RunError.IncompatibleStreams",
+      "RunError.InvalidTimeout",
+      "RunError.MissingBase",
+      "RuntimeInputError.Ceiling",
+      "cageforge_policy_compose::CompositionError.EnvironmentOverrideDenied",
+      "cageforge_policy_compose::CompositionError.PrivateTempDenied"
+    ],
+    "inputs": "failure",
+    "default": "no sensitive data",
+    "result": "typed stage and code",
+    "errors": "invalid diagnostic",
+    "test": "preflight-effective"
+  },
+  "diagnostics.trace": {
+    "kind": "runtime",
+    "rust": [
+      "TraceJournal.open",
+      "TraceJournal.finish",
+      "DiagnosticTraceSupport",
+      "TraceJournal.sink"
+    ],
+    "inputs": "optional journal",
+    "default": "disabled",
+    "result": "events and warnings",
+    "errors": "invalid journal path",
+    "test": "command-options"
+  },
+  "helpers.status": {
+    "kind": "runtime",
+    "rust": [
+      "Cageforge.helpers",
+      "cageforge_backend_api::HelperManager.status"
+    ],
+    "inputs": "target and optional directory",
+    "default": "read only",
+    "result": "missing or verified",
+    "errors": "checksum mismatch",
+    "test": "helpers"
+  },
+  "helpers.prepare": {
+    "kind": "runtime",
+    "rust": [
+      "cageforge_backend_api::HelperManager.embedded",
+      "cageforge_backend_api::HelperManager.download",
+      "cageforge_backend_api::HelperManager.prepare"
+    ],
+    "inputs": "source, explicit replacement",
+    "default": "embedded when available",
+    "result": "verified helpers",
+    "errors": "unsafe path or invalid digest",
+    "test": "helpers"
+  },
+  "windows.setup.status": {
+    "kind": "platform",
+    "rust": [
+      "cageforge_windows::WindowsSetup.status",
+      "cageforge_windows::WindowsSetup.stats",
+      "SandboxBuilder.windows_backend",
+      "LaunchPlan.windows_backend"
+    ],
+    "inputs": "target and network",
+    "default": "auto, read only",
+    "result": "ready, missing or stale",
+    "errors": "setup error",
+    "test": "windows_status",
+    "targets": [
+      "windows-acl",
+      "windows-mxc"
+    ]
+  },
+  "windows.setup.install": {
+    "kind": "platform",
+    "rust": [
+      "cageforge_windows::WindowsSetup.install",
+      "cageforge_windows::WindowsSetup.install_for",
+      "cageforge_windows::WindowsSetup.verify"
+    ],
+    "inputs": "target",
+    "default": "auto",
+    "result": "prepared components",
+    "errors": "unavailable backend or elevation",
+    "test": "windows_installation",
+    "targets": [
+      "windows-acl",
+      "windows-mxc"
+    ]
+  },
+  "windows.setup.uninstall": {
+    "kind": "platform",
+    "rust": [
+      "cageforge_windows::WindowsSetup.uninstall",
+      "cageforge_windows::WindowsSetup.prune"
+    ],
+    "inputs": "installation or selected project",
+    "default": "all installed backends for uninstall",
+    "result": "cleanup outcome",
+    "errors": "busy or incomplete cleanup",
+    "test": "windows_installation",
+    "targets": [
+      "windows-acl",
+      "windows-mxc"
+    ]
+  },
+  "platform.ipc": {
+    "kind": "configuration",
+    "rust": [
+      "SandboxBuilder.windows_os_pipes",
+      "SandboxBuilder.windows_os_sockets",
+      "Command.windows_os_pipes",
+      "Command.windows_os_sockets"
+    ],
+    "inputs": "local IPC policy",
+    "default": "restricted",
+    "result": "selected OS rules",
+    "errors": "unsupported combination",
+    "test": "platform-targets-windows.toml",
+    "toml": "platform-targets-windows.toml"
+  },
+  "adapter.resources": {
+    "kind": "adapter",
+    "rust": [
+      "Child",
+      "Session.shutdown",
+      "SharedChild"
+    ],
+    "inputs": "owned handle",
+    "default": "close once",
+    "result": "released resource",
+    "errors": "closed handle",
+    "test": "close-retry"
+  }
+}

@@ -1,5 +1,14 @@
 # These resources are embedded verbatim. Keep their bytes independent of checkout OS.
-crates/cageforge-config/examples/*.toml text eol=lf
+crates/cageforge-config/examples/**/*.toml text eol=lf
+crates/cageforge/examples/**/*.rs text eol=lf
+# Native evidence verifies these files across Windows and Unix checkouts.
+ci/api/** text eol=lf
+ci/bindings/** text eol=lf
+ci/cli/config-fields.json text eol=lf
+crates/bindings/**/README.md text eol=lf
+crates/bindings/**/*.py text eol=lf
+crates/bindings/**/*.java text eol=lf
+crates/bindings/**/*.kt text eol=lf
 crates/cageforge-bwrap/assets/config.h.in text eol=lf
 crates/cageforge-cli/assets/**/*.txt text eol=lf
 crates/cageforge-cli/assets/*.toml text eol=lf

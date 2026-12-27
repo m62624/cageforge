@@ -2,6 +2,8 @@
 
 //! Preflight preparation shared by the facade and language adapters.
 
+mod permissions;
+
 use crate::PreflightError;
 use cageforge_command::EnvironmentSpec;
 use cageforge_permissions::{
@@ -14,6 +16,7 @@ use cageforge_policy::{
     PathSelector, SandboxPolicy, UnixSocketMode,
 };
 use cageforge_policy_compose::{CompositionRequest, EffectiveSandbox, PolicyCeiling, compose};
+pub(crate) use permissions::resolved_permissions;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -102,7 +105,7 @@ impl PreflightPlan {
         effective: EffectiveSandbox,
         identity: PreflightIdentity,
     ) -> Result<Self, PreflightError> {
-        let capabilities = permission_set(policy, context)?;
+        let capabilities = resolved_permissions(policy, context, &effective)?;
         let request = PermissionRequest::new(
             identity.tool_id,
             identity.tool_version,
@@ -687,6 +690,29 @@ fn narrow_filesystem(
                     narrowed = narrowed
                         .with_additional_protected_relative_path(path.clone())
                         .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
+                }
+            }
+            // Removing a read rule under a writable parent could reveal
+            // the broader rule. Verify every boundary of the original policy.
+            for rule in original.entries() {
+                let FilesystemTarget::Scope(selector) = rule.target() else {
+                    continue;
+                };
+                for boundary in std::iter::once(selector).chain(rule.read_only_subpaths()) {
+                    for path in boundary.resolve(context) {
+                        let decision = |policy: &FilesystemPolicy| {
+                            policy
+                                .access_for_path(&path, context)
+                                .map_err(|error| PreflightError::Narrowing(error.to_string()))
+                        };
+                        if decision(&narrowed)? == crate::FilesystemDecision::Write
+                            && decision(original)? != crate::FilesystemDecision::Write
+                        {
+                            return Err(PreflightError::Narrowing(
+                                "keep read-only exclusions below writable paths".to_owned(),
+                            ));
+                        }
+                    }
                 }
             }
             Ok(narrowed)

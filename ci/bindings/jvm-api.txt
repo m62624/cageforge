@@ -1,0 +1,1020 @@
+@JvmSynthetic AccessHandle  public final java.lang.Object useNative$cageforge_java(kotlin.jvm.functions.Function1)
+@JvmSynthetic Cageforge  public final java.lang.Object useNative$cageforge_java(kotlin.jvm.functions.Function1)
+@JvmSynthetic Cageforge  public final void stopSession$cageforge_java()
+@JvmSynthetic CageforgeException  public final CageforgeException attachDiagnosticJson$cageforge_java(java.lang.String)
+@JvmSynthetic Command$Companion  public final Command invoke(Cageforge, java.util.List, java.util.concurrent.atomic.AtomicBoolean)
+@JvmSynthetic CommandKt  public static final java.lang.String nativePath(java.nio.file.Path)
+@JvmSynthetic CommandKt  public static final long exactMillis(java.time.Duration, boolean)
+@JvmSynthetic CommandKt  public static final void consumeOnce(java.util.concurrent.atomic.AtomicBoolean)
+@JvmSynthetic LaunchGrant$Companion  public final LaunchGrant fromHandle(long)
+@JvmSynthetic LaunchRequest$Companion  public final LaunchRequest fromHandle(long)
+@JvmSynthetic NativeHandle  public final java.lang.Object use(kotlin.jvm.functions.Function1)
+@JvmSynthetic NativeHandle$Companion  public final NativeHandle invoke(long, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0)
+@JvmSynthetic NativeHelpers  public final java.lang.Object useNative$cageforge_java(kotlin.jvm.functions.Function1)
+@JvmSynthetic NativeHelpers$Companion  public final NativeHelpers fromHandle(long)
+@JvmSynthetic OneShot$Companion  public final OneShot invoke(Cageforge)
+@JvmSynthetic PermissionGrant  public final java.lang.Object useNative$cageforge_java(kotlin.jvm.functions.Function1)
+@JvmSynthetic PermissionGrant$Companion  public final PermissionGrant fromHandle(long)
+@JvmSynthetic PermissionRequest  public final java.lang.Object useNative$cageforge_java(kotlin.jvm.functions.Function1)
+@JvmSynthetic PermissionRequest$Companion  public final PermissionRequest fromHandle(long)
+@JvmSynthetic PermissionReviewKt  public static final <E extends java.lang.Enum<E>> E wireEnum(java.lang.String)
+@JvmSynthetic PermissionReviewKt  public static final PermissionSet permissionSet(java.util.List)
+@JvmSynthetic PermissionReviewKt  public static final java.util.List changes(java.util.List)
+@JvmSynthetic PolicyCeiling  public final java.lang.Object useNative$cageforge_java(kotlin.jvm.functions.Function1)
+@JvmSynthetic PolicyCeiling$Companion  public final PolicyCeiling fromHandle$cageforge_java(long)
+@JvmSynthetic PolicyCeilingKt  public static final java.lang.Object withHandle(PolicyCeiling, kotlin.jvm.functions.Function1)
+@JvmSynthetic RequestBuilder$Companion  public final RequestBuilder launch(Cageforge, NativeBridge$Options, java.util.concurrent.atomic.AtomicBoolean)
+@JvmSynthetic RequestBuilder$Companion  public final RequestBuilder session(Cageforge)
+@JvmSynthetic SandboxBuilderKt  public static final java.lang.String wireName(java.lang.Enum)
+@JvmSynthetic SandboxProcess$Companion  public final SandboxProcess fromHandle(long)
+@JvmSynthetic SandboxProcessKt  public static final java.util.List launchWarnings(java.lang.String[])
+@JvmSynthetic Session$Companion  public final Session invoke(Cageforge)
+@JvmSynthetic SessionGrant$Companion  public final SessionGrant fromHandle(long)
+@JvmSynthetic SessionRequest$Companion  public final SessionRequest fromHandle(long)
+Access  public static Access valueOf(java.lang.String)
+Access  public static Access[] values()
+Access  public static final Access DENY
+Access  public static final Access READ
+Access  public static final Access READ_WRITE
+Access  public static kotlin.enums.EnumEntries<Access> getEntries() [return!]
+AccessHandle  public void close()
+AccessRequest  protected final java.util.List<java.lang.String> fields(int) [return!]
+AccessRequest  public final PermissionSet getAdditional() [return!]
+AccessRequest  public final PermissionSet getRevoked() [return!]
+AccessRequest  public final PolicyReview getCurrent() [return!]
+AccessRequest  public final PolicyReview getProposed() [return!]
+AccessRequest  public final RequestTarget getTarget() [return!]
+AccessRequest  public final T narrow(PermissionSet) [0!]
+AccessRequest  public final T narrow(java.util.List<kotlin.Pair<java.lang.String, java.lang.String>>, java.util.List<java.lang.String>) [0!,1!]
+AccessRequest  public final T withExpiry(long)
+AccessRequest  public final java.lang.String getReason() [return?]
+AccessRequest  public final java.lang.String getReviewJson() [return!]
+AccessRequest  public final java.util.List<PermissionChange> getChanges() [return!]
+AccessRequest  public final java.util.List<PermissionScope> getScopes() [return!]
+AccessRequest  public final java.util.List<java.lang.String> getNetwork() [return!]
+AccessRequest  public final java.util.List<kotlin.Pair<java.lang.String, java.lang.String>> getFilesystem() [return!]
+AccessRequest  public final void check()
+ApprovalPersistence  public static ApprovalPersistence valueOf(java.lang.String)
+ApprovalPersistence  public static ApprovalPersistence[] values()
+ApprovalPersistence  public static final ApprovalPersistence LAUNCH
+ApprovalPersistence  public static final ApprovalPersistence PERSISTENT
+ApprovalPersistence  public static final ApprovalPersistence SESSION
+ApprovalPersistence  public static kotlin.enums.EnumEntries<ApprovalPersistence> getEntries() [return!]
+Cageforge  public final CageforgeProcess launchProcess() [return!]
+Cageforge  public final CageforgeProcess launchProcess(java.util.List<java.lang.String>) [return!,0!]
+Cageforge  public final CageforgeProcess launchProcess(java.util.List<java.lang.String>, java.nio.file.Path) [return!,0!,1?]
+Cageforge  public final Command command() [return!]
+Cageforge  public final Command command(java.util.List<java.lang.String>) [return!,0!]
+Cageforge  public final OneShot oneShot() [return!]
+Cageforge  public final SandboxProcess launch() [return!]
+Cageforge  public final SandboxProcess launch(java.util.List<java.lang.String>) [return!,0!]
+Cageforge  public final SandboxProcess launch(java.util.List<java.lang.String>, java.nio.file.Path) [return!,0!,1?]
+Cageforge  public final Session start() [return!]
+Cageforge  public final java.lang.String explain() [return!]
+Cageforge  public static final Cageforge fromToml(java.lang.String) [return!,0!]
+Cageforge  public static final Cageforge fromToml(java.lang.String, java.lang.String) [return!,0!,1?]
+Cageforge  public static final Cageforge fromToml(java.lang.String, java.lang.String, RuntimeContext) [return!,0!,1?,2?]
+Cageforge  public static final Cageforge fromToml(java.lang.String, java.lang.String, RuntimeContext, PolicyCeiling) [return!,0!,1?,2?,3?]
+Cageforge  public static final Cageforge fromToml(java.lang.String, java.lang.String, RuntimeContext, PolicyCeiling, NativeHelpers) [return!,0!,1?,2?,3?,4?]
+Cageforge  public static final Cageforge fromTomlFile(java.nio.file.Path) [return!,0!]
+Cageforge  public static final Cageforge fromTomlFile(java.nio.file.Path, java.lang.String) [return!,0!,1?]
+Cageforge  public static final Cageforge fromTomlFile(java.nio.file.Path, java.lang.String, RuntimeContext) [return!,0!,1?,2?]
+Cageforge  public static final Cageforge fromTomlFile(java.nio.file.Path, java.lang.String, RuntimeContext, PolicyCeiling) [return!,0!,1?,2?,3?]
+Cageforge  public static final Cageforge fromTomlFile(java.nio.file.Path, java.lang.String, RuntimeContext, PolicyCeiling, NativeHelpers) [return!,0!,1?,2?,3?,4?]
+Cageforge  public static final Cageforge$Companion Companion [return!]
+Cageforge  public static final HelperManager helpers() [return!]
+Cageforge  public static final PermissionRequest permissionRequest(java.lang.String) [return!,0!]
+Cageforge  public static final PermissionRequest permissionRequest(java.lang.String, java.lang.String) [return!,0!,1?]
+Cageforge  public static final PermissionRequest permissionRequest(java.lang.String, java.lang.String, RuntimeContext) [return!,0!,1?,2?]
+Cageforge  public static final PermissionRequest permissionRequest(java.lang.String, java.lang.String, RuntimeContext, java.lang.String) [return!,0!,1?,2?,3!]
+Cageforge  public static final PermissionRequest permissionRequest(java.lang.String, java.lang.String, RuntimeContext, java.lang.String, java.lang.String) [return!,0!,1?,2?,3!,4?]
+Cageforge  public static final PermissionRequest permissionRequest(java.lang.String, java.lang.String, RuntimeContext, java.lang.String, java.lang.String, java.lang.String) [return!,0!,1?,2?,3!,4?,5?]
+Cageforge  public static final PermissionRequest permissionRequest(java.lang.String, java.lang.String, RuntimeContext, java.lang.String, java.lang.String, java.lang.String, java.lang.String) [return!,0!,1?,2?,3!,4?,5?,6?]
+Cageforge  public static final SandboxBuilder builder() [return!]
+Cageforge  public static final java.lang.String nativeTarget() [return!]
+Cageforge  public static final java.lang.String profileDescription(java.lang.String) [return?,0!]
+Cageforge  public static final java.lang.String profileDescription(java.lang.String, java.lang.String) [return?,0!,1?]
+Cageforge  public static final java.lang.String templateToml(java.lang.String) [return!,0!]
+Cageforge  public static final java.lang.String traceSupportJson() [return!]
+Cageforge  public static final java.util.List<java.lang.String> profileNames(java.lang.String) [return!,0!]
+Cageforge  public static final void checkToml(java.lang.String) [0!]
+Cageforge  public static final void checkToml(java.lang.String, java.lang.String) [0!,1?]
+Cageforge  public static final void checkToml(java.lang.String, java.lang.String, RuntimeContext) [0!,1?,2?]
+Cageforge  public static final void checkToml(java.lang.String, java.lang.String, RuntimeContext, PolicyCeiling) [0!,1?,2?,3?]
+Cageforge  public static final void verifyPackagedHelpers()
+Cageforge  public void close()
+Cageforge$Companion  public final Cageforge fromToml(java.lang.String) [return!,0!]
+Cageforge$Companion  public final Cageforge fromToml(java.lang.String, java.lang.String) [return!,0!,1?]
+Cageforge$Companion  public final Cageforge fromToml(java.lang.String, java.lang.String, RuntimeContext) [return!,0!,1?,2?]
+Cageforge$Companion  public final Cageforge fromToml(java.lang.String, java.lang.String, RuntimeContext, PolicyCeiling) [return!,0!,1?,2?,3?]
+Cageforge$Companion  public final Cageforge fromToml(java.lang.String, java.lang.String, RuntimeContext, PolicyCeiling, NativeHelpers) [return!,0!,1?,2?,3?,4?]
+Cageforge$Companion  public final Cageforge fromTomlFile(java.nio.file.Path) [return!,0!]
+Cageforge$Companion  public final Cageforge fromTomlFile(java.nio.file.Path, java.lang.String) [return!,0!,1?]
+Cageforge$Companion  public final Cageforge fromTomlFile(java.nio.file.Path, java.lang.String, RuntimeContext) [return!,0!,1?,2?]
+Cageforge$Companion  public final Cageforge fromTomlFile(java.nio.file.Path, java.lang.String, RuntimeContext, PolicyCeiling) [return!,0!,1?,2?,3?]
+Cageforge$Companion  public final Cageforge fromTomlFile(java.nio.file.Path, java.lang.String, RuntimeContext, PolicyCeiling, NativeHelpers) [return!,0!,1?,2?,3?,4?]
+Cageforge$Companion  public final HelperManager helpers() [return!]
+Cageforge$Companion  public final PermissionRequest permissionRequest(java.lang.String) [return!,0!]
+Cageforge$Companion  public final PermissionRequest permissionRequest(java.lang.String, java.lang.String) [return!,0!,1?]
+Cageforge$Companion  public final PermissionRequest permissionRequest(java.lang.String, java.lang.String, RuntimeContext) [return!,0!,1?,2?]
+Cageforge$Companion  public final PermissionRequest permissionRequest(java.lang.String, java.lang.String, RuntimeContext, java.lang.String) [return!,0!,1?,2?,3!]
+Cageforge$Companion  public final PermissionRequest permissionRequest(java.lang.String, java.lang.String, RuntimeContext, java.lang.String, java.lang.String) [return!,0!,1?,2?,3!,4?]
+Cageforge$Companion  public final PermissionRequest permissionRequest(java.lang.String, java.lang.String, RuntimeContext, java.lang.String, java.lang.String, java.lang.String) [return!,0!,1?,2?,3!,4?,5?]
+Cageforge$Companion  public final PermissionRequest permissionRequest(java.lang.String, java.lang.String, RuntimeContext, java.lang.String, java.lang.String, java.lang.String, java.lang.String) [return!,0!,1?,2?,3!,4?,5?,6?]
+Cageforge$Companion  public final SandboxBuilder builder() [return!]
+Cageforge$Companion  public final java.lang.String nativeTarget() [return!]
+Cageforge$Companion  public final java.lang.String profileDescription(java.lang.String) [return?,0!]
+Cageforge$Companion  public final java.lang.String profileDescription(java.lang.String, java.lang.String) [return?,0!,1?]
+Cageforge$Companion  public final java.lang.String templateToml(java.lang.String) [return!,0!]
+Cageforge$Companion  public final java.lang.String traceSupportJson() [return!]
+Cageforge$Companion  public final java.util.List<java.lang.String> profileNames(java.lang.String) [return!,0!]
+Cageforge$Companion  public final void checkToml(java.lang.String) [0!]
+Cageforge$Companion  public final void checkToml(java.lang.String, java.lang.String) [0!,1?]
+Cageforge$Companion  public final void checkToml(java.lang.String, java.lang.String, RuntimeContext) [0!,1?,2?]
+Cageforge$Companion  public final void checkToml(java.lang.String, java.lang.String, RuntimeContext, PolicyCeiling) [0!,1?,2?,3?]
+Cageforge$Companion  public final void verifyPackagedHelpers()
+CageforgeConfigurationException  public CageforgeConfigurationException(java.lang.String) [0!]
+CageforgeConfigurationException  public CageforgeConfigurationException(java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.Integer, java.lang.Integer) [0!,1!,2?,3?,4?,5?,6?,7?]
+CageforgeConfigurationException  public CageforgeConfigurationException(java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.Integer, java.lang.Integer, java.lang.String) [0!,1!,2?,3?,4?,5?,6?,7?,8?]
+CageforgeConfigurationException  public CageforgeConfigurationException(java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.Integer, java.lang.Integer, java.lang.String, java.lang.String) [0!,1!,2?,3?,4?,5?,6?,7?,8?,9?]
+CageforgeConfigurationException  public CageforgeConfigurationException(java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.Integer, java.lang.Integer, java.lang.String, java.lang.String, java.lang.String) [0!,1!,2?,3?,4?,5?,6?,7?,8?,9?,10?]
+CageforgeConfigurationException  public final java.lang.Integer getColumn() [return?]
+CageforgeConfigurationException  public final java.lang.Integer getLine() [return?]
+CageforgeConfigurationException  public final java.lang.String getCommand() [return?]
+CageforgeConfigurationException  public final java.lang.String getConfigPath() [return?]
+CageforgeConfigurationException  public final java.lang.String getField() [return?]
+CageforgeConfigurationException  public final java.lang.String getHint() [return?]
+CageforgeConfigurationException  public final java.lang.String getPlatform() [return?]
+CageforgeConfigurationException  public final java.lang.String getProfile() [return?]
+CageforgeConfigurationException  public java.lang.String getCategory() [return?]
+CageforgeConfigurationException  public java.lang.String getCode() [return!]
+CageforgeEscalationException  public CageforgeEscalationException(java.lang.String) [0!]
+CageforgeException  public CageforgeException(java.lang.String) [0!]
+CageforgeException  public CageforgeException(java.lang.String, java.lang.Throwable) [0!,1?]
+CageforgeException  public final Diagnostic getDiagnostic() [return?]
+CageforgeException  public final java.lang.String getDiagnosticJson() [return?]
+CageforgeException  public java.lang.String getCategory() [return?]
+CageforgeException  public java.lang.String getCode() [return?]
+CageforgeGrantNotFoundException  public CageforgeGrantNotFoundException(java.lang.String) [0!]
+CageforgeInitializationException  public CageforgeInitializationException(java.lang.String) [0!]
+CageforgeInvalidCursorException  public CageforgeInvalidCursorException(java.lang.String) [0!]
+CageforgeInvalidGrantIdException  public CageforgeInvalidGrantIdException(java.lang.String) [0!]
+CageforgeInvalidPageSizeException  public CageforgeInvalidPageSizeException(java.lang.String) [0!]
+CageforgeLaunchException  public CageforgeLaunchException(java.lang.String) [0!]
+CageforgeLaunchException  public CageforgeLaunchException(java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.Integer, java.lang.Integer, java.lang.String) [0!,1!,2?,3?,4?,5?,6?,7?,8?]
+CageforgeLaunchException  public CageforgeLaunchException(java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.Integer, java.lang.Integer, java.lang.String, java.lang.String) [0!,1!,2?,3?,4?,5?,6?,7?,8?,9?]
+CageforgeLaunchException  public CageforgeLaunchException(java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.Integer, java.lang.Integer, java.lang.String, java.lang.String, java.lang.String) [0!,1!,2?,3?,4?,5?,6?,7?,8?,9?,10?]
+CageforgeLaunchException  public final java.lang.Integer getColumn() [return?]
+CageforgeLaunchException  public final java.lang.Integer getLine() [return?]
+CageforgeLaunchException  public final java.lang.String getCommand() [return?]
+CageforgeLaunchException  public final java.lang.String getConfigPath() [return?]
+CageforgeLaunchException  public final java.lang.String getField() [return?]
+CageforgeLaunchException  public final java.lang.String getHint() [return?]
+CageforgeLaunchException  public final java.lang.String getPlatform() [return?]
+CageforgeLaunchException  public final java.lang.String getProfile() [return?]
+CageforgeLaunchException  public java.lang.String getCategory() [return?]
+CageforgeLaunchException  public java.lang.String getCode() [return!]
+CageforgeListingSnapshotExpiredException  public CageforgeListingSnapshotExpiredException(java.lang.String) [0!]
+CageforgeOwnerDirectoryException  public CageforgeOwnerDirectoryException(java.lang.String) [0!]
+CageforgePermissionException  public CageforgePermissionException(java.lang.String) [0!]
+CageforgePermissionStoreException  public CageforgePermissionStoreException(java.lang.String) [0!]
+CageforgeProcess  public CageforgeProcess(SandboxProcess) [0!]
+CageforgeProcess  public boolean isAlive()
+CageforgeProcess  public boolean supportsNormalTermination()
+CageforgeProcess  public boolean waitFor(long, java.util.concurrent.TimeUnit) throws java.lang.InterruptedException [1!]
+CageforgeProcess  public int exitValue()
+CageforgeProcess  public int waitFor()
+CageforgeProcess  public java.io.InputStream getErrorStream() [return!]
+CageforgeProcess  public java.io.InputStream getInputStream() [return!]
+CageforgeProcess  public java.io.OutputStream getOutputStream() [return!]
+CageforgeProcess  public java.lang.Process destroyForcibly() [return!]
+CageforgeProcess  public java.util.concurrent.CompletableFuture<java.lang.Process> onExit() [return!]
+CageforgeProcess  public long pid()
+CageforgeProcess  public void close()
+CageforgeProcess  public void destroy()
+CageforgeProcessException  public CageforgeProcessException(java.lang.String) [0!]
+CageforgeProcessException  public CageforgeProcessException(java.lang.String, java.lang.Throwable) [0!,1?]
+CageforgeStoreFormatException  public CageforgeStoreFormatException(java.lang.String) [0!]
+CageforgeStoreLockedException  public CageforgeStoreLockedException(java.lang.String) [0!]
+CageforgeStorePathException  public CageforgeStorePathException(java.lang.String) [0!]
+CageforgeStoreReadException  public CageforgeStoreReadException(java.lang.String) [0!]
+CageforgeStoreWriteException  public CageforgeStoreWriteException(java.lang.String) [0!]
+CageforgeStreamException  public CageforgeStreamException(java.lang.String) [0!]
+CageforgeWindowsSetupException  public CageforgeWindowsSetupException(java.lang.String) [0!]
+Command  public final Command backendDefaultTimeout() [return!]
+Command  public final Command currentDir(java.nio.file.Path) [return!,0!]
+Command  public final Command disableTimeout() [return!]
+Command  public final Command env(java.lang.String, java.lang.String) [return!,0!,1!]
+Command  public final Command envRemove(java.lang.String) [return!,0!]
+Command  public final Command stderr(StdioMode) [return!,0!]
+Command  public final Command stdin(StdioMode) [return!,0!]
+Command  public final Command stdout(StdioMode) [return!,0!]
+Command  public final Command timeout(java.time.Duration) [return!,0!]
+Command  public final Output output() [return!]
+Command  public final Output output(java.nio.file.Path) [return!,0?]
+Command  public final ProcessResult status() [return!]
+Command  public final ProcessResult status(java.nio.file.Path) [return!,0?]
+Command  public final RequestBuilder<LaunchRequest> request() [return!]
+Command  public final SandboxProcess spawn() [return!]
+Command  public final SandboxProcess spawn(java.nio.file.Path) [return!,0?]
+Command  public final void check()
+Command  public static final Command$Companion Companion [return!]
+Diagnostic  public Diagnostic(java.lang.String[]) [0!]
+Diagnostic  public final java.lang.String getCategory() [return!]
+Diagnostic  public final java.lang.String getCode() [return!]
+Diagnostic  public final java.lang.String getField() [return?]
+Diagnostic  public final java.lang.String getHint() [return?]
+Diagnostic  public final java.lang.String getOperation() [return?]
+Diagnostic  public final java.lang.String getStage() [return!]
+Diagnostic  public final java.util.List<DiagnosticCause> getCauses() [return!]
+Diagnostic  public final java.util.List<NativeDiagnosticFact> getNativeFacts() [return!]
+DiagnosticCause  public DiagnosticCause(java.lang.String, java.lang.String, java.lang.String) [0!,1!,2!]
+DiagnosticCause  public boolean equals(java.lang.Object) [0?]
+DiagnosticCause  public final DiagnosticCause copy(java.lang.String, java.lang.String, java.lang.String) [return!,0!,1!,2!]
+DiagnosticCause  public final java.lang.String component1() [return!]
+DiagnosticCause  public final java.lang.String component2() [return!]
+DiagnosticCause  public final java.lang.String component3() [return!]
+DiagnosticCause  public final java.lang.String getCategory() [return!]
+DiagnosticCause  public final java.lang.String getCode() [return!]
+DiagnosticCause  public final java.lang.String getMessage() [return!]
+DiagnosticCause  public int hashCode()
+DiagnosticCause  public java.lang.String toString() [return!]
+DomainAccess  public static DomainAccess valueOf(java.lang.String)
+DomainAccess  public static DomainAccess[] values()
+DomainAccess  public static final DomainAccess ALLOW
+DomainAccess  public static final DomainAccess DENY
+DomainAccess  public static kotlin.enums.EnumEntries<DomainAccess> getEntries() [return!]
+DomainMode  public static DomainMode valueOf(java.lang.String)
+DomainMode  public static DomainMode[] values()
+DomainMode  public static final DomainMode DISABLED
+DomainMode  public static final DomainMode ENABLED
+DomainMode  public static final DomainMode RESTRICTED
+DomainMode  public static kotlin.enums.EnumEntries<DomainMode> getEntries() [return!]
+DomainRule  public DomainRule(java.lang.String, DomainAccess) [0!,1!]
+DomainRule  public boolean equals(java.lang.Object) [0?]
+DomainRule  public final DomainAccess component2() [return!]
+DomainRule  public final DomainAccess getAccess() [return!]
+DomainRule  public final DomainRule copy(java.lang.String, DomainAccess) [return!,0!,1!]
+DomainRule  public final java.lang.String component1() [return!]
+DomainRule  public final java.lang.String getDomain() [return!]
+DomainRule  public int hashCode()
+DomainRule  public java.lang.String toString() [return!]
+FilesystemCapability  public FilesystemCapability(FilesystemOperation, java.lang.String) [0!,1!]
+FilesystemCapability  public boolean equals(java.lang.Object) [0?]
+FilesystemCapability  public final FilesystemCapability copy(FilesystemOperation, java.lang.String) [return!,0!,1!]
+FilesystemCapability  public final FilesystemOperation component1() [return!]
+FilesystemCapability  public final FilesystemOperation getOperation() [return!]
+FilesystemCapability  public final java.lang.String component2() [return!]
+FilesystemCapability  public final java.lang.String getPath() [return!]
+FilesystemCapability  public int hashCode()
+FilesystemCapability  public java.lang.String toString() [return!]
+FilesystemOperation  public static FilesystemOperation valueOf(java.lang.String)
+FilesystemOperation  public static FilesystemOperation[] values()
+FilesystemOperation  public static final FilesystemOperation DENY
+FilesystemOperation  public static final FilesystemOperation MAP_EXECUTABLE
+FilesystemOperation  public static final FilesystemOperation READ
+FilesystemOperation  public static final FilesystemOperation WRITE
+FilesystemOperation  public static kotlin.enums.EnumEntries<FilesystemOperation> getEntries() [return!]
+GrantId  public boolean equals(java.lang.Object) [0?]
+GrantId  public final java.lang.String getValue() [return!]
+GrantId  public int hashCode()
+GrantId  public java.lang.String toString() [return!]
+GrantId  public static final GrantId fromHex(java.lang.String) [return!,0!]
+GrantId  public static final GrantId$Companion Companion [return!]
+GrantId$Companion  public final GrantId fromHex(java.lang.String) [return!,0!]
+GrantPage  public GrantPage(java.util.List<GrantSummary>, GrantPageCursor) [0!,1?]
+GrantPage  public boolean equals(java.lang.Object) [0?]
+GrantPage  public final GrantPage copy(java.util.List<GrantSummary>, GrantPageCursor) [return!,0!,1?]
+GrantPage  public final GrantPageCursor component2() [return?]
+GrantPage  public final GrantPageCursor getNextCursor() [return?]
+GrantPage  public final java.util.List<GrantSummary> component1() [return!]
+GrantPage  public final java.util.List<GrantSummary> getEntries() [return!]
+GrantPage  public int hashCode()
+GrantPage  public java.lang.String toString() [return!]
+GrantPageCursor  public GrantPageCursor(java.lang.String) [0!]
+GrantPageCursor  public final java.lang.String getToken() [return!]
+GrantPageCursor  public static final GrantPageCursor fromToken(java.lang.String) [return!,0!]
+GrantPageCursor  public static final GrantPageCursor$Companion Companion [return!]
+GrantPageCursor$Companion  public final GrantPageCursor fromToken(java.lang.String) [return!,0!]
+GrantSummary  public GrantSummary(GrantId, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, long, java.lang.Long) [0!,1!,2!,3!,4!,5!,7?]
+GrantSummary  public boolean equals(java.lang.Object) [0?]
+GrantSummary  public final GrantId component1() [return!]
+GrantSummary  public final GrantId getId() [return!]
+GrantSummary  public final GrantSummary copy(GrantId, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, long, java.lang.Long) [return!,0!,1!,2!,3!,4!,5!,7?]
+GrantSummary  public final java.lang.Long component8() [return?]
+GrantSummary  public final java.lang.Long getExpiresAt() [return?]
+GrantSummary  public final java.lang.String component2() [return!]
+GrantSummary  public final java.lang.String component3() [return!]
+GrantSummary  public final java.lang.String component4() [return!]
+GrantSummary  public final java.lang.String component5() [return!]
+GrantSummary  public final java.lang.String component6() [return!]
+GrantSummary  public final java.lang.String getArchitecture() [return!]
+GrantSummary  public final java.lang.String getPlatform() [return!]
+GrantSummary  public final java.lang.String getScope() [return!]
+GrantSummary  public final java.lang.String getToolId() [return!]
+GrantSummary  public final java.lang.String getToolVersion() [return!]
+GrantSummary  public final long component7()
+GrantSummary  public final long getIssuedAt()
+GrantSummary  public int hashCode()
+GrantSummary  public java.lang.String toString() [return!]
+HelperFile  public HelperFile(java.lang.String, java.lang.String) [0!,1!]
+HelperFile  public boolean equals(java.lang.Object) [0?]
+HelperFile  public final HelperFile copy(java.lang.String, java.lang.String) [return!,0!,1!]
+HelperFile  public final java.lang.String component1() [return!]
+HelperFile  public final java.lang.String component2() [return!]
+HelperFile  public final java.lang.String getName() [return!]
+HelperFile  public final java.lang.String getSha256() [return!]
+HelperFile  public int hashCode()
+HelperFile  public java.lang.String toString() [return!]
+HelperManager  public HelperManager()
+HelperManager  public final HelperManager directory(java.nio.file.Path) [return!,0!]
+HelperManager  public final HelperManager replace() [return!]
+HelperManager  public final HelperManager source(java.nio.file.Path) [return!,0!]
+HelperManager  public final HelperManager trustedManifest(byte[]) [return!,0!]
+HelperManager  public final HelperManager trustedManifestFile(java.nio.file.Path) [return!,0!]
+HelperManager  public final NativeHelpers automatic() [return?]
+HelperManager  public final NativeHelpers buildFromSource() [return!]
+HelperManager  public final NativeHelpers download() [return!]
+HelperManager  public final NativeHelpers embedded() [return!]
+HelperManager  public final NativeHelpers prepare() [return!]
+HelperManager  public final NativeHelpers resolve() [return!]
+HelperManager  public final NativeHelpers status() [return?]
+HelperManager  public final boolean hasEmbedded()
+HelperManager  public final byte[] releaseManifest() [return?]
+HelperManager  public final java.lang.String releaseUrl() [return!]
+HelperManager  public final void remove()
+HelperManager  public final void validate(NativeHelpers) [0!]
+HelperManager  public final void verify()
+HelperManager  public final void verifyReleaseFile(java.lang.String, java.lang.String) [0!,1!]
+HelperSource  public static HelperSource valueOf(java.lang.String)
+HelperSource  public static HelperSource[] values()
+HelperSource  public static final HelperSource BUILT
+HelperSource  public static final HelperSource CUSTOM
+HelperSource  public static final HelperSource DOWNLOADED
+HelperSource  public static final HelperSource EMBEDDED
+HelperSource  public static kotlin.enums.EnumEntries<HelperSource> getEntries() [return!]
+LaunchGrant  public final java.lang.Long getExpiresAt() [return?]
+LaunchGrant  public final java.lang.String getScope() [return!]
+LaunchGrant  public static final LaunchGrant$Companion Companion [return!]
+LaunchRequest  public final Output run(LaunchGrant) [return!,0!]
+LaunchRequest  public final Output run(LaunchGrant, java.nio.file.Path) [return!,0!,1?]
+LaunchRequest  public final SandboxProcess spawn(LaunchGrant) [return!,0!]
+LaunchRequest  public final SandboxProcess spawn(LaunchGrant, java.nio.file.Path) [return!,0!,1?]
+LaunchRequest  public final StdioMode getStderr() [return!]
+LaunchRequest  public final StdioMode getStdin() [return!]
+LaunchRequest  public final StdioMode getStdout() [return!]
+LaunchRequest  public final TimeoutMode getTimeoutMode() [return!]
+LaunchRequest  public final boolean canRemember()
+LaunchRequest  public final java.nio.file.Path getCurrentDir() [return?]
+LaunchRequest  public final java.time.Duration getTimeout() [return?]
+LaunchRequest  public final java.util.List<java.lang.String> getArgv() [return!]
+LaunchRequest  public static final LaunchRequest$Companion Companion [return!]
+LaunchWarning  public LaunchWarning(java.lang.String, java.lang.String) [0!,1!]
+LaunchWarning  public boolean equals(java.lang.Object) [0?]
+LaunchWarning  public final LaunchWarning copy(java.lang.String, java.lang.String) [return!,0!,1!]
+LaunchWarning  public final java.lang.String component1() [return!]
+LaunchWarning  public final java.lang.String component2() [return!]
+LaunchWarning  public final java.lang.String getCode() [return!]
+LaunchWarning  public final java.lang.String getMessage() [return!]
+LaunchWarning  public int hashCode()
+LaunchWarning  public java.lang.String toString() [return!]
+LocalIpcEndpoint  public abstract java.lang.String getValue() [return!]
+LocalIpcEndpoint$UnixSocket  public LocalIpcEndpoint$UnixSocket(java.lang.String) [0!]
+LocalIpcEndpoint$UnixSocket  public boolean equals(java.lang.Object) [0?]
+LocalIpcEndpoint$UnixSocket  public final LocalIpcEndpoint$UnixSocket copy$cageforge_java(java.lang.String) [return!,0!]
+LocalIpcEndpoint$UnixSocket  public final java.lang.String component1() [return!]
+LocalIpcEndpoint$UnixSocket  public final java.lang.String getPath() [return!]
+LocalIpcEndpoint$UnixSocket  public int hashCode()
+LocalIpcEndpoint$UnixSocket  public java.lang.String getValue() [return!]
+LocalIpcEndpoint$UnixSocket  public java.lang.String toString() [return!]
+LocalNetworkAccess  public static LocalNetworkAccess valueOf(java.lang.String)
+LocalNetworkAccess  public static LocalNetworkAccess[] values()
+LocalNetworkAccess  public static final LocalNetworkAccess ALLOW
+LocalNetworkAccess  public static final LocalNetworkAccess DENY
+LocalNetworkAccess  public static kotlin.enums.EnumEntries<LocalNetworkAccess> getEntries() [return!]
+NativeBridge  static native Output nativeOutput(long, NativeBridge$Options, java.lang.String) (JLai/cageforge/NativeBridge$Options;Ljava/lang/String;)Lai/cageforge/Output;
+NativeBridge  static native Output nativeRun(long, long, java.lang.String) (JJLjava/lang/String;)Lai/cageforge/Output;
+NativeBridge  static native ProcessResult nativeStatus(long, NativeBridge$Options, java.lang.String) (JLai/cageforge/NativeBridge$Options;Ljava/lang/String;)Lai/cageforge/ProcessResult;
+NativeBridge  static native ProcessResult nativeTryWait(long) (J)Lai/cageforge/ProcessResult;
+NativeBridge  static native ProcessResult nativeWait(long) (J)Lai/cageforge/ProcessResult;
+NativeBridge  static native boolean nativeCanRemember(long) (J)Z
+NativeBridge  static native boolean nativeGrantValidAt(long, long) (JJ)Z
+NativeBridge  static native boolean nativeHasEmbedded() ()Z
+NativeBridge  static native boolean nativeHasStderr(long) (J)Z
+NativeBridge  static native boolean nativeHasStdin(long) (J)Z
+NativeBridge  static native boolean nativeHasStdout(long) (J)Z
+NativeBridge  static native boolean nativeSessionIdle(long, long) (JJ)Z
+NativeBridge  static native byte[] nativeHelperManifest(long) (J)[B
+NativeBridge  static native byte[] nativeReadStderr(long, int) (JI)[B
+NativeBridge  static native byte[] nativeReadStdout(long, int) (JI)[B
+NativeBridge  static native byte[] nativeReleaseManifest() ()[B
+NativeBridge  static native byte[] nativeVerifiedHelperBytes(long, java.lang.String) (JLjava/lang/String;)[B
+NativeBridge  static native int nativeId(long) (J)I
+NativeBridge  static native int nativeWriteStdin(long, byte[]) (J[B)I
+NativeBridge  static native java.lang.String nativeConfigToml(java.lang.String[], java.lang.String[], java.lang.String, java.lang.String[], java.lang.String, java.lang.String, java.lang.String, boolean, boolean, java.lang.String[], boolean, java.lang.String, long, java.lang.String) ([Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZ[Ljava/lang/String;ZLjava/lang/String;JLjava/lang/String;)Ljava/lang/String;
+NativeBridge  static native java.lang.String nativeExplain(long) (J)Ljava/lang/String;
+NativeBridge  static native java.lang.String nativeLaunchScope(long) (J)Ljava/lang/String;
+NativeBridge  static native java.lang.String nativePermissionGrantRequestDigest(long) (J)Ljava/lang/String;
+NativeBridge  static native java.lang.String nativePermissionGrantScope(long) (J)Ljava/lang/String;
+NativeBridge  static native java.lang.String nativePermissionRequestDigest(long) (J)Ljava/lang/String;
+NativeBridge  static native java.lang.String nativePermissionRequestGrantId(long) (J)Ljava/lang/String;
+NativeBridge  static native java.lang.String nativePermissionRequestJson(long) (J)Ljava/lang/String;
+NativeBridge  static native java.lang.String nativePermissionRequestPlatform(long) (J)Ljava/lang/String;
+NativeBridge  static native java.lang.String nativePermissionRequestToolId(long) (J)Ljava/lang/String;
+NativeBridge  static native java.lang.String nativePermissionRequestToolVersion(long) (J)Ljava/lang/String;
+NativeBridge  static native java.lang.String nativePermissionStoreRevoke(long, java.lang.String) (JLjava/lang/String;)Ljava/lang/String;
+NativeBridge  static native java.lang.String nativeProfileDescription(java.lang.String, java.lang.String) (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+NativeBridge  static native java.lang.String nativeReleaseUrl() ()Ljava/lang/String;
+NativeBridge  static native java.lang.String nativeTemplateToml(java.lang.String) (Ljava/lang/String;)Ljava/lang/String;
+NativeBridge  static native java.lang.String nativeTraceSupportJson() ()Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeAccessFields(long, int) (JI)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeHelperInfo(long) (J)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativePermissionRequestFilesystem(long) (J)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativePermissionRequestNetwork(long) (J)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativePermissionStoreListPage(long, int, java.lang.String) (JILjava/lang/String;)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeProfileNames(java.lang.String) (Ljava/lang/String;)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeWarnings(long) (J)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeWindowsPrune(java.lang.String, java.lang.String, boolean, boolean) (Ljava/lang/String;Ljava/lang/String;ZZ)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeWindowsSetupStatus(java.lang.String, java.lang.String, boolean) (Ljava/lang/String;Ljava/lang/String;Z)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeWindowsStats(java.lang.String) (Ljava/lang/String;)[Ljava/lang/String;
+NativeBridge  static native long nativeAccessRequest(long, NativeBridge$Options, java.lang.String[], java.lang.String[], boolean, java.lang.String) (JLai/cageforge/NativeBridge$Options;[Ljava/lang/String;[Ljava/lang/String;ZLjava/lang/String;)J
+NativeBridge  static native long nativeApproveAccess(long, java.lang.String) (JLjava/lang/String;)J
+NativeBridge  static native long nativeApprovePermissionRequest(long, java.lang.String) (JLjava/lang/String;)J
+NativeBridge  static native long nativeBuildCeiling(java.lang.String[], java.lang.String[], boolean, java.lang.String, java.lang.String[], java.lang.String, boolean, boolean, java.lang.String) ([Ljava/lang/String;[Ljava/lang/String;ZLjava/lang/String;[Ljava/lang/String;Ljava/lang/String;ZZLjava/lang/String;)J
+NativeBridge  static native long nativeCreate(java.lang.String, boolean, java.lang.String, java.lang.String, java.lang.String, java.lang.String, long, long) (Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJ)J
+NativeBridge  static native long nativeGetAccess(long, long) (JJ)J
+NativeBridge  static native long nativeLaunch(long, NativeBridge$Options, java.lang.String) (JLai/cageforge/NativeBridge$Options;Ljava/lang/String;)J
+NativeBridge  static native long nativeLaunchExpiry(long) (J)J
+NativeBridge  static native long nativeManageHelpers(java.lang.String, java.lang.String, java.lang.String, boolean, byte[], java.lang.String) (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z[BLjava/lang/String;)J
+NativeBridge  static native long nativeNarrow(long, java.lang.String[], java.lang.String[]) (J[Ljava/lang/String;[Ljava/lang/String;)J
+NativeBridge  static native long nativeOpenPermissionStore(java.lang.String) (Ljava/lang/String;)J
+NativeBridge  static native long nativePermissionGrantExpiresAt(long) (J)J
+NativeBridge  static native long nativePermissionRequest(java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String) (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)J
+NativeBridge  static native long nativePermissionStoreGet(long, long) (JJ)J
+NativeBridge  static native long nativeReadCeiling(java.lang.String, boolean, java.lang.String, java.lang.String) (Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;)J
+NativeBridge  static native long nativeSpawn(long, long, java.lang.String) (JJLjava/lang/String;)J
+NativeBridge  static native long nativeStartSession(long) (J)J
+NativeBridge  static native long nativeWithExpiry(long, long) (JJ)J
+NativeBridge  static native void nativeApply(long, long) (JJ)V
+NativeBridge  static native void nativeCheckCommand(long, NativeBridge$Options) (JLai/cageforge/NativeBridge$Options;)V
+NativeBridge  static native void nativeCheckHelperDigest(long, java.lang.String, java.lang.String) (JLjava/lang/String;Ljava/lang/String;)V
+NativeBridge  static native void nativeCheckRequest(long) (J)V
+NativeBridge  static native void nativeCheckToml(java.lang.String, java.lang.String, java.lang.String, java.lang.String, long) (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V
+NativeBridge  static native void nativeCloseHelpers(long) (J)V
+NativeBridge  static native void nativeClosePermissionGrant(long) (J)V
+NativeBridge  static native void nativeClosePermissionRequest(long) (J)V
+NativeBridge  static native void nativeClosePermissionStore(long) (J)V
+NativeBridge  static native void nativeCloseProcess(long) (J)V
+NativeBridge  static native void nativeCloseRuntime(long) (J)V
+NativeBridge  static native void nativeCloseStdin(long) (J)V
+NativeBridge  static native void nativeClosedProcessError() ()V
+NativeBridge  static native void nativeFreeAccess(long) (J)V
+NativeBridge  static native void nativeKill(long) (J)V
+NativeBridge  static native void nativePermissionStorePut(long, long, long) (JJJ)V
+NativeBridge  static native void nativePermissionStoreRevokeAll(long) (J)V
+NativeBridge  static native void nativePutAccess(long, long, long) (JJJ)V
+NativeBridge  static native void nativeSessionClose(long, long) (JJ)V
+NativeBridge  static native void nativeShutdownSession(long) (J)V
+NativeBridge  static native void nativeValidateHelpers(long) (J)V
+NativeBridge  static native void nativeVerifyHelpers(long) (J)V
+NativeBridge  static native void nativeVerifyOwnerDirectory(java.lang.String, boolean) (Ljava/lang/String;Z)V
+NativeBridge  static native void nativeWindowsInstall(java.lang.String, java.lang.String) (Ljava/lang/String;Ljava/lang/String;)V
+NativeBridge  static native void nativeWindowsUninstall(java.lang.String) (Ljava/lang/String;)V
+NativeBridge  static native void nativeWindowsVerify(java.lang.String) (Ljava/lang/String;)V
+NativeBridge$Options  NativeBridge$Options(java.lang.String[], java.lang.String, java.lang.String[], java.lang.String[], java.lang.String, java.lang.String, java.lang.String, java.lang.String, long) ([Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V
+NativeBridge$Options  public final boolean equals(java.lang.Object) (Ljava/lang/Object;)Z
+NativeBridge$Options  public final int hashCode() ()I
+NativeBridge$Options  public final java.lang.String toString() ()Ljava/lang/String;
+NativeBridge$Options  public java.lang.String cwd() ()Ljava/lang/String;
+NativeBridge$Options  public java.lang.String stderr() ()Ljava/lang/String;
+NativeBridge$Options  public java.lang.String stdin() ()Ljava/lang/String;
+NativeBridge$Options  public java.lang.String stdout() ()Ljava/lang/String;
+NativeBridge$Options  public java.lang.String timeoutMode() ()Ljava/lang/String;
+NativeBridge$Options  public java.lang.String[] argv() ()[Ljava/lang/String;
+NativeBridge$Options  public java.lang.String[] names() ()[Ljava/lang/String;
+NativeBridge$Options  public java.lang.String[] values() ()[Ljava/lang/String;
+NativeBridge$Options  public long timeoutMillis() ()J
+NativeDiagnosticFact  public NativeDiagnosticFact(java.lang.String, long, java.lang.String) [0!,2?]
+NativeDiagnosticFact  public boolean equals(java.lang.Object) [0?]
+NativeDiagnosticFact  public final NativeDiagnosticFact copy(java.lang.String, long, java.lang.String) [return!,0!,2?]
+NativeDiagnosticFact  public final java.lang.String component1() [return!]
+NativeDiagnosticFact  public final java.lang.String component3() [return?]
+NativeDiagnosticFact  public final java.lang.String getApi() [return?]
+NativeDiagnosticFact  public final java.lang.String getDomain() [return!]
+NativeDiagnosticFact  public final long component2()
+NativeDiagnosticFact  public final long getCode()
+NativeDiagnosticFact  public int hashCode()
+NativeDiagnosticFact  public java.lang.String toString() [return!]
+NativeHandle  public static final NativeHandle$Companion Companion [return!]
+NativeHandle  public void close()
+NativeHelpers  public final HelperSource getSource() [return!]
+NativeHelpers  public final byte[] manifest() [return!]
+NativeHelpers  public final byte[] verifiedBytes(java.lang.String) [return!,0!]
+NativeHelpers  public final java.lang.String getTarget() [return!]
+NativeHelpers  public final java.lang.String getVersion() [return!]
+NativeHelpers  public final java.nio.file.Path getDirectory() [return!]
+NativeHelpers  public final java.util.List<HelperFile> getFiles() [return!]
+NativeHelpers  public final void checkDigest(java.lang.String, java.lang.String) [0!,1!]
+NativeHelpers  public final void verify()
+NativeHelpers  public static final NativeHelpers$Companion Companion [return!]
+NativeHelpers  public void close()
+NativeLoader  public final java.lang.String targetId() [return!]
+NativeLoader  public final java.nio.file.Path load() [return!]
+NativeLoader  public final void verifyPackaged()
+NativeLoader  public static final NativeLoader INSTANCE [return!]
+NetworkMode  public static NetworkMode valueOf(java.lang.String)
+NetworkMode  public static NetworkMode[] values()
+NetworkMode  public static final NetworkMode DISABLED
+NetworkMode  public static final NetworkMode ENABLED
+NetworkMode  public static final NetworkMode EXTERNAL
+NetworkMode  public static kotlin.enums.EnumEntries<NetworkMode> getEntries() [return!]
+NetworkRoute  public static NetworkRoute valueOf(java.lang.String)
+NetworkRoute  public static NetworkRoute[] values()
+NetworkRoute  public static final NetworkRoute DIRECT
+NetworkRoute  public static final NetworkRoute EXTERNAL
+NetworkRoute  public static final NetworkRoute OFFLINE
+NetworkRoute  public static final NetworkRoute PROXY
+NetworkRoute  public static kotlin.enums.EnumEntries<NetworkRoute> getEntries() [return!]
+OneShot  public final Command command() [return!]
+OneShot  public final Command command(java.util.List<java.lang.String>) [return!,0!]
+OneShot  public final SandboxProcess launch() [return!]
+OneShot  public final SandboxProcess launch(java.util.List<java.lang.String>) [return!,0!]
+OneShot  public final SandboxProcess launch(java.util.List<java.lang.String>, java.nio.file.Path) [return!,0!,1?]
+OneShot  public static final OneShot$Companion Companion [return!]
+Output  public Output(java.lang.Integer, byte[], byte[], boolean, boolean, java.lang.String[]) [0?,1!,2!,5!]
+Output  public final boolean getStderrTruncated()
+Output  public final boolean getStdoutTruncated()
+Output  public final byte[] getStderr() [return!]
+Output  public final byte[] getStdout() [return!]
+Output  public final java.lang.Integer getExitCode() [return?]
+Output  public final java.util.List<LaunchWarning> getWarnings() [return!]
+OwnerDirectoryPolicy  public final void verify(java.nio.file.Path) [0!]
+OwnerDirectoryPolicy  public static OwnerDirectoryPolicy valueOf(java.lang.String)
+OwnerDirectoryPolicy  public static OwnerDirectoryPolicy[] values()
+OwnerDirectoryPolicy  public static final OwnerDirectoryPolicy EXCLUSIVE_ACCESS
+OwnerDirectoryPolicy  public static final OwnerDirectoryPolicy EXCLUSIVE_WRITE
+OwnerDirectoryPolicy  public static kotlin.enums.EnumEntries<OwnerDirectoryPolicy> getEntries() [return!]
+PermissionApprover  public PermissionApprover()
+PermissionApprover  public final LaunchGrant approve(LaunchRequest, PermissionScope) [return!,0!,1!]
+PermissionApprover  public final PermissionGrant approve(PermissionRequest, PermissionScope) [return!,0!,1!]
+PermissionApprover  public final SessionGrant approve(SessionRequest, PermissionScope) [return!,0!,1!]
+PermissionChange$Domain  public PermissionChange$Domain(java.lang.String, DomainAccess, DomainAccess) [0!,1!,2!]
+PermissionChange$Domain  public boolean equals(java.lang.Object) [0?]
+PermissionChange$Domain  public final DomainAccess component2() [return!]
+PermissionChange$Domain  public final DomainAccess component3() [return!]
+PermissionChange$Domain  public final DomainAccess getAfter() [return!]
+PermissionChange$Domain  public final DomainAccess getBefore() [return!]
+PermissionChange$Domain  public final PermissionChange$Domain copy(java.lang.String, DomainAccess, DomainAccess) [return!,0!,1!,2!]
+PermissionChange$Domain  public final java.lang.String component1() [return!]
+PermissionChange$Domain  public final java.lang.String getDomain() [return!]
+PermissionChange$Domain  public int hashCode()
+PermissionChange$Domain  public java.lang.String toString() [return!]
+PermissionChange$Filesystem  public PermissionChange$Filesystem(java.nio.file.Path, Access, Access) [0!,1!,2!]
+PermissionChange$Filesystem  public boolean equals(java.lang.Object) [0?]
+PermissionChange$Filesystem  public final Access component2() [return!]
+PermissionChange$Filesystem  public final Access component3() [return!]
+PermissionChange$Filesystem  public final Access getAfter() [return!]
+PermissionChange$Filesystem  public final Access getBefore() [return!]
+PermissionChange$Filesystem  public final PermissionChange$Filesystem copy(java.nio.file.Path, Access, Access) [return!,0!,1!,2!]
+PermissionChange$Filesystem  public final java.nio.file.Path component1() [return!]
+PermissionChange$Filesystem  public final java.nio.file.Path getPath() [return!]
+PermissionChange$Filesystem  public int hashCode()
+PermissionChange$Filesystem  public java.lang.String toString() [return!]
+PermissionChange$Offline  public boolean equals(java.lang.Object) [0?]
+PermissionChange$Offline  public int hashCode()
+PermissionChange$Offline  public java.lang.String toString() [return!]
+PermissionChange$Offline  public static final PermissionChange$Offline INSTANCE [return!]
+PermissionGrant  public final boolean isValidAt(long)
+PermissionGrant  public final java.lang.Long getExpiresAt() [return?]
+PermissionGrant  public final java.lang.String getRequestDigest() [return!]
+PermissionGrant  public final java.lang.String getScope() [return!]
+PermissionGrant  public static final PermissionGrant$Companion Companion [return!]
+PermissionGrant  public void close()
+PermissionMode  public static PermissionMode valueOf(java.lang.String)
+PermissionMode  public static PermissionMode[] values()
+PermissionMode  public static final PermissionMode DISABLED
+PermissionMode  public static final PermissionMode ON_DEMAND
+PermissionMode  public static final PermissionMode PREFLIGHT
+PermissionMode  public static final PermissionMode PREFLIGHT_AND_ON_DEMAND
+PermissionMode  public static kotlin.enums.EnumEntries<PermissionMode> getEntries() [return!]
+PermissionRequest  public final GrantId getGrantId() [return!]
+PermissionRequest  public final java.lang.String getDigest() [return!]
+PermissionRequest  public final java.lang.String getJson() [return!]
+PermissionRequest  public final java.lang.String getPlatform() [return!]
+PermissionRequest  public final java.lang.String getToolId() [return!]
+PermissionRequest  public final java.lang.String getToolVersion() [return!]
+PermissionRequest  public final java.util.List<LocalIpcEndpoint> getLocalIpc() [return!]
+PermissionRequest  public final java.util.List<java.lang.String> getNetwork() [return!]
+PermissionRequest  public final java.util.List<kotlin.Pair<java.lang.String, java.lang.String>> getFilesystem() [return!]
+PermissionRequest  public static final PermissionRequest$Companion Companion [return!]
+PermissionRequest  public void close()
+PermissionScope  public static PermissionScope valueOf(java.lang.String)
+PermissionScope  public static PermissionScope[] values()
+PermissionScope  public static final PermissionScope LAUNCH
+PermissionScope  public static final PermissionScope PERSISTENT
+PermissionScope  public static final PermissionScope SESSION
+PermissionScope  public static kotlin.enums.EnumEntries<PermissionScope> getEntries() [return!]
+PermissionSet  public PermissionSet(java.util.List<FilesystemCapability>, java.util.List<java.lang.String>) [0!,1!]
+PermissionSet  public boolean equals(java.lang.Object) [0?]
+PermissionSet  public final PermissionSet copy(java.util.List<FilesystemCapability>, java.util.List<java.lang.String>) [return!,0!,1!]
+PermissionSet  public final java.util.List<FilesystemCapability> component1() [return!]
+PermissionSet  public final java.util.List<FilesystemCapability> getFilesystem() [return!]
+PermissionSet  public final java.util.List<java.lang.String> component2() [return!]
+PermissionSet  public final java.util.List<java.lang.String> getNetwork() [return!]
+PermissionSet  public int hashCode()
+PermissionSet  public java.lang.String toString() [return!]
+PermissionStore  public final GrantPage listPage() [return!]
+PermissionStore  public final GrantPage listPage(int) [return!]
+PermissionStore  public final GrantPage listPage(int, GrantPageCursor) [return!,1?]
+PermissionStore  public final LaunchGrant get(LaunchRequest) [return?,0!]
+PermissionStore  public final PermissionGrant get(PermissionRequest) [return?,0!]
+PermissionStore  public final RevokeResult revoke(GrantId) [return!,0!]
+PermissionStore  public final java.nio.file.Path getPath() [return!]
+PermissionStore  public final void put(LaunchGrant, LaunchRequest) [0!,1!]
+PermissionStore  public final void put(PermissionGrant, PermissionRequest) [0!,1!]
+PermissionStore  public final void revokeAll()
+PermissionStore  public static final PermissionStore open(java.nio.file.Path) [return!,0!]
+PermissionStore  public static final PermissionStore$Companion Companion [return!]
+PermissionStore  public void close()
+PermissionStore$Companion  public final PermissionStore open(java.nio.file.Path) [return!,0!]
+PolicyCeiling  public static final PolicyCeiling fromToml(java.lang.String, java.lang.String) [return!,0!,1!]
+PolicyCeiling  public static final PolicyCeiling fromToml(java.lang.String, java.lang.String, RuntimeContext) [return!,0!,1!,2?]
+PolicyCeiling  public static final PolicyCeiling fromTomlFile(java.nio.file.Path, java.lang.String) [return!,0!,1!]
+PolicyCeiling  public static final PolicyCeiling fromTomlFile(java.nio.file.Path, java.lang.String, RuntimeContext) [return!,0!,1!,2?]
+PolicyCeiling  public static final PolicyCeiling$Companion Companion [return!]
+PolicyCeiling  public static final PolicyCeilingBuilder builder() [return!]
+PolicyCeiling  public void close()
+PolicyCeiling$Companion  public final PolicyCeiling fromToml(java.lang.String, java.lang.String) [return!,0!,1!]
+PolicyCeiling$Companion  public final PolicyCeiling fromToml(java.lang.String, java.lang.String, RuntimeContext) [return!,0!,1!,2?]
+PolicyCeiling$Companion  public final PolicyCeiling fromTomlFile(java.nio.file.Path, java.lang.String) [return!,0!,1!]
+PolicyCeiling$Companion  public final PolicyCeiling fromTomlFile(java.nio.file.Path, java.lang.String, RuntimeContext) [return!,0!,1!,2?]
+PolicyCeiling$Companion  public final PolicyCeilingBuilder builder() [return!]
+PolicyCeilingBuilder  public PolicyCeilingBuilder()
+PolicyCeilingBuilder  public final PolicyCeiling build() [return!]
+PolicyCeilingBuilder  public final PolicyCeiling build(RuntimeContext) [return!,0!]
+PolicyCeilingBuilder  public final PolicyCeilingBuilder net(java.lang.String, DomainAccess) [return!,0!,1!]
+PolicyCeilingBuilder  public final PolicyCeilingBuilder offline() [return!]
+PolicyCeilingBuilder  public final PolicyCeilingBuilder path(java.nio.file.Path, Access) [return!,0!,1!]
+PolicyCeilingBuilder  public final PolicyCeilingBuilder paths(java.lang.Iterable<? extends java.nio.file.Path>, Access) [return!,0!,1!]
+PolicyCeilingBuilder  public final PolicyCeilingBuilder system(SystemPaths) [return!,0!]
+PolicyCeilingBuilder  public final PolicyCeilingBuilder system(java.lang.Iterable<? extends java.nio.file.Path>) [return!,0!]
+PolicyCeilingBuilder  public final PolicyCeilingBuilder temp(Temp) [return!,0!]
+PolicyCeilingBuilder  public final PolicyCeilingBuilder windowsOsPipes() [return!]
+PolicyCeilingBuilder  public final PolicyCeilingBuilder windowsOsSockets() [return!]
+PolicyReview  public PolicyReview(PermissionSet, NetworkMode, DomainMode, NetworkRoute, LocalNetworkAccess, java.util.List<DomainRule>) [0!,1!,2!,3!,4!,5!]
+PolicyReview  public boolean equals(java.lang.Object) [0?]
+PolicyReview  public final DomainMode component3() [return!]
+PolicyReview  public final DomainMode getDomainMode() [return!]
+PolicyReview  public final LocalNetworkAccess component5() [return!]
+PolicyReview  public final LocalNetworkAccess getLocalNetworkAccess() [return!]
+PolicyReview  public final NetworkMode component2() [return!]
+PolicyReview  public final NetworkMode getNetworkMode() [return!]
+PolicyReview  public final NetworkRoute component4() [return!]
+PolicyReview  public final NetworkRoute getRoute() [return!]
+PolicyReview  public final PermissionSet component1() [return!]
+PolicyReview  public final PermissionSet getPermissions() [return!]
+PolicyReview  public final PolicyReview copy(PermissionSet, NetworkMode, DomainMode, NetworkRoute, LocalNetworkAccess, java.util.List<DomainRule>) [return!,0!,1!,2!,3!,4!,5!]
+PolicyReview  public final java.util.List<DomainRule> component6() [return!]
+PolicyReview  public final java.util.List<DomainRule> getDomains() [return!]
+PolicyReview  public int hashCode()
+PolicyReview  public java.lang.String toString() [return!]
+ProcessResult  public ProcessResult(java.lang.Integer, java.lang.String[]) [0?,1!]
+ProcessResult  public ProcessResult(java.lang.Integer, java.util.List<LaunchWarning>) [0?,1!]
+ProcessResult  public boolean equals(java.lang.Object) [0?]
+ProcessResult  public final ProcessResult copy(java.lang.Integer, java.util.List<LaunchWarning>) [return!,0?,1!]
+ProcessResult  public final java.lang.Integer component1() [return?]
+ProcessResult  public final java.lang.Integer getExitCode() [return?]
+ProcessResult  public final java.util.List<LaunchWarning> component2() [return!]
+ProcessResult  public final java.util.List<LaunchWarning> getWarnings() [return!]
+ProcessResult  public int hashCode()
+ProcessResult  public java.lang.String toString() [return!]
+RequestBuilder  public final RequestBuilder<T> net(java.lang.String, DomainAccess) [return!,0!,1!]
+RequestBuilder  public final RequestBuilder<T> offline() [return!]
+RequestBuilder  public final RequestBuilder<T> path(java.lang.String, Access) [return!,0!,1!]
+RequestBuilder  public final RequestBuilder<T> path(java.nio.file.Path, Access) [return!,0!,1!]
+RequestBuilder  public final RequestBuilder<T> paths(java.lang.Iterable<java.lang.String>, Access) [return!,0!,1!]
+RequestBuilder  public final RequestBuilder<T> paths(java.util.Collection<? extends java.nio.file.Path>, Access) [return!,0!,1!]
+RequestBuilder  public final RequestBuilder<T> reason(java.lang.String) [return!,0?]
+RequestBuilder  public final T build()
+RequestBuilder  public static final RequestBuilder$Companion Companion [return!]
+RequestTarget  public static RequestTarget valueOf(java.lang.String)
+RequestTarget  public static RequestTarget[] values()
+RequestTarget  public static final RequestTarget COMMAND
+RequestTarget  public static final RequestTarget FUTURE_COMMANDS
+RequestTarget  public static kotlin.enums.EnumEntries<RequestTarget> getEntries() [return!]
+RevokeResult  public static RevokeResult valueOf(java.lang.String)
+RevokeResult  public static RevokeResult[] values()
+RevokeResult  public static final RevokeResult NOT_FOUND
+RevokeResult  public static final RevokeResult REVOKED
+RevokeResult  public static kotlin.enums.EnumEntries<RevokeResult> getEntries() [return!]
+RuntimeContext  public RuntimeContext()
+RuntimeContext  public RuntimeContext(java.nio.file.Path) [0!]
+RuntimeContext  public RuntimeContext(java.nio.file.Path, java.nio.file.Path) [0!,1?]
+RuntimeContext  public boolean equals(java.lang.Object) [0?]
+RuntimeContext  public final RuntimeContext copy(java.nio.file.Path, java.nio.file.Path) [return!,0!,1?]
+RuntimeContext  public final java.nio.file.Path component1() [return!]
+RuntimeContext  public final java.nio.file.Path component2() [return?]
+RuntimeContext  public final java.nio.file.Path getCurrentDirectory() [return!]
+RuntimeContext  public final java.nio.file.Path getMinimalPath() [return?]
+RuntimeContext  public int hashCode()
+RuntimeContext  public java.lang.String toString() [return!]
+SandboxBuilder  public SandboxBuilder()
+SandboxBuilder  public final Cageforge build() [return!]
+SandboxBuilder  public final Cageforge build(RuntimeContext) [return!,0!]
+SandboxBuilder  public final SandboxBuilder approval(PermissionMode) [return!,0!]
+SandboxBuilder  public final SandboxBuilder approval(PermissionMode, java.time.Duration) [return!,0!,1!]
+SandboxBuilder  public final SandboxBuilder approval(PermissionMode, java.time.Duration, ApprovalPersistence) [return!,0!,1!,2!]
+SandboxBuilder  public final SandboxBuilder ceiling(PolicyCeiling) [return!,0!]
+SandboxBuilder  public final SandboxBuilder description(java.lang.String) [return!,0!]
+SandboxBuilder  public final SandboxBuilder helpers(NativeHelpers) [return!,0!]
+SandboxBuilder  public final SandboxBuilder net(java.lang.String, DomainAccess) [return!,0!,1!]
+SandboxBuilder  public final SandboxBuilder offline() [return!]
+SandboxBuilder  public final SandboxBuilder path(java.nio.file.Path, Access) [return!,0!,1!]
+SandboxBuilder  public final SandboxBuilder paths(java.lang.Iterable<? extends java.nio.file.Path>, Access) [return!,0!,1!]
+SandboxBuilder  public final SandboxBuilder system(SystemPaths) [return!,0!]
+SandboxBuilder  public final SandboxBuilder system(java.lang.Iterable<? extends java.nio.file.Path>) [return!,0!]
+SandboxBuilder  public final SandboxBuilder temp(Temp) [return!,0!]
+SandboxBuilder  public final SandboxBuilder windowsBackend(WindowsBackendMode) [return!,0!]
+SandboxBuilder  public final SandboxBuilder windowsOsPipes() [return!]
+SandboxBuilder  public final SandboxBuilder windowsOsSockets() [return!]
+SandboxBuilder  public final java.lang.String toToml() [return!]
+SandboxProcess  public final CageforgeProcess asJavaProcess() [return!]
+SandboxProcess  public final ProcessResult tryWait() [return?]
+SandboxProcess  public final ProcessResult waitFor() [return!]
+SandboxProcess  public final ProcessResult waitFor(java.time.Duration) [return?,0!]
+SandboxProcess  public final int getId()
+SandboxProcess  public final java.io.InputStream getStderr() [return?]
+SandboxProcess  public final java.io.InputStream getStdout() [return?]
+SandboxProcess  public final java.io.OutputStream getStdin() [return?]
+SandboxProcess  public final java.util.List<LaunchWarning> getWarnings() [return!]
+SandboxProcess  public final java.util.concurrent.CompletableFuture<ProcessResult> waitForAsync() [return!]
+SandboxProcess  public final java.util.concurrent.CompletableFuture<ProcessResult> waitForAsync(java.util.concurrent.Executor) [return!,0!]
+SandboxProcess  public final void kill()
+SandboxProcess  public static final SandboxProcess$Companion Companion [return!]
+SandboxProcess  public void close()
+SandboxProcess$stdin$1  public void close()
+SandboxProcess$stdin$1  public void write(byte[], int, int)
+SandboxProcess$stdin$1  public void write(int)
+SandboxProcess$stream$1  public int read()
+SandboxProcess$stream$1  public int read(byte[], int, int)
+SandboxProcess$waitForAsync$future$1  public boolean cancel(boolean)
+Session  public final CageforgeProcess launchProcess() [return!]
+Session  public final CageforgeProcess launchProcess(java.util.List<java.lang.String>) [return!,0!]
+Session  public final CageforgeProcess launchProcess(java.util.List<java.lang.String>, java.nio.file.Path) [return!,0!,1?]
+Session  public final Command command() [return!]
+Session  public final Command command(java.util.List<java.lang.String>) [return!,0!]
+Session  public final RequestBuilder<SessionRequest> request() [return!]
+Session  public final SandboxProcess launch() [return!]
+Session  public final SandboxProcess launch(java.util.List<java.lang.String>) [return!,0!]
+Session  public final SandboxProcess launch(java.util.List<java.lang.String>, java.nio.file.Path) [return!,0!,1?]
+Session  public final boolean isIdle()
+Session  public final boolean waitIdle(java.time.Duration) [0!]
+Session  public final boolean waitIdle(long)
+Session  public final java.lang.String explain() [return!]
+Session  public final void apply(SessionGrant) [0!]
+Session  public final void close(java.time.Duration) [0!]
+Session  public final void close(long)
+Session  public final void shutdown()
+Session  public static final Session$Companion Companion [return!]
+Session  public void close()
+SessionGrant  public static final SessionGrant$Companion Companion [return!]
+SessionRequest  public static final SessionRequest$Companion Companion [return!]
+StdioMode  public static StdioMode valueOf(java.lang.String)
+StdioMode  public static StdioMode[] values()
+StdioMode  public static final StdioMode INHERIT
+StdioMode  public static final StdioMode NULL
+StdioMode  public static final StdioMode PIPE
+StdioMode  public static kotlin.enums.EnumEntries<StdioMode> getEntries() [return!]
+SystemPaths  public static SystemPaths valueOf(java.lang.String)
+SystemPaths  public static SystemPaths[] values()
+SystemPaths  public static final SystemPaths MINIMAL
+SystemPaths  public static final SystemPaths STANDARD
+SystemPaths  public static kotlin.enums.EnumEntries<SystemPaths> getEntries() [return!]
+Temp  public static Temp valueOf(java.lang.String)
+Temp  public static Temp[] values()
+Temp  public static final Temp DISABLED
+Temp  public static final Temp PRIVATE
+Temp  public static kotlin.enums.EnumEntries<Temp> getEntries() [return!]
+TimeoutMode  public static TimeoutMode valueOf(java.lang.String)
+TimeoutMode  public static TimeoutMode[] values()
+TimeoutMode  public static final TimeoutMode BACKEND_DEFAULT
+TimeoutMode  public static final TimeoutMode DISABLED
+TimeoutMode  public static final TimeoutMode LIMIT
+TimeoutMode  public static kotlin.enums.EnumEntries<TimeoutMode> getEntries() [return!]
+UnsupportedPlatformException  public UnsupportedPlatformException(java.lang.String) [0!]
+WindowsBackendMode  public static WindowsBackendMode valueOf(java.lang.String)
+WindowsBackendMode  public static WindowsBackendMode[] values()
+WindowsBackendMode  public static final WindowsBackendMode ACL
+WindowsBackendMode  public static final WindowsBackendMode AUTO
+WindowsBackendMode  public static final WindowsBackendMode MXC
+WindowsBackendMode  public static kotlin.enums.EnumEntries<WindowsBackendMode> getEntries() [return!]
+WindowsProject  public WindowsProject(java.lang.String, java.lang.String, long) [0!,1!]
+WindowsProject  public boolean equals(java.lang.Object) [0?]
+WindowsProject  public final WindowsProject copy(java.lang.String, java.lang.String, long) [return!,0!,1!]
+WindowsProject  public final java.lang.String component1() [return!]
+WindowsProject  public final java.lang.String component2() [return!]
+WindowsProject  public final java.lang.String getId() [return!]
+WindowsProject  public final java.lang.String getRoot() [return!]
+WindowsProject  public final long component3()
+WindowsProject  public final long getProfiles()
+WindowsProject  public int hashCode()
+WindowsProject  public java.lang.String toString() [return!]
+WindowsPruneReport  public WindowsPruneReport(long, long)
+WindowsPruneReport  public boolean equals(java.lang.Object) [0?]
+WindowsPruneReport  public final WindowsPruneReport copy(long, long) [return!]
+WindowsPruneReport  public final long component1()
+WindowsPruneReport  public final long component2()
+WindowsPruneReport  public final long getRestored()
+WindowsPruneReport  public final long getShared()
+WindowsPruneReport  public int hashCode()
+WindowsPruneReport  public java.lang.String toString() [return!]
+WindowsSetup  public static final WindowsPruneReport prune(java.lang.String) [return!,0!]
+WindowsSetup  public static final WindowsPruneReport prune(java.lang.String, boolean) [return!,0!]
+WindowsSetup  public static final WindowsPruneReport pruneAll() [return!]
+WindowsSetup  public static final WindowsPruneReport pruneAll(boolean) [return!]
+WindowsSetup  public static final WindowsSetup INSTANCE [return!]
+WindowsSetup  public static final WindowsSetupStats stats() [return!]
+WindowsSetup  public static final WindowsSetupStatus status() [return!]
+WindowsSetup  public static final WindowsSetupStatus status(WindowsBackendMode) [return!,0!]
+WindowsSetup  public static final WindowsSetupStatus status(WindowsBackendMode, boolean) [return!,0!]
+WindowsSetup  public static final boolean isSupported()
+WindowsSetup  public static final void install()
+WindowsSetup  public static final void install(WindowsSetupTarget) [0!]
+WindowsSetup  public static final void uninstall()
+WindowsSetup  public static final void verify()
+WindowsSetupStaleReason  public static WindowsSetupStaleReason valueOf(java.lang.String)
+WindowsSetupStaleReason  public static WindowsSetupStaleReason[] values()
+WindowsSetupStaleReason  public static final WindowsSetupStaleReason ACCOUNT_IDENTITY
+WindowsSetupStaleReason  public static final WindowsSetupStaleReason LEGACY_ACL
+WindowsSetupStaleReason  public static final WindowsSetupStaleReason OWNER
+WindowsSetupStaleReason  public static final WindowsSetupStaleReason VERSION
+WindowsSetupStaleReason  public static kotlin.enums.EnumEntries<WindowsSetupStaleReason> getEntries() [return!]
+WindowsSetupState  public static WindowsSetupState valueOf(java.lang.String)
+WindowsSetupState  public static WindowsSetupState[] values()
+WindowsSetupState  public static final WindowsSetupState MISSING
+WindowsSetupState  public static final WindowsSetupState READY
+WindowsSetupState  public static final WindowsSetupState STALE
+WindowsSetupState  public static kotlin.enums.EnumEntries<WindowsSetupState> getEntries() [return!]
+WindowsSetupStats  public WindowsSetupStats(long, long, boolean, java.util.List<WindowsProject>) [3!]
+WindowsSetupStats  public boolean equals(java.lang.Object) [0?]
+WindowsSetupStats  public final WindowsSetupStats copy(long, long, boolean, java.util.List<WindowsProject>) [return!,3!]
+WindowsSetupStats  public final boolean component3()
+WindowsSetupStats  public final boolean getUnassigned()
+WindowsSetupStats  public final java.util.List<WindowsProject> component4() [return!]
+WindowsSetupStats  public final java.util.List<WindowsProject> getProjects() [return!]
+WindowsSetupStats  public final long component1()
+WindowsSetupStats  public final long component2()
+WindowsSetupStats  public final long getDatabaseBytes()
+WindowsSetupStats  public final long getObjects()
+WindowsSetupStats  public int hashCode()
+WindowsSetupStats  public java.lang.String toString() [return!]
+WindowsSetupStatus  public WindowsSetupStatus(WindowsSetupState, WindowsSetupStaleReason, java.lang.String, java.util.Set<? extends WindowsBackendMode>, WindowsBackendMode, boolean, WindowsSetupTarget) [0!,1?,2?,3!,4!,6?]
+WindowsSetupStatus  public boolean equals(java.lang.Object) [0?]
+WindowsSetupStatus  public final WindowsBackendMode component5() [return!]
+WindowsSetupStatus  public final WindowsBackendMode getSelectedBackend() [return!]
+WindowsSetupStatus  public final WindowsSetupStaleReason component2() [return?]
+WindowsSetupStatus  public final WindowsSetupStaleReason getStaleReason() [return?]
+WindowsSetupStatus  public final WindowsSetupState component1() [return!]
+WindowsSetupStatus  public final WindowsSetupState getState() [return!]
+WindowsSetupStatus  public final WindowsSetupStatus copy(WindowsSetupState, WindowsSetupStaleReason, java.lang.String, java.util.Set<? extends WindowsBackendMode>, WindowsBackendMode, boolean, WindowsSetupTarget) [return!,0!,1?,2?,3!,4!,6?]
+WindowsSetupStatus  public final WindowsSetupTarget component7() [return?]
+WindowsSetupStatus  public final WindowsSetupTarget getInstallTarget() [return?]
+WindowsSetupStatus  public final boolean component6()
+WindowsSetupStatus  public final boolean getRequiresSetup()
+WindowsSetupStatus  public final java.lang.String component3() [return?]
+WindowsSetupStatus  public final java.lang.String getHint() [return?]
+WindowsSetupStatus  public final java.util.Set<WindowsBackendMode> component4() [return!]
+WindowsSetupStatus  public final java.util.Set<WindowsBackendMode> getInstalledBackends() [return!]
+WindowsSetupStatus  public int hashCode()
+WindowsSetupStatus  public java.lang.String toString() [return!]
+WindowsSetupTarget  public static WindowsSetupTarget valueOf(java.lang.String)
+WindowsSetupTarget  public static WindowsSetupTarget[] values()
+WindowsSetupTarget  public static final WindowsSetupTarget ACL
+WindowsSetupTarget  public static final WindowsSetupTarget AUTO
+WindowsSetupTarget  public static final WindowsSetupTarget BOTH
+WindowsSetupTarget  public static final WindowsSetupTarget MXC
+WindowsSetupTarget  public static kotlin.enums.EnumEntries<WindowsSetupTarget> getEntries() [return!]
+final class NativeBridge
+final class NativeBridge$Options extends java.lang.Record
+public abstract class AccessHandle implements java.lang.AutoCloseable
+public abstract class AccessRequest<T extends java.lang.Object> extends AccessHandle
+public class CageforgeException extends java.lang.RuntimeException
+public class CageforgePermissionException extends CageforgeException
+public class CageforgePermissionStoreException extends CageforgePermissionException
+public final class Access extends java.lang.Enum<Access>
+public final class AccessRequestKt
+public final class ApprovalPersistence extends java.lang.Enum<ApprovalPersistence>
+public final class Cageforge implements java.io.Closeable
+public final class Cageforge$Companion
+public final class CageforgeConfigurationException extends CageforgeException
+public final class CageforgeEscalationException extends CageforgePermissionException
+public final class CageforgeGrantNotFoundException extends CageforgePermissionStoreException
+public final class CageforgeInitializationException extends CageforgeException
+public final class CageforgeInvalidCursorException extends CageforgePermissionStoreException
+public final class CageforgeInvalidGrantIdException extends CageforgePermissionStoreException
+public final class CageforgeInvalidPageSizeException extends CageforgePermissionStoreException
+public final class CageforgeLaunchException extends CageforgeException
+public final class CageforgeListingSnapshotExpiredException extends CageforgePermissionStoreException
+public final class CageforgeOwnerDirectoryException extends CageforgePermissionException
+public final class CageforgeProcess extends java.lang.Process implements java.lang.AutoCloseable
+public final class CageforgeProcessException extends CageforgeException
+public final class CageforgeStoreFormatException extends CageforgePermissionStoreException
+public final class CageforgeStoreLockedException extends CageforgePermissionStoreException
+public final class CageforgeStorePathException extends CageforgePermissionStoreException
+public final class CageforgeStoreReadException extends CageforgePermissionStoreException
+public final class CageforgeStoreWriteException extends CageforgePermissionStoreException
+public final class CageforgeStreamException extends CageforgeException
+public final class CageforgeWindowsSetupException extends CageforgeException
+public final class Command
+public final class Command$Companion
+public final class CommandKt
+public final class Diagnostic
+public final class DiagnosticCause
+public final class DomainAccess extends java.lang.Enum<DomainAccess>
+public final class DomainMode extends java.lang.Enum<DomainMode>
+public final class DomainRule
+public final class FilesystemCapability
+public final class FilesystemOperation extends java.lang.Enum<FilesystemOperation>
+public final class GrantId
+public final class GrantId$Companion
+public final class GrantPage
+public final class GrantPageCursor
+public final class GrantPageCursor$Companion
+public final class GrantSummary
+public final class HelperFile
+public final class HelperManager
+public final class HelperSource extends java.lang.Enum<HelperSource>
+public final class LaunchGrant extends AccessHandle
+public final class LaunchGrant$Companion
+public final class LaunchRequest extends AccessRequest<LaunchRequest>
+public final class LaunchRequest$Companion
+public final class LaunchWarning
+public final class LocalIpcEndpoint$UnixSocket implements LocalIpcEndpoint
+public final class LocalNetworkAccess extends java.lang.Enum<LocalNetworkAccess>
+public final class NativeDiagnosticFact
+public final class NativeHandle implements java.lang.AutoCloseable
+public final class NativeHandle$Companion
+public final class NativeHelpers implements java.lang.AutoCloseable
+public final class NativeHelpers$Companion
+public final class NativeLoader
+public final class NetworkMode extends java.lang.Enum<NetworkMode>
+public final class NetworkRoute extends java.lang.Enum<NetworkRoute>
+public final class OneShot
+public final class OneShot$Companion
+public final class Output
+public final class OwnerDirectoryPolicy extends java.lang.Enum<OwnerDirectoryPolicy>
+public final class PermissionApprover
+public final class PermissionChange$Domain implements PermissionChange
+public final class PermissionChange$Filesystem implements PermissionChange
+public final class PermissionChange$Offline implements PermissionChange
+public final class PermissionGrant implements java.lang.AutoCloseable
+public final class PermissionGrant$Companion
+public final class PermissionMode extends java.lang.Enum<PermissionMode>
+public final class PermissionRequest implements java.lang.AutoCloseable
+public final class PermissionRequest$Companion
+public final class PermissionReviewKt
+public final class PermissionScope extends java.lang.Enum<PermissionScope>
+public final class PermissionSet
+public final class PermissionStore implements java.lang.AutoCloseable
+public final class PermissionStore$Companion
+public final class PolicyCeiling implements java.lang.AutoCloseable
+public final class PolicyCeiling$Companion
+public final class PolicyCeilingBuilder
+public final class PolicyCeilingKt
+public final class PolicyReview
+public final class ProcessResult
+public final class RequestBuilder$Companion
+public final class RequestBuilder<T extends java.lang.Object> extends java.lang.Object
+public final class RequestTarget extends java.lang.Enum<RequestTarget>
+public final class RevokeResult extends java.lang.Enum<RevokeResult>
+public final class RuntimeContext
+public final class SandboxBuilder
+public final class SandboxBuilderKt
+public final class SandboxProcess implements java.io.Closeable
+public final class SandboxProcess$Companion
+public final class SandboxProcess$stdin$1 extends java.io.OutputStream
+public final class SandboxProcess$stream$1 extends java.io.InputStream
+public final class SandboxProcess$waitForAsync$future$1 extends java.util.concurrent.CompletableFuture<ProcessResult>
+public final class SandboxProcessKt
+public final class Session implements java.io.Closeable
+public final class Session$Companion
+public final class SessionGrant extends AccessHandle
+public final class SessionGrant$Companion
+public final class SessionRequest extends AccessRequest<SessionRequest>
+public final class SessionRequest$Companion
+public final class StdioMode extends java.lang.Enum<StdioMode>
+public final class SystemPaths extends java.lang.Enum<SystemPaths>
+public final class Temp extends java.lang.Enum<Temp>
+public final class TimeoutMode extends java.lang.Enum<TimeoutMode>
+public final class UnsupportedPlatformException extends CageforgeException
+public final class WindowsBackendMode extends java.lang.Enum<WindowsBackendMode>
+public final class WindowsProject
+public final class WindowsPruneReport
+public final class WindowsSetup
+public final class WindowsSetupStaleReason extends java.lang.Enum<WindowsSetupStaleReason>
+public final class WindowsSetupState extends java.lang.Enum<WindowsSetupState>
+public final class WindowsSetupStats
+public final class WindowsSetupStatus
+public final class WindowsSetupTarget extends java.lang.Enum<WindowsSetupTarget>
+public interface LocalIpcEndpoint
+public interface PermissionChange

@@ -5,6 +5,7 @@
 use std::{
     io::{Read, Write},
     process::ExitStatus,
+    time::{Duration, Instant},
 };
 
 use cageforge_policy::PathResolutionContext;
@@ -195,6 +196,23 @@ pub trait SandboxChild {
 
     /// Checks for completion without waiting for the command.
     fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error>;
+
+    /// Wait for up to `timeout` without changing the process deadline.
+    /// A zero interval polls once. On `None` the caller still owns the live
+    /// process and can wait again. Drain both piped outputs while waiting.
+    fn wait_timeout(&mut self, timeout: Duration) -> Result<Option<ExitStatus>, Self::Error> {
+        let started = Instant::now();
+        loop {
+            if let Some(status) = self.try_wait()? {
+                return Ok(Some(status));
+            }
+            let remaining = timeout.saturating_sub(started.elapsed());
+            if remaining.is_zero() {
+                return Ok(None);
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(10)));
+        }
+    }
 
     /// Waits for completion while enforcing the prepared timeout policy.
     fn wait(&mut self) -> Result<ExitStatus, Self::Error>;

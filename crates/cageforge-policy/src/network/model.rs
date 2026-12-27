@@ -21,7 +21,7 @@ pub struct NetworkPolicy {
 }
 
 /// A normalized domain pattern and its access decision.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct DomainRule {
     pub(super) pattern: Box<str>,
     pub(super) access: DomainAccess,

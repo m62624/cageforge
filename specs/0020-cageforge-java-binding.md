@@ -62,6 +62,20 @@ selected JNI library. The loader passes the resulting absolute resource
 directory to Rust. `current_exe()` must never be used as a helper path from the
 JVM binding because it identifies `java`/`javaw`, not a Cageforge helper.
 
+`Cageforge.verifyPackagedHelpers()` checks the selected resources and existing
+cache entries without installing or repairing files. The Rust-managed helper
+directory is separate. Use `Cageforge.helpers().directory(path)` and read
+`status()` to inspect a set or `verify()` to require it. Choose `prepare()`,
+`download()` or `buildFromSource()` explicitly when provisioning. Keep
+trusted manifests outside that directory. Select a verified set with
+`SandboxBuilder.helpers(set)` or the matching TOML loader, then close the set.
+Use `releaseUrl()`, `releaseManifest()` and `verifyReleaseFile` to inspect
+the current release pins. A missing manifest is distinct from a verified
+file. `hasEmbedded()` describes the JNI binary. JAR resources remain separate.
+For a managed selection, `validate` checks the target and files.
+`verifiedBytes(name)` and `checkDigest(name, digest)` check individual files.
+An invalid selection fails. Removing a managed set leaves Windows setup alone.
+
 The artifact is published as the Maven coordinate
 `io.github.m62624:cageforge-java:<version>` with sources, Javadoc,
 POM, module metadata, and Apache-2.0/LGPL-2.1-or-later license metadata.
@@ -89,11 +103,12 @@ host:
 - `Cageforge.fromToml` and `Cageforge.fromTomlFile` select a profile and
   create one reusable native runtime;
 - `RuntimeContext.currentDirectory` sets the base for relative paths.
-  By default, `fromTomlFile` uses the file's parent and `fromToml` uses
-  the process directory. Neither directory receives an implicit grant.
+  By default, `fromTomlFile` uses the file's parent and `fromToml`
+  requires explicit context for relative rules. The base grants no access.
+  A command working directory never changes the policy base.
   See [system paths](0018-cageforge-facade.md#resolve-a-profile) for `minimalPath`.
 - Use `sandbox.start().use { session -> ... }` in Kotlin or try-with-resources
-  in Java. Call `session.launch(argv)` for each command. Omit the arguments
+  in Java. Call `session.command(argv).spawn()` for each command. Omit the arguments
   to run the profile command. Use `sandbox.oneShot()` for one independent launch.
 - `SandboxProcess` exposes the process identifier, TOML-selected standard
   stream pipes, non-blocking status, bounded lifecycle operations, wait,
@@ -155,9 +170,14 @@ The binding must keep these invariants from the Rust facade:
    once, and never allow a Rust panic to cross the JNI boundary.
 9. Native errors become the existing typed Java exceptions, with the safe
    human-readable report and optional versioned JSON from the Rust owner.
+   `CageforgeException.getDiagnostic()` exposes the available code, category,
+   stage, field, platform facts and nested causes.
    `CageforgeException.getDiagnosticJson()` exposes the complete report when
-   supplied. Legacy exception fields and categories remain stable. The report
-   contract follows [Specification 0026](0026-structured-configuration-diagnostics.md);
+   supplied. All `CageforgeException` subclasses expose `getCode()` and
+   `getCategory()`. Return the report values when present. Return `null`
+   for an unavailable value. A missing macOS executable root reports
+   `macos_executable_root_missing` and `configuration` through both interfaces.
+   The report follows [Specification 0026](0026-structured-configuration-diagnostics.md).
    Rust model types and native backend internals do not cross the ABI.
 
 For an unsupported [Windows pipe policy](0023-local-ipc-capability.md#windows-command-policy), `CageforgeLaunchException` carries the diagnostic code, category and hint.
@@ -178,6 +198,56 @@ platform-specific native enforcement. Cageforge does not currently expose a
 portable RAM/CPU/process-count quota; memory and IPC namespace isolation are
 native enforcement behavior, not configurable memory quotas.
 
+## Commands, policy and review
+
+Use `Cageforge.builder()` for a compact policy. The default network is offline.
+Use `net(domain, DomainAccess.ALLOW)` or `DomainAccess.DENY` for a domain rule.
+Use `offline()` to disable IP access. Select the approval mode with `approval`.
+The defaults disable approval, deny on timeout after 10 seconds and allow
+session persistence. The approval deadline is independent of the process timeout.
+
+Use `PolicyCeiling.builder()` or select a trusted definition with
+`PolicyCeiling.fromTomlFile(file, name)` or `fromToml(text, name, context)`.
+Pass the result to `builder.ceiling(limits)`, `Cageforge.fromToml` or
+`Cageforge.fromTomlFile`. Close the ceiling after the last construction.
+Each sandbox keeps a snapshot. A profile cannot replace a host limit.
+The file parent is the default base for each file independently. The
+compact ceiling builder accepts paths, system paths, temporary storage
+and network limits. On Windows, set `windowsOsPipes()` explicitly where
+OS pipe access is permitted. Proxy also needs `windowsOsSockets()` in
+the policy and all applicable limits. These settings never install a backend.
+Use `explain()` to inspect the resolved runtime. Serializing a profile
+with an external ceiling fails to prevent loss of owner restrictions.
+
+Use `session.command(argv)` or `sandbox.oneShot().command(argv)`.
+Omit argv to select the profile command. Arguments retain their exact boundaries.
+Set `currentDir`, `env`, `envRemove`, `stdin`, `stdout`, `stderr` and
+`timeout` on the command. A positive duration must fit a signed 64-bit
+count of whole milliseconds. Select `backendDefaultTimeout()` or
+`disableTimeout()` explicitly to override a template limit.
+Call `check()` to validate without execution or approval.
+
+- `spawn()` returns a managed process. `status()` waits without capture.
+- `output()` closes input and reads both pipes concurrently. Check
+  `stdoutTruncated` and `stderrTruncated` for the separate 1 MiB limits.
+- `request()` snapshots the command for approval. Select compatible streams
+  before requesting capture. `run(grant)` cannot rewrite signed settings.
+- Use `request().path(path, Access.DENY)`, `net(domain, access)` or
+  `offline()` for reductions. Review `current`, `proposed`, `additional`,
+  `revoked`, `scopes`, `target`, `reason` and the separate command `argv`.
+  Compare `current.route` and `proposed.route` for Offline, Proxy, Direct or
+  External. Review again after `narrow`. Keep arguments and environment out of logs.
+- Use `withExpiry` before approving a launch. Its deadline and
+  `LaunchGrant.expiresAt` are Unix seconds. Read the grant before consuming it.
+  Call `session.apply(grant)` only for a reviewed session change. Already
+  running commands and their future descendants keep their previous policy.
+- OneShot builders share one opportunity. The first execution attempt or
+  approval request consumes it, including a failed attempt. A session command
+  uses the policy in effect when the host prepares its launch or review.
+- Pass a diagnostic log path to any execution method. Results include
+  warnings in launch order. A nonzero exit is a result. A native failure
+  raises a typed exception with the available diagnostic report.
+
 ## Concurrency and lifecycle
 
 Use `Cageforge.launchProcess` when a library requires `java.lang.Process`.
@@ -190,7 +260,10 @@ Keep the loader lock limited to extraction and `System.load`. Acquire an
 operation reference before calling JNI. Release the per-handle monitor for
 the entire call. Closing a process excludes new calls, terminates its boundary
 and drains outstanding calls before releasing the native handle. Independent
-handles can progress concurrently.
+handles can progress concurrently. A failed stop keeps the process handle
+available for cleanup. The native registry clones each active reference under
+one lock and releases the lock before I/O, calls to Java or final cleanup.
+Closed identifiers are never reassigned.
 
 [SharedChild and ChildStreams](0011-backend-api-contract.md) own polling, termination and detached pipes.
 After a successful explicit kill, `ProcessResult.exitCode` can be null.
@@ -200,10 +273,19 @@ future terminates the associated boundary.
 
 ## Package verification
 
-Build the JAR with the matching native resources. Test Java and Kotlin
-consumers, concurrent calls, cancellation, closed handles and typed errors.
-Run the Linux consumer in the disposable VM and the other consumers on their
-native runners.
+Check the assembled JAR against its public signature contract, including Java
+overloads, generic types, nullability and enum names. Check the package-private
+JNI descriptors against the Rust exports. Compile Java and Kotlin consumers
+against the package and run each in its own JVM. Require native launch and
+a typed rejection in both. Test concurrent calls, cancellation and closed
+handles. Run the Linux consumers in the disposable VM and the other consumers
+on their native runners.
+
+Discover executable README blocks and standalone programs before compilation.
+Use the same application, report and private files for approval and denial.
+Record the source revision, artifact and fixture digests, target, selected
+backend, operation IDs and observed outcomes separately for each language.
+A missing report or a report from a different build fails verification.
 
 ## Publication
 
@@ -241,13 +323,16 @@ See the [resource lifecycle](0027-native-helper-distribution.md).
 ## Session lifecycle
 
 Use `session.request().path(path, Access.READ).build()` for a session change.
-Pass the confirmed `SessionGrant` to `session.extend`. A running service and
+Pass the confirmed `SessionGrant` to `session.apply`. A running service and
 its future children keep their original access. Restart the service from
 the updated session when safe. A `LaunchGrant` applies to one invocation.
 Pass it to `run` for bounded output or `spawn` for a process with streams.
 The optional `reason` can contain at most 160 Unicode characters.
 
-Use `isIdle()` or `waitIdle(timeoutMillis)` to check for idle.
+Use `isIdle()` or `waitIdle(Duration)` to check for idle.
+A command timeout stops the tree. After cleanup the session can become idle.
+On the open child, `tryWait()` and `waitFor()` still report the timeout as
+a `CageforgeProcessException`. A wait limit alone does not stop a command.
 Timed close stops admission. A timeout allows another close or shutdown.
 Shutdown stops only this session.
 

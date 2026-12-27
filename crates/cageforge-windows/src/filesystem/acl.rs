@@ -1223,7 +1223,9 @@ impl FilesystemAuthorities {
         let read_base_sid = state.read_base_sid()?;
         let mut read_roots = BTreeMap::new();
         if session {
-            for (key, package) in filesystem.read_packages() {
+            // Direct and Proxy require the composite file capability for denies.
+            // Offline tokens retain the full package SID alongside any read tags.
+            for (key, package) in filesystem.read_packages(!uses_file_capability) {
                 let (tag, sid) = Self::file_identity(&read_base_sid, &package, true)?;
                 read_roots.insert(key, ReadAuthority { package, tag, sid });
             }

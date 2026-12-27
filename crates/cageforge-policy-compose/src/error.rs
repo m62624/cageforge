@@ -11,6 +11,12 @@ use thiserror::Error;
 /// An error raised while narrowing a requested policy.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum CompositionError {
+    /// The host requires private storage but an owner explicitly disallows it.
+    #[error("the policy ceiling prohibits private temporary storage")]
+    PrivateTempDenied,
+    /// An explicit environment override is outside an owner limit.
+    #[error("the policy ceiling prohibits an environment override")]
+    EnvironmentOverrideDenied,
     /// The requested policy failed its own invariant checks.
     #[error("requested sandbox policy is invalid: {source}")]
     InvalidRequestedPolicy {
@@ -122,6 +128,18 @@ impl CompositionError {
     /// Classifies the error without copying arbitrary input values.
     pub fn diagnostic_metadata(&self) -> CompositionDiagnosticMetadata {
         match self {
+            Self::PrivateTempDenied => CompositionDiagnosticMetadata {
+                code: "composition_private_temp_denied",
+                operation: "compose",
+                summary: "An owner ceiling prohibits private temporary storage.",
+                policy_denied: true,
+            },
+            Self::EnvironmentOverrideDenied => CompositionDiagnosticMetadata {
+                code: "composition_environment_override_denied",
+                operation: "compose",
+                summary: "An owner ceiling prohibits an explicit environment assignment.",
+                policy_denied: true,
+            },
             Self::InvalidRequestedPolicy { .. } => CompositionDiagnosticMetadata {
                 code: "composition_invalid_requested_policy",
                 operation: "compose",
