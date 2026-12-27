@@ -100,6 +100,12 @@ def main():
 
 
 class Selection(unittest.TestCase):
+    def test_cli_tools_can_read_toml_on_native_and_cli_only_routes(self):
+        for path in ("crates/cageforge-macos/src/lib.rs", CLI + "src/main.rs"):
+            with self.subTest(path=path):
+                selected = changes.pull_request({path}).outputs()["python_version"]
+                self.assertGreaterEqual(tuple(map(int, selected.split("."))), (3, 11))
+
     def test_host_and_target_sets(self):
         for systems in ({"windows"}, {"linux"}, {"macos"}, {"linux", "windows"}, changes.ALL):
             paths = {f"crates/cageforge-{s}/src/lib.rs" for s in systems}
@@ -115,7 +121,6 @@ class Selection(unittest.TestCase):
                     self.assertEqual(TARGETS[triple][0], system)
                     self.assertEqual(row["backend"], backend)
                     self.assertEqual(backend, "acl" if system == "windows" else system)
-            self.assertEqual(result["python_version"], PYTHON_VERSIONS["abi3"])
             self.assertCountEqual(
                 [(row["target"].lower(), row["variant"], row["python"])
                  for row in result["python_matrix"]["include"]],

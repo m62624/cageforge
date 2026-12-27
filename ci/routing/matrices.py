@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dist"))
-from targets import PYTHON_VERSIONS, SYSTEMS, TARGETS
+from targets import CI_PYTHON_VERSION, PYTHON_VERSIONS, SYSTEMS, TARGETS
 
 HOSTS = {
     "linux": ("Linux", "ubuntu-24.04"),
