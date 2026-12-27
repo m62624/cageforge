@@ -94,7 +94,7 @@ Use `cageforge-cli manual` for [offline help](https://github.com/m62624/cageforg
 
 ## Windows setup
 
-Run `cageforge-cli doctor` to check the selected backend. MXC runs as the current user in a ProcessContainer.
+Run `cageforge-cli doctor` to check the selected backend. MXC runs as the current user on [supported Windows 11 builds](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#requirements).
 For ACL or the MXC proxy, run setup once as the user who will run the commands.
 See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) before you choose a network or temporary storage mode.
 

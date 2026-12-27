@@ -240,10 +240,14 @@ approval mode. Never let a plugin replace them.
 ## Check Windows setup
 
 `WindowsSetup.status()` reads the installation state without changing it.
-Auto selects MXC when available.
+ACL requires at least Windows 10 or Windows Server 2016.
+MXC requires build 26100.9278 or later on Windows 11 24H2.
+Check the [minimum build for your Windows release](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#requirements).
+
 ACL always needs [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
 MXC needs it only for Proxy. Pass the same backend as your profile.
-ACL setup creates two local accounts. Call the Java example from an
+ACL setup creates two local accounts. Windows requires administrator approval
+to install, update or remove components. Call the Java example from an
 installer only after the user approves installation. To inspect the
 state only, use `status` as in the Kotlin example.
 

@@ -551,7 +551,8 @@ impl LaunchPlan {
     }
 
     /// Check a command against the current policy and any remembered preflight.
-    /// For a fresh decision, build a [LaunchRequest] and call [LaunchRequest::authorize].
+    /// This does not grant permissions. If the command needs a new decision,
+    /// use [GrantAuthority::approve] and [LaunchRequest::spawn].
     pub fn into_authorized(self) -> Result<AuthorizedLaunch, RunError> {
         self.require_preflight()?;
         Ok(AuthorizedLaunch {

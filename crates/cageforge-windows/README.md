@@ -9,7 +9,7 @@ Use this crate to check setup and [run a command directly](https://docs.rs/cagef
 For [sessions](https://docs.rs/cageforge-windows/latest/cageforge_windows/#run-a-session), use the Rust facade.
 
 If you have the CLI, use `cageforge-cli doctor` to see the selected backend.
-The default `Auto` selects MXC on supported hosts and ACL elsewhere.
+The default `Auto` selects MXC when available and ACL otherwise.
 MXC starts a ProcessContainer for each command under the current account.
 It uses exact paths and leaves NTFS permissions in place. Only ACL supports filesystem globs.
 A policy error stops the launch. Cageforge never retries on another backend.
@@ -135,7 +135,14 @@ In PowerShell, use `[IO.File]::ReadAllText($path)` with the exact path.
 
 ## Windows requirements and setup
 
+ACL requires at least Windows 10 or Windows Server 2016.
+MXC requires build 26100.9278 or later on Windows 11 24H2.
+Check the [minimum build for your Windows release](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#requirements).
+
 MXC requires setup only for Proxy. ACL requires setup for every network mode.
+Windows requires administrator approval to install, update or remove components.
+You can check status and run commands as a regular user.
+
 A ready installation can refer to a different component.
 On upgrade, check `status()` separately even if MXC needs no setup. For
 [`WindowsSetupStaleReason::LegacyAcl`](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#upgrade-an-older-acl-installation),
@@ -307,10 +314,8 @@ Windows Firewall and Windows Filtering Platform block direct connections from th
 Proxy and Direct also require Windows to control [Unix domain sockets](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#first-launch-and-local-ipc) separately from named pipes.
 Set `unix_socket_mode = "enabled"` in the Windows network settings or call `windows_os_sockets()` on the Rust command.
 
-The backend checks the [required functions](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#requirements) before launch.
-If you get `windows_psec_unavailable`, check Microsoft's
-[Windows build table](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/os-version-support.md)
-and [network requirements](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/networking.md).
+If you get `windows_psec_unavailable`, check the [ACL network requirements](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-features-for-acl).
+Use Offline if the command needs no network.
 
 ## Windows diagnostic auditing
 

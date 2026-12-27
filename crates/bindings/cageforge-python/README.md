@@ -9,7 +9,7 @@ Choose which files the program can change and which servers it can contact.
 
 The [wheel](https://pypi.org/project/cageforge/) includes the native extension and helpers for your system.
 
-Use Python 3.10 or later in a virtual environment.
+Use Python 3.10 or later in a private virtual environment.
 
 ```sh
 python -m pip install cageforge
@@ -18,7 +18,8 @@ python -m pip install cageforge
 ## Read a log
 
 On Windows, [check setup](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/README.md#check-windows-setup) first.
-Auto uses MXC when available. Continue only if you accept Windows permissions
+Auto uses MXC when available and ACL otherwise.
+Continue only if you accept Windows permissions
 for named pipes. The example selects this option with `windows_os_pipes()`.
 
 In an empty directory, create `job.log` with these three lines.
@@ -191,8 +192,12 @@ policy. After `apply()`, new commands use a new directory. Each OneShot gets its
 
 ## Check Windows setup
 
+ACL requires at least Windows 10 or Windows Server 2016.
+MXC requires build 26100.9278 or later on Windows 11 24H2.
+Check the [minimum build for your Windows release](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#requirements).
+
 Use the backend from your profile. Set `uses_proxy=True` for Proxy.
-This check makes no changes.
+This check makes no changes and needs no administrator rights.
 
 ```python
 from cageforge import WindowsSetup
@@ -213,6 +218,7 @@ MXC needs it only for Proxy. `requires_setup` describes this requirement.
 `installed_backends` lists the verified components.
 If `install_target` is present, an installer can call
 `WindowsSetup.install(backend=status.install_target)` after user approval.
+Windows requires administrator approval to install, update or remove components.
 Use `backend="both"` to prepare both engines. ACL setup creates two local
 accounts. Stop all sandboxes and call `WindowsSetup.uninstall()` before
 removing the package to remove setup and the accounts.
@@ -228,7 +234,9 @@ before choosing private temp, Proxy, named pipes or sockets.
 ## Verify native helpers
 
 Use `Cageforge.packaged_helpers().verify()` to verify the wheel's native
-helpers. Hosts managing a separate cache can select an absolute directory
+helpers. If you get `helper_unsafe_path`, check who can change the helper
+directory and its files. Create the environment as the user who runs Python.
+Hosts managing a separate cache can select an absolute directory
 with `Cageforge.helpers().directory(path)`. Inspect `status()` before
 choosing `download()` or `build_from_source()` explicitly. Pass the verified
 selection as `helpers=selection` when loading a profile. See

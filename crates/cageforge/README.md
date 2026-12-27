@@ -291,9 +291,15 @@ This exposes other files there. Prefer a dedicated directory.
 
 ## Check Windows setup
 
+ACL requires at least Windows 10 or Windows Server 2016.
+MXC requires build 26100.9278 or later on Windows 11 24H2.
+Check the [minimum build for your Windows release](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#requirements).
+
 Pass the same backend mode to `ensure_setup` and `.windows_backend()`.
 Set `uses_proxy` to `true` only for Proxy. MXC Offline and Direct skip setup.
 ACL needs setup for all network modes. It creates two local users.
+Windows requires administrator approval to install, update or remove components.
+You can check status and run commands as a regular user.
 [Windows setup and removal](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup) explains which files and accounts remain.
 
 Call this from your installer with the user's approval. `status()` is read-only.
@@ -382,7 +388,8 @@ A launch plan lets you inspect one command, its streams and its
 [permissions](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#one-command-or-a-reusable-policy) before [launch](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#execution).
 Call `print_log()?` in the directory with `job.log` to print the program path, the file contents and the exit status.
 If a profile requires approval, supply the [host grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application).
-Use `plan.request().build()?` for a new decision.
+`into_authorized()` uses the current permissions and any saved approval.
+For a new decision, use `plan.request().build()?`, then `approve()` and `request.spawn(grant)?`.
 For a single extra file, use [Command::request](https://docs.rs/cageforge/latest/cageforge/struct.Command.html#method.request).
 
 ### Launch plan on Linux and macOS

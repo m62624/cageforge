@@ -10,7 +10,7 @@ Each `cageforge-cli run` starts a separate `OneShot` sandbox.
 Use a [Cageforge library](https://github.com/m62624/cageforge#use-a-library) to run commands with the same permissions in one `Session`.
 
 [Install the CLI](https://github.com/m62624/cageforge/blob/main/INSTALL.md) first.
-On Windows, run `cageforge-cli doctor`. The default `auto` selects MXC when available.
+On Windows, run `cageforge-cli doctor`. The default `auto` selects MXC when available and ACL otherwise.
 ACL and the MXC proxy require [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
 See [Windows setup and cleanup](https://docs.rs/cageforge-cli/latest/cageforge_cli/#windows-setup-and-cleanup) to select an engine or remove prepared permissions.
 
@@ -217,6 +217,13 @@ This preview needs no toolchain. For a real build, add the
 On Windows, also select the [pipe policy](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#first-launch-and-local-ipc).
 
 ## Windows setup and cleanup
+
+ACL requires at least Windows 10 or Windows Server 2016.
+MXC requires build 26100.9278 or later on Windows 11 24H2.
+Check the [minimum build for your Windows release](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#requirements).
+
+Windows requires administrator approval to install, update or remove components.
+You can check status and run commands as a regular user.
 
 Use `--windows-backend mxc` or `--windows-backend acl` to require an engine.
 A policy error stops the command.

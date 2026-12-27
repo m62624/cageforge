@@ -9,9 +9,11 @@ use std::path::PathBuf;
 use pyo3::prelude::{PyResult, Python, pyclass, pymethods};
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
+#[cfg(not(target_os = "windows"))]
+use super::UnsupportedPlatformError;
+use super::WindowsSetup;
 #[cfg(target_os = "windows")]
 use super::module_native_directory;
-use super::{UnsupportedPlatformError, WindowsSetup};
 #[cfg(target_os = "windows")]
 use crate::error::{setup_check_error, setup_error};
 

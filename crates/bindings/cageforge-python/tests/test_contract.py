@@ -557,13 +557,15 @@ def test_host_checks_release_and_independent_pins(tmp_path: Path) -> None:
     helpers.check_digest(name, digest)
     manager.verify_release_file(name, digest)
     assert helpers.verified_bytes(name) == (helpers.directory / name).read_bytes()
-    pins = tmp_path / "pins.json"
+    pin_dir = tmp_path / "trusted"
+    pin_dir.mkdir(mode=0o700)
+    pins = pin_dir / "pins.json"
     pins.write_bytes(helpers.manifest())
     independent = manager.directory(helpers.directory).trusted_manifest_file(pins)
     assert independent.resolve().files == helpers.files
     assert independent.trusted_manifest(pins.read_bytes()).resolve().files == helpers.files
     with pytest.raises(cageforge.CageforgeInitializationError) as rejected:
-        manager.directory(tmp_path).trusted_manifest_file(pins)
+        manager.directory(pin_dir).trusted_manifest_file(pins)
     assert rejected.value.code == "helper_unsafe_path"
     for verify in (helpers.check_digest, manager.verify_release_file):
         with pytest.raises(cageforge.CageforgeInitializationError) as mismatch:
@@ -700,7 +702,7 @@ def test_qemu_report_requires_exact_native_evidence(
         args.verify.write_text(text, encoding="utf-8")
         with pytest.raises(AssertionError, match="report count"):
             script["verify"](args, cases)
-    for key, value in [
+    invalid_fields: list[tuple[str, object]] = [
         ("revision", "b" * 40),
         ("backend", "acl"),
         ("sha256", "a" * 64),
@@ -708,7 +710,8 @@ def test_qemu_report_requires_exact_native_evidence(
         ("examples", report["examples"][:-1]),
         ("documents", {}),
         ("runtime", []),
-    ]:
+    ]
+    for key, value in invalid_fields:
         changed = {**report, key: value}
         args.verify.write_text(json.dumps(changed, sort_keys=True), encoding="utf-8")
         with pytest.raises(AssertionError, match=f"linux-x86_64 {key}"):

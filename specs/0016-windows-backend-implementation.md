@@ -224,8 +224,10 @@ host or an Offline profile if the task needs no network.
 
 ## Windows setup selection
 
-Run `setup install` as the user who will run sandboxes. Check the administrator
-prompt. No TOML file is required. The table describes a new installation.
+Run `setup install` as the user who will run sandboxes. Windows asks for
+administrator approval to install, update or remove components unless the
+process already has those rights. Checking status and running commands need
+no elevation. No TOML file is required. The table describes a new installation.
 
 | `cageforge-cli setup install` option | Components | New local users |
 | --- | --- | --- |
@@ -290,8 +292,49 @@ The application controls how it presents that warning.
 
 ## Requirements
 
-Cargo selects Windows on x86_64 and AArch64 Windows targets. `bundled-helpers`
-selects the resource layout. `WindowsSetup::status` reports `Missing`, `Stale`
+Cageforge ships x86_64 and ARM64 binaries. The [Rust MSVC targets](https://doc.rust-lang.org/rustc/platform-support/windows-msvc.html)
+require Windows 10 or Windows Server 2016 or later. Each backend also
+checks the features it needs on this computer.
+
+### Windows builds for MXC
+
+Find the OS build in `winver`. Use the row for your Windows 11 release.
+The revision after the dot must meet the minimum in that row.
+
+| Windows 11 release | Minimum build for MXC |
+| --- | --- |
+| 24H2 | 26100.9278 |
+| 25H2 | 26200.9278 |
+| 26H1 | 28000.2804 |
+| 26H2 | 26300.9550 |
+
+Cageforge uses [Microsoft Process Isolation](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/os-version-support.md#releases)
+for both `Session` and `OneShot`. It checks the ProcessContainer API and
+support for path denials. On Windows Server, on other builds or with a
+missing feature, [Auto selects ACL](#engine-selection). Use
+`cageforge-cli doctor` to check which backend this computer selects.
+
+### Windows features for ACL
+
+The ACL runner uses [job lists](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute),
+which require Windows 10 or Windows Server 2016 or later. Offline works
+without a process security environment (PSEC). The Windows Server 2025
+tests cover this case. For network access, check the features below.
+
+| Network | Account | File authority | Prerequisite |
+| --- | --- | --- | --- |
+| Offline | Offline | Policy-specific AppContainer SID | Verified offline controls |
+| Proxy | Offline | Named file capability | PSEC and an attributed ingress route |
+| Direct | Online | Named file capability | PSEC 1.1 or later in family 1 with host loopback ingress support |
+
+Check the system module, exports and required capabilities before applying
+command ACLs or allocating routes. Report `windows_psec_unavailable` on failure.
+The runner checks the API again. See [Microsoft's network requirements](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/networking.md).
+
+### Setup and policy checks
+
+`bundled-helpers` selects the resource layout.
+`WindowsSetup::status` reports `Missing`, `Stale`
 or `Ready` without modifying setup state. Validation failures remain errors.
 `WindowsSetup::verify` requires a ready installation and can recover an
 interrupted capability state update. It returns a typed error for missing
@@ -302,19 +345,6 @@ The filesystem must have a readable platform or root scope. A missing base
 produces `windows_filesystem_base_unavailable`. Common preflight rejects
 `FilesystemUnrestricted`. The default strict pipe policy is unsupported.
 Only the owner can select [OS-managed pipe access](0023-local-ipc-capability.md).
-
-For ACL, use these accounts and controls.
-
-| Network | Account | File authority | Prerequisite |
-| --- | --- | --- | --- |
-| Disabled | Offline | Policy-specific AppContainer SID | Verified offline controls |
-| Proxy | Offline | Named file capability | Process security environment (PSEC) and an attributed ingress route |
-| Direct | Online | Named file capability | PSEC 1.1 or later in family 1 with host loopback ingress support |
-
-See Microsoft's [process isolation build matrix](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/os-version-support.md) and [network modes](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/networking.md).
-Probe the system module, exports and required capabilities before applying
-command ACLs or allocating routes. Report `windows_psec_unavailable` on failure.
-The runner checks the API again. Disabled mode has no PSEC dependency.
 
 ## Owner setup
 
