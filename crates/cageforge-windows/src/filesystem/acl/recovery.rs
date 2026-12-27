@@ -2,6 +2,7 @@
 
 //! Resolve interrupted descriptor writes and restore managed ACLs in dependency order.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use cageforge_path::NativePathKey;
@@ -81,6 +82,9 @@ pub(super) fn restore_selected(
     include: impl Fn(&PersistedFileIdentity) -> bool,
 ) -> Result<(), FilesystemAclError> {
     let mut ready = Vec::new();
+    // A normal directory restore propagates its ACL to unprotected children.
+    // Keep this across deferred rounds, including when the cache itself moved.
+    let mut non_recursive = HashSet::new();
     let mut waiting = std::collections::HashMap::<_, Vec<_>>::new();
     for object in state
         .managed_acl_objects()
@@ -113,7 +117,7 @@ pub(super) fn restore_selected(
                 Ok(path) if object.restore_parent().is_some() => {
                     restore_inherited_managed_acl(state, &object, path)?
                 }
-                Ok(path) => restore_managed_acl(state, &object, path)?,
+                Ok(path) => restore_managed_acl(state, &object, path, &mut non_recursive)?,
                 Err(ValidatedPathError::Open {
                     code: ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND,
                     ..
@@ -276,10 +280,11 @@ fn restore_managed_acl(
     state: &mut CapabilityStateSession<'_>,
     object: &ManagedAclObject,
     path: ValidatedPath,
+    non_recursive: &mut HashSet<PersistedFileIdentity>,
 ) -> Result<AclRestoreOutcome, FilesystemAclError> {
     let identity = persisted_identity(&path);
     if &identity != object.identity() {
-        return recreated::revoke_copied_reads(state, object, &path, &identity);
+        return recreated::recover_replacement(state, object, &path, &identity, non_recursive);
     }
     let current = SecurityDescriptor::read(&path)?.snapshot(&path)?;
     if &current != object.current() {
@@ -299,15 +304,27 @@ fn restore_managed_acl(
     }) {
         return Ok(AclRestoreOutcome::WaitForParent(parent.clone()));
     }
+    let isolated = non_recursive.contains(&identity);
+    let apply = if isolated {
+        recreated::verify_independent_children(state, object, &path)?;
+        recreated::apply_directory_only
+    } else {
+        apply_persisted_dacl
+    };
     state.begin_acl_mutation(
         object.path().to_path_buf(),
         identity.clone(),
         current,
         object.original().clone(),
     )?;
-    apply_persisted_dacl(&path, object.original())?;
+    apply(&path, object.original())?;
     let read_back = SecurityDescriptor::read(&path)?.snapshot(&path)?;
-    if &read_back == object.original() {
+    let children = if isolated {
+        recreated::verify_independent_children(state, object, &path)
+    } else {
+        Ok(())
+    };
+    if &read_back == object.original() && children.is_ok() {
         let outcome = state.confirm_verified_acl(&path, &identity, &read_back)?;
         if outcome != AclMutationRecovery::Next {
             return Err(FilesystemAclError::DescriptorSnapshotMismatch {
@@ -316,7 +333,7 @@ fn restore_managed_acl(
         }
         return Ok(AclRestoreOutcome::Restored);
     }
-    apply_persisted_dacl(&path, object.current())?;
+    apply(&path, object.current())?;
     let restored_current = SecurityDescriptor::read(&path)?.snapshot(&path)?;
     if &restored_current != object.current() {
         return Err(FilesystemAclError::DescriptorSnapshotMismatch {
@@ -329,6 +346,7 @@ fn restore_managed_acl(
             path: object.path().to_path_buf(),
         });
     }
+    children?;
     Ok(AclRestoreOutcome::Deferred {
         blocker: AclRestoreBlocker {
             path: object.path().to_path_buf(),

@@ -59,6 +59,10 @@ impl ValidatedPath {
         )
     }
 
+    pub(super) fn open_for_acl_inspection(path: &Path) -> Result<Self, ValidatedPathError> {
+        Self::open(path, READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE)
+    }
+
     pub(crate) fn open_for_acl(path: &Path) -> Result<Self, ValidatedPathError> {
         Self::open(
             path,

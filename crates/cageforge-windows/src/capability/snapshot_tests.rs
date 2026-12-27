@@ -302,6 +302,40 @@ fn imported_authorities_have_no_guessed_project_owner() {
 }
 
 #[test]
+fn interrupted_cleanup_rechecks_the_migrated_identities_on_retry() {
+    let (_dir, store) = fixture();
+    let mut old = CapabilityState::decode(LEGACY).unwrap();
+    add(&mut old, 1, Path::new(r"C:\cache"));
+    add(&mut old, 2, Path::new(r"C:\cache\index"));
+    let mut source = serde_json::to_value(&old).unwrap();
+    source.as_object_mut().unwrap().remove("unassigned");
+    source.as_object_mut().unwrap().remove("projects");
+    let json = legacy(&store, &serde_json::to_vec(&source).unwrap());
+
+    // The previous CLI imported the journal, then stopped before the
+    // checkpoint. The cache can change again before the user retries.
+    let mut first = store.begin().unwrap();
+    assert!(store.state_path.is_file());
+    assert!(!json.exists());
+    let file = first.managed_identity(&id(2)).unwrap().clone();
+    first.retire_deleted_acl(&file).unwrap();
+    drop(first);
+
+    let mut retry = store.begin().unwrap();
+    assert!(retry.metadata().unassigned);
+    assert_eq!(retry.managed_identity(&id(2)), Some(&file));
+    assert!(retry.managed_identity(&id(3)).is_none());
+    let directory = retry.managed_identity(&id(1)).unwrap().clone();
+    retry.retire_deleted_acl(&file).unwrap();
+    retry.retire_deleted_acl(&directory).unwrap();
+    retry.forget_projects(None).unwrap();
+    retry.finish().unwrap();
+    let done = store.begin().unwrap();
+    assert_eq!(done.managed_acl_objects().count(), 0);
+    assert!(!done.metadata().unassigned);
+}
+
+#[test]
 fn cleanup_returns_unused_pages_and_keeps_the_surviving_descriptor() {
     let (_dir, store) = fixture();
     let mut initial = CapabilityState::decode(LEGACY).unwrap();
