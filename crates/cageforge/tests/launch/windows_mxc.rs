@@ -12,7 +12,7 @@ use cageforge::{
     WindowsMxcSupport,
 };
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tempfile::TempDir;
@@ -88,6 +88,17 @@ impl Project {
             .unwrap()
             .start()
             .unwrap()
+    }
+
+    fn waiting_descendant(&self, session: &Session) -> cageforge::Command {
+        fs::write(
+            self.root.join("wait.cmd"),
+            b"@echo ready\r\n@set /p line=\r\n@echo done\r\n",
+        )
+        .unwrap();
+        session
+            .command(system_tool("cmd.exe"))
+            .args(["/d", "/c", "cmd.exe", "/d", "/c", "wait.cmd"])
     }
 }
 
@@ -453,6 +464,64 @@ pub(super) fn check_private_temp(mode: WindowsBackendMode) {
     assert!(!second.exists());
 }
 
+// The second cmd.exe waits for stdin. Its output must close without
+// printing "done" while the caller still holds the input pipe open.
+fn watch_descendant(stdout: impl Read + Send + 'static) -> impl FnOnce() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            tx.send(line.unwrap()).unwrap();
+        }
+    });
+    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), "ready");
+    move || {
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        );
+        reader.join().unwrap();
+    }
+}
+
+#[test]
+#[ignore = "requires Windows 11 with MXC"]
+fn deadline_stops_an_unpolled_tree_and_preserves_an_earlier_exit() {
+    let project = Project::new();
+    let session = project.on_demand();
+    let deadline = Duration::from_secs(2);
+    let mut quick = session
+        .command(system_tool("cmd.exe"))
+        .args(["/d", "/c", "exit", "/b", "37"])
+        .timeout(deadline)
+        .spawn()
+        .unwrap();
+    let mut held = project
+        .waiting_descendant(&session)
+        .timeout(deadline)
+        .spawn()
+        .unwrap();
+    let input = held.take_stdin().unwrap();
+    let assert_eof = watch_descendant(held.take_stdout().unwrap());
+    // No wait, status poll or shutdown drives the deadline.
+    assert_eof();
+    // The session observes completion first. This must not consume the error.
+    assert!(session.wait_idle(Duration::from_secs(5)).unwrap());
+    let report = cageforge::native_diagnostic_report(&held.try_wait().unwrap_err());
+    assert_eq!(
+        cageforge::native_diagnostic_report(&held.wait().unwrap_err()).code,
+        report.code
+    );
+    assert_eq!(report.category, cageforge::DiagnosticCategory::Timeout);
+    assert_eq!(report.stage, cageforge::DiagnosticStage::Wait);
+    assert_eq!(report.code, "windows_process_timed_out");
+    drop(input);
+    drop(held);
+    assert_eq!(quick.wait().unwrap().code(), Some(37));
+    assert!(session.is_idle().unwrap());
+    assert_read(read_file(&session, &project.root.join("job.log")), "first");
+    session.shutdown().unwrap();
+}
+
 #[test]
 #[ignore = "requires Windows 11 with MXC"]
 fn shutdown_stops_descendants_and_saved_commands_but_not_other_sessions() {
@@ -462,27 +531,9 @@ fn shutdown_stops_descendants_and_saved_commands_but_not_other_sessions() {
     let session = sandbox.start().unwrap();
     let other = sandbox.start().unwrap();
     let finder = system_tool("findstr.exe");
-    // The second cmd.exe waits for stdin. Its output pipe must close on
-    // shutdown while the caller still holds the input pipe open.
-    fs::write(
-        project.root.join("wait.cmd"),
-        b"@echo ready\r\n@set /p line=\r\n@echo done\r\n",
-    )
-    .unwrap();
-    let mut held = limited
-        .command(system_tool("cmd.exe"))
-        .args(["/d", "/c", "cmd.exe", "/d", "/c", "wait.cmd"])
-        .spawn()
-        .unwrap();
+    let mut held = project.waiting_descendant(&limited).spawn().unwrap();
     let input = held.take_stdin().unwrap();
-    let stdout = held.take_stdout().unwrap();
-    let (tx, rx) = std::sync::mpsc::channel();
-    let reader = std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            tx.send(line.unwrap()).unwrap();
-        }
-    });
-    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), "ready");
+    let assert_eof = watch_descendant(held.take_stdout().unwrap());
     let deferred = limited.command(&finder).arg("first").arg("job.log");
     let saved = limited
         .command(&finder)
@@ -499,11 +550,7 @@ fn shutdown_stops_descendants_and_saved_commands_but_not_other_sessions() {
     assert!(held.try_wait().unwrap().is_none());
     limited.shutdown().unwrap();
     assert!(held.wait().is_err());
-    assert_eq!(
-        rx.recv_timeout(Duration::from_secs(5)),
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
-    );
-    reader.join().unwrap();
+    assert_eof();
     drop(input);
     assert!(matches!(deferred.spawn(), Err(RunError::SessionClosed)));
     assert!(matches!(saved.launch(), Err(RunError::SessionClosed)));

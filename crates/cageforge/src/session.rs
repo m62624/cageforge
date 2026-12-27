@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use crate::{
     Backend, BackendRequest, Child, ChildCompletion, Command, LaunchPlan, LaunchWarning,
     PathResolutionContext, RunError, Sandbox, SandboxChild, SandboxExecutionError, SharedChild,
-    TraceJournal, journal_launch::launch_managed, temp::TempStorage,
+    TraceJournal, journal_launch::launch_managed, native::confirmed_timeout, temp::TempStorage,
 };
 
 /// A reusable environment. Each accepted command keeps its original policy.
@@ -105,6 +105,7 @@ impl Session {
     }
 
     /// Check whether all accepted commands have finished. Keep admission open.
+    /// A confirmed timeout counts as finished. The child retains its error.
     pub fn is_idle(&self) -> Result<bool, RunError> {
         Ok(self.scope.is_idle()?)
     }
@@ -376,9 +377,13 @@ impl BackendSession {
                 .collect()
         };
         for child in children {
-            if child.try_wait()?.is_some() {
-                retire(&self.state, &self.changed, &child);
+            match child.try_wait() {
+                Ok(None) => continue,
+                Ok(Some(_)) => {}
+                Err(error) if confirmed_timeout(&error) => {}
+                Err(error) => return Err(error),
             }
+            retire(&self.state, &self.changed, &child);
         }
         let state = self.lock();
         Ok(!state.draining && state.pending == 0 && state.children.is_empty())
@@ -517,6 +522,12 @@ impl SessionChild {
         }
     }
 
+    fn on_error(&self, error: &SandboxExecutionError) {
+        if confirmed_timeout(error) {
+            self.finished();
+        }
+    }
+
     fn status(completion: ChildCompletion) -> Result<ExitStatus, SandboxExecutionError> {
         match completion {
             ChildCompletion::Exited(status) => Ok(status),
@@ -567,13 +578,19 @@ impl SandboxChild for SessionChild {
 
     fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
         self.stdin.take();
-        let completion = self.control.wait()?;
+        let completion = self
+            .control
+            .wait()
+            .inspect_err(|error| self.on_error(error))?;
         self.finished();
         Self::status(completion)
     }
 
     fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
-        let completion = self.control.try_wait()?;
+        let completion = self
+            .control
+            .try_wait()
+            .inspect_err(|error| self.on_error(error))?;
         if completion.is_some() {
             self.finished();
         }
@@ -635,6 +652,7 @@ mod tests {
     }
 
     struct Running {
+        poll_failure: bool,
         kills: Arc<AtomicUsize>,
         fail_first: bool,
         pause_kill: Option<Arc<Barrier>>,
@@ -688,11 +706,12 @@ mod tests {
 
         fn launch(
             &self,
-            _: BackendRequest<'_>,
+            request: BackendRequest<'_>,
             _: &PathResolutionContext,
         ) -> Result<Child, SandboxExecutionError> {
             self.pause_admission();
             Ok(Box::new(Running {
+                poll_failure: request.command().command().program() == "poll-error",
                 kills: self.kills.clone(),
                 fail_first: self.fail_first,
                 pause_kill: None,
@@ -719,6 +738,11 @@ mod tests {
         }
 
         fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+            if std::mem::take(&mut self.poll_failure) {
+                return Err(SandboxExecutionError::TryWait {
+                    source: Box::new(std::io::Error::from(std::io::ErrorKind::TimedOut)),
+                });
+            }
             Ok(None)
         }
 
@@ -763,6 +787,7 @@ mod tests {
         let (session, kills) = fixture(false, None);
         let sync = Arc::new(Barrier::new(2));
         let control = Arc::new(SharedChild::new(Box::new(Running {
+            poll_failure: false,
             kills: kills.clone(),
             fail_first: false,
             pause_kill: None,
@@ -1054,6 +1079,26 @@ mod tests {
     }
 
     #[test]
+    fn transport_timeout_is_not_a_confirmed_process_timeout() {
+        for session_first in [false, true] {
+            let (session, kills) = fixture(false, None);
+            let mut child = session.command("poll-error").spawn().unwrap();
+            if session_first {
+                assert!(session.is_idle().is_err());
+            } else {
+                assert!(matches!(
+                    child.try_wait(),
+                    Err(SandboxExecutionError::TryWait { .. })
+                ));
+            }
+            assert!(!session.is_idle().unwrap());
+            assert_eq!(kills.load(Ordering::SeqCst), 0);
+            session.shutdown().unwrap();
+            assert_eq!(kills.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[test]
     fn failed_cleanup_after_child_drop_stays_active() {
         let (session, kills) = fixture(true, None);
         drop(session.command("script").spawn().unwrap());
@@ -1088,6 +1133,7 @@ mod tests {
         let (session, kills) = fixture(false, None);
         let sync = Arc::new(Barrier::new(2));
         let control = Arc::new(SharedChild::new(Box::new(Running {
+            poll_failure: false,
             kills: kills.clone(),
             fail_first: false,
             pause_kill: Some(sync.clone()),

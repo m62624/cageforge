@@ -100,6 +100,11 @@ before it starts B remains active. If the host starts B later, it uses the
 policy in effect at admission. Never close a session because of a pause,
 an empty PID list or a missing trace event.
 
+A command timeout stops its process tree even if the caller does not poll.
+After confirmed cleanup, the session can become idle while the caller
+still holds the child. The child keeps the timeout error for later waits.
+A short `wait_timeout` only limits the wait. It does not stop the command.
+
 Use `close(timeout)` to stop admission and drain accepted commands.
 A timeout keeps admission closed. Retry close or use `shutdown()` to
 terminate the remaining trees. Keep old resources until pending launches, policy updates
