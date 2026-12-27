@@ -716,6 +716,8 @@
       "CageforgeConfigurationException.getProfile",
       "CageforgeEscalationException.CageforgeEscalationException",
       "CageforgeException.CageforgeException",
+      "CageforgeException.getCategory",
+      "CageforgeException.getCode",
       "CageforgeException.getDiagnostic",
       "CageforgeException.getDiagnosticJson",
       "CageforgeGrantNotFoundException.CageforgeGrantNotFoundException",

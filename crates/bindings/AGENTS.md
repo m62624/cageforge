@@ -29,6 +29,8 @@ sections below for package-specific checks.
 - Retain each handle during active calls. Release it exactly once. Test concurrent use,
   close and cancellation. Do not wait, call user code or re-enter the adapter under a
   shared lock.
+- Derive exception codes and categories from the structured Rust report when available.
+  Test that getters and JSON agree, with and without a TOML source.
 - Compare equivalent Rust, Python, Java and Kotlin scenarios on the same backend. Assert
   the expected operation and its denial. Include an observable control, such as a known
   file marker. A matching method name is insufficient.

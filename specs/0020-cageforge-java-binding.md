@@ -173,8 +173,11 @@ The binding must keep these invariants from the Rust facade:
    `CageforgeException.getDiagnostic()` exposes the available code, category,
    stage, field, platform facts and nested causes.
    `CageforgeException.getDiagnosticJson()` exposes the complete report when
-   supplied. Legacy exception fields and categories remain stable. The report
-   contract follows [Specification 0026](0026-structured-configuration-diagnostics.md);
+   supplied. All `CageforgeException` subclasses expose `getCode()` and
+   `getCategory()`. Return the report values when present. Return `null`
+   for an unavailable value. A missing macOS executable root reports
+   `macos_executable_root_missing` and `configuration` through both interfaces.
+   The report follows [Specification 0026](0026-structured-configuration-diagnostics.md).
    Rust model types and native backend internals do not cross the ABI.
 
 For an unsupported [Windows pipe policy](0023-local-ipc-capability.md#windows-command-policy), `CageforgeLaunchException` carries the diagnostic code, category and hint.
@@ -326,7 +329,10 @@ the updated session when safe. A `LaunchGrant` applies to one invocation.
 Pass it to `run` for bounded output or `spawn` for a process with streams.
 The optional `reason` can contain at most 160 Unicode characters.
 
-Use `isIdle()` or `waitIdle(timeoutMillis)` to check for idle.
+Use `isIdle()` or `waitIdle(Duration)` to check for idle.
+A command timeout stops the tree. After cleanup the session can become idle.
+On the open child, `tryWait()` and `waitFor()` still report the timeout as
+a `CageforgeProcessException`. A wait limit alone does not stop a command.
 Timed close stops admission. A timeout allows another close or shutdown.
 Shutdown stops only this session.
 

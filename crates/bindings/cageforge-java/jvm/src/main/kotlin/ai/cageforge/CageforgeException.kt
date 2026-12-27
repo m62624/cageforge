@@ -13,6 +13,14 @@ open class CageforgeException
         var diagnostic: Diagnostic? = null
             private set
 
+        /** Stable failure code, if available. */
+        open val code: String?
+            get() = diagnostic?.code
+
+        /** Failure category, if available. */
+        open val category: String?
+            get() = diagnostic?.category
+
         /** Complete versioned JSON report when the native operation supplies one. */
         var diagnosticJson: String? = null
             private set
@@ -28,12 +36,15 @@ open class CageforgeException
 /** Raised when an explicitly OS-specific Cageforge operation targets another host OS. */
 class UnsupportedPlatformException(message: String) : CageforgeException(message)
 
-/** Raised when TOML configuration cannot be parsed or resolved. */
+/**
+ * Raised when TOML configuration cannot be parsed or resolved.
+ * When [diagnostic] is present, [code] and [category] match the report.
+ */
 class CageforgeConfigurationException
     @JvmOverloads
     constructor(
         message: String,
-        val code: String,
+        override val code: String,
         val configPath: String?,
         val profile: String?,
         val platform: String?,
@@ -41,7 +52,7 @@ class CageforgeConfigurationException
         val line: Int?,
         val column: Int?,
         val command: String? = null,
-        val category: String? = null,
+        override val category: String? = null,
         val hint: String? = null,
     ) : CageforgeException(message) {
         /** Creates a category-only configuration failure for host-side validation. */
@@ -51,12 +62,15 @@ class CageforgeConfigurationException
 /** Raised when the native Cageforge runtime cannot be initialized. */
 class CageforgeInitializationException(message: String) : CageforgeException(message)
 
-/** Raised when a command cannot be launched through the native sandbox. */
+/**
+ * Raised when a sandbox command fails to launch or times out.
+ * When [diagnostic] is present, [code] and [category] match the report.
+ */
 class CageforgeLaunchException
     @JvmOverloads
     constructor(
         message: String,
-        val code: String,
+        override val code: String,
         val configPath: String?,
         val profile: String?,
         val platform: String?,
@@ -64,7 +78,7 @@ class CageforgeLaunchException
         val line: Int?,
         val column: Int?,
         val command: String?,
-        val category: String? = null,
+        override val category: String? = null,
         val hint: String? = null,
     ) : CageforgeException(message) {
         constructor(message: String) : this(message, "native_launch_error", null, null, null, null, null, null, null)

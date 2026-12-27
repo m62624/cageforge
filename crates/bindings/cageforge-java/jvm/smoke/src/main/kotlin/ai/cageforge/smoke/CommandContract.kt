@@ -5,7 +5,9 @@ package ai.cageforge.smoke
 import ai.cageforge.Access
 import ai.cageforge.Cageforge
 import ai.cageforge.CageforgeConfigurationException
+import ai.cageforge.CageforgeException
 import ai.cageforge.CageforgeLaunchException
+import ai.cageforge.Diagnostic
 import ai.cageforge.Output
 import ai.cageforge.PermissionApprover
 import ai.cageforge.PermissionScope
@@ -69,9 +71,11 @@ private fun checkGateway() {
                 val gateway = if (disk) Cageforge.fromTomlFile(file) else Cageforge.fromToml(invalid, context = context)
                 gateway.use { error("Zero DNS timeout accepted") }
             } catch (failure: CageforgeConfigurationException) {
+                val report = checkNotNull(failure.diagnostic)
                 check(failure.category == "configuration" && failure.code == "invalid_value")
+                check(failure.code == report.code && failure.category == report.category)
                 check(failure.profile == "restricted-network" && failure.field == "network.gateway.dns_timeout_ms")
-                check(failure.diagnostic?.stage == "config_resolve")
+                check(report.stage == "config_resolve")
             }
         }
         println("kotlin-gateway-timeout=ok")
@@ -79,6 +83,14 @@ private fun checkGateway() {
         Files.deleteIfExists(file)
         Files.delete(root)
     }
+}
+
+private fun CageforgeException.checkedReport(expectedCode: String): Diagnostic {
+    val report = checkNotNull(diagnostic)
+    check(report.code == expectedCode && code == report.code && category == report.category) {
+        "Expected $expectedCode, exception returned $code / $category, report $diagnosticJson"
+    }
+    return report
 }
 
 private fun Session.checkOptions(tool: String, mxc: Boolean) {
@@ -95,7 +107,8 @@ private fun Session.checkOptions(tool: String, mxc: Boolean) {
             status.status()
             error("MXC accepted mixed inherited and null streams")
         } catch (failure: CageforgeLaunchException) {
-            check(failure.code == "windows_mxc_policy" && failure.category == "unsupported")
+            val report = failure.checkedReport("windows_mxc_policy")
+            check(report.category == "unsupported" && report.stage == "prepare")
         }
         status.stdin(StdioMode.NULL).stderr(StdioMode.NULL)
     }
@@ -111,9 +124,8 @@ private fun Session.checkOptions(tool: String, mxc: Boolean) {
         command(listOf(tool, "sleep", "30")).timeout(Duration.ofMillis(300)).output()
         error("Missing timeout")
     } catch (failure: CageforgeLaunchException) {
-        val report = checkNotNull(failure.diagnostic)
+        val report = failure.checkedReport(Cageforge.nativeTarget().substringBefore('-') + "_process_timed_out")
         check(report.category == "timeout" && report.stage == "wait")
-        check(report.code.endsWith("_process_timed_out"))
     }
     if (WindowsSetup.isSupported()) {
         check(isIdle()) { "Timed-out command still registered in the session" }
@@ -162,13 +174,13 @@ private fun Session.closeRetry(tool: String) {
             close(delay)
             error("Closed an active session")
         } catch (failure: CageforgeLaunchException) {
-            check(failure.diagnostic?.code == "session_close_timeout")
+            failure.checkedReport("session_close_timeout")
         }
         check(child.waitFor(delay) == null)
         try {
             saved.spawn().use { error("Admission reopened") }
         } catch (failure: CageforgeLaunchException) {
-            check(failure.diagnostic?.code == "session_closed")
+            failure.checkedReport("session_closed")
         }
         child.kill()
         checkNotNull(child.waitFor(Duration.ofSeconds(30)))

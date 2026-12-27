@@ -15,6 +15,7 @@ from cageforge import (
     Cageforge,
     CageforgeLaunchError,
     CageforgePermissionError,
+    CageforgeProcessError,
     LaunchRequest,
     PermissionApprover,
     PermissionScope,
@@ -117,12 +118,25 @@ def timeout(session: Session, tool: str) -> None:
     except CageforgeLaunchError as error:
         assert error.diagnostic_json
         report = json.loads(error.diagnostic_json)
+        assert (error.code, error.category) == (report["code"], report["category"])
         target = native_target().split("-")[0]
         assert report["code"] == f"{target}_process_timed_out", report
         assert report["category"] == "timeout" and report["stage"] == "wait", report
     else:
         raise AssertionError("process did not report timeout")
     assert session.wait_idle(30_000)
+
+    # The session can observe the deadline first. Keep the handle open.
+    with session.command([tool, "sleep", "30"]).timeout_ms(300).spawn() as child:
+        assert session.wait_idle(5_000)
+        for poll in (child.try_wait, child.wait):
+            try:
+                poll()
+            except CageforgeProcessError as error:
+                assert error.code == f"{target}_process_timed_out"
+                assert error.category == "timeout"
+            else:
+                raise AssertionError("idle check consumed the command timeout")
 
 
 def permission_lifetime(

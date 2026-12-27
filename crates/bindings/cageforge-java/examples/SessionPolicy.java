@@ -201,7 +201,7 @@ public final class SessionPolicy {
             try (var ignored = sandbox.command(argv).request().path(app, Access.READ_WRITE).build()) {
                 throw new AssertionError("Exceeded the owner's limit");
             } catch (CageforgePermissionException expected) {
-                require("approval_ceiling_exceeded".equals(expected.getDiagnostic().getCode()));
+                require("approval_ceiling_exceeded".equals(expected.getCode()));
                 require("authorize".equals(expected.getDiagnostic().getStage()));
             }
         }

@@ -123,9 +123,9 @@ hierarchy: configuration, initialization, launch, permission, process,
 stream, Windows setup, and unsupported-platform failures retain stable Python
 exception categories. A Rust panic must never cross the PyO3 boundary.
 The optional `CageforgeError.diagnostic_json` attribute exposes the complete
-versioned Rust report when supplied, while retaining existing exception
-classes and legacy fields. Read `code`, `category`, `stage`, `field` and
-`hint` directly when present. Its schema and safe human rendering follow
+versioned Rust report when supplied. The exception's `code` and `category`
+match that report. Read `stage`, `field` and `hint` directly when present.
+The schema and safe human rendering follow
 [Specification 0026](0026-structured-configuration-diagnostics.md).
 
 `PermissionRequest`, `PermissionGrant`, and `PermissionStore` preserve the
@@ -257,6 +257,9 @@ unchanged.
 Use `wait_timeout(timeout_ms)` on a child for a bounded wait. A return
 value of `None` leaves the process running. Use `kill()` to stop its tree.
 Use `is_idle()` or `wait_idle(timeout_ms)` on a session to check for idle.
+A command timeout stops the tree. After cleanup the session can become idle.
+On the open child, `try_wait()` and `wait()` still report the timeout as
+a `CageforgeProcessError`.
 Timed close stops admission. A timeout allows another close or shutdown.
 Shutdown releases the GIL during native work.
 

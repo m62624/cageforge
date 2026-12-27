@@ -104,7 +104,9 @@ public final class Main {
                 throw new AssertionError("missing command was accepted as a launch");
             } catch (CageforgeLaunchException expected) {
                 String report = expected.getDiagnosticJson();
-                if (report == null || !report.contains("\"code\":\"linux_setup_handshake_failed\"")
+                var diagnostic = RuntimeContract.checkedReport(expected, "linux_setup_handshake_failed");
+                if (!"setup".equals(diagnostic.getCategory())
+                        || report == null || !report.contains("\"code\":\"linux_setup_handshake_failed\"")
                         || !report.contains("\"category\":\"setup\"")
                         || !report.contains("\"stage\":\"spawn\"")
                         || !report.contains("\"platform\":\"linux\"")
@@ -125,12 +127,13 @@ public final class Main {
                 throw new AssertionError("missing executable root was accepted");
             } catch (CageforgeLaunchException expected) {
                 String report = expected.getDiagnosticJson();
-                if (report == null || !report.contains("\"code\":\"macos_executable_root_missing\"")
+                var diagnostic = RuntimeContract.checkedReport(expected, "macos_executable_root_missing");
+                if (!"configuration".equals(diagnostic.getCategory())
+                        || report == null || !report.contains("\"code\":\"macos_executable_root_missing\"")
                         || !report.contains("\"category\":\"configuration\"")
                         || !report.contains("\"stage\":\"prepare\"")
                         || !report.contains("\"platform\":\"macos\"")
-                        || !report.contains("\"field\":\"runtime.executable_roots\"")
-                        || !"macos_invalid_executable_root".equals(expected.getCode())) {
+                        || !report.contains("\"field\":\"runtime.executable_roots\"")) {
                     throw new AssertionError("missing runtime root report differs from the Rust report");
                 }
                 System.out.println("macos-missing-runtime-root-report=ok");

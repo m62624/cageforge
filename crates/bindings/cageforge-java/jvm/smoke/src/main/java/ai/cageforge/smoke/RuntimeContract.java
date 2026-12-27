@@ -5,7 +5,10 @@ package ai.cageforge.smoke;
 import ai.cageforge.Access;
 import ai.cageforge.Cageforge;
 import ai.cageforge.CageforgeConfigurationException;
+import ai.cageforge.CageforgeException;
 import ai.cageforge.CageforgeLaunchException;
+import ai.cageforge.CageforgeProcessException;
+import ai.cageforge.Diagnostic;
 import ai.cageforge.Output;
 import ai.cageforge.PermissionApprover;
 import ai.cageforge.PermissionScope;
@@ -58,10 +61,13 @@ final class RuntimeContract {
                 try (var unexpected = disk ? Cageforge.fromTomlFile(file) : Cageforge.fromToml(invalid, null, context)) {
                     throw new AssertionError("Zero DNS timeout accepted");
                 } catch (CageforgeConfigurationException failure) {
+                    var report = failure.getDiagnostic();
                     if (!"configuration".equals(failure.getCategory()) || !"invalid_value".equals(failure.getCode())
+                            || report == null || !report.getCode().equals(failure.getCode())
+                            || !report.getCategory().equals(failure.getCategory())
                             || !"restricted-network".equals(failure.getProfile())
                             || !"network.gateway.dns_timeout_ms".equals(failure.getField())
-                            || !"config_resolve".equals(failure.getDiagnostic().getStage())) throw failure;
+                            || !"config_resolve".equals(report.getStage())) throw failure;
                 }
             }
             System.out.println("java-gateway-timeout=ok");
@@ -145,6 +151,16 @@ final class RuntimeContract {
         return "\"" + path.toString().replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
+    static Diagnostic checkedReport(CageforgeException failure, String code) {
+        var report = failure.getDiagnostic();
+        if (report == null || !code.equals(report.getCode()) || !code.equals(failure.getCode())
+                || !report.getCategory().equals(failure.getCategory())) {
+            throw new AssertionError("Expected " + code + ", exception returned "
+                    + failure.getCode() + " / " + failure.getCategory() + ", report " + failure.getDiagnosticJson(), failure);
+        }
+        return report;
+    }
+
     private static void checkOptions(Session session, String tool, boolean mxc) {
         List<String> args = List.of(tool, "argv", "", "two words", "a\"b", "c\\d", "строка");
         expect(session.command(args).output(), 0, String.join("\0", args.subList(2, args.size())) + "\0");
@@ -159,8 +175,9 @@ final class RuntimeContract {
                 status.status();
                 throw new AssertionError("MXC accepted mixed inherited and null streams");
             } catch (CageforgeLaunchException failure) {
-                if (!"windows_mxc_policy".equals(failure.getCode())
-                        || !"unsupported".equals(failure.getCategory())) throw failure;
+                var report = checkedReport(failure, "windows_mxc_policy");
+                if (!"unsupported".equals(report.getCategory())
+                        || !"prepare".equals(report.getStage())) throw failure;
             }
             status.stdin(StdioMode.NULL).stderr(StdioMode.NULL);
         }
@@ -184,12 +201,26 @@ final class RuntimeContract {
             session.command(List.of(tool, "sleep", "30")).timeout(Duration.ofMillis(300)).output();
             throw new AssertionError("Missing timeout");
         } catch (CageforgeLaunchException failure) {
-            var report = failure.getDiagnostic();
-            if (!"timeout".equals(report.getCategory()) || !"wait".equals(report.getStage())
-                    || !report.getCode().endsWith("_process_timed_out")) throw failure;
+            var report = checkedReport(failure, Cageforge.nativeTarget().split("-")[0] + "_process_timed_out");
+            if (!"timeout".equals(report.getCategory()) || !"wait".equals(report.getStage())) throw failure;
         }
-        if (WindowsSetup.isSupported() && !session.isIdle()) {
+        if (!session.isIdle()) {
             throw new AssertionError("Timed-out command still registered in the session");
+        }
+        try (var child = session.command(List.of(tool, "sleep", "30")).timeout(Duration.ofMillis(300)).spawn()) {
+            try {
+                child.waitFor(Duration.ofSeconds(5));
+                throw new AssertionError("Missing deadline on a retained process");
+            } catch (CageforgeProcessException failure) {
+                checkedReport(failure, Cageforge.nativeTarget().split("-")[0] + "_process_timed_out");
+            }
+            if (!session.isIdle()) throw new AssertionError("Retained process prevents idle");
+            try {
+                child.tryWait();
+                throw new AssertionError("Lost timeout on a second poll");
+            } catch (CageforgeProcessException failure) {
+                checkedReport(failure, Cageforge.nativeTarget().split("-")[0] + "_process_timed_out");
+            }
         }
     }
 
@@ -237,13 +268,13 @@ final class RuntimeContract {
                 session.close(delay);
                 throw new AssertionError("Closed an active session");
             } catch (CageforgeLaunchException expected) {
-                if (!"session_close_timeout".equals(expected.getDiagnostic().getCode())) throw expected;
+                checkedReport(expected, "session_close_timeout");
             }
             if (child.waitFor(delay) != null) throw new AssertionError("Timed close killed the child");
             try (var ignored = saved.spawn()) {
                 throw new AssertionError("Admission reopened");
             } catch (CageforgeLaunchException expected) {
-                if (!"session_closed".equals(expected.getDiagnostic().getCode())) throw expected;
+                checkedReport(expected, "session_closed");
             }
             child.kill();
             if (child.waitFor(Duration.ofSeconds(30)) == null) throw new AssertionError("Child not reaped");

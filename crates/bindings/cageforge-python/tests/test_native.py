@@ -743,7 +743,8 @@ def test_macos_missing_executable_root_has_typed_report(tmp_path: Path) -> None:
         assert report["operation"] == "validate_executable_root"
         assert report["profile"] == "smoke"
         assert "native" not in report and "causes" not in report
-        assert caught.value.code == "macos_invalid_executable_root"
+        assert caught.value.code == report["code"]
+        assert caught.value.category == report["category"]
 
 def verify_session_access(directory: Path, backend: str) -> None:
     """Use real file reads. An argv override must not grant the target."""

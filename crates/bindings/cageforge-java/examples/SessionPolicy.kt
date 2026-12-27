@@ -167,7 +167,7 @@ private fun reviewPackage(root: Path, app: Path, config: Path, argv: List<String
             try {
                 command.request().path(app, Access.READ_WRITE).build().use { error("Owner limit exceeded") }
             } catch (denied: CageforgePermissionException) {
-                check(denied.diagnostic?.code == "approval_ceiling_exceeded")
+                check(denied.code == "approval_ceiling_exceeded")
                 check(denied.diagnostic?.stage == "authorize")
             }
         }
