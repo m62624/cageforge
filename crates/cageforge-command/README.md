@@ -3,7 +3,7 @@
 # cageforge-command
 
 Build a command for [Cageforge](https://github.com/m62624/cageforge) without starting a process.
-[Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to run a program directly.
+To set options for a command in a session, use the [Rust facade](https://docs.rs/cageforge/latest/cageforge/#set-options-for-one-command).
 
 ## Keep arguments separate
 

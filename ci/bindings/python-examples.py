@@ -20,6 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "crates/bindings/cageforge-python"
 PROFILE = ROOT / "crates/cageforge-config/examples/permission-ceiling.toml"
+SEARCH = PROFILE.with_name("search.toml")
 
 
 @dataclass(frozen=True)
@@ -40,13 +41,13 @@ OPERATIONS = [
 ]
 
 BLOCKS = {
-    "Read a log": [Scenario("read", ("error missing input",))],
+    "Read a log": [Scenario("read", ("2:ready", "3:done"))],
     "Approve a read": [
         Scenario("approve", ("error missing report",), "yes"),
         Scenario("decline", ("No access",), "no"),
     ],
-    "Build a policy": [Scenario("builder", ("error missing input",))],
-    "Manage a process": [Scenario("stream", ("error missing input",))],
+    "Run one command from TOML": [Scenario("builder", ("2:ready",))],
+    "Manage a process": [Scenario("stream", ("2:ready",))],
     "Check Windows setup": [
         Scenario(
             "windows-setup",
@@ -114,11 +115,18 @@ def target_cases(cases, target: str):
 def execute(name: str, scenario: Scenario, code: str, backend: str):
     with tempfile.TemporaryDirectory() as folder:
         base = Path(folder).resolve()
-        for directory in ("reports", "private", "app"):
-            (base / directory).mkdir()
-        (base / "app/job.log").write_bytes(b"error missing input\r\n")
-        (base / "reports/job.log").write_bytes(b"error missing report\r\n")
-        shutil.copyfile(PROFILE, base / PROFILE.name)
+        if scenario.id in {"read", "builder", "stream"}:
+            (base / "job.log").write_bytes(b"start\r\nready\r\ndone\r\n")
+            if scenario.id != "read":
+                shutil.copyfile(SEARCH, base / SEARCH.name)
+        elif scenario.id in {"approve", "decline", "permissions"}:
+            shutil.copyfile(PROFILE, base / PROFILE.name)
+            if scenario.reply:
+                # The owner also restricts "private". Stage every path in the profile.
+                for directory in ("app", "reports", "private"):
+                    (base / directory).mkdir()
+                (base / "app/job.log").write_bytes(b"error in app\r\n")
+                (base / "reports/job.log").write_bytes(b"error missing report\r\n")
         entry = base / "consumer.py"
         entry.write_text(code, encoding="utf-8")
         args = [sys.executable, "-I", str(entry)]
@@ -196,6 +204,7 @@ def report(
             name: digest((PROFILE.parent / name).read_bytes())
             for name in (
                 PROFILE.name,
+                SEARCH.name,
                 "permission-ceiling-shared.toml",
                 "network-gateway.toml",
             )

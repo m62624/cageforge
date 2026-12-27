@@ -5,71 +5,11 @@
 Run commands under macOS Seatbelt with [Cageforge](https://github.com/m62624/cageforge).
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to check a property list with `plutil`.
 
+Use this crate to prepare and start a [command directly](https://docs.rs/cageforge-macos/latest/cageforge_macos/#read-a-file).
+For [sessions](https://docs.rs/cageforge-macos/latest/cageforge_macos/#run-a-session), use the Rust facade.
+Run as the signed-in user with [launchd](https://docs.rs/cageforge-macos/latest/cageforge_macos/#macos-requirements).
 The default system paths include tools, frameworks and libraries.
-Set `runtime.executable_roots` separately for custom executables.
-
-## Run a session
-
-For these two examples, run `cargo add cageforge`. The [facade](https://crates.io/crates/cageforge) embeds the helpers by default.
-In an empty directory, save `start`, `error: missing input` and `stop` on separate lines in `job.log`.
-Run the examples from that directory.
-The path rule lets both commands read that directory. Network access is off.
-
-```rust,ignore
-use cageforge::{Access, RunError, Sandbox};
-use std::time::Duration;
-
-fn main() -> Result<(), RunError> {
-    let sandbox = Sandbox::builder().path(".", Access::Read).build()?;
-    let session = sandbox.start()?;
-    for word in ["error", "stop"] {
-        let result = session
-            .command("/usr/bin/grep")
-            .args(["-n", word, "job.log"])
-            .timeout(Duration::from_secs(30))
-            .output()?;
-        assert!(result.status.success());
-        print!("{}", String::from_utf8_lossy(&result.stdout));
-    }
-    session.shutdown()?;
-    Ok(())
-}
-```
-
-Expect `2:error: missing input` and `3:stop`. The time limit applies to each search.
-
-### Change access during a session
-
-With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md),
-`session.apply(grant)` changes access for new commands in the same session.
-A running script and any children it starts later keep their original Seatbelt profile.
-If a service needs the new access, stop it when safe and restart it with `session.command(...)`.
-
-A script that waits for a signal is still active.
-Use [`session.wait_idle(timeout)`](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime) to wait and keep the session open.
-To end the session, use `session.close(timeout)` to wait or `session.shutdown()` to stop the remaining commands.
-
-## Run one command
-
-Use `OneShot` for one search. Add `.temp(cageforge::Temp::Private)` before `build()` if the tool needs temporary files.
-
-```rust,ignore
-use cageforge::{Access, RunError, Sandbox};
-
-fn main() -> Result<(), RunError> {
-    let sandbox = Sandbox::builder().path(".", Access::Read).build()?;
-    let result = sandbox
-        .one_shot()
-        .command("/usr/bin/grep")
-        .args(["-n", "error", "job.log"])
-        .output()?;
-    assert!(result.status.success());
-    print!("{}", String::from_utf8_lossy(&result.stdout));
-    Ok(())
-}
-```
-
-Expect `2:error: missing input`.
+Reading a custom executable does not grant permission to run it. Set `runtime.executable_roots` separately.
 
 ## Prepare a backend
 
@@ -78,6 +18,8 @@ To use only [cageforge-macos](https://crates.io/crates/cageforge-macos), run
 The native crate leaves embedding off by default so you can ship the launcher separately.
 With this feature, `MacosBackend::new` prepares the helper automatically.
 Check the directory that contains the verified files.
+
+In a new Rust binary project, save this program in `src/main.rs` and run `cargo run`.
 
 ```rust,no_run
 use cageforge_macos::{MacosBackend, MacosBackendConfig, helpers};
@@ -91,9 +33,77 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+Expect `Seatbelt ready` and the path to the verified files.
+
+## Run a session
+
+For `Session` and `OneShot`, run `cargo add cageforge` in a new Rust binary project.
+The [cageforge](https://crates.io/crates/cageforge) facade includes the helpers by default.
+Copy one program at a time into `src/main.rs`. Create an empty `demo` directory.
+In it, save `start`, `ready` and `done` on separate lines in `job.log`. Use ASCII or UTF-8 without a BOM.
+Both programs can read all of `demo`. Network access is off.
+From `demo`, run `cargo run --quiet --manifest-path ../Cargo.toml`.
+
+```rust,ignore
+use cageforge::{Access, RunError, Sandbox};
+use std::time::Duration;
+
+fn main() -> Result<(), RunError> {
+    let sandbox = Sandbox::builder().path(".", Access::Read).build()?;
+    let session = sandbox.start()?;
+    for word in ["ready", "done"] {
+        let result = session
+            .command("/usr/bin/grep")
+            .args(["-n", word, "job.log"])
+            .timeout(Duration::from_secs(30))
+            .output()?;
+        assert!(result.status.success());
+        print!("{}", String::from_utf8_lossy(&result.stdout));
+    }
+    session.shutdown()?;
+    Ok(())
+}
+```
+
+Expect `2:ready` and `3:done` with exit code 0. The numbers identify the matching lines.
+The 30-second limit applies to each search.
+
+### Change access during a session
+
+With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md),
+[`session.apply(grant)`](https://docs.rs/cageforge/latest/cageforge/struct.Session.html#method.apply) changes access for new commands in the same session.
+A running script and any children it starts later keep their original Seatbelt profile.
+If a service needs the new access, stop it when safe and restart it with `session.command(...)`.
+
+A [script that waits for a signal](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime) is still active.
+Use `session.wait_idle(timeout)` to wait and keep the session open.
+To end it, use `session.close(timeout)` to wait or `session.shutdown()` to stop the remaining commands.
+
+## Run one command
+
+Use `OneShot` for one search. Add `.temp(cageforge::Temp::Private)` before `build()` if the tool needs temporary files.
+
+```rust,ignore
+use cageforge::{Access, RunError, Sandbox};
+
+fn main() -> Result<(), RunError> {
+    let sandbox = Sandbox::builder().path(".", Access::Read).build()?;
+    let result = sandbox
+        .one_shot()
+        .command("/usr/bin/grep")
+        .args(["-n", "ready", "job.log"])
+        .output()?;
+    assert!(result.status.success());
+    print!("{}", String::from_utf8_lossy(&result.stdout));
+    Ok(())
+}
+```
+
+Expect `2:ready` with exit code 0.
+
 ## Set a time limit
 
-Select the verified files explicitly. Set a 20-second limit for commands that use the backend default.
+Use `cageforge-macos` with `embedded-helpers`. Select the verified files and set a 20-second default timeout.
 
 ```rust,no_run
 use cageforge_macos::{MacosBackend, MacosBackendConfig, helpers};

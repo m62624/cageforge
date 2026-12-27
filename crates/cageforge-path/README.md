@@ -3,7 +3,7 @@
 # cageforge-path
 
 Compare paths by component with the same rules as [Cageforge](https://github.com/m62624/cageforge).
-[Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to check access to a real file.
+To give a command access to a path, use the [Rust facade](https://docs.rs/cageforge/latest/cageforge/#select-paths).
 
 ## Check a directory name
 

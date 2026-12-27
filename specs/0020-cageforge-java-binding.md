@@ -7,10 +7,21 @@ profile with `Cageforge.checkToml`. For preflight, build the final
 Use [typed approvals](0025-dynamic-permission-escalation.md#binding-contract)
 with `PermissionApprover` and `PermissionScope`. A profile inspection alone
 cannot approve an invocation. Close the child before closing the sandbox.
+Keep saved approvals in a [host-owned directory](0022-permission-store-management.md#host-owned-directories).
+Use `PermissionStore` to [list or revoke grants](0022-permission-store-management.md#listing-and-revocation).
+
+For parameter types and overloads, open the Javadoc JAR for your version.
+The [public Kotlin sources](https://github.com/m62624/cageforge/tree/main/crates/bindings/cageforge-java/jvm/src/main/kotlin/ai/cageforge)
+also show which methods Java can call.
+
+See [commands and review](#commands-policy-and-review), [session lifecycle](#session-lifecycle)
+and [package verification](#package-verification).
 
 Use `Cageforge.builder()` for an inline policy. Use `templateToml` for a sample and `profileDescription` for its description.
 Each path has an explicit access mode. The system list replaces the read-only defaults.
-A session can keep one private temporary directory. Each OneShot gets a separate directory.
+With private temp enabled, ordinary commands share a directory until `apply`
+changes the session policy. New commands then use a new directory.
+Each OneShot gets its own directory.
 Resolve file, profile and inline policies through the same Rust validation.
 
 - Build the JNI adapter with profile support. Keep Linux Bubblewrap in the JAR resource directory, with no second copy in the adapter.
@@ -329,12 +340,19 @@ the updated session when safe. A `LaunchGrant` applies to one invocation.
 Pass it to `run` for bounded output or `spawn` for a process with streams.
 The optional `reason` can contain at most 160 Unicode characters.
 
-Use `isIdle()` or `waitIdle(Duration)` to check for idle.
-A command timeout stops the tree. After cleanup the session can become idle.
-On the open child, `tryWait()` and `waitFor()` still report the timeout as
-a `CageforgeProcessException`. A wait limit alone does not stop a command.
-Timed close stops admission. A timeout allows another close or shutdown.
-Shutdown stops only this session.
+Use `isIdle()` for a snapshot. `waitIdle(Duration)` keeps the session open and
+returns false on timeout. Use `close(Duration)` to reject new commands and
+wait for completion. If the wait expires, active commands continue. Retry
+the timed close or call `shutdown()` to stop this session's remaining trees.
+
+The no-argument `close()` calls `shutdown()`. Java try-with-resources and
+Kotlin `use` call this method on exit. If you need commands to finish first,
+call the timed close inside the block. See [session lifetime](0018-cageforge-facade.md#session-lifetime).
+
+For one process, `waitFor(Duration)` limits the wait. Use `kill()` to stop
+the tree. A command timeout stops the tree even without a wait. After cleanup
+the session can become idle. On the open child, `tryWait()` and `waitFor()`
+still report the timeout as a `CageforgeProcessException`.
 
 On Windows, inspect `WindowsSetup.stats()` and preview cleanup with
 `WindowsSetup.prune(id, true)`. Use `prune(id)` or `pruneAll()` to apply.

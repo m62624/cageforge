@@ -8,6 +8,14 @@ doctor shows the Landlock ABI and checks two offline policies. If only Unix
 sockets are unavailable, you can still run offline without socket grants.
 Use check with your profile on the destination host.
 
+To test read access, use an empty directory with CAGEFORGE_CONFIG unset.
+Save start, ready and done on separate lines in job.log. The program can
+read the whole directory. Run this command.
+
+{cli} run --read . -- /usr/bin/grep -n ready job.log
+
+Expect 2:ready for line 2. The program exits with code 0.
+
 Before uninstalling, use helpers remove --yes if you want to clear the
 current cache. Then use brew uninstall {cli} or
 cargo uninstall {cli} for that package manager. For the shell

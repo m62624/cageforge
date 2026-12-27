@@ -5,7 +5,10 @@
 Run commands on Windows with [Cageforge](https://github.com/m62624/cageforge).
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to run a Windows system program.
 
-Use `cageforge-cli doctor` to see the selected backend.
+Use this crate to check setup and [run a command directly](https://docs.rs/cageforge-windows/latest/cageforge_windows/#run-an-offline-command).
+For [sessions](https://docs.rs/cageforge-windows/latest/cageforge_windows/#run-a-session), use the Rust facade.
+
+If you have the CLI, use `cageforge-cli doctor` to see the selected backend.
 The default `Auto` selects MXC on supported hosts and ACL elsewhere.
 MXC starts a ProcessContainer for each command under the current account.
 It uses exact paths and leaves NTFS permissions in place. Only ACL supports filesystem globs.
@@ -18,84 +21,8 @@ Use ACL for Proxy with private temp. See [Windows backend compatibility](https:/
 ACL uses two local users and can start large projects more slowly than MXC.
 See [setup options](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection) and [how to disable CLI warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
 
-Check [Windows setup](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-requirements-and-setup) before you use ACL or MXC Proxy.
-
-## Run a session
-
-For these two examples, run `cargo add cageforge`. The [facade](https://crates.io/crates/cageforge) embeds the helpers by default.
-In an empty directory, save `start`, `error: missing input` and `stop` on separate lines in `job.log`.
-Run the examples from that directory.
-Check the path to System32. The path rule grants read access to the project. IP access is off.
-
-```rust,ignore
-use cageforge::{Access, RunError, Sandbox};
-use std::time::Duration;
-
-fn main() -> Result<(), RunError> {
-    let sandbox = Sandbox::builder()
-        .path(".", Access::Read)
-        .windows_os_pipes()
-        .build()?;
-    let session = sandbox.start()?;
-    for word in ["error", "stop"] {
-        let result = session
-            .command(r"C:\Windows\System32\findstr.exe")
-            .args(["/n", word, "job.log"])
-            .timeout(Duration::from_secs(30))
-            .output()?;
-        assert!(result.status.success());
-        print!("{}", String::from_utf8_lossy(&result.stdout));
-    }
-    session.shutdown()?;
-    Ok(())
-}
-```
-
-Expect `2:error: missing input` and `3:stop`. The time limit applies to each search.
-
-### Change access during a session
-
-With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md),
-`session.apply(grant)` changes access for new commands in the same session.
-On MXC and ACL, a running script and any children it starts later keep their original rights.
-If a service needs the new access, stop it when safe and restart it with `session.command(...)`.
-
-A script that waits for a signal is still active.
-Use [`session.wait_idle(timeout)`](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime) to wait and keep the session open.
-To end the session, use `session.close(timeout)` to wait or `session.shutdown()` to stop the remaining commands.
-
-## Run one command
-
-[ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings) can slow a launch on a large tree.
-Reuse a `Session` for repeated commands.
-
-```rust,ignore
-use cageforge::{Access, RunError, Sandbox};
-
-fn main() -> Result<(), RunError> {
-    let sandbox = Sandbox::builder()
-        .path(".", Access::Read)
-        .windows_os_pipes()
-        .build()?;
-    let result = sandbox
-        .one_shot()
-        .command(r"C:\Windows\System32\findstr.exe")
-        .args(["/n", "error", "job.log"])
-        .output()?;
-    assert!(result.status.success());
-    print!("{}", String::from_utf8_lossy(&result.stdout));
-    Ok(())
-}
-```
-
-Expect `2:error: missing input`.
-
-Pass the executable path directly to `command`. With MXC, `cmd /c` can fail when it starts a program by its full path.
-Windows PowerShell 5.1 can start at the drive root. Use `[Environment]::CurrentDirectory` to resolve paths inside the project.
-Keep the drive root private.
-
-`findstr` can fail if you allow one file but it also needs to list the parent directory.
-In PowerShell, use `[IO.File]::ReadAllText($path)` with the exact path.
+[Setup](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-requirements-and-setup) is required for ACL and MXC Proxy.
+MXC Offline and Direct do not need setup.
 
 ## Check the installation
 
@@ -105,8 +32,8 @@ To include the setup program and the runner in your application, run
 `cargo add cageforge-windows --features embedded-helpers`.
 If you already use the facade, import the setup types from `cageforge`.
 
-Start with this [status check](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/examples/windows_status.rs).
-It reads the state without elevation, extraction or repair.
+In a Rust binary project, put this [status check](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/examples/windows_status.rs) in `src/main.rs`.
+Run `cargo run`. It reads the state without elevation, extraction or repair.
 
 ```rust,no_run
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -124,12 +51,94 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Expect `Missing` on a fresh machine. `Ready` lists installed components.
 For `Stale`, inspect the reason before you change the installation.
+If the selected component is missing, follow [Windows setup](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-requirements-and-setup).
+
+## Run a session
+
+For `Session` and `OneShot`, run `cargo add cageforge` in a new Rust binary project.
+The [cageforge](https://crates.io/crates/cageforge) facade includes the helpers by default.
+Copy one program at a time into `src/main.rs`. Create an empty `demo` directory.
+In it, save `start`, `ready` and `done` on separate lines in `job.log`. Use ASCII or UTF-8 without a BOM.
+Check the path to System32. Both programs can read all of `demo`. IP access is off.
+Run them only if you accept [Windows named pipe permissions](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-named-pipes).
+From `demo`, run `cargo run --quiet --manifest-path ../Cargo.toml`.
+
+```rust,ignore
+use cageforge::{Access, RunError, Sandbox};
+use std::time::Duration;
+
+fn main() -> Result<(), RunError> {
+    let sandbox = Sandbox::builder()
+        .path(".", Access::Read)
+        .windows_os_pipes()
+        .build()?;
+    let session = sandbox.start()?;
+    for word in ["ready", "done"] {
+        let result = session
+            .command(r"C:\Windows\System32\findstr.exe")
+            .args(["/n", word, "job.log"])
+            .timeout(Duration::from_secs(30))
+            .output()?;
+        assert!(result.status.success());
+        print!("{}", String::from_utf8_lossy(&result.stdout));
+    }
+    session.shutdown()?;
+    Ok(())
+}
+```
+
+Expect `2:ready` and `3:done` with exit code 0. The numbers identify the matching lines.
+The 30-second limit applies to each search.
+
+### Change access during a session
+
+With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md),
+[`session.apply(grant)`](https://docs.rs/cageforge/latest/cageforge/struct.Session.html#method.apply) changes access for new commands in the same session.
+On MXC and ACL, a running script and any children it starts later keep their original rights.
+If a service needs the new access, stop it when safe and restart it with `session.command(...)`.
+
+A [script that waits for a signal](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime) is still active.
+Use `session.wait_idle(timeout)` to wait and keep the session open.
+To end it, use `session.close(timeout)` to wait or `session.shutdown()` to stop the remaining commands.
+
+## Run one command
+
+[ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings) can slow a launch on a large tree.
+Reuse a `Session` for repeated commands. This search uses Windows named pipe permissions.
+
+```rust,ignore
+use cageforge::{Access, RunError, Sandbox};
+
+fn main() -> Result<(), RunError> {
+    let sandbox = Sandbox::builder()
+        .path(".", Access::Read)
+        .windows_os_pipes()
+        .build()?;
+    let result = sandbox
+        .one_shot()
+        .command(r"C:\Windows\System32\findstr.exe")
+        .args(["/n", "ready", "job.log"])
+        .output()?;
+    assert!(result.status.success());
+    print!("{}", String::from_utf8_lossy(&result.stdout));
+    Ok(())
+}
+```
+
+Expect `2:ready` with exit code 0.
+
+Pass the executable path directly to `command`. With MXC, `cmd /c` can fail when it starts a program by its full path.
+Windows PowerShell 5.1 can start at the drive root. Use `[Environment]::CurrentDirectory` to resolve paths inside the project.
+Keep the drive root private.
+
+`findstr` can fail if you allow one file but it also needs to list the parent directory.
+In PowerShell, use `[IO.File]::ReadAllText($path)` with the exact path.
 
 ## Windows requirements and setup
 
 MXC requires setup only for Proxy. ACL requires setup for every network mode.
 A ready installation can refer to a different component.
-On upgrade, check `status()` even if MXC needs no setup. For
+On upgrade, check `status()` separately even if MXC needs no setup. For
 [`WindowsSetupStaleReason::LegacyAcl`](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#upgrade-an-older-acl-installation),
 `install()` keeps ACL. For MXC alone, wait for `uninstall()` to succeed before
 you call `install_for(WindowsSetupTarget::Mxc)`.
@@ -137,6 +146,8 @@ you call `install_for(WindowsSetupTarget::Mxc)`.
 Set `requested` to the same mode you pass to `WindowsBackendConfig::with_backend`.
 Set `uses_proxy` to `true` only for Proxy. The example checks the selected component.
 If it is missing, pass `--install` to this example only with the user's approval.
+An ACL installation creates two local accounts. MXC setup installs the proxy receiver
+and its firewall rule. Use [`uninstall()`](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup) only to remove the entire setup.
 
 ```rust,no_run
 use cageforge_windows::{
@@ -175,6 +186,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+Expect `Mxc needs no setup` or `Acl ready` if the offline examples can proceed.
 With `embedded-helpers`, `install()` prepares both files automatically.
 For a [custom helper pair](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#supplying-helpers-from-rust), pass the verified files to `WindowsSetupConfig::with_helpers`.
 
@@ -275,7 +287,7 @@ Cageforge records changes to [file permissions](https://github.com/m62624/cagefo
 The default [`strict` mode](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#windows-command-policy) blocks launch even when IP networking is off.
 Cageforge cannot isolate all user-created pipes on Windows.
 If you accept Windows pipe permissions, set `windows_named_pipe_mode = "os_policy"`
-in the [Windows profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml) or call `windows_os_pipes()` on the [Rust command](https://docs.rs/cageforge/latest/cageforge/#run-a-command).
+in the [Windows profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml) or call `windows_os_pipes()` on the [Rust command](https://docs.rs/cageforge/latest/cageforge/#run-a-command).
 The command can then open any pipe that allows its token.
 
 ### Windows builds for network access

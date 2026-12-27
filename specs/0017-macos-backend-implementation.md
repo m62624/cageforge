@@ -38,6 +38,8 @@ Keep each launchd service until its tree has finished. A waiting shell
 keeps the session busy. Close stops admission and waits for cleanup.
 Shutdown also terminates the session's own trees. Confirm removal of the
 job and its coalition before reporting idle.
+See [session lifetime](0018-cageforge-facade.md#session-lifetime) for a script
+that waits while the host changes permissions.
 
 The read defaults in `seatbelt_read_only_platform_defaults.sbpl` inform
 Standard. Include existing system tool and library directories, system
@@ -73,6 +75,14 @@ If `doctor` reports a missing `/usr/bin/sandbox-exec` or unsupported process
 identity checks, reinstalling the cached helper cannot supply these OS
 facilities. Use `check` with the intended profile to test Seatbelt preparation
 before starting the program.
+
+To test read access, use an empty directory with `CAGEFORGE_CONFIG` unset.
+Save `start`, `ready` and `done` on separate lines in `job.log`.
+The program can read the whole directory. Run this command.
+
+`cageforge-cli run --read . -- /usr/bin/grep -n ready job.log`
+
+Expect `2:ready` for line 2. The program exits with code 0.
 
 For a clean removal use `helpers remove --yes` before uninstalling the CLI.
 Homebrew removes its own manual page with `brew uninstall cageforge-cli`.

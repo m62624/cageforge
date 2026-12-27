@@ -3,6 +3,11 @@
 A backend accepts only a prepared request bound to that instance.
 Select the engine once, before checking the policy.
 
+- **Run a command.** [First run](#first-run) · [Compatibility](#windows-backend-compatibility) · [Resolve a conflict](#resolve-a-conflict) · [Direct Rust use](#direct-rust-use)
+- **Manage setup.** [Select components](#windows-setup-selection) · [Upgrade ACL](#upgrade-an-older-acl-installation) · [Warnings](#windows-acl-warnings) · [Cleanup](#session-ownership-and-cleanup)
+- **Check a restriction.** [Requirements](#requirements) · [Processes](#launch-and-process-ownership) · [Files](#filesystem-transaction) · [Network](#network-lowering) · [Streams](#environment-and-standard-streams)
+- **Check a slow or failed launch.** [Diagnostics](#diagnostics-and-native-verification) · [First launch](#launch-and-recovery-costs) · [Repeated commands](#repeated-commands-on-windows) · [ACL journal](#acl-journal)
+
 ## Engine selection
 
 The default `auto` selects MXC on a supported Windows host with the required
@@ -103,7 +108,7 @@ If Windows must block Unix sockets, use Offline. For writes, select ACL.
 | Let Windows check named pipes | ✅ | ✅ |
 | Require strict pipe isolation or select individual pipes | ❌ | ❌ |
 | Allow only selected Unix socket paths | ❌ | ❌ |
-| Inherit all standard streams or capture all streams | ✅ | ✅ |
+| Inherit all three streams, or use any combination of `Pipe` and `Null` | ✅ | ✅ |
 | Close stdin and inherit terminal output | ❌ | ✅ |
 | Use a Session or OneShot | ✅ | ✅ |
 | Give a child process the same restricted proxy route | ❌ | ✅ |
@@ -123,7 +128,7 @@ for the Windows APIs and versions that each mode needs.
 | Proxy or Direct with OS sockets off | Let Windows control sockets if the policy permits it. | Disable IP access. Changing the backend alone does not help. |
 | A child needs Proxy on MXC | Select ACL to keep the process tree and destination limits. | Start the client directly without private Temp. |
 | MXC rejects a glob | Select ACL to keep the pattern. | Use exact paths only if they express the full rule. |
-| MXC rejects mixed standard streams | Select ACL to keep the stream settings. | Inherit all three streams or capture them together. |
+| MXC rejects `Inherit` with `Pipe` or `Null` | Select ACL to keep the stream settings. | Inherit all three streams, or select `Pipe` or `Null` for each. |
 
 Use these settings for the selected profile. Replace `NAME` with its name.
 For a TOML launch, edit the file. The CLI also accepts a backend override.
@@ -158,29 +163,41 @@ are separate operations. Only the installer may change the installed components.
 
 ## First run
 
-The direct network template delegates named pipes and Unix sockets to Windows.
-Use it only when you need direct IP access.
-MXC enables both directions of private network communication in Direct mode.
-On Windows, `--windows-backend auto` checks the host first. It selects MXC
-when supported and ACL otherwise. Use `mxc` or `acl` to require an engine.
-A policy error stops the launch.
-Use ACL for Proxy with private temp. MXC requires OS control of Unix sockets
-for writable paths, including private temp. See [Windows backend compatibility](#windows-backend-compatibility)
-MXC requires exact paths for filesystem rules.
-Only ACL supports filesystem glob patterns.
+Run `cageforge-cli doctor` to see which engine Auto selects. Auto uses
+MXC when supported and ACL otherwise. Use `--windows-backend mxc` or
+`--windows-backend acl` to require an engine. A policy error stops the launch.
 
-Run `cageforge-cli setup install` for MXC Proxy or ACL. Setup selects MXC
-when supported. To choose, add `--windows-backend mxc`, `acl` or `both`.
-A repeat keeps the first backend. MXC uses your account. ACL can start
-large projects more slowly. It creates two local users. Check their names
-before you approve setup. Set `CAGEFORGE_ACL_WARNING=never` to hide the
-performance warning. Use `auto` to restore it.
+MXC uses your account. Offline and Direct need no MXC setup. For MXC Proxy
+or ACL, run `cageforge-cli setup status` first. Both status and doctor check
+the installation without elevation or recovery. A successful check can
+report missing or stale resources.
 
-Both `cageforge-cli setup status` and `cageforge-cli doctor` inspect the
-installation without elevation or recovery. A successful status query can
-report missing or stale resources. Use `check` with your intended policy
-to test native preparation.
-ACL runs verify setup without prompting for administrator rights.
+ACL creates two local users. Check their names before you approve setup.
+ACL can start large projects more slowly because it checks file permissions.
+Set `CAGEFORGE_ACL_WARNING=never` to hide the performance warning.
+Use `auto` to restore it.
+
+If setup is required, run `cageforge-cli setup install` for the Auto choice.
+To choose the components, add `--windows-backend mxc`, `acl` or `both`.
+Adding an engine keeps the installed one. Use `check` with your intended
+policy to test preparation. ACL verifies setup at launch without elevation.
+
+To test read access, use an empty directory with `CAGEFORGE_CONFIG` unset.
+Save `start`, `ready` and `done` on separate lines in `job.log` as ASCII.
+Continue only if you accept Windows access rules for named pipes.
+The program can read the whole directory. Run this command in PowerShell.
+
+`cageforge-cli run --read . --windows-os-pipes -- "$env:SystemRoot\System32\findstr.exe" /n ready job.log`
+
+Expect `2:ready` for line 2. The program exits with code 0.
+
+Use ACL for filesystem globs or Proxy with private temp. MXC requires exact
+paths and Windows control of Unix sockets for writes, including private temp.
+The Direct template delegates named pipes and Unix sockets to Windows.
+Use it only when you need direct IP access. On MXC, Direct also permits
+incoming private network traffic.
+
+See [Windows backend compatibility](#windows-backend-compatibility)
 
 After an upgrade or a stale setup report, stop all sandboxes and retry
 `setup install`. The same user and state directory reuse one installation.
@@ -201,9 +218,9 @@ remove its three executables, delete the three files installed by PowerShell
 or ZIP, or use `cargo uninstall cageforge-cli` for a Cargo installation.
 Removing the program files alone leaves the protected installation intact.
 
-Direct and proxy networking require a compatible process security environment
+With ACL, Direct and Proxy require a compatible process security environment
 (PSEC). If the host reports `windows_psec_unavailable`, choose a compatible
-host or an offline profile if the task needs no network.
+host or an Offline profile if the task needs no network.
 
 ## Windows setup selection
 

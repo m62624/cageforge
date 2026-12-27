@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Inspect the command that the log profile selects for this system.
+//! Pass a TOML file and an optional profile name. Print the selected program,
+//! network route and policy for this system without starting the program.
 
 use cageforge::Cageforge;
 use std::error::Error;

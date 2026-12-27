@@ -235,7 +235,9 @@ jobs:
       - name: Check common component documentation
         env:
           RUSTDOCFLAGS: -D warnings
-        run: bash ci/checks/cargo-common.sh doc --no-deps
+        run: |
+          bash ci/checks/cargo-common.sh doc --no-deps
+          python3 ci/checks/check-links.py --rustdoc target/doc
 
   common-components:
     name: "common components (build target: ${{ matrix.target }})"
@@ -402,7 +404,7 @@ jobs:
         run: python3 ci/bindings/jvm-examples.py --discover
       - name: Run Java and Kotlin tests and linters
         working-directory: crates/bindings/cageforge-java/jvm
-        run: gradle --no-daemon check ktlintCheck
+        run: gradle --no-daemon check ktlintCheck ${{ matrix.target == 'Linux' && 'javadocJar' || '' }}
       - name: Stage the JVM native resources
         run: python3 ci/dist/stage_binding.py java >> "$GITHUB_ENV"
       - name: Assemble the local JVM artifact

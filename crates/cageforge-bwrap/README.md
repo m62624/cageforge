@@ -3,7 +3,7 @@
 # cageforge-bwrap
 
 Build or load the Linux Bubblewrap executable for [Cageforge](https://github.com/m62624/cageforge).
-[Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to check which copy the Linux backend selects.
+To check which copy the backend selects, see the [Linux guide](https://docs.rs/cageforge-linux/latest/cageforge_linux/#check-the-selected-bubblewrap).
 
 ## Build a local copy
 

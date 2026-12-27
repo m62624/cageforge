@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Review a network change before granting access to one local HTTP service.
-//! Use the system curl as the immediate client. On Windows prepare the selected
-//! backend for Proxy first. The other port and hostname stay outside the grant.
+//! Approve one local HTTP destination, verify the response and revoke access.
+//! The system curl must reach only the approved service through the proxy.
+//! On Windows, prepare the selected backend for Proxy first.
 
 use cageforge::{
     DomainAccess, GrantAuthority, NetworkDecision, NetworkRoute, PermissionChange, PermissionMode,

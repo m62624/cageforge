@@ -13,6 +13,7 @@ import subprocess
 import textwrap
 from dataclasses import dataclass
 from pathlib import Path
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "crates/bindings/cageforge-java"
@@ -20,7 +21,7 @@ SMOKE = SOURCE / "jvm/smoke/src/main"
 FIXTURES = ROOT / "crates/cageforge-config/examples"
 PROFILE = FIXTURES / "permission-ceiling.toml"
 DOCUMENTS = (
-    "log.toml",
+    "search.toml",
     "network-gateway.toml",
     "permission-on-demand.toml",
     "permission-ceiling-shared.toml",
@@ -169,13 +170,14 @@ def discover(output: Path | None = None) -> list[Case]:
         "ready",
         lambda body: body + '\nfun main() { showSetup(); println("ready") }\n',
     )
-    save(JAVA, "Run a profile from Java", "Search", "read", "2:error: missing input")
+    matches = "2:ready\n3:done"
+    save(JAVA, "Run a profile from Java", "Search", "read", matches)
     save(
         KOTLIN,
         "Set the path base in Kotlin",
         "SearchLog",
         "read",
-        "2:error: missing input",
+        matches,
     )
     save(
         JAVA,
@@ -325,6 +327,10 @@ def expected_report(
 
 
 def generate(output: Path, jar: Path, binary: Path, cases: list[Case]) -> None:
+    # The snippets compiled from this checkout must match the guide shipped in the JAR.
+    with ZipFile(jar) as package:
+        if package.read("META-INF/README.md") != (SOURCE / "README.md").read_bytes():
+            raise SystemExit("JVM README does not match the JAR")
     resources = output / "resources"
     resources.mkdir(parents=True, exist_ok=True)
     for fixture in DOCUMENTS:
@@ -335,7 +341,9 @@ def generate(output: Path, jar: Path, binary: Path, cases: list[Case]) -> None:
         f"process.sha256={binary_hash}",
     ]
     for case in cases:
-        lines.append(f"{case.language}.{case.operation}={case.entry}|{case.output}")
+        # java.util.Properties loads the escaped newline as part of the value.
+        marker = case.output.replace("\n", "\\n")
+        lines.append(f"{case.language}.{case.operation}={case.entry}|{marker}")
     for platform, backend in (
         ("windows", "acl"),
         ("windows", "mxc"),

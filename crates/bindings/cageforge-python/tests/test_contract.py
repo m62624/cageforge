@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import cageforge
 import pytest
@@ -650,6 +650,17 @@ def test_discover_installed_examples(tmp_path: Path) -> None:
         cwd=tmp_path, text=True, timeout=30,
     )
     assert {"approve", "decline", "permissions"} <= set(json.loads(manifest))
+
+
+def test_native_fixture_uses_macos_roots_only_on_macos(monkeypatch: pytest.MonkeyPatch) -> None:
+    root = Path(__file__).resolve().parents[4]
+    settings = runpy.run_path(str(root / "ci/bindings/python-runtime.py"))["settings"]
+    monkeypatch.setattr(sys, "platform", "win32")
+    windows = settings(PureWindowsPath(r"C:\app\probe.exe"), "acl")
+    assert "executable_roots" not in windows
+    monkeypatch.setattr(sys, "platform", "darwin")
+    macos = settings(PurePosixPath("/opt/app/probe"), "auto")
+    assert 'executable_roots = ["/opt/app"]' in macos
 
 
 def test_qemu_report_requires_exact_native_evidence(

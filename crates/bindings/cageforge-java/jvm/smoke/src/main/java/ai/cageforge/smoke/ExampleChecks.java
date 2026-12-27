@@ -75,14 +75,17 @@ final class ExampleChecks {
     private static void execute(String entry, String operation, String marker) throws Exception {
         Path root = Files.createTempDirectory("jvm example ").toRealPath();
         try {
-            Files.createDirectory(root.resolve("work"));
-            Path reports = Files.createDirectory(root.resolve("reports"));
-            Files.writeString(reports.resolve("job.log"), "error missing report\r\n");
-            Files.writeString(root.resolve("job.log"), "start\nerror: missing input\nstop\n");
-            for (String name : List.of("log.toml", "permission-on-demand.toml")) {
-                Path directory = "log.toml".equals(name) ? root : root.resolve("work");
-                try (var fixture = resource(name)) {
-                    Files.copy(fixture, directory.resolve(name));
+            if ("read".equals(operation)) {
+                Files.writeString(root.resolve("job.log"), "start\nready\ndone\n");
+                try (var profile = resource("search.toml")) {
+                    Files.copy(profile, root.resolve("search.toml"));
+                }
+            } else if ("approve".equals(operation) || "decline".equals(operation)) {
+                Path work = Files.createDirectory(root.resolve("work"));
+                Path reports = Files.createDirectory(root.resolve("reports"));
+                Files.writeString(reports.resolve("job.log"), "error missing report\r\n");
+                try (var profile = resource("permission-on-demand.toml")) {
+                    Files.copy(profile, work.resolve("permission-on-demand.toml"));
                 }
             }
             Path log = root.resolve("result.txt");
@@ -95,7 +98,10 @@ final class ExampleChecks {
                 throw new AssertionError(entry + " timed out");
             }
             var lines = Files.readAllLines(log, StandardCharsets.UTF_8);
-            if (child.exitValue() != 0 || lines.isEmpty() || !lines.get(lines.size() - 1).equals(marker)) {
+            boolean matches = "read".equals(operation)
+                    ? lines.equals(marker.lines().toList())
+                    : !lines.isEmpty() && lines.get(lines.size() - 1).equals(marker);
+            if (child.exitValue() != 0 || !matches) {
                 throw new AssertionError(entry + " " + operation + " expected " + marker + ", got " + lines);
             }
             lines.forEach(System.out::println);

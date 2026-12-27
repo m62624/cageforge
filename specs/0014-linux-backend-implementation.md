@@ -39,6 +39,14 @@ required isolation.
 If only Unix sockets are unavailable, you can still run offline without
 socket grants. Use `check` with your profile on the destination host.
 
+To test read access, use an empty directory with `CAGEFORGE_CONFIG` unset.
+Save `start`, `ready` and `done` on separate lines in `job.log`.
+The program can read the whole directory. Run this command.
+
+`cageforge-cli run --read . -- /usr/bin/grep -n ready job.log`
+
+Expect `2:ready` for line 2. The program exits with code 0.
+
 Before uninstalling, use `helpers remove --yes` if you want to clear the
 current cache. Then use `brew uninstall cageforge-cli` or
 `cargo uninstall cageforge-cli` for that package manager. For the shell
@@ -85,8 +93,9 @@ Like the local process registry in `exec-server/src/local_process.rs`, a
 session owns its children. Close admission and wait for pending launches
 before stopping them. Share the verified Bubblewrap and helper snapshots
 until shutdown. Keep mounts, namespaces, streams, timers and gateways
-local to each launch. Prepare a new request for every command. An approved
-expansion runs once on a separate backend.
+local to each launch. Prepare a new request for every command.
+A launch grant applies to one command tree. A session grant changes access
+for [future commands](#access-changes-in-a-session).
 
 Like `linux-sandbox/src/launcher.rs`, select and verify launchers before
 reuse. Scope the selection to one immutable Sandbox. Share sealed executables
@@ -216,7 +225,8 @@ directory until the last command admitted under that policy has finished.
 A shell waiting for input still owns its namespace. Its next child inherits
 the same mounts. After [session approval](0025-dynamic-permission-escalation.md),
 only commands admitted by the host under the new policy get the new mounts.
-Use a separate session command for a long-running service.
+To give a running service new mounts, stop it when safe and start it again
+from the updated session. See [session lifetime](0018-cageforge-facade.md#session-lifetime).
 
 This retains the parent-death and PID namespace behavior of
 `linux-sandbox/src/bwrap.rs` and `launcher.rs` in the pinned baseline.

@@ -72,7 +72,10 @@ In Python and the JVM, `argv` includes the reader and the file name.
 For `run`, select null standard input and two output pipes before review.
 For interactive input, select a pipe and call `spawn` with a fresh grant.
 Do not change the streams after approval.
-For later commands, [change the session](https://docs.rs/cageforge/latest/cageforge/#approve-a-permission-change) instead.
+To change access for later commands, review a [session request](#changing-access).
+See the examples for [Rust](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_session.rs),
+[Python](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/README.md#approve-a-read)
+and [Java or Kotlin](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/README.md#approve-access-in-java-or-kotlin).
 The [CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#manage-approvals) runs one command per invocation.
 
 ## Capability scope
@@ -121,15 +124,14 @@ users of the same grant cannot both succeed. Diagnostic reports omit secrets.
 
 Publish a new session policy only after preparation and a second version
 check. A concurrent update or close cancels publication. On failure keep the
-previous policy. Give a command with additional access its own boundary and
-private temporary storage. Keep it under the session's supervision.
+previous policy. Give a command with additional access its own boundary.
+If private temp is enabled, use a separate directory for that command.
+Keep the command under the session's supervision.
 
-**A running service keeps its old rights.** If it reports access denied,
-retrying the same operation in that process still fails. Its future children
-also keep those rights. After `apply` succeeds, stop the service when safe
-and start a new command from the session. Cageforge does not restart a service,
-repeat an operation or undo a previous write. Data copied to shared paths
-is visible to other processes that can read those paths.
+A running service and any children it starts later keep their original rights.
+This also applies when a grant removes access. A policy change does not undo
+previous writes. Other processes can still read data copied to paths they can access.
 
-See [session lifetime](0018-cageforge-facade.md#session-lifetime) and
-[CLI approval](0019-cageforge-cli.md#approval).
+See [which process starts the next command](0018-cageforge-facade.md#session-lifetime)
+for a script that waits during `apply`, or [CLI approval](0019-cageforge-cli.md#approval)
+for a single invocation.

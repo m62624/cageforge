@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Override command options once. The next command uses the original settings.
+//! Override the directory, environment, streams and timeout for one command.
+//! Check the output and confirm that the next command uses the original settings.
 
 mod support;
 

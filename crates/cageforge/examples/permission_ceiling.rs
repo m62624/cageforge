@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Set one owner limit for two sandboxes. Approval cannot exceed it.
+//! Set one owner limit for two sandboxes. Both can request read access.
+//! Both must reject write access before a command starts.
 
 use cageforge::{Access, PermissionMode, PolicyCeiling, RunError, Sandbox};
 use std::error::Error;

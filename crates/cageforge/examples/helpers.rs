@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Supply an absolute directory. The status check does not change any files.
-//! This example explicitly prepares missing files. It never replaces a file.
+//! Prepare missing files and print their checksums. A second run reuses them.
 
 use cageforge::{Cageforge, HelperStatus};
 use std::error::Error;

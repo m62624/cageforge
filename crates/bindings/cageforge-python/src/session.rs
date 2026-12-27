@@ -17,6 +17,7 @@ use crate::{
     options::Integer,
 };
 
+/// Run multiple commands under one policy. Leaving a `with` block calls `shutdown()`.
 #[gen_stub_pyclass]
 #[pyclass(module = "cageforge._cageforge")]
 pub(super) struct Session {
@@ -59,23 +60,30 @@ impl Session {
     }
 
     /// Apply one approved change to future commands in this session.
-    /// A running service and its children keep their original rights. If it
-    /// reported access denied, start it again from this session to use the
-    /// new access. Cageforge does not restart it or retry failed operations.
+    ///
+    /// This call keeps the session open. It does not wait for commands to exit.
+    /// A script waiting for a signal and any children it starts later keep
+    /// the original rights. To use new rights, stop the service when safe and
+    /// start it again with `command(argv)`. Cageforge does not retry failed work.
+    ///
+    /// Use `wait_idle(timeout_ms)` to wait and keep accepting commands.
+    /// To end the session, use `close(timeout_ms)` to wait for completion or
+    /// `shutdown()` to stop the remaining process trees.
     fn apply(&self, py: Python<'_>, grant: &SessionGrant) -> PyResult<()> {
         let state = snapshot(&self.runtime)?;
         py.detach(|| state.apply(&grant.inner))
             .map_err(runtime_error)
     }
 
-    /// Report idle only when the session owns no live tree or pending cleanup.
+    /// Check whether all commands and cleanup have finished. Keep the session open.
     fn is_idle(&self, py: Python<'_>) -> PyResult<bool> {
         let state = snapshot(&self.runtime)?;
         py.detach(|| state.session()?.is_idle())
             .map_err(runtime_error)
     }
 
-    /// Wait up to timeout_ms milliseconds without stopping admission. Return False on timeout.
+    /// Wait up to `timeout_ms` milliseconds. Return False on timeout.
+    /// The session continues to accept commands.
     fn wait_idle(&self, py: Python<'_>, timeout_ms: Integer) -> PyResult<bool> {
         let state = snapshot(&self.runtime)?;
         py.detach(|| {
@@ -86,7 +94,9 @@ impl Session {
         .map_err(runtime_error)
     }
 
-    /// Stop accepting launches and wait for admitted commands. Retry on timeout.
+    /// Reject new commands and wait for the others to finish.
+    /// On timeout, running commands continue. Retry `close(timeout_ms)` or
+    /// call `shutdown()` to stop them. The session still rejects new commands.
     fn close(&self, py: Python<'_>, timeout_ms: Integer) -> PyResult<()> {
         let state = snapshot(&self.runtime)?;
         py.detach(|| state.session()?.close(Duration::from_millis(timeout_ms.0)))
@@ -104,7 +114,8 @@ impl Session {
         self.command(argv)?.spawn(py, diagnostic_log)
     }
 
-    /// Stop all commands in this session. Retry after a cleanup failure.
+    /// Stop the remaining process trees. Leaving the session's `with` block calls this method.
+    /// Retry after a cleanup failure.
     /// Repeated shutdown is safe. Other sessions remain available.
     fn shutdown(&self, py: Python<'_>) -> PyResult<()> {
         let state = snapshot(&self.runtime)?;

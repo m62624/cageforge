@@ -57,8 +57,9 @@ def packaged_examples(staged, release):
     with tarfile.open(staged / f"{package}.crate") as archive:
         readme = archive.extractfile(f"{package}/README.md").read().decode().replace("\r\n", "\n")
     samples = facade_docs.readme(readme, system)
-    return ("{\n" + samples["session"]["code"] + "\n" + samples["one_shot"]["code"]
-            + "\nsearch_log()?;\nfind_error()?;\nOk(())\n}\n")
+    # Each standalone program defines its own main function and imports.
+    blocks = ["{\n" + samples[name]["code"] + "\nmain()?;\n}\n" for name in ("session", "one_shot")]
+    return "{\n" + "".join(blocks) + "Ok(())\n}\n"
 
 
 def main():
@@ -112,7 +113,8 @@ def main():
         project.mkdir()
         (project / "job.log").write_text(facade_docs.JOB, encoding="ascii")
         output = subprocess.check_output([isolated / binary], cwd=project, env=env, timeout=180)
-        if output.splitlines() != facade_docs.SEARCH.encode("ascii").splitlines():
+        expected = (facade_docs.SEARCH + facade_docs.ONE_SHOT).encode("ascii")
+        if output.splitlines() != expected.splitlines():
             raise ValueError(f"Unexpected README search results: {output!r}")
         if sys.platform == "linux":
             bwrap, = (home / "cageforge/helpers" / release).glob("*/bwrap")

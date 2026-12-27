@@ -35,7 +35,7 @@ mod one_shot {
     include!("one_shot.rs");
 
     pub(super) fn check() -> super::Outcome {
-        find_error()?;
+        main()?;
         Ok(())
     }
 }
@@ -152,7 +152,7 @@ mod session {
     include!("session.rs");
 
     pub(super) fn check() -> super::Outcome {
-        search_log()?;
+        main()?;
         Ok(())
     }
 }

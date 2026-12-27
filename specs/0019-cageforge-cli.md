@@ -2,6 +2,9 @@
 
 `cageforge-cli` translates command-line arguments into a profile, command request and native launch.
 
+See [profile selection](0009-config-model.md#choosing-a-profile), [host and policy checks](#inspecting-a-launch),
+[approval](#approval), [exit status](#exit-status) and [diagnostics](0026-structured-configuration-diagnostics.md#reading-a-failure).
+
 - Keep argv literal after `--`. Replace the profile command through `with_argv` when a template exists.
 - Load only the selected configuration. Require the configured approval before launch.
 - Keep command output separate from reports and traces. Preserve the native exit status.
@@ -25,7 +28,22 @@ Never search the project for a profile. Select a trusted file with `--config`
 or `CAGEFORGE_CONFIG`. A named `--profile` requires a file.
 Keep permission changes in that file. Inline rules apply only without a file.
 
-Use a trusted file and an explicit command together as follows.
+For a first run, use the test directory and `job.log` from the
+[CLI example](https://github.com/m62624/cageforge/blob/main/README.md#start-with-the-cli).
+Save [search.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml)
+in that directory. It allows reads in the directory and blocks IP access.
+On Windows it uses Auto and lets Windows control named pipes. Proceed only
+if you accept these settings.
+
+```text
+cageforge-cli run --config search.toml
+```
+
+The `search` profile prints `2:ready` and exits with code 0.
+The separate [log.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml)
+profile searches for `error`, closes standard input and requires ACL on Windows.
+
+To replace the program and arguments in a profile, pass them after `--`.
 
 ```text
 cageforge-cli run --config cageforge.toml --profile isolated -- untrusted-program --safe-mode

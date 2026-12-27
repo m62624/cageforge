@@ -65,6 +65,9 @@ sections below for package-specific checks.
 
 ## Delivery
 
+- Keep the first run and common recovery steps in each language. Link to the shared
+  contract for detailed rules. Check examples against the installed wheel or JAR.
+  Verify Python help and type hints, and check Java overloads in the Javadoc JAR.
 - Use the existing target catalog and staging tools in `ci/dist/`. Verify packaged
   resources independently with `check-binding-resources.py`. Keep one verified resource
   set for each shipped target. Check release bundles separately from local packages.
