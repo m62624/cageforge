@@ -163,6 +163,12 @@ class EvidenceTests(unittest.TestCase):
         self.outputs = selection({"linux", "macos", "windows"})
         (self.root / "config.json").write_text('{"id":"config"}')
         self.assertEqual(self.validate(), {p.name for p in paths})
+        for path in paths:
+            if path.name.startswith("python-native-"):
+                report = json.loads(path.read_bytes())
+                examples = {row["operation"] for row in report["examples"]}
+                self.assertIn("stream", examples)
+                self.assertEqual("windows-setup" in examples, report["os"] == "windows")
 
     def test_missing_stale_skipped_or_changed(self):
         for name, path, replacement in (

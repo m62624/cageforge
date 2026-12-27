@@ -124,11 +124,27 @@ launch, applies and revokes a session grant, and reuses the owner's limits.
 
 ## Manage a process
 
-Use `command.status()` to wait without capture. Use `command.output()` for
-closed stdin and up to 1 MiB from each output. Check `stdout_truncated`
-and `stderr_truncated`. Use `command.spawn()` for streaming and control.
-Choose `StdioMode.PIPE` for each stream you need and drain both outputs
-concurrently. Close stdin when finished writing. `child.wait_timeout(ms)`
+Use `spawn()` to read output as it arrives. This example prints the matching
+log line and discards stderr.
+
+```python
+import sys
+from cageforge import Cageforge, StdioMode
+
+with Cageforge.from_toml_file("permission-ceiling.toml") as sandbox, sandbox.start() as session:
+    command = session.command().stdout(StdioMode.PIPE).stderr(StdioMode.NULL)
+    with command.spawn() as child:
+        while chunk := child.read_stdout(4096):
+            sys.stdout.buffer.write(chunk)
+        result = child.wait()
+        if result.exit_code != 0:
+            raise RuntimeError(f"Search exited with {result.exit_code}")
+```
+
+If you pipe both outputs, read them concurrently. Close stdin after writing.
+Use `command.status()` to wait without capture. `command.output()` closes
+stdin and captures up to 1 MiB per output. Check `stdout_truncated` and
+`stderr_truncated`. `child.wait_timeout(ms)`
 returns `None` while the child is running. A command timeout stops the tree.
 Waiting on that child raises `CageforgeProcessError`. Use `child.kill()` to stop it early.
 [Cancel an asynchronous wait](https://github.com/m62624/cageforge/blob/main/specs/0021-cageforge-python-binding.md#public-error-and-lifecycle-contract)
@@ -144,11 +160,26 @@ closed. Retry close or use `shutdown()` to terminate active commands.
 
 ## Check Windows setup
 
-`WindowsSetup.status(backend="auto", uses_proxy=False)` inspects the current
-installation. Read `selected_backend`, `installed_backends`, `requires_setup`
-and `hint`. Auto selects MXC when available. ACL always needs
+Use the backend from your profile. Set `uses_proxy=True` for Proxy.
+This check makes no changes.
+
+```python
+from cageforge import WindowsSetup
+
+status = WindowsSetup.status(backend="auto", uses_proxy=False)
+print("Selected", status.selected_backend)
+if status.hint:
+    print(status.hint)
+elif status.install_target is not None:
+    print("Install", status.install_target)
+else:
+    print("No installation needed")
+```
+
+Auto selects MXC when available. ACL always needs
 [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
-MXC needs it only for Proxy. Pass the same backend as your profile.
+MXC needs it only for Proxy. `requires_setup` describes this requirement.
+`installed_backends` lists the verified components.
 If `install_target` is present, an installer can call
 `WindowsSetup.install(backend=status.install_target)` after user approval.
 Use `backend="both"` to prepare both engines.
