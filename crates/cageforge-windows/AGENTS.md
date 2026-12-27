@@ -41,6 +41,9 @@ changing behavior.
 
 ## MXC
 
+- Enforce command deadlines from launch, including while the caller does not poll.
+  MXC SDK 1.3 checks the timeout in blocking `wait` only. Test polling, delayed waits,
+  explicit termination and normal exit. Report timeout only after confirmed termination.
 - Use the verified ProcessContainer interface under the current user. Validate the
   effective policy and existing NTFS rights. Reject unsupported patterns. Do not augment
   DACLs or open the ACL journal for an ordinary MXC command.

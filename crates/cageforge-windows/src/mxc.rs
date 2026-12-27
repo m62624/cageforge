@@ -386,11 +386,13 @@ pub(super) fn spawn(
         .proxy
         .map(|peer| peer.start(backend, request))
         .transpose()?;
+    let timeout_ms = prepared.request.timeout_ms;
     let process = v1::spawn_with_extended_options(prepared.request, prepared.options)
         .map_err(child::failure)?;
     Ok(WindowsChild::from_container(Child::new(
         process,
         prepared.stdio,
+        timeout_ms,
         proxy,
     )?))
 }

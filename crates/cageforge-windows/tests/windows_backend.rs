@@ -2809,8 +2809,14 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
     let mut timeout_child = timeout_backend
         .spawn(timeout_prepared)
         .expect("spawn timed child");
+    // Observe only the OS. Waiting on the child here could drive its timeout.
+    wait_for_fixture_exit(timeout_child.id()).expect("watchdog must stop an unpolled command");
     assert!(matches!(
         timeout_child.wait(),
+        Err(WindowsBackendError::ProcessTimedOut)
+    ));
+    assert!(matches!(
+        timeout_child.try_wait(),
         Err(WindowsBackendError::ProcessTimedOut)
     ));
     drop(timeout_backend);
