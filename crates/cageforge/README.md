@@ -92,6 +92,9 @@ fn run_tool(session: &cageforge::Session, tool: &std::path::Path)
 }
 ```
 
+A command timeout stops the process tree. Use `child.wait_timeout(duration)`
+to limit only the wait. An idle check preserves the command result.
+
 ## Approve a permission change
 
 Set `.approval(PermissionMode::OnDemand)` on the builder before `build()`.
@@ -174,6 +177,9 @@ fn find_error() -> Result<(), cageforge::RunError> {
 
 ### OneShot on Windows
 
+[ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings) can slow the first launch when the policy covers a large directory tree.
+For repeated commands with the same permissions, reuse one `Session`.
+
 ```rust,no_run
 #[cfg(windows)]
 fn find_error() -> Result<(), cageforge::RunError> {
@@ -250,8 +256,7 @@ This exposes other files there. Prefer a dedicated directory.
 
 Pass the same backend mode to `ensure_setup` and `.windows_backend()`.
 Set `uses_proxy` to `true` only for Proxy. MXC Offline and Direct skip setup.
-ACL needs setup for all network modes. It uses two local users and can start
-large projects more slowly than MXC.
+ACL needs setup for all network modes. It uses two local users.
 
 Call this from your installer with the user's approval. `status()` is read-only.
 A ready installation may contain only the other backend. Add the missing
@@ -295,8 +300,7 @@ fn ensure_setup(
 
 For the offline examples, call `ensure_setup(WindowsBackendMode::Auto, false)?`.
 For the MXC proxy profile below, call `ensure_setup(WindowsBackendMode::Mxc, true)?`.
-See [setup options](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection)
-and [CLI warning settings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
+See [setup options](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection).
 
 ### Windows proxy profile
 

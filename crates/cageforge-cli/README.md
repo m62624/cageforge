@@ -3,18 +3,19 @@
 # cageforge-cli
 
 Each `cageforge-cli run` command starts a separate `OneShot` sandbox.
-Use a [Cageforge](https://github.com/m62624/cageforge) library to run several commands in one `Session`.
+[Windows ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings) can slow the first launch when the policy covers a large directory tree.
+Use a [Cageforge library](https://github.com/m62624/cageforge#use-a-library) to run commands with the same permissions in one `Session`.
 
 [Install the CLI](https://github.com/m62624/cageforge/blob/main/INSTALL.md) first.
 On Windows, run `cageforge-cli doctor`. The default `auto` selects MXC when available.
 ACL and the MXC proxy require [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
 Use `--windows-backend mxc` or `--windows-backend acl` to require an engine.
-A policy error stops the command. Use `--acl-warning never` to hide the performance warning.
+A policy error stops the command.
 Use `--windows-backend acl` for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
 Use `setup install --windows-backend both` to install both backends.
 For a [legacy ACL installation](https://github.com/m62624/cageforge/blob/main/INSTALL.md#upgrade-from-0151-on-windows), `doctor` shows how to keep ACL or switch to MXC alone.
-ACL creates two users and can start large projects more slowly than MXC.
-Set `CAGEFORGE_ACL_WARNING=never` to [hide ACL warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
+ACL creates two local users. To hide the performance warning, use `--acl-warning never`
+for one command or set `CAGEFORGE_ACL_WARNING=never` for all commands.
 
 For ACL, run `cageforge-cli setup stats` to list projects.
 Stop all sandboxes before cleanup. Preview with `cageforge-cli setup prune --project ID --dry-run`.

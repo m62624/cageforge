@@ -89,6 +89,9 @@ in a private host directory. Keep arguments and environment values out of logs.
 For a simple policy, set paths directly. This example runs once.
 The working directory and argument list grant no rights.
 
+[Windows ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings) can slow the first launch when the policy covers a large directory tree.
+For repeated commands with the same permissions, reuse the `Session` from `sandbox.start()`.
+
 ```python
 import os
 from pathlib import Path
@@ -126,13 +129,15 @@ closed stdin and up to 1 MiB from each output. Check `stdout_truncated`
 and `stderr_truncated`. Use `command.spawn()` for streaming and control.
 Choose `StdioMode.PIPE` for each stream you need and drain both outputs
 concurrently. Close stdin when finished writing. `child.wait_timeout(ms)`
-returns `None` while the child is running. `child.kill()` stops the tree.
+returns `None` while the child is running. A command timeout stops the tree.
+Waiting on that child raises `CageforgeProcessError`. Use `child.kill()` to stop it early.
 [Cancel an asynchronous wait](https://github.com/m62624/cageforge/blob/main/specs/0021-cageforge-python-binding.md#public-error-and-lifecycle-contract)
 with `wait_for_async` to terminate the tree.
 
 Pass `diagnostic_log=path` to [record live events](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#recording-a-live-trace)
 on direct and approved launches. Inspect `warnings` after startup.
-Catch `CageforgeError` and read `diagnostic_json` for a structured report.
+Catch `CageforgeError`. Use `code` and `category` for a quick check.
+They match the full report in `diagnostic_json` when available.
 Close the child before its session. Use `session.wait_idle(ms)` to await
 idle without closing. A timed-out `session.close(ms)` keeps admission
 closed. Retry close or use `shutdown()` to terminate active commands.

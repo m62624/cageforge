@@ -60,9 +60,13 @@
 - Keep denials, invalid inputs and external ownership distinct. An `ExternalOwner`
   identifies a caller. It does not establish enforcement. Do not reduce a contextual
   decision to a matched rule or boolean.
-- Match `Eq`, `Hash` and collection ordering to canonical identity. Normalize duplicate
-  keys in case-insensitive namespaces. Preserve spelling for display. Use explicit
-  narrowing for access decisions. Do not derive precedence from `Ord`.
+- Use the same identity for matching, `Eq`, `Hash` and collection `Ord`. Derive these
+  traits only when structural comparison matches that identity. Otherwise use a
+  canonical key or implement the traits manually. Keep display spelling out of the key.
+  Normalize duplicates in case-insensitive namespaces. Follow the target filesystem's
+  rules for paths. Never use a path key as proof of file identity for ACL changes.
+  Test equivalent spellings, distinct names and lookup in hashed and ordered collections.
+- Use explicit narrowing for access decisions. Do not derive precedence from `Ord`.
 - Construct fresh authority identities explicitly. Do not implement `Default` for
   `BackendIdentity` or `ExternalOwner`. Prevent copying or cloning that detaches checked
   authority or duplicates ownership.

@@ -115,8 +115,10 @@ public class Search {
 }
 ```
 
-Call `session.launchProcess()` again to reuse the policy. Closing the session stops its remaining commands.
 For one command, use `sandbox.oneShot().launch()`.
+[Windows ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings) can slow the first launch when the policy covers a large directory tree.
+To repeat the search with the same permissions, call `session.launchProcess()` again in the same `Session`.
+Closing the session stops its remaining commands.
 
 Expect `2:error: missing input`. The program uses the Java `Process` API.
 For large jobs, read both output streams concurrently.
@@ -167,6 +169,8 @@ Choose `StdioMode.PIPE`, `NULL` or `INHERIT` for each stream.
   Durations must fit a positive signed 64-bit count of whole milliseconds.
   Omitting the timeout keeps the template setting. Use
   `backendDefaultTimeout()` or `disableTimeout()` for an explicit override.
+- `child.waitFor(Duration)` limits the wait. A command timeout stops the tree
+  and raises `CageforgeProcessException` when you wait on a spawned child.
 - Use `waitIdle(Duration)` to wait for a session without closing it.
   `close(Duration)` stops admission. On timeout, retry or call `shutdown()`.
 
@@ -261,7 +265,10 @@ Use `releaseManifest()` to inspect the package's trusted pins when available.
 Keep manifests for a local build outside the directory they authenticate.
 Removing a managed set leaves Windows setup unchanged.
 
-Inspect `CageforgeException.getDiagnostic()` for the available code, stage,
-field and nested causes. The full report is in `getDiagnosticJson()`.
+Read `getCode()` and `getCategory()` on any `CageforgeException`. Each
+returns `null` if the value is unavailable. Use `getDiagnostic()` for the
+stage, field and nested causes. Use `getDiagnosticJson()` for the full report.
+For example, mixing inherited and null streams on MXC returns
+`windows_mxc_policy` in the `unsupported` category.
 Use `launch(argv, path)` to [record live events](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#recording-a-live-trace) in a file.
 [Closing the child](https://github.com/m62624/cageforge/blob/main/specs/0020-cageforge-java-binding.md#concurrency-and-lifecycle) stops any remaining processes in its sandbox.
