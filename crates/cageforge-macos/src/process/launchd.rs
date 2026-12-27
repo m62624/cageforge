@@ -102,7 +102,8 @@ struct HelperBoundary {
     child: Option<std::process::Child>,
     reservation: Option<File>,
     deadline: Option<Instant>,
-    completion: Option<(i32, bool)>,
+    completion: Option<i32>,
+    timed_out: bool,
     stopping: bool,
     cleaned: bool,
 }
@@ -452,6 +453,7 @@ impl HelperBoundary {
             reservation: None,
             deadline: None,
             completion: None,
+            timed_out: false,
             stopping: false,
             cleaned: false,
         }
@@ -504,39 +506,39 @@ impl HelperBoundary {
         Ok(pid)
     }
 
-    fn advance(&mut self) -> Result<(), LaunchError> {
-        if self.cleaned {
-            return Ok(());
-        }
-        let expired = self
-            .deadline
-            .is_some_and(|deadline| Instant::now() >= deadline);
-        if expired {
-            self.stopping = true;
-        }
+    fn collect_leader(&mut self) -> Result<(), LaunchError> {
         if self.completion.is_none()
             && let Some(child) = self.child.as_mut()
             && let Some(status) = child
                 .try_wait()
                 .map_err(|source| fail(Operation::ProcessWait, source))?
         {
-            self.completion = Some((status.into_raw(), expired));
+            // An exit can race the deadline or a later coalition cleanup round.
+            self.timed_out &= status.signal() == Some(libc::SIGKILL);
+            self.completion = Some(status.into_raw());
+            self.stopping = true;
+        }
+        Ok(())
+    }
+
+    fn advance(&mut self) -> Result<(), LaunchError> {
+        if self.cleaned {
+            return Ok(());
+        }
+        self.collect_leader()?;
+        if !self.stopping
+            && self
+                .deadline
+                .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            self.timed_out = true;
             self.stopping = true;
         }
         if self.stopping && self.coalition.terminate_round(true)? {
-            // No untrusted task remains. Reaping the direct child is now
-            // nonblocking; its cached status remains valid across retries.
-            if self.completion.is_none()
-                && let Some(child) = self.child.as_mut()
-            {
-                if let Some(status) = child
-                    .try_wait()
-                    .map_err(|source| fail(Operation::ProcessWait, source))?
-                {
-                    self.completion = Some((status.into_raw(), expired));
-                } else {
-                    return Ok(());
-                }
+            // A later cleanup round must preserve the original stop reason.
+            self.collect_leader()?;
+            if self.child.is_some() && self.completion.is_none() {
+                return Ok(());
             }
             self.child = None;
             self.reservation = None;
@@ -547,11 +549,11 @@ impl HelperBoundary {
 
     fn response(&self) -> Response {
         if self.cleaned
-            && let Some((raw_status, timed_out)) = self.completion
+            && let Some(raw_status) = self.completion
         {
             return Response::Exited {
                 raw_status,
-                timed_out,
+                timed_out: self.timed_out,
             };
         }
         Response::Running {

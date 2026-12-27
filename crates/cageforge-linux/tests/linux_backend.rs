@@ -3707,6 +3707,30 @@ fn restricted_child_cannot_escape_tracer_with_clone_untraced() {
 }
 
 #[test]
+fn late_first_poll_preserves_exit_before_timeout() {
+    let temp = TempDir::new().expect("temporary workspace");
+    let command = CommandSpec::new("/bin/sh")
+        .expect("shell")
+        .with_args(["-c", "exit 37"])
+        .expect("arguments");
+    let (command, effective, runtime) = request(temp.path(), SandboxPolicy::workspace(), command);
+    let command = command.with_timeout(Duration::from_millis(500));
+    let backend = backend();
+    let prepared = backend
+        .prepare(BackendRequest::new(&command, &effective), &runtime)
+        .expect("preflight");
+    let mut child = backend.spawn(prepared).expect("spawn");
+    thread::sleep(Duration::from_millis(750));
+    let status = child
+        .try_wait()
+        .expect("exit before deadline")
+        .expect("already exited");
+    assert_eq!(status.code(), Some(37));
+    assert_eq!(child.wait().unwrap(), status);
+    assert_eq!(child.try_wait().unwrap(), Some(status));
+}
+
+#[test]
 fn timeout_kills_the_bubblewrap_boundary_and_reports_typed_error() {
     let temp = TempDir::new().expect("temporary workspace");
     let command = CommandSpec::new("/bin/sh")
@@ -3724,7 +3748,11 @@ fn timeout_kills_the_bubblewrap_boundary_and_reports_typed_error() {
         .wait()
         .expect_err("sleep must exceed the configured timeout");
     assert!(matches!(error, LinuxBackendError::ProcessTimedOut));
-    assert!(child.try_wait().expect("reaped child").is_some());
+    assert!(matches!(
+        child.try_wait(),
+        Err(LinuxBackendError::ProcessTimedOut)
+    ));
+    child.kill().expect("timeout already reaped the boundary");
 }
 
 #[test]
@@ -3747,7 +3775,11 @@ fn polling_cannot_bypass_the_prepared_timeout_policy() {
         child.try_wait(),
         Err(LinuxBackendError::ProcessTimedOut)
     ));
-    assert!(child.try_wait().expect("reaped child").is_some());
+    assert!(matches!(
+        child.wait(),
+        Err(LinuxBackendError::ProcessTimedOut)
+    ));
+    child.kill().expect("timeout already reaped the boundary");
 }
 
 #[test]

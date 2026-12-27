@@ -232,6 +232,11 @@ signal was sent. The state records that the child was reaped so a later
 cleanup failure or detached recovery owner never attempts a second wait on the
 same child.
 
+Keep the command result until the caller drops the child. The watchdog uses
+a pidfd to stop the Bubblewrap boundary. A signal can succeed after exit.
+Report a timeout only when the watchdog sent SIGKILL and the boundary
+terminated with that signal. Preserve an earlier exit on a late poll.
+
 Cleanup is transactional with respect to enforcement ownership. Watchdogs,
 gateway runtimes, protected-path monitors, and synthetic mount targets remain
 owned when their cleanup returns an error; a detached recovery owner retries

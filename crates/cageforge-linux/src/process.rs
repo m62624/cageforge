@@ -11,6 +11,7 @@ use crate::filesystem::synthetic::SyntheticMountTarget;
 use crate::network::GatewayRuntime;
 use crate::status_transport::{HelperExecutionResult, read_status};
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, ExitStatus};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -25,6 +26,7 @@ const BOUNDARY_RECOVERY_THREAD_NAME: &str = "cageforge-linux-boundary-recovery";
 pub struct LinuxChild {
     child: Option<Child>,
     child_reaped: bool,
+    completion: Option<Completion>,
     timeout_watchdog: Option<TimeoutWatchdog>,
     synthetic_targets: Vec<SyntheticMountTarget>,
     protected_create_monitor: Option<ProtectedCreateMonitor>,
@@ -35,6 +37,12 @@ pub struct LinuxChild {
     delivered_live: bool,
     access_report: Option<crate::access_transport::AccessReport>,
     recovery_attempted: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Completion {
+    Exited(ExitStatus),
+    TimedOut,
 }
 
 impl LinuxChild {
@@ -49,6 +57,7 @@ impl LinuxChild {
         Self {
             child: Some(child),
             child_reaped: false,
+            completion: None,
             timeout_watchdog,
             synthetic_targets,
             protected_create_monitor,
@@ -99,6 +108,9 @@ impl LinuxChild {
 
     /// Checks whether the child has exited.
     pub fn try_wait(&mut self) -> Result<Option<ExitStatus>, LinuxBackendError> {
+        if let Some(completion) = self.completion {
+            return completion.result().map(Some);
+        }
         if let Err(error) = self.check_protected_create_health() {
             if self.terminate_after_boundary_failure() {
                 let _ = self.cleanup_boundaries();
@@ -142,6 +154,9 @@ impl LinuxChild {
 
     /// Waits for the child while enforcing its prepared timeout policy.
     pub fn wait(&mut self) -> Result<ExitStatus, LinuxBackendError> {
+        if let Some(completion) = self.completion {
+            return completion.result();
+        }
         if self.timeout_watchdog.is_some()
             || self.gateway_runtime.is_some()
             || self.protected_create_monitor.is_some()
@@ -216,17 +231,17 @@ impl LinuxChild {
         &mut self,
         boundary_status: ExitStatus,
     ) -> Result<ExitStatus, LinuxBackendError> {
-        let timeout = self.finish_timeout_watchdog();
-        let status = match timeout {
-            Ok(true) => Err(LinuxBackendError::ProcessTimedOut),
-            Ok(false) => self.command_status(boundary_status),
+        // A pidfd can still accept a signal after exit and before reaping.
+        // The signal alone cannot turn an earlier command exit into a timeout.
+        let result = match self.finish_timeout_watchdog() {
+            Ok(true) if boundary_status.signal() == Some(libc::SIGKILL) => Ok(Completion::TimedOut),
+            Ok(_) => self.command_status(boundary_status).map(Completion::Exited),
             Err(error) => Err(error),
         };
-        let cleanup = self.cleanup_boundaries();
-        match cleanup {
-            Ok(()) => status,
-            Err(error) => Err(error),
-        }
+        self.cleanup_boundaries()?;
+        let completion = result?;
+        self.completion = Some(completion);
+        completion.result()
     }
 
     fn check_gateway_health(&mut self) -> Result<(), LinuxBackendError> {
@@ -318,6 +333,7 @@ impl LinuxChild {
         Some(Self {
             child: self.child.take(),
             child_reaped: self.child_reaped,
+            completion: self.completion,
             timeout_watchdog: self.timeout_watchdog.take(),
             synthetic_targets: std::mem::take(&mut self.synthetic_targets),
             protected_create_monitor: self.protected_create_monitor.take(),
@@ -342,6 +358,15 @@ impl LinuxChild {
                 return;
             }
             thread::sleep(BOUNDARY_RECOVERY_INTERVAL);
+        }
+    }
+}
+
+impl Completion {
+    fn result(self) -> Result<ExitStatus, LinuxBackendError> {
+        match self {
+            Self::Exited(status) => Ok(status),
+            Self::TimedOut => Err(LinuxBackendError::ProcessTimedOut),
         }
     }
 }

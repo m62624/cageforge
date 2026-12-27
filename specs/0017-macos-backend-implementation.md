@@ -213,7 +213,9 @@ tags, incompatible versions, truncated fields, trailing data, invalid native
 strings, and an impossible timeout must produce distinct typed failures.
 
 The helper owns direct-child reaping, an independent deadline and a duplicate
-of every authorized ingress listener. Check the application's PID generation
+of every authorized ingress listener. Check for a completed command before
+starting timeout cleanup. Keep its exit status across cleanup attempts.
+Check the application's PID generation
 to detect parent death. The application holds a separate recovery handle.
 On timeout, kill, drop, launch failure or parent death, terminate the entire
 coalition, including detached descendants. Remove the job registration before
