@@ -348,7 +348,7 @@ fn unrelated(mut events: &[u8], directories: &[u64]) -> bool {
 }
 
 #[allow(unsafe_code)]
-fn single_link(file: &ValidatedPath) -> bool {
+pub(super) fn single_link(file: &ValidatedPath) -> bool {
     let mut info = FILE_STANDARD_INFO::default();
     // SAFETY: the ACL verification owns this handle and the output buffer.
     let ok = unsafe {

@@ -5,6 +5,15 @@
 use crate::capability_state::{CAPABILITY_STATE_VERSION, CapabilityState, CapabilityStateError};
 
 impl CapabilityState {
+    // Elevated setup must never follow workload paths from the intent log.
+    // Leave an interrupted batch armed for recovery by the original user.
+    pub(crate) fn recover_leaf_prefix(
+        &self,
+        _batch: &crate::capability_state::journal::LeafBatch,
+    ) -> Result<(usize, Vec<std::fs::File>), CapabilityStateError> {
+        Err(CapabilityStateError::InvalidAclMutation)
+    }
+
     pub(crate) fn fresh() -> Result<Self, CapabilityStateError> {
         let state = Self {
             version: CAPABILITY_STATE_VERSION,

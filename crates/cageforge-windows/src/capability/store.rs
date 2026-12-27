@@ -51,7 +51,16 @@ struct JournalWriter {
     offset: u64,
     buffer: Vec<u8>,
     readback: Vec<u8>,
+    receipts: Vec<u8>,
     verified: Option<File>,
+}
+
+/// Tracks verified writes under the same lock as the durable batch intent.
+pub(crate) struct LeafProgress<'a> {
+    writer: &'a mut JournalWriter,
+    path: &'a Path,
+    applied: u8,
+    writing: bool,
 }
 
 #[derive(Clone)]
@@ -210,6 +219,45 @@ impl CapabilityStateSession<'_> {
 
     pub(crate) fn pending_inherited_acl_release(&self) -> Option<&ManagedAclObject> {
         self.state.pending_inherited_acl_release()
+    }
+
+    /// Keep the journal armed until the entire verified prefix is durable.
+    /// The caller pins every leaf and its parent until this call returns.
+    pub(crate) fn apply_leaf_batch<E>(
+        &mut self,
+        batch: journal::LeafBatch,
+        change: impl FnOnce(&journal::LeafBatch, &mut LeafProgress<'_>) -> Result<(), E>,
+    ) -> Result<(usize, Option<E>), CapabilityStateStoreError> {
+        self.ensure_journal()?;
+        let validated = batch.validate(&self.state)?;
+        let intent = Record::LeafBatch(Box::new(batch));
+        self.flush_records(Some(&intent))?;
+        self.failed = true;
+        let Record::LeafBatch(batch) = intent else {
+            unreachable!()
+        };
+        let mut progress = LeafProgress {
+            writer: self
+                .journal
+                .as_mut()
+                .ok_or(CapabilityStateStoreError::ReadBackMismatch)?,
+            path: &self.store.state_path,
+            applied: 0,
+            writing: false,
+        };
+        let failure = change(&batch, &mut progress).err();
+        let applied = progress.applied;
+        let count = usize::from(applied);
+        if progress.writing || failure.is_none() && count != batch.members.len() {
+            // A write or its confirmation failed. Keep the last durable intent.
+            return Err(CapabilityStateError::InvalidAclMutation.into());
+        }
+        if failure.is_some() && self.state.recover_leaf_prefix(&batch)?.0 < count {
+            return Err(CapabilityStateError::InvalidAclMutation.into());
+        }
+        validated.apply_prefix(&mut self.state, count)?;
+        self.append(Record::LeafCommit { applied })?;
+        Ok((count, failure))
     }
 
     pub(crate) fn begin_acl_mutation(
@@ -630,6 +678,7 @@ impl CapabilityStateSession<'_> {
             offset: 32,
             buffer: Vec::new(),
             readback: Vec::new(),
+            receipts: Vec::new(),
             verified: None,
             last: None,
         });
@@ -667,7 +716,42 @@ impl CapabilityStateSession<'_> {
     }
 }
 
+impl LeafProgress<'_> {
+    pub(crate) fn write<E: From<CapabilityStateStoreError>>(
+        &mut self,
+        write_and_verify: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.writing = true;
+        write_and_verify()?;
+        let applied = self
+            .applied
+            .checked_add(1)
+            .ok_or(CapabilityStateStoreError::ReadBackMismatch)?;
+        self.writer.record_leaf(self.path, applied)?;
+        self.applied = applied;
+        self.writing = false;
+        Ok(())
+    }
+}
+
 impl JournalWriter {
+    // Make each successful readback visible to a new process. Sync and
+    // read back the entire chain with the group commit before releasing pins.
+    // A missing receipt never authorizes recovery of an extra target ACL.
+    fn record_leaf(&mut self, path: &Path, applied: u8) -> Result<(), CapabilityStateStoreError> {
+        let record = Record::LeafVerified { applied };
+        let next = journal::encode_log(&mut self.buffer, &self.digest, false, Some(&record))?;
+        self.file
+            .write_all(&self.buffer)
+            .map_err(|source| CapabilityStateStoreError::Write {
+                path: path.with_extension("intent"),
+                source,
+            })?;
+        self.receipts.extend_from_slice(&self.buffer);
+        self.digest = next;
+        Ok(())
+    }
+
     fn flush(
         &mut self,
         path: &Path,
@@ -675,7 +759,7 @@ impl JournalWriter {
     ) -> Result<(), CapabilityStateStoreError> {
         let bytes = &mut self.buffer;
         let next = journal::encode_log(bytes, &self.digest, self.verified.is_some(), record)?;
-        self.readback.resize(bytes.len(), 0);
+        self.readback.resize(self.receipts.len() + bytes.len(), 0);
         let file = &mut self.file;
         let result = (|| -> io::Result<()> {
             file.write_all(bytes)?;
@@ -687,10 +771,12 @@ impl JournalWriter {
             path: path.with_extension("intent"),
             source,
         })?;
-        if self.readback != *bytes {
+        let (receipts, frame) = self.readback.split_at(self.receipts.len());
+        if receipts != self.receipts || frame != bytes {
             return Err(CapabilityStateStoreError::ReadBackMismatch);
         }
-        self.offset += bytes.len() as u64;
+        self.offset += self.readback.len() as u64;
+        self.receipts.clear();
         self.digest = next;
         self.verified = None;
         Ok(())
@@ -895,6 +981,9 @@ impl CapabilityUninstallGuard {
         drop(self.lock);
     }
 }
+
+#[cfg(test)]
+pub(crate) use tests::test_store;
 
 #[cfg(test)]
 #[path = "store_tests.rs"]

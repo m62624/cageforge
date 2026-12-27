@@ -32,9 +32,28 @@ DOCUMENTS = {
         "Check the program for each system": "config_log",
         "Load an owner limit": "config_owner",
     },
-    "linux": {"Prepare the backend": "linux_backend"},
-    "macos": {"Prepare the backend": "macos_backend"},
-    "windows": {"Check the installation": "windows_installation"},
+    "linux": {
+        "Check the selected Bubblewrap": "linux_backend",
+        "Use only the packaged copy": "linux_packaged",
+        "Read a file": "linux_cat",
+    },
+    "macos": {
+        "Prepare a backend": "macos_backend",
+        "Set a time limit": "macos_timeout",
+        "Read a file": "macos_cat",
+    },
+    "windows": {
+        "Check the installation": "windows_installation",
+        "Windows requirements and setup": "windows_setup",
+        "Check the installed runner": "windows_runner",
+        "Run an offline command": "windows_offline",
+    },
+}
+# OS guides also show the facade. Build those blocks in the single-dependency
+# facade consumer, so a native snippet cannot depend on facade imports.
+FACADE = {
+    "Run a session": "guide_session",
+    "Run one command": "guide_one_shot",
 }
 
 
@@ -74,6 +93,8 @@ def binaries(crate, kind):
     if sources.keys() != EXAMPLES[kind]:
         raise ValueError(f"{crate.name}: unclassified or missing Rust examples {sources.keys() ^ EXAMPLES[kind]}")
     expected = DOCUMENTS[kind].copy()
+    if kind != "config":
+        expected.update(FACADE)
     for heading, content in rust_blocks(crate, kind):
         if heading not in expected:
             raise ValueError(f"{crate.name}: unclassified Rust example under {heading!r}")
@@ -111,14 +132,13 @@ def revision():
     return "local-source-" + digest(ROOT / "Cargo.lock")
 
 
-def compile_consumer(options, directory, kind):
+def compile_consumer(options, directory, kind, examples):
     name = "cageforge" if kind == "facade" else f"cageforge-{kind}"
     crate = ROOT / "crates" / name
     source = kind if kind in {"facade", "config"} else "native"
-    examples = {} if kind == "facade" else binaries(crate, kind)
     run = options.run_examples or options.status_only
     features = ["config"] if kind == "facade" else []
-    if source == "native" and run:
+    if source in {"native", "facade"} and run:
         features.append("embedded-helpers")
     project = directory / name
     (project / "src/bin").mkdir(parents=True)
@@ -144,7 +164,6 @@ def compile_consumer(options, directory, kind):
     print(f"{name}: standalone consumer {features}", flush=True)
     subprocess.run(cargo, check=True, cwd=project,
                    env=dict(os.environ, CARGO_TARGET_DIR=str(TARGET)))
-    return examples
 
 
 def scenarios(operating_system, *, preinstall=False, windows_mode="both"):
@@ -160,12 +179,16 @@ def scenarios(operating_system, *, preinstall=False, windows_mode="both"):
     if operating_system == "windows":
         available, proxy = windows_mode != "acl", windows_mode == "both"
         auto = "Mxc" if available else "Acl"
+        engine = auto.lower()
         status = "Ready Both" if proxy else "Ready Acl"
         condition = "MXC requires setup for Proxy." if available else "ACL requires setup for every command."
         support = "MXC available\n" + ("Proxy ready" if proxy else "Proxy setup required")
         cases.update({
             "windows_status": ("windows_status", "setup", status, ()),
             "windows_installation": ("windows_installation", "setup", status, ()),
+            "windows_setup": ("windows_setup", auto.lower(), "Mxc needs no setup" if available else "Acl ready", ()),
+            "windows_runner": ("windows_runner", "acl", "ACL runner ready", ()),
+            "windows_offline": ("windows_offline", auto.lower(), f"{auto} exit 7", ()),
             "windows_acl": ("windows_acl", "acl", "ACL ready", ()),
             "windows_mxc": ("windows_mxc", "mxc", support if available else "MXC unavailable", ()),
             "windows_auto": ("windows_auto", auto.lower(), f"Auto selected {auto}\n{condition}", ()),
@@ -176,10 +199,19 @@ def scenarios(operating_system, *, preinstall=False, windows_mode="both"):
             cases["windows_launch_mxc"] = ("windows_launch", "mxc", "Mxc exit 7", ("mxc",))
     else:
         backend = {"linux": "Bubblewrap", "macos": "Seatbelt"}[operating_system]
+        engine = backend.lower()
         prepare = f"{operating_system}_backend"
         read = f"{operating_system}_read"
         cases[prepare] = (prepare, backend.lower(), f"{backend} ready", ())
         cases[read] = (read, backend.lower(), "public.txt exit 0\nprivate.txt exit 1", (".",))
+        cat = f"{operating_system}_cat"
+        cases[cat] = (cat, backend.lower(), "demo", ())
+        if operating_system == "linux":
+            cases["linux_packaged"] = ("linux_packaged", "bubblewrap", "Packaged Bubblewrap ready", ())
+        else:
+            cases["macos_timeout"] = ("macos_timeout", "seatbelt", "Timeout 20 s", ())
+    cases["guide_session"] = ("guide_session", engine, "2:error: missing input\n3:stop", ())
+    cases["guide_one_shot"] = ("guide_one_shot", engine, "2:error: missing input", ())
     return cases
 
 
@@ -198,6 +230,7 @@ def verify_examples(options, fixture, names, target):
                 mode = "acl"
             elif mxc.splitlines()[1:] != ["Proxy ready"]:
                 mode = "no-proxy"
+        (fixture / "job.log").write_bytes(b"start\nerror: missing input\nstop\n")
         for file in ["public.txt", "private.txt"]:
             (fixture / file).write_bytes(b"demo\n")
     tests = scenarios(operating_system, preinstall=options.status_only, windows_mode=mode)
@@ -246,9 +279,17 @@ def main():
         evidence.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix="rust-consumers-") as directory:
         root = Path(directory)
+        platform = binaries(ROOT / "crates" / f"cageforge-{os_name}", os_name)
+        facade = {name: platform.pop(name) for name in FACADE.values()}
+        consumers = {}
+        if not options.status_only:
+            consumers["config"] = binaries(ROOT / "crates/cageforge-config", "config")
+            consumers["facade"] = facade
+        consumers[os_name] = platform
         examples = {}
-        for kind in ([os_name] if options.status_only else ["config", "facade", os_name]):
-            examples.update(compile_consumer(options, root, kind))
+        for kind, programs in consumers.items():
+            compile_consumer(options, root, kind, programs)
+            examples.update(programs)
         if native:
             fixture = root / "fixture"
             fixture.mkdir()

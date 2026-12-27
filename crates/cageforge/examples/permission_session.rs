@@ -44,7 +44,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     change(Access::Deny)?;
     assert_eq!(read("read").output()?.status.code(), Some(7));
 
-    // The first child opens the file only after the policy changed.
+    // The first reader is still active. It keeps its original rights even
+    // though it opens the file after apply. A new reader cannot open it.
     reader.stdin().ok_or("missing input")?.write_all(b"x")?;
     let mut result = [0; 6];
     reader

@@ -1079,6 +1079,23 @@ transaction. Compare the reopened checkpoint with the complete in-memory
 state before removing the temporary log. An unresolved intent requires
 the same identity and live descriptor verification after recovery.
 
+A first grant can share one durable intent across at most 128 new sibling
+files. Each file must have one link, a distinct identity, the same initial
+DACL and the same protected target DACL. Exclude managed ancestors, existing
+records and directories. Pin the parent and each file against rename with
+read access and no delete sharing. Do not read file contents. If a pin
+fails, use individual intents for those files. Flush and verify the
+intent before the first change. Recheck each file and its DACL before the
+write. Verify each result on the same handle. Append its sequence number
+to the chained log before the next change. Flush and read back all confirmations
+and the group commit together before releasing the handles.
+
+After interruption, the original user must check every identity and DACL.
+Only confirmed files can have the target DACL. All later files must still
+have their original DACL. A matching DACL alone does not prove who set it.
+If a confirmation is missing or a file differs, stop and keep the log.
+Elevated setup must not open the recorded user files.
+
 Directory enumeration supplies candidate names and attributes only. The
 planner combines overlapping ACE declarations by trustee and mode, shares
 the resulting file and directory templates, and selects one using the live

@@ -28,6 +28,13 @@ fn legacy(store: &CapabilityStateStore, bytes: &[u8]) -> PathBuf {
     path
 }
 
+pub(crate) fn test_store() -> (tempfile::TempDir, CapabilityStateStore) {
+    let (dir, store) = fixture();
+    legacy(&store, LEGACY);
+    store.verify().unwrap();
+    (dir, store)
+}
+
 fn empty(protected: bool) -> PersistedDacl {
     PersistedDacl::new(vec![2, 0, 8, 0, 0, 0, 0, 0], protected).unwrap()
 }
@@ -164,6 +171,7 @@ fn failed_journal_io_never_advances_the_chain_or_releases_the_pin() {
             last: None,
             buffer: Vec::new(),
             readback: Vec::new(),
+            receipts: Vec::new(),
             verified: Some(fixture.reopen().unwrap()),
         };
         assert!(matches!(

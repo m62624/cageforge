@@ -27,6 +27,7 @@ class Scenario:
     id: str
     output: tuple[str, ...]
     reply: str = ""
+    windows_only: bool = False
 
 
 RUNTIME = ROOT / "ci/bindings/python-runtime.py"
@@ -45,6 +46,14 @@ BLOCKS = {
         Scenario("decline", ("No access",), "no"),
     ],
     "Build a policy": [Scenario("builder", ("error missing input",))],
+    "Manage a process": [Scenario("stream", ("error missing input",))],
+    "Check Windows setup": [
+        Scenario(
+            "windows-setup",
+            ("Selected {backend}", "No installation needed"),
+            windows_only=True,
+        )
+    ],
 }
 SCRIPTS = {
     "permissions.py": [
@@ -96,7 +105,13 @@ def discover():
     return cases
 
 
-def execute(name: str, scenario: Scenario, code: str):
+def target_cases(cases, target: str):
+    for name, scenario, code in cases.values():
+        if not scenario.windows_only or target.startswith("windows-"):
+            yield name, scenario, code
+
+
+def execute(name: str, scenario: Scenario, code: str, backend: str):
     with tempfile.TemporaryDirectory() as folder:
         base = Path(folder).resolve()
         for directory in ("reports", "private", "app"):
@@ -118,7 +133,7 @@ def execute(name: str, scenario: Scenario, code: str):
             timeout=180,
             check=True,
         )
-        expected = list(scenario.output)
+        expected = [line.format(backend=backend) for line in scenario.output]
         if scenario.reply:
             expected.insert(0, f"Allow this session to read {base / 'reports'}?")
         check(scenario.id, result.stdout.splitlines(), expected)
@@ -192,7 +207,7 @@ def report(
                 "sha256": digest(code.encode()),
                 "status": "passed",
             }
-            for name, scenario, code in cases.values()
+            for name, scenario, code in target_cases(cases, target)
         ],
         "runtime": [
             {
@@ -235,8 +250,8 @@ def native(args, cases):
     binary = (args.process or (args.native / "binding-process")).resolve(strict=True)
     for engine in engines(target, backend):
         exercise_runtime(binary, engine if os.name == "nt" else "auto")
-    for case in cases.values():
-        execute(*case)
+    for case in target_cases(cases, target):
+        execute(*case, backend=backend)
     return report(
         cases,
         target,

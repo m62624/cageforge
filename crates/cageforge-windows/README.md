@@ -4,7 +4,6 @@
 
 Run commands on Windows with [Cageforge](https://github.com/m62624/cageforge).
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to run a Windows system program.
-The [cageforge](https://crates.io/crates/cageforge) facade embeds the helpers by default.
 
 Use `cageforge-cli doctor` to see the selected backend.
 The default `Auto` selects MXC on supported hosts and ACL elsewhere.
@@ -19,7 +18,92 @@ Use ACL for Proxy with private temp. See [Windows backend compatibility](https:/
 ACL uses two local users and can start large projects more slowly than MXC.
 See [setup options](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection) and [how to disable CLI warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
 
+Check [Windows setup](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-requirements-and-setup) before you use ACL or MXC Proxy.
+
+## Run a session
+
+For these two examples, run `cargo add cageforge`. The [facade](https://crates.io/crates/cageforge) embeds the helpers by default.
+In an empty directory, save `start`, `error: missing input` and `stop` on separate lines in `job.log`.
+Run the examples from that directory.
+Check the path to System32. The path rule grants read access to the project. IP access is off.
+
+```rust,ignore
+use cageforge::{Access, RunError, Sandbox};
+use std::time::Duration;
+
+fn main() -> Result<(), RunError> {
+    let sandbox = Sandbox::builder()
+        .path(".", Access::Read)
+        .windows_os_pipes()
+        .build()?;
+    let session = sandbox.start()?;
+    for word in ["error", "stop"] {
+        let result = session
+            .command(r"C:\Windows\System32\findstr.exe")
+            .args(["/n", word, "job.log"])
+            .timeout(Duration::from_secs(30))
+            .output()?;
+        assert!(result.status.success());
+        print!("{}", String::from_utf8_lossy(&result.stdout));
+    }
+    session.shutdown()?;
+    Ok(())
+}
+```
+
+Expect `2:error: missing input` and `3:stop`. The time limit applies to each search.
+
+### Change access during a session
+
+With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md),
+`session.apply(grant)` changes access for new commands in the same session.
+On MXC and ACL, a running script and any children it starts later keep their original rights.
+If a service needs the new access, stop it when safe and restart it with `session.command(...)`.
+
+A script that waits for a signal is still active.
+Use [`session.wait_idle(timeout)`](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime) to wait and keep the session open.
+To end the session, use `session.close(timeout)` to wait or `session.shutdown()` to stop the remaining commands.
+
+## Run one command
+
+[ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings) can slow a launch on a large tree.
+Reuse a `Session` for repeated commands.
+
+```rust,ignore
+use cageforge::{Access, RunError, Sandbox};
+
+fn main() -> Result<(), RunError> {
+    let sandbox = Sandbox::builder()
+        .path(".", Access::Read)
+        .windows_os_pipes()
+        .build()?;
+    let result = sandbox
+        .one_shot()
+        .command(r"C:\Windows\System32\findstr.exe")
+        .args(["/n", "error", "job.log"])
+        .output()?;
+    assert!(result.status.success());
+    print!("{}", String::from_utf8_lossy(&result.stdout));
+    Ok(())
+}
+```
+
+Expect `2:error: missing input`.
+
+Pass the executable path directly to `command`. With MXC, `cmd /c` can fail when it starts a program by its full path.
+Windows PowerShell 5.1 can start at the drive root. Use `[Environment]::CurrentDirectory` to resolve paths inside the project.
+Keep the drive root private.
+
+`findstr` can fail if you allow one file but it also needs to list the parent directory.
+In PowerShell, use `[IO.File]::ReadAllText($path)` with the exact path.
+
 ## Check the installation
+
+The [cageforge-windows](https://crates.io/crates/cageforge-windows) crate leaves embedding off by default.
+Its default `bundled-helpers` feature selects the location of separate files.
+To include the setup program and the runner in your application, run
+`cargo add cageforge-windows --features embedded-helpers`.
+If you already use the facade, import the setup types from `cageforge`.
 
 Start with this [status check](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/examples/windows_status.rs).
 It reads the state without elevation, extraction or repair.
@@ -41,7 +125,131 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 Expect `Missing` on a fresh machine. `Ready` lists installed components.
 For `Stale`, inspect the reason before you change the installation.
 
-## Select a backend and run a command
+## Windows requirements and setup
+
+MXC requires setup only for Proxy. ACL requires setup for every network mode.
+A ready installation can refer to a different component.
+On upgrade, check `status()` even if MXC needs no setup. For
+[`WindowsSetupStaleReason::LegacyAcl`](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#upgrade-an-older-acl-installation),
+`install()` keeps ACL. For MXC alone, wait for `uninstall()` to succeed before
+you call `install_for(WindowsSetupTarget::Mxc)`.
+
+Set `requested` to the same mode you pass to `WindowsBackendConfig::with_backend`.
+Set `uses_proxy` to `true` only for Proxy. The example checks the selected component.
+If it is missing, pass `--install` to this example only with the user's approval.
+
+```rust,no_run
+use cageforge_windows::{
+    WindowsBackend, WindowsBackendMode::{Acl, Auto, Mxc}, WindowsSetup,
+    WindowsSetupConfig, WindowsSetupStatus::{Missing, Ready, Stale}, WindowsSetupTarget,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let requested = Auto;
+    let uses_proxy = false;
+    let selected = WindowsBackend::select_mode(requested)?;
+    if selected == Mxc && !uses_proxy {
+        println!("Mxc needs no setup");
+        return Ok(());
+    }
+
+    let setup = WindowsSetup::new(WindowsSetupConfig::new());
+    let ready = match setup.status()? {
+        Ready(info) if selected == Acl => info.backends().includes_acl(),
+        Ready(info) => info.backends().includes_mxc(),
+        Stale { reason, .. } => return Err(format!("Check Windows setup ({reason:?})").into()),
+        Missing { .. } => false,
+    };
+    if !ready {
+        if std::env::args().nth(1).as_deref() != Some("--install") {
+            return Err(format!("{selected:?} requires setup").into());
+        }
+        match requested {
+            Auto => setup.install()?,
+            Acl => setup.install_for(WindowsSetupTarget::Acl)?,
+            Mxc => setup.install_for(WindowsSetupTarget::Mxc)?,
+        };
+    }
+    println!("{selected:?} ready");
+    Ok(())
+}
+```
+
+With `embedded-helpers`, `install()` prepares both files automatically.
+For a [custom helper pair](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#supplying-helpers-from-rust), pass the verified files to `WindowsSetupConfig::with_helpers`.
+
+Use `stats()` to list projects. Stop active sessions before cleanup.
+Preview with `prune(Some(id), true)`. Pass `false` to restore permissions.
+Use `prune(None, false)` to release all projects and keep the installation.
+
+Use `verify()` only when you want to allow recovery of interrupted state updates.
+Stop all commands and close the backends before you repeat `install`.
+Each user has one [setup directory](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#owner-setup). Use that directory again for repairs.
+Windows can ask for approval again.
+See [Windows setup and removal](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup) for the accounts, helpers and firewall rules.
+
+## Check the installed runner
+
+Use this check only if you installed ACL. It verifies the runner without elevation.
+MXC does not use the ACL runner.
+
+```rust,no_run
+use cageforge_windows::{WindowsBackend, WindowsBackendConfig, WindowsBackendMode};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let config = WindowsBackendConfig::new().with_backend(WindowsBackendMode::Acl);
+    let backend = WindowsBackend::new(config)?;
+    let path = backend.command_runner_path().ok_or("Missing ACL runner")?;
+    eprintln!("Verified runner {}", path.display());
+    println!("ACL runner ready");
+    Ok(())
+}
+```
+
+## Run an offline command
+
+Use only `cageforge-windows`. This example lets `cmd.exe` read System32.
+It uses Windows pipe permissions and disables IP and Unix sockets.
+
+```rust,no_run
+use cageforge_windows::{
+    Access, BackendRequest, CommandRequest, CommandSpec, CompositionRequest, FilesystemPolicy,
+    FilesystemRule, NetworkPolicy, PathResolutionContext, PathSelector, PolicyCeiling,
+    SandboxPolicy, StdioMode, StdioSpec, WindowsBackend, WindowsBackendConfig,
+    WindowsNamedPipeMode, compose, windows_runtime_roots,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let backend = WindowsBackend::new(WindowsBackendConfig::new())?;
+    let system = windows_runtime_roots().into_iter().next().ok_or("Missing System32")?;
+    let paths = PathResolutionContext::new()
+        .with_minimal_path(&system)?
+        .with_current_directory(&system)?;
+    let files = FilesystemPolicy::restricted([
+        FilesystemRule::new(PathSelector::runtime(), Access::Read),
+    ]);
+    let network = NetworkPolicy::disabled()
+        .with_windows_named_pipe_mode(WindowsNamedPipeMode::OsPolicy)?;
+    let policy = SandboxPolicy::new(files, network);
+    let program = CommandSpec::new(system.join("cmd.exe"))?.with_args(["/d", "/c", "exit", "7"])?;
+    let command = CommandRequest::new(program)
+        .with_stdio(StdioSpec::new(StdioMode::Pipe, StdioMode::Pipe, StdioMode::Pipe));
+    let env = command.environment();
+    let owner = PolicyCeiling::new(policy.clone(), env.clone());
+    let effective = compose(CompositionRequest::new(&policy, env, &owner))?;
+    let prepared = backend.prepare(BackendRequest::new(&command, &effective), &paths)?;
+    let mut child = backend.spawn(prepared)?;
+    let status = child.wait()?;
+    assert_eq!(status.code(), Some(7));
+    println!("{:?} exit 7", backend.mode());
+    Ok(())
+}
+```
+
+Expect `Acl exit 7` or `Mxc exit 7`. The command sets this exit code.
+A launch failure returns an error before the exit check.
+
+## More examples
 
 From a checkout with the [helper assets](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md),
 run `cargo run -p cageforge-windows --features embedded-helpers --example windows_auto`.
@@ -55,35 +263,6 @@ Replace the example name to run a different check.
 | [windows_launch](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/examples/windows_launch.rs) | Runs `cmd.exe` offline. Expects `Acl exit 7` or `Mxc exit 7`. Pass `-- acl` or `-- mxc` to require one engine. |
 
 None of these programs changes the installation. Complete the required setup in a dedicated environment before launch.
-For a single file, some tools also list the parent directory. In PowerShell, use
-`[IO.File]::ReadAllText($path)` with the exact path.
-
-## Windows requirements and setup
-
-The [cageforge-windows](https://crates.io/crates/cageforge-windows) crate leaves embedding off by default.
-Its default `bundled-helpers` feature selects the location of separate files.
-To include the setup program and the runner in your application, run
-`cargo add cageforge-windows --features embedded-helpers`.
-With the default configuration, `install()` prepares both embedded files automatically.
-For a [custom helper pair](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#supplying-helpers-from-rust), pass the verified files to `WindowsSetupConfig::with_helpers`.
-
-Use `stats()` to list projects. Stop active sessions before cleanup.
-Preview with `prune(Some(id), true)`. Pass `false` to restore permissions.
-Use `prune(None, false)` to release all projects and keep the installation.
-
-MXC Offline and Direct skip setup. ACL requires setup for every network mode.
-A ready installation can refer to a different component. Request the user's approval
-before you add the missing component in your installer.
-On upgrade, check `status()` even if MXC needs no setup. For
-[`WindowsSetupStaleReason::LegacyAcl`](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#upgrade-an-older-acl-installation),
-`install()` keeps ACL. For MXC alone, wait for `uninstall()` to succeed before
-you call `install_for(WindowsSetupTarget::Mxc)`.
-
-Use `verify()` only when you want to allow recovery of interrupted state updates.
-Stop all commands and close the backends before you repeat `install`.
-Each user has one [setup directory](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#owner-setup). Use that directory again for repairs.
-Windows can ask for approval again.
-See [Windows setup and removal](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup) for the accounts, helpers and firewall rules.
 
 ## How it works
 
