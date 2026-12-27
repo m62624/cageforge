@@ -2,13 +2,12 @@
 
 # Cageforge for Python
 
-[Cageforge](https://github.com/m62624/cageforge) runs commands in a local sandbox on Linux, macOS and Windows.
-You choose which files a command can read or change and which servers it can reach.
-
-The [wheel](https://pypi.org/project/cageforge/) includes the native extension and helpers for your system.
-Commands use your installed tools. Changes to writable files persist after the command exits.
+Run a program and its child processes in a sandbox on Linux, macOS or Windows.
+Choose which files the program can change and which servers it can contact.
 
 ## Install
+
+The [wheel](https://pypi.org/project/cageforge/) includes the native extension and helpers for your system.
 
 Use Python 3.10 or later in a virtual environment.
 

@@ -2,13 +2,12 @@
 
 # Cageforge for Java and Kotlin
 
-[Cageforge](https://github.com/m62624/cageforge) runs commands in a local sandbox on Linux, macOS and Windows.
-You choose which files a command can read or change and which servers it can reach.
-
-The JAR includes the native libraries and helpers for a desktop JVM.
-Commands use your installed tools. Changes to writable files persist after the command exits.
+Run a program and its child processes in a sandbox on Linux, macOS or Windows.
+Choose which files the program can change and which servers it can contact.
 
 ## Install
+
+The JAR includes the native libraries and helpers for a desktop JVM.
 
 Use JDK 17 or later. Add the [Maven Central package](https://central.sonatype.com/artifact/io.github.m62624/cageforge-java)
 to your Gradle build. Set `cageforgeVersion` in `gradle.properties` to the

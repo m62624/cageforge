@@ -2,8 +2,8 @@
 
 # cageforge-cli
 
-Cageforge runs commands in a local sandbox on Linux, macOS and Windows.
-You choose which files a command can read or change and which servers it can reach.
+Run a program and its child processes in a sandbox on Linux, macOS or Windows.
+Choose which files the program can change and which servers it can contact.
 
 Each `cageforge-cli run` starts a separate `OneShot` sandbox.
 [Windows ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings) can slow the first launch when the policy covers a large directory tree.

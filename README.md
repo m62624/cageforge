@@ -2,15 +2,8 @@
 
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
-Cageforge runs commands in a local sandbox on Linux, macOS and Windows.
-You choose which files a command can read or change and which servers it can reach.
-
-For example, you can let an AI agent search a project without giving it
-write access or a network connection.
-
-Commands use the tools and libraries on your computer. The operating system
-applies the rules to each command and its children. Cageforge does not start
-a virtual machine. Changes to writable files persist after the command exits.
+Run a program and its child processes in a sandbox on Linux, macOS or Windows.
+Choose which files the program can change and which servers it can contact.
 
 ## Start with the CLI
 

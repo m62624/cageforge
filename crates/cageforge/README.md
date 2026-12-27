@@ -2,8 +2,8 @@
 
 # cageforge
 
-Cageforge runs commands in a local sandbox on Linux, macOS and Windows.
-You choose which files a command can read or change and which servers it can reach.
+Run a program and its child processes in a sandbox on Linux, macOS or Windows.
+Choose which files the program can change and which servers it can contact.
 
 Use a [Session](https://docs.rs/cageforge/latest/cageforge/struct.Session.html) for related commands
 or [OneShot](https://docs.rs/cageforge/latest/cageforge/#run-one-command) for a single command.
