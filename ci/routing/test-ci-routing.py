@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import changes
+from targets import PYTHON_VERSIONS
 
 CLASSIFIER = Path(__file__).with_name("changes.py").resolve()
 CLI = "crates/cageforge-cli/"
@@ -96,10 +97,17 @@ class Selection(unittest.TestCase):
         for systems in ({"windows"}, {"linux"}, {"macos"}, {"linux", "windows"}, changes.ALL):
             paths = {f"crates/cageforge-{s}/src/lib.rs" for s in systems}
             result = changes.pull_request(paths).outputs()
-            for name in ("common", "java", "python"):
+            for name in ("common", "java"):
                 hosts = result[name + "_matrix"]["include"]
                 self.assertEqual({row["target"].lower() for row in hosts}, systems)
                 self.assertEqual(len(hosts), len(systems))
+            self.assertEqual(result["python_version"], PYTHON_VERSIONS["abi3"])
+            self.assertCountEqual(
+                [(row["target"].lower(), row["variant"], row["python"])
+                 for row in result["python_matrix"]["include"]],
+                [(system, kind, PYTHON_VERSIONS[kind])
+                 for system in systems for kind in ("abi3", "free_threaded")],
+            )
             for row in result["common_matrix"]["include"]:
                 self.assertTrue(row["share"])
             targets = result["cli_matrix"]["include"]
@@ -146,6 +154,11 @@ class Selection(unittest.TestCase):
             plan = changes.select(dict(EVENT_NAME="pull_request", BASE_SHA="1", HEAD_SHA="2",
                                        PR_LABELS='["sandbox-macos","not sandbox-windows"]'))
             self.assertEqual(plan.native, {"macos", "linux"})
+
+    def test_manual_python_scope_requires_native_consumers(self):
+        plan = changes.select(dict(EVENT_NAME="workflow_dispatch", MANUAL_SCOPE="python"))
+        self.assertEqual(plan.python, changes.ALL)
+        self.assertTrue({"python-binding", "python-linux-qemu"} <= set(plan.outputs()["required"]))
 
     def test_renames_and_deletions_include_old_owner(self):
         with tempfile.TemporaryDirectory() as directory:

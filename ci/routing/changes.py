@@ -80,7 +80,8 @@ class Plan:
             **{system + "_sandbox": system in self.native for system in ALL},
             "common_matrix": {"include": matrices.hosts(self.common, self.java | self.python)},
             "java_matrix": {"include": matrices.bindings(self.java)},
-            "python_matrix": {"include": matrices.bindings(self.python)},
+            "python_version": matrices.PYTHON_VERSIONS["abi3"],
+            "python_matrix": {"include": matrices.python_bindings(self.python)},
             "cli_matrix": {"include": matrices.builds(self.cli)},
         }
 
@@ -174,7 +175,7 @@ def select(env):
     main = event == "push" and env["GITHUB_REF"] == "refs/heads/main"
     scope = env.get("MANUAL_SCOPE") or "auto"
     manual = env.get("MANUAL_SANDBOX") or "none"
-    if scope not in ("auto", "default", "full") or manual not in ALL | {"none", "all"}:
+    if scope not in ("auto", "default", "python", "full") or manual not in ALL | {"none", "all"}:
         raise ValueError("Invalid manual scope or sandbox")
     labels = json.loads(env.get("PR_LABELS") or "[]") or []
     forced = {s for s in ALL if "sandbox-" + s in labels}
@@ -187,6 +188,9 @@ def select(env):
     if event == "workflow_dispatch":
         plan.common.update(ALL)
         plan.reasons.add("Manual workspace validation")
+        if scope == "python":
+            plan.python.update(ALL)
+            plan.reasons.add("Test both Python wheels on each host")
     elif not (main or pr) or not base.strip("0") or not head:
         plan.full("full", "No reliable base or explicit workflow call")
         plan.packages = pr
@@ -241,7 +245,9 @@ def main():
             print("\n| Matrix | Selected targets |\n| --- | --- |", file=stream)
             for key in ("common", "java", "python", "cli"):
                 rows = outputs[key + "_matrix"]["include"]
-                print(f"| {key} | {', '.join(row['target'] for row in rows) or '—'} |", file=stream)
+                names = [f"{row['target']} {row['python']}" if 'python' in row else row['target']
+                         for row in rows]
+                print(f"| {key} | {', '.join(names) or '—'} |", file=stream)
             print("\nRequired jobs including the classifier and any native checks\n", file=stream)
             print(", ".join(outputs["required"]), file=stream)
 

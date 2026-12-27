@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Reuse the current job graph's tested host bundle in a local JVM or Python package."""
+"""Stage the verified helpers for a JVM or Python package."""
+import argparse
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 
 from native import ROOT, stage, version
-from targets import LIBRARIES, TARGETS, bundle_name, resource_name
+from targets import JVM_LIBRARIES, TARGETS, bundle_name, python_build_versions, resource_name
 
 
 def prepare(target):
@@ -21,20 +21,24 @@ def prepare(target):
         dest.chmod(0o755)
 
 
-def package(target, language):
+def package(target, language, helpers):
     system, binaries = TARGETS[target]
     resource = resource_name(target)
     bindings = ROOT / "crates/bindings"
     if language == "java":
         dest = bindings / "cageforge-java/jvm/build/native/META-INF/native" / resource
     elif language == "python":
+        # Maturin builds and installs the extension for the selected Python ABI.
         dest = bindings / "cageforge-python/python/cageforge/native" / resource
     else:
         raise ValueError(language)
     dest.mkdir(parents=True, exist_ok=True)
-    library = LIBRARIES[system][int(language == "java")]
-    for name in [library, *binaries]:
-        shutil.copy(ROOT / "target/release" / name, dest)
+    if language == "java":
+        shutil.copy(ROOT / "target/release" / JVM_LIBRARIES[system], dest)
+    for name in binaries:
+        shutil.copy(helpers / name, dest)
+        if system != "windows":
+            (dest / name).chmod(0o755)
     if system == "linux":
         bwrap = ROOT / "crates/cageforge-bwrap"
         for name in ("bwrap", "bwrap.sha256"):
@@ -43,11 +47,19 @@ def package(target, language):
             shutil.copy(bwrap / "licenses/bubblewrap-COPYING", dest)
     if language == "java":
         print("CAGEFORGE_JVM_EXPECTED_TARGET=" + resource)
+    else:
+        for variant, interpreter in python_build_versions(target).items():
+            print(f"{variant}={interpreter}")
 
 
 if __name__ == "__main__":
-    host = subprocess.check_output(["rustc", "-vV"], text=True).split("host: ")[1].splitlines()[0]
-    if sys.argv[1] == "prepare":
-        prepare(host)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("prepare", "java", "python"))
+    parser.add_argument("--target", choices=TARGETS)
+    parser.add_argument("--helpers", type=Path, default=ROOT / "target/release")
+    args = parser.parse_args()
+    target = args.target or subprocess.check_output(["rustc", "--print", "host-tuple"], text=True).strip()
+    if args.action == "prepare":
+        prepare(target)
     else:
-        package(host, sys.argv[1])
+        package(target, args.action, args.helpers)

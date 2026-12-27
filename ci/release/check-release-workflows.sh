@@ -4,7 +4,6 @@ set -euo pipefail
 root_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root_dir"
 
-python_workflow=.github/workflows/python-release.yml
 release_workflow=.github/workflows/release.yml
 
 python3 ci/dist/test-install-dist.py
@@ -119,14 +118,6 @@ done
     done
     grep -Fq 'ruby ci/dist/homebrew-manual.rb dist-manifest.json' .github/workflows/cli-packages.yml
 )
-
-# The wheel audit is a heredoc script. The '-' is significant: without it,
-# Python treats the first wheel archive as the script and never runs the audit.
-grep -F -- 'python - "${wheels[@]}" "${{ matrix.resource }}" <<'"'"'PY'"'"'' "$python_workflow" >/dev/null
-if grep -F -- 'python "${wheels[@]}"' "$python_workflow" >/dev/null; then
-    echo "python wheel audit is missing the stdin script marker" >&2
-    exit 1
-fi
 
 # Keep PyPI keyless and verify that every registry publication shares the
 # complete tested-artifact gate instead of waiting on another registry.

@@ -10,11 +10,20 @@ PLATFORMS = {
 TARGETS = {f"{arch}-{suffix}": info for suffix, info in PLATFORMS.items() for arch in ARCHES}
 SYSTEMS = {system: helpers for system, helpers in PLATFORMS.values()}
 WINDOWS_EXES = ["cageforge-cli.exe", *SYSTEMS["windows"]]
-LIBRARIES = {
-    "linux": ("lib_cageforge.so", "libcageforge_java.so"),
-    "macos": ("lib_cageforge.dylib", "libcageforge_java.dylib"),
-    "windows": ("_cageforge.dll", "cageforge_java.dll"),
+JVM_LIBRARIES = {
+    "linux": "libcageforge_java.so",
+    "macos": "libcageforge_java.dylib",
+    "windows": "cageforge_java.dll",
 }
+PYTHON_VERSIONS = {"abi3": "3.10", "free_threaded": "3.14t"}
+
+
+def python_build_versions(target):
+    # setup-python has no Windows ARM64 build at the current ABI floor.
+    # Only the build interpreter changes. PyO3 still targets the same ABI.
+    if target == "aarch64-pc-windows-msvc":
+        return {**PYTHON_VERSIONS, "abi3": "3.11"}
+    return PYTHON_VERSIONS
 
 
 def resource_name(target):

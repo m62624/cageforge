@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dist"))
-from targets import SYSTEMS, TARGETS
+from targets import PYTHON_VERSIONS, SYSTEMS, TARGETS
 
 HOSTS = {
     "linux": ("Linux", "ubuntu-24.04"),
@@ -22,6 +22,11 @@ def bindings(systems):
     return [{"target": name, "runner": runner,
              "feature_args": "--features linux-bundled-bubblewrap" if key == "linux" else ""}
             for key, (name, runner) in HOSTS.items() if key in systems]
+
+
+def python_bindings(systems):
+    return [{**host, "variant": variant, "python": version}
+            for host in bindings(systems) for variant, version in PYTHON_VERSIONS.items()]
 
 
 def builds(systems):

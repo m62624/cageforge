@@ -69,18 +69,17 @@ same version as the workspace release.
 
 ## Native resource layout
 
-Each wheel contains exactly one target-specific resource directory:
+Each wheel installs one `cageforge._cageforge` extension for its Python ABI.
+Maturin places it next to `__init__.py`. Do not copy a second build of the
+library into the helper directory.
 
 ```text
 cageforge/native/<os>-<architecture>/
 ```
 
-Linux resources contain the JNI-independent Python extension, the Linux
-helper, the reviewed Bubblewrap executable, its SHA-256 manifest, and the
-Bubblewrap license notice. macOS resources contain the extension and Seatbelt
-helper. Windows resources contain the extension and the owner-scoped setup
-and command-runner helpers. A wheel must not contain resources for another
-target or an accidental nested `native/native` directory.
+The directory contains helpers for one target. Linux includes the Linux
+helper, Bubblewrap, its SHA-256 manifest and its license. macOS includes
+the Seatbelt helper. Windows includes the setup and command-runner helpers.
 
 The source distribution contains source, metadata, generated stubs, and
 license/attribution files but no target-specific native resources. A clean
@@ -157,10 +156,10 @@ close error as a related report.
 
 ## Validation contract
 
-Every target row runs Rust formatting, Clippy, stub generation, strict mypy,
-Ruff, and Python tests. macOS and Windows rows execute native smoke tests
-with the resources staged for that exact runner. Linux additionally passes
-the tested wheel through the disposable QEMU/KVM consumer suite. Release
+CI installs and tests the `abi3` and `cp314t` wheels on Linux, macOS and
+Windows. Each host runs Rust formatting, Clippy, stub generation, strict mypy
+and Ruff once. macOS and Windows run native smoke tests for both wheels.
+Linux also tests the `abi3` wheel in a disposable QEMU/KVM guest. Release
 validation audits wheel members, target isolation, ABI tags, license files,
 and the sdist member set before trusted PyPI publication. The configuration
 crate and each target-specific native crate check the checked-in TOML examples
